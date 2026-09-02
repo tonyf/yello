@@ -1,9 +1,138 @@
-@import 'tailwindcss';
-@import 'fumadocs-ui/css/neutral.css';
-@import 'fumadocs-ui/css/preset.css';
+@import "tailwindcss";
+@import "fumadocs-ui/css/shadcn.css";
+@import "fumadocs-ui/css/preset.css";
+
+@theme inline {
+  --font-sans:
+    "Archivo Variable", "Archivo", system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --font-mono:
+    "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-display: "Archivo Black", "Archivo Variable", system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  --radius: 0.875rem;
+  --background: #faf8f2;
+  --foreground: #131210;
+  --card: #fffef9;
+  --card-foreground: #131210;
+  --popover: #fffef9;
+  --popover-foreground: #131210;
+  --primary: #f5e000;
+  --primary-foreground: #131210;
+  --secondary: #efece2;
+  --secondary-foreground: #131210;
+  --muted: #f1eee5;
+  --muted-foreground: #6f695e;
+  --accent: #f7f2d9;
+  --accent-foreground: #131210;
+  --destructive: #e03616;
+  --border: #e2ded2;
+  --ring: #e2ce00;
+  --sidebar: #f4f1e7;
+  --sidebar-foreground: #131210;
+  --sidebar-primary: #f5e000;
+  --sidebar-primary-foreground: #131210;
+  --sidebar-accent: #ebe7da;
+  --sidebar-accent-foreground: #131210;
+  --sidebar-border: #e2ded2;
+  --sidebar-ring: #e2ce00;
+}
+
+.dark {
+  --background: #131210;
+  --foreground: #edeae2;
+  --card: #1b1916;
+  --card-foreground: #edeae2;
+  --popover: #1b1916;
+  --popover-foreground: #edeae2;
+  --primary: #f5e000;
+  --primary-foreground: #131210;
+  --secondary: #2e2b26;
+  --secondary-foreground: #edeae2;
+  --muted: #1b1916;
+  --muted-foreground: #9b958a;
+  --accent: #2e2b26;
+  --accent-foreground: #edeae2;
+  --destructive: #ff6a4d;
+  --border: #2e2b26;
+  --ring: #f5e000;
+  --sidebar: #0c0b09;
+  --sidebar-foreground: #edeae2;
+  --sidebar-primary: #f5e000;
+  --sidebar-primary-foreground: #131210;
+  --sidebar-accent: #1b1916;
+  --sidebar-accent-foreground: #edeae2;
+  --sidebar-border: #2e2b26;
+  --sidebar-ring: #f5e000;
+}
 
 html {
   scrollbar-gutter: stable;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+::selection {
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+
+.yello-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.yello-wordmark::before {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-radius: 0.2rem;
+  background: var(--primary);
+  box-shadow: 0.2rem 0.2rem 0 var(--foreground);
+  content: "";
+}
+
+.yello-wordmark > strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.yello-wordmark > span {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.prose h1,
+.prose h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.prose h1 {
+  text-transform: uppercase;
+}
+
+.prose :not(pre) > code {
+  font-family: var(--font-mono);
 }
 
 html > body[data-scroll-locked] {

@@ -5,15 +5,17 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
-} from 'react-router';
-import { RootProvider } from 'fumadocs-ui/provider/react-router';
-import type { Route } from './+types/root';
-import './app.css';
-import SearchDialog from '@/components/search';
-import NotFound from './routes/not-found';
+} from "react-router";
+import "@fontsource-variable/archivo/index.css";
+import "@fontsource-variable/geist-mono/index.css";
+import "@fontsource/archivo-black/index.css";
+import { RootProvider } from "fumadocs-ui/provider/react-router";
+import type { Route } from "./+types/root";
+import "./app.css";
+import SearchDialog from "@/components/search";
+import NotFound from "./routes/not-found";
 
-export const links: Route.LinksFunction = () => [
-];
+export const links: Route.LinksFunction = () => [];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
@@ -38,13 +40,13 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  let message = 'Oops!';
-  let details = 'An unexpected error occurred.';
+  let message = "Oops!";
+  let details = "An unexpected error occurred.";
   let stack: string | undefined;
 
   if (isRouteErrorResponse(error)) {
     if (error.status === 404) return <NotFound />;
-    message = 'Error';
+    message = "Error";
     details = error.statusText;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;

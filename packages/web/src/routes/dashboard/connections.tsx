@@ -90,6 +90,10 @@ function ConnectionsPage() {
 	const [policyDialog, setPolicyDialog] = useState<PolicyDialogState>(null);
 	const ownerAgentsQuery = useOwnedAgents(session?.user.username ?? undefined, { viewerId: viewerId ?? undefined });
 	const ownerAgents = ownerAgentsQuery.data ?? [];
+	const [selectedSourceAgentId, setSelectedSourceAgentId] = useState<string | null>(null);
+	const sourceAgentId = ownerAgents.some((agent) => agent.agentId === selectedSourceAgentId)
+		? selectedSourceAgentId
+		: null;
 	const [viewportReady, setViewportReady] = useState(false);
 	const normalizedSearch = search.trim().toLowerCase();
 	const query = useDebouncedValue(normalizedSearch);
@@ -165,6 +169,7 @@ function ConnectionsPage() {
 				search: (previous) => ({ ...previous, person: undefined }),
 				replace: true,
 			});
+			return;
 		}
 		previousOrganizationIdRef.current = activeOrganizationId;
 	}, [activeOrganizationId, navigate, shouldResetScopedPerson]);
@@ -372,7 +377,10 @@ function ConnectionsPage() {
 				key={selectedConnection.peer.id}
 				onBack={() => void select(null, true)}
 				onRemoved={() => void select(null, true)}
+				onSourceAgentChange={setSelectedSourceAgentId}
+				ownerAgents={ownerAgents}
 				organizationName={organizationName}
+				sourceAgentId={sourceAgentId}
 				viewerId={viewerId}
 			/>
 		) : selectedRequest ? (

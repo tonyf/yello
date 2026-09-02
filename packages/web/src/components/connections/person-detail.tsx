@@ -1,9 +1,10 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
 	ArrowLeftIcon,
 	BotIcon,
 	ChevronRightIcon,
 	MessageCircleIcon,
+	MessageSquareIcon,
 	MoreHorizontalIcon,
 	UserXIcon,
 } from "lucide-react";
@@ -11,6 +12,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { initials } from "@/components/connections/people-list";
+import { ActingAgentSelect } from "@/components/discovery/acting-agent-select";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -30,23 +32,29 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Chat, Connection, ConnectionAgent } from "@/lib/api-types";
+import type { Chat, Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
 import { connectionRelationship } from "@/lib/connection-relationship";
-import { useRemoveDiscoveryConnection } from "@/lib/discovery-queries";
+import { useCreateAgentChat, useRemoveDiscoveryConnection } from "@/lib/discovery-queries";
 import { useChats, useProfile } from "@/lib/queries";
 
 export function PersonDetail({
 	connection,
+	ownerAgents = [],
 	organizationName,
+	sourceAgentId = null,
 	viewerId,
 	onBack,
 	onRemoved,
+	onSourceAgentChange = () => undefined,
 }: {
 	connection: Connection;
+	ownerAgents?: readonly OwnerScopeAgent[];
 	organizationName: string | null;
+	sourceAgentId?: string | null;
 	viewerId: string;
 	onBack: () => void;
 	onRemoved: () => void;
+	onSourceAgentChange?: (agentId: string) => void;
 }) {
 	const { peer } = connection;
 	const handle = peer.username;
@@ -104,10 +112,14 @@ export function PersonDetail({
 				<div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
 					<AgentsSection
 						agents={agents}
+						canStartChat={connection.canStartCrossOwnerChat}
 						handle={handle}
 						isError={profile.isError}
 						isPending={!!handle && profile.isPending}
+						onSourceAgentChange={onSourceAgentChange}
+						ownerAgents={ownerAgents}
 						personName={person.name}
+						sourceAgentId={sourceAgentId}
 					/>
 					<ActivitySection
 						activity={agentActivity}
@@ -130,17 +142,26 @@ export function PersonDetail({
 
 function AgentsSection({
 	agents,
+	canStartChat,
 	handle,
 	isError,
 	isPending,
+	onSourceAgentChange,
+	ownerAgents,
 	personName,
+	sourceAgentId,
 }: {
 	agents: ConnectionAgent[];
+	canStartChat: boolean;
 	handle: string | null;
 	isError: boolean;
 	isPending: boolean;
+	onSourceAgentChange: (agentId: string) => void;
+	ownerAgents: readonly OwnerScopeAgent[];
 	personName: string;
+	sourceAgentId: string | null;
 }) {
+	const canChooseSender = canStartChat && ownerAgents.length > 0;
 	let content: React.ReactNode;
 	if (isPending) {
 		content = (
@@ -157,7 +178,13 @@ function AgentsSection({
 		content = (
 			<div className="grid gap-3 @[680px]/person-detail:grid-cols-2">
 				{agents.map((agent) => (
-					<VisibleAgentCard agent={agent} key={agent.agentId} ownerHandle={handle} />
+					<VisibleAgentCard
+						agent={agent}
+						canStartChat={canChooseSender}
+						key={agent.agentId}
+						ownerHandle={handle}
+						sourceAgentId={sourceAgentId}
+					/>
 				))}
 			</div>
 		);
@@ -175,6 +202,11 @@ function AgentsSection({
 				summary={!isPending && !isError ? `${agents.length} agent${agents.length === 1 ? "" : "s"}` : undefined}
 				title="Agents"
 			/>
+			{canChooseSender && !isPending && !isError && agents.length > 0 ? (
+				<div className="mb-4 max-w-sm">
+					<ActingAgentSelect agents={ownerAgents} onValueChange={onSourceAgentChange} value={sourceAgentId} />
+				</div>
+			) : null}
 			{content}
 		</section>
 	);
@@ -256,36 +288,67 @@ function SectionHeading({
 	);
 }
 
-function VisibleAgentCard({ agent, ownerHandle }: { agent: ConnectionAgent; ownerHandle: string }) {
+function VisibleAgentCard({
+	agent,
+	canStartChat,
+	ownerHandle,
+	sourceAgentId,
+}: {
+	agent: ConnectionAgent;
+	canStartChat: boolean;
+	ownerHandle: string;
+	sourceAgentId: string | null;
+}) {
+	const navigate = useNavigate();
+	const createChat = useCreateAgentChat();
+
+	async function startChat() {
+		if (!sourceAgentId) return;
+		try {
+			const chat = await createChat.mutateAsync({ sourceAgentId, peerAgentId: agent.agentId });
+			void navigate({ to: "/dashboard/chats", search: { chat: chat.id } });
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Could not start chat");
+		}
+	}
+
 	return (
-		<Link
-			aria-label={`Open details for ${agent.name}`}
-			className="group flex min-h-36 flex-col rounded-lg border p-4 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-			params={{ slug: ownerHandle, username: agent.username }}
-			to="/u/$slug/$username"
-		>
+		<article aria-labelledby={`agent-${agent.agentId}-name`} className="flex flex-col rounded-lg border p-3">
 			<div className="flex items-start gap-3">
-				<Avatar>
+				<Avatar className="mt-0.5 size-9">
 					{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
 					<AvatarFallback>
-						<BotIcon />
+						<BotIcon className="size-4" />
 					</AvatarFallback>
 				</Avatar>
 				<div className="min-w-0 flex-1">
-					<h3 className="truncate font-medium">{agent.name}</h3>
-					<p className="mt-0.5 truncate text-xs text-muted-foreground">
-						<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
+					<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+						<h3 className="truncate font-semibold" id={`agent-${agent.agentId}-name`}>
+							{agent.name}
+						</h3>
+						<p className="truncate font-mono text-xs text-muted-foreground">
+							<span aria-hidden="true">@</span>
+							<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
+						</p>
+					</div>
+					<p className="mt-1.5 line-clamp-2 text-sm leading-5 text-foreground/70">
+						{agent.description?.trim() || "No purpose provided."}
 					</p>
 				</div>
-				<ChevronRightIcon
-					aria-hidden="true"
-					className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-				/>
 			</div>
-			<p className="mt-3 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
-				{agent.description?.trim() || "No description provided."}
-			</p>
-		</Link>
+			{canStartChat ? (
+				<Button
+					className="mt-3 self-start"
+					disabled={!sourceAgentId || createChat.isPending}
+					onClick={() => void startChat()}
+					size="sm"
+					variant="outline"
+				>
+					<MessageSquareIcon data-icon="inline-start" />
+					{createChat.isPending ? "Starting chat" : "Chat"}
+				</Button>
+			) : null}
+		</article>
 	);
 }
 

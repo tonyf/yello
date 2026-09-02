@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionRequest } from "@/components/agents/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { Connection } from "@/lib/api-types";
+import type { Connection, OwnerScopeAgent } from "@/lib/api-types";
 
 const mocks = vi.hoisted(() => ({
 	chats: vi.fn(),
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	isFetchingNextPage: false,
 	isConnectionsPending: false,
 	chatsPending: false,
+	hasChats: true,
 	hasRequest: true,
 	pendingRequestDirection: undefined as string | undefined,
 	navigate: vi.fn(),
@@ -141,22 +142,30 @@ vi.mock("@/lib/queries", () => ({
 	useChats: (...args: unknown[]) => {
 		mocks.chats(...args);
 		return {
-			data: [
-				{
-					id: "chat-1",
-					agentAId: "owned-agent",
-					agentBId: "hidden-peer-agent",
-					createdAt: "2026-08-22T00:00:00.000Z",
-					agentA: { id: "owned-agent", userId: "viewer-1", name: "My agent", username: "mine", image: null },
-					agentB: {
-						id: "hidden-peer-agent",
-						userId: "00000000-0000-4000-8000-000000000001",
-						name: "Peer agent",
-						username: "helper",
-						image: null,
-					},
-				},
-			],
+			data: mocks.hasChats
+				? [
+						{
+							id: "chat-1",
+							agentAId: "owned-agent",
+							agentBId: "hidden-peer-agent",
+							createdAt: "2026-08-22T00:00:00.000Z",
+							agentA: {
+								id: "owned-agent",
+								userId: "viewer-1",
+								name: "My agent",
+								username: "mine",
+								image: null,
+							},
+							agentB: {
+								id: "hidden-peer-agent",
+								userId: "00000000-0000-4000-8000-000000000001",
+								name: "Peer agent",
+								username: "helper",
+								image: null,
+							},
+						},
+					]
+				: [],
 			isPending: mocks.chatsPending,
 			isError: false,
 		};
@@ -185,6 +194,7 @@ beforeEach(() => {
 	mocks.isFetchingNextPage = false;
 	mocks.isConnectionsPending = false;
 	mocks.chatsPending = false;
+	mocks.hasChats = true;
 	mocks.hasRequest = true;
 	mocks.pendingRequestDirection = undefined;
 	mocks.routePage = false;
@@ -206,6 +216,20 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 			public: true,
 		},
 		...overrides,
+	};
+}
+
+function ownedAgent(agentId = "owned-agent"): OwnerScopeAgent {
+	return {
+		agentId,
+		name: "My agent",
+		username: "mine",
+		description: null,
+		image: null,
+		kind: "persistent",
+		lastActiveAt: null,
+		visibility: "private",
+		organizationId: null,
 	};
 }
 
@@ -247,10 +271,7 @@ describe("person detail", () => {
 		expect(screen.queryByRole("link", { name: "View Bob's profile" })).not.toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
 		expect(screen.getByText("Coordinates research and turns findings into concise briefs.")).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "Open details for Peer agent" })).toHaveAttribute(
-			"href",
-			"/u/bob/helper",
-		);
+		expect(screen.queryByRole("link", { name: "Open details for Peer agent" })).not.toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toHaveAttribute(
 			"href",
@@ -265,6 +286,54 @@ describe("person detail", () => {
 			peerUserId: "00000000-0000-4000-8000-000000000001",
 			viewerId: "viewer-1",
 		});
+	});
+
+	test("creates the first cross-owner chat with the selected owned agent", async () => {
+		mocks.hasChats = false;
+		const user = userEvent.setup();
+
+		render(
+			<PersonDetail
+				connection={connection()}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				ownerAgents={[ownedAgent()]}
+				sourceAgentId="owned-agent"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+
+		expect(mocks.createChat).toHaveBeenCalledWith({
+			sourceAgentId: "owned-agent",
+			peerAgentId: "peer-agent",
+		});
+		await waitFor(() =>
+			expect(mocks.navigate).toHaveBeenCalledWith({
+				to: "/dashboard/chats",
+				search: { chat: "new-chat" },
+			}),
+		);
+	});
+
+	test("does not offer chat creation when the relationship policy disallows it", () => {
+		render(
+			<PersonDetail
+				connection={connection({ canStartCrossOwnerChat: false })}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				ownerAgents={[ownedAgent()]}
+				sourceAgentId="owned-agent"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.queryByLabelText("Acting agent")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
 	});
 
 	test("loads chat activity for a connected person without a handle", () => {
@@ -555,6 +624,8 @@ describe("connections route", () => {
 
 		mocks.activeOrganizationId = "org-b";
 		mocks.connections = [];
+		mocks.hasNextPage = true;
+		view.rerender(<ConnectionsPage />);
 		view.rerender(<ConnectionsPage />);
 
 		const navigation = mocks.navigate.mock.calls.at(-1)?.[0] as {

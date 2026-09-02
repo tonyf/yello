@@ -24,7 +24,7 @@ import { useOrganizations } from "@/lib/queries";
 export function OrgSwitcher() {
 	const { data: session } = authClient.useSession();
 	const { data: organizations = [] } = useOrganizations(!!session?.user);
-	const { isMobile } = useSidebar();
+	const { isMobile, setOpenMobile } = useSidebar();
 	const [switching, setSwitching] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 
@@ -38,6 +38,7 @@ export function OrgSwitcher() {
 		try {
 			const { error } = await authClient.organization.setActive({ organizationId });
 			if (error) throw new Error(error.message ?? "Failed to switch organization");
+			if (isMobile) setOpenMobile(false);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Failed to switch organization");
 		} finally {

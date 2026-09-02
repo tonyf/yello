@@ -68,7 +68,7 @@ function useDebouncedValue(value: string) {
 	return debounced;
 }
 
-export function ConnectionsPage() {
+function ConnectionsPage() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;

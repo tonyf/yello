@@ -13,15 +13,19 @@ const mocks = vi.hoisted(() => ({
 	profile: vi.fn(),
 	profileError: false,
 	remove: vi.fn().mockResolvedValue({}),
+	routeComponent: undefined as React.ComponentType | undefined,
 	routePage: false,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (options: Record<string, unknown>) => ({
-		...options,
-		useNavigate: () => mocks.navigate,
-		useSearch: () => ({ request: "request-1" }),
-	}),
+	createFileRoute: () => (options: Record<string, unknown>) => {
+		mocks.routeComponent = options.component as React.ComponentType;
+		return {
+			...options,
+			useNavigate: () => mocks.navigate,
+			useSearch: () => ({ request: "request-1" }),
+		};
+	},
 	Link: ({
 		children,
 		to,
@@ -134,7 +138,9 @@ function render(ui: React.ReactElement) {
 	return renderBare(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { ConnectionsPage } = await import("./connections");
+await import("./connections");
+const ConnectionsPage = mocks.routeComponent;
+if (!ConnectionsPage) throw new Error("Connections route component was not registered");
 const { PersonDetail } = await import("@/components/connections/person-detail");
 const { PeopleList } = await import("@/components/connections/people-list");
 

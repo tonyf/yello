@@ -28,6 +28,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 	const [handle, setHandle] = useState<string>();
 	const [sentTo, setSentTo] = useState<string>();
 	const dialogEpoch = useRef(0);
+	const openRef = useRef(open);
 	const previousOpen = useRef(open);
 	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
 	const request = useCreateDiscoveryConnectionRequest();
@@ -36,6 +37,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 		previousOpen.current = open;
 		dialogEpoch.current += 1;
 	}
+	openRef.current = open;
 
 	useEffect(() => {
 		if (open) return;
@@ -124,16 +126,19 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 											const username = profile.data?.profile.username;
 											if (!username) return;
 											const requestEpoch = dialogEpoch.current;
+											const isCurrentDialogCompletion = () =>
+												openRef.current && requestEpoch === dialogEpoch.current;
 											void request
 												.mutateAsync({ username })
 												.then(() => {
-													if (!open || requestEpoch !== dialogEpoch.current) return;
+													if (!isCurrentDialogCompletion()) return;
 													setSentTo(username);
 													toast.success("Connection request sent");
 												})
-												.catch((error) =>
-													toast.error(error instanceof Error ? error.message : "Could not send request"),
-												);
+												.catch((error) => {
+													if (!isCurrentDialogCompletion()) return;
+													toast.error(error instanceof Error ? error.message : "Could not send request");
+												});
 										}}
 									>
 										{request.isPending ? (

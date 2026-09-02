@@ -45,7 +45,28 @@ vi.mock("@/lib/queries", () => ({
 	},
 }));
 
-const { ConnectionCard, OwnerAgentsCard } = await import("./connections");
+const { ConnectionCard, OwnerAgentsCard, connectionsModalNavigation } = await import("./connections");
+
+describe("connections modal navigation", () => {
+	test("replaces the current entry for both modal open states", () => {
+		expect(connectionsModalNavigation.open("add")).toEqual({
+			search: { modal: "add" },
+			replace: true,
+		});
+		expect(connectionsModalNavigation.open("requests")).toEqual({
+			search: { modal: "requests", tab: "incoming" },
+			replace: true,
+		});
+	});
+
+	test("replaces modal state when changing request tabs and closing", () => {
+		expect(connectionsModalNavigation.tab("outgoing")).toEqual({
+			search: { modal: "requests", tab: "outgoing" },
+			replace: true,
+		});
+		expect(connectionsModalNavigation.close()).toEqual({ search: {}, replace: true });
+	});
+});
 
 function ownedAgent(agentId: string, isPublic: boolean): OwnerScopeAgent {
 	return {

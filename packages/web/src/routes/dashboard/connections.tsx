@@ -32,6 +32,16 @@ type ConnectionsSearch = {
 	tab?: ConnectionRequestsTab;
 };
 
+export const connectionsModalNavigation = {
+	close: () => ({ search: {}, replace: true }) as const,
+	open: (modal: "add" | "requests") =>
+		({
+			search: modal === "requests" ? { modal, tab: "incoming" as const } : { modal },
+			replace: true,
+		}) as const,
+	tab: (tab: ConnectionRequestsTab) => ({ search: { modal: "requests" as const, tab }, replace: true }) as const,
+};
+
 export const Route = createFileRoute("/dashboard/connections")({
 	validateSearch: (search: Record<string, unknown>): ConnectionsSearch => ({
 		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
@@ -72,11 +82,9 @@ function ConnectionsPage() {
 	const pendingRequestCount = pendingIncomingCount + pendingOutgoingApprovalCount;
 	const showOwnerAgents = agents.length > 1;
 
-	const closeModal = () => void navigate({ search: {}, replace: true });
+	const closeModal = () => void navigate(connectionsModalNavigation.close());
 	const openModal = (nextModal: "add" | "requests") =>
-		void navigate({
-			search: nextModal === "requests" ? { modal: nextModal, tab: "incoming" } : { modal: nextModal },
-		});
+		void navigate(connectionsModalNavigation.open(nextModal));
 
 	if (!viewerId) return null;
 
@@ -175,7 +183,7 @@ function ConnectionsPage() {
 			/>
 			<ConnectionRequestsDialog
 				onOpenChange={(open) => (open ? openModal("requests") : closeModal())}
-				onTabChange={(nextTab) => void navigate({ search: { modal: "requests", tab: nextTab }, replace: true })}
+				onTabChange={(nextTab) => void navigate(connectionsModalNavigation.tab(nextTab))}
 				open={modal === "requests"}
 				tab={tab}
 			/>

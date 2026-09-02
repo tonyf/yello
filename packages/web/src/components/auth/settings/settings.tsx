@@ -58,7 +58,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 	return (
 		<Tabs value={currentView} className={cn("w-full gap-4 md:gap-6", className)}>
-			<div className={cn("w-full overflow-x-auto [scrollbar-width:thin]", hideNav && "hidden")}>
+			<div className={cn("scrollbar-subtle w-full overflow-x-auto overscroll-x-contain", hideNav && "hidden")}>
 				<TabsList className="min-w-max" aria-label={localization.settings.settings}>
 					<TabsTrigger
 						value="account"

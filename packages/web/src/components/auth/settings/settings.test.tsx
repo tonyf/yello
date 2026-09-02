@@ -33,7 +33,7 @@ describe("Settings navigation", () => {
 		render(<Settings view="account" />);
 
 		const tabList = screen.getByRole("tablist", { name: "Settings" });
-		expect(tabList.parentElement).toHaveClass("w-full", "overflow-x-auto");
+		expect(tabList.parentElement).toHaveClass("scrollbar-subtle", "w-full", "overflow-x-auto");
 		expect(tabList).toHaveClass("min-w-max");
 		expect(screen.getByRole("tab", { name: "Account" })).toBeVisible();
 		expect(screen.getByRole("tab", { name: "Security" })).toBeVisible();

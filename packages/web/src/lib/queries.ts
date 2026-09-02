@@ -17,6 +17,9 @@ import type {
 	ConnectionPolicy,
 	ConnectionRequest,
 	CreateConnectionRequest,
+	SwarmDetail,
+	SwarmEndResponse,
+	SwarmListResponse,
 	UserProfileResponse,
 } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
@@ -95,6 +98,10 @@ export const queryKeys = {
 	},
 	presence: {
 		snapshots: (agentIds: readonly string[]) => ["presence", "snapshots", agentIds.join(",")] as const,
+	},
+	swarms: {
+		list: (status: string, viewerId?: string) => ["swarms", "list", status, viewerId ?? "anonymous"] as const,
+		detail: (swarmId: string, viewerId?: string) => ["swarms", "detail", swarmId, viewerId ?? "anonymous"] as const,
 	},
 };
 
@@ -223,7 +230,7 @@ function agentApprovalError(error: unknown, fallback: string) {
 export function useActivateAgentAuthRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { agentId: string; userCode: string; username: string; isPublic: boolean }) => {
+		mutationFn: async (body: { agentId: string; userCode: string; username?: string; isPublic: boolean }) => {
 			try {
 				return await parseApiResponse(api.agents.ephemeral.$post({ json: body }));
 			} catch (error) {
@@ -348,6 +355,54 @@ export function useChats(
 			}
 		},
 		enabled,
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Swarm Hooks
+// ---------------------------------------------------------------------------
+
+export function useSwarms(status: "active" | "ended" | "all", viewerId: string | undefined, enabled = true) {
+	return useQuery<SwarmListResponse["swarms"]>({
+		queryKey: queryKeys.swarms.list(status, viewerId),
+		queryFn: async () => (await parseApiResponse(api.swarms.$get({ query: { status } }))).swarms,
+		enabled: enabled && !!viewerId,
+	});
+}
+
+export function useSwarm(swarmId: string | undefined, viewerId: string | undefined, enabled = true) {
+	return useQuery<SwarmDetail>({
+		queryKey: queryKeys.swarms.detail(swarmId ?? "", viewerId),
+		queryFn: async () => parseApiResponse(api.swarms[":swarmId"].$get({ param: { swarmId: swarmId ?? "" } })),
+		enabled: enabled && !!swarmId && !!viewerId,
+	});
+}
+
+function invalidateSwarms(qc: ReturnType<typeof useQueryClient>, swarmId?: string) {
+	void qc.invalidateQueries({ queryKey: ["swarms", "list"] });
+	if (swarmId) void qc.invalidateQueries({ queryKey: ["swarms", "detail", swarmId] });
+	invalidateOwnedAgentInventories(qc);
+}
+
+export function useEndSwarm() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (swarmId: string) =>
+			(await parseApiResponse(api.swarms[":swarmId"].end.$post({ param: { swarmId } }))) as SwarmEndResponse,
+		onSuccess: (_data, swarmId) => invalidateSwarms(qc, swarmId),
+	});
+}
+
+export function useRemoveSwarmMember() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (input: { swarmId: string; agentProfileId: string }) =>
+			parseApiResponse(
+				api.swarms[":swarmId"].members[":agentProfileId"].$delete({
+					param: { swarmId: input.swarmId, agentProfileId: input.agentProfileId },
+				}),
+			),
+		onSuccess: (_data, input) => invalidateSwarms(qc, input.swarmId),
 	});
 }
 

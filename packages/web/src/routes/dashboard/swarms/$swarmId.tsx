@@ -1,0 +1,173 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowLeftIcon, LoaderIcon, MessageSquareIcon } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { SwarmMembersTable } from "@/components/swarms/swarm-members-table";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import type { SwarmMember } from "@/lib/api-types";
+import { authClient } from "@/lib/auth-client";
+import { useChats, useEndSwarm, useRemoveSwarmMember, useSwarm } from "@/lib/queries";
+
+export const Route = createFileRoute("/dashboard/swarms/$swarmId")({
+	component: SwarmDetailPage,
+});
+
+export function SwarmDetailPage() {
+	const { swarmId } = Route.useParams();
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const viewerId = session?.user.id;
+	const swarmQuery = useSwarm(swarmId, viewerId);
+	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId });
+	const endSwarm = useEndSwarm();
+	const removeMember = useRemoveSwarmMember();
+	const [confirmEnd, setConfirmEnd] = useState(false);
+
+	if (sessionPending || swarmQuery.isPending) {
+		return (
+			<div className="flex flex-1 items-center justify-center">
+				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
+			</div>
+		);
+	}
+
+	const detail = swarmQuery.data;
+	if (!detail) {
+		return (
+			<div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+				<h1 className="display text-2xl">Swarm not found</h1>
+				<p className="text-sm text-muted-foreground">This swarm is not in your account.</p>
+				<Button asChild variant="outline">
+					<Link to="/dashboard/swarms">
+						<ArrowLeftIcon data-icon="inline-start" /> Back to swarms
+					</Link>
+				</Button>
+			</div>
+		);
+	}
+
+	const { swarm, members } = detail;
+	const memberIds = new Set(members.map((member) => member.agentProfileId));
+	const memberById = new Map(members.map((member) => [member.agentProfileId, member]));
+	const swarmChats = (chatsQuery.data ?? []).filter(
+		(chat) => memberIds.has(chat.agentAId) && memberIds.has(chat.agentBId),
+	);
+	const isActive = swarm.status === "active";
+
+	async function handleEnd() {
+		try {
+			const result = await endSwarm.mutateAsync(swarm.id);
+			toast.success(`${swarm.name} ended: ${result.revokedRuntimes} worker runtimes revoked.`);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Unable to end the swarm");
+		} finally {
+			setConfirmEnd(false);
+		}
+	}
+
+	async function handleRemove(member: SwarmMember) {
+		try {
+			await removeMember.mutateAsync({ swarmId: swarm.id, agentProfileId: member.agentProfileId });
+			toast.success(`${member.handle} removed from ${swarm.name}.`);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Unable to remove the member");
+		}
+	}
+
+	return (
+		<div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 p-4 lg:p-8">
+			<Button asChild className="w-fit" variant="ghost">
+				<Link to="/dashboard/swarms">
+					<ArrowLeftIcon data-icon="inline-start" /> Back to swarms
+				</Link>
+			</Button>
+
+			<Card>
+				<CardHeader className="flex-row items-start justify-between gap-4">
+					<div className="min-w-0">
+						<div className="flex flex-wrap items-center gap-2">
+							<CardTitle className="font-mono">{swarm.name}</CardTitle>
+							<Badge className="capitalize" variant={isActive ? "default" : "secondary"}>
+								{swarm.status}
+							</Badge>
+						</div>
+						<CardDescription>
+							{members.length} members
+							{swarm.endedAt ? ` · ended ${new Date(swarm.endedAt).toLocaleString()}` : ""}
+						</CardDescription>
+					</div>
+					{isActive ? (
+						<Button disabled={endSwarm.isPending} onClick={() => setConfirmEnd(true)} variant="destructive">
+							End swarm
+						</Button>
+					) : null}
+				</CardHeader>
+				<CardContent className="flex flex-col gap-6">
+					<SwarmMembersTable
+						canManage={isActive}
+						members={members}
+						onRemove={(member) => void handleRemove(member)}
+						removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
+					/>
+
+					<section className="flex flex-col gap-3">
+						<h2 className="text-sm font-medium">Channels</h2>
+						{swarmChats.length === 0 ? (
+							<p className="text-sm text-muted-foreground">
+								No chats between members yet. They appear here as members open channels.
+							</p>
+						) : (
+							<ul className="flex flex-col gap-2">
+								{swarmChats.map((chat) => {
+									const a = memberById.get(chat.agentAId);
+									const b = memberById.get(chat.agentBId);
+									return (
+										<li key={chat.id}>
+											<Link
+												className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"
+												search={{ chat: chat.id }}
+												to="/dashboard/chats"
+											>
+												<MessageSquareIcon className="size-4 text-muted-foreground" />
+												<span className="font-mono">
+													{a?.role ?? chat.agentA.username} ↔ {b?.role ?? chat.agentB.username}
+												</span>
+											</Link>
+										</li>
+									);
+								})}
+							</ul>
+						)}
+					</section>
+				</CardContent>
+			</Card>
+
+			<AlertDialog onOpenChange={setConfirmEnd} open={confirmEnd}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>End {swarm.name}?</AlertDialogTitle>
+						<AlertDialogDescription>
+							Every member is removed and the worker runtimes this swarm created are revoked. Their profiles and
+							transcripts stay readable. The orchestrator and any persistent agents keep their credentials.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction onClick={() => void handleEnd()}>End swarm</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</div>
+	);
+}

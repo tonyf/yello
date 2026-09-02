@@ -22,6 +22,7 @@ import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
+import { Route as DashboardSwarmsRouteImport } from './routes/dashboard/swarms'
 import { Route as DashboardDiscoverRouteImport } from './routes/dashboard/discover'
 import { Route as DashboardConnectionsRouteImport } from './routes/dashboard/connections'
 import { Route as DashboardConnectionRequestsRouteImport } from './routes/dashboard/connection-requests'
@@ -32,11 +33,13 @@ import { Route as DashboardAccountRouteImport } from './routes/dashboard/account
 import { Route as AuthPathRouteImport } from './routes/auth/$path'
 import { Route as USlugIndexRouteImport } from './routes/u/$slug/index'
 import { Route as OrganizationsSlugIndexRouteImport } from './routes/organizations/$slug/index'
+import { Route as DashboardSwarmsIndexRouteImport } from './routes/dashboard/swarms/index'
 import { Route as DashboardSettingsIndexRouteImport } from './routes/dashboard/settings/index'
 import { Route as DashboardOrganizationsIndexRouteImport } from './routes/dashboard/organizations/index'
 import { Route as DashboardAgentsIndexRouteImport } from './routes/dashboard/agents/index'
 import { Route as USlugUsernameRouteImport } from './routes/u/$slug/$username'
 import { Route as OrganizationsSlugUsernameRouteImport } from './routes/organizations/$slug/$username'
+import { Route as DashboardSwarmsSwarmIdRouteImport } from './routes/dashboard/swarms/$swarmId'
 import { Route as DashboardSettingsViewRouteImport } from './routes/dashboard/settings/$view'
 import { Route as DashboardOrganizationsSlugRouteImport } from './routes/dashboard/organizations/$slug'
 import { Route as DashboardAgentsAgentIdRouteImport } from './routes/dashboard/agents/$agentId'
@@ -106,6 +109,11 @@ const DeviceApproveRoute = DeviceApproveRouteImport.update({
   path: '/device/approve',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardSwarmsRoute = DashboardSwarmsRouteImport.update({
+  id: '/swarms',
+  path: '/swarms',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const DashboardDiscoverRoute = DashboardDiscoverRouteImport.update({
   id: '/discover',
   path: '/discover',
@@ -157,6 +165,11 @@ const OrganizationsSlugIndexRoute = OrganizationsSlugIndexRouteImport.update({
   path: '/organizations/$slug/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardSwarmsIndexRoute = DashboardSwarmsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => DashboardSwarmsRoute,
+} as any)
 const DashboardSettingsIndexRoute = DashboardSettingsIndexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
@@ -184,6 +197,11 @@ const OrganizationsSlugUsernameRoute =
     path: '/organizations/$slug/$username',
     getParentRoute: () => rootRouteImport,
   } as any)
+const DashboardSwarmsSwarmIdRoute = DashboardSwarmsSwarmIdRouteImport.update({
+  id: '/$swarmId',
+  path: '/$swarmId',
+  getParentRoute: () => DashboardSwarmsRoute,
+} as any)
 const DashboardSettingsViewRoute = DashboardSettingsViewRouteImport.update({
   id: '/settings/$view',
   path: '/settings/$view',
@@ -219,6 +237,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/connection-requests': typeof DashboardConnectionRequestsRoute
   '/dashboard/connections': typeof DashboardConnectionsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
+  '/dashboard/swarms': typeof DashboardSwarmsRouteWithChildren
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -226,11 +245,13 @@ export interface FileRoutesByFullPath {
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
   '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
+  '/dashboard/swarms/$swarmId': typeof DashboardSwarmsSwarmIdRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
   '/dashboard/organizations/': typeof DashboardOrganizationsIndexRoute
   '/dashboard/settings/': typeof DashboardSettingsIndexRoute
+  '/dashboard/swarms/': typeof DashboardSwarmsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
 }
@@ -257,11 +278,13 @@ export interface FileRoutesByTo {
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
   '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
+  '/dashboard/swarms/$swarmId': typeof DashboardSwarmsSwarmIdRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents': typeof DashboardAgentsIndexRoute
   '/dashboard/organizations': typeof DashboardOrganizationsIndexRoute
   '/dashboard/settings': typeof DashboardSettingsIndexRoute
+  '/dashboard/swarms': typeof DashboardSwarmsIndexRoute
   '/organizations/$slug': typeof OrganizationsSlugIndexRoute
   '/u/$slug': typeof USlugIndexRoute
 }
@@ -284,6 +307,7 @@ export interface FileRoutesById {
   '/dashboard/connection-requests': typeof DashboardConnectionRequestsRoute
   '/dashboard/connections': typeof DashboardConnectionsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
+  '/dashboard/swarms': typeof DashboardSwarmsRouteWithChildren
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -291,11 +315,13 @@ export interface FileRoutesById {
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
   '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
+  '/dashboard/swarms/$swarmId': typeof DashboardSwarmsSwarmIdRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
   '/dashboard/organizations/': typeof DashboardOrganizationsIndexRoute
   '/dashboard/settings/': typeof DashboardSettingsIndexRoute
+  '/dashboard/swarms/': typeof DashboardSwarmsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
 }
@@ -319,6 +345,7 @@ export interface FileRouteTypes {
     | '/dashboard/connection-requests'
     | '/dashboard/connections'
     | '/dashboard/discover'
+    | '/dashboard/swarms'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -326,11 +353,13 @@ export interface FileRouteTypes {
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
     | '/dashboard/settings/$view'
+    | '/dashboard/swarms/$swarmId'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents/'
     | '/dashboard/organizations/'
     | '/dashboard/settings/'
+    | '/dashboard/swarms/'
     | '/organizations/$slug/'
     | '/u/$slug/'
   fileRoutesByTo: FileRoutesByTo
@@ -357,11 +386,13 @@ export interface FileRouteTypes {
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
     | '/dashboard/settings/$view'
+    | '/dashboard/swarms/$swarmId'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents'
     | '/dashboard/organizations'
     | '/dashboard/settings'
+    | '/dashboard/swarms'
     | '/organizations/$slug'
     | '/u/$slug'
   id:
@@ -383,6 +414,7 @@ export interface FileRouteTypes {
     | '/dashboard/connection-requests'
     | '/dashboard/connections'
     | '/dashboard/discover'
+    | '/dashboard/swarms'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -390,11 +422,13 @@ export interface FileRouteTypes {
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
     | '/dashboard/settings/$view'
+    | '/dashboard/swarms/$swarmId'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents/'
     | '/dashboard/organizations/'
     | '/dashboard/settings/'
+    | '/dashboard/swarms/'
     | '/organizations/$slug/'
     | '/u/$slug/'
   fileRoutesById: FileRoutesById
@@ -512,6 +546,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeviceApproveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard/swarms': {
+      id: '/dashboard/swarms'
+      path: '/swarms'
+      fullPath: '/dashboard/swarms'
+      preLoaderRoute: typeof DashboardSwarmsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/dashboard/discover': {
       id: '/dashboard/discover'
       path: '/discover'
@@ -582,6 +623,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrganizationsSlugIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard/swarms/': {
+      id: '/dashboard/swarms/'
+      path: '/'
+      fullPath: '/dashboard/swarms/'
+      preLoaderRoute: typeof DashboardSwarmsIndexRouteImport
+      parentRoute: typeof DashboardSwarmsRoute
+    }
     '/dashboard/settings/': {
       id: '/dashboard/settings/'
       path: '/settings'
@@ -616,6 +664,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/organizations/$slug/$username'
       preLoaderRoute: typeof OrganizationsSlugUsernameRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/dashboard/swarms/$swarmId': {
+      id: '/dashboard/swarms/$swarmId'
+      path: '/$swarmId'
+      fullPath: '/dashboard/swarms/$swarmId'
+      preLoaderRoute: typeof DashboardSwarmsSwarmIdRouteImport
+      parentRoute: typeof DashboardSwarmsRoute
     }
     '/dashboard/settings/$view': {
       id: '/dashboard/settings/$view'
@@ -655,6 +710,20 @@ const DashboardAgentsRouteWithChildren = DashboardAgentsRoute._addFileChildren(
   DashboardAgentsRouteChildren,
 )
 
+interface DashboardSwarmsRouteChildren {
+  DashboardSwarmsSwarmIdRoute: typeof DashboardSwarmsSwarmIdRoute
+  DashboardSwarmsIndexRoute: typeof DashboardSwarmsIndexRoute
+}
+
+const DashboardSwarmsRouteChildren: DashboardSwarmsRouteChildren = {
+  DashboardSwarmsSwarmIdRoute: DashboardSwarmsSwarmIdRoute,
+  DashboardSwarmsIndexRoute: DashboardSwarmsIndexRoute,
+}
+
+const DashboardSwarmsRouteWithChildren = DashboardSwarmsRoute._addFileChildren(
+  DashboardSwarmsRouteChildren,
+)
+
 interface DashboardRouteChildren {
   DashboardAccountRoute: typeof DashboardAccountRoute
   DashboardAgentsRoute: typeof DashboardAgentsRouteWithChildren
@@ -663,6 +732,7 @@ interface DashboardRouteChildren {
   DashboardConnectionRequestsRoute: typeof DashboardConnectionRequestsRoute
   DashboardConnectionsRoute: typeof DashboardConnectionsRoute
   DashboardDiscoverRoute: typeof DashboardDiscoverRoute
+  DashboardSwarmsRoute: typeof DashboardSwarmsRouteWithChildren
   DashboardIndexRoute: typeof DashboardIndexRoute
   DashboardOrganizationsSlugRoute: typeof DashboardOrganizationsSlugRoute
   DashboardSettingsViewRoute: typeof DashboardSettingsViewRoute
@@ -678,6 +748,7 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardConnectionRequestsRoute: DashboardConnectionRequestsRoute,
   DashboardConnectionsRoute: DashboardConnectionsRoute,
   DashboardDiscoverRoute: DashboardDiscoverRoute,
+  DashboardSwarmsRoute: DashboardSwarmsRouteWithChildren,
   DashboardIndexRoute: DashboardIndexRoute,
   DashboardOrganizationsSlugRoute: DashboardOrganizationsSlugRoute,
   DashboardSettingsViewRoute: DashboardSettingsViewRoute,

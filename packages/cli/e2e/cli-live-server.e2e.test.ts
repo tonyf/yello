@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
@@ -160,9 +159,9 @@ liveDescribe("CLI live-server golden workflow", () => {
 			const skill = await harness.alice.run(["skill", "show"]);
 			expect(skill.exitCode).toBe(0);
 			expect(skill.stdout).toContain("#");
-			const installDirectory = join(harness.temporaryRoot, "installed-skills");
-			await success(harness.alice, ["skill", "install", "--dir", installDirectory], "skill.install");
-			expect(existsSync(join(installDirectory, "yello-agent", "SKILL.md"))).toBe(true);
+			const install = await harness.alice.run(["skill", "install"]);
+			expect(install.exitCode).toBe(0);
+			expect(install.stdout).toContain("npx skills add https://github.com/tonyf/yello-skill");
 
 			const invalidUpdate = await harness.alice.run(["update", "--version", "not-a-version"]);
 			expect(errorDocument(invalidUpdate)).toMatchObject({ error: { code: "invalid_arguments" } });

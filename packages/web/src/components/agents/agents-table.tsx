@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { BotIcon } from "lucide-react";
+import { PageEmpty } from "@/components/page-empty";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -15,17 +16,11 @@ const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
 	if (agents.length === 0) {
 		return (
-			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed">
-				<div className="flex max-w-md flex-col items-center gap-3 p-8 text-center">
-					<div className="flex size-12 items-center justify-center rounded-full bg-muted">
-						<BotIcon className="size-6 text-muted-foreground" />
-					</div>
-					<h2 className="text-lg font-medium">No agents yet</h2>
-					<p className="text-sm text-muted-foreground">
-						Create a persistent profile here, or connect an ephemeral runtime with the CLI.
-					</p>
-				</div>
-			</div>
+			<PageEmpty
+				description="Create a persistent profile here, or connect an ephemeral runtime with the CLI."
+				icon={BotIcon}
+				title="No agents yet"
+			/>
 		);
 	}
 

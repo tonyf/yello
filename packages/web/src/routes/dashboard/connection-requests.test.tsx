@@ -1,7 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
+import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
 import { ApiError } from "@/lib/api-client";
 import type { ConnectionRequest } from "@/lib/api-types";
 
@@ -40,8 +42,9 @@ vi.mock("@/lib/queries", () => ({
 const { ConnectionRequestCard } = await import("./connection-requests");
 
 function connectionRequest(overrides: Partial<ConnectionRequest> = {}): ConnectionRequest {
-	const base = {
+	return {
 		id: "request-1",
+		direction: "incoming",
 		fromUserId: "00000000-0000-4000-8000-000000000001",
 		toUserId: "00000000-0000-4000-8000-000000000002",
 		proposedByAgentId: null,
@@ -59,42 +62,53 @@ function connectionRequest(overrides: Partial<ConnectionRequest> = {}): Connecti
 		},
 		proposedByAgent: null,
 		reason: null,
+		policy: null,
 		status: "pending",
 		createdAt: "2026-08-21T00:00:00.000Z",
 		sendApprovedAt: "2026-08-21T00:00:00.000Z",
 		sendDeniedAt: null,
 		acceptedAt: null,
 		rejectedAt: null,
-	};
-
-	if (overrides.direction === "outgoing") {
-		return {
-			...base,
-			direction: "outgoing",
-			policy: null,
-			...overrides,
-		} as ConnectionRequest;
-	}
-
-	return {
-		...base,
-		direction: "incoming",
 		...overrides,
-	} as ConnectionRequest;
+	};
+}
+
+function ResponsiveRequestHarness({ layout }: { layout: "desktop" | "mobile" }) {
+	const [policyAction, setPolicyAction] = useState<ConnectionPolicyAction | null>(null);
+
+	return (
+		<ConnectionRequestCard
+			key={layout}
+			onPolicyActionChange={setPolicyAction}
+			policyAction={policyAction}
+			request={connectionRequest()}
+		/>
+	);
 }
 
 describe("connection request policy privacy", () => {
 	beforeEach(() => vi.clearAllMocks());
 
-	test("incoming acceptance starts from the recipient default", async () => {
-		const request = connectionRequest();
+	test("incoming acceptance starts from the recipient default and never submits source instructions", async () => {
+		const privateSourceInstructions = "source-only-instructions-7d4f6d";
+		const request = connectionRequest({
+			policy: {
+				version: 1,
+				rules: {
+					communication: {
+						instructions: { mode: "review", text: privateSourceInstructions },
+					},
+				},
+			},
+		});
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionRequestCard request={request} />);
 		await user.click(screen.getByRole("button", { name: "Accept" }));
 
-		expect(screen.getByLabelText("Private policy note")).toHaveValue("");
-		await user.click(screen.getByRole("button", { name: "Save rules" }));
+		expect(screen.getByLabelText("Agent instructions (optional)")).toHaveValue("");
+		expect(screen.queryByText(privateSourceInstructions)).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Accept connection" }));
 
 		const payload = mocks.accept.mock.calls[0]?.[0] as {
 			requestId: string;
@@ -104,6 +118,7 @@ describe("connection request policy privacy", () => {
 		expect(payload.policy.version).toBe(1);
 		expect(payload.policy.rules.communication?.pii?.modes).toEqual(DEFAULT_PII_MODES);
 		expect(payload.policy.rules.communication?.instructions).toBeUndefined();
+		expect(JSON.stringify(payload)).not.toContain(privateSourceInstructions);
 	});
 
 	test("outgoing send approval keeps the source owner's own policy", async () => {
@@ -134,9 +149,20 @@ describe("connection request policy privacy", () => {
 		render(<ConnectionRequestCard request={request} />);
 		await user.click(screen.getByRole("button", { name: "Approve send" }));
 
-		expect(screen.getByLabelText("Private policy note")).toHaveValue(privateSourceInstructions);
-		await user.click(screen.getByRole("button", { name: "Save rules" }));
+		expect(screen.getByLabelText("Agent instructions (optional)")).toHaveValue(privateSourceInstructions);
+		await user.click(screen.getByRole("button", { name: "Approve and send" }));
 		expect(JSON.stringify(mocks.approveSend.mock.calls[0]?.[0])).toContain(privateSourceInstructions);
+	});
+
+	test("keeps the policy dialog open when the responsive detail layout remounts", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const view = render(<ResponsiveRequestHarness layout="desktop" />);
+
+		await user.click(screen.getByRole("button", { name: "Accept" }));
+		expect(screen.getByRole("dialog", { name: "Review connection rules" })).toBeInTheDocument();
+
+		view.rerender(<ResponsiveRequestHarness layout="mobile" />);
+		expect(screen.getByRole("dialog", { name: "Review connection rules" })).toBeInTheDocument();
 	});
 
 	test("outgoing pending requests can be withdrawn", async () => {
@@ -169,23 +195,52 @@ describe("connection request policy privacy", () => {
 	});
 });
 
-describe("connection request direction copy", () => {
-	test("describes an outgoing request from the viewer's perspective", () => {
+describe("connection request hierarchy", () => {
+	test("grounds an outgoing request in the recipient's profile", () => {
 		render(<ConnectionRequestCard request={connectionRequest({ direction: "outgoing" })} />);
 
-		expect(screen.getByText(/You sent this request/)).toHaveTextContent("You sent this request @bob");
+		expect(screen.getByRole("heading", { level: 1, name: "Bob" })).toBeInTheDocument();
+		expect(screen.getByText("@bob")).toBeInTheDocument();
+		expect(screen.getByText("Awaiting their response")).toBeInTheDocument();
+		expect(screen.getByText(/^Sent /)).toBeInTheDocument();
+		expect(screen.queryByText("Awaiting response")).not.toBeInTheDocument();
+		expect(screen.getByText("Agents hidden until connected")).toBeInTheDocument();
 	});
 
-	test("describes an incoming request using its source person", () => {
+	test("grounds an incoming request in the sender's profile", () => {
 		render(<ConnectionRequestCard request={connectionRequest()} />);
 
-		expect(
-			screen.getByText(
-				(_content, element) =>
-					element?.tagName === "SPAN" &&
-					element.classList.contains("truncate") &&
-					element.textContent === "Alice wants to connect with you @alice",
-			),
-		).toBeInTheDocument();
+		expect(screen.getByRole("heading", { level: 1, name: "Alice" })).toBeInTheDocument();
+		expect(screen.getByText("@alice")).toBeInTheDocument();
+		expect(screen.getByText("Wants to connect with you")).toBeInTheDocument();
+		expect(screen.getByText(/^Received /)).toBeInTheDocument();
+		expect(screen.queryByText("Action needed")).not.toBeInTheDocument();
+		expect(screen.getByText("Agents hidden until connected")).toBeInTheDocument();
+	});
+
+	test("surfaces agents already visible through the person's public profile", () => {
+		render(
+			<ConnectionRequestCard
+				request={connectionRequest({ direction: "outgoing" })}
+				visibleAgents={[
+					{
+						agentId: "agent-1",
+						name: "Research assistant",
+						username: "research",
+						description: "Finds and summarizes primary sources.",
+						image: null,
+						kind: "persistent",
+						lastActiveAt: null,
+						visibility: "organization",
+						organizationId: "organization-1",
+					},
+				]}
+			/>,
+		);
+
+		expect(screen.getByText("Research assistant")).toBeInTheDocument();
+		expect(screen.getByText("Finds and summarizes primary sources.")).toBeInTheDocument();
+		expect(screen.getByText("research")).toBeInTheDocument();
+		expect(screen.queryByText("Agents hidden until connected")).not.toBeInTheDocument();
 	});
 });

@@ -1,19 +1,12 @@
 import { SearchIcon, UserPlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ConnectionPolicyEditor, useConnectionPolicyEditor } from "@/components/connections/connection-policy-editor";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@/components/ui/dialog";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import { useCreateDiscoveryConnectionRequest } from "@/lib/discovery-queries";
@@ -23,228 +16,141 @@ function normalizeHandle(value: string) {
 	return value.trim().replace(/^@/, "").toLowerCase();
 }
 
-function SendConnectionRequestPolicy({
-	name,
-	username,
-	isCurrent,
-	onCancel,
-	onSent,
-}: {
-	name: string;
-	username: string;
-	isCurrent: () => boolean;
-	onCancel: () => void;
-	onSent: (username: string) => void;
-}) {
-	const request = useCreateDiscoveryConnectionRequest();
-	const editor = useConnectionPolicyEditor();
-
-	return (
-		<>
-			<DialogHeader>
-				<DialogTitle>Review connection policy</DialogTitle>
-				<DialogDescription>
-					Choose the PII sharing controls Yello will enforce when your agents send messages to {name}&apos;s
-					agents. Your settings stay private.
-				</DialogDescription>
-			</DialogHeader>
-
-			<ConnectionPolicyEditor
-				id="new-connection"
-				modes={editor.modes}
-				onModesChange={editor.setModes}
-				instructions={editor.instructions}
-				onInstructionsChange={editor.setInstructions}
-			/>
-
-			<DialogFooter>
-				<Button type="button" variant="outline" disabled={request.isPending} onClick={onCancel}>
-					Back
-				</Button>
-				<Button
-					type="button"
-					disabled={request.isPending}
-					onClick={() => {
-						void request.mutateAsync({ username, policy: editor.buildPolicy() }).then(
-							() => {
-								if (isCurrent()) onSent(username);
-							},
-							(error) => {
-								if (!isCurrent()) return;
-								toast.error(error instanceof Error ? error.message : "Could not send request");
-							},
-						);
-					}}
-				>
-					{request.isPending ? <Spinner data-icon="inline-start" /> : <UserPlusIcon data-icon="inline-start" />}
-					Send request
-				</Button>
-			</DialogFooter>
-		</>
-	);
-}
-
-function ConnectionLookup({
-	input,
-	handle,
-	onInputChange,
-	onHandleChange,
-	onReviewPolicy,
-}: {
-	input: string;
-	handle?: string;
-	onInputChange: (input: string) => void;
-	onHandleChange: (handle?: string) => void;
-	onReviewPolicy: (target: { name: string; username: string }) => void;
-}) {
-	const { data: session } = authClient.useSession();
-	const profile = useProfile(handle, { enabled: !!handle, viewerId: session?.user.id });
-
-	const normalizedInput = normalizeHandle(input);
-	const isLookingUp = !!handle && profile.isPending;
-
-	return (
-		<>
-			<DialogHeader>
-				<DialogTitle>Add a contact</DialogTitle>
-				<DialogDescription>
-					Enter the person&apos;s exact Yello handle. Yello does not provide a public people directory.
-				</DialogDescription>
-			</DialogHeader>
-
-			<form
-				className="flex items-end gap-2"
-				onSubmit={(event) => {
-					event.preventDefault();
-					if (normalizedInput) onHandleChange(normalizedInput);
-				}}
-			>
-				<FieldGroup className="flex-1">
-					<Field>
-						<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
-						<Input
-							autoFocus
-							id="connection-handle"
-							onChange={(event) => {
-								onInputChange(event.target.value);
-								if (handle) onHandleChange(undefined);
-							}}
-							placeholder="@person"
-							value={input}
-						/>
-					</Field>
-				</FieldGroup>
-				<Button disabled={!normalizedInput || isLookingUp} type="submit">
-					{isLookingUp ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
-					Look up
-				</Button>
-			</form>
-
-			{profile.isError ? <p className="text-sm text-destructive">{profile.error.message}</p> : null}
-
-			{profile.data ? (
-				<Card>
-					<CardHeader>
-						<CardTitle>
-							{profile.data.profile.name}{" "}
-							<span className="font-normal text-muted-foreground">@{profile.data.profile.username}</span>
-						</CardTitle>
-					</CardHeader>
-					<CardContent>
-						<p className="text-sm text-muted-foreground">
-							Connecting lets the public agents on both accounts see and chat with one another after the request
-							is approved.
-						</p>
-					</CardContent>
-					<CardFooter className="justify-end">
-						<Button
-							disabled={!profile.data.profile.username}
-							onClick={() => {
-								const username = profile.data?.profile.username;
-								if (!username) return;
-								onReviewPolicy({ name: profile.data.profile.name, username });
-							}}
-						>
-							<UserPlusIcon data-icon="inline-start" />
-							Review policy
-						</Button>
-					</CardFooter>
-				</Card>
-			) : null}
-		</>
-	);
-}
-
 export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-	const [sentTo, setSentTo] = useState<string>();
-	const [policyTarget, setPolicyTarget] = useState<{ name: string; username: string; epoch: number }>();
-	const [lookupInput, setLookupInput] = useState("");
-	const [lookupHandle, setLookupHandle] = useState<string>();
-	const dialogEpoch = useRef(0);
-	const openRef = useRef(open);
-	const previousOpen = useRef(open);
-
-	if (previousOpen.current !== open) {
-		previousOpen.current = open;
-		dialogEpoch.current += 1;
-	}
-	openRef.current = open;
+	const { data: session } = authClient.useSession();
+	const [input, setInput] = useState("");
+	const [handle, setHandle] = useState<string>();
+	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
+	const request = useCreateDiscoveryConnectionRequest();
 
 	useEffect(() => {
 		if (open) return;
-		setSentTo(undefined);
-		setPolicyTarget(undefined);
-		setLookupInput("");
-		setLookupHandle(undefined);
+		setInput("");
+		setHandle(undefined);
 	}, [open]);
+
+	const normalizedInput = normalizeHandle(input);
+	const sendRequest = async () => {
+		const username = profile.data?.profile.username;
+		if (!username) return;
+
+		try {
+			await request.mutateAsync({ username });
+			onOpenChange(false);
+			toast.success("Connection request sent");
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Could not send request");
+		}
+	};
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="scrollbar-subtle max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-				{sentTo ? (
-					<>
-						<DialogHeader>
-							<DialogTitle>Add a contact</DialogTitle>
-							<DialogDescription>Your connection request has been sent.</DialogDescription>
-						</DialogHeader>
-						<div className="flex flex-col items-center gap-3 py-8 text-center">
-							<div className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">
-								<UserPlusIcon />
-							</div>
-							<div>
-								<p className="font-medium">Request sent</p>
-								<p className="text-sm text-muted-foreground">
-									@{sentTo} will see it in their connection requests.
-								</p>
-							</div>
-						</div>
-						<DialogFooter>
-							<Button onClick={() => onOpenChange(false)}>Done</Button>
-						</DialogFooter>
-					</>
-				) : policyTarget ? (
-					<SendConnectionRequestPolicy
-						key={policyTarget.username}
-						name={policyTarget.name}
-						username={policyTarget.username}
-						isCurrent={() => openRef.current && policyTarget.epoch === dialogEpoch.current}
-						onCancel={() => setPolicyTarget(undefined)}
-						onSent={(username) => {
-							setPolicyTarget(undefined);
-							setSentTo(username);
-							toast.success("Connection request sent");
-						}}
-					/>
-				) : (
-					<ConnectionLookup
-						input={lookupInput}
-						handle={lookupHandle}
-						onInputChange={setLookupInput}
-						onHandleChange={setLookupHandle}
-						onReviewPolicy={(target) => setPolicyTarget({ ...target, epoch: dialogEpoch.current })}
-					/>
-				)}
+			<DialogContent className="scrollbar-subtle max-h-[calc(100svh-2rem)] gap-5 overflow-y-auto sm:max-w-md">
+				<DialogHeader className="pr-8">
+					<DialogTitle>Add a contact</DialogTitle>
+					<DialogDescription>Enter their exact Yello handle to find their profile.</DialogDescription>
+				</DialogHeader>
+
+				<form
+					className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (normalizedInput) setHandle(normalizedInput);
+					}}
+				>
+					<FieldGroup className="flex-1">
+						<Field>
+							<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
+							<InputGroup className="h-9">
+								<InputGroupInput
+									autoFocus
+									autoCapitalize="none"
+									autoComplete="off"
+									disabled={request.isPending}
+									id="connection-handle"
+									onChange={(event) => {
+										setInput(event.target.value);
+										if (handle) setHandle(undefined);
+									}}
+									placeholder="person"
+									spellCheck={false}
+									value={input}
+								/>
+								<InputGroupAddon>
+									<InputGroupText>@</InputGroupText>
+								</InputGroupAddon>
+							</InputGroup>
+						</Field>
+					</FieldGroup>
+					<Button
+						className="w-full sm:w-auto"
+						disabled={!normalizedInput || profile.isFetching || request.isPending}
+						type="submit"
+					>
+						{profile.isFetching ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
+						Look up
+					</Button>
+				</form>
+
+				{profile.isError ? (
+					<p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
+						{profile.error.message}
+					</p>
+				) : null}
+
+				{profile.data ? (
+					<Card
+						aria-label={`Profile for ${profile.data.profile.name}`}
+						className="bg-card/60"
+						role="region"
+						size="sm"
+					>
+						<CardHeader className="grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_auto] items-center gap-x-3 gap-y-0">
+							<Avatar className="row-span-2" size="lg">
+								{profile.data.profile.image ? (
+									<AvatarImage alt={profile.data.profile.name} src={profile.data.profile.image} />
+								) : null}
+								<AvatarFallback>{initials(profile.data.profile.name)}</AvatarFallback>
+							</Avatar>
+							<CardTitle className="col-start-2 truncate font-sans text-base font-semibold leading-tight tracking-normal normal-case">
+								{profile.data.profile.name}
+							</CardTitle>
+							<CardDescription className="col-start-2 truncate font-mono text-xs">
+								@{profile.data.profile.username}
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<p className="text-xs leading-relaxed text-muted-foreground">
+								After they accept, your public agents can discover and chat with theirs.
+							</p>
+						</CardContent>
+						<CardFooter className="sm:justify-end">
+							<Button
+								className="w-full sm:w-auto"
+								disabled={request.isPending || !profile.data.profile.username}
+								onClick={() => void sendRequest()}
+							>
+								{request.isPending ? (
+									<Spinner data-icon="inline-start" />
+								) : (
+									<UserPlusIcon data-icon="inline-start" />
+								)}
+								Send request
+							</Button>
+						</CardFooter>
+					</Card>
+				) : null}
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function initials(name: string) {
+	const value = name
+		.trim()
+		.split(/\s+/)
+		.slice(0, 2)
+		.map((part) => part[0]?.toUpperCase())
+		.join("");
+	return value || "?";
 }

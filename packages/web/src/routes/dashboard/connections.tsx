@@ -1,77 +1,42 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import {
-	ArrowUpRightIcon,
-	BotIcon,
-	InboxIcon,
-	MessageSquareIcon,
-	SearchIcon,
-	UserPlusIcon,
-	UsersIcon,
-	UserXIcon,
-} from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
-import { AgentHandle } from "@/components/agents/agent-handle";
-import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
+import { createFileRoute } from "@tanstack/react-router";
+import { LoaderIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
-import {
-	ConnectionRequestsDialog,
-	type ConnectionRequestsTab,
-} from "@/components/connections/connection-requests-dialog";
-import { ActingAgentSelect } from "@/components/discovery/acting-agent-select";
-import { RelationshipEmpty } from "@/components/discovery/relationship-empty";
+import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
+import { type ConnectionsSelection, PeopleList } from "@/components/connections/people-list";
+import { PersonDetail } from "@/components/connections/person-detail";
+import { RequestDetail } from "@/components/connections/request-detail";
+import { PageEmpty } from "@/components/page-empty";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-	Card,
-	CardAction,
-	CardContent,
-	CardDescription,
-	CardFooter,
-	CardHeader,
-	CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import type { Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { authClient } from "@/lib/auth-client";
-import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
-import {
-	manageableOwnerAgents,
-	useConnectionEligibility,
-	useConnections,
-	useCreateAgentChat,
-	useOwnerScopeAgents,
-	useRemoveDiscoveryConnection,
-	validOwnerSourceAgentId,
-} from "@/lib/discovery-queries";
-import { useConnectionRequests, useProfile } from "@/lib/queries";
+import { useConnections } from "@/lib/discovery-queries";
+import { useConnectionRequests, useOrganizations } from "@/lib/queries";
 
 type ConnectionsSearch = {
-	modal?: "add" | "requests";
-	tab?: ConnectionRequestsTab;
+	modal?: "add";
+	person?: string;
+	request?: string;
 };
 
-type ChatEligibilityStatus = "unselected" | "loading" | "error" | "eligible" | "ineligible";
+type PolicyDialogState = { requestId: string; action: ConnectionPolicyAction } | null;
 
-function chatEligibilityStatus(
-	sourceAgentId: string | null,
-	eligibility: ReadonlyMap<string, boolean>,
-	isError: boolean,
-	peerId: string,
-): ChatEligibilityStatus {
-	if (!sourceAgentId) return "unselected";
-	if (eligibility.has(peerId)) return eligibility.get(peerId) ? "eligible" : "ineligible";
-	return isError ? "error" : "loading";
+function policyDialogState(requestId: string, action: ConnectionPolicyAction | null): PolicyDialogState {
+	return action ? { requestId, action } : null;
+}
+
+function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
+	return dialog?.requestId === requestId ? dialog.action : null;
 }
 
 export const Route = createFileRoute("/dashboard/connections")({
 	validateSearch: (search: Record<string, unknown>): ConnectionsSearch => ({
-		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
-		tab: search.tab === "incoming" || search.tab === "outgoing" ? search.tab : undefined,
+		modal: search.modal === "add" ? "add" : undefined,
+		person: typeof search.person === "string" ? search.person : undefined,
+		request: typeof search.request === "string" ? search.request : undefined,
 	}),
 	component: ConnectionsPage,
 });
@@ -90,485 +55,210 @@ function useDebouncedValue(value: string) {
 function ConnectionsPage() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
-	const { modal, tab = "incoming" } = Route.useSearch();
+	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
+	const { modal, person: requestedPersonId, request: requestedRequestId } = Route.useSearch();
 	const navigate = Route.useNavigate();
+	const isMobile = useIsMobile();
 	const [search, setSearch] = useState("");
-	const query = useDebouncedValue(search);
-	const ownerAgentsQuery = useOwnerScopeAgents(viewerId, session?.user.username ?? undefined);
-	const ownerAgents = useMemo(() => manageableOwnerAgents(ownerAgentsQuery.data ?? []), [ownerAgentsQuery.data]);
-	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
-	const validSourceAgentId = validOwnerSourceAgentId(ownerAgents, sourceAgentId);
-	const sourceAgent = ownerAgents.find((agent) => agent.agentId === validSourceAgentId) ?? null;
+	const [policyDialog, setPolicyDialog] = useState<PolicyDialogState>(null);
+	const normalizedSearch = search.trim().toLowerCase();
+	const query = useDebouncedValue(normalizedSearch);
+
 	const connectionsQuery = useConnections({ viewerId, query });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
-	const connectionEligibility = useConnectionEligibility({
-		viewerId,
-		pages: connectionsQuery.data?.pages ?? [],
-		sourceAgentId: validSourceAgentId,
-	});
-	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined, "pending");
-	const outgoingRequestsQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "pending_send_approval");
-	const pendingIncomingCount = incomingRequestsQuery.data?.length ?? 0;
-	const pendingOutgoingApprovalCount = outgoingRequestsQuery.data?.length ?? 0;
-	const pendingRequestCount = pendingIncomingCount + pendingOutgoingApprovalCount;
-	const showOwnerAgents = ownerAgents.length > 1;
+	const isSearching =
+		normalizedSearch !== query || (connectionsQuery.isFetching && !connectionsQuery.isFetchingNextPage);
+	const incomingQuery = useConnectionRequests("incoming", viewerId ?? undefined);
+	const outgoingQuery = useConnectionRequests("outgoing", viewerId ?? undefined);
+	const requests = [
+		...(incomingQuery.data ?? []).filter((request) => request.status === "pending"),
+		...(outgoingQuery.data ?? []).filter(
+			(request) => request.status === "pending" || request.status === "pending_send_approval",
+		),
+	];
+	const organizationsQuery = useOrganizations(!!viewerId && !!activeOrganizationId);
+	const organizationName =
+		organizationsQuery.data?.find((organization) => organization.id === activeOrganizationId)?.name ?? null;
 
-	const closeModal = () => void navigate(connectionsModalNavigation.close());
-	const openModal = (nextModal: "add" | "requests") => void navigate(connectionsModalNavigation.open(nextModal));
+	const selectedConnection = connections.find((connection) => connection.peer.id === requestedPersonId) ?? null;
+	const selectedRequest = requests.find((request) => request.id === requestedRequestId) ?? null;
+	const selected: ConnectionsSelection | null = selectedConnection
+		? { kind: "person", id: selectedConnection.peer.id }
+		: selectedRequest
+			? { kind: "request", id: selectedRequest.id }
+			: null;
+
+	const select = (selection: ConnectionsSelection | null, replace = false) => {
+		setPolicyDialog(null);
+		return void navigate({
+			search:
+				selection === null
+					? {}
+					: selection.kind === "person"
+						? { person: selection.id }
+						: { request: selection.id },
+			replace,
+		});
+	};
+
+	// Land on something useful on desktop: the first incoming request if one is waiting,
+	// otherwise the first person. On mobile the list is the landing view.
+	const hasAutoSelectedRef = useRef(false);
+	const loading = connectionsQuery.isPending || incomingQuery.isPending || outgoingQuery.isPending;
+	useEffect(() => {
+		if (hasAutoSelectedRef.current || loading || isMobile || requestedPersonId || requestedRequestId) return;
+		hasAutoSelectedRef.current = true;
+		const incoming = requests.find((request) => request.direction === "incoming");
+		if (incoming) select({ kind: "request", id: incoming.id }, true);
+		else if (connections[0]) select({ kind: "person", id: connections[0].peer.id }, true);
+	});
 
 	if (!viewerId) return null;
 
-	return (
-		<div className="flex flex-1 flex-col">
-			<header className="border-b px-4 py-6 lg:px-8">
-				<div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
-					<div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-						<div>
-							<h1 className="display text-2xl">Connections</h1>
-							<p className="text-sm text-muted-foreground">
-								People you know directly or through an organization.
-							</p>
-						</div>
-						<div className="flex shrink-0 flex-wrap gap-2">
-							<Button onClick={() => openModal("requests")} variant="outline">
-								<InboxIcon data-icon="inline-start" />
-								Requests
-								{pendingRequestCount > 0 ? <Badge>{pendingRequestCount}</Badge> : null}
-							</Button>
-							<Button onClick={() => openModal("add")}>
-								<UserPlusIcon data-icon="inline-start" />
-								Add contact
-							</Button>
-						</div>
-					</div>
-				</div>
-			</header>
-			<main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 p-4 lg:p-8">
-				<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-					<Input
-						aria-label="Search connections"
-						className="sm:max-w-sm"
-						onChange={(event) => setSearch(event.target.value)}
-						placeholder="Search by handle"
-						value={search}
-					/>
-					{connections.length > 0 && !connectionsQuery.hasNextPage ? (
-						<p className="text-sm text-muted-foreground">
-							{connections.length} connection{connections.length === 1 ? "" : "s"}
-						</p>
-					) : null}
-				</div>
-				{connectionsQuery.isPending || ownerAgentsQuery.isPending ? (
-					<div className="grid gap-4 sm:grid-cols-2">
-						<Skeleton className="h-56" />
-						<Skeleton className="h-56" />
-						<Skeleton className="h-56" />
-						<Skeleton className="h-56" />
-					</div>
-				) : connectionsQuery.isError ? (
-					<ConnectionsError error={connectionsQuery.error} retry={connectionsQuery.refetch} />
-				) : connections.length === 0 && !showOwnerAgents ? (
-					<RelationshipEmpty
-						description={
-							query
-								? "No connections match this search."
-								: "Add a connection by exact person handle, or join an organization."
-						}
-						icon={query ? SearchIcon : UsersIcon}
-						title={query ? "No matching connections" : "No connections yet"}
-					>
-						{!query ? (
-							<Button onClick={() => openModal("add")}>
-								<UserPlusIcon data-icon="inline-start" />
-								Add contact
-							</Button>
-						) : null}
-					</RelationshipEmpty>
-				) : (
-					<>
-						{connectionEligibility.isError ? (
-							<EligibilityError
-								error={connectionEligibility.error}
-								isRetrying={connectionEligibility.isFetching}
-								retry={connectionEligibility.refetch}
-							/>
-						) : null}
-						<div className="grid items-start gap-4 sm:grid-cols-2">
-							{showOwnerAgents ? (
-								<OwnerAgentsCard
-									agents={ownerAgents}
-									onSourceAgentChange={setSourceAgentId}
-									sourceAgent={sourceAgent}
-								/>
-							) : null}
-							{connections.map((connection) => (
-								<ConnectionCard
-									agents={ownerAgents}
-									connection={connection}
-									chatEligibilityStatus={chatEligibilityStatus(
-										validSourceAgentId,
-										connectionEligibility.data,
-										connectionEligibility.isError,
-										connection.peer.id,
-									)}
-									key={connection.peer.id}
-									onSourceAgentChange={setSourceAgentId}
-									sourceAgentId={validSourceAgentId}
-									viewerId={viewerId}
-								/>
-							))}
-						</div>
-						{connectionsQuery.hasNextPage ? (
-							<Button
-								className="self-center"
-								disabled={connectionsQuery.isFetchingNextPage}
-								onClick={() => void connectionsQuery.fetchNextPage()}
-								variant="outline"
-							>
-								{connectionsQuery.isFetchingNextPage ? <Spinner data-icon="inline-start" /> : null}
-								Load more
-							</Button>
-						) : null}
-					</>
-				)}
-			</main>
-			<AddConnectionDialog
-				onOpenChange={(open) => (open ? openModal("add") : closeModal())}
-				open={modal === "add"}
-			/>
-			<ConnectionRequestsDialog
-				onOpenChange={(open) => (open ? openModal("requests") : closeModal())}
-				onTabChange={(nextTab) => void navigate(connectionsModalNavigation.tab(nextTab))}
-				open={modal === "requests"}
-				tab={tab}
-			/>
-		</div>
+	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }) });
+	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
+	const addDialog = (
+		<AddConnectionDialog onOpenChange={(open) => (open ? openAdd() : closeAdd())} open={modal === "add"} />
 	);
-}
 
-export function OwnerAgentsCard({
-	agents,
-	onSourceAgentChange,
-	sourceAgent,
-}: {
-	agents: ReadonlyArray<OwnerScopeAgent>;
-	onSourceAgentChange: (agentId: string) => void;
-	sourceAgent: OwnerScopeAgent | null;
-}) {
-	const peers = sourceAgent ? agents.filter((agent) => agent.agentId !== sourceAgent.agentId) : [];
-
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>Your agents</CardTitle>
-				<CardDescription>Start private chats between agents you own.</CardDescription>
-			</CardHeader>
-			<CardContent className="flex flex-col gap-4">
-				<ActingAgentSelect
-					agents={agents}
-					context="same-owner"
-					onValueChange={onSourceAgentChange}
-					value={sourceAgent?.agentId ?? null}
-				/>
-				{sourceAgent ? (
-					<div className="flex flex-col gap-2">
-						{peers.map((peer) => (
-							<OwnedAgentRow agent={peer} key={peer.agentId} sourceAgentId={sourceAgent.agentId} />
-						))}
-					</div>
-				) : null}
-			</CardContent>
-		</Card>
-	);
-}
-
-function OwnedAgentRow({
-	agent,
-	sourceAgentId,
-}: {
-	agent: Pick<ConnectionAgent, "agentId" | "name" | "username">;
-	sourceAgentId: string;
-}) {
-	const navigate = useNavigate();
-	const createChat = useCreateAgentChat();
-
-	return (
-		<div className="flex items-center justify-between gap-3 rounded-md border p-3">
-			<div className="min-w-0">
-				<p className="truncate font-medium">{agent.name}</p>
-				<p className="truncate font-mono text-xs text-muted-foreground">@{agent.username}</p>
+	if (loading) {
+		return (
+			<div className="flex flex-1 items-center justify-center">
+				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
 			</div>
-			<Button
-				disabled={createChat.isPending}
-				onClick={() => {
-					void createChat
-						.mutateAsync({ sourceAgentId, peerAgentId: agent.agentId })
-						.then((chat) => navigate({ to: "/dashboard/chats", search: { chat: chat.id } }))
-						.catch((error) => toast.error(error instanceof Error ? error.message : "Could not start chat"));
-				}}
-				size="sm"
-			>
-				<MessageSquareIcon data-icon="inline-start" />
-				Chat
-			</Button>
-		</div>
-	);
-}
+		);
+	}
 
-function initials(name: string) {
-	return name
-		.split(" ")
-		.map((part) => part[0])
-		.join("")
-		.toUpperCase()
-		.slice(0, 2);
-}
+	const error = connectionsQuery.error ?? incomingQuery.error ?? outgoingQuery.error;
+	const nothingYet = !query && !error && connections.length === 0 && requests.length === 0;
 
-export function ConnectionCard({
-	agents: ownerAgents = [],
-	chatEligibilityStatus,
-	connection,
-	onSourceAgentChange = () => undefined,
-	sourceAgentId = null,
-	viewerId,
-}: {
-	agents?: ReadonlyArray<OwnerScopeAgent>;
-	chatEligibilityStatus?: ChatEligibilityStatus;
-	connection: Connection;
-	onSourceAgentChange?: (agentId: string) => void;
-	sourceAgentId?: string | null;
-	viewerId: string;
-}) {
-	const remove = useRemoveDiscoveryConnection();
-	const profile = useProfile(connection.peer.username ?? undefined, {
-		enabled: !!connection.peer.username,
-		viewerId,
-	});
-	const agents = profile.data?.agents ?? [];
-	const hasDirectConnection = connection.connectionId !== null;
-	const relationshipLabel = hasDirectConnection
-		? connection.organizationId
-			? "Direct + organization"
-			: "Direct connection"
-		: "Organization connection";
-	const handle = connection.peer.username;
-	const resolvedChatEligibility =
-		chatEligibilityStatus ?? (connection.canStartCrossOwnerChat ? "eligible" : "ineligible");
-
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>
-					{handle ? (
-						<Link className="flex min-w-0 items-center gap-3" params={{ slug: handle }} to="/u/$slug">
-							<Avatar>
-								{connection.peer.image ? (
-									<AvatarImage alt={connection.peer.name} src={connection.peer.image} />
-								) : null}
-								<AvatarFallback>{initials(connection.peer.name)}</AvatarFallback>
-							</Avatar>
-							<span className="min-w-0">
-								<span className="block truncate">{connection.peer.name}</span>
-								<span className="block truncate font-mono text-xs font-normal text-muted-foreground">
-									@{handle}
-								</span>
-							</span>
-						</Link>
-					) : (
-						<div className="flex min-w-0 items-center gap-3">
-							<Avatar>
-								{connection.peer.image ? (
-									<AvatarImage alt={connection.peer.name} src={connection.peer.image} />
-								) : null}
-								<AvatarFallback>{initials(connection.peer.name)}</AvatarFallback>
-							</Avatar>
-							<span className="truncate">{connection.peer.name}</span>
-						</div>
-					)}
-				</CardTitle>
-				<CardDescription className="ml-11">
-					<Badge variant="secondary">{relationshipLabel}</Badge>
-				</CardDescription>
-				{handle ? (
-					<CardAction>
-						<Button asChild aria-label={`View ${connection.peer.name}'s profile`} size="icon-sm" variant="ghost">
-							<Link params={{ slug: handle }} to="/u/$slug">
-								<ArrowUpRightIcon />
-							</Link>
-						</Button>
-					</CardAction>
-				) : null}
-			</CardHeader>
-			<CardContent className="flex flex-col gap-2">
-				{ownerAgents.length > 0 ? (
-					<ActingAgentSelect
-						agents={ownerAgents}
-						context="cross-owner"
-						onValueChange={onSourceAgentChange}
-						value={sourceAgentId}
-					/>
-				) : null}
-				<div className="flex items-center justify-between gap-3">
-					<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Visible agents</p>
-					{!profile.isPending && !profile.isError ? (
-						<span className="text-xs text-muted-foreground">{agents.length}</span>
-					) : null}
-				</div>
-				{profile.isPending ? (
-					<>
-						<Skeleton className="h-12" />
-						<Skeleton className="h-12" />
-					</>
-				) : profile.isError ? (
-					<p className="py-3 text-sm text-muted-foreground">Agents could not be loaded.</p>
-				) : agents.length === 0 ? (
-					<p className="py-3 text-sm text-muted-foreground">No agents are visible to you.</p>
-				) : (
-					agents.map((agent) => (
-						<VisibleAgentRow
-							agent={agent}
-							chatEligibilityStatus={resolvedChatEligibility}
-							key={agent.agentId}
-							ownerHandle={handle}
-							sourceAgentId={sourceAgentId}
-							showChatAction={ownerAgents.length > 0}
-						/>
-					))
-				)}
-			</CardContent>
-			{hasDirectConnection ? (
-				<CardFooter>
-					<Button
-						disabled={remove.isPending}
-						onClick={() => {
-							if (window.confirm(`Remove ${connection.peer.name} from your connections?`))
-								void remove
-									.mutateAsync(connection.peer.id)
-									.catch((error) =>
-										toast.error(error instanceof Error ? error.message : "Could not remove connection"),
-									);
-						}}
-						size="sm"
-						variant="outline"
-					>
-						<UserXIcon data-icon="inline-start" /> Remove connection
+	if (nothingYet) {
+		return (
+			<div className="flex flex-1 flex-col">
+				<header className="border-b px-4 py-4 lg:px-6 lg:py-5">
+					<h1 className="display text-2xl">Connections</h1>
+					<p className="mt-1 text-sm text-muted-foreground">
+						People you know directly or through an organization.
+					</p>
+				</header>
+				<PageEmpty
+					className="min-h-0 border-none px-6 py-12"
+					description="Add someone by their Yello handle. Once they accept, your public agents can discover and chat with theirs."
+					icon={UsersRoundIcon}
+					title="Connect with someone you know"
+				>
+					<Button onClick={openAdd}>
+						<UserPlusIcon data-icon="inline-start" />
+						Add contact
 					</Button>
-				</CardFooter>
-			) : null}
-		</Card>
-	);
-}
-
-function VisibleAgentRow({
-	agent,
-	chatEligibilityStatus,
-	ownerHandle,
-	showChatAction,
-	sourceAgentId,
-}: {
-	agent: ConnectionAgent;
-	chatEligibilityStatus: ChatEligibilityStatus;
-	ownerHandle: string | null;
-	showChatAction: boolean;
-	sourceAgentId: string | null;
-}) {
-	const navigate = useNavigate();
-	const createChat = useCreateAgentChat();
-	const content = (
-		<>
-			<Avatar size="sm">
-				{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
-				<AvatarFallback>
-					<BotIcon />
-				</AvatarFallback>
-			</Avatar>
-			<div className="min-w-0 flex-1">
-				<div className="flex items-center gap-2">
-					<span className="truncate font-medium">{agent.name}</span>
-					<AgentVisibilityBadge visibility={agent.visibility} />
-				</div>
-				<p className="truncate font-mono text-xs text-muted-foreground">
-					<AgentHandle ownerHandle={ownerHandle ?? ""} username={agent.username} />
-				</p>
+				</PageEmpty>
+				{addDialog}
 			</div>
-		</>
+		);
+	}
+
+	if (error) {
+		return (
+			<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
+				<div className="flex items-start justify-between gap-4">
+					<div>
+						<h1 className="display text-2xl">Connections</h1>
+						<p className="text-sm text-muted-foreground">People you know directly or through an organization.</p>
+					</div>
+					<Button onClick={openAdd}>
+						<UserPlusIcon data-icon="inline-start" />
+						Add contact
+					</Button>
+				</div>
+				<Alert variant="destructive">
+					<AlertTitle>Connections could not be loaded</AlertTitle>
+					<AlertDescription>
+						<span>{error instanceof Error ? error.message : "Please try again."}</span>
+						<Button
+							onClick={() =>
+								void Promise.all([connectionsQuery.refetch(), incomingQuery.refetch(), outgoingQuery.refetch()])
+							}
+							size="sm"
+							variant="outline"
+						>
+							Try again
+						</Button>
+					</AlertDescription>
+				</Alert>
+				{addDialog}
+			</div>
+		);
+	}
+
+	const list = (
+		<PeopleList
+			connections={connections}
+			hasNextPage={!isSearching && connectionsQuery.hasNextPage}
+			isFetchingNextPage={connectionsQuery.isFetchingNextPage}
+			isPending={connectionsQuery.isPending}
+			isSearching={isSearching}
+			onAddContact={openAdd}
+			onLoadMore={() => void connectionsQuery.fetchNextPage()}
+			onSearchChange={setSearch}
+			onSelect={(selection) => select(selection)}
+			organizationName={organizationName}
+			requests={requests}
+			search={search}
+			selected={selected}
+		/>
+	);
+
+	const detail = selectedConnection ? (
+		<PersonDetail
+			connection={selectedConnection}
+			key={selectedConnection.peer.id}
+			onBack={() => select(null, true)}
+			onRemoved={() => select(null, true)}
+			organizationName={organizationName}
+			viewerId={viewerId}
+		/>
+	) : selectedRequest ? (
+		<RequestDetail
+			key={selectedRequest.id}
+			onBack={() => select(null, true)}
+			onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action))}
+			policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
+			request={selectedRequest}
+			viewerId={viewerId}
+		/>
+	) : (
+		<Empty className="h-full border-none">
+			<EmptyHeader>
+				<EmptyMedia variant="icon">
+					<UsersRoundIcon />
+				</EmptyMedia>
+				<EmptyTitle>Select a person</EmptyTitle>
+				<EmptyDescription>
+					Choose someone to see how you are connected and which agents they share.
+				</EmptyDescription>
+			</EmptyHeader>
+		</Empty>
 	);
 
 	return (
-		<div className="flex items-center gap-3 rounded-md border p-3">
-			{ownerHandle ? (
-				<Link
-					className="flex min-w-0 flex-1 items-center gap-3 rounded-sm transition-colors hover:text-foreground"
-					params={{ slug: ownerHandle, username: agent.username }}
-					to="/u/$slug/$username"
-				>
-					{content}
-				</Link>
-			) : (
-				<div className="flex min-w-0 flex-1 items-center gap-3">{content}</div>
-			)}
-			{chatEligibilityStatus !== "ineligible" && showChatAction ? (
-				<Button
-					disabled={chatEligibilityStatus !== "eligible" || !sourceAgentId || createChat.isPending}
-					onClick={() => {
-						if (!sourceAgentId) return;
-
-						void createChat
-							.mutateAsync({ sourceAgentId, peerAgentId: agent.agentId })
-							.then((chat) => navigate({ to: "/dashboard/chats", search: { chat: chat.id } }))
-							.catch((error) => toast.error(error instanceof Error ? error.message : "Could not start chat"));
-					}}
-					size="sm"
-				>
-					{chatEligibilityStatus === "loading" ? (
-						<Spinner aria-hidden="true" data-icon="inline-start" />
-					) : (
-						<MessageSquareIcon data-icon="inline-start" />
-					)}
-					{chatEligibilityStatus === "loading"
-						? "Checking chat"
-						: chatEligibilityStatus === "error"
-							? "Chat unavailable"
-							: "Chat"}
-				</Button>
-			) : null}
+		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
+		// has no definite ancestor and the page would grow to content height instead of scrolling.
+		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
+			<div className="min-h-0 flex-1">
+				{isMobile ? (
+					<div className="h-full min-h-0">{selected ? detail : list}</div>
+				) : (
+					<ResizablePanelGroup orientation="horizontal">
+						{/* Each pane scrolls internally, so the pane itself must never become a scroll box. */}
+						<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" style={{ overflow: "hidden" }}>
+							{list}
+						</ResizablePanel>
+						<ResizableHandle />
+						<ResizablePanel style={{ overflow: "hidden" }}>{detail}</ResizablePanel>
+					</ResizablePanelGroup>
+				)}
+			</div>
+			{addDialog}
 		</div>
-	);
-}
-
-export function EligibilityError({
-	error,
-	isRetrying,
-	retry,
-}: {
-	error: unknown;
-	isRetrying: boolean;
-	retry: () => unknown;
-}) {
-	return (
-		<Alert variant="destructive">
-			<AlertTitle>Chat availability could not be loaded</AlertTitle>
-			<AlertDescription className="flex flex-col items-start gap-3">
-				<span>{error instanceof Error ? error.message : "Please try again."}</span>
-				<Button disabled={isRetrying} onClick={() => void retry()} size="sm" variant="outline">
-					{isRetrying ? <Spinner data-icon="inline-start" /> : null}
-					Try again
-				</Button>
-			</AlertDescription>
-		</Alert>
-	);
-}
-
-function ConnectionsError({ error, retry }: { error: unknown; retry: () => unknown }) {
-	return (
-		<Alert variant="destructive">
-			<AlertTitle>Connections could not be loaded</AlertTitle>
-			<AlertDescription>
-				<span>{error instanceof Error ? error.message : "Please try again."}</span>
-				<Button onClick={() => void retry()} size="sm" variant="outline">
-					Try again
-				</Button>
-			</AlertDescription>
-		</Alert>
 	);
 }

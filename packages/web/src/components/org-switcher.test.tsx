@@ -54,6 +54,7 @@ vi.mock("@/components/ui/sidebar", () => ({
 vi.mock("@/components/ui/dropdown-menu", () => ({
 	DropdownMenu: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 	DropdownMenuContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	DropdownMenuGroup: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 	DropdownMenuItem: ({ children, onSelect }: React.PropsWithChildren<{ onSelect?: () => void }>) => (
 		<button type="button" onClick={onSelect}>
 			{children}
@@ -93,7 +94,7 @@ describe("OrgSwitcher", () => {
 		const user = userEvent.setup();
 		render(<OrgSwitcher />);
 
-		await user.click(screen.getByRole("button", { name: "Personal" }));
+		await user.click(screen.getByRole("button", { name: /^Personal/ }));
 
 		await waitFor(() => expect(mocks.setActive).toHaveBeenCalledWith({ organizationId: null }));
 		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
@@ -104,7 +105,7 @@ describe("OrgSwitcher", () => {
 		const user = userEvent.setup();
 		render(<OrgSwitcher />);
 
-		await user.click(screen.getByRole("button", { name: "Personal" }));
+		await user.click(screen.getByRole("button", { name: /^Personal/ }));
 
 		await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Could not switch"));
 		expect(mocks.setOpenMobile).not.toHaveBeenCalled();

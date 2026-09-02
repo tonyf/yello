@@ -51,8 +51,14 @@ describe("relationship query cache scopes", () => {
 	});
 
 	it("isolates eligibility by selected source agent without changing the list key", () => {
-		expect(queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1)).not.toEqual(
-			queryKeys.connections.eligibility("viewer-a", "", 24, "agent-b", 1),
+		expect(queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1, ["peer-a"])).not.toEqual(
+			queryKeys.connections.eligibility("viewer-a", "", 24, "agent-b", 1, ["peer-a"]),
+		);
+	});
+
+	it("refreshes eligibility when the peers on a loaded page change", () => {
+		expect(queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1, ["peer-a"])).not.toEqual(
+			queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1, ["peer-a", "peer-b"]),
 		);
 	});
 

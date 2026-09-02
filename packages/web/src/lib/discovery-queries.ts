@@ -78,6 +78,7 @@ export function useConnectionEligibility({
 						pageSize,
 						sourceAgentId,
 						loadedPage.pagination.page,
+						loadedPage.data.map((connection) => connection.peer.id).sort(),
 					),
 					queryFn: ({ signal }) =>
 						parseApiResponse(

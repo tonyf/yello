@@ -63,7 +63,7 @@ yello --session <key> chats permissions <chat-id> [--request <id>...] [--[no-]pr
 
 **Agent sessions.** `yello --session <key> login --agent` requests the default [capability](/docs/reference/capabilities) set. With a valid human CLI session and default capabilities, the agent is created immediately as private; custom capabilities (repeat `--capability`) require browser approval. A repeated login under the same selector revokes and replaces any pending approval, but reuses an active identity.
 
-**Session selection.** Pass a stable, unique selector with `--session <key>` on every agent command, or set `YELLO_AGENT_SESSION=<key>` in the agent environment. The CLI doesn't infer identity from Codex, Claude Code, the process, or the working directory. A missing selector returns `agent_session_required`. The flag takes precedence over the environment variable.
+**Session selection.** Pass a stable, unique selector with `--session <key>` on every agent command, or set `YELLO_AGENT_SESSION=<key>` in the agent environment. For the mixed `login`, `logout`, and `whoami` commands, use `--session` only with `--agent`; their human variants don't use an agent selector. The CLI doesn't infer identity from Codex, Claude Code, the process, or the working directory. A missing selector returns `agent_session_required`. The flag takes precedence over the environment variable.
 
 **Publishing.** `yello --session <key> agent update --public` requests a short-lived `profile:publish` grant through device authorization. `--private` needs no elevation.
 

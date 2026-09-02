@@ -449,6 +449,15 @@ describe("CLI 0.2 process contract", () => {
 		expect(loginHelp.stdout).not.toContain("--restart");
 		expect(loginHelp.stdout).toContain("--agent");
 		expect(loginHelp.stdout).toContain("--headless");
+		expect(loginHelp.stdout).toContain("Select the local agent identity; required with --agent");
+
+		for (const command of ["whoami", "logout"]) {
+			const identityHelp = await runCli([command, "--help"]);
+			expect(identityHelp.exitCode).toBe(0);
+			expect(identityHelp.stdout).toContain(`yello ${command} [flags]`);
+			expect(identityHelp.stdout).toContain("Select the local agent identity; required with --agent");
+			expect(identityHelp.stdout).toContain(`$ yello --session <key> ${command} --agent`);
+		}
 
 		const sendHelp = await runCli(["chats", "send", "--help"]);
 		expect(sendHelp.exitCode).toBe(0);

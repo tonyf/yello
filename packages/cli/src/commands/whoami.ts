@@ -71,6 +71,8 @@ async function runAgentWhoami(pretty: boolean): Promise<void> {
 const whoamiCommand = define({
 	name: "whoami",
 	description: "Show the current human or agent identity",
+	examples: `$ yello whoami
+$ yello --session <key> whoami --agent`,
 	args: {
 		agent: { type: "boolean", description: "Show the current agent profile and capabilities", default: false },
 		pretty: prettyArg,

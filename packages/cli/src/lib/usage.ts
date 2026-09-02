@@ -34,7 +34,10 @@ const ROOT_CLUSTERS = [
 	["skill", "update"],
 ];
 
-const AGENT_COMMAND_ROOTS = new Set(["agent", "profile", "connections", "chats"]);
+type SessionHelp = "required" | "agent-mode";
+
+const AGENT_ONLY_COMMAND_ROOTS = new Set(["agent", "profile", "connections", "chats"]);
+const MIXED_AGENT_COMMAND_ROOTS = new Set(["login", "logout", "whoami"]);
 const COMMON_FLAGS = new Set(["help", "version"]);
 const INDENT = "  ";
 const GUTTER = 2;
@@ -42,8 +45,8 @@ const GUTTER = 2;
 export function renderHelp(ctx: HelpContext): string {
 	const bin = ctx.env.name ?? "yello";
 	const node = resolveNode(ctx);
-	const requiresSession = AGENT_COMMAND_ROOTS.has(ctx.commandPath[0] ?? "");
-	const path = usagePath(bin, ctx.commandPath, requiresSession);
+	const sessionHelp = commandSessionHelp(ctx.commandPath);
+	const path = usagePath(bin, ctx.commandPath, sessionHelp === "required");
 	const sections: string[][] = [];
 
 	if (ctx.commandPath.length === 0) {
@@ -57,7 +60,7 @@ export function renderHelp(ctx: HelpContext): string {
 	if (children.length > 0) {
 		sections.push([bold("Usage:"), `${INDENT}${path} <command> [args] [flags]`]);
 		sections.push(commandsSection(ctx, children));
-		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args, requiresSession));
+		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args, sessionHelp));
 	} else {
 		const positionals = positionalEntries(ctx.args);
 		const usage = [path, ...positionals.map(([name, schema]) => positionalHint(name, schema)), "[flags]"];
@@ -70,7 +73,7 @@ export function renderHelp(ctx: HelpContext): string {
 				),
 			);
 		}
-		sections.push(flagsSection(ctx.args, requiresSession));
+		sections.push(flagsSection(ctx.args, sessionHelp));
 	}
 
 	const examples = typeof node.examples === "string" ? node.examples : undefined;
@@ -111,7 +114,7 @@ function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]
 	return [bold("Commands:"), lines.join("\n\n")];
 }
 
-function flagsSection(args: Record<string, ArgSchema>, includeSession: boolean): string[] {
+function flagsSection(args: Record<string, ArgSchema>, sessionHelp?: SessionHelp): string[] {
 	const hasTargetVersion = "target-version" in args;
 	const declared = Object.entries(args).filter(
 		([name, schema]) => schema.type !== "positional" && !schema.hidden && !COMMON_FLAGS.has(name),
@@ -119,13 +122,28 @@ function flagsSection(args: Record<string, ArgSchema>, includeSession: boolean):
 	const common = Object.entries(args).filter(
 		([name, schema]) => COMMON_FLAGS.has(name) && !schema.hidden && !(name === "version" && hasTargetVersion),
 	);
-	const global: Array<[string, string]> =
-		includeSession && !("session" in args) ? [["--session <key>", "Select the local agent identity"]] : [];
+	const global = sessionFlag(sessionHelp, "session" in args);
 	const commandFlags: Array<[string, string]> = [...declared, ...common].map(([name, schema]) => [
 		flagLabel(name, schema),
 		flagDescription(schema),
 	]);
 	return table(bold("Flags:"), [...global, ...commandFlags]);
+}
+
+function commandSessionHelp(commandPath: string[]): SessionHelp | undefined {
+	const root = commandPath[0] ?? "";
+	if (AGENT_ONLY_COMMAND_ROOTS.has(root)) return "required";
+	if (MIXED_AGENT_COMMAND_ROOTS.has(root)) return "agent-mode";
+	return undefined;
+}
+
+function sessionFlag(sessionHelp: SessionHelp | undefined, declared: boolean): Array<[string, string]> {
+	if (!sessionHelp || declared) return [];
+	const description =
+		sessionHelp === "required"
+			? "Select the local agent identity"
+			: "Select the local agent identity; required with --agent";
+	return [["--session <key>", description]];
 }
 
 function usagePath(bin: string, commandPath: string[], requiresSession: boolean): string {

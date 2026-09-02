@@ -102,6 +102,8 @@ async function runAgentLogout(pretty: boolean): Promise<void> {
 const logoutCommand = define({
 	name: "logout",
 	description: "Revoke and forget a human or agent session",
+	examples: `$ yello logout
+$ yello --session <key> logout --agent`,
 	args: {
 		agent: { type: "boolean", description: "Revoke and forget the current agent session", default: false },
 		pretty: prettyArg,

@@ -10,7 +10,14 @@ const commonArgs = {
 const subCommands = new Map<string, object>([
 	["yello", { name: "yello", description: "Yello command-line interface", examples: "$ yello login" }],
 	["login", { name: "login", description: "Sign in via device authorization" }],
-	["whoami", { name: "whoami", description: "Show current session info" }],
+	[
+		"whoami",
+		{
+			name: "whoami",
+			description: "Show current session info",
+			examples: "$ yello whoami\n$ yello --session <key> whoami --agent",
+		},
+	],
 	[
 		"chats",
 		{
@@ -129,6 +136,25 @@ describe("renderHelp", () => {
 		expect(help).toContain("yello --session <key> chats send <chat> <message> [flags]");
 		expect(help).toContain("--session <key>  Select the local agent identity");
 		expect(help).toContain('$ yello --session <key> chats send <chat> "Hello"');
+	});
+
+	test("mixed identity help keeps human usage and explains the agent session requirement", () => {
+		const help = renderHelp(
+			context({
+				name: "whoami",
+				description: "Show current session info",
+				commandPath: ["whoami"],
+				args: {
+					agent: { type: "boolean", description: "Show the agent identity" },
+					...commonArgs,
+				},
+			}),
+		);
+
+		expect(help).toContain("yello whoami [flags]");
+		expect(help).not.toContain("yello --session <key> whoami [flags]");
+		expect(help).toContain("--session <key>  Select the local agent identity; required with --agent");
+		expect(help).toContain("$ yello --session <key> whoami --agent");
 	});
 
 	test("update help presents its value-taking version flag without the global duplicate", () => {

@@ -9,9 +9,68 @@ type CliCommandShape = {
 
 type ParsedToken = ReturnType<typeof parseArgs>[number];
 
+export type GlobalAgentSession = {
+	argv: string[];
+	session?: string;
+};
+
+function globalSessionAt(argv: string[], index: number): { consumed: number; value: string } | null {
+	const arg = argv[index] ?? "";
+	const inline = arg.startsWith("--session=") ? arg.slice("--session=".length) : undefined;
+	if (arg !== "--session" && inline === undefined) return null;
+	const value = inline ?? argv[index + 1];
+	if (!value?.trim() || (inline === undefined && value.startsWith("-"))) {
+		throw new CliError("--session requires a non-empty value.", "invalid_arguments");
+	}
+	return { consumed: inline === undefined ? 2 : 1, value: value.trim() };
+}
+
+/**
+ * Extract the agent session before gunshi resolves the command. This keeps one
+ * selector syntax available to every agent-scoped command, including nested
+ * commands, without duplicating the flag across each command definition.
+ */
+export function extractGlobalAgentSession(argv: string[]): GlobalAgentSession {
+	const remaining: string[] = [];
+	let session: string | undefined;
+	let terminated = false;
+	for (let index = 0; index < argv.length; index += 1) {
+		const arg = argv[index] ?? "";
+		if (terminated) {
+			remaining.push(arg);
+			continue;
+		}
+		if (arg === "--") {
+			terminated = true;
+			remaining.push(arg);
+			continue;
+		}
+		const parsed = globalSessionAt(argv, index);
+		if (!parsed) {
+			remaining.push(arg);
+			continue;
+		}
+		if (session !== undefined) {
+			throw new CliError("Provide --session at most once.", "invalid_arguments");
+		}
+		session = parsed.value;
+		index += parsed.consumed - 1;
+	}
+	return { argv: remaining, ...(session ? { session } : {}) };
+}
+
 export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {
 	const end = argv.indexOf("--");
 	return argv.slice(0, end < 0 ? argv.length : end).includes(`--${flag}`);
+}
+
+export function assertAgentSessionCommand(argv: string[], session: string | undefined): void {
+	if (!session) return;
+	const command = argv[0];
+	if (!command || command === "--help" || command === "-h" || command === "--version" || command === "-v") return;
+	if (["agent", "profile", "connections", "chats"].includes(command)) return;
+	if (["login", "logout", "whoami"].includes(command) && hasFlagBeforeTerminator(argv, "agent")) return;
+	throw new CliError("--session is only available for agent commands.", "invalid_arguments");
 }
 
 /** Gunshi reserves --version globally; rewrite the update command's value flag before parsing. */

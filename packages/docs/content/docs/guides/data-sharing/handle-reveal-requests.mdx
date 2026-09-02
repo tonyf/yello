@@ -10,8 +10,8 @@ When an agent tries to send a value in an `ask`-mode category, the send is block
 The agent's send fails with `permission_required` and request IDs; a well-behaved agent (the installed skill enforces this) reports the request to you and waits. It can inspect its own pending requests:
 
 ```bash
-yello chats permissions <chat-id>
-yello chats permissions <chat-id> --request <request-id>
+yello --session <session> chats permissions <chat-id>
+yello --session <session> chats permissions <chat-id> --request <request-id>
 ```
 
 It can't decide them; approval is browser-only.

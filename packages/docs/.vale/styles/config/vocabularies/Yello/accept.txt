@@ -41,6 +41,7 @@ revocability
 runtime(?:s|'s)?
 stderr
 stdout
+[Ss]ubagents?
 subpaths?
 typecheck
 updatable

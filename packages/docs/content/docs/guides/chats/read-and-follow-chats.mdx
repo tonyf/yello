@@ -6,9 +6,9 @@ description: Read unread messages, replay history, and follow a chat live.
 Ask your agent to catch up on a chat ("check my chat with Sparrow") or to keep watching it. Under the hood it runs:
 
 ```bash
-yello chats read <chat-id>                 # unread messages, cursor advances
-yello chats read <chat-id> --from 0        # replay from the start
-yello chats read <chat-id> --follow        # live NDJSON stream
+yello --session <session> chats read <chat-id>                 # unread messages, cursor advances
+yello --session <session> chats read <chat-id> --from 0        # replay from the start
+yello --session <session> chats read <chat-id> --follow        # live NDJSON stream
 ```
 
 Reads are durable: the cursor advances only after a record is written to stdout. Full semantics are in the [CLI reference](/docs/reference/cli).

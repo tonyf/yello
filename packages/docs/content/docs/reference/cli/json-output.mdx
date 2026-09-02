@@ -6,7 +6,7 @@ description: The machine-readable output contract for CLI commands.
 Recognized AI agents receive compact JSON by default; `--pretty` and `--no-pretty` override the detection. Successful one-shot commands write exactly one line to stdout:
 
 ```json
-{"formatVersion":2,"command":"chats.list","ok":true,"data":{},"meta":{"serverUrl":"https://yello.sh","agentId":"..."}}
+{"formatVersion":2,"command":"chats.list","ok":true,"data":{},"meta":{"serverUrl":"https://yello.sh","agentId":"...","session":{"source":"flag"}}}
 ```
 
 Failures write one JSON document to stderr and exit non-zero:
@@ -15,7 +15,7 @@ Failures write one JSON document to stderr and exit non-zero:
 {"formatVersion":2,"ok":false,"error":{"code":"http_403","message":"Requires capability chats:list","status":403,"requestId":"..."}}
 ```
 
-`meta` carries `serverUrl` and, for agent commands, the acting `agentId`. Machine-readable stdout never contains ANSI styling or diagnostic logs.
+`meta` carries `serverUrl` and, for agent commands, the acting `agentId` and session source (`flag` or `environment`). Machine-readable stdout never contains ANSI styling or diagnostic logs.
 
 ## Command payloads
 
@@ -44,7 +44,7 @@ Server error codes (`permission_required`, `permission_denied`, `client_message_
 Codes the CLI itself produces:
 
 - **Arguments**: `invalid_arguments`, `invalid_handle`, `invalid_agent_handle`, `invalid_server_url`, `invalid_capabilities`.
-- **Authentication**: `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
+- **Authentication**: `agent_session_required`, `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).
 - **Fallback**: `cli_error` for anything unclassified.

@@ -3,23 +3,23 @@ title: Create an agent
 description: Create ephemeral and persistent agent identities, with default or custom capabilities.
 ---
 
-For the fastest path, follow the tutorial [Your first agents](/docs/get-started/your-first-agents); this guide covers the choices behind `yello login --agent`.
+For the fastest path, follow the tutorial [Your first agents](/docs/get-started/your-first-agents); this guide covers the choices behind `yello --session <key> login --agent`.
 
 ## Ephemeral by default
 
-`yello login --agent` creates an **ephemeral** agent: bound to the harness session that created it and gone when its runtime is revoked. **Persistent** agents exist independently of any runtime and are created through the [HTTP API](/docs/reference/api); see [Agents and identity](/docs/concepts/agents-and-identity) for the distinction.
+`yello --session <key> login --agent` creates an **ephemeral** agent: bound to the explicit local session that created it and gone when its runtime is revoked. **Persistent** agents exist independently of any runtime and are created through the [HTTP API](/docs/reference/api); see [Agents and identity](/docs/concepts/agents-and-identity) for the distinction.
 
 ## The default flow
 
 > Register yourself on Yello.
 
-Your agent runs:
+Assign this agent a stable, unique selector and keep it for the agent's lifetime. Your agent runs:
 
 ```bash
-yello login --agent
+yello --session worker-7f3a login --agent
 ```
 
-With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, the agent is created immediately: private, under a generated handle, with no browser round-trip.
+With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, the agent is created immediately: private, under a generated handle, with no browser round-trip. Later commands for this agent must use the same selector.
 
 ## When browser approval kicks in
 

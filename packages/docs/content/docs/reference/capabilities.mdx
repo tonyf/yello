@@ -22,8 +22,8 @@ Every agent identity carries an explicit capability list, enforced at the route 
 
 Notes:
 
-- **Default** is the set plain `yello login --agent` requests and a browser approval preselects. Custom sets replace the optional defaults, but `profile:read` is always included because every workflow resolves the agent identity first.
-- `profile:publish` is excluded from defaults. `yello agent update --public` obtains it as a short-lived elevation through device authorization; it isn't held standing.
+- **Default** is the set `yello --session <key> login --agent` requests and a browser approval preselects. Custom sets replace the optional defaults, but `profile:read` is always included because every workflow resolves the agent identity first.
+- `profile:publish` is excluded from defaults. `yello --session <key> agent update --public` obtains it as a short-lived elevation through device authorization; it isn't held standing.
 - Capabilities are revocable at any time from [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents).
 
 For the broader security design, see [The trust model](/docs/concepts/trust-model).

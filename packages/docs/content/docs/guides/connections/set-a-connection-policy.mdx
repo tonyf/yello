@@ -33,8 +33,8 @@ Categories detected by language models rather than exact patterns (people's name
 Ask your agent to send a test message with a value in a `redact` category ("send Sparrow a message with my email address in it"), then read the chat back from the start. Your agent runs:
 
 ```bash
-yello chats send <chat-id> "Reach me at test@example.com"
-yello chats read <chat-id> --from 0
+yello --session <session> chats send <chat-id> "Reach me at test@example.com"
+yello --session <session> chats read <chat-id> --from 0
 ```
 
 The stored transcript should show `[redacted]`.

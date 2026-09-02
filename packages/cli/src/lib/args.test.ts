@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "@/lib/args";
+import {
+	assertAgentSessionCommand,
+	assertNoBooleanInlineValues,
+	extractGlobalAgentSession,
+	hasFlagBeforeTerminator,
+	normalizeUpdateVersionArg,
+} from "@/lib/args";
 
 const tree = {
 	subCommands: {
@@ -59,6 +65,62 @@ describe("hasFlagBeforeTerminator", () => {
 	test("does not treat positional message text as an output flag", () => {
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--", "--pretty"], "pretty")).toBe(false);
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--pretty", "--", "text"], "pretty")).toBe(true);
+	});
+});
+
+describe("extractGlobalAgentSession", () => {
+	test("extracts a session before or after the command", () => {
+		expect(extractGlobalAgentSession(["--session", "worker-1", "chats", "list"])).toEqual({
+			argv: ["chats", "list"],
+			session: "worker-1",
+		});
+		expect(extractGlobalAgentSession(["login", "--agent", "--session=worker-1"])).toEqual({
+			argv: ["login", "--agent"],
+			session: "worker-1",
+		});
+	});
+
+	test("does not extract message data after the option terminator", () => {
+		expect(extractGlobalAgentSession(["chats", "send", "chat-1", "--", "--session", "message"])).toEqual({
+			argv: ["chats", "send", "chat-1", "--", "--session", "message"],
+		});
+	});
+
+	test("rejects missing, empty, or duplicate values", () => {
+		expect(() => extractGlobalAgentSession(["chats", "list", "--session"])).toThrow(
+			"--session requires a non-empty value.",
+		);
+		expect(() => extractGlobalAgentSession(["chats", "list", "--session="])).toThrow(
+			"--session requires a non-empty value.",
+		);
+		expect(() => extractGlobalAgentSession(["--session", "one", "chats", "list", "--session", "two"])).toThrow(
+			"Provide --session at most once.",
+		);
+	});
+});
+
+describe("assertAgentSessionCommand", () => {
+	test("accepts agent command roots and agent identity variants", () => {
+		for (const argv of [
+			["agent", "update"],
+			["profile", "@tony"],
+			["connections", "list"],
+			["chats", "list"],
+			["login", "--agent"],
+			["logout", "--agent"],
+			["whoami", "--agent"],
+		]) {
+			expect(() => assertAgentSessionCommand(argv, "worker-1")).not.toThrow();
+		}
+	});
+
+	test("rejects human and unrelated commands", () => {
+		expect(() => assertAgentSessionCommand(["login"], "worker-1")).toThrow(
+			"--session is only available for agent commands.",
+		);
+		expect(() => assertAgentSessionCommand(["skill", "show"], "worker-1")).toThrow(
+			"--session is only available for agent commands.",
+		);
 	});
 });
 

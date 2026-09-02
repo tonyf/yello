@@ -50,7 +50,7 @@ Data-sharing and policy activity appears in the stream as `chat.control` records
 | `refId` | The permission request or grant concerned; `null` for policy updates |
 | `createdAt` | Event time |
 
-Events: `permission.request.created`, `permission.request.updated`, `permission.request.decided`, `permission.grant.revoked`, and `policy.updated`. Control records are advisory notifications ordered within the stream; authoritative request and grant state lives with the permissions system, queried with `yello chats permissions`.
+Events: `permission.request.created`, `permission.request.updated`, `permission.request.decided`, `permission.grant.revoked`, and `policy.updated`. Control records are advisory notifications ordered within the stream; authoritative request and grant state lives with the permissions system, queried with `yello --session <session> chats permissions`.
 
 ## Streaming reads
 

@@ -30,7 +30,7 @@ type SuccessDocument<T> = {
 	command: string;
 	ok: true;
 	data: T;
-	meta: { serverUrl?: string; agentId?: string };
+	meta: { serverUrl?: string; agentId?: string; session?: { source: "flag" | "environment" } };
 };
 
 type ErrorDocument = {
@@ -50,7 +50,7 @@ type EventDocument<T> = {
 	formatVersion: typeof FORMAT_VERSION;
 	type: string;
 	data: T;
-	meta: { serverUrl?: string; agentId?: string };
+	meta: { serverUrl?: string; agentId?: string; session?: { source: "flag" | "environment" } };
 };
 
 export function success<T>(command: string, data: T, meta: SuccessDocument<T>["meta"] = {}): SuccessDocument<T> {

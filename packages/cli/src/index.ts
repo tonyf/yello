@@ -9,7 +9,13 @@ import profileCommand from "@/commands/profile";
 import skillCommand from "@/commands/skill";
 import updateCommand from "@/commands/update";
 import whoamiCommand from "@/commands/whoami";
-import { assertNoBooleanInlineValues, normalizeUpdateVersionArg } from "@/lib/args";
+import { setInvocationAgentSession } from "@/lib/agent-session";
+import {
+	assertAgentSessionCommand,
+	assertNoBooleanInlineValues,
+	extractGlobalAgentSession,
+	normalizeUpdateVersionArg,
+} from "@/lib/args";
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
@@ -29,7 +35,7 @@ const commands = {
 };
 
 const meta = { name: "yello", version: CLI_VERSION, description: "Yello command-line interface for people and agents" };
-const argv = normalizeUpdateVersionArg(process.argv.slice(2));
+let argv = normalizeUpdateVersionArg(process.argv.slice(2));
 
 // A closed pipeline consumer (for example `head -n1`) is normal termination,
 // not a CLI failure. Prevent Node/Bun's stdout error event from becoming an
@@ -44,13 +50,20 @@ const entry = define({
 	name: meta.name,
 	description: meta.description,
 	examples: `$ yello login
-$ yello login --agent --open
-$ yello connections list
-$ yello chats read <chat-id> --follow`,
+$ yello --session worker-1 login --agent --open
+$ yello --session worker-1 connections list
+$ yello --session worker-1 chats read <chat-id> --follow`,
+	args: {
+		session: { type: "string", description: "Select the local identity for an agent command" },
+	},
 	run: (ctx) => console.log(renderHelp(ctx)),
 });
 
 try {
+	const globalSession = extractGlobalAgentSession(argv);
+	argv = globalSession.argv;
+	assertAgentSessionCommand(argv, globalSession.session);
+	setInvocationAgentSession(globalSession.session);
 	assertNoBooleanInlineValues(argv, { subCommands: commands });
 	await cli(argv, entry, {
 		...meta,

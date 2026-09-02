@@ -2,7 +2,8 @@ import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { persistentAgentBindingMessage, Username } from "@yellobook/server/username";
 import { define } from "gunshi";
 import { revokeRemote } from "@/lib/agent-revocation";
-import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
+import { invocationAgentSession } from "@/lib/agent-session";
+import { type AgentSessionSource, acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
@@ -41,7 +42,6 @@ type LoginFlags = {
 	profile?: string;
 	capability?: string[];
 	reason?: string;
-	session?: string;
 	headless: boolean;
 	open: boolean;
 	pretty: boolean;
@@ -52,7 +52,7 @@ type LoginContext = {
 	serverUrl: string;
 	storage: FileAgentStorage;
 	sessionKey: string;
-	sessionSource: string;
+	sessionSource: AgentSessionSource;
 	capabilities: string[];
 };
 
@@ -130,20 +130,16 @@ function printAuthorized(
 		identity: "agent" as const,
 		authorized: true,
 		alreadyAuthorized,
-		session: {
-			source: sessionSource,
-			...(flags.session ? { requiredEnvironment: { YELLO_AGENT_SESSION: flags.session } } : {}),
-		},
+		session: { source: sessionSource },
 		agent,
 		capabilities: grantedCapabilities,
 	};
 	if (flags.pretty) {
 		const status = alreadyAuthorized ? "Already authorized" : "Authorized";
 		console.log(`${green("✓")} ${status} as ${bold(agent.name)} (${agent.username})`);
-		if (flags.session) console.log(`For later commands: export YELLO_AGENT_SESSION=${flags.session}`);
 		return;
 	}
-	printDocument(success("login", data, { serverUrl, agentId: agent.id }));
+	printDocument(success("login", data, { serverUrl, agentId: agent.id, session: { source: sessionSource } }));
 }
 
 function isInvalidSavedAgent(error: unknown): boolean {
@@ -399,7 +395,8 @@ async function runAgentLogin(flags: LoginFlags): Promise<void> {
 	}
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key: sessionKey, source: sessionSource } = resolveSessionKey(normalizedFlags.session);
+	const sessionSelector = invocationAgentSession();
+	const { key: sessionKey, source: sessionSource } = resolveSessionKey(sessionSelector);
 	const context: LoginContext = {
 		flags: normalizedFlags,
 		serverUrl,
@@ -555,7 +552,6 @@ function assertLoginFlags(flags: LoginFlags): void {
 		flags.profile ? "--profile" : null,
 		flags.capability?.length ? "--capability" : null,
 		flags.reason ? "--reason" : null,
-		flags.session ? "--session" : null,
 		flags.open ? "--open" : null,
 	].filter((flag): flag is string => flag !== null);
 	if (agentFlags.length > 0) {
@@ -574,9 +570,8 @@ const loginCommand = define({
 	description: "Authorize a human or agent session through the browser",
 	examples: `$ yello login
 $ yello login --headless
-$ yello login --agent --name "Research agent" --open
-$ yello login --agent --profile research-agent --open
-$ yello login --agent --session worker-1`,
+$ yello --session worker-1 login --agent --name "Research agent" --open
+$ yello --session worker-1 login --agent --profile research-agent --open`,
 	args: {
 		agent: { type: "boolean", description: "Authorize a new agent profile", default: false },
 		name: { type: "string", description: "Runtime name shown during approval" },
@@ -587,7 +582,6 @@ $ yello login --agent --session worker-1`,
 			description: "Additional capability (repeat to replace optional workflow defaults)",
 		},
 		reason: { type: "string", description: "Why this runtime needs access" },
-		session: { type: "string", description: "Stable identity key for an unsupported agent harness" },
 		headless: { type: "boolean", description: "Do not open the human authorization page", default: false },
 		open: { type: "boolean", description: "Open the approval page in the default browser", default: false },
 		pretty: prettyArg,

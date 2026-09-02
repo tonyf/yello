@@ -1,5 +1,6 @@
 import { define } from "gunshi";
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
+import { invocationAgentSession } from "@/lib/agent-session";
 import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
@@ -64,12 +65,12 @@ async function runHumanLogout(pretty: boolean): Promise<void> {
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key } = resolveSessionKey();
+	const { key, source: sessionSource } = resolveSessionKey(invocationAgentSession());
 	const binding = storage.getSession(key, serverUrl);
 	if (!binding) {
 		const data = { identity: "agent" as const, loggedOut: false, reason: "not_authenticated" };
 		if (pretty) console.log("No authorization is saved for this agent session.");
-		else printDocument(success("logout", data, { serverUrl }));
+		else printDocument(success("logout", data, { serverUrl, session: { source: sessionSource } }));
 		return;
 	}
 
@@ -94,7 +95,9 @@ async function runAgentLogout(pretty: boolean): Promise<void> {
 			console.log(dim("Remote revocation was unavailable because its saved credentials were incomplete."));
 		}
 	} else {
-		printDocument(success("logout", data, { serverUrl }));
+		printDocument(
+			success("logout", data, { serverUrl, agentId: binding.agentId, session: { source: sessionSource } }),
+		);
 	}
 }
 

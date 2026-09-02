@@ -68,15 +68,14 @@ export function hasLegacyCredentials(): boolean {
 	return existsSync(join(configDir(), "agent-auth")) || existsSync(join(configDir(), "session.json"));
 }
 
-export function resolveSessionKey(explicit?: string): { key: string; source: string } {
-	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
-	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
-	if (process.env.CODEX_THREAD_ID?.trim())
-		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
-	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
-		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
-	}
-	return { key: "default", source: "default" };
+export type AgentSessionSource = "flag" | "environment";
+
+export function resolveSessionKey(explicit?: string): { key: string; source: AgentSessionSource } {
+	const explicitSelector = explicit?.trim();
+	if (explicitSelector) return { key: `explicit:${explicitSelector}`, source: "flag" };
+	const environmentSelector = process.env.YELLO_AGENT_SESSION?.trim();
+	if (environmentSelector) return { key: `explicit:${environmentSelector}`, source: "environment" };
+	throw new CliError("Select an agent session with --session or YELLO_AGENT_SESSION.", "agent_session_required");
 }
 
 /** Stable, collision-safe index for one harness identity at one server origin. */

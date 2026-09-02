@@ -1,7 +1,13 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials, resolveSessionKey } from "@/lib/agent-storage";
+import { invocationAgentSession } from "@/lib/agent-session";
+import {
+	type AgentSessionSource,
+	FileAgentStorage,
+	hasLegacyCredentials,
+	resolveSessionKey,
+} from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
@@ -38,6 +44,7 @@ export type AgentRuntime = {
 	api: YelloApi;
 	authAgentId: string;
 	agent: AgentSelf;
+	sessionSource: AgentSessionSource;
 };
 
 export type AgentAuthCallbacks = {
@@ -67,23 +74,26 @@ export function defaultRuntimeName(): string {
 export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key: sessionKey } = resolveSessionKey();
+	const { key: sessionKey, source: sessionSource } = resolveSessionKey(invocationAgentSession());
 	const binding = storage.getSession(sessionKey, serverUrl);
 	if (!binding) {
 		if (hasLegacyCredentials()) {
 			throw new CliError(
-				"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
+				"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` with this same session selector.",
 				"legacy_credentials",
 			);
 		}
-		throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
+		throw new CliError(
+			"Not authorized as an agent. Run `yello login --agent` with this same session selector.",
+			"not_authenticated",
+		);
 	}
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
 		storage.deleteSession(sessionKey, serverUrl);
 		throw new CliError(
-			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
+			"Saved agent credentials are unavailable. Run `yello login --agent` again with this same session selector.",
 			"missing_credentials",
 		);
 	}
@@ -97,7 +107,7 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
 			throw new CliError(
-				"Agent authorization expired or was revoked. Run `yello login --agent` again.",
+				"Agent authorization expired or was revoked. Run `yello login --agent` again with this same session selector.",
 				"auth_expired",
 				error.status,
 			);
@@ -111,6 +121,7 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		api,
 		authAgentId: binding.agentId,
 		agent,
+		sessionSource,
 	};
 }
 
@@ -127,8 +138,12 @@ export async function withAgentRuntime<T>(
 	}
 }
 
-export function runtimeMeta(runtime: Pick<AgentRuntime, "agent" | "serverUrl">) {
-	return { serverUrl: runtime.serverUrl, agentId: runtime.agent.id };
+export function runtimeMeta(runtime: Pick<AgentRuntime, "agent" | "serverUrl" | "sessionSource">) {
+	return {
+		serverUrl: runtime.serverUrl,
+		agentId: runtime.agent.id,
+		session: { source: runtime.sessionSource },
+	};
 }
 
 export function cleanHandle(value: string): string {

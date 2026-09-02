@@ -22,10 +22,11 @@ import { useConnections } from "@/lib/discovery-queries";
 import { useConnectionRequests, useOrganizations, useOwnedAgents } from "@/lib/queries";
 
 type ConnectionsSearch = {
-	modal?: "add";
+	modal?: "add" | "requests";
 	person?: string;
 	request?: string;
-	requests?: ConnectionRequestsTab;
+	tab?: ConnectionRequestsTab;
+	view?: "agents";
 };
 
 type PolicyDialogState = {
@@ -48,10 +49,11 @@ function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
 
 export const Route = createFileRoute("/dashboard/connections")({
 	validateSearch: (search: Record<string, unknown>): ConnectionsSearch => ({
-		modal: search.modal === "add" ? "add" : undefined,
+		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
 		person: typeof search.person === "string" ? search.person : undefined,
 		request: typeof search.request === "string" ? search.request : undefined,
-		requests: search.requests === "outgoing" ? "outgoing" : search.requests === "incoming" ? "incoming" : undefined,
+		tab: search.tab === "outgoing" ? "outgoing" : search.tab === "incoming" ? "incoming" : undefined,
+		view: search.view === "agents" ? "agents" : undefined,
 	}),
 	component: ConnectionsPage,
 });
@@ -79,7 +81,8 @@ function ConnectionsPage() {
 		modal,
 		person: requestedPersonId,
 		request: requestedRequestId,
-		requests: requestHistoryTab,
+		tab: requestHistoryTab,
+		view,
 	} = Route.useSearch();
 	const navigate = Route.useNavigate();
 	const isMobile = useIsMobile();
@@ -113,7 +116,7 @@ function ConnectionsPage() {
 		? { kind: "person", id: selectedConnection.peer.id }
 		: selectedRequest
 			? { kind: "request", id: selectedRequest.id }
-			: requestedPersonId === "agents"
+			: view === "agents"
 				? { kind: "agents" }
 				: null;
 
@@ -124,7 +127,7 @@ function ConnectionsPage() {
 	useEffect(() => {
 		if (
 			!shouldFetchNextConnectionPage({
-				requestedPersonId: requestedPersonId === "agents" ? undefined : requestedPersonId,
+				requestedPersonId,
 				hasSelectedConnection: !!selectedConnection,
 				search: normalizedSearch,
 				hasNextPage: connectionsQuery.hasNextPage,
@@ -151,7 +154,7 @@ function ConnectionsPage() {
 				selection === null
 					? {}
 					: selection.kind === "agents"
-						? { person: "agents" }
+						? { view: "agents" }
 						: selection.kind === "person"
 							? { person: selection.id }
 							: { request: selection.id },
@@ -177,7 +180,8 @@ function ConnectionsPage() {
 			isMobile ||
 			requestedPersonId ||
 			requestedRequestId ||
-			requestHistoryTab
+			modal === "requests" ||
+			view
 		) {
 			return;
 		}
@@ -193,9 +197,12 @@ function ConnectionsPage() {
 	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }) });
 	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
 	const openRequestHistory = (tab: ConnectionRequestsTab = "incoming") =>
-		void navigate({ search: (previous) => ({ ...previous, requests: tab }) });
+		void navigate({ search: (previous) => ({ ...previous, modal: "requests", tab }), replace: true });
 	const closeRequestHistory = () =>
-		void navigate({ search: (previous) => ({ ...previous, requests: undefined }), replace: true });
+		void navigate({
+			search: (previous) => ({ ...previous, modal: undefined, tab: undefined }),
+			replace: true,
+		});
 	const addDialog = (
 		<AddConnectionDialog onOpenChange={(open) => (open ? openAdd() : closeAdd())} open={modal === "add"} />
 	);
@@ -205,7 +212,7 @@ function ConnectionsPage() {
 			<ConnectionRequestsDialog
 				onOpenChange={(open) => (open ? openRequestHistory(requestHistoryTab) : closeRequestHistory())}
 				onTabChange={openRequestHistory}
-				open={!!requestHistoryTab}
+				open={modal === "requests"}
 				tab={requestHistoryTab ?? "incoming"}
 			/>
 		</>
@@ -288,48 +295,55 @@ function ConnectionsPage() {
 		!selectedConnection &&
 		(connectionsQuery.hasNextPage || connectionsQuery.isFetchingNextPage);
 
-	const detail = selected?.kind === "agents" ? (
-		<OwnerAgentsDetail agents={ownerAgents} onBack={() => void select(null, true)} />
-	) : selectedConnection ? (
-		<PersonDetail
-			connection={selectedConnection}
-			key={selectedConnection.peer.id}
-			onBack={() => void select(null, true)}
-			onRemoved={() => void select(null, true)}
-			organizationName={organizationName}
-			viewerId={viewerId}
-		/>
-	) : selectedRequest ? (
-		<RequestDetail
-			key={selectedRequest.id}
-			onAccepted={() => {
-				setSearch("");
-				return select({ kind: "person", id: requestPeer(selectedRequest).id }, true);
-			}}
-			onBack={() => void select(null, true)}
-			onCompleted={() => select(null, true)}
-			onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action, isMobile))}
-			policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
-			request={selectedRequest}
-			viewerId={viewerId}
-		/>
-	) : resolvingRequestedPerson ? (
-		<div className="flex h-full items-center justify-center">
-			<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
-		</div>
-	) : (
-		<Empty className="h-full border-none">
-			<EmptyHeader>
-				<EmptyMedia variant="icon">
-					<UsersRoundIcon />
-				</EmptyMedia>
-				<EmptyTitle>Select a person</EmptyTitle>
-				<EmptyDescription>
-					Choose someone to see how you are connected and which agents they share.
-				</EmptyDescription>
-			</EmptyHeader>
-		</Empty>
-	);
+	const detail =
+		selected?.kind === "agents" ? (
+			<OwnerAgentsDetail
+				agents={ownerAgents}
+				error={ownerAgentsQuery.error}
+				isPending={ownerAgentsQuery.isPending}
+				onBack={() => void select(null, true)}
+				onRetry={() => void ownerAgentsQuery.refetch()}
+			/>
+		) : selectedConnection ? (
+			<PersonDetail
+				connection={selectedConnection}
+				key={selectedConnection.peer.id}
+				onBack={() => void select(null, true)}
+				onRemoved={() => void select(null, true)}
+				organizationName={organizationName}
+				viewerId={viewerId}
+			/>
+		) : selectedRequest ? (
+			<RequestDetail
+				key={selectedRequest.id}
+				onAccepted={() => {
+					setSearch("");
+					return select({ kind: "person", id: requestPeer(selectedRequest).id }, true);
+				}}
+				onBack={() => void select(null, true)}
+				onCompleted={() => select(null, true)}
+				onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action, isMobile))}
+				policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
+				request={selectedRequest}
+				viewerId={viewerId}
+			/>
+		) : resolvingRequestedPerson ? (
+			<div className="flex h-full items-center justify-center">
+				<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
+			</div>
+		) : (
+			<Empty className="h-full border-none">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<UsersRoundIcon />
+					</EmptyMedia>
+					<EmptyTitle>Select a person</EmptyTitle>
+					<EmptyDescription>
+						Choose someone to see how you are connected and which agents they share.
+					</EmptyDescription>
+				</EmptyHeader>
+			</Empty>
+		);
 	const mobileLayout = policyDialog ? policyDialog.layout === "mobile" : isMobile;
 
 	return (

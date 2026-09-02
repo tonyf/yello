@@ -60,7 +60,7 @@ describe("legacy connection request links", () => {
 		expect(() => legacyRoute.beforeLoad({ search })).toThrow();
 		expect(mocks.redirect).toHaveBeenLastCalledWith({
 			to: "/dashboard/connections",
-			search: { requests },
+			search: { modal: "requests", tab: requests },
 		});
 	});
 });

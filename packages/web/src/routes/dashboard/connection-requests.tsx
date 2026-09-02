@@ -9,7 +9,10 @@ export const Route = createFileRoute("/dashboard/connection-requests")({
 	beforeLoad: ({ search }) => {
 		throw redirect({
 			to: "/dashboard/connections",
-			search: { requests: search.tab === "outgoing" ? "outgoing" : "incoming" },
+			search: {
+				modal: "requests",
+				tab: search.tab === "outgoing" ? "outgoing" : "incoming",
+			},
 		});
 	},
 });

@@ -131,24 +131,6 @@ export function PeopleList({
 						</Alert>
 					</div>
 				) : null}
-				{!query ? (
-					<section aria-label="Your agents">
-						<GroupLabel>Private chats</GroupLabel>
-						<button
-							className={rowClassName(selected?.kind === "agents")}
-							onClick={() => onSelect({ kind: "agents" })}
-							type="button"
-						>
-							<span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-								<BotIcon className="size-4" />
-							</span>
-							<span className="min-w-0">
-								<span className="block font-medium">Your agents</span>
-								<span className="mt-1 block text-xs text-muted-foreground">Start a private chat</span>
-							</span>
-						</button>
-					</section>
-				) : null}
 				{showRequests ? (
 					<section aria-label="Connection requests">
 						<GroupLabel>
@@ -167,6 +149,24 @@ export function PeopleList({
 								request={request}
 							/>
 						))}
+					</section>
+				) : null}
+				{!query ? (
+					<section aria-label="Private agent chats">
+						<GroupLabel>Private chats</GroupLabel>
+						<button
+							className={rowClassName(selected?.kind === "agents")}
+							onClick={() => onSelect({ kind: "agents" })}
+							type="button"
+						>
+							<span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+								<BotIcon aria-hidden="true" className="size-4" />
+							</span>
+							<span className="min-w-0">
+								<span className="block font-medium">Your agents</span>
+								<span className="mt-1 block text-xs text-muted-foreground">Start a private chat</span>
+							</span>
+						</button>
 					</section>
 				) : null}
 				<GroupLabel>{query ? "Results" : "People"}</GroupLabel>

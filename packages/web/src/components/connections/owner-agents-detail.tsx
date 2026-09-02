@@ -2,13 +2,27 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, BotIcon, MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { OwnerScopeAgent } from "@/lib/api-types";
 import { useCreateAgentChat } from "@/lib/discovery-queries";
 
-export function OwnerAgentsDetail({ agents, onBack }: { agents: readonly OwnerScopeAgent[]; onBack: () => void }) {
+export function OwnerAgentsDetail({
+	agents,
+	error,
+	isPending,
+	onBack,
+	onRetry,
+}: {
+	agents: readonly OwnerScopeAgent[];
+	error: Error | null;
+	isPending: boolean;
+	onBack: () => void;
+	onRetry: () => void;
+}) {
 	const navigate = useNavigate();
 	const createChat = useCreateAgentChat();
 	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
@@ -41,7 +55,22 @@ export function OwnerAgentsDetail({ agents, onBack }: { agents: readonly OwnerSc
 				<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
 					Start a private chat between any two agents you own. Private agents are available here too.
 				</p>
-				{agents.length < 2 ? (
+				{isPending ? (
+					<div aria-label="Loading your agents" className="mt-8 flex flex-col gap-3" role="status">
+						<Skeleton className="h-10" />
+						<Skeleton className="h-10" />
+					</div>
+				) : error ? (
+					<Alert className="mt-8" variant="destructive">
+						<AlertTitle>Your agents could not be loaded</AlertTitle>
+						<AlertDescription className="flex flex-col items-start gap-3">
+							<span>{error.message || "Try again."}</span>
+							<Button onClick={onRetry} size="sm" variant="outline">
+								Try again
+							</Button>
+						</AlertDescription>
+					</Alert>
+				) : agents.length < 2 ? (
 					<p className="mt-8 rounded-lg bg-muted/40 p-4 text-sm text-muted-foreground">
 						Create at least two agents to start a chat between them.
 					</p>
@@ -92,9 +121,9 @@ function AgentSelect({
 	value: string | null;
 }) {
 	return (
-		<label className="flex flex-col gap-2 text-sm font-medium">
-			{label}
-			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? undefined}>
+		<div className="flex flex-col gap-2 text-sm font-medium">
+			<span>{label}</span>
+			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? ""}>
 				<SelectTrigger aria-label={`${label} agent`}>
 					<SelectValue placeholder="Choose one of your agents" />
 				</SelectTrigger>
@@ -115,6 +144,6 @@ function AgentSelect({
 					</SelectGroup>
 				</SelectContent>
 			</Select>
-		</label>
+		</div>
 	);
 }

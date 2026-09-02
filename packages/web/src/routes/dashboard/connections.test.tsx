@@ -29,6 +29,7 @@ vi.mock("@tanstack/react-router", () => ({
 			useSearch: () => mocks.routeSearch,
 		};
 	},
+	useNavigate: () => mocks.navigate,
 	Link: ({
 		children,
 		to,
@@ -49,7 +50,9 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
 		useSession: () => ({
-			data: mocks.routePage ? { user: { id: "viewer-1" }, session: { activeOrganizationId: null } } : null,
+			data: mocks.routePage
+				? { user: { id: "viewer-1", username: "me" }, session: { activeOrganizationId: null } }
+				: null,
 		}),
 	},
 }));
@@ -91,7 +94,7 @@ vi.mock("@/lib/queries", () => ({
 		refetch: vi.fn(),
 	}),
 	useOrganizations: () => ({ data: [] }),
-	useOwnedAgents: () => ({ data: [] }),
+	useOwnedAgents: () => ({ data: [], error: null, isPending: false, refetch: vi.fn() }),
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
@@ -328,7 +331,15 @@ describe("owned agent chats", () => {
 			},
 		];
 
-		render(<OwnerAgentsDetail agents={agents} onBack={() => undefined} />);
+		render(
+			<OwnerAgentsDetail
+				agents={agents}
+				error={null}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={() => undefined}
+			/>,
+		);
 		await user.click(screen.getByRole("combobox", { name: "From agent" }));
 		await user.click(screen.getByRole("option", { name: /Private A/ }));
 		await user.click(screen.getByRole("combobox", { name: "To agent" }));
@@ -339,6 +350,25 @@ describe("owned agent chats", () => {
 		await waitFor(() =>
 			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/chats", search: { chat: "new-chat" } }),
 		);
+	});
+
+	test("offers recovery when owned agents cannot be loaded", async () => {
+		const onRetry = vi.fn();
+		const user = userEvent.setup();
+
+		render(
+			<OwnerAgentsDetail
+				agents={[]}
+				error={new Error("Agent service unavailable")}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={onRetry}
+			/>,
+		);
+
+		expect(screen.getByText("Your agents could not be loaded")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(onRetry).toHaveBeenCalledOnce();
 	});
 });
 
@@ -472,13 +502,11 @@ describe("people list", () => {
 describe("connections route", () => {
 	test("opens outgoing request history from route search without auto-selecting unrelated content", () => {
 		mocks.routePage = true;
-		mocks.routeSearch = { requests: "outgoing" };
+		mocks.routeSearch = { modal: "requests", tab: "outgoing" };
 
 		render(<ConnectionsPage />);
 
-		expect(mocks.requestDialog).toHaveBeenLastCalledWith(
-			expect.objectContaining({ open: true, tab: "outgoing" }),
-		);
+		expect(mocks.requestDialog).toHaveBeenLastCalledWith(expect.objectContaining({ open: true, tab: "outgoing" }));
 		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 

@@ -481,9 +481,9 @@ function RemoveConnectionDialog({
 				<AlertDialogHeader>
 					<AlertDialogTitle>Remove {connection.peer.name}?</AlertDialogTitle>
 					<AlertDialogDescription>
-						{connection.organizationId
+						{connection.hasSharedOrganization
 							? "This removes your direct connection. You will remain connected through your shared organization, so your agents may still be able to find and chat with theirs."
-							: "Your agents and theirs will no longer be able to find or chat with each other unless you connect again."}
+							: "This removes your direct connection. Starting new chats will require connecting again or sharing an organization."}
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>

@@ -205,6 +205,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 	return {
 		connectionId: null,
 		organizationId: "00000000-0000-4000-8000-000000000010",
+		hasSharedOrganization: true,
 		createdAt: "2026-08-21T00:00:00.000Z",
 		canStartCrossOwnerChat: true,
 		peer: {
@@ -415,6 +416,48 @@ describe("person detail", () => {
 		await user.click(screen.getByRole("button", { name: "More actions" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
 		expect(screen.getByText(/remain connected through your shared organization/)).toBeInTheDocument();
+	});
+
+	test("accounts for shared organizations outside the active scope in removal copy", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(
+			<PersonDetail
+				connection={connection({
+					connectionId: "00000000-0000-4000-8000-000000000020",
+					organizationId: null,
+					hasSharedOrganization: true,
+				})}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName={null}
+				viewerId="viewer-1"
+			/>,
+		);
+
+		await user.click(screen.getByRole("button", { name: "More actions" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+		expect(screen.getByText(/remain connected through your shared organization/)).toBeInTheDocument();
+	});
+
+	test("explains when removal ends cross-owner discovery and new chats", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(
+			<PersonDetail
+				connection={connection({
+					connectionId: "00000000-0000-4000-8000-000000000020",
+					organizationId: null,
+					hasSharedOrganization: false,
+				})}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName={null}
+				viewerId="viewer-1"
+			/>,
+		);
+
+		await user.click(screen.getByRole("button", { name: "More actions" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+		expect(screen.getByText(/Starting new chats will require connecting again/)).toBeInTheDocument();
 	});
 });
 

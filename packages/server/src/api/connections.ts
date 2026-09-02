@@ -133,6 +133,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			).as("connected_peers");
 
 			const peer = alias(schema.user, "peer");
+			const callerMembership = alias(schema.member, "caller_membership");
+			const peerMembership = alias(schema.member, "peer_membership");
 
 			/*
 			 * Fetch pageSize + 1 so hasMore can be determined without a
@@ -142,6 +144,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.select({
 					connectionId: directConnections.connectionId,
 					organizationId: organizationConnections.organizationId,
+					hasSharedOrganization: sql<boolean>`EXISTS (
+						SELECT 1
+						FROM ${callerMembership}
+						INNER JOIN ${peerMembership}
+							ON ${peerMembership.organizationId} = ${callerMembership.organizationId}
+						WHERE ${callerMembership.userId} = ${userId}
+							AND ${peerMembership.userId} = ${connectedPeers.peerUserId}
+					)`,
 
 					/*
 					 * If both relationship types exist, use the most recent

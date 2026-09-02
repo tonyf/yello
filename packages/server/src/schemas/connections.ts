@@ -54,6 +54,12 @@ export const ConnectionResponse = z.object({
 	 */
 	organizationId: z.uuid().nullable(),
 
+	/*
+	 * True when the caller and peer belong to at least one of the same
+	 * organizations, independent of the caller's active organization.
+	 */
+	hasSharedOrganization: z.boolean(),
+
 	createdAt: z.date(),
 	canStartCrossOwnerChat: z.boolean(),
 

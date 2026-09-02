@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 	isFetchNextPageError: false,
 	isFetchingNextPage: false,
 	isConnectionsPending: false,
+	isMobile: false,
 	chatsPending: false,
 	hasChats: true,
 	hasRequest: true,
@@ -59,6 +60,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.isMobile }));
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
 		useSession: () => ({
@@ -193,6 +195,7 @@ beforeEach(() => {
 	mocks.isFetchNextPageError = false;
 	mocks.isFetchingNextPage = false;
 	mocks.isConnectionsPending = false;
+	mocks.isMobile = false;
 	mocks.chatsPending = false;
 	mocks.hasChats = true;
 	mocks.hasRequest = true;
@@ -799,6 +802,21 @@ describe("connections route", () => {
 		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
 		await user.click(screen.getByRole("button", { name: "Back to connections" }));
 		expect(mocks.navigate).toHaveBeenLastCalledWith({ search: {}, replace: true });
+	});
+
+	test("shows deep-link pagination failure recovery on mobile", () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = { person: "later-peer" };
+		mocks.hasNextPage = true;
+		mocks.isFetchNextPageError = true;
+		mocks.isMobile = true;
+
+		render(<ConnectionsPage />);
+
+		expect(screen.getByText("Connection could not be loaded")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+		expect(screen.queryByRole("searchbox", { name: "Search connections" })).not.toBeInTheDocument();
 	});
 
 	test("does not let delayed acceptance replace a newer selection", () => {

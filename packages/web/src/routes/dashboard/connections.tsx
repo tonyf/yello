@@ -434,6 +434,7 @@ function ConnectionsPage() {
 			</Empty>
 		);
 	const mobileLayout = policyDialog ? policyDialog.layout === "mobile" : isMobile;
+	const showMobileDetail = !!selected || resolvingRequestedPerson || requestedPersonLoadFailed;
 
 	return renderPage(
 		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
@@ -441,7 +442,7 @@ function ConnectionsPage() {
 			    has no definite ancestor and the page would grow to content height instead of scrolling. */}
 			<div className="min-h-0 flex-1">
 				{mobileLayout ? (
-					<div className="h-full min-h-0">{selected || resolvingRequestedPerson ? detail : list}</div>
+					<div className="h-full min-h-0">{showMobileDetail ? detail : list}</div>
 				) : (
 					<ResizablePanelGroup orientation="horizontal">
 						{/* Each pane scrolls internally, so the pane itself must never become a scroll box. */}

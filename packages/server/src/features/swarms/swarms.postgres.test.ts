@@ -198,7 +198,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 				kind: "worker",
 				role: "shared-role",
 			}),
-		).rejects.toMatchObject({ code: "23505" });
+		).rejects.toMatchObject({ cause: { errno: "23505" } });
 		await expect(
 			db.insert(schema.swarmMember).values({
 				swarmId: swarmB.id,
@@ -206,7 +206,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 				kind: "worker",
 				role: "other-role",
 			}),
-		).rejects.toMatchObject({ code: "23505" });
+		).rejects.toMatchObject({ cause: { errno: "23505" } });
 	}, 30_000);
 
 	it("returns only persistent and active unexpired ephemeral profiles as live", async () => {
@@ -419,8 +419,6 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 				agentId: runtimeId,
 				audience: issuer,
 				capabilities: ["profile:read"],
-				htm: "GET",
-				htu: probeUrl,
 			});
 			return app.request(probeUrl, { headers: { authorization: `Bearer ${jwt}` } });
 		}

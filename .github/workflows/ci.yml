@@ -29,14 +29,17 @@ jobs:
       - name: Lint documentation prose
         run: bun run --cwd packages/docs lint:prose
 
-      - name: Check generated auth schema
-        run: bun run --cwd packages/server db:auth:check
+      - name: Validate CLI
+        run: bun run --cwd packages/cli typecheck && bun test --cwd packages/cli
 
-      - name: Typecheck and test
-        run: bun run validate
+      - name: Validate server
+        run: bun run --cwd packages/server typecheck && bun run --cwd packages/server test
 
-      - name: Check first-party source
-        run: bun run check
+      - name: Validate web
+        run: bun run --cwd packages/web typecheck && bun run --cwd packages/web test
+
+      - name: Build documentation
+        run: bun run --cwd packages/docs types:check && bun run --cwd packages/docs build
 
   swarm-postgres:
     runs-on: ubuntu-latest

@@ -104,6 +104,7 @@ export class CliClient {
 			command: [this.executable, ...identity, ...args],
 			env: {
 				...basicProcessEnvironment(),
+				AI_AGENT: "test",
 				YELLO_SERVER_URL: this.serverUrl,
 				YELLO_CONFIG_DIR: this.configDirectory,
 				...options.env,

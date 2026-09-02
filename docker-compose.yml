@@ -73,6 +73,7 @@ services:
       AWS_SECRET_ACCESS_KEY: yello-development-secret
       AWS_ENDPOINT: http://minio:9000
       AWS_REGION: us-east-1
+      YELLO_SKILL_SOURCE_URL: ${YELLO_SKILL_SOURCE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

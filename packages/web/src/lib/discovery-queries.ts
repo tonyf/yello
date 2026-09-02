@@ -7,11 +7,13 @@ export function useConnections({
 	query,
 	activeOrganizationId,
 	pageSize = 24,
+	sourceAgentId,
 }: {
 	viewerId: string | null;
 	query: string;
 	activeOrganizationId?: string | null;
 	pageSize?: number;
+	sourceAgentId?: string | null;
 }) {
 	const normalizedQuery = query.trim().toLowerCase();
 
@@ -20,7 +22,7 @@ export function useConnections({
 			viewerId ?? "signed-out",
 			normalizedQuery,
 			pageSize,
-			undefined,
+			sourceAgentId ?? undefined,
 			activeOrganizationId,
 		),
 		queryFn: ({ pageParam, signal }) =>
@@ -29,6 +31,7 @@ export function useConnections({
 					{
 						query: {
 							...(normalizedQuery ? { q: normalizedQuery } : {}),
+							...(sourceAgentId ? { sourceAgentId } : {}),
 							page: String(pageParam),
 							pageSize: String(pageSize),
 						},
@@ -40,10 +43,11 @@ export function useConnections({
 		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		placeholderData: (previousData, previousQuery) => {
 			const previousScope = previousQuery?.queryKey[2] as
-				| { activeOrganizationId?: string | null; viewerId?: string }
+				| { activeOrganizationId?: string | null; sourceAgentId?: string | null; viewerId?: string }
 				| undefined;
 			return previousScope?.viewerId === (viewerId ?? "signed-out") &&
-				previousScope.activeOrganizationId === activeOrganizationId
+				previousScope.activeOrganizationId === activeOrganizationId &&
+				previousScope.sourceAgentId === (sourceAgentId ?? undefined)
 				? previousData
 				: undefined;
 		},

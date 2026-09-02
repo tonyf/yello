@@ -161,7 +161,8 @@ function AgentsSection({
 	personName: string;
 	sourceAgentId: string | null;
 }) {
-	const canChooseSender = canStartChat && ownerAgents.length > 0;
+	const hasAvailableSender = ownerAgents.length > 0;
+	const canCreateChat = canStartChat && hasAvailableSender;
 	let content: React.ReactNode;
 	if (isPending) {
 		content = (
@@ -180,7 +181,7 @@ function AgentsSection({
 				{agents.map((agent) => (
 					<VisibleAgentCard
 						agent={agent}
-						canStartChat={canChooseSender}
+						canStartChat={canCreateChat}
 						key={agent.agentId}
 						ownerHandle={handle}
 						sourceAgentId={sourceAgentId}
@@ -202,7 +203,7 @@ function AgentsSection({
 				summary={!isPending && !isError ? `${agents.length} agent${agents.length === 1 ? "" : "s"}` : undefined}
 				title="Agents"
 			/>
-			{canChooseSender && !isPending && !isError && agents.length > 0 ? (
+			{hasAvailableSender && !isPending && !isError && agents.length > 0 ? (
 				<div className="mb-4 max-w-sm">
 					<ActingAgentSelect agents={ownerAgents} onValueChange={onSourceAgentChange} value={sourceAgentId} />
 				</div>

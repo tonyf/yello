@@ -235,9 +235,8 @@ function ownedAgent(agentId = "owned-agent"): OwnerScopeAgent {
 }
 
 function request(overrides: Partial<ConnectionRequest> = {}): ConnectionRequest {
-	return {
+	const base = {
 		id: "request-1",
-		direction: "incoming",
 		fromUserId: "00000000-0000-4000-8000-000000000002",
 		toUserId: "00000000-0000-4000-8000-000000000003",
 		proposedByAgentId: null,
@@ -245,15 +244,28 @@ function request(overrides: Partial<ConnectionRequest> = {}): ConnectionRequest 
 		toUser: { id: "00000000-0000-4000-8000-000000000003", username: "me", name: "Me", image: null },
 		proposedByAgent: null,
 		reason: null,
-		policy: null,
 		status: "pending",
 		createdAt: "2026-08-21T00:00:00.000Z",
 		sendApprovedAt: "2026-08-21T00:00:00.000Z",
 		sendDeniedAt: null,
 		acceptedAt: null,
 		rejectedAt: null,
-		...overrides,
 	};
+
+	if (overrides.direction === "outgoing") {
+		return {
+			...base,
+			direction: "outgoing",
+			policy: null,
+			...overrides,
+		} as ConnectionRequest;
+	}
+
+	return {
+		...base,
+		direction: "incoming",
+		...overrides,
+	} as ConnectionRequest;
 }
 
 describe("person detail", () => {
@@ -320,7 +332,7 @@ describe("person detail", () => {
 		);
 	});
 
-	test("does not offer chat creation when the relationship policy disallows it", () => {
+	test("allows sender selection but not chat creation when the relationship policy disallows it", () => {
 		render(
 			<PersonDetail
 				connection={connection({ canStartCrossOwnerChat: false })}
@@ -333,7 +345,7 @@ describe("person detail", () => {
 			/>,
 		);
 
-		expect(screen.queryByLabelText("Acting agent")).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
 	});
 

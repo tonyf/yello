@@ -62,6 +62,12 @@ describe("relationship query cache scopes", () => {
 		);
 	});
 
+	it("isolates connections by active organization", () => {
+		expect(queryKeys.connections.list("viewer-a", "", 24, undefined, "org-a")).not.toEqual(
+			queryKeys.connections.list("viewer-a", "", 24, undefined, "org-b"),
+		);
+	});
+
 	it("loads the paginated connection collection without sender-dependent policy", async () => {
 		fetchMock.mockImplementation(() =>
 			Promise.resolve(
@@ -225,6 +231,11 @@ describe("relationship query cache scopes", () => {
 	it("includes the viewer in request history keys", () => {
 		expect(queryKeys.connectionRequests.list("incoming", "viewer-a")).not.toEqual(
 			queryKeys.connectionRequests.list("incoming", "viewer-b"),
+		);
+	});
+	it("isolates active requests from request history", () => {
+		expect(queryKeys.connectionRequests.list("incoming", "viewer-a", "active")).not.toEqual(
+			queryKeys.connectionRequests.list("incoming", "viewer-a", "all"),
 		);
 	});
 });

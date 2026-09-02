@@ -98,7 +98,7 @@ function ConnectionsPage() {
 	const normalizedSearch = search.trim().toLowerCase();
 	const query = useDebouncedValue(normalizedSearch);
 
-	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query });
+	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query, sourceAgentId });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	const isSearching =
 		normalizedSearch !== query || (connectionsQuery.isFetching && !connectionsQuery.isFetchingNextPage);

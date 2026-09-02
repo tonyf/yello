@@ -73,18 +73,17 @@ const ConnectionRequestRowBase = z.object({
 	rejectedAt: Timestamp.nullable(),
 });
 
-const ConnectionRequestRow = z.discriminatedUnion("direction", [
-	ConnectionRequestRowBase.extend({
-		direction: z.literal("incoming"),
-	}),
-	ConnectionRequestRowBase.extend({
-		direction: z.literal("outgoing"),
-		policy: ConnectionPolicySchema.nullable(),
-	}),
-]);
+const IncomingConnectionRequestRow = ConnectionRequestRowBase.extend({
+	direction: z.literal("incoming"),
+});
+
+const OutgoingConnectionRequestRow = ConnectionRequestRowBase.extend({
+	direction: z.literal("outgoing"),
+	policy: ConnectionPolicySchema.nullable(),
+});
 
 export const ConnectionRequestListResponse = z.object({
-	data: z.array(ConnectionRequestRow),
+	data: z.array(z.discriminatedUnion("direction", [IncomingConnectionRequestRow, OutgoingConnectionRequestRow])),
 	pagination: PageInfo,
 });
 

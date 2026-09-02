@@ -32,7 +32,7 @@ function profile(id = "profile-self") {
 		username: "test-agent",
 		description: null,
 		image: null,
-		isPublic: false,
+		visibility: "private",
 		userId: "user-self",
 		organizationId: null,
 		agentAuthId: "auth-self",
@@ -196,7 +196,8 @@ const commandFixtureResponses: Record<string, CommandFixtureResponder> = {
 				username: "bot",
 				description: null,
 				image: null,
-				isPublic: true,
+				visibility: "public",
+				organizationId: null,
 			},
 			owner: { username: "peer", name: "Peer" },
 		}),
@@ -284,7 +285,12 @@ function successfulCapabilityPage(url: URL, capabilityCursors: Array<string | nu
 	return json({ capabilities: capabilityDefinitions(activeCapabilities.slice(4)), has_more: false });
 }
 
-function handleSuccessfulLoginFixture(request: Request, serverUrl: string, capabilityCursors: Array<string | null>) {
+function handleSuccessfulLoginFixture(
+	request: Request,
+	serverUrl: string,
+	capabilityCursors: Array<string | null>,
+	profileUsername = "test-agent",
+) {
 	const url = new URL(request.url);
 	switch (url.pathname) {
 		case "/.well-known/agent-configuration":
@@ -327,7 +333,7 @@ function handleSuccessfulLoginFixture(request: Request, serverUrl: string, capab
 				agent_capability_grants: grants(),
 			});
 		case "/api/agents/self":
-			return json({ ...profile("profile-new"), agentAuthId: "auth-new" });
+			return json({ ...profile("profile-new"), username: profileUsername, agentAuthId: "auth-new" });
 		default:
 			return json({ error: "not found" }, 404);
 	}
@@ -677,7 +683,7 @@ describe("CLI 0.2 process contract", () => {
 						},
 					});
 				case "/api/agents/self/publication":
-					return json({ ...profile(), isPublic: true });
+					return json({ ...profile(), visibility: "public" });
 				default:
 					return json({ error: "not found" }, 404);
 			}
@@ -701,10 +707,40 @@ describe("CLI 0.2 process contract", () => {
 		});
 		expect(output[1]).toMatchObject({
 			command: "profile.update",
-			data: { isPublic: true },
+			data: { visibility: "public" },
 		});
 		expect(requests).toContain("POST /api/auth/agent/request-capability");
 		expect(requests).toContain("PUT /api/agents/self/publication");
+	});
+
+	test("agent can update its own name and description with the default profile capability", async () => {
+		let updateBody: unknown;
+		const serverUrl = await fixtureServer(async (request) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/agents/self" && request.method === "GET") return json(profile());
+			if (url.pathname === "/api/agents/self" && request.method === "PATCH") {
+				updateBody = await request.json();
+				return json({ ...profile(), ...(updateBody as object) });
+			}
+			return json({ error: "not found" }, 404);
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(
+			["agent", "update", "--name", "Investigator", "--description", "Checking checkout logs"],
+			{
+				YELLO_CONFIG_DIR: configDir,
+				YELLO_SERVER_URL: serverUrl,
+			},
+		);
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(updateBody).toEqual({ name: "Investigator", description: "Checking checkout logs" });
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "profile.update",
+			data: { name: "Investigator", description: "Checking checkout logs" },
+		});
 	});
 
 	test("send retries a transient response once with the same client message id", async () => {
@@ -989,6 +1025,93 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(storage.getSession("explicit:worker-1", serverUrl)).toMatchObject({ agentId: "auth-new" });
 		expect(storage.getSession("explicit:worker-1", serverUrl)?.approvalExpiresAt).toBeUndefined();
+	});
+
+	test("profile-targeted login carries the persistent profile into browser approval", async () => {
+		let serverUrl = "";
+		const capabilityCursors: Array<string | null> = [];
+		let registrationBody: Record<string, unknown> | null = null;
+		const server = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				if (new URL(request.url).pathname === "/api/auth/agent/register") {
+					registrationBody = (await request.clone().json()) as Record<string, unknown>;
+				}
+				return handleSuccessfulLoginFixture(request, serverUrl, capabilityCursors, profile);
+			},
+		});
+		serverUrl = `http://127.0.0.1:${server.port}`;
+		cleanup.push(() => server.stop(true));
+		const profile = "research-agent";
+		const result = await runCli(["login", "--agent", "--profile", "  Research-Agent  "], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		const approval = JSON.parse(result.stdout.trim().split("\n")[0] ?? "{}");
+		expect(approval.data).toMatchObject({
+			profile,
+			verificationUriComplete: `${serverUrl}/device/approve?code=ABCD&profile=${profile}`,
+		});
+		expect(registrationBody).toMatchObject({
+			binding_message: `Bind this runtime to persistent profile "${profile}".`,
+		});
+	});
+
+	test("profile-targeted login rejects the shared username contract before connecting", async () => {
+		const invalid = await runCli(["login", "--agent", "--profile", "-not-valid"], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_SERVER_URL: "http://127.0.0.1:1",
+		});
+		expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
+	});
+
+	test("profile-targeted login replaces an active runtime that is no longer bound", async () => {
+		let serverUrl = "";
+		let storage: FileAgentStorage;
+		let selfCalls = 0;
+		let retainedDuringRegistration = false;
+		const capabilityCursors: Array<string | null> = [];
+		const server = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				const url = new URL(request.url);
+				if (url.pathname === "/api/auth/agent/status" && url.searchParams.get("agent_id") === "auth-self") {
+					return json({
+						agent_id: "auth-self",
+						host_id: "host-self",
+						name: "Test agent",
+						mode: "delegated",
+						status: "active",
+						agent_capability_grants: grants(),
+					});
+				}
+				if (url.pathname === "/api/agents/self" && selfCalls++ === 0) {
+					return json({ code: "agent_not_bound", message: "This runtime is no longer bound." }, 401);
+				}
+				if (url.pathname === "/api/auth/agent/register") {
+					retainedDuringRegistration =
+						storage.getSession("default", serverUrl)?.agentId === "auth-self" &&
+						(await storage.getAgentConnection("auth-self")) !== null;
+				}
+				return handleSuccessfulLoginFixture(request, serverUrl, capabilityCursors, "research-agent");
+			},
+		});
+		serverUrl = `http://127.0.0.1:${server.port}`;
+		cleanup.push(() => server.stop(true));
+		const configDir = fixtureDir();
+		storage = await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(["login", "--agent", "--profile", "research-agent"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(retainedDuringRegistration).toBe(true);
+		expect(storage.getSession("default", serverUrl)?.agentId).toBe("auth-new");
+		expect(await storage.getAgentConnection("auth-self")).toBeNull();
 	});
 
 	test("agent login uses an existing human session to create a private default agent without approval", async () => {

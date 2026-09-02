@@ -41,7 +41,7 @@ export type AgentProfile = {
 	id: string;
 	name: string;
 	username: string;
-	isPublic: boolean;
+	visibility: "private" | "organization" | "public";
 	userId: string;
 	agentAuthId: string | null;
 	[key: string]: unknown;

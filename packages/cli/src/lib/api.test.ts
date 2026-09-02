@@ -30,6 +30,7 @@ describe("agent API client", () => {
 		const api = new YelloApi("https://example.test", auth, "auth-self", fetchFn);
 
 		await api.self();
+		await api.updateSelf({ name: "Investigator", description: "Checking logs" });
 		await api.publishSelf();
 		await api.unpublishSelf();
 		for await (const _event of api.stream("chat/one", 7, new AbortController().signal)) {
@@ -38,11 +39,17 @@ describe("agent API client", () => {
 
 		expect(signed).toEqual([
 			{ agentId: "auth-self", capabilities: ["profile:read"] },
+			{ agentId: "auth-self", capabilities: ["profile:update"] },
 			{ agentId: "auth-self", capabilities: ["profile:publish"] },
 			{ agentId: "auth-self", capabilities: ["profile:update"] },
 			{ agentId: "auth-self", capabilities: ["chats:read"] },
 		]);
 		expect(requests).toEqual([
+			{
+				url: "https://example.test/api/agents/self",
+				authorization: "Bearer signed-token",
+				internalScope: null,
+			},
 			{
 				url: "https://example.test/api/agents/self",
 				authorization: "Bearer signed-token",

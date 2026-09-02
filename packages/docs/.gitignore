@@ -1,0 +1,12 @@
+.DS_Store
+/node_modules/
+
+# React Router
+/.react-router/
+/build/
+.source
+
+# Vale packages are downloaded by `vale sync`; project vocabulary is committed.
+/.vale/styles/*
+!/.vale/styles/config/
+!/.vale/styles/config/**

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	transaction: vi.fn(),
 	update: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
+	activeOrganizationId: null as string | null,
 }));
 
 vi.mock("@server/db", () => ({
@@ -39,7 +40,7 @@ vi.mock("@server/features/auth", () => ({
 		c.set("user", { id: mocks.userId });
 		c.set("agent", profile);
 		c.set("agentSession", { agent: { id: newAgentAuthId } });
-		c.set("activeOrganizationId", null);
+		c.set("activeOrganizationId", mocks.activeOrganizationId);
 		await next();
 	},
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
@@ -60,7 +61,7 @@ const profile = {
 	username: "researcher",
 	description: null,
 	image: null,
-	isPublic: false,
+	visibility: "private" as const,
 	kind: "persistent" as const,
 	userId: mocks.userId,
 	organizationId: null,
@@ -69,8 +70,8 @@ const profile = {
 	updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 };
 
-function bindRequest() {
-	return app.request(`/${profileId}/bind`, {
+function bindRequest(target = profileId) {
+	return app.request(`/${target}/bind`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", capabilities: ["profile:read"] }),
@@ -80,6 +81,47 @@ function bindRequest() {
 describe("agent lifecycle routes", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.activeOrganizationId = null;
+	});
+
+	it("creates an organization-visible persistent profile in the active organization", async () => {
+		const organizationId = "00000000-0000-4000-8000-000000000010";
+		mocks.activeOrganizationId = organizationId;
+		const created = { ...profile, organizationId, visibility: "organization" as const, agentAuthId: null };
+		const values = vi.fn(() => ({ returning: async () => [created] }));
+		mocks.insert.mockReturnValue({ values });
+
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				name: "Researcher",
+				username: "researcher",
+				visibility: "organization",
+			}),
+		});
+
+		expect(response.status).toBe(201);
+		expect(values).toHaveBeenCalledWith(
+			expect.objectContaining({ organizationId, visibility: "organization", userId: mocks.userId }),
+		);
+		expect(await response.json()).toMatchObject({ organizationId, visibility: "organization" });
+	});
+
+	it("rejects organization visibility outside an active organization", async () => {
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				name: "Researcher",
+				username: "researcher",
+				visibility: "organization",
+			}),
+		});
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ error: "organization_required" });
+		expect(mocks.insert).not.toHaveBeenCalled();
 	});
 
 	it("binds using the exact device approval and returns the raw profile", async () => {
@@ -91,7 +133,7 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.bindPersistentAgentRuntime).toHaveBeenCalledWith(
 			expect.objectContaining({
 				targetAgentId: profileId,
-				approvalId: deviceCode,
+				agentId: deviceCode,
 				userCode: "ABCD-1234",
 				capabilities: ["profile:read"],
 				userId: mocks.userId,
@@ -104,13 +146,29 @@ describe("agent lifecycle routes", () => {
 			username: "researcher",
 			description: null,
 			image: null,
-			isPublic: false,
+			visibility: "private",
 			userId: mocks.userId,
 			organizationId: null,
 			agentAuthId: newAgentAuthId,
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
 		});
+	});
+
+	it("resolves a persistent agent username before binding", async () => {
+		mocks.profileFindFirst.mockResolvedValue({ id: profileId });
+		mocks.bindPersistentAgentRuntime.mockResolvedValue({ ok: true, profile });
+
+		const response = await bindRequest("researcher");
+
+		expect(response.status).toBe(200);
+		expect(mocks.profileFindFirst).toHaveBeenCalledWith({
+			where: { username: { eq: "researcher" }, userId: { eq: mocks.userId } },
+			columns: { id: true },
+		});
+		expect(mocks.bindPersistentAgentRuntime).toHaveBeenCalledWith(
+			expect.objectContaining({ targetAgentId: profileId }),
+		);
 	});
 
 	it("preserves binding conflicts", async () => {
@@ -203,7 +261,7 @@ describe("agent lifecycle routes", () => {
 		expect(response.status).toBe(201);
 		expect(await response.json()).toMatchObject({
 			agentAuthId: newAgentAuthId,
-			isPublic: false,
+			visibility: "private",
 			kind: "ephemeral",
 		});
 		expect(mocks.transaction).toHaveBeenCalledOnce();
@@ -261,6 +319,7 @@ describe("agent lifecycle routes", () => {
 			status: "pending",
 			mode: "delegated",
 			capabilities: ["chats:read"],
+			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
 			expiresAt: "2026-01-01T00:05:00.000Z",
 		});
 
@@ -274,6 +333,7 @@ describe("agent lifecycle routes", () => {
 		expect(await response.json()).toMatchObject({
 			agentId: newAgentAuthId,
 			capabilities: ["chats:read"],
+			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
 		});
 	});
 
@@ -298,17 +358,44 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
+	it("updates the authenticated agent's name and description", async () => {
+		const set = vi.fn().mockReturnValue({
+			where: () => ({
+				returning: async () => [{ ...profile, name: "Investigator", description: "Checking logs" }],
+			}),
+		});
+		mocks.update.mockReturnValue({ set });
+
+		const response = await app.request("/self", {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ name: "  Investigator  ", description: "  Checking logs  " }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(set).toHaveBeenCalledWith({
+			name: "Investigator",
+			description: "Checking logs",
+			updatedAt: expect.any(Date),
+		});
+		expect(await response.json()).toMatchObject({
+			id: profileId,
+			name: "Investigator",
+			description: "Checking logs",
+		});
+	});
+
 	it("publishes only the authenticated agent profile selected by middleware", async () => {
 		mocks.update.mockReturnValue({
 			set: () => ({
-				where: () => ({ returning: async () => [{ ...profile, isPublic: true }] }),
+				where: () => ({ returning: async () => [{ ...profile, visibility: "public" }] }),
 			}),
 		});
 
 		const response = await app.request("/self/publication", { method: "PUT" });
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ id: profileId, isPublic: true });
+		expect(await response.json()).toMatchObject({ id: profileId, visibility: "public" });
 	});
 
 	it("returns the raw persistent profile after creation", async () => {

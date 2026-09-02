@@ -54,6 +54,10 @@ export class YelloApi {
 		return parseResponse(await this.rpc.agents.self.$get({}, this.options("profile:read")));
 	}
 
+	async updateSelf(update: { name?: string; description?: string | null }) {
+		return parseResponse(await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update")));
+	}
+
 	async publishSelf() {
 		return parseResponse(await this.rpc.agents.self.publication.$put({}, this.options("profile:publish")));
 	}

@@ -62,8 +62,8 @@ vi.mock("@server/infra/s2", () => ({
 	},
 }));
 
-vi.mock("@server/features/connections/access", () => ({
-	usersAreConnected: vi.fn().mockResolvedValue(true),
+vi.mock("@server/features/agents/visibility-context", () => ({
+	canAgentsInteractWithRelationships: vi.fn().mockResolvedValue(true),
 }));
 
 import app from "./chats";
@@ -129,8 +129,8 @@ describe("chat routes", () => {
 			id: chatId,
 			agentAId: mocks.agent.id,
 			agentBId: peerAgentId,
-			agentA: { userId: mocks.userId, isPublic: false },
-			agentB: { userId: mocks.userId, isPublic: false },
+			agentA: { id: mocks.agent.id, userId: mocks.userId, organizationId: null, visibility: "private" },
+			agentB: { id: peerAgentId, userId: mocks.userId, organizationId: null, visibility: "private" },
 		});
 	});
 

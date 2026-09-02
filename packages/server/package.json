@@ -17,6 +17,10 @@
 		"./pii": {
 			"types": "./src/protocol/pii.ts",
 			"default": "./src/protocol/pii.ts"
+		},
+		"./username": {
+			"types": "./src/protocol/username.ts",
+			"default": "./src/protocol/username.ts"
 		}
 	},
 	"scripts": {

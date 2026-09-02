@@ -53,7 +53,7 @@ const profile = {
 	username: "researcher",
 	description: null,
 	image: null,
-	isPublic: false,
+	visibility: "private" as const,
 	kind: "persistent" as const,
 	userId,
 	organizationId: null,
@@ -66,6 +66,7 @@ const approval = {
 	id: deviceCode,
 	agentId: newAgentAuthId,
 	status: "pending",
+	bindingMessage: 'Bind this runtime to persistent profile "researcher".',
 	expiresAt: new Date(Date.now() + 60_000),
 };
 const runtime = { id: newAgentAuthId, name: "Runtime agent", status: "active", userId };
@@ -93,7 +94,14 @@ function ephemeralInput() {
 }
 
 function bindInput() {
-	return { ...approvalInput(), targetAgentId: profileId };
+	return {
+		headers: new Headers(),
+		agentId: newAgentAuthId,
+		userCode: "ABCD-1234",
+		capabilities: ["profile:read"],
+		userId,
+		targetAgentId: profileId,
+	};
 }
 
 function mockInsert(result: unknown[] | Error) {
@@ -199,6 +207,7 @@ describe("agent runtime lifecycle", () => {
 			status: "pending",
 			mode: "delegated",
 			capabilities: ["profile:read"],
+			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
 			expiresAt: approval.expiresAt.toISOString(),
 		});
 		expect(mocks.approvalRequestFindFirst).toHaveBeenCalledWith(
@@ -335,6 +344,20 @@ describe("agent runtime lifecycle", () => {
 
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.response.status).toBe(404);
+		expect(mocks.approveCapability).not.toHaveBeenCalled();
+	});
+
+	it("rejects a profile target that was not recorded by the approval request", async () => {
+		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.approvalRequestFindFirst.mockResolvedValue({
+			...approval,
+			bindingMessage: 'Bind this runtime to persistent profile "another-profile".',
+		});
+
+		const result = await bindPersistentAgentRuntime(bindInput());
+
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_target_mismatch" });
 		expect(mocks.approveCapability).not.toHaveBeenCalled();
 	});
 

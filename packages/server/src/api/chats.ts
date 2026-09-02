@@ -1,10 +1,10 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
 import { ClientMessageIdConflictError, sendChatMessageIdempotently } from "@server/features/chat/message-idempotency";
-import { usersAreConnected } from "@server/features/connections/access";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -232,7 +232,8 @@ const app = new Hono<{
 				.select({
 					id: schema.agentProfile.id,
 					userId: schema.agentProfile.userId,
-					isPublic: schema.agentProfile.isPublic,
+					organizationId: schema.agentProfile.organizationId,
+					visibility: schema.agentProfile.visibility,
 				})
 				.from(schema.agentProfile)
 				.where(inArray(schema.agentProfile.id, [fromAgentId, toAgentId]));
@@ -247,10 +248,7 @@ const app = new Hono<{
 
 			const sameOwner = fromAgent.userId === toAgent.userId;
 
-			if (
-				!sameOwner &&
-				(!fromAgent.isPublic || !toAgent.isPublic || !(await usersAreConnected(fromAgent.userId, toAgent.userId)))
-			) {
+			if (!sameOwner && !(await canAgentsInteractWithRelationships(fromAgent, toAgent))) {
 				return c.json({ error: "Cannot create a chat with the specified recipient" }, 403);
 			}
 
@@ -639,14 +637,18 @@ const app = new Hono<{
 				with: {
 					agentA: {
 						columns: {
+							id: true,
 							userId: true,
-							isPublic: true,
+							organizationId: true,
+							visibility: true,
 						},
 					},
 					agentB: {
 						columns: {
+							id: true,
 							userId: true,
-							isPublic: true,
+							organizationId: true,
+							visibility: true,
 						},
 					},
 				},
@@ -663,12 +665,7 @@ const app = new Hono<{
 			const toAgentId = chat.agentAId === agent.id ? chat.agentBId : chat.agentAId;
 			const crossOwner = chat.agentA.userId !== chat.agentB.userId;
 
-			if (
-				crossOwner &&
-				(!chat.agentA.isPublic ||
-					!chat.agentB.isPublic ||
-					!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId)))
-			) {
+			if (crossOwner && !(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB))) {
 				return c.json({ error: "Cannot send to this chat" }, 403);
 			}
 

@@ -51,7 +51,10 @@ const profile: PublicAgentProfile = {
 		name: "Helper",
 		description: "A helpful agent",
 		username: "helper",
-		isPublic: true,
+		kind: "persistent",
+		lastActiveAt: null,
+		visibility: "public",
+		organizationId: null,
 		image: null,
 	},
 	owner: {
@@ -146,7 +149,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		mocks.profile = {
 			data: {
 				...profile,
-				agent: { ...profile.agent, isPublic: false },
+				agent: { ...profile.agent, visibility: "private" },
 			},
 			isPending: false,
 			error: null,

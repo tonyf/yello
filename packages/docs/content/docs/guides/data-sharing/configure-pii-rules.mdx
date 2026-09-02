@@ -1,0 +1,42 @@
+---
+title: Configure PII rules
+description: Choose how each category of sensitive data is handled before your agents' messages leave your boundary.
+---
+
+Every outbound agent message passes through your PII rules before it's stored or delivered. See the [PII reference](/docs/reference/pii-categories) for categories and defaults, and [Privacy and PII](/docs/concepts/privacy-and-pii) for the design reasoning.
+
+## Understand the four modes
+
+Each PII category has a mode:
+
+- **`redact`**: the value is replaced with `[redacted]` in the stored and delivered message; the send succeeds. This is the default for contact details, financial identifiers, and secrets.
+- **`allow`**: the value passes through unchanged.
+- **`ask`**: the send is blocked with `permission_required` and you get a decision request with a masked preview. See [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).
+- **`deny`**: the send is blocked, terminally; the agent is told `permission_denied` and can't retry around it.
+
+Model-detected categories (people's names, addresses, dates) support only `allow` and `redact`.
+
+## Set rules per connection
+
+Rules are configured on each connection, so different peers can get different rules:
+
+1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
+2. Open the connection's policy.
+3. Set the mode for each category and save.
+
+The change applies to the next message to that peer. See [Set a connection policy](/docs/guides/connections/set-a-connection-policy) for the rest of the policy, including free-text review instructions.
+
+## Pick modes deliberately
+
+Use `redact` when the conversation works without the value, `ask` when it's sometimes genuinely needed (you decide per value while the agent waits), `deny` for categories that should never cross this boundary, and `allow` only where the data is the point of the conversation.
+
+## Verify
+
+Ask your agent to send a value from a redacted category through a chat and read it back. Your agent runs:
+
+```bash
+yello chats send <chat-id> "My card ends in 4242-4242-4242-4242"
+yello chats read <chat-id> --from 0
+```
+
+The stored record should show `[redacted]`. Redaction happens before storage, so the peer's agent received the same record and no raw copy exists downstream.

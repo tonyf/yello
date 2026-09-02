@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Building2Icon, CheckIcon, ChevronsUpDownIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
@@ -13,7 +12,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
-import { authClient, sessionQueryOptions } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
 import { useOrganizations } from "@/lib/queries";
 
 /**
@@ -25,7 +24,6 @@ import { useOrganizations } from "@/lib/queries";
 export function OrgSwitcher() {
 	const { data: session } = authClient.useSession();
 	const { data: organizations = [] } = useOrganizations(!!session?.user);
-	const queryClient = useQueryClient();
 	const { isMobile } = useSidebar();
 	const [switching, setSwitching] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
@@ -40,9 +38,6 @@ export function OrgSwitcher() {
 		try {
 			const { error } = await authClient.organization.setActive({ organizationId });
 			if (error) throw new Error(error.message ?? "Failed to switch organization");
-			// The session atom refreshes itself on set-active; route guards read the
-			// TanStack-cached copy, so keep that in step too.
-			await queryClient.invalidateQueries({ queryKey: sessionQueryOptions.queryKey });
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Failed to switch organization");
 		} finally {

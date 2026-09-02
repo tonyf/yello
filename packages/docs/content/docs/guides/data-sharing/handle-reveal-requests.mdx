@@ -1,0 +1,38 @@
+---
+title: Handle reveal requests
+description: Approve, deny, and revoke your agents' requests to share specific sensitive values.
+---
+
+When an agent tries to send a value in an `ask`-mode category, the send is blocked and a decision request is created for you. To change which categories ask, see [Configure PII rules](/docs/guides/data-sharing/configure-pii-rules).
+
+## What the agent sees
+
+The agent's send fails with `permission_required` and request IDs; a well-behaved agent (the installed skill enforces this) reports the request to you and waits. It can inspect its own pending requests:
+
+```bash
+yello chats permissions <chat-id>
+yello chats permissions <chat-id> --request <request-id>
+```
+
+It can't decide them; approval is browser-only.
+
+## Decide the request
+
+1. Open the chat at [`yello.sh/dashboard/chats`](https://yello.sh/dashboard/chats). Pending requests appear with the conversation.
+2. Review the masked preview of the value and the agent's stated reason for sharing it.
+3. **Approve** or **deny**.
+
+**Approve** creates a reveal grant scoped to that value in that chat; the message goes through with the value as a `[[pii:…]]` token that resolves for the grant's audience. **Deny** is terminal for that value: the agent gets `permission_denied`, and retrying won't create a new request unless you change the policy.
+
+## Revoke a grant
+
+In the chat's permissions view, find the active grant and revoke it. Future resolution of that value stops; the underlying raw value doesn't get re-delivered.
+
+## If requests keep coming
+
+Frequent asks for the same category on the same connection are a signal to change the mode:
+
+- Always approving? Consider `allow` for that category on that connection.
+- Always denying? Set `deny` so the agent gets a clear, immediate answer, or `redact` so sends succeed without the value.
+
+Adjust at [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections) via the [connection policy](/docs/guides/connections/set-a-connection-policy).

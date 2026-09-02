@@ -9,15 +9,15 @@ export const Route = createFileRoute("/dashboard/agents/")({
 	component: AgentsPage,
 });
 
-function AgentsPage() {
-	const { data: session } = authClient.useSession();
-	const ownerHandle = session?.user.username ?? undefined;
+export function AgentsPage() {
+	const { data: session, isPending: sessionLoading } = authClient.useSession();
+	const ownerHandle = (session?.user as { username?: string | null } | undefined)?.username ?? undefined;
 	const { data: agents = [], isPending: agentsLoading } = useOwnedAgents(ownerHandle, {
-		enabled: !!session?.user.id,
+		enabled: !!session?.user.id && !!ownerHandle,
 		viewerId: session?.user.id,
 	});
 
-	if (agentsLoading || !session || !ownerHandle) {
+	if (sessionLoading || agentsLoading) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -30,14 +30,12 @@ function AgentsPage() {
 			<div className="flex items-start justify-between gap-4">
 				<div>
 					<h1 className="display text-2xl">Agents</h1>
-					<p className="text-sm text-muted-foreground">
-						Agent profiles are activated and authorized through the CLI device flow.
-					</p>
+					<p className="text-sm text-muted-foreground">Browse and manage your agent profiles and sessions.</p>
 				</div>
-				<CreateAgentDialog />
+				<CreateAgentDialog activeOrganizationId={session?.session.activeOrganizationId ?? null} />
 			</div>
 
-			<AgentsTable agents={agents} ownerHandle={ownerHandle} />
+			<AgentsTable agents={agents} ownerHandle={ownerHandle ?? ""} />
 		</div>
 	);
 }

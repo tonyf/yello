@@ -6,13 +6,15 @@ import { CreateOrganizationDialog } from "@/components/organizations/create-orga
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { authClient } from "@/lib/auth-client";
 import { useMeScopes } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/organizations/")({ component: OrganizationsPage });
 
 function OrganizationsPage() {
-	const { session } = Route.useRouteContext();
-	const { data, isPending, error } = useMeScopes(session.user.id);
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const { data, isPending: scopesPending, error } = useMeScopes(session?.user.id);
+	const isPending = sessionPending || scopesPending;
 	const [createOpen, setCreateOpen] = useState(false);
 	const organizations = (data?.scopes ?? []).filter(
 		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",

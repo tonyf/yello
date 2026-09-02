@@ -125,13 +125,15 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			updatedAt: now,
 		});
 		if (!approvalId) return;
+		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ABCD-1234"));
 
 		await db.insert(schema.approvalRequest).values({
 			id: approvalId,
 			method: "device_authorization",
 			agentId: id,
 			status: "pending",
-			userCodeHash: "test-code-hash",
+			userCodeHash: Buffer.from(digest).toString("base64url"),
+			bindingMessage: 'Bind this runtime to persistent profile "persistent-agent".',
 			interval: 5,
 			expiresAt: new Date(Date.now() + 60_000),
 			createdAt: now,
@@ -139,10 +141,10 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 		});
 	}
 
-	function bind(deviceCode: string) {
+	function bind(agentId: string) {
 		return bindPersistentAgentRuntime({
 			targetAgentId: profileId,
-			approvalId: deviceCode,
+			agentId,
 			userCode: "ABCD-1234",
 			userId,
 			headers: new Headers(),
@@ -158,7 +160,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			id: profileId,
 			name: "Persistent agent",
 			username: "persistent-agent",
-			isPublic: false,
+			visibility: "private",
 			kind: "persistent",
 			userId,
 			agentAuthId: oldRuntimeId,
@@ -177,7 +179,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			await ready;
 		};
 
-		const results = await Promise.all([bind(approvalAId), bind(approvalBId)]);
+		const results = await Promise.all([bind(runtimeAId), bind(runtimeBId)]);
 		expect(results.filter((result) => result.ok)).toHaveLength(1);
 		expect(results.filter((result) => !result.ok)).toHaveLength(1);
 		expect(authMocks.revokeAgent).toHaveBeenCalledTimes(1);

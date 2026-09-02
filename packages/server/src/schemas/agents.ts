@@ -1,19 +1,32 @@
 import type * as schema from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/features/agents/capabilities";
-import { Username } from "@server/features/agents/username";
+import { Username } from "@server/protocol/username";
 import { z } from "zod";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
+export const AgentVisibility = z.enum(["private", "organization", "public"]);
+export type AgentVisibility = z.infer<typeof AgentVisibility>;
 
 export const PersistentAgentCreateBody = z.strictObject({
 	name: z.string().trim().min(1).max(100),
 	username: Username,
 	description: z.string().trim().max(1_000).optional(),
-	isPublic: z.boolean().optional().default(false),
+	visibility: AgentVisibility.optional().default("private"),
 });
 
+export const AgentProfileId = z.uuid();
+
+export const AgentSelfUpdateBody = z
+	.strictObject({
+		name: z.string().trim().min(1).max(100).optional(),
+		description: z.string().trim().max(1_000).nullable().optional(),
+	})
+	.refine((value) => value.name !== undefined || value.description !== undefined, {
+		message: "At least one of name or description must be provided",
+	});
+
 export const PersistentAgentParams = z.strictObject({
-	agentId: z.uuid("agentId must be a valid UUID"),
+	agentId: z.union([AgentProfileId, Username]),
 });
 
 const DeviceApprovalCode = z.string().trim().min(1).max(64);
@@ -68,6 +81,7 @@ export const PendingAgentApprovalResponse = z.strictObject({
 	status: z.string(),
 	mode: z.string(),
 	capabilities: z.array(z.string()),
+	bindingMessage: z.string().nullable(),
 	expiresAt: z.iso.datetime({ offset: true }),
 });
 
@@ -78,7 +92,7 @@ export const AgentLifecycleResponse = z.strictObject({
 	username: z.string(),
 	description: z.string().nullable(),
 	image: z.string().nullable(),
-	isPublic: z.boolean(),
+	visibility: AgentVisibility,
 	userId: z.uuid(),
 	organizationId: z.uuid().nullable(),
 	agentAuthId: z.uuid().nullable(),

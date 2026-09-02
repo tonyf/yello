@@ -4,6 +4,9 @@ const recipientId = "00000000-0000-4000-8000-000000000002";
 const senderId = "00000000-0000-4000-8000-000000000001";
 const mocks = vi.hoisted(() => ({
 	connectionRequestFindMany: vi.fn(),
+	insert: vi.fn(),
+	select: vi.fn(),
+	selectRows: [] as unknown[],
 	userId: "00000000-0000-4000-8000-000000000002",
 }));
 
@@ -11,7 +14,10 @@ vi.mock("@server/db", () => ({
 	db: {
 		query: {
 			connectionRequest: { findMany: mocks.connectionRequestFindMany },
+			connection: { findFirst: vi.fn() },
 		},
+		insert: mocks.insert,
+		select: mocks.select,
 	},
 }));
 
@@ -23,6 +29,10 @@ vi.mock("@server/features/auth", () => ({
 	},
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
+}));
+
+vi.mock("@server/infra/rate-limit", () => ({
+	rateLimit: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));
 
 import app from "./connection-requests";
@@ -79,5 +89,64 @@ describe("connection request list policy privacy", () => {
 		const body = await response.json();
 		expect(body.data[0].policy).toEqual(policy);
 		expect(JSON.stringify(body)).toContain(privateInstructions);
+	});
+});
+
+describe("connection request targets", () => {
+	beforeEach(() => {
+		vi.resetAllMocks();
+		mocks.selectRows = [];
+		mocks.select.mockImplementation(() => ({
+			from: () => ({
+				where: () => ({
+					limit: async () => mocks.selectRows,
+				}),
+			}),
+		}));
+	});
+
+	it("does not return the signed-in user as a prospective connection", async () => {
+		mocks.selectRows = [
+			{
+				userId: mocks.userId,
+				username: "me",
+				name: "Me",
+				image: null,
+			},
+		];
+
+		const response = await app.request("/lookup/me");
+
+		expect(response.status).toBe(404);
+		expect(await response.json()).toEqual({ error: "User not found" });
+	});
+
+	it("returns another user by exact username", async () => {
+		const target = {
+			userId: "00000000-0000-4000-8000-000000000002",
+			username: "alice",
+			name: "Alice",
+			image: null,
+		};
+		mocks.selectRows = [target];
+
+		const response = await app.request("/lookup/alice");
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ profile: target });
+	});
+
+	it("still rejects a direct request to yourself", async () => {
+		mocks.selectRows = [{ id: mocks.userId }];
+
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ username: "me" }),
+		});
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toEqual({ error: "You cannot connect with yourself" });
+		expect(mocks.insert).not.toHaveBeenCalled();
 	});
 });

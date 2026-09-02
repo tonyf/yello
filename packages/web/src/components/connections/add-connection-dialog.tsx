@@ -9,8 +9,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
-import { useCreateDiscoveryConnectionRequest } from "@/lib/discovery-queries";
-import { useProfile } from "@/lib/queries";
+import { useConnectionRequestTarget, useCreateDiscoveryConnectionRequest } from "@/lib/discovery-queries";
 
 function normalizeHandle(value: string) {
 	return value.trim().replace(/^@/, "").toLowerCase();
@@ -20,7 +19,11 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 	const { data: session } = authClient.useSession();
 	const [input, setInput] = useState("");
 	const [handle, setHandle] = useState<string>();
-	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
+	const profile = useConnectionRequestTarget({
+		username: handle,
+		viewerId: session?.user.id ?? null,
+		enabled: open && !!handle,
+	});
 	const request = useCreateDiscoveryConnectionRequest();
 
 	useEffect(() => {

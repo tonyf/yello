@@ -12,29 +12,23 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/discovery-queries", () => ({
-	useCreateDiscoveryConnectionRequest: () => ({
-		isPending: false,
-		mutateAsync: mocks.request,
-	}),
-}));
-
-vi.mock("@/lib/queries", () => ({
-	useProfile: (...args: unknown[]) => {
-		mocks.profile(...args);
+	useConnectionRequestTarget: ({ username }: { username?: string }) => {
+		mocks.profile({ username });
 		return {
 			data:
-				args[0] === "alice"
+				username === "alice"
 					? {
 							profile: { userId: "alice-id", name: "Alice Example", username: "alice", image: null },
-							agents: [],
 						}
 					: undefined,
 			isError: false,
 			isFetching: false,
-			// Disabled React Query queries are pending until they have data, even while idle.
-			isPending: true,
 		};
 	},
+	useCreateDiscoveryConnectionRequest: () => ({
+		isPending: false,
+		mutateAsync: mocks.request,
+	}),
 }));
 
 const { AddConnectionDialog } = await import("./add-connection-dialog");
@@ -59,7 +53,7 @@ describe("AddConnectionDialog", () => {
 		await user.type(input, "alice");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 
-		expect(mocks.profile).toHaveBeenLastCalledWith("alice", { enabled: true, viewerId: undefined });
+		expect(mocks.profile).toHaveBeenLastCalledWith({ username: "alice" });
 	});
 
 	test("closes after sending a connection request", async () => {

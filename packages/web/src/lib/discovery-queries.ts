@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
 
@@ -40,6 +40,30 @@ export function useCreateDiscoveryConnectionRequest() {
 	return useMutation({
 		mutationFn: (target: { username: string }) => parseApiResponse(api.connections.requests.$post({ json: target })),
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
+	});
+}
+
+export function useConnectionRequestTarget({
+	username,
+	viewerId,
+	enabled = true,
+}: {
+	username: string | undefined;
+	viewerId: string | null;
+	enabled?: boolean;
+}) {
+	const normalizedUsername = username?.trim().toLowerCase() ?? "";
+
+	return useQuery({
+		queryKey: queryKeys.connectionRequests.lookup(viewerId ?? "signed-out", normalizedUsername),
+		queryFn: ({ signal }) =>
+			parseApiResponse(
+				api.connections.requests.lookup[":username"].$get(
+					{ param: { username: normalizedUsername } },
+					{ init: { signal } },
+				),
+			),
+		enabled: enabled && !!viewerId && !!normalizedUsername,
 	});
 }
 

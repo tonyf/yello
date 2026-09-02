@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { useConnections } from "@/lib/discovery-queries";
+import { useConnectionRequestTarget, useConnections } from "@/lib/discovery-queries";
 import {
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
@@ -244,6 +244,32 @@ describe("current API queries", () => {
 			}),
 		);
 		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("bob"));
+	});
+
+	test("looks up prospective connection targets through the purpose-specific endpoint", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({
+				profile: {
+					userId: "00000000-0000-4000-8000-000000000002",
+					name: "Alice",
+					username: "alice",
+					image: null,
+				},
+			}),
+		);
+		const { result } = renderHook(() => useConnectionRequestTarget({ username: "  ALICE  ", viewerId: "viewer-1" }), {
+			wrapper,
+		});
+
+		await waitFor(() => expect(result.current.data?.profile.username).toBe("alice"));
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/connections/requests/lookup/alice",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				signal: expect.any(AbortSignal),
+			}),
+		);
 	});
 });
 

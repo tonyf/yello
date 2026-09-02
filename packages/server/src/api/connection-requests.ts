@@ -2,6 +2,7 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { rateLimit } from "@server/infra/rate-limit";
 import { normalizeUsername } from "@server/protocol/username";
 import {
 	ConnectionRequestActionBody,
@@ -9,11 +10,13 @@ import {
 	ConnectionRequestIdParams,
 	ConnectionRequestListQuery,
 	ConnectionRequestListResponse,
+	ConnectionRequestLookupParams,
+	ConnectionRequestLookupResponse,
 	CreateConnectionRequestBody,
 	CreateConnectionRequestResponse,
 	DeleteConnectionRequestResponse,
 } from "@server/schemas/connection-requests";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -110,6 +113,58 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					hasMore: rows.length > pageSize,
 				},
 			});
+		},
+	)
+
+	.get(
+		"/lookup/:username",
+		rateLimit({
+			name: "connection-request-lookup",
+			limit: 60,
+			windowSeconds: 60,
+		}),
+		requireHuman,
+		describeRoute({
+			description: "Look up a prospective connection by exact username.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ConnectionRequestLookupResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ConnectionRequestLookupParams),
+		async (c) => {
+			const user = c.get("user");
+			const { username } = c.req.valid("param");
+
+			const [target] = await db
+				.select({
+					userId: schema.user.id,
+					username: schema.user.username,
+					name: schema.user.name,
+					image: schema.user.image,
+				})
+				.from(schema.user)
+				.where(
+					and(
+						eq(schema.user.username, normalizeUsername(username)),
+						eq(schema.user.banned, false),
+						ne(schema.user.id, user.id),
+					),
+				)
+				.limit(1);
+
+			if (!target || target.userId === user.id) {
+				return c.json({ error: "User not found" }, 404);
+			}
+
+			return c.json({ profile: target });
 		},
 	)
 

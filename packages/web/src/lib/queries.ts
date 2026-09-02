@@ -96,6 +96,7 @@ export const queryKeys = {
 	connectionRequests: {
 		list: (direction: string, viewerId?: string, status?: string) =>
 			["connectionRequests", "list", { direction, status: status ?? null, viewerId: viewerId ?? null }] as const,
+		lookup: (viewerId: string, username: string) => ["connectionRequests", "lookup", { viewerId, username }] as const,
 	},
 	presence: {
 		snapshots: (agentIds: readonly string[]) => ["presence", "snapshots", agentIds.join(",")] as const,

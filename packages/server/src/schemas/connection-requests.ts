@@ -91,6 +91,19 @@ export const ConnectionRequestListResponse = z.object({
  * Create
  */
 
+export const ConnectionRequestLookupParams = z.strictObject({
+	username: z.string().min(1, "username is required"),
+});
+
+export const ConnectionRequestLookupResponse = z.object({
+	profile: z.object({
+		userId: z.uuid(),
+		username: z.string(),
+		name: z.string(),
+		image: z.string().nullable(),
+	}),
+});
+
 export const CreateConnectionRequestBody = z.strictObject({
 	username: z.string().min(1),
 	reason: z.string().max(1000).optional(),

@@ -119,6 +119,19 @@ function ConnectionsPage() {
 			: view === "agents"
 				? { kind: "agents" }
 				: null;
+	const routeSelectionKey = requestedRequestId
+		? `request:${requestedRequestId}`
+		: requestedPersonId
+			? `person:${requestedPersonId}`
+			: view === "agents"
+				? "agents"
+				: null;
+	const lastRouteSelectionKeyRef = useRef(routeSelectionKey);
+	const intendedSelectionKeyRef = useRef(routeSelectionKey);
+	if (lastRouteSelectionKeyRef.current !== routeSelectionKey) {
+		lastRouteSelectionKeyRef.current = routeSelectionKey;
+		intendedSelectionKeyRef.current = routeSelectionKey;
+	}
 
 	useEffect(() => {
 		setViewportReady(true);
@@ -148,6 +161,11 @@ function ConnectionsPage() {
 	]);
 
 	const select = (selection: ConnectionsSelection | null, replace = false) => {
+		intendedSelectionKeyRef.current = selection
+			? selection.kind === "agents"
+				? "agents"
+				: `${selection.kind}:${selection.id}`
+			: null;
 		setPolicyDialog(null);
 		return navigate({
 			search:
@@ -166,10 +184,10 @@ function ConnectionsPage() {
 	// otherwise the first person. On mobile the list is the landing view.
 	const hasAutoSelectedRef = useRef(false);
 	const requestsPending = incomingQuery.isPending || outgoingQuery.isPending;
+	const hasUsableRelationshipData = connections.length > 0 || requests.length > 0;
 	const loading =
-		connectionsQuery.isPending ||
-		(connections.length === 0 && requestsPending) ||
-		(connections.length === 0 && requests.length === 0 && ownerAgentsQuery.isPending);
+		!hasUsableRelationshipData &&
+		(connectionsQuery.isPending || requestsPending || ownerAgentsQuery.isPending);
 	useEffect(() => {
 		if (
 			hasAutoSelectedRef.current ||
@@ -180,7 +198,7 @@ function ConnectionsPage() {
 			isMobile ||
 			requestedPersonId ||
 			requestedRequestId ||
-			modal === "requests" ||
+			modal ||
 			view
 		) {
 			return;
@@ -237,6 +255,9 @@ function ConnectionsPage() {
 	const refreshingRelationships = connectionsQuery.isFetching || incomingQuery.isFetching || outgoingQuery.isFetching;
 	const nothingYet =
 		!query &&
+		!requestedPersonId &&
+		!requestedRequestId &&
+		!view &&
 		!connectionError &&
 		!requestError &&
 		!refreshingRelationships &&
@@ -298,7 +319,10 @@ function ConnectionsPage() {
 	const resolvingRequestedPerson =
 		!!requestedPersonId &&
 		!selectedConnection &&
+		!connectionsQuery.isFetchNextPageError &&
 		(connectionsQuery.hasNextPage || connectionsQuery.isFetchingNextPage);
+	const requestedPersonLoadFailed =
+		!!requestedPersonId && !selectedConnection && connectionsQuery.isFetchNextPageError;
 
 	const detail =
 		selected?.kind === "agents" ? (
@@ -322,6 +346,7 @@ function ConnectionsPage() {
 			<RequestDetail
 				key={selectedRequest.id}
 				onAccepted={() => {
+					if (intendedSelectionKeyRef.current !== `request:${selectedRequest.id}`) return;
 					setSearch("");
 					return select({ kind: "person", id: requestPeer(selectedRequest).id }, true);
 				}}
@@ -332,6 +357,22 @@ function ConnectionsPage() {
 				request={selectedRequest}
 				viewerId={viewerId}
 			/>
+		) : requestedPersonLoadFailed ? (
+			<Empty className="h-full border-none">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<UsersRoundIcon />
+					</EmptyMedia>
+					<EmptyTitle>Connection could not be loaded</EmptyTitle>
+					<EmptyDescription>Try loading this connection again, or return to the connections list.</EmptyDescription>
+					<div className="flex flex-wrap justify-center gap-2 pt-2">
+						<Button onClick={() => void connectionsQuery.fetchNextPage()}>Try again</Button>
+						<Button onClick={() => void select(null, true)} variant="outline">
+							Back to connections
+						</Button>
+					</div>
+				</EmptyHeader>
+			</Empty>
 		) : resolvingRequestedPerson ? (
 			<div className="flex h-full items-center justify-center">
 				<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />

@@ -10,12 +10,20 @@ const mocks = vi.hoisted(() => ({
 	createChat: vi.fn().mockResolvedValue({ id: "new-chat" }),
 	connectionsFailure: false,
 	connectionsRefetch: vi.fn(),
+	connections: [] as Connection[],
+	fetchNextPage: vi.fn(),
+	hasNextPage: false,
+	isFetchNextPageError: false,
+	isFetchingNextPage: false,
+	isConnectionsPending: false,
 	chatsPending: false,
 	hasRequest: true,
+	pendingRequestDirection: undefined as string | undefined,
 	navigate: vi.fn(),
 	profile: vi.fn(),
 	profileError: false,
 	requestDialog: vi.fn(),
+	requestDetail: vi.fn(),
 	routeSearch: { request: "request-1" } as Record<string, string>,
 	remove: vi.fn().mockResolvedValue({}),
 	routeComponent: undefined as React.ComponentType | undefined,
@@ -61,14 +69,14 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("@/lib/discovery-queries", () => ({
 	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
 	useConnections: () => ({
-		data: { pages: [{ data: [] }] },
+		data: { pages: [{ data: mocks.connections }] },
 		error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
-		fetchNextPage: vi.fn(),
-		hasNextPage: false,
-		isFetchNextPageError: false,
-		isFetching: false,
-		isFetchingNextPage: false,
-		isPending: false,
+		fetchNextPage: mocks.fetchNextPage,
+		hasNextPage: mocks.hasNextPage,
+		isFetchNextPageError: mocks.isFetchNextPageError,
+		isFetching: mocks.isConnectionsPending || mocks.isFetchingNextPage,
+		isFetchingNextPage: mocks.isFetchingNextPage,
+		isPending: mocks.isConnectionsPending,
 		refetch: mocks.connectionsRefetch,
 	}),
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
@@ -84,16 +92,17 @@ vi.mock("@/components/connections/connection-requests-dialog", () => ({
 	},
 }));
 vi.mock("@/components/connections/request-detail", () => ({
-	RequestDetail: ({ request }: { request: ConnectionRequest }) => (
-		<section aria-label="Selected connection request">Request details for {request.fromUser.name}</section>
-	),
+	RequestDetail: (props: { request: ConnectionRequest; onAccepted: () => void }) => {
+		mocks.requestDetail(props);
+		return <section aria-label="Selected connection request">Request details for {props.request.fromUser.name}</section>;
+	},
 }));
 vi.mock("@/lib/queries", () => ({
 	useConnectionRequests: (direction: string) => ({
 		data: mocks.routePage && mocks.hasRequest && direction === "incoming" ? [request()] : [],
 		error: null,
-		isFetching: false,
-		isPending: false,
+		isFetching: mocks.pendingRequestDirection === direction,
+		isPending: mocks.pendingRequestDirection === direction,
 		refetch: vi.fn(),
 	}),
 	useOrganizations: () => ({ data: [] }),
@@ -163,8 +172,14 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.profileError = false;
 	mocks.connectionsFailure = false;
+	mocks.connections = [];
+	mocks.hasNextPage = false;
+	mocks.isFetchNextPageError = false;
+	mocks.isFetchingNextPage = false;
+	mocks.isConnectionsPending = false;
 	mocks.chatsPending = false;
 	mocks.hasRequest = true;
+	mocks.pendingRequestDirection = undefined;
 	mocks.routePage = false;
 	mocks.routeSearch = { request: "request-1" };
 });
@@ -553,6 +568,49 @@ describe("connections route", () => {
 		rerender(<ConnectionsPage />);
 
 		expect(screen.getByRole("textbox", { name: "Connection handle" })).toHaveValue("alice");
+		expect(mocks.navigate).not.toHaveBeenCalled();
+	});
+
+	test("keeps a loaded actionable request visible while other relationship sources are pending", () => {
+		mocks.routePage = true;
+		mocks.pendingRequestDirection = "outgoing";
+		mocks.isConnectionsPending = true;
+
+		render(<ConnectionsPage />);
+
+		expect(screen.getByRole("region", { name: "Connection requests" })).toHaveTextContent("Alice");
+		expect(screen.getByRole("region", { name: "Selected connection request" })).toHaveTextContent("Alice");
+	});
+
+	test("offers retry and back recovery when deep-link pagination fails", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = { person: "later-peer" };
+		mocks.hasNextPage = true;
+		mocks.isFetchNextPageError = true;
+		const user = userEvent.setup();
+
+		render(<ConnectionsPage />);
+
+		expect(screen.getByText("Connection could not be loaded")).toBeInTheDocument();
+		expect(screen.queryByLabelText("Loading connection")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
+		await user.click(screen.getByRole("button", { name: "Back to connections" }));
+		expect(mocks.navigate).toHaveBeenLastCalledWith({ search: {}, replace: true });
+	});
+
+	test("does not let delayed acceptance replace a newer selection", () => {
+		mocks.routePage = true;
+		const view = render(<ConnectionsPage />);
+		const accepted = mocks.requestDetail.mock.calls.at(-1)?.[0].onAccepted as () => void;
+
+		mocks.connections = [connection()];
+		mocks.routeSearch = { person: connection().peer.id };
+		view.rerender(<ConnectionsPage />);
+		accepted();
+
+		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 
 	test("opens outgoing request history from route search without auto-selecting unrelated content", () => {

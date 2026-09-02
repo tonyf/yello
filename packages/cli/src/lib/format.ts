@@ -42,10 +42,18 @@ const terminalSequence =
 const terminalString = /(?:\u001b[\]PX^_]|\u0090|\u0098|\u009d|\u009e|\u009f)[\s\S]*?(?:\u0007|\u001b\\|\u009c|$)/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: unsafe control characters are the input being removed.
 const unsafeControl = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
+// Directional formatting characters are invisible but can reorder surrounding
+// terminal text. Unicode's Bidi_Control property includes the marks, embeddings,
+// overrides, and isolates while excluding ordinary RTL letters.
+const bidiControl = /\p{Bidi_Control}/gu;
 
 /** Remove terminal instructions while preserving printable text and line breaks. */
 export function terminalSafeText(text: string) {
-	return text.replace(terminalString, "").replace(terminalSequence, "").replace(unsafeControl, "");
+	return text
+		.replace(terminalString, "")
+		.replace(terminalSequence, "")
+		.replace(unsafeControl, "")
+		.replace(bidiControl, "");
 }
 
 export function printTable(rows: [string, string][]) {

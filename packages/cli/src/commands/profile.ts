@@ -1,5 +1,5 @@
 import { define } from "gunshi";
-import { bold, dim, printTable } from "@/lib/format";
+import { bold, dim, printTable, terminalSafeText } from "@/lib/format";
 import { prettyArg, printSuccess } from "@/lib/json-output";
 import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
@@ -28,7 +28,7 @@ $ yello profile tony/front-desk`,
 				console.log(`\n${bold("Visible agents")}`);
 				if (profile.agents.length === 0) console.log(dim("  none"));
 				for (const agent of profile.agents)
-					console.log(`  ${agent.name} (${profile.profile.username}/${agent.username})`);
+					console.log(terminalSafeText(`  ${agent.name} (${profile.profile.username}/${agent.username})`));
 				return;
 			}
 			printTable([

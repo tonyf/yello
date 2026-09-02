@@ -61,6 +61,11 @@ describe("terminal-safe table output", () => {
 		).toBe("beforeredafterlink!\nnext");
 	});
 
+	test("removes bidi formatting controls without removing ordinary RTL text", () => {
+		const controls = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+		expect(terminalSafeText(`before${controls}עברית العربية${controls}after`)).toBe("beforeעברית العربيةafter");
+	});
+
 	test("renders multiline values as aligned continuation lines", () => {
 		const log = mock((_line: string) => undefined);
 		const originalLog = console.log;

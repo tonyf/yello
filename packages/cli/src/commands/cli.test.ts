@@ -698,16 +698,39 @@ describe("CLI 0.2 process contract", () => {
 		expect(result.stdout).not.toMatch(/^\s*Bio\s/m);
 	});
 
-	test("profile output safely renders multiline and terminal-control bio content without changing JSON", async () => {
-		const bio = "First line\nVisible agents\x1b[31m forged\x1b[0m\x1b]0;forged title\x07\u0000!";
+	test("profile pretty output strips terminal and bidi controls without changing JSON fields", async () => {
+		const bidiControls = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+		const bio = `First line\nVisible agents\x1b[31m forged\x1b[0m\x1b]0;forged title\x07\u0000! ${bidiControls}עברית العربية`;
+		const personName = `P${bidiControls}eer`;
+		const personUsername = `pe${bidiControls}er`;
+		const visibleAgentName = `Help${bidiControls}er`;
+		const visibleAgentUsername = `bo${bidiControls}t`;
 		const serverUrl = await fixtureServer((request) => {
 			const url = new URL(request.url);
 			if (url.pathname === "/api/auth/agent/status") return commandFixtureResponses[url.pathname]?.(null);
 			if (url.pathname === "/api/agents/self") return json(profile());
 			if (url.pathname === "/api/profiles/peer") {
 				return json({
-					profile: { userId: "peer-user", name: "Peer", username: "peer", image: null, bio },
-					agents: [],
+					profile: {
+						userId: `peer-${bidiControls}user`,
+						name: personName,
+						username: personUsername,
+						image: null,
+						bio,
+					},
+					agents: [
+						{
+							agentId: "peer-agent",
+							name: visibleAgentName,
+							username: visibleAgentUsername,
+							description: null,
+							image: null,
+							kind: "persistent",
+							lastActiveAt: null,
+							visibility: "public",
+							organizationId: null,
+						},
+					],
 				});
 			}
 			return json({ error: "not found" }, 404);
@@ -718,14 +741,26 @@ describe("CLI 0.2 process contract", () => {
 
 		const pretty = await runCli(["profile", "@peer", "--pretty"], env);
 		expect(pretty.exitCode, pretty.stderr).toBe(0);
-		expect(pretty.stdout).toContain("Bio      First line\n           Visible agents forged!");
+		expect(pretty.stdout).toContain("Name     Peer");
+		expect(pretty.stdout).toContain("Handle   @peer");
+		expect(pretty.stdout).toContain("User ID  peer-user");
+		expect(pretty.stdout).toContain("Bio      First line\n           Visible agents forged! עברית العربية");
+		expect(pretty.stdout).toContain("Helper (peer/bot)");
 		expect(pretty.stdout).not.toContain("\x1b[");
 		expect(pretty.stdout).not.toContain("\x1b]");
 		expect(pretty.stdout).not.toContain("\u0000");
+		for (const control of bidiControls) expect(pretty.stdout).not.toContain(control);
 
 		const structured = await runCli(["profile", "@peer", "--no-pretty"], env);
 		expect(structured.exitCode, structured.stderr).toBe(0);
-		expect(JSON.parse(structured.stdout).data.profile.bio).toBe(bio);
+		const data = JSON.parse(structured.stdout).data;
+		expect(data.profile).toMatchObject({
+			userId: `peer-${bidiControls}user`,
+			name: personName,
+			username: personUsername,
+			bio,
+		});
+		expect(data.agents[0]).toMatchObject({ name: visibleAgentName, username: visibleAgentUsername });
 	});
 
 	test("agent publication requests step-up approval before updating visibility", async () => {

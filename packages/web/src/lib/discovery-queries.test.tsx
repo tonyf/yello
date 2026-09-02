@@ -138,11 +138,65 @@ describe("relationship query cache scopes", () => {
 			await hook.result.current.connections.fetchNextPage();
 		});
 		await waitFor(() => expect(hook.result.current.connections.data?.pages).toHaveLength(2));
-		await waitFor(() => expect(hook.result.current.eligibility.size).toBe(2));
+		await waitFor(() => expect(hook.result.current.eligibility.data.size).toBe(2));
 
 		hook.rerender({ sourceAgentId: "agent-b" });
 		expect(hook.result.current.connections.data?.pages).toHaveLength(2);
-		expect(hook.result.current.eligibility.size).toBe(0);
+		expect(hook.result.current.eligibility.data.size).toBe(0);
+		expect(hook.result.current.eligibility.isPending).toBe(true);
+	});
+
+	it("exposes an eligibility failure and can retry it without discarding connection data", async () => {
+		const page: ConnectionListPage = {
+			data: [
+				{
+					connectionId: null,
+					organizationId: null,
+					createdAt: "2026-08-21T00:00:00.000Z",
+					canStartCrossOwnerChat: false,
+					peer: {
+						id: "00000000-0000-4000-8000-000000000001",
+						name: "Peer",
+						image: null,
+						username: "peer",
+						displayUsername: "Peer",
+						public: true,
+					},
+				},
+			],
+			pagination: { page: 1, pageSize: 24, hasMore: false },
+		};
+		fetchMock.mockResolvedValueOnce(new Response("Eligibility failed", { status: 500 })).mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					...page,
+					data: page.data.map((connection) => ({ ...connection, canStartCrossOwnerChat: true })),
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		const hook = renderHook(
+			() =>
+				useConnectionEligibility({
+					viewerId: "viewer-a",
+					query: "",
+					pages: [page],
+					sourceAgentId: "agent-a",
+				}),
+			{ wrapper: Wrapper },
+		);
+
+		await waitFor(() => expect(hook.result.current.isError).toBe(true));
+		expect(hook.result.current.data.size).toBe(0);
+		expect(hook.result.current.error).toBeInstanceOf(Error);
+
+		await act(async () => {
+			await hook.result.current.refetch();
+		});
+
+		await waitFor(() => expect(hook.result.current.isError).toBe(false));
+		expect(hook.result.current.data.get(page.data[0].peer.id)).toBe(true);
 	});
 
 	it("includes the viewer in request history keys", () => {

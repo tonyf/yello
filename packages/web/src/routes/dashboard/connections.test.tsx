@@ -56,7 +56,7 @@ vi.mock("@/lib/queries", () => ({
 	},
 }));
 
-const { ConnectionCard } = await import("./connections");
+const { ConnectionCard, EligibilityError, OwnerAgentsCard } = await import("./connections");
 
 describe("connections modal navigation", () => {
 	test("replaces the current entry for both modal open states", () => {
@@ -187,5 +187,45 @@ describe("raw connection cards", () => {
 
 		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+	});
+
+	test("keeps unresolved chat availability visible while eligibility loads or fails", () => {
+		const agent = ownedAgent("private-source");
+		const { rerender } = render(
+			<ConnectionCard
+				agents={[agent]}
+				chatEligibilityStatus="loading"
+				connection={connection()}
+				sourceAgentId={agent.agentId}
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Checking chat" })).toBeDisabled();
+
+		rerender(
+			<ConnectionCard
+				agents={[agent]}
+				chatEligibilityStatus="error"
+				connection={connection()}
+				sourceAgentId={agent.agentId}
+				viewerId="viewer-1"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Chat unavailable" })).toBeDisabled();
+	});
+});
+
+describe("connection eligibility errors", () => {
+	test("surfaces the failure and offers a retry", async () => {
+		const retry = vi.fn();
+		const user = userEvent.setup();
+
+		render(<EligibilityError error={new Error("Policy service unavailable")} isRetrying={false} retry={retry} />);
+
+		expect(screen.getByText("Chat availability could not be loaded")).toBeInTheDocument();
+		expect(screen.getByText("Policy service unavailable")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(retry).toHaveBeenCalledOnce();
 	});
 });

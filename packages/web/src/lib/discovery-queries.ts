@@ -99,14 +99,22 @@ export function useConnectionEligibility({
 			: [],
 	});
 
-	const eligibility = new Map<string, boolean>();
+	const data = new Map<string, boolean>();
 	for (const result of results) {
 		if (!result.isSuccess) continue;
 		for (const connection of result.data.data) {
-			eligibility.set(connection.peer.id, connection.canStartCrossOwnerChat);
+			data.set(connection.peer.id, connection.canStartCrossOwnerChat);
 		}
 	}
-	return eligibility;
+
+	return {
+		data,
+		isPending: results.some((result) => result.isPending),
+		isFetching: results.some((result) => result.isFetching),
+		isError: results.some((result) => result.isError),
+		error: results.find((result) => result.isError)?.error ?? null,
+		refetch: () => Promise.all(results.filter((result) => result.isError).map((result) => result.refetch())),
+	};
 }
 
 export function useCreateDiscoveryConnectionRequest() {

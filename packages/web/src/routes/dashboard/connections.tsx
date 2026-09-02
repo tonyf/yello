@@ -45,6 +45,19 @@ type ConnectionsSearch = {
 	tab?: ConnectionRequestsTab;
 };
 
+type ChatEligibilityStatus = "unselected" | "loading" | "error" | "eligible" | "ineligible";
+
+function chatEligibilityStatus(
+	sourceAgentId: string | null,
+	eligibility: ReadonlyMap<string, boolean>,
+	isError: boolean,
+	peerId: string,
+): ChatEligibilityStatus {
+	if (!sourceAgentId) return "unselected";
+	if (eligibility.has(peerId)) return eligibility.get(peerId) ? "eligible" : "ineligible";
+	return isError ? "error" : "loading";
+}
+
 export const Route = createFileRoute("/dashboard/connections")({
 	validateSearch: (search: Record<string, unknown>): ConnectionsSearch => ({
 		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
@@ -163,12 +176,24 @@ function ConnectionsPage() {
 					</RelationshipEmpty>
 				) : (
 					<>
+						{connectionEligibility.isError ? (
+							<EligibilityError
+								error={connectionEligibility.error}
+								isRetrying={connectionEligibility.isFetching}
+								retry={connectionEligibility.refetch}
+							/>
+						) : null}
 						<div className="grid items-start gap-4 sm:grid-cols-2">
 							{connections.map((connection) => (
 								<ConnectionCard
 									agents={ownerAgents}
 									connection={connection}
-									canStartCrossOwnerChat={connectionEligibility.get(connection.peer.id) ?? false}
+									chatEligibilityStatus={chatEligibilityStatus(
+										validSourceAgentId,
+										connectionEligibility.data,
+										connectionEligibility.isError,
+										connection.peer.id,
+									)}
 									key={connection.peer.id}
 									onSourceAgentChange={setSourceAgentId}
 									sourceAgentId={validSourceAgentId}
@@ -215,14 +240,14 @@ function initials(name: string) {
 
 export function ConnectionCard({
 	agents: ownerAgents = [],
-	canStartCrossOwnerChat,
+	chatEligibilityStatus,
 	connection,
 	onSourceAgentChange = () => undefined,
 	sourceAgentId = null,
 	viewerId,
 }: {
 	agents?: ReadonlyArray<OwnerScopeAgent>;
-	canStartCrossOwnerChat?: boolean;
+	chatEligibilityStatus?: ChatEligibilityStatus;
 	connection: Connection;
 	onSourceAgentChange?: (agentId: string) => void;
 	sourceAgentId?: string | null;
@@ -241,6 +266,8 @@ export function ConnectionCard({
 			: "Direct connection"
 		: "Organization connection";
 	const handle = connection.peer.username;
+	const resolvedChatEligibility =
+		chatEligibilityStatus ?? (connection.canStartCrossOwnerChat ? "eligible" : "ineligible");
 
 	return (
 		<Card>
@@ -309,7 +336,7 @@ export function ConnectionCard({
 					agents.map((agent) => (
 						<VisibleAgentRow
 							agent={agent}
-							canStartChat={canStartCrossOwnerChat ?? connection.canStartCrossOwnerChat}
+							chatEligibilityStatus={resolvedChatEligibility}
 							key={agent.agentId}
 							ownerHandle={handle}
 							sourceAgentId={sourceAgentId}
@@ -343,13 +370,13 @@ export function ConnectionCard({
 
 function VisibleAgentRow({
 	agent,
-	canStartChat,
+	chatEligibilityStatus,
 	ownerHandle,
 	showChatAction,
 	sourceAgentId,
 }: {
 	agent: ConnectionAgent;
-	canStartChat: boolean;
+	chatEligibilityStatus: ChatEligibilityStatus;
 	ownerHandle: string | null;
 	showChatAction: boolean;
 	sourceAgentId: string | null;
@@ -389,9 +416,9 @@ function VisibleAgentRow({
 			) : (
 				<div className="flex min-w-0 flex-1 items-center gap-3">{content}</div>
 			)}
-			{canStartChat && showChatAction ? (
+			{chatEligibilityStatus !== "ineligible" && showChatAction ? (
 				<Button
-					disabled={!sourceAgentId || createChat.isPending}
+					disabled={chatEligibilityStatus !== "eligible" || !sourceAgentId || createChat.isPending}
 					onClick={() => {
 						if (!sourceAgentId) return;
 
@@ -402,11 +429,42 @@ function VisibleAgentRow({
 					}}
 					size="sm"
 				>
-					<MessageSquareIcon data-icon="inline-start" />
-					Chat
+					{chatEligibilityStatus === "loading" ? (
+						<Spinner aria-hidden="true" data-icon="inline-start" />
+					) : (
+						<MessageSquareIcon data-icon="inline-start" />
+					)}
+					{chatEligibilityStatus === "loading"
+						? "Checking chat"
+						: chatEligibilityStatus === "error"
+							? "Chat unavailable"
+							: "Chat"}
 				</Button>
 			) : null}
 		</div>
+	);
+}
+
+export function EligibilityError({
+	error,
+	isRetrying,
+	retry,
+}: {
+	error: unknown;
+	isRetrying: boolean;
+	retry: () => unknown;
+}) {
+	return (
+		<Alert variant="destructive">
+			<AlertTitle>Chat availability could not be loaded</AlertTitle>
+			<AlertDescription className="flex flex-col items-start gap-3">
+				<span>{error instanceof Error ? error.message : "Please try again."}</span>
+				<Button disabled={isRetrying} onClick={() => void retry()} size="sm" variant="outline">
+					{isRetrying ? <Spinner data-icon="inline-start" /> : null}
+					Try again
+				</Button>
+			</AlertDescription>
+		</Alert>
 	);
 }
 

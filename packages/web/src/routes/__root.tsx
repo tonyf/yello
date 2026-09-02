@@ -62,6 +62,22 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 		<AuthProvider
 			authClient={authClient}
 			queryClient={queryClient}
+			additionalFields={[
+				{
+					name: "bio",
+					type: "string",
+					inputType: "textarea",
+					label: "Public bio",
+					placeholder: "Help your connections understand who you are and what you work on.",
+					profile: true,
+					signUp: false,
+					validate: (value) => {
+						if (typeof value === "string" && value.length > 500) {
+							throw new Error("About must be 500 characters or fewer.");
+						}
+					},
+				},
+			]}
 			basePaths={{
 				auth: "/auth",
 				settings: "/dashboard/settings",

@@ -42,6 +42,7 @@ export const UserProfileResponse = z.object({
 		name: z.string(),
 		username: z.string(),
 		image: z.string().nullable(),
+		bio: z.string().nullable(),
 	}),
 	agents: z.array(PublicAgentProfile),
 });

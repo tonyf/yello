@@ -30,6 +30,7 @@ const profile = (agents: OwnerProfile["agents"]): OwnerProfile => ({
 		name: "Alice",
 		username: "alice",
 		image: null,
+		bio: null,
 	},
 	agents,
 });

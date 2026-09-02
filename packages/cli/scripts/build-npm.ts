@@ -9,7 +9,6 @@ import { join, resolve } from "node:path";
 
 const packageRoot = resolve(import.meta.dir, "..");
 const outFile = join(packageRoot, "dist", "index.js");
-const skillSourceUrl = process.env.YELLO_SKILL_SOURCE_URL?.trim();
 
 // Everything is inlined, including the pure-JS Agent Auth and gunshi packages.
 // The published package therefore declares no runtime dependencies.
@@ -18,10 +17,7 @@ const result = await Bun.build({
 	target: "bun",
 	minify: true,
 	sourcemap: "none",
-	define: {
-		YELLO_DISTRIBUTION: JSON.stringify("npm"),
-		...(skillSourceUrl ? { YELLO_BUILT_SKILL_SOURCE_URL: JSON.stringify(skillSourceUrl) } : {}),
-	},
+	define: { YELLO_DISTRIBUTION: JSON.stringify("npm") },
 	outdir: join(packageRoot, "dist"),
 	naming: "index.js",
 });

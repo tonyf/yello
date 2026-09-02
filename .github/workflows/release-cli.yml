@@ -75,13 +75,12 @@ jobs:
           set -euo pipefail
           archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
           smoke_dir="$(mktemp -d)"
-          install_dir="$(mktemp -d)"
           tar -xzf "$archive" -C "$smoke_dir"
           "$smoke_dir/yello" --version
           "$smoke_dir/yello" --help >/dev/null
           "$smoke_dir/yello" skill show > "$smoke_dir/SKILL.md"
-          "$smoke_dir/yello" skill install --dir "$install_dir" >/dev/null
-          test -s "$install_dir/yello-agent/SKILL.md"
+          test -s "$smoke_dir/SKILL.md"
+          "$smoke_dir/yello" skill install | grep -q "npx skills add https://github.com/tonyf/yello-skill"
 
       - name: Smoke-test musl executable on Alpine
         if: matrix.smoke == 'musl'
@@ -100,14 +99,13 @@ jobs:
         run: |
           $archive = Get-ChildItem packages/cli/dist/release/*.zip | Select-Object -First 1
           $smokeDir = Join-Path $env:RUNNER_TEMP "yello-smoke"
-          $installDir = Join-Path $env:RUNNER_TEMP "yello-skill"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeDir
           & "$smokeDir\yello.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$smokeDir\yello.exe" --help | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$smokeDir\yello.exe" skill install --dir $installDir | Out-Null
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$installDir\yello-agent\SKILL.md")) { exit 1 }
+          $install = & "$smokeDir\yello.exe" skill install | Out-String
+          if ($LASTEXITCODE -ne 0 -or $install -notmatch "npx skills add https://github.com/tonyf/yello-skill") { exit 1 }
 
       - name: Smoke-test Unix installer
         if: matrix.smoke == 'unix'

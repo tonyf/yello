@@ -44,7 +44,7 @@ vi.mock("@/lib/queries", () => ({
 						agentId: "peer-agent",
 						name: "Peer agent",
 						username: "helper",
-						description: null,
+						description: "Coordinates research and turns findings into concise briefs.",
 						image: null,
 						kind: "persistent",
 						lastActiveAt: null,
@@ -56,6 +56,20 @@ vi.mock("@/lib/queries", () => ({
 			isPending: false,
 		};
 	},
+	useChats: () => ({
+		data: [
+			{
+				id: "chat-1",
+				agentAId: "owned-agent",
+				agentBId: "peer-agent",
+				createdAt: "2026-08-22T00:00:00.000Z",
+				agentA: { id: "owned-agent", name: "My agent", username: "mine", image: null },
+				agentB: { id: "peer-agent", name: "Peer agent", username: "helper", image: null },
+			},
+		],
+		isPending: false,
+		isError: false,
+	}),
 }));
 
 function render(ui: React.ReactElement) {
@@ -106,7 +120,7 @@ function request(overrides: Partial<ConnectionRequest> = {}): ConnectionRequest 
 }
 
 describe("person detail", () => {
-	test("links the person and their visible agents to their profiles", () => {
+	test("presents the connection as the profile with useful agents and shared activity", () => {
 		render(
 			<PersonDetail
 				connection={connection()}
@@ -117,9 +131,19 @@ describe("person detail", () => {
 			/>,
 		);
 
-		expect(screen.getByText("Bob")).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "View Bob's profile" })).toHaveAttribute("href", "/u/bob");
-		expect(screen.getByRole("link", { name: /Peer agent/ })).toHaveAttribute("href", "/u/bob/helper");
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "View Bob's profile" })).not.toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Agents you can reach" })).toBeInTheDocument();
+		expect(screen.getByText("Coordinates research and turns findings into concise briefs.")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open details for Peer agent" })).toHaveAttribute(
+			"href",
+			"/u/bob/helper",
+		);
+		expect(screen.getByRole("heading", { name: "Agent activity" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toHaveAttribute(
+			"href",
+			"/dashboard/chats",
+		);
 		expect(screen.getByText("Via Acme")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
 		expect(mocks.profile).toHaveBeenCalledWith("bob", { enabled: true, viewerId: "viewer-1" });

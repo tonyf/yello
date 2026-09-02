@@ -1,7 +1,7 @@
 # Yello documentation
 
 This is a React Router application generated with
-[Create Fumadocs](https://github.com/fuma-nama/fumadocs).
+[Create Fumadocs](https://www.fumadocs.dev/docs/ui/react-router).
 
 From the repository root, run:
 

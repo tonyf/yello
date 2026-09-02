@@ -869,6 +869,64 @@ describe("connections route", () => {
 		expect(screen.queryByText("Connection not found")).not.toBeInTheDocument();
 	});
 
+	test("preserves resolved eligible state while search retains the selected person", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection()];
+		mocks.connectionEligibility = new Map([[connection().peer.id, true]]);
+		mocks.ownerAgents = [ownedAgent("agent-a")];
+		mocks.routeSearch = { person: connection().peer.id };
+		mocks.filterConnectionsOnSearch = true;
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+		render(<ConnectionsPage />);
+		await user.click(screen.getByLabelText("Acting agent"));
+		await user.keyboard("{ArrowDown}{Enter}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument());
+
+		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
+			target: { value: "alice" },
+		});
+		mocks.connectionEligibility = new Map();
+		await waitFor(() =>
+			expect(mocks.connectionsArgs).toHaveBeenLastCalledWith(expect.objectContaining({ query: "alice" })),
+		);
+
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument();
+	});
+
+	test("does not reuse retained eligibility for a different source agent", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection()];
+		mocks.connectionEligibility = new Map([[connection().peer.id, true]]);
+		mocks.ownerAgents = [ownedAgent("agent-a"), { ...ownedAgent("agent-b"), name: "Other agent" }];
+		mocks.routeSearch = { person: connection().peer.id };
+		mocks.filterConnectionsOnSearch = true;
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+		render(<ConnectionsPage />);
+		await user.click(screen.getByLabelText("Acting agent"));
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument());
+
+		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
+			target: { value: "alice" },
+		});
+		mocks.connectionEligibility = new Map();
+		await waitFor(() =>
+			expect(mocks.connectionsArgs).toHaveBeenLastCalledWith(expect.objectContaining({ query: "alice" })),
+		);
+		await user.click(screen.getByLabelText("Acting agent"));
+		await user.keyboard("{ArrowDown}{Enter}");
+
+		expect(mocks.connectionEligibilityArgs).toHaveBeenLastCalledWith(
+			expect.objectContaining({ sourceAgentId: "agent-b" }),
+		);
+		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+	});
+
 	test("replaces history when opening the add dialog without discarding the current selection", async () => {
 		mocks.routePage = true;
 		mocks.hasRequest = false;

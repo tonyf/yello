@@ -140,10 +140,52 @@ function ConnectionsPage() {
 		resolvedPersonSelectionRef.current.connection.peer.id === requestedPersonId
 			? resolvedPersonSelectionRef.current.connection
 			: null);
+	const resolvedEligibilityRef = useRef<{
+		organizationId: string | null;
+		peerId: string;
+		sourceAgentId: string;
+		value: boolean;
+	} | null>(null);
+	if (
+		resolvedSelectedConnection &&
+		sourceAgentId &&
+		connectionEligibility.data.has(resolvedSelectedConnection.peer.id)
+	) {
+		resolvedEligibilityRef.current = {
+			organizationId: activeOrganizationId,
+			peerId: resolvedSelectedConnection.peer.id,
+			sourceAgentId,
+			value: connectionEligibility.data.get(resolvedSelectedConnection.peer.id) ?? false,
+		};
+	}
+	const retainedEligibility =
+		!queriedSelectedConnection &&
+		normalizedSearch &&
+		resolvedSelectedConnection &&
+		sourceAgentId &&
+		resolvedEligibilityRef.current?.organizationId === activeOrganizationId &&
+		resolvedEligibilityRef.current.peerId === resolvedSelectedConnection.peer.id &&
+		resolvedEligibilityRef.current.sourceAgentId === sourceAgentId
+			? resolvedEligibilityRef.current.value
+			: undefined;
+	const hasSelectedEligibility =
+		!!resolvedSelectedConnection &&
+		(connectionEligibility.data.has(resolvedSelectedConnection.peer.id) || retainedEligibility !== undefined);
+	const selectedEligibilityError =
+		sourceAgentId && resolvedSelectedConnection && !hasSelectedEligibility && connectionEligibility.isError
+			? connectionEligibility.error
+			: null;
+	const isSelectedEligibilityPending =
+		!!sourceAgentId &&
+		!!resolvedSelectedConnection &&
+		!hasSelectedEligibility &&
+		!selectedEligibilityError &&
+		(connectionEligibility.isPending || connectionEligibility.isFetching);
 	const selectedConnection = resolvedSelectedConnection
 		? {
 				...resolvedSelectedConnection,
-				canStartCrossOwnerChat: connectionEligibility.get(resolvedSelectedConnection.peer.id) ?? false,
+				canStartCrossOwnerChat:
+					connectionEligibility.data.get(resolvedSelectedConnection.peer.id) ?? retainedEligibility ?? false,
 			}
 		: null;
 	const selectedRequest = requests.find((request) => request.id === requestedRequestId) ?? null;

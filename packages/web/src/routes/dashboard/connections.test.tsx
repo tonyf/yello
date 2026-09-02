@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	createChat: vi.fn().mockResolvedValue({ id: "new-chat" }),
 	connectionsFailure: false,
 	connectionsRefetch: vi.fn(),
+	chatsPending: false,
+	hasRequest: true,
 	navigate: vi.fn(),
 	profile: vi.fn(),
 	profileError: false,
@@ -72,7 +74,8 @@ vi.mock("@/lib/discovery-queries", () => ({
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
 }));
 vi.mock("@/components/connections/add-connection-dialog", () => ({
-	AddConnectionDialog: () => null,
+	AddConnectionDialog: ({ open }: { open: boolean }) =>
+		open ? <input aria-label="Connection handle" defaultValue="" /> : null,
 }));
 vi.mock("@/components/connections/connection-requests-dialog", () => ({
 	ConnectionRequestsDialog: (props: unknown) => {
@@ -87,7 +90,7 @@ vi.mock("@/components/connections/request-detail", () => ({
 }));
 vi.mock("@/lib/queries", () => ({
 	useConnectionRequests: (direction: string) => ({
-		data: mocks.routePage && direction === "incoming" ? [request()] : [],
+		data: mocks.routePage && mocks.hasRequest && direction === "incoming" ? [request()] : [],
 		error: null,
 		isFetching: false,
 		isPending: false,
@@ -139,7 +142,7 @@ vi.mock("@/lib/queries", () => ({
 					},
 				},
 			],
-			isPending: false,
+			isPending: mocks.chatsPending,
 			isError: false,
 		};
 	},
@@ -160,6 +163,8 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.profileError = false;
 	mocks.connectionsFailure = false;
+	mocks.chatsPending = false;
+	mocks.hasRequest = true;
 	mocks.routePage = false;
 	mocks.routeSearch = { request: "request-1" };
 });
@@ -262,6 +267,25 @@ describe("person detail", () => {
 			viewerId: "viewer-1",
 		});
 		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toBeInTheDocument();
+	});
+
+	test("shows cold chat loading for a connected person without a handle", () => {
+		mocks.chatsPending = true;
+
+		const { container } = render(
+			<PersonDetail
+				connection={connection({
+					peer: { ...connection().peer, username: null, displayUsername: null },
+				})}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);
+		expect(screen.queryByText("No chats yet")).not.toBeInTheDocument();
 	});
 
 	test("keeps loaded chats visible when the profile lookup fails", () => {
@@ -500,6 +524,20 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("preserves add-dialog state when relationships change the page body", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = { modal: "add" };
+		const user = userEvent.setup();
+		const { rerender } = render(<ConnectionsPage />);
+
+		await user.type(screen.getByRole("textbox", { name: "Connection handle" }), "alice");
+		mocks.hasRequest = true;
+		rerender(<ConnectionsPage />);
+
+		expect(screen.getByRole("textbox", { name: "Connection handle" })).toHaveValue("alice");
+	});
+
 	test("opens outgoing request history from route search without auto-selecting unrelated content", () => {
 		mocks.routePage = true;
 		mocks.routeSearch = { modal: "requests", tab: "outgoing" };

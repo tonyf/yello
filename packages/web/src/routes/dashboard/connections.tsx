@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LoaderIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
 import {
@@ -217,12 +217,18 @@ function ConnectionsPage() {
 			/>
 		</>
 	);
+	const renderPage = (body: ReactNode) => (
+		<>
+			{body}
+			{dialogs}
+		</>
+	);
 
 	if (loading) {
-		return (
+		return renderPage(
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
-			</div>
+			</div>,
 		);
 	}
 
@@ -239,7 +245,7 @@ function ConnectionsPage() {
 		ownerAgents.length < 2;
 
 	if (nothingYet) {
-		return (
+		return renderPage(
 			<div className="flex flex-1 flex-col">
 				<header className="border-b px-4 py-4 lg:px-6 lg:py-5">
 					<h1 className="display text-2xl">Connections</h1>
@@ -263,8 +269,7 @@ function ConnectionsPage() {
 						</Button>
 					</div>
 				</PageEmpty>
-				{dialogs}
-			</div>
+			</div>,
 		);
 	}
 
@@ -346,10 +351,10 @@ function ConnectionsPage() {
 		);
 	const mobileLayout = policyDialog ? policyDialog.layout === "mobile" : isMobile;
 
-	return (
-		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
-		// has no definite ancestor and the page would grow to content height instead of scrolling.
+	return renderPage(
 		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
+			{/* h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
+			    has no definite ancestor and the page would grow to content height instead of scrolling. */}
 			<div className="min-h-0 flex-1">
 				{mobileLayout ? (
 					<div className="h-full min-h-0">{selected || resolvingRequestedPerson ? detail : list}</div>
@@ -364,7 +369,6 @@ function ConnectionsPage() {
 					</ResizablePanelGroup>
 				)}
 			</div>
-			{dialogs}
-		</div>
+		</div>,
 	);
 }

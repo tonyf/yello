@@ -112,7 +112,7 @@ export function PersonDetail({
 					<ActivitySection
 						activity={agentActivity}
 						isError={chats.isError}
-						isPending={!!handle && chats.isPending}
+						isPending={chats.isPending}
 						peerUserId={peer.id}
 						personName={person.name}
 					/>

@@ -184,10 +184,9 @@ function ConnectionsPage() {
 	// otherwise the first person. On mobile the list is the landing view.
 	const hasAutoSelectedRef = useRef(false);
 	const requestsPending = incomingQuery.isPending || outgoingQuery.isPending;
-	const hasUsableRelationshipData = connections.length > 0 || requests.length > 0;
+	const hasUsableRelationshipData = connections.length > 0 || requests.length > 0 || ownerAgents.length >= 2;
 	const loading =
-		!hasUsableRelationshipData &&
-		(connectionsQuery.isPending || requestsPending || ownerAgentsQuery.isPending);
+		!hasUsableRelationshipData && (connectionsQuery.isPending || requestsPending || ownerAgentsQuery.isPending);
 	useEffect(() => {
 		if (
 			hasAutoSelectedRef.current ||
@@ -364,7 +363,9 @@ function ConnectionsPage() {
 						<UsersRoundIcon />
 					</EmptyMedia>
 					<EmptyTitle>Connection could not be loaded</EmptyTitle>
-					<EmptyDescription>Try loading this connection again, or return to the connections list.</EmptyDescription>
+					<EmptyDescription>
+						Try loading this connection again, or return to the connections list.
+					</EmptyDescription>
 					<div className="flex flex-wrap justify-center gap-2 pt-2">
 						<Button onClick={() => void connectionsQuery.fetchNextPage()}>Try again</Button>
 						<Button onClick={() => void select(null, true)} variant="outline">

@@ -94,7 +94,9 @@ vi.mock("@/components/connections/connection-requests-dialog", () => ({
 vi.mock("@/components/connections/request-detail", () => ({
 	RequestDetail: (props: { request: ConnectionRequest; onAccepted: () => void }) => {
 		mocks.requestDetail(props);
-		return <section aria-label="Selected connection request">Request details for {props.request.fromUser.name}</section>;
+		return (
+			<section aria-label="Selected connection request">Request details for {props.request.fromUser.name}</section>
+		);
 	},
 }));
 vi.mock("@/lib/queries", () => ({

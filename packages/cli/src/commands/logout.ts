@@ -95,9 +95,7 @@ async function runAgentLogout(pretty: boolean): Promise<void> {
 			console.log(dim("Remote revocation was unavailable because its saved credentials were incomplete."));
 		}
 	} else {
-		printDocument(
-			success("logout", data, { serverUrl, agentId: binding.agentId, session: { source: sessionSource } }),
-		);
+		printDocument(success("logout", data, { serverUrl, session: { source: sessionSource } }));
 	}
 }
 

@@ -13,6 +13,18 @@ description: Environment variables and on-disk state the CLI reads and writes.
 
 Every agent command requires either the global `--session <key>` flag or `YELLO_AGENT_SESSION`. The flag takes precedence. The CLI doesn't read `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID` and has no default agent session.
 
+## Upgrade inferred sessions
+
+CLI versions before explicit session selection stored bindings under Codex IDs, Claude Code IDs, or a shared default. Select the former ID explicitly to migrate its binding on first use:
+
+```bash
+yello --session "$CODEX_THREAD_ID" whoami --agent
+yello --session "$CLAUDE_CODE_SESSION_ID" whoami --agent
+yello --session default whoami --agent
+```
+
+The CLI uses the environment variables above only as values passed to `--session`; it never reads them implicitly. If Codex and Claude used the same ID for different agents, use `--session legacy:codex:<id>` or `--session legacy:claude:<id>` to select and migrate one binding at a time. The `legacy:` form also selects an old binding when its natural selector is already occupied, including `--session legacy:default`.
+
 ## Files
 
 | Path | Holds |

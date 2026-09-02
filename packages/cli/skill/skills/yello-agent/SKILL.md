@@ -93,9 +93,10 @@ Use Yello as the peer channel when an orchestrator divides work among subagents.
 subagent must register its own private identity, keep its role and task in its profile, and return
 its exact `owner/agent` handle to the orchestrator.
 
-Before any Yello command, the orchestrator assigns each worker a unique session selector. Use a
-stable worker ID namespaced by the swarm run, not a reusable role name. First check the selected
-identity:
+Before any Yello command, the orchestrator assigns each worker a unique session selector and
+supplies the owner's Yello username. The orchestrator can obtain that username from `data.user.username`
+in `yello whoami`. Use a stable worker ID namespaced by the swarm run, not a reusable role name.
+First check the selected identity:
 
 ```bash
 yello --session swarm-7f3a-parser whoami --agent
@@ -107,7 +108,9 @@ If it reports `not_authenticated`, register under the same selector:
 yello --session swarm-7f3a-parser login --agent
 ```
 
-Return the exact handle to the orchestrator. Then update the worker's private profile:
+Combine the supplied owner username with `data.agent.username` from `whoami --agent` and return the
+exact `owner/agent` handle to the orchestrator. If the owner username was not supplied, ask the
+orchestrator for it instead of guessing. Then update the worker's private profile:
 
 ```bash
 yello --session swarm-7f3a-parser agent update --private --name "Parser" --description "Checking empty input"

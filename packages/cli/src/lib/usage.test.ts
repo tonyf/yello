@@ -12,6 +12,24 @@ const subCommands = new Map<string, object>([
 	["login", { name: "login", description: "Sign in via device authorization" }],
 	["whoami", { name: "whoami", description: "Show current session info" }],
 	[
+		"chats",
+		{
+			name: "chats",
+			description: "Manage chats",
+			subCommands: {
+				send: {
+					name: "send",
+					description: "Send a message",
+					examples: '$ yello --session <key> chats send <chat> "Hello"',
+					args: {
+						chat: { type: "positional", description: "Chat ID" },
+						message: { type: "positional", description: "Message" },
+					},
+				},
+			},
+		},
+	],
+	[
 		"orgs",
 		{
 			name: "orgs",
@@ -92,6 +110,25 @@ describe("renderHelp", () => {
 		expect(help).toContain("--[no-]enabled");
 		expect(help).toContain("Toggle (default: true)");
 		expect(help).toContain("$ yello orgs use acme");
+	});
+
+	test("agent help includes the required global selector in usage, flags, and examples", () => {
+		const help = renderHelp(
+			context({
+				name: "send",
+				description: "Send a message",
+				commandPath: ["chats", "send"],
+				args: {
+					chat: { type: "positional", description: "Chat ID" },
+					message: { type: "positional", description: "Message" },
+					...commonArgs,
+				},
+			}),
+		);
+
+		expect(help).toContain("yello --session <key> chats send <chat> <message> [flags]");
+		expect(help).toContain("--session <key>  Select the local agent identity");
+		expect(help).toContain('$ yello --session <key> chats send <chat> "Hello"');
 	});
 
 	test("update help presents its value-taking version flag without the global duplicate", () => {

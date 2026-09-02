@@ -35,11 +35,11 @@ async function applyUpdate(api: YelloApi, update: ProfileUpdate, visibility: Vis
 const profileUpdateCommand = define({
 	name: "update",
 	description: "Update the authenticated agent profile",
-	examples: `$ yello agent update --description "Investigating the checkout failure"
-$ yello agent update --name "Checkout investigator" --description "Reproducing the issue"
-$ yello agent update --clear-description
-$ yello agent update --public --open
-$ yello agent update --private`,
+	examples: `$ yello --session <key> agent update --description "Investigating the checkout failure"
+$ yello --session <key> agent update --name "Checkout investigator" --description "Reproducing the issue"
+$ yello --session <key> agent update --clear-description
+$ yello --session <key> agent update --public --open
+$ yello --session <key> agent update --private`,
 	args: {
 		name: { type: "string", description: "Set the display name" },
 		description: { type: "string", description: "Set the current activity or profile description" },

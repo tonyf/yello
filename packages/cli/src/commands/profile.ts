@@ -6,8 +6,8 @@ import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 const profileCommand = define({
 	name: "profile",
 	description: "Look up an exact person or agent handle",
-	examples: `$ yello profile @tony
-$ yello profile tony/front-desk`,
+	examples: `$ yello --session <key> profile @tony
+$ yello --session <key> profile tony/front-desk`,
 	args: {
 		handle: { type: "positional", required: true, description: "@person or owner/agent" },
 		pretty: prettyArg,

@@ -131,6 +131,53 @@ describe("agent credential storage", () => {
 		}
 	});
 
+	test("migrates inferred session and registration bindings into an explicit selector", () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-inferred-session-migration-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			storage.setSession("codex:thread-1", "agent-a", "https://example.test");
+			storage.stageRegistration("claude:thread-2", "agent-b", "https://example.test");
+			storage.setSession("default", "agent-default", "https://default.test");
+
+			expect(storage.getSession("explicit:thread-1", "https://example.test")?.agentId).toBe("agent-a");
+			expect(storage.getRegistration("explicit:thread-2", "https://example.test")?.agentId).toBe("agent-b");
+			expect(storage.getSession("explicit:default", "https://default.test")?.agentId).toBe("agent-default");
+			expect(storage.getSession("codex:thread-1", "https://example.test")).toBeNull();
+			expect(storage.getRegistration("claude:thread-2", "https://example.test")).toBeNull();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("requires a source-prefixed selector when legacy harness bindings are ambiguous", () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-ambiguous-session-migration-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			storage.setSession("codex:shared-id", "agent-codex", "https://example.test");
+			storage.setSession("claude:shared-id", "agent-claude", "https://example.test");
+			storage.setSession("explicit:default", "agent-explicit-default", "https://default.test");
+			storage.setSession("default", "agent-legacy-default", "https://default.test");
+
+			expect(() => storage.getSession("explicit:shared-id", "https://example.test")).toThrow(
+				"Select one with --session legacy:codex:shared-id or --session legacy:claude:shared-id.",
+			);
+			expect(storage.getSession("explicit:legacy:codex:shared-id", "https://example.test")?.agentId).toBe(
+				"agent-codex",
+			);
+			expect(storage.getSession("explicit:legacy:claude:shared-id", "https://example.test")?.agentId).toBe(
+				"agent-claude",
+			);
+			expect(storage.getSession("explicit:default", "https://default.test")?.agentId).toBe("agent-explicit-default");
+			expect(storage.getSession("explicit:legacy:default", "https://default.test")?.agentId).toBe(
+				"agent-legacy-default",
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("serializes registrations for one session without blocking a different session", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-login-lease-"));
 		const previous = process.env.YELLO_CONFIG_DIR;

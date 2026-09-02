@@ -83,6 +83,38 @@ export function sessionBindingKey(sessionKey: string, serverUrl: string): string
 	return `server-session:${JSON.stringify([serverUrl, sessionKey])}`;
 }
 
+function legacySessionAliases(sessionKey: string): string[] {
+	if (!sessionKey.startsWith("explicit:")) return [];
+	const selector = sessionKey.slice("explicit:".length);
+	if (!selector) return [];
+	if (selector.startsWith("legacy:")) {
+		const legacyKey = selector.slice("legacy:".length);
+		return legacyKey === "default" || legacyKey.startsWith("codex:") || legacyKey.startsWith("claude:")
+			? [legacyKey]
+			: [];
+	}
+	if (selector === "default" || selector.startsWith("codex:") || selector.startsWith("claude:")) {
+		return [selector];
+	}
+	return [`codex:${selector}`, `claude:${selector}`];
+}
+
+function matchingBindings(
+	bindings: Record<string, SessionBinding>,
+	sessionKeys: readonly string[],
+	serverUrl: string,
+): Array<{ storageKey: string; binding: SessionBinding }> {
+	const matches = new Map<string, SessionBinding>();
+	for (const sessionKey of sessionKeys) {
+		const scopedKey = sessionBindingKey(sessionKey, serverUrl);
+		const scoped = bindings[scopedKey];
+		if (scoped?.serverUrl === serverUrl) matches.set(scopedKey, scoped);
+		const unscoped = bindings[sessionKey];
+		if (unscoped?.serverUrl === serverUrl) matches.set(sessionKey, unscoped);
+	}
+	return [...matches].map(([storageKey, binding]) => ({ storageKey, binding }));
+}
+
 /** Hold one registration/approval workflow per server and harness session. */
 export function acquireLoginLease(sessionKey: string, serverUrl: string): () => void {
 	const root = join(configDir(), "agent-auth-v2");
@@ -259,29 +291,7 @@ export class FileAgentStorage implements Storage {
 	}
 
 	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		const sessions = this.read().sessions;
-		const binding = sessions[storageKey];
-		if (binding?.serverUrl === serverUrl) return binding;
-
-		// Early v2 stores keyed only by the harness session. Migrate a matching
-		// entry under the update lock without overwriting a concurrent winner.
-		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
-		let migrated: SessionBinding | null = null;
-		this.update((state) => {
-			const current = state.sessions[storageKey];
-			if (current?.serverUrl === serverUrl) {
-				migrated = current;
-				return state;
-			}
-			const legacy = state.sessions[sessionKey];
-			if (legacy?.serverUrl !== serverUrl) return state;
-			const next = { ...state.sessions, [storageKey]: legacy };
-			delete next[sessionKey];
-			migrated = legacy;
-			return { ...state, sessions: next };
-		});
-		return migrated;
+		return this.getBinding("sessions", sessionKey, serverUrl);
 	}
 
 	setSession(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
@@ -300,7 +310,7 @@ export class FileAgentStorage implements Storage {
 	}
 
 	getRegistration(sessionKey: string, serverUrl: string): PendingRegistrationBinding | null {
-		return this.read().registrations[sessionBindingKey(sessionKey, serverUrl)] ?? null;
+		return this.getBinding("registrations", sessionKey, serverUrl);
 	}
 
 	stageRegistration(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
@@ -356,6 +366,55 @@ export class FileAgentStorage implements Storage {
 			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			return { ...state, sessions };
 		});
+	}
+
+	/**
+	 * Lazily move an early-v2 or inferred-harness binding into the explicitly
+	 * selected slot. Prefixing the old storage key with `legacy:` provides a
+	 * deterministic escape hatch when a new selector or another harness used
+	 * the same ID.
+	 */
+	private getBinding(
+		collection: "sessions" | "registrations",
+		sessionKey: string,
+		serverUrl: string,
+	): SessionBinding | null {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		const current = this.read()[collection][storageKey];
+		if (current?.serverUrl === serverUrl) return current;
+
+		const candidateKeys = [sessionKey, ...legacySessionAliases(sessionKey)];
+		if (matchingBindings(this.read()[collection], candidateKeys, serverUrl).length === 0) return null;
+
+		let migrated: SessionBinding | null = null;
+		this.update((state) => {
+			const bindings = state[collection];
+			const winner = bindings[storageKey];
+			if (winner?.serverUrl === serverUrl) {
+				migrated = winner;
+				return state;
+			}
+
+			const matches = matchingBindings(bindings, candidateKeys, serverUrl);
+			if (matches.length === 0) return state;
+			const agentIds = new Set(matches.map(({ binding }) => binding.agentId));
+			if (agentIds.size > 1) {
+				const selector = sessionKey.slice("explicit:".length);
+				throw new CliError(
+					`Multiple legacy agent sessions match "${selector}". Select one with --session legacy:codex:${selector} or --session legacy:claude:${selector}.`,
+					"ambiguous_legacy_agent_session",
+				);
+			}
+
+			const selected = matches.sort((a, b) => Date.parse(b.binding.updatedAt) - Date.parse(a.binding.updatedAt))[0]
+				?.binding;
+			if (!selected) return state;
+			const next = { ...bindings, [storageKey]: selected };
+			for (const match of matches) delete next[match.storageKey];
+			migrated = selected;
+			return { ...state, [collection]: next };
+		});
+		return migrated;
 	}
 
 	private read(): AgentState {

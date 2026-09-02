@@ -34,6 +34,7 @@ const ROOT_CLUSTERS = [
 	["skill", "update"],
 ];
 
+const AGENT_COMMAND_ROOTS = new Set(["agent", "profile", "connections", "chats"]);
 const COMMON_FLAGS = new Set(["help", "version"]);
 const INDENT = "  ";
 const GUTTER = 2;
@@ -41,7 +42,8 @@ const GUTTER = 2;
 export function renderHelp(ctx: HelpContext): string {
 	const bin = ctx.env.name ?? "yello";
 	const node = resolveNode(ctx);
-	const path = [bin, ...ctx.commandPath].join(" ");
+	const requiresSession = AGENT_COMMAND_ROOTS.has(ctx.commandPath[0] ?? "");
+	const path = usagePath(bin, ctx.commandPath, requiresSession);
 	const sections: string[][] = [];
 
 	if (ctx.commandPath.length === 0) {
@@ -55,7 +57,7 @@ export function renderHelp(ctx: HelpContext): string {
 	if (children.length > 0) {
 		sections.push([bold("Usage:"), `${INDENT}${path} <command> [args] [flags]`]);
 		sections.push(commandsSection(ctx, children));
-		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args));
+		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args, requiresSession));
 	} else {
 		const positionals = positionalEntries(ctx.args);
 		const usage = [path, ...positionals.map(([name, schema]) => positionalHint(name, schema)), "[flags]"];
@@ -68,7 +70,7 @@ export function renderHelp(ctx: HelpContext): string {
 				),
 			);
 		}
-		sections.push(flagsSection(ctx.args));
+		sections.push(flagsSection(ctx.args, requiresSession));
 	}
 
 	const examples = typeof node.examples === "string" ? node.examples : undefined;
@@ -109,7 +111,7 @@ function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]
 	return [bold("Commands:"), lines.join("\n\n")];
 }
 
-function flagsSection(args: Record<string, ArgSchema>): string[] {
+function flagsSection(args: Record<string, ArgSchema>, includeSession: boolean): string[] {
 	const hasTargetVersion = "target-version" in args;
 	const declared = Object.entries(args).filter(
 		([name, schema]) => schema.type !== "positional" && !schema.hidden && !COMMON_FLAGS.has(name),
@@ -117,10 +119,17 @@ function flagsSection(args: Record<string, ArgSchema>): string[] {
 	const common = Object.entries(args).filter(
 		([name, schema]) => COMMON_FLAGS.has(name) && !schema.hidden && !(name === "version" && hasTargetVersion),
 	);
-	return table(
-		bold("Flags:"),
-		[...declared, ...common].map(([name, schema]) => [flagLabel(name, schema), flagDescription(schema)]),
-	);
+	const global: Array<[string, string]> =
+		includeSession && !("session" in args) ? [["--session <key>", "Select the local agent identity"]] : [];
+	const commandFlags: Array<[string, string]> = [...declared, ...common].map(([name, schema]) => [
+		flagLabel(name, schema),
+		flagDescription(schema),
+	]);
+	return table(bold("Flags:"), [...global, ...commandFlags]);
+}
+
+function usagePath(bin: string, commandPath: string[], requiresSession: boolean): string {
+	return [bin, ...(requiresSession ? ["--session", "<key>"] : []), ...commandPath].join(" ");
 }
 
 function flagLabel(name: string, schema: ArgSchema): string {

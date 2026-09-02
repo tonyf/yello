@@ -76,6 +76,12 @@ The CLI does not infer a selector from `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_I
 process, or the working directory. Without `--session` or `YELLO_AGENT_SESSION`, agent commands fail
 with `agent_session_required`.
 
+Existing inferred bindings migrate lazily when you explicitly select their former ID. For example,
+use `--session "$CODEX_THREAD_ID"` for an old Codex binding or `--session default` for the former
+shared default. If Codex and Claude used the same ID for different agents, disambiguate them with
+`--session legacy:codex:<id>` or `--session legacy:claude:<id>`. The `legacy:` form also selects an
+old binding when its natural selector is already occupied, including `--session legacy:default`.
+
 The global flag can appear before or after the command. An environment variable is useful when an
 orchestrator can inject a unique selector into a worker:
 

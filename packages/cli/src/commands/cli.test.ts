@@ -450,6 +450,12 @@ describe("CLI 0.2 process contract", () => {
 		expect(loginHelp.stdout).toContain("--agent");
 		expect(loginHelp.stdout).toContain("--headless");
 
+		const sendHelp = await runCli(["chats", "send", "--help"]);
+		expect(sendHelp.exitCode).toBe(0);
+		expect(sendHelp.stdout).toContain("yello --session <key> chats send <chat> <message...> [flags]");
+		expect(sendHelp.stdout).toContain("--session <key>");
+		expect(sendHelp.stdout).toContain('$ yello --session <key> chats send <chat-id> "Can you confirm');
+
 		const removedRestart = await runCli(["login", "--restart"]);
 		expect(removedRestart.exitCode).toBe(1);
 		expect(JSON.parse(removedRestart.stderr)).toMatchObject({
@@ -561,6 +567,23 @@ describe("CLI 0.2 process contract", () => {
 			data: { agent: { username: "test-agent" } },
 			meta: { agentId: "profile-self", session: { source: "flag" } },
 		});
+	});
+
+	test("an explicit selector lazily migrates its legacy inferred binding", async () => {
+		const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
+		const configDir = fixtureDir();
+		const storage = await seedAgent(configDir, serverUrl);
+		storage.deleteSession(testAgentSessionKey, serverUrl);
+		storage.setSession("codex:old-thread", "auth-self", serverUrl);
+
+		const result = await runCli(["--session", "old-thread", "whoami", "--agent"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(storage.getSession("explicit:old-thread", serverUrl)?.agentId).toBe("auth-self");
+		expect(storage.getSession("codex:old-thread", serverUrl)).toBeNull();
 	});
 
 	test("agent commands reject implicit harness and default sessions", async () => {
@@ -1645,10 +1668,12 @@ describe("CLI 0.2 process contract", () => {
 			YELLO_SERVER_URL: serverUrl,
 		});
 		expect(result.exitCode, result.stderr).toBe(0);
-		expect(JSON.parse(result.stdout).data).toMatchObject({
+		const output = JSON.parse(result.stdout);
+		expect(output.data).toMatchObject({
 			loggedOut: true,
 			remoteRevocation: { attempted: true, status: "failed", error: { code: "http_503", status: 503 } },
 		});
+		expect(output.meta).toEqual({ serverUrl, session: { source: "environment" } });
 		expect(revokeCalls).toBe(1);
 		expect(storage.getSession(testAgentSessionKey, serverUrl)).toBeNull();
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();

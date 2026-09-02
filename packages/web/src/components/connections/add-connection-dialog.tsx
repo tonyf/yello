@@ -124,6 +124,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 
 	const normalizedInput = normalizeHandle(input);
 	const currentEpoch = dialogEpoch.current;
+	const profileBio = profile.data?.profile.bio?.trim();
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -208,7 +209,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 								role="region"
 								size="sm"
 							>
-								<CardHeader className="grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_auto] items-center gap-x-3 gap-y-0">
+								<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0">
 									<Avatar className="row-span-2" size="lg">
 										{profile.data.profile.image ? (
 											<AvatarImage alt={profile.data.profile.name} src={profile.data.profile.image} />
@@ -221,6 +222,11 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 									<CardDescription className="col-start-2 truncate font-mono text-xs">
 										@{profile.data.profile.username}
 									</CardDescription>
+									{profileBio ? (
+										<p className="col-start-2 mt-2 min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+											{profileBio}
+										</p>
+									) : null}
 								</CardHeader>
 								<CardContent>
 									<p className="text-xs leading-relaxed text-muted-foreground">

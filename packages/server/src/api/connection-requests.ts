@@ -144,6 +144,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					username: schema.user.username,
 					name: schema.user.name,
 					image: schema.user.image,
+					bio: schema.user.bio,
 				})
 				.from(schema.user)
 				.where(

@@ -72,6 +72,7 @@ describe("connection request targets", () => {
 			username: "alice",
 			name: "Alice",
 			image: null,
+			bio: "I build dependable tools.",
 		};
 		mocks.selectRows = [target];
 

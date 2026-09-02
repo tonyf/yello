@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -21,9 +21,15 @@ vi.mock("@/lib/discovery-queries", () => ({
 		mocks.profile({ username });
 		return {
 			data:
-				username === "alice"
+				username === "alice" || username === "blankbio"
 					? {
-							profile: { userId: "alice-id", name: "Alice Example", username: "alice", image: null },
+							profile: {
+								userId: `${username}-id`,
+								name: username === "alice" ? "Alice Example" : "Blank Bio",
+								username,
+								image: null,
+								bio: username === "alice" ? "  Builds dependable tools.\nWith extraordinarilylongidentifiers.  " : " \n\t ",
+							},
 						}
 					: undefined,
 			isError: false,
@@ -63,6 +69,30 @@ describe("AddConnectionDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 
 		expect(mocks.profile).toHaveBeenLastCalledWith({ username: "alice" });
+	});
+
+	test("shows a trimmed public bio in the profile identity hierarchy", async () => {
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={() => undefined} open />);
+
+		await user.type(screen.getByLabelText(/Yello handle/), "alice");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+
+		const profile = await screen.findByRole("region", { name: "Profile for Alice Example" });
+		const bio = within(profile).getByText("@alice").nextElementSibling;
+		expect(bio).toHaveTextContent("Builds dependable tools. With extraordinarilylongidentifiers.");
+		expect(bio).toHaveClass("whitespace-pre-wrap", "break-words");
+	});
+
+	test("does not render a blank public bio", async () => {
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={() => undefined} open />);
+
+		await user.type(screen.getByLabelText(/Yello handle/), "blankbio");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+
+		expect(await screen.findByRole("region", { name: "Profile for Blank Bio" })).toBeInTheDocument();
+		expect(screen.getByText("@blankbio").nextElementSibling).toBeNull();
 	});
 
 	test("sends the reviewed policy and closes after sending a connection request", async () => {

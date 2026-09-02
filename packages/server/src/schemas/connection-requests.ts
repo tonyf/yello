@@ -101,6 +101,7 @@ export const ConnectionRequestLookupResponse = z.object({
 		username: z.string(),
 		name: z.string(),
 		image: z.string().nullable(),
+		bio: z.string().nullable(),
 	}),
 });
 

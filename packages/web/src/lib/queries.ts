@@ -86,8 +86,10 @@ export const queryKeys = {
 		grants: (chatId: string) => ["chats", "grants", chatId] as const,
 	},
 	connections: {
-		list: (viewerId: string, query: string, pageSize = 24, sourceAgentId?: string | null) =>
-			["connections", "list", { viewerId, query, pageSize, sourceAgentId }] as const,
+		list: (viewerId: string, query: string, pageSize = 24) =>
+			["connections", "list", { viewerId, query, pageSize }] as const,
+		eligibility: (viewerId: string, query: string, pageSize: number, sourceAgentId: string, page: number) =>
+			["connections", "eligibility", { viewerId, query, pageSize, sourceAgentId, page }] as const,
 	},
 	connectionRequests: {
 		list: (direction: string, viewerId?: string, status?: string) =>

@@ -98,6 +98,38 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 }
 
 describe("raw connection cards", () => {
+	test("associates every sender label with a stable unique selector id", () => {
+		const agent = ownedAgent("private-source");
+		const { rerender } = render(
+			<div>
+				<ConnectionCard agents={[agent]} connection={connection()} viewerId="viewer-1" />
+				<ConnectionCard
+					agents={[agent]}
+					connection={connection({ peer: { ...connection().peer, id: "00000000-0000-4000-8000-000000000002" } })}
+					viewerId="viewer-1"
+				/>
+			</div>,
+		);
+		const labels = screen.getAllByText("Chat sender");
+		const ids = labels.map((label) => label.getAttribute("for"));
+
+		expect(ids[0]).toBeTruthy();
+		expect(ids[0]).not.toBe(ids[1]);
+		for (const id of ids) expect(document.getElementById(id as string)).toBeInTheDocument();
+
+		rerender(
+			<div>
+				<ConnectionCard agents={[agent]} connection={connection()} viewerId="viewer-1" />
+				<ConnectionCard
+					agents={[agent]}
+					connection={connection({ peer: { ...connection().peer, id: "00000000-0000-4000-8000-000000000002" } })}
+					viewerId="viewer-1"
+				/>
+			</div>,
+		);
+		expect(screen.getAllByText("Chat sender").map((label) => label.getAttribute("for"))).toEqual(ids);
+	});
+
 	test("links the person and their visible agents to their profiles", () => {
 		render(<ConnectionCard connection={connection()} viewerId="viewer-1" />);
 

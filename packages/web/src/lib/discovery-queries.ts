@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
-import type { CreateConnectionRequest, OwnerScopeAgent } from "@/lib/api-types";
+import type { ConnectionListPage, CreateConnectionRequest, OwnerScopeAgent } from "@/lib/api-types";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
 
 const discoveryQueryKeys = {
@@ -28,21 +28,18 @@ export function useConnections({
 	viewerId,
 	query,
 	pageSize = 24,
-	sourceAgentId,
 }: {
 	viewerId: string | null;
 	query: string;
 	pageSize?: number;
-	sourceAgentId?: string | null;
 }) {
 	return useInfiniteQuery({
-		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", query, pageSize, sourceAgentId ?? undefined),
+		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", query, pageSize),
 		queryFn: ({ pageParam }) =>
 			parseApiResponse(
 				api.connections.$get({
 					query: {
 						...(query ? { q: query } : {}),
-						...(sourceAgentId ? { sourceAgentId } : {}),
 						page: String(pageParam),
 						pageSize: String(pageSize),
 					},
@@ -52,6 +49,63 @@ export function useConnections({
 		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		enabled: !!viewerId,
 	});
+}
+
+/**
+ * Fetch sender-dependent policy separately from the stable, paginated connection list.
+ * A new sender has a distinct cache entry, so previous eligibility can never enable an action
+ * while the current sender's result is still loading.
+ */
+export function useConnectionEligibility({
+	viewerId,
+	query,
+	pages,
+	sourceAgentId,
+	pageSize = 24,
+}: {
+	viewerId: string | null;
+	query: string;
+	pages: readonly ConnectionListPage[];
+	sourceAgentId: string | null;
+	pageSize?: number;
+}) {
+	const results = useQueries({
+		queries: sourceAgentId
+			? pages.map((loadedPage) => ({
+					queryKey: queryKeys.connections.eligibility(
+						viewerId ?? "signed-out",
+						query,
+						pageSize,
+						sourceAgentId,
+						loadedPage.pagination.page,
+					),
+					queryFn: ({ signal }) =>
+						parseApiResponse(
+							api.connections.$get(
+								{
+									query: {
+										...(query ? { q: query } : {}),
+										sourceAgentId,
+										page: String(loadedPage.pagination.page),
+										pageSize: String(pageSize),
+									},
+								},
+								{ init: { signal } },
+							),
+						),
+					enabled: !!viewerId,
+				}))
+			: [],
+	});
+
+	const eligibility = new Map<string, boolean>();
+	for (const result of results) {
+		if (!result.isSuccess) continue;
+		for (const connection of result.data.data) {
+			eligibility.set(connection.peer.id, connection.canStartCrossOwnerChat);
+		}
+	}
+	return eligibility;
 }
 
 export function useCreateDiscoveryConnectionRequest() {

@@ -1,19 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useConnections, validOwnerSourceAgentId } from "./discovery-queries";
+import type { ConnectionListPage } from "./api-types";
+import { useConnectionEligibility, useConnections, validOwnerSourceAgentId } from "./discovery-queries";
 import { queryKeys } from "./queries";
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 vi.stubGlobal("fetch", fetchMock);
 
-function wrapper({ children }: { children: ReactNode }) {
-	return createElement(
-		QueryClientProvider,
-		{ client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-		children,
-	);
+function Wrapper({ children }: { children: ReactNode }) {
+	const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+	return createElement(QueryClientProvider, { client }, children);
 }
 
 afterEach(() => fetchMock.mockReset());
@@ -52,13 +50,13 @@ describe("relationship query cache scopes", () => {
 		);
 	});
 
-	it("isolates connection results by selected source agent", () => {
-		expect(queryKeys.connections.list("viewer-a", "", 24, "agent-a")).not.toEqual(
-			queryKeys.connections.list("viewer-a", "", 24, "agent-b"),
+	it("isolates eligibility by selected source agent without changing the list key", () => {
+		expect(queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1)).not.toEqual(
+			queryKeys.connections.eligibility("viewer-a", "", 24, "agent-b", 1),
 		);
 	});
 
-	it("requests eligibility for the selected source and omits an absent source", async () => {
+	it("loads the paginated connection collection without sender-dependent policy", async () => {
 		fetchMock.mockImplementation(() =>
 			Promise.resolve(
 				new Response(JSON.stringify({ data: [], pagination: { page: 1, pageSize: 24, hasMore: false } }), {
@@ -68,23 +66,77 @@ describe("relationship query cache scopes", () => {
 			),
 		);
 
-		const selected = renderHook(() => useConnections({ viewerId: "viewer-a", query: "", sourceAgentId: "agent-a" }), {
-			wrapper,
+		const selected = renderHook(() => useConnections({ viewerId: "viewer-a", query: "" }), {
+			wrapper: Wrapper,
 		});
 		await waitFor(() => expect(selected.result.current.isSuccess).toBe(true));
-		expect(fetchMock).toHaveBeenLastCalledWith(
-			"/api/connections?sourceAgentId=agent-a&page=1&pageSize=24",
-			expect.objectContaining({ method: "GET" }),
-		);
-
-		const absent = renderHook(() => useConnections({ viewerId: "viewer-a", query: "", sourceAgentId: null }), {
-			wrapper,
-		});
-		await waitFor(() => expect(absent.result.current.isSuccess).toBe(true));
 		expect(fetchMock).toHaveBeenLastCalledWith(
 			"/api/connections?page=1&pageSize=24",
 			expect.objectContaining({ method: "GET" }),
 		);
+	});
+
+	it("keeps loaded pages while new sender eligibility is pending and does not expose stale eligibility", async () => {
+		const pages = [1, 2].map(
+			(page): ConnectionListPage => ({
+				data: [
+					{
+						connectionId: null,
+						organizationId: null,
+						createdAt: "2026-08-21T00:00:00.000Z",
+						canStartCrossOwnerChat: false,
+						peer: {
+							id: `00000000-0000-4000-8000-00000000000${page}`,
+							name: `Peer ${page}`,
+							image: null,
+							username: `peer-${page}`,
+							displayUsername: `Peer ${page}`,
+							public: true,
+						},
+					},
+				],
+				pagination: { page, pageSize: 24, hasMore: page === 1 },
+			}),
+		);
+		fetchMock.mockImplementation((input) => {
+			const url = String(input);
+			const page = url.includes("page=2") ? pages[1] : pages[0];
+			if (url.includes("sourceAgentId=agent-b")) return new Promise<Response>(() => undefined);
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						...page,
+						data: page.data.map((connection) => ({ ...connection, canStartCrossOwnerChat: true })),
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				),
+			);
+		});
+
+		const hook = renderHook(
+			({ sourceAgentId }) => {
+				const connections = useConnections({ viewerId: "viewer-a", query: "" });
+				const loadedPages = connections.data?.pages ?? [];
+				const eligibility = useConnectionEligibility({
+					viewerId: "viewer-a",
+					query: "",
+					pages: loadedPages,
+					sourceAgentId,
+				});
+				return { connections, eligibility };
+			},
+			{ initialProps: { sourceAgentId: "agent-a" }, wrapper: Wrapper },
+		);
+		await waitFor(() => expect(hook.result.current.connections.isSuccess).toBe(true));
+		await act(async () => {
+			await hook.result.current.connections.fetchNextPage();
+		});
+		await waitFor(() => expect(hook.result.current.connections.data?.pages).toHaveLength(2));
+		await waitFor(() => expect(hook.result.current.eligibility.size).toBe(2));
+
+		hook.rerender({ sourceAgentId: "agent-b" });
+		expect(hook.result.current.connections.data?.pages).toHaveLength(2);
+		expect(hook.result.current.eligibility.size).toBe(0);
 	});
 
 	it("includes the viewer in request history keys", () => {

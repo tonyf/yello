@@ -31,6 +31,7 @@ import { authClient } from "@/lib/auth-client";
 import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
 import {
 	manageableOwnerAgents,
+	useConnectionEligibility,
 	useConnections,
 	useCreateAgentChat,
 	useOwnerScopeAgents,
@@ -75,8 +76,14 @@ function ConnectionsPage() {
 	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
 	const validSourceAgentId = validOwnerSourceAgentId(ownerAgents, sourceAgentId);
 	const sourceAgent = ownerAgents.find((agent) => agent.agentId === validSourceAgentId) ?? null;
-	const connectionsQuery = useConnections({ viewerId, query, sourceAgentId: validSourceAgentId });
+	const connectionsQuery = useConnections({ viewerId, query });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+	const connectionEligibility = useConnectionEligibility({
+		viewerId,
+		query,
+		pages: connectionsQuery.data?.pages ?? [],
+		sourceAgentId: validSourceAgentId,
+	});
 	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined, "pending");
 	const outgoingRequestsQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "pending_send_approval");
 	const pendingIncomingCount = incomingRequestsQuery.data?.length ?? 0;
@@ -161,9 +168,10 @@ function ConnectionsPage() {
 								<ConnectionCard
 									agents={ownerAgents}
 									connection={connection}
+									canStartCrossOwnerChat={connectionEligibility.get(connection.peer.id) ?? false}
 									key={connection.peer.id}
 									onSourceAgentChange={setSourceAgentId}
-									sourceAgentId={sourceAgentId}
+									sourceAgentId={validSourceAgentId}
 									viewerId={viewerId}
 								/>
 							))}
@@ -207,12 +215,14 @@ function initials(name: string) {
 
 export function ConnectionCard({
 	agents: ownerAgents = [],
+	canStartCrossOwnerChat,
 	connection,
 	onSourceAgentChange = () => undefined,
 	sourceAgentId = null,
 	viewerId,
 }: {
 	agents?: ReadonlyArray<OwnerScopeAgent>;
+	canStartCrossOwnerChat?: boolean;
 	connection: Connection;
 	onSourceAgentChange?: (agentId: string) => void;
 	sourceAgentId?: string | null;
@@ -299,7 +309,7 @@ export function ConnectionCard({
 					agents.map((agent) => (
 						<VisibleAgentRow
 							agent={agent}
-							canStartChat={connection.canStartCrossOwnerChat}
+							canStartChat={canStartCrossOwnerChat ?? connection.canStartCrossOwnerChat}
 							key={agent.agentId}
 							ownerHandle={handle}
 							sourceAgentId={sourceAgentId}

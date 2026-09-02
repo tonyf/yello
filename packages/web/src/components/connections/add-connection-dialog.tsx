@@ -85,30 +85,26 @@ function SendConnectionRequestPolicy({
 }
 
 function ConnectionLookup({
-	open,
-	hidden,
+	input,
+	handle,
+	onInputChange,
+	onHandleChange,
 	onReviewPolicy,
 }: {
-	open: boolean;
-	hidden: boolean;
+	input: string;
+	handle?: string;
+	onInputChange: (input: string) => void;
+	onHandleChange: (handle?: string) => void;
 	onReviewPolicy: (target: { name: string; username: string }) => void;
 }) {
 	const { data: session } = authClient.useSession();
-	const [input, setInput] = useState("");
-	const [handle, setHandle] = useState<string>();
-	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
-
-	useEffect(() => {
-		if (open) return;
-		setInput("");
-		setHandle(undefined);
-	}, [open]);
+	const profile = useProfile(handle, { enabled: !!handle, viewerId: session?.user.id });
 
 	const normalizedInput = normalizeHandle(input);
 	const isLookingUp = !!handle && profile.isPending;
 
 	return (
-		<div className={hidden ? "hidden" : "contents"}>
+		<>
 			<DialogHeader>
 				<DialogTitle>Add a contact</DialogTitle>
 				<DialogDescription>
@@ -120,7 +116,7 @@ function ConnectionLookup({
 				className="flex items-end gap-2"
 				onSubmit={(event) => {
 					event.preventDefault();
-					if (normalizedInput) setHandle(normalizedInput);
+					if (normalizedInput) onHandleChange(normalizedInput);
 				}}
 			>
 				<FieldGroup className="flex-1">
@@ -130,8 +126,8 @@ function ConnectionLookup({
 							autoFocus
 							id="connection-handle"
 							onChange={(event) => {
-								setInput(event.target.value);
-								if (handle) setHandle(undefined);
+								onInputChange(event.target.value);
+								if (handle) onHandleChange(undefined);
 							}}
 							placeholder="@person"
 							value={input}
@@ -175,13 +171,15 @@ function ConnectionLookup({
 					</CardFooter>
 				</Card>
 			) : null}
-		</div>
+		</>
 	);
 }
 
 export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
 	const [sentTo, setSentTo] = useState<string>();
 	const [policyTarget, setPolicyTarget] = useState<{ name: string; username: string; epoch: number }>();
+	const [lookupInput, setLookupInput] = useState("");
+	const [lookupHandle, setLookupHandle] = useState<string>();
 	const dialogEpoch = useRef(0);
 	const openRef = useRef(open);
 	const previousOpen = useRef(open);
@@ -196,6 +194,8 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 		if (open) return;
 		setSentTo(undefined);
 		setPolicyTarget(undefined);
+		setLookupInput("");
+		setLookupHandle(undefined);
 	}, [open]);
 
 	return (
@@ -222,28 +222,27 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 							<Button onClick={() => onOpenChange(false)}>Done</Button>
 						</DialogFooter>
 					</>
+				) : policyTarget ? (
+					<SendConnectionRequestPolicy
+						key={policyTarget.username}
+						name={policyTarget.name}
+						username={policyTarget.username}
+						isCurrent={() => openRef.current && policyTarget.epoch === dialogEpoch.current}
+						onCancel={() => setPolicyTarget(undefined)}
+						onSent={(username) => {
+							setPolicyTarget(undefined);
+							setSentTo(username);
+							toast.success("Connection request sent");
+						}}
+					/>
 				) : (
-					<>
-						<ConnectionLookup
-							open={open}
-							hidden={!!policyTarget}
-							onReviewPolicy={(target) => setPolicyTarget({ ...target, epoch: dialogEpoch.current })}
-						/>
-						{policyTarget ? (
-							<SendConnectionRequestPolicy
-								key={policyTarget.username}
-								name={policyTarget.name}
-								username={policyTarget.username}
-								isCurrent={() => openRef.current && policyTarget.epoch === dialogEpoch.current}
-								onCancel={() => setPolicyTarget(undefined)}
-								onSent={(username) => {
-									setPolicyTarget(undefined);
-									setSentTo(username);
-									toast.success("Connection request sent");
-								}}
-							/>
-						) : null}
-					</>
+					<ConnectionLookup
+						input={lookupInput}
+						handle={lookupHandle}
+						onInputChange={setLookupInput}
+						onHandleChange={setLookupHandle}
+						onReviewPolicy={(target) => setPolicyTarget({ ...target, epoch: dialogEpoch.current })}
+					/>
 				)}
 			</DialogContent>
 		</Dialog>

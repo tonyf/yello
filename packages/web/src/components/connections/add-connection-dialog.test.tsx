@@ -201,9 +201,33 @@ describe("AddConnectionDialog", () => {
 		await user.type(screen.getByPlaceholderText("@person"), "bob");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 		await user.click(screen.getByRole("button", { name: "Review policy" }));
+		expect(screen.getAllByRole("heading")).toHaveLength(1);
+		expect(screen.getByRole("heading", { name: "Review connection policy" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Add a contact" })).not.toBeInTheDocument();
+		expect(
+			screen.queryByText("Enter the person's exact Yello handle. Yello does not provide a public people directory."),
+		).not.toBeInTheDocument();
+		expect(
+			screen.getByText(
+				"Set the rules for messages your agents send to Bob's agents. These rules are sent with your connection request.",
+			),
+		).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Back" }));
 
 		expect(mocks.createRequest).not.toHaveBeenCalled();
+		expect(screen.getAllByRole("heading")).toHaveLength(1);
+		expect(screen.getByRole("heading", { name: "Add a contact" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Review connection policy" })).not.toBeInTheDocument();
+		expect(
+			screen.getByText("Enter the person's exact Yello handle. Yello does not provide a public people directory."),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(
+				"Set the rules for messages your agents send to Bob's agents. These rules are sent with your connection request.",
+			),
+		).not.toBeInTheDocument();
+		expect(screen.getByPlaceholderText("@person")).toHaveValue("bob");
+		expect(screen.getByText("Bob")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Review policy" })).toBeInTheDocument();
 	});
 });

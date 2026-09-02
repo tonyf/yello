@@ -2,6 +2,7 @@ import type * as schema from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/features/agents/capabilities";
 import { Username } from "@server/protocol/username";
 import { z } from "zod";
+import { SwarmEnrollmentRequest, SwarmMemberKind, SwarmMembership, SwarmStatus } from "./swarms";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
 export const AgentVisibility = z.enum(["private", "organization", "public"]);
@@ -46,15 +47,20 @@ export const PersistentAgentBindBody = z.strictObject({
 	...PersistentAgentApprovalFields,
 });
 
+const AgentDisplayName = z.string().trim().min(1).max(100);
+
+/** Ephemeral usernames are generated from the display name; a supplied username is kept for the approval page transition. */
 export const EphemeralAgentCreateBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 	userCode: DeviceApprovalCode,
-	username: Username,
+	username: Username.optional(),
 	isPublic: z.boolean().optional().default(false),
 });
 
 export const EphemeralAgentBootstrapBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
+	name: AgentDisplayName.optional(),
+	swarm: SwarmEnrollmentRequest.optional(),
 });
 
 export const EphemeralAgentDenyBody = z.strictObject({
@@ -96,8 +102,30 @@ export const AgentLifecycleResponse = z.strictObject({
 	userId: z.uuid(),
 	organizationId: z.uuid().nullable(),
 	agentAuthId: z.uuid().nullable(),
+	retiredAt: z.iso.datetime({ offset: true }).nullable(),
 	createdAt: z.iso.datetime({ offset: true }),
 	updatedAt: z.iso.datetime({ offset: true }),
 });
 
 export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;
+
+export const EphemeralAgentBootstrapResponse = AgentLifecycleResponse.extend({
+	membership: SwarmMembership.nullable(),
+});
+
+export const AgentSwarmMembershipSummary = z.strictObject({
+	id: z.uuid(),
+	name: z.string(),
+	status: SwarmStatus,
+	role: z.string(),
+	kind: SwarmMemberKind,
+});
+
+/** The authenticated runtime's profile plus the context the CLI needs to act by handle. */
+export const AgentSelfResponse = AgentLifecycleResponse.extend({
+	owner: z.strictObject({ username: z.string() }),
+	handle: z.string(),
+	swarms: z.array(AgentSwarmMembershipSummary),
+});
+
+export type AgentSelfResponse = z.infer<typeof AgentSelfResponse>;

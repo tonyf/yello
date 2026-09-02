@@ -90,7 +90,7 @@ export const agentProfile = pgTable(
 	{
 		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
 		name: text("name").notNull(),
-		username: text("username").notNull().unique(),
+		username: text("username").notNull(),
 		description: text("description"),
 		image: text("image"),
 		visibility: text("visibility", { enum: ["private", "organization", "public"] })
@@ -111,12 +111,17 @@ export const agentProfile = pgTable(
 			// filtering hides unbound ephemeral identities, and Agent Auth events
 			// delete them when revocation/cleanup supplies the runtime ID.
 			.references(() => agentAuth.id, { onDelete: "set null" }),
+		// Set when a swarm-created ephemeral runtime is revoked. The profile is kept
+		// so swarm transcripts remain readable; lifecycle filtering hides it.
+		retiredAt: timestamp("retired_at"),
 		createdAt: timestamp("created_at").notNull(),
 		updatedAt: timestamp("updated_at")
 			.$onUpdate(() => new Date())
 			.notNull(),
 	},
 	(table) => [
+		// Handles are owner-qualified, so usernames are unique per owner.
+		uniqueIndex("agentProfile_userId_username_uidx").on(table.userId, table.username),
 		index("agentProfile_userId_idx").on(table.userId),
 		index("agentProfile_organizationId_idx").on(table.organizationId),
 	],

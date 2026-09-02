@@ -1,7 +1,7 @@
 import type { AgentAuthEvent } from "@better-auth/agent-auth";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { and, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 /**
  * Persistent identities exist independently of a runtime. Ephemeral identities
@@ -25,16 +25,32 @@ function eventAgentIds(event: AgentAuthEvent): string[] {
 	return event.metadata.agentIds.filter((id): id is string => typeof id === "string");
 }
 
-async function retireProfiles(agentIds: string[], unbindPersistent: boolean): Promise<void> {
+function hasSwarmMembership() {
+	return sql`exists (select 1 from ${schema.swarmMember} where ${schema.swarmMember.agentProfileId} = ${schema.agentProfile.id})`;
+}
+
+/**
+ * Ephemeral profiles that took part in a swarm are retired rather than deleted
+ * so the swarm transcript stays readable. Every other ephemeral profile is
+ * deleted with its runtime.
+ */
+export async function retireProfiles(agentIds: string[], unbindPersistent: boolean): Promise<void> {
 	if (agentIds.length === 0) return;
 
 	const binding = inArray(schema.agentProfile.agentAuthId, agentIds);
-	await db.delete(schema.agentProfile).where(and(eq(schema.agentProfile.kind, "ephemeral"), binding));
+	const now = new Date();
+	await db
+		.update(schema.agentProfile)
+		.set({ retiredAt: now, updatedAt: now })
+		.where(and(eq(schema.agentProfile.kind, "ephemeral"), binding, hasSwarmMembership()));
+	await db
+		.delete(schema.agentProfile)
+		.where(and(eq(schema.agentProfile.kind, "ephemeral"), binding, sql`not ${hasSwarmMembership()}`));
 
 	if (unbindPersistent) {
 		await db
 			.update(schema.agentProfile)
-			.set({ agentAuthId: null, updatedAt: new Date() })
+			.set({ agentAuthId: null, updatedAt: now })
 			.where(and(eq(schema.agentProfile.kind, "persistent"), binding));
 	}
 }

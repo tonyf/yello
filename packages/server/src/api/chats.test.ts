@@ -62,6 +62,10 @@ vi.mock("@server/infra/s2", () => ({
 	},
 }));
 
+vi.mock("@server/features/swarms/swarms", () => ({
+	areActiveSwarmPeers: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock("@server/features/agents/visibility-context", () => ({
 	canAgentsInteractWithRelationships: vi.fn().mockResolvedValue(true),
 }));

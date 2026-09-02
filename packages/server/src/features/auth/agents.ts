@@ -139,6 +139,29 @@ export const CAPABILITIES = defineCapabilities([
 			required: ["chatId", "category", "value"],
 		},
 	},
+	{
+		name: AGENT_CAPABILITY.swarmsRead,
+		description: "List the swarms the linked Yello agent belongs to and the peers in them.",
+		input: {
+			type: "object",
+			properties: {
+				swarmId: { type: "string" },
+			},
+		},
+	},
+	{
+		name: AGENT_CAPABILITY.swarmsManage,
+		description: "Create swarms, enroll or remove members, and end swarms the linked Yello agent orchestrates.",
+		input: {
+			type: "object",
+			properties: {
+				swarmId: { type: "string" },
+				name: { type: "string" },
+				role: { type: "string" },
+				agentProfileId: { type: "string" },
+			},
+		},
+	},
 ]);
 
 export type AgentCapability = (typeof CAPABILITIES)[number]["name"];
@@ -149,10 +172,10 @@ const agentProfile = {
 		agentProfile: {
 			fields: {
 				name: { type: "string", required: true, input: false },
+				// Unique per owner; the Drizzle schema carries the composite index.
 				username: {
 					type: "string",
 					required: true,
-					unique: true,
 					input: false,
 				},
 				description: { type: "string", required: false, input: false },
@@ -192,6 +215,7 @@ const agentProfile = {
 					input: false,
 					unique: true,
 				},
+				retiredAt: { type: "date", required: false, input: false },
 				createdAt: {
 					type: "date",
 					required: true,

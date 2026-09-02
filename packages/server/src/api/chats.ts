@@ -10,6 +10,7 @@ import {
 	PermissionDeniedError,
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
+import { areActiveSwarmPeers } from "@server/features/swarms/swarms";
 import { type ChatStore, chatStreamName, checkTailOrEmpty, deleteChatStreams, useChatStore } from "@server/infra/s2";
 import {
 	ChatAppendMessagesRequest,
@@ -248,7 +249,12 @@ const app = new Hono<{
 
 			const sameOwner = fromAgent.userId === toAgent.userId;
 
-			if (!sameOwner && !(await canAgentsInteractWithRelationships(fromAgent, toAgent))) {
+			// Active members of one swarm may chat without sharing an owner or publishing.
+			if (
+				!sameOwner &&
+				!(await areActiveSwarmPeers(fromAgent.id, toAgent.id)) &&
+				!(await canAgentsInteractWithRelationships(fromAgent, toAgent))
+			) {
 				return c.json({ error: "Cannot create a chat with the specified recipient" }, 403);
 			}
 

@@ -6,6 +6,7 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
 import { and, eq, isNull } from "drizzle-orm";
+import { allocateEphemeralUsername } from "./ephemeral-username";
 
 type ApproveDeviceRuntimeInput = {
 	headers: Headers;
@@ -178,7 +179,7 @@ export async function activateEphemeralAgentRuntime(
 		headers: Headers;
 		userId: string;
 		organizationId: string | null;
-		username: string;
+		username?: string;
 		isPublic: boolean;
 	},
 ): Promise<LifecycleResult<{ created: boolean; profile: AgentProfile }>> {
@@ -202,11 +203,12 @@ export async function activateEphemeralAgentRuntime(
 	if (!approved.ok) return approved;
 
 	const now = new Date();
+	const username = input.username ?? (await allocateEphemeralUsername(db, input.userId, approved.runtime.name));
 	const [created] = await db
 		.insert(schema.agentProfile)
 		.values({
 			name: approved.runtime.name,
-			username: input.username,
+			username,
 			description: null,
 			image: null,
 			visibility: input.isPublic ? "public" : "private",

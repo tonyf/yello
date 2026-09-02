@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	select: vi.fn(),
 	selectWhere: vi.fn(),
 	update: vi.fn(),
+	updateSet: vi.fn(),
 	updateWhere: vi.fn(),
 }));
 
@@ -28,7 +29,8 @@ describe("agent profile lifecycle", () => {
 		mocks.updateWhere.mockResolvedValue(undefined);
 		mocks.selectWhere.mockResolvedValue([]);
 		mocks.delete.mockReturnValue({ where: mocks.deleteWhere });
-		mocks.update.mockReturnValue({ set: () => ({ where: mocks.updateWhere }) });
+		mocks.updateSet.mockReturnValue({ where: mocks.updateWhere });
+		mocks.update.mockReturnValue({ set: mocks.updateSet });
 		mocks.select.mockReturnValue({ from: () => ({ where: mocks.selectWhere }) });
 	});
 
@@ -42,11 +44,26 @@ describe("agent profile lifecycle", () => {
 		expect(query.sql).toContain('"agent_auth"."expires_at" >');
 	});
 
-	it("deletes an ephemeral profile and unbinds a persistent profile when a runtime is revoked", async () => {
+	function setCalls() {
+		return mocks.updateSet.mock.calls.map(([values]) => values as Record<string, unknown>);
+	}
+
+	it("retires swarm members, deletes other ephemeral profiles, and unbinds persistent profiles when a runtime is revoked", async () => {
 		await applyAgentProfileLifecycle({ type: "agent.revoked", agentId: crypto.randomUUID() });
 
 		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
-		expect(mocks.updateWhere).toHaveBeenCalledOnce();
+		expect(setCalls()).toEqual([
+			expect.objectContaining({ retiredAt: expect.any(Date) }),
+			expect.objectContaining({ agentAuthId: null }),
+		]);
+	});
+
+	it("keeps the swarm exemption in the delete condition", async () => {
+		await applyAgentProfileLifecycle({ type: "agent.revoked", agentId: crypto.randomUUID() });
+
+		const condition = mocks.deleteWhere.mock.calls[0]?.[0];
+		const query = new PgDialect().sqlToQuery(sql`${condition}`);
+		expect(query.sql).toContain('not exists (select 1 from "swarm_member"');
 	});
 
 	it("deletes expired ephemeral profiles without unbinding reactivatable persistent profiles", async () => {
@@ -56,7 +73,7 @@ describe("agent profile lifecycle", () => {
 		});
 
 		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
-		expect(mocks.updateWhere).not.toHaveBeenCalled();
+		expect(setCalls()).toEqual([expect.objectContaining({ retiredAt: expect.any(Date) })]);
 	});
 
 	it("retires every profile bound to a revoked host", async () => {
@@ -66,6 +83,6 @@ describe("agent profile lifecycle", () => {
 
 		expect(mocks.selectWhere).toHaveBeenCalledOnce();
 		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
-		expect(mocks.updateWhere).toHaveBeenCalledOnce();
+		expect(setCalls()).toHaveLength(2);
 	});
 });

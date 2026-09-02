@@ -7,14 +7,18 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
+import { allocateEphemeralUsername } from "@server/features/agents/ephemeral-username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { composeHandle, enrollSwarmMember, swarmsForAgent } from "@server/features/swarms/swarms";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
+	AgentSelfResponse,
 	AgentSelfUpdateBody,
 	EphemeralAgentBootstrapBody,
+	EphemeralAgentBootstrapResponse,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
 	EphemeralAgentDenyResponse,
@@ -30,6 +34,88 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
+
+/** Carries a swarm enrollment failure out of the bootstrap transaction so it rolls back. */
+class SwarmEnrollmentRejected extends Error {
+	constructor(readonly failure: { error: string; message: string; status: 403 | 404 | 409 }) {
+		super(failure.message);
+	}
+}
+
+type SwarmMemberRow = typeof schema.swarmMember.$inferSelect;
+
+function membershipSummary(member: SwarmMemberRow | null | undefined) {
+	if (!member) return null;
+	return {
+		swarmId: member.swarmId,
+		agentProfileId: member.agentProfileId,
+		role: member.role,
+		kind: member.kind,
+		status: member.status,
+		createdBySwarm: member.createdBySwarm,
+		joinedAt: member.joinedAt.toISOString(),
+	};
+}
+
+function hasExactDefaultGrants(
+	grants: Array<{ capability: string; status: string; expiresAt: Date | null }>,
+	now: Date,
+) {
+	const active = grants.filter((grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now));
+	return (
+		active.length === defaultCapabilities.size && active.every((grant) => defaultCapabilities.has(grant.capability))
+	);
+}
+
+type BootstrapInput = {
+	userId: string;
+	organizationId: string | null;
+	runtime: { id: string; name: string; hostId: string };
+	displayName: string;
+	swarm: typeof schema.swarm.$inferSelect | null;
+	role: string | undefined;
+	now: Date;
+};
+
+/** Create the private profile, consume the host default grant, and enroll in one transaction. */
+async function bootstrapEphemeralProfile(input: BootstrapInput) {
+	return db.transaction(async (tx) => {
+		const username = await allocateEphemeralUsername(tx, input.userId, input.displayName);
+		const [profile] = await tx
+			.insert(schema.agentProfile)
+			.values({
+				name: input.displayName,
+				username,
+				description: null,
+				image: null,
+				visibility: "private",
+				kind: "ephemeral",
+				userId: input.userId,
+				organizationId: input.organizationId,
+				agentAuthId: input.runtime.id,
+				createdAt: input.now,
+				updatedAt: input.now,
+			})
+			.returning();
+		if (!profile) throw new Error("Unable to create ephemeral agent");
+		await tx
+			.update(schema.agentHost)
+			.set({ defaultCapabilities: "[]", updatedAt: input.now })
+			.where(eq(schema.agentHost.id, input.runtime.hostId));
+
+		if (!input.swarm || !input.role) return { profile, member: null };
+		const enrolled = await enrollSwarmMember({
+			database: tx,
+			swarm: input.swarm,
+			agentProfileId: profile.id,
+			role: input.role,
+			kind: "worker",
+			createdBySwarm: true,
+		});
+		if (!enrolled.ok) throw new SwarmEnrollmentRejected(enrolled);
+		return { profile, member: enrolled.member };
+	});
+}
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -128,25 +214,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/ephemeral/bootstrap",
 		requireHuman,
 		describeRoute({
-			description: "Create a private profile for an active runtime registered by the current human.",
+			description:
+				"Create a private profile for an active runtime registered by the current human. The username is generated from the display name. Optionally enroll the new profile in a swarm.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Existing profile",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(EphemeralAgentBootstrapResponse) } },
 				},
 				201: {
 					description: "Created",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(EphemeralAgentBootstrapResponse) } },
 				},
 			},
 		}),
 		validator("json", EphemeralAgentBootstrapBody),
 		async (c) => {
 			const user = c.get("user");
-			const { agentId } = c.req.valid("json");
+			const { agentId, name, swarm: enrollment } = c.req.valid("json");
 			const now = new Date();
-			const [runtime, grants, existing] = await Promise.all([
+			const [runtime, grants, existing, swarm] = await Promise.all([
 				db.query.agentAuth.findFirst({
 					where: { id: { eq: agentId }, userId: { eq: user.id }, status: { eq: "active" } },
 					columns: { id: true, name: true, hostId: true },
@@ -158,46 +245,46 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				db.query.agentProfile.findFirst({
 					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
 				}),
+				enrollment
+					? db.query.swarm.findFirst({ where: { id: { eq: enrollment.id }, ownerUserId: { eq: user.id } } })
+					: Promise.resolve(null),
 			]);
 
 			if (!runtime) return c.json({ error: "Runtime not found" }, 404);
-			if (existing) return c.json(existing, 200);
-
-			const activeCapabilities = grants.filter(
-				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
-			);
-			if (
-				activeCapabilities.length !== defaultCapabilities.size ||
-				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
-			) {
+			if (enrollment && !swarm) return c.json({ error: "swarm_not_found", message: "Swarm not found" }, 404);
+			if (enrollment && swarm?.status !== "active") {
+				return c.json({ error: "swarm_ended", message: "Swarm has ended" }, 409);
+			}
+			if (existing) {
+				const membership = enrollment
+					? await db.query.swarmMember.findFirst({
+							where: { swarmId: { eq: enrollment.id }, agentProfileId: { eq: existing.id } },
+						})
+					: null;
+				return c.json({ ...existing, membership: membershipSummary(membership) }, 200);
+			}
+			if (!hasExactDefaultGrants(grants, now)) {
 				return c.json({ error: "Runtime does not have the default capability set" }, 403);
 			}
 
-			const [created] = await db.transaction(async (tx) => {
-				const profile = await tx
-					.insert(schema.agentProfile)
-					.values({
-						name: runtime.name,
-						username: agentId.replaceAll("-", ""),
-						description: null,
-						image: null,
-						visibility: "private",
-						kind: "ephemeral",
-						userId: user.id,
-						organizationId: c.get("activeOrganizationId"),
-						agentAuthId: agentId,
-						createdAt: now,
-						updatedAt: now,
-					})
-					.returning();
-				await tx
-					.update(schema.agentHost)
-					.set({ defaultCapabilities: "[]", updatedAt: now })
-					.where(eq(schema.agentHost.id, runtime.hostId));
-				return profile;
-			});
-			if (!created) throw new Error("Unable to create ephemeral agent");
-			return c.json(created, 201);
+			try {
+				const { profile, member } = await bootstrapEphemeralProfile({
+					userId: user.id,
+					organizationId: c.get("activeOrganizationId"),
+					runtime,
+					displayName: name ?? runtime.name,
+					swarm: swarm ?? null,
+					role: enrollment?.role,
+					now,
+				});
+				return c.json({ ...profile, membership: membershipSummary(member) }, 201);
+			} catch (error) {
+				if (error instanceof SwarmEnrollmentRejected) {
+					return c.json({ error: error.failure.error, message: error.failure.message }, error.failure.status);
+				}
+				if (!isUniqueViolation(error)) throw error;
+				return c.json({ error: "username_conflict", message: "Username allocation collided; retry" }, 409);
+			}
 		},
 	)
 
@@ -258,16 +345,38 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/self",
 		requireAgent,
 		describeRoute({
-			description: "Resolve the authenticated runtime to its Yello agent profile.",
+			description: "Resolve the authenticated runtime to its Yello agent profile, handle, and swarm memberships.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Current agent",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(AgentSelfResponse) } },
 				},
 			},
 		}),
-		(c) => c.json(c.get("agent"), 200),
+		async (c) => {
+			const agent = c.get("agent");
+			const [owner, memberships] = await Promise.all([
+				db.query.user.findFirst({ where: { id: { eq: agent.userId } }, columns: { id: true, username: true } }),
+				swarmsForAgent(agent.id, "all"),
+			]);
+			const ownerRecord = owner ?? { id: agent.userId, username: null };
+			return c.json(
+				{
+					...agent,
+					owner: { username: ownerRecord.username ?? ownerRecord.id },
+					handle: composeHandle(ownerRecord, agent.username),
+					swarms: memberships.map(({ swarm, membership }) => ({
+						id: swarm.id,
+						name: swarm.name,
+						status: swarm.status,
+						role: membership.role,
+						kind: membership.kind,
+					})),
+				},
+				200,
+			);
+		},
 	)
 
 	.patch(

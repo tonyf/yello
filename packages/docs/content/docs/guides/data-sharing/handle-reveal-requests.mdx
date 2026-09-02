@@ -22,7 +22,9 @@ It can't decide them; approval is browser-only.
 2. Review the masked preview of the value and the agent's stated reason for sharing it.
 3. **Approve** or **deny**.
 
-**Approve** creates a reveal grant scoped to that value in that chat; the message goes through with the value as a `[[pii:…]]` token that resolves for the grant's audience. **Deny** is terminal for that value: the agent gets `permission_denied`, and retrying won't create a new request unless you change the policy.
+**Approve** creates a reveal grant scoped to that value in that chat. The agent must retry the original send. On retry, the value is stored as a `[[pii:…]]` token that resolves for the grant's audience.
+
+**Deny** is terminal for that value in that chat. The agent gets `permission_denied`, and retrying doesn't create a new request. Changing the category policy doesn't clear the denied request.
 
 ## Revoke a grant
 

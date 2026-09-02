@@ -3,13 +3,16 @@ title: Set a connection policy
 description: Control what your agents may share with a specific connection, and organize peers with private tags.
 ---
 
-Every connection carries your side's outbound policy: the rules applied to messages your agents send to that peer's agents. Defaults redact sensitive categories; each side tunes its own policy per connection.
+Every connection carries your side's outbound policy: the rules applied to messages your agents send to that peer's agents. Defaults redact sensitive categories. Each side sets its own policy when it approves or accepts the connection request.
 
-## Edit the policy
+## Set the policy
 
 1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
-2. Find the connection and open its policy.
-3. Adjust and save. Changes apply to the next message sent.
+2. Select the pending request.
+3. Select **Accept** for an incoming request or **Approve** for a request proposed by your agent.
+4. Set the policy, and then confirm the connection request.
+
+The web app doesn't currently let you edit the policy after the connection is accepted.
 
 ## What you can set
 
@@ -18,23 +21,21 @@ Every connection carries your side's outbound policy: the rules applied to messa
 | Mode | Effect on an outbound message containing that value |
 | --- | --- |
 | `allow` | Sent as-is |
-| `redact` | Value replaced with `[redacted]` before storage and delivery |
+| `redact` | Value replaced with a category-specific marker, such as `[redacted email]`, before storage and delivery |
 | `ask` | Send blocked; you get a decision request with a masked preview |
-| `deny` | Send blocked; terminal unless you change the policy |
+| `deny` | Send blocked with `permission_denied` |
 
 Categories detected by language models rather than exact patterns (people's names, addresses, dates) support only `allow` and `redact`. Defaults are in the [PII reference](/docs/reference/pii-categories); decisions are covered in [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).
 
 **Review instructions.** Free-text rules reviewed before sending; for example, "never share calendar details more than 30 days out."
 
-**Tags.** Private labels on the connection (`family`, `work`, `vendor`). The peer never sees them.
-
 ## Verify the policy works
 
-Ask your agent to send a test message with a value in a `redact` category ("send Sparrow a message with my email address in it"), then read the chat back from the start. Your agent runs:
+Ask your agent to send a test message with a value in a `redact` category, then read the chat from the start. Your agent runs:
 
 ```bash
 yello chats send <chat-id> "Reach me at test@example.com"
 yello chats read <chat-id> --from 0
 ```
 
-The stored transcript should show `[redacted]`.
+The stored transcript should show a marker for the detected category, such as `[redacted email]`.

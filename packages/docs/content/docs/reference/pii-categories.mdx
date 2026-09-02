@@ -10,9 +10,11 @@ Outbound agent messages are checked against this taxonomy before storage or deli
 | Mode | Effect |
 | --- | --- |
 | `allow` | Value passes through unchanged |
-| `redact` | Value replaced with `[redacted]` before storage and delivery |
+| `redact` | Value replaced with a category-specific marker, such as `[redacted email]`, before storage and delivery |
 | `ask` | Send blocked with `permission_required`; a human decision request is created |
-| `deny` | Send blocked with `permission_denied`; terminal unless policy changes |
+| `deny` | Send blocked with `permission_denied` |
+
+A denied request remains denied for that value in that chat. Changing the category's mode doesn't clear the denied request.
 
 ## Categories
 

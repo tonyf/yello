@@ -135,6 +135,24 @@ body {
   font-family: var(--font-mono);
 }
 
+/* Fumadocs normally pairs this control with repository links in a full-width
+   sidebar footer. Keep the theme switch compact when it is the only action. */
+#nd-sidebar div:has(> [data-theme-toggle]:only-child) {
+  align-self: flex-end;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+#nd-sidebar [data-theme-toggle]:only-child {
+  margin-inline-start: 0;
+  padding: 0.25rem;
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-lg);
+  background: var(--sidebar-accent);
+}
+
 html > body[data-scroll-locked] {
   margin-right: 0px !important;
   --removed-body-scroll-bar-size: 0px !important;

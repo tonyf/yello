@@ -37,21 +37,11 @@ export type IdentityRecord = {
 	name?: string;
 	kind?: "ephemeral" | "persistent";
 	swarms?: IdentitySwarm[];
-	/** Set while a browser approval for this handle is outstanding. */
-	pending?: { approvalExpiresAt?: string };
 	createdAt: string;
 	updatedAt: string;
 };
 
 export type IdentityDetails = Pick<IdentityRecord, "profileId" | "name" | "kind" | "swarms">;
-
-/** A registration whose handle is not known until the browser approves it. */
-export type PendingCreation = {
-	agentId: string;
-	serverUrl: string;
-	approvalExpiresAt?: string;
-	createdAt: string;
-};
 
 type AgentState = {
 	version: 3;
@@ -59,7 +49,6 @@ type AgentState = {
 	connections: Record<string, AgentConnection>;
 	providers: Record<string, ProviderConfig>;
 	identities: Record<string, IdentityRecord>;
-	pendingCreations: Record<string, PendingCreation>;
 	updatedAt: string;
 };
 
@@ -70,7 +59,6 @@ function emptyState(): AgentState {
 		connections: {},
 		providers: {},
 		identities: {},
-		pendingCreations: {},
 		updatedAt: new Date(0).toISOString(),
 	};
 }
@@ -189,17 +177,8 @@ function writeStateFile(file: string, state: AgentState): void {
 	}
 }
 
-function referencesAgent(state: AgentState, agentId: string): boolean {
-	return (
-		Object.values(state.identities).some((identity) => identity.agentId === agentId) ||
-		Object.values(state.pendingCreations).some((pending) => pending.agentId === agentId)
-	);
-}
-
 export class FileAgentStorage implements Storage {
 	readonly file: string;
-	/** Exact connection most recently written through this adapter instance. */
-	lastSetAgentId: string | null = null;
 
 	constructor(file = agentStateFile()) {
 		this.file = file;
@@ -235,14 +214,13 @@ export class FileAgentStorage implements Storage {
 	}
 
 	async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
-		this.lastSetAgentId = agentId;
 		this.update((state) => ({
 			...state,
 			connections: { ...state.connections, [agentId]: connection },
 		}));
 	}
 
-	/** Remove a connection and every identity or pending creation that pointed at it. */
+	/** Remove a connection and every identity that pointed at it. */
 	async deleteAgentConnection(agentId: string): Promise<void> {
 		this.update((state) => {
 			const connections = { ...state.connections };
@@ -250,10 +228,7 @@ export class FileAgentStorage implements Storage {
 			const identities = Object.fromEntries(
 				Object.entries(state.identities).filter(([, identity]) => identity.agentId !== agentId),
 			);
-			const pendingCreations = Object.fromEntries(
-				Object.entries(state.pendingCreations).filter(([, pending]) => pending.agentId !== agentId),
-			);
-			return { ...state, connections, identities, pendingCreations };
+			return { ...state, connections, identities };
 		});
 	}
 
@@ -287,7 +262,7 @@ export class FileAgentStorage implements Storage {
 			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	}
 
-	/** Bind a handle to active credentials, clearing any pending approval for it. */
+	/** Bind a handle to credentials, keeping whatever profile details were already known. */
 	setIdentity(handle: string, serverUrl: string, agentId: string, details: IdentityDetails = {}): IdentityRecord {
 		const key = identityKey(handle, serverUrl);
 		const now = new Date().toISOString();
@@ -303,30 +278,41 @@ export class FileAgentStorage implements Storage {
 				createdAt: previous?.createdAt ?? now,
 				updatedAt: now,
 			};
-			delete written.pending;
 			return { ...state, identities: { ...state.identities, [key]: written } };
 		});
 		if (!written) throw new Error("Unable to write identity");
 		return written;
 	}
 
-	/** Record a registration awaiting browser approval for a known handle. */
-	stagePendingIdentity(handle: string, serverUrl: string, agentId: string, approvalExpiresAt?: string): void {
+	/** Commit an approved connection and its discoverable handle in one file update. */
+	setAuthorizedIdentity(
+		handle: string,
+		serverUrl: string,
+		connection: AgentConnection,
+		details: IdentityDetails = {},
+	): IdentityRecord {
 		const key = identityKey(handle, serverUrl);
 		const now = new Date().toISOString();
+		let written: IdentityRecord | undefined;
 		this.update((state) => {
 			const previous = state.identities[key];
-			const identity: IdentityRecord = {
+			written = {
 				...previous,
-				agentId,
+				...details,
+				agentId: connection.agentId,
 				serverUrl,
 				handle,
-				pending: approvalExpiresAt ? { approvalExpiresAt } : {},
 				createdAt: previous?.createdAt ?? now,
 				updatedAt: now,
 			};
-			return { ...state, identities: { ...state.identities, [key]: identity } };
+			return {
+				...state,
+				connections: { ...state.connections, [connection.agentId]: connection },
+				identities: { ...state.identities, [key]: written },
+			};
 		});
+		if (!written) throw new Error("Unable to write authorized identity");
+		return written;
 	}
 
 	deleteIdentity(handle: string, serverUrl: string): void {
@@ -335,54 +321,6 @@ export class FileAgentStorage implements Storage {
 			const identities = { ...state.identities };
 			delete identities[key];
 			return { ...state, identities };
-		});
-	}
-
-	/** Forget a pending identity and, when nothing else references the runtime, its connection. */
-	abortPendingIdentity(handle: string, serverUrl: string, agentId: string): void {
-		const key = identityKey(handle, serverUrl);
-		this.update((state) => {
-			const identities = { ...state.identities };
-			if (identities[key]?.agentId === agentId && identities[key]?.pending) delete identities[key];
-			const next = { ...state, identities };
-			if (referencesAgent(next, agentId)) return next;
-			const connections = { ...state.connections };
-			delete connections[agentId];
-			return { ...next, connections };
-		});
-	}
-
-	listPendingCreations(serverUrl: string): PendingCreation[] {
-		return Object.values(this.read().pendingCreations).filter((pending) => pending.serverUrl === serverUrl);
-	}
-
-	/** Track a registration whose handle the browser will assign. */
-	stagePendingCreation(agentId: string, serverUrl: string, approvalExpiresAt?: string): void {
-		this.update((state) => ({
-			...state,
-			pendingCreations: {
-				...state.pendingCreations,
-				[agentId]: {
-					...state.pendingCreations[agentId],
-					agentId,
-					serverUrl,
-					...(approvalExpiresAt ? { approvalExpiresAt } : {}),
-					createdAt: state.pendingCreations[agentId]?.createdAt ?? new Date().toISOString(),
-				},
-			},
-		}));
-	}
-
-	/** Drop a pending creation, and its connection when nothing else references the runtime. */
-	clearPendingCreation(agentId: string, dropConnection: boolean): void {
-		this.update((state) => {
-			const pendingCreations = { ...state.pendingCreations };
-			delete pendingCreations[agentId];
-			const next = { ...state, pendingCreations };
-			if (!dropConnection || referencesAgent(next, agentId)) return next;
-			const connections = { ...state.connections };
-			delete connections[agentId];
-			return { ...next, connections };
 		});
 	}
 
@@ -407,7 +345,6 @@ export class FileAgentStorage implements Storage {
 				connections: parsed.connections ?? {},
 				providers: parsed.providers ?? {},
 				identities: parsed.identities ?? {},
-				pendingCreations: parsed.pendingCreations ?? {},
 				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
 			};
 		} catch (error) {
@@ -426,5 +363,32 @@ export class FileAgentStorage implements Storage {
 		} finally {
 			rmdirSync(lock);
 		}
+	}
+}
+
+/**
+ * One authorization attempt's view of the store. Host and provider state are
+ * shared with the file, but the connection the SDK writes during registration
+ * and approval stays in memory. The caller copies it to the file once the
+ * profile resolves, so a failed or interrupted attempt leaves no private key
+ * behind and cannot touch a connection another attempt wrote.
+ */
+export class AttemptStorage extends FileAgentStorage {
+	private readonly connections = new Map<string, AgentConnection>();
+
+	override async getAgentConnection(agentId: string): Promise<AgentConnection | null> {
+		return this.connections.get(agentId) ?? null;
+	}
+
+	override async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
+		this.connections.set(agentId, connection);
+	}
+
+	override async deleteAgentConnection(agentId: string): Promise<void> {
+		this.connections.delete(agentId);
+	}
+
+	override async listAgentConnections(): Promise<AgentConnection[]> {
+		return [...this.connections.values()];
 	}
 }

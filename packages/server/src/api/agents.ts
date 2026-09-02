@@ -7,10 +7,11 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
-import { allocateEphemeralUsername } from "@server/features/agents/ephemeral-username";
+import { allocateUsername } from "@server/features/agents/usernames";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { composeHandle, enrollSwarmMember, swarmsForAgent } from "@server/features/swarms/swarms";
+import { composeHandle, enrollSwarmMember, findSwarm, membershipRow } from "@server/features/swarms/swarms";
+import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
@@ -34,88 +35,6 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
-
-/** Carries a swarm enrollment failure out of the bootstrap transaction so it rolls back. */
-class SwarmEnrollmentRejected extends Error {
-	constructor(readonly failure: { error: string; message: string; status: 403 | 404 | 409 }) {
-		super(failure.message);
-	}
-}
-
-type SwarmMemberRow = typeof schema.swarmMember.$inferSelect;
-
-function membershipSummary(member: SwarmMemberRow | null | undefined) {
-	if (!member) return null;
-	return {
-		swarmId: member.swarmId,
-		agentProfileId: member.agentProfileId,
-		role: member.role,
-		kind: member.kind,
-		status: member.status,
-		createdBySwarm: member.createdBySwarm,
-		joinedAt: member.joinedAt.toISOString(),
-	};
-}
-
-function hasExactDefaultGrants(
-	grants: Array<{ capability: string; status: string; expiresAt: Date | null }>,
-	now: Date,
-) {
-	const active = grants.filter((grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now));
-	return (
-		active.length === defaultCapabilities.size && active.every((grant) => defaultCapabilities.has(grant.capability))
-	);
-}
-
-type BootstrapInput = {
-	userId: string;
-	organizationId: string | null;
-	runtime: { id: string; name: string; hostId: string };
-	displayName: string;
-	swarm: typeof schema.swarm.$inferSelect | null;
-	role: string | undefined;
-	now: Date;
-};
-
-/** Create the private profile, consume the host default grant, and enroll in one transaction. */
-async function bootstrapEphemeralProfile(input: BootstrapInput) {
-	return db.transaction(async (tx) => {
-		const username = await allocateEphemeralUsername(tx, input.userId, input.displayName);
-		const [profile] = await tx
-			.insert(schema.agentProfile)
-			.values({
-				name: input.displayName,
-				username,
-				description: null,
-				image: null,
-				visibility: "private",
-				kind: "ephemeral",
-				userId: input.userId,
-				organizationId: input.organizationId,
-				agentAuthId: input.runtime.id,
-				createdAt: input.now,
-				updatedAt: input.now,
-			})
-			.returning();
-		if (!profile) throw new Error("Unable to create ephemeral agent");
-		await tx
-			.update(schema.agentHost)
-			.set({ defaultCapabilities: "[]", updatedAt: input.now })
-			.where(eq(schema.agentHost.id, input.runtime.hostId));
-
-		if (!input.swarm || !input.role) return { profile, member: null };
-		const enrolled = await enrollSwarmMember({
-			database: tx,
-			swarm: input.swarm,
-			agentProfileId: profile.id,
-			role: input.role,
-			kind: "worker",
-			createdBySwarm: true,
-		});
-		if (!enrolled.ok) throw new SwarmEnrollmentRejected(enrolled);
-		return { profile, member: enrolled.member };
-	});
-}
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -245,45 +164,66 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				db.query.agentProfile.findFirst({
 					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
 				}),
-				enrollment
-					? db.query.swarm.findFirst({ where: { id: { eq: enrollment.id }, ownerUserId: { eq: user.id } } })
-					: Promise.resolve(null),
+				enrollment ? findSwarm(db, enrollment.id) : null,
 			]);
 
 			if (!runtime) return c.json({ error: "Runtime not found" }, 404);
-			if (enrollment && !swarm) return c.json({ error: "swarm_not_found", message: "Swarm not found" }, 404);
-			if (enrollment && swarm?.status !== "active") {
-				return c.json({ error: "swarm_ended", message: "Swarm has ended" }, 409);
-			}
+			if (enrollment && swarm?.ownerUserId !== user.id) reject(404, "swarm_not_found", "Swarm not found");
 			if (existing) {
-				const membership = enrollment
-					? await db.query.swarmMember.findFirst({
-							where: { swarmId: { eq: enrollment.id }, agentProfileId: { eq: existing.id } },
-						})
-					: null;
-				return c.json({ ...existing, membership: membershipSummary(membership) }, 200);
+				const membership = swarm?.members.find((member) => member.agentProfileId === existing.id);
+				return c.json({ ...existing, membership: membership ? membershipRow(membership) : null }, 200);
 			}
-			if (!hasExactDefaultGrants(grants, now)) {
+
+			const activeCapabilities = grants.filter(
+				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
+			);
+			if (
+				activeCapabilities.length !== defaultCapabilities.size ||
+				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
+			) {
 				return c.json({ error: "Runtime does not have the default capability set" }, 403);
 			}
 
+			// Profile, host grant consumption, and swarm enrollment commit together.
+			const displayName = name ?? runtime.name;
 			try {
-				const { profile, member } = await bootstrapEphemeralProfile({
-					userId: user.id,
-					organizationId: c.get("activeOrganizationId"),
-					runtime,
-					displayName: name ?? runtime.name,
-					swarm: swarm ?? null,
-					role: enrollment?.role,
-					now,
+				const created = await db.transaction(async (tx) => {
+					const [profile] = await tx
+						.insert(schema.agentProfile)
+						.values({
+							name: displayName,
+							username: await allocateUsername(tx, user.id, displayName),
+							description: null,
+							image: null,
+							visibility: "private",
+							kind: "ephemeral",
+							userId: user.id,
+							organizationId: c.get("activeOrganizationId"),
+							agentAuthId: agentId,
+							createdAt: now,
+							updatedAt: now,
+						})
+						.returning();
+					if (!profile) throw new Error("Unable to create ephemeral agent");
+					await tx
+						.update(schema.agentHost)
+						.set({ defaultCapabilities: "[]", updatedAt: now })
+						.where(eq(schema.agentHost.id, runtime.hostId));
+					if (!swarm || !enrollment) return { ...profile, membership: null };
+					const locked = await findSwarm(tx, swarm.id, true);
+					if (!locked) return reject(404, "swarm_not_found", "Swarm not found");
+					const { member } = await enrollSwarmMember(tx, locked, locked.members, {
+						agentProfileId: profile.id,
+						role: enrollment.role,
+						kind: "worker",
+						createdBySwarm: true,
+					});
+					return { ...profile, membership: member };
 				});
-				return c.json({ ...profile, membership: membershipSummary(member) }, 201);
+				return c.json(created, 201);
 			} catch (error) {
-				if (error instanceof SwarmEnrollmentRejected) {
-					return c.json({ error: error.failure.error, message: error.failure.message }, error.failure.status);
-				}
 				if (!isUniqueViolation(error)) throw error;
-				return c.json({ error: "username_conflict", message: "Username allocation collided; retry" }, 409);
+				return reject(409, "username_conflict", "Username allocation collided; retry");
 			}
 		},
 	)
@@ -356,23 +296,23 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const [owner, memberships] = await Promise.all([
-				db.query.user.findFirst({ where: { id: { eq: agent.userId } }, columns: { id: true, username: true } }),
-				swarmsForAgent(agent.id, "all"),
-			]);
-			const ownerRecord = owner ?? { id: agent.userId, username: null };
+			const profile = await db.query.agentProfile.findFirst({
+				where: { id: { eq: agent.id } },
+				columns: { id: true },
+				with: {
+					user: { columns: { id: true, username: true } },
+					swarmMemberships: {
+						where: { status: { eq: "active" } },
+						with: { swarm: { columns: { id: true, name: true, status: true } } },
+					},
+				},
+			});
+			if (!profile) return c.json({ error: "Agent not found" }, 404);
 			return c.json(
 				{
 					...agent,
-					owner: { username: ownerRecord.username ?? ownerRecord.id },
-					handle: composeHandle(ownerRecord, agent.username),
-					swarms: memberships.map(({ swarm, membership }) => ({
-						id: swarm.id,
-						name: swarm.name,
-						status: swarm.status,
-						role: membership.role,
-						kind: membership.kind,
-					})),
+					handle: composeHandle(profile.user, agent.username, agent.userId),
+					swarms: profile.swarmMemberships.map(({ swarm, role, kind }) => ({ ...swarm, role, kind })),
 				},
 				200,
 			);

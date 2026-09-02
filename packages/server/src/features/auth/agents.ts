@@ -142,25 +142,12 @@ export const CAPABILITIES = defineCapabilities([
 	{
 		name: AGENT_CAPABILITY.swarmsRead,
 		description: "List the swarms the linked Yello agent belongs to and the peers in them.",
-		input: {
-			type: "object",
-			properties: {
-				swarmId: { type: "string" },
-			},
-		},
+		input: { type: "object", properties: { swarmId: { type: "string" } } },
 	},
 	{
 		name: AGENT_CAPABILITY.swarmsManage,
 		description: "Create swarms, enroll or remove members, and end swarms the linked Yello agent orchestrates.",
-		input: {
-			type: "object",
-			properties: {
-				swarmId: { type: "string" },
-				name: { type: "string" },
-				role: { type: "string" },
-				agentProfileId: { type: "string" },
-			},
-		},
+		input: { type: "object", properties: { swarmId: { type: "string" }, role: { type: "string" } } },
 	},
 ]);
 
@@ -215,7 +202,6 @@ const agentProfile = {
 					input: false,
 					unique: true,
 				},
-				retiredAt: { type: "date", required: false, input: false },
 				createdAt: {
 					type: "date",
 					required: true,

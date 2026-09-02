@@ -1,6 +1,7 @@
 import type { ApprovalInfo } from "@auth/agent";
 import { define } from "gunshi";
 import type { YelloApi } from "@/lib/api";
+import { asArg } from "@/lib/args";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { CliError, event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
 import { type AgentRuntime, getServerUrl, openUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -47,6 +48,7 @@ $ yello --as <owner/agent> agent update --private`,
 		public: { type: "boolean", description: "Make this agent publicly discoverable", default: false },
 		private: { type: "boolean", description: "Remove this agent from public discovery", default: false },
 		open: { type: "boolean", description: "Open the approval page in the default browser", default: false },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => {

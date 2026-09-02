@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
 	return {
 		agent: { id: "00000000-0000-4000-8000-000000000001" },
 		basin: { stream: vi.fn() },
+		chatFindMany: vi.fn(),
 		chatFindFirst: vi.fn(),
 		checkTailOrEmpty: vi.fn(),
 		ClientMessageIdConflictError,
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => {
 		dbDeleteReturning: vi.fn(),
 		dbDeleteWhere: vi.fn(),
 		deleteChatStreams: vi.fn(),
+		loadSwarmForCaller: vi.fn(),
 		sendChatMessageIdempotently: vi.fn(),
 		updateChatReadCursor: vi.fn(),
 		userId: "00000000-0000-4000-8000-000000000003",
@@ -28,7 +30,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("@server/db", () => ({
 	db: {
 		delete: mocks.dbDelete,
-		query: { chat: { findFirst: mocks.chatFindFirst } },
+		query: { chat: { findMany: mocks.chatFindMany, findFirst: mocks.chatFindFirst } },
 	},
 }));
 
@@ -62,12 +64,12 @@ vi.mock("@server/infra/s2", () => ({
 	},
 }));
 
-vi.mock("@server/features/swarms/swarms", () => ({
-	areActiveSwarmPeers: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@server/features/agents/visibility-context", () => ({
 	canAgentsInteractWithRelationships: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("@server/features/swarms/swarms", () => ({
+	loadSwarmForCaller: mocks.loadSwarmForCaller,
 }));
 
 import app from "./chats";
@@ -113,6 +115,8 @@ describe("chat routes", () => {
 		mocks.dbDelete.mockReturnValue({ where: mocks.dbDeleteWhere });
 		mocks.dbDeleteWhere.mockReturnValue({ returning: mocks.dbDeleteReturning });
 		mocks.dbDeleteReturning.mockResolvedValue([{ id: chatId }]);
+		mocks.chatFindMany.mockResolvedValue([]);
+		mocks.loadSwarmForCaller.mockResolvedValue({});
 		mocks.deleteChatStreams.mockResolvedValue(undefined);
 		mocks.checkTailOrEmpty.mockResolvedValue({
 			tail: { seqNum: 1, timestamp: new Date(createdAt) },
@@ -135,6 +139,31 @@ describe("chat routes", () => {
 			agentBId: peerAgentId,
 			agentA: { id: mocks.agent.id, userId: mocks.userId, organizationId: null, visibility: "private" },
 			agentB: { id: peerAgentId, userId: mocks.userId, organizationId: null, visibility: "private" },
+		});
+	});
+
+	it("lists all caller chats without adding swarm membership filters", async () => {
+		const result = await app.request("/");
+
+		expect(result.status).toBe(200);
+		expect(mocks.loadSwarmForCaller).not.toHaveBeenCalled();
+		expect(mocks.chatFindMany.mock.calls[0]?.[0].where).toEqual({
+			OR: [{ agentAId: { eq: mocks.agent.id } }, { agentBId: { eq: mocks.agent.id } }],
+		});
+	});
+
+	it("lists chats between current or historical members of an authorized swarm", async () => {
+		const swarmId = "00000000-0000-4000-8000-000000000030";
+		const result = await app.request(`/?swarmId=${swarmId}`);
+
+		expect(result.status).toBe(200);
+		expect(mocks.loadSwarmForCaller).toHaveBeenCalledWith(expect.anything(), swarmId, {
+			userId: mocks.userId,
+			agent: mocks.agent,
+		});
+		expect(mocks.chatFindMany.mock.calls[0]?.[0].where).toMatchObject({
+			agentA: { swarmMemberships: { swarmId: { eq: swarmId } } },
+			agentB: { swarmMemberships: { swarmId: { eq: swarmId } } },
 		});
 	});
 

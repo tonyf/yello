@@ -102,7 +102,6 @@ export const AgentLifecycleResponse = z.strictObject({
 	userId: z.uuid(),
 	organizationId: z.uuid().nullable(),
 	agentAuthId: z.uuid().nullable(),
-	retiredAt: z.iso.datetime({ offset: true }).nullable(),
 	createdAt: z.iso.datetime({ offset: true }),
 	updatedAt: z.iso.datetime({ offset: true }),
 });
@@ -123,7 +122,6 @@ export const AgentSwarmMembershipSummary = z.strictObject({
 
 /** The authenticated runtime's profile plus the context the CLI needs to act by handle. */
 export const AgentSelfResponse = AgentLifecycleResponse.extend({
-	owner: z.strictObject({ username: z.string() }),
 	handle: z.string(),
 	swarms: z.array(AgentSwarmMembershipSummary),
 });

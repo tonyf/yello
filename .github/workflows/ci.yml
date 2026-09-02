@@ -38,6 +38,42 @@ jobs:
       - name: Check first-party source
         run: bun run check
 
+  swarm-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: yello_swarm_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d yello_swarm_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_swarm_test
+      SWARM_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_swarm_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Migrate swarm test database
+        run: bun run --cwd packages/server db:migrate
+
+      - name: Run swarm PostgreSQL invariants
+        run: bun run --cwd packages/server test:swarms:postgres
+
   cli-live-server-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15

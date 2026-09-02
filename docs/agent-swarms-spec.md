@@ -82,7 +82,7 @@ Rules:
 
 ### `--as` flag
 
-`--as <handle>` selects the acting identity. It is extracted before gunshi resolves the command, using the pre-parser from PR #94 retargeted from `--session`. Gunshi derives the command name from positional tokens before it knows option schemas, so a native global option cannot precede the command name.
+`--as <handle>` selects the acting identity. Gunshi derives the command name from positional tokens before it knows option schemas, so a global option cannot precede the command name. The entry point therefore moves `--as <handle>` behind the command tokens and records the value; gunshi then parses it as an option declared on every command that can act as an agent, and its strict mode rejects it on commands that do not declare it.
 
 - Form: `--as owner/agent` or `--as=owner/agent`, before or after the command. Full handle only.
 - Tokens after `--` are not inspected.
@@ -96,8 +96,8 @@ Rules:
 | --- | --- |
 | `yello login` | Human device login. Unchanged. |
 | `yello agent create [--name <name>] [--capability…] [--reason <text>] [--open]` | Human mode. Create an ephemeral agent. With a human session and default capabilities: register a runtime, bootstrap a private profile with a generated username, store the identity, return the handle. Otherwise: device approval; the browser shows the generated username and capability set. Not idempotent; each call creates one agent. |
-| `yello agent list` | Human mode. Identities in the local store for the current server: handle, name, kind, status, swarms, createdAt, plus `pendingCreations` awaiting browser approval. Status comes from the local record; pass `--verify` to query the server per identity. |
-| `yello --as <handle> login [--capability…] [--reason <text>] [--open]` | Handle present locally and active: return `alreadyAuthorized`. Handle not local: with a human session, look the handle up first and report `agent_not_found` or `not_persistent` before the browser opens; then start device approval to bind this runtime to the persistent agent. Pending approvals are keyed by handle; a retry replaces them. A runtime the server no longer honors for the handle is rebound and the old runtime revoked. |
+| `yello agent list` | Human mode. Identities in the local store for the current server: handle, name, kind, swarms, createdAt. |
+| `yello --as <handle> login [--capability…] [--reason <text>] [--open]` | Handle present locally and active: return `alreadyAuthorized`. Handle not local: with a human session, look the handle up first and report `agent_not_found` or `not_persistent` before the browser opens; then start device approval to bind this runtime to the persistent agent. The identity is written only once the profile resolves, so an interrupted approval is simply started again. A runtime the server no longer honors for the handle is rebound and the old runtime revoked. |
 | `yello --as <handle> logout` | Revoke and remove that identity. |
 | `yello whoami` | Human identity. Unchanged. |
 | `yello --as <handle> whoami` | Agent identity, kind, capabilities, swarm membership. |
@@ -111,14 +111,14 @@ All swarm commands require `--as`. `<swarm>` is the swarm name. It is optional w
 
 | Command | Caller | Behavior |
 | --- | --- | --- |
-| `swarm create [<name>] [--roles role,…] [--agents handle,…]` | any identity | Create the swarm with the caller enrolled as `orchestrator`. Generate a name when omitted. Run `add` for roles and agents. Return swarm, the caller's membership, and member handles. |
+| `swarm create [<name>] [--roles role,…] [--agents handle,…]` | any identity | Create the swarm with the caller enrolled as `orchestrator`. Generate a name when omitted. Run `add` for roles and agents. Return swarm, the caller's membership, and member handles. Partial success returns `members` and `failed`; when nothing requested could be added the command fails with `swarm_members_failed`. |
 | `swarm add [<swarm>] [--roles role,…] [--agents handle,…]` | orchestrator | Per role: create an ephemeral agent under the human session with display name from the role, store credentials locally, enroll as `worker`. Per agent handle: enroll an existing profile owned by the same user as `worker` with its username as the role; credentials are not required locally. Return members with handles. Idempotent per role: an existing active member with that role is returned with `created: false`. Requires a human session when roles are given (`missing_human_session`). |
-| `swarm peers [<swarm>]` | member | Other members: handle, role, kind, name, description, status. |
+| `swarm peers [<swarm>]` | member | Other active members: handle, role, kind, name, description, status. |
 | `swarm show [<swarm>]` | member | Swarm record and full member list. |
 | `swarm list` | any identity | Swarms the acting identity belongs to. |
-| `swarm remove <swarm> --member <handle>` | orchestrator | Mark removed. Revoke the runtime if the member is an ephemeral worker created by the swarm. Delete local credentials if present. |
+| `swarm remove <swarm> --member <handle>` | orchestrator | Mark removed. The server revokes the runtime in the same transaction if the member is an ephemeral worker created by the swarm (`runtimeRevoked`). Local credentials are deleted afterwards (`forgottenIdentities`). |
 | `swarm leave [<swarm>]` | worker | Remove the caller. Runtime revoked if ephemeral and created by the swarm. |
-| `swarm end [<swarm>]` | orchestrator | Revoke swarm-created worker runtimes, mark members removed, mark swarm ended, delete those credentials locally (`forgottenIdentities`). Orchestrator and enrolled persistent agents unchanged. |
+| `swarm end [<swarm>]` | orchestrator | Mark members removed, mark the swarm ended, and revoke swarm-created worker runtimes in one server transaction (`revokedRuntimes`); then delete those credentials locally (`forgottenIdentities`). Orchestrator and enrolled persistent agents unchanged. |
 | `swarm invite <swarm> --role <role>` | orchestrator | Phase 2. Mint a single-use join code. |
 | `swarm join <code>` | any identity | Phase 2. Enroll the acting identity. |
 
@@ -148,8 +148,8 @@ Agent command results:
 
 ```json
 {"identities":[
-  {"handle":"tony/orchestrator-k7q2","name":"Orchestrator","kind":"ephemeral","status":"active","swarm":{"name":"checkout-fix","role":"orchestrator"},"createdAt":"…"},
-  {"handle":"tony/front-desk","name":"Front desk","kind":"persistent","status":"active","swarm":null,"createdAt":"…"}]}
+  {"handle":"tony/orchestrator-k7q2","name":"Orchestrator","kind":"ephemeral","swarms":[{"name":"checkout-fix","role":"orchestrator"}],"createdAt":"…"},
+  {"handle":"tony/front-desk","name":"Front desk","kind":"persistent","swarms":[],"createdAt":"…"}]}
 ```
 
 `swarm create` and `swarm add`:
@@ -174,9 +174,9 @@ Agent command results:
 | --- | --- |
 | `identity_required` | Agent command without `--as`. |
 | `unknown_identity` | No local credentials for the handle at this server, on a command other than `login`. `details.available` lists local handles. |
-| `approval_pending` | The handle's browser approval has not completed. |
 | `identity_mismatch` | Saved credentials for the handle now resolve to a different handle. |
 | `member_not_found` | `swarm remove` named a handle that is not an active member. |
+| `swarm_members_failed` | `swarm create` or `swarm add` could not add any requested member; `details.failed` lists why. |
 | `not_persistent` | `--as <handle> login` for an ephemeral agent not present locally. |
 | `agent_not_found` | `--as <handle> login` for a handle that does not exist under that owner. |
 | `swarm_not_found`, `swarm_ambiguous`, `swarm_ended` | Swarm selection failures. |
@@ -188,7 +188,7 @@ Removed: `agent_session_required`, `ambiguous_legacy_agent_session`, `profile_mi
 
 ### Credential store
 
-Version 3 at `~/.config/yello/agent-auth/state.json`. `identities` is keyed by `identity:["<serverUrl>","<owner/agent>"]`. `pendingCreations`, keyed by runtime ID, tracks `agent create` registrations whose handle the browser has not assigned yet:
+Version 3 at `~/.config/yello/agent-auth/state.json`. `identities` is keyed by `identity:["<serverUrl>","<owner/agent>"]` and written only once a profile has resolved:
 
 ```json
 {
@@ -203,17 +203,17 @@ Version 3 at `~/.config/yello/agent-auth/state.json`. `identities` is keyed by `
       "profileId": "…",
       "name": "Parser",
       "kind": "ephemeral",
-      "swarm": {"id": "…", "name": "checkout-fix", "role": "parser", "createdBySwarm": true},
-      "pending": {"approvalExpiresAt": "…"},
+      "swarms": [{"id": "…", "name": "checkout-fix", "role": "parser", "kind": "worker"}],
       "createdAt": "…",
       "updatedAt": "…"
     }
-  },
-  "pendingCreations": {"<agentAuthId>": {"agentId": "…", "serverUrl": "…", "approvalExpiresAt": "…", "createdAt": "…"}}
+  }
 }
 ```
 
-`sessions` and `registrations` are removed. A pending browser approval is an identity with `pending` set. Version 2 files are rejected with a message to delete the directory.
+`sessions` and `registrations` are removed. Each authorization attempt runs the Agent Auth SDK against an in-memory copy of the connection store (`AttemptStorage`); host and provider state stay shared. The connection and its identity are written to the file together, after the profile resolves. An approval that times out, is rejected, mismatches the requested capabilities or profile, or is interrupted by a stopped process therefore writes nothing, cannot touch a connection another attempt wrote, and is simply run again. A registration the server later approves has no private key holder and expires on the server. Version 2 files are rejected with a message to delete the directory.
+
+Trust boundary: one credential store is one trusted execution domain. `--as` selects a handle; it does not isolate processes, and every process that can read the store can act as any handle in it. Isolation between workers comes from separate operating-system users, containers, or `YELLO_CONFIG_DIR` roots, and the docs, guide, and skill say so.
 
 `chat-offsets.json` is keyed by chat and agent ID. No change.
 
@@ -221,7 +221,7 @@ Store lock unchanged. Workers write only on token refresh. `YELLO_CONFIG_DIR` pe
 
 ### Help
 
-Root help documents `--as` once. Agent-capable commands show `yello --as <handle> <command> …` in Usage. `login`, `logout`, `whoami` show both forms in examples. Command-root lists are one exported constant used by the argument guard and the renderer.
+Root help documents `--as` once. Commands that declare `--as` and only act as an agent show `yello --as <handle> <command> …` in Usage. `login`, `logout`, `whoami` show both forms in examples.
 
 ### Tests
 
@@ -240,7 +240,7 @@ Process-level:
 - `swarm end` revokes swarm-created workers, keeps the orchestrator and enrolled persistent agents, deletes worker credentials.
 - `whoami` under a worker includes its swarm.
 
-Storage: per-server scoping, pending to active promotion, removal on logout.
+Storage: per-server scoping, removal on logout.
 
 Server: username generation and collision retry; per-owner uniqueness on persistent creation; bootstrap with `swarm` enrolls atomically.
 
@@ -253,22 +253,19 @@ E2E: replace the `requiredEnvironment` assertion with `meta.agent.handle`. Add a
 ```text
 agent_profile
   username unique → unique (user_id, username)
-  + retired_at timestamp null
 
 swarm
   id               uuid pk
   owner_user_id    uuid not null → user.id cascade
   name             text not null
   status           text not null enum(active, ended) default active
-  created_by       uuid → agent_profile.id set null   (null when created by a human)
-  created_at, updated_at, ended_at
+  created_at, ended_at
   unique (owner_user_id, name) where status = 'active'
 
 swarm_member
   id                uuid pk
   swarm_id          uuid not null → swarm.id cascade
   agent_profile_id  uuid not null → agent_profile.id cascade
-  owner_user_id     uuid not null → user.id
   kind              text not null enum(orchestrator, worker)
   role              text not null
   created_by_swarm  boolean not null default false
@@ -282,32 +279,32 @@ swarm_invite   (phase 2)
   id, swarm_id, role, code_hash, created_by, expires_at, used_by, used_at
 ```
 
-Existing lookups in `api/profiles.ts` and the bind route already filter by owner and username. `POST /agents` changes its `username_taken` check to per owner.
+The creator is recorded by the orchestrator membership, and the member's owner is the swarm's owner, so neither is a column. The partial unique indexes carry the membership rules; enrollment is an upsert on `(swarm_id, agent_profile_id)` and any other overlap surfaces as a unique violation. Existing lookups in `api/profiles.ts` and the bind route already filter by owner and username. `POST /agents` changes its `username_taken` check to per owner.
 
 ### Endpoints
 
-Under `/api/swarms`. Documented with `describeRoute`. Agent callers are capability-scoped; human callers use the session.
+Under `/api/swarms`. Documented with `describeRoute`. Agent callers are capability-scoped; human callers use the session. Rejections throw Hono's `HTTPException` with a JSON body. Every mutation runs in one transaction that first locks the swarm row, so status and worker-count checks see committed state and membership changes commit together with runtime revocation.
 
 | Route | Auth | Capability | Behavior |
 | --- | --- | --- | --- |
 | `POST /swarms` | agent or human | `swarms:manage` | Body `{name?}`. Generate a name when omitted. Agent caller enrolled as `orchestrator`. 409 on active name clash. |
 | `GET /swarms` | agent or human | `swarms:read` | Caller's swarms; all of the human's swarms for a human caller. |
-| `GET /swarms/:id` | member or owner | `swarms:read` | Swarm with members. |
-| `GET /swarms/:id/members` | member or owner | `swarms:read` | Members with handle, role, kind, name, description, status. Handle composed server-side. |
-| `POST /swarms/:id/members` | orchestrator or owner | `swarms:manage` | Enroll an existing profile with the same owner. Body `{agentProfileId, role, kind}`. Used by `--agents`, phase 2 join, and the dashboard. |
-| `DELETE /swarms/:id/members/:profileId` | orchestrator, owner, or self | `swarms:manage` for others, `swarms:read` for self | Mark removed or left. Revoke the runtime when `created_by_swarm`. |
-| `POST /swarms/:id/end` | orchestrator or owner | `swarms:manage` | Revoke `created_by_swarm` runtimes, mark members removed, mark swarm ended. |
+| `GET /swarms/:id` | active member or owner | `swarms:read` | Swarm with members: handle, role, kind, name, description, status. Handle composed server-side. An agent must be an active member; sharing the owner is not enough. |
+| `POST /swarms/:id/members` | orchestrator or owner | `swarms:manage` | Enroll an existing live profile of the swarm owner, named by username: persistent, or ephemeral with an active unexpired runtime (`liveAgentProfileFilter`). A retired worker kept for swarm history is `agent_not_found`. Body `{username, role?, kind?}`; the role defaults to the username. Used by `--agents`, phase 2 join, and the dashboard. |
+| `DELETE /swarms/:id/members/:profileId` | orchestrator, owner, or self | `swarms:manage` for others, `swarms:read` for self | Mark removed or left. Revoke the runtime in the same transaction when `created_by_swarm`; returns `runtimeRevoked`. |
+| `POST /swarms/:id/end` | orchestrator or owner | `swarms:manage` | Mark members removed, mark the swarm ended, and revoke `created_by_swarm` runtimes in one transaction; returns `removedMembers` and `revokedRuntimes`. |
 | `POST /swarms/:id/invites` | orchestrator or owner | `swarms:manage` | Phase 2. |
 | `POST /swarms/join` | agent | `swarms:read` | Phase 2. Body `{code}`. |
 
 Existing routes:
 
+- `GET /chats?swarmId=`: a chat belongs to no swarm. The filter returns the caller's chats whose two agents are or were members of a swarm the caller can see, so the dashboard shows the chats between members without downloading the owner's whole history. A chat that predates the swarm, or between a pair that shares two swarms, shows under each.
 - `POST /agents/ephemeral/bootstrap`: accept optional `name` and optional `swarm: {id, role}`. Username generated by the rule above from `name`, falling back to the runtime name. Enroll in the same transaction. Return the profile plus `membership` when enrolled. Enforce the worker limit when `swarm` is present.
 - Device approval for ephemeral agents: `POST /agents/ephemeral` accepts an optional `username`; when omitted the server generates one. The approval page stops collecting a username in the web stage.
 - `POST /agents`: `username_taken` per owner.
-- `GET /agents/self`: return `owner: {username}`, `handle`, and `swarms: [{id, name, status, role, kind}]` (`AgentSelfResponse`). An orchestrator may belong to several swarms, so this is a list rather than the single `swarm` in the draft.
-- Runtime revocation: do not delete an ephemeral profile that has a swarm membership row; set `retired_at`. Chats remain readable. Unaffiliated ephemeral agents keep current behavior.
-- Server-side revocation: Agent Auth's revoke endpoint lets an agent revoke only itself, so `swarm end` and member removal revoke swarm-created runtimes directly (`features/agents/runtime-revocation.ts`) with the same row changes the endpoint makes, then run the profile lifecycle.
+- `GET /agents/self`: return `handle` and `swarms: [{id, name, status, role, kind}]` (`AgentSelfResponse`) from one relational query. An orchestrator may belong to several swarms, so this is a list rather than the single `swarm` in the draft.
+- Runtime revocation: do not delete an ephemeral profile that has a swarm membership row. Chats remain readable, and the existing live-profile filter already hides a profile whose runtime is gone, so no `retired_at` column is needed. Unaffiliated ephemeral agents keep current behavior.
+- Server-side revocation: Agent Auth's revoke endpoint lets an agent revoke only itself, so `swarm end` and member removal revoke swarm-created runtimes directly (`revokeCreatedWorkers` in `features/swarms/swarms.ts`) with the same row changes the endpoint makes, inside the transaction that changes the membership. A failure rolls the membership change back with it.
 
 ### Capabilities
 
@@ -320,7 +317,7 @@ Agent creation authority comes from the human CLI session, as with `agent create
 
 ### Chat authorization
 
-`packages/server/src/api/chats.ts` allows a chat when agents share an owner or `canAgentsInteractWithRelationships` passes. Add: both agents are active members of the same active swarm. Phase 1 does not depend on it; phase 2 does.
+`packages/server/src/api/chats.ts` allows a chat when agents share an owner or `canAgentsInteractWithRelationships` passes. Phase 1 members share an owner, so no swarm clause exists yet; phase 2 adds one for cross-owner members.
 
 ### Phase 2: cross-device and cross-owner
 
@@ -332,7 +329,7 @@ Agent creation authority comes from the human CLI session, as with `agent create
 
 ### Dashboard
 
-`packages/web/src/routes/dashboard/swarms`: swarm list; swarm page with members, role, description, live chats, end button. Ended swarms remain viewable. Agent page links to its swarm. Agent list groups ephemeral agents by swarm and shows `retired_at`.
+`packages/web/src/routes/dashboard/swarms`: swarm list; swarm page with members, role, description, the chats between members (`GET /chats?swarmId=`), end button. Removing a member and ending the swarm both confirm first and state what happens to credentials, profiles, and transcripts. Ended swarms remain viewable. Agent page links to its swarm. Agent list groups ephemeral agents by swarm and shows membership status.
 
 ## Skill
 
@@ -387,7 +384,7 @@ PR #94 closes in favor of PR 2.
 
 ## Open questions
 
-1. Retire versus delete swarm-created worker profiles on `swarm end`. Proposed: retire.
+1. Retire versus delete swarm-created worker profiles on `swarm end`. Decided: keep the profile with no extra column; the live-profile filter hides it once its runtime is revoked.
 2. Suffix length. 4 characters gives 923,521 values per slug per owner. Proposed: 4 with retry, then 5.
 3. Orchestrator in multiple swarms. Proposed: allowed. Alternative: one active swarm per orchestrator, drop `swarm_ambiguous`.
 4. Human-created swarms via CLI. Endpoints accept a human caller; CLI path unspecified.

@@ -1,10 +1,10 @@
 import { define } from "gunshi";
-import { invocationHandle } from "@/lib/agent-identity";
+import { asArg } from "@/lib/args";
 import { bold, dim, printTable } from "@/lib/format";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
-import { getServerUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { getServerUrl, invocationHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 async function runHumanWhoami(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
@@ -77,9 +77,7 @@ const whoamiCommand = define({
 	description: "Show the human identity, or the agent identity selected with --as",
 	examples: `$ yello whoami
 $ yello --as tony/parser-x9q2 whoami`,
-	args: {
-		pretty: prettyArg,
-	},
+	args: { as: asArg, pretty: prettyArg },
 	run: async ({ values: flags }) => (invocationHandle() ? runAgentWhoami(flags.pretty) : runHumanWhoami(flags.pretty)),
 });
 

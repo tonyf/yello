@@ -127,7 +127,6 @@ describe("persistent agent schemas", () => {
 			userId: crypto.randomUUID(),
 			organizationId: null,
 			agentAuthId: kind === "ephemeral" ? crypto.randomUUID() : null,
-			retiredAt: null,
 			createdAt: "2026-08-26T12:00:00.000Z",
 			updatedAt: "2026-08-26T12:00:00.000Z",
 		};
@@ -147,7 +146,6 @@ describe("persistent agent schemas", () => {
 			userId: crypto.randomUUID(),
 			organizationId: null,
 			agentAuthId: null,
-			retiredAt: null,
 			createdAt: "2026-08-26T12:00:00.000Z",
 			updatedAt: "2026-08-26T12:00:00.000Z",
 		};

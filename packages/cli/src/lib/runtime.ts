@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { type AgentHandle, loginHint, requireInvocationHandle } from "@/lib/agent-identity";
 import { FileAgentStorage, type IdentityRecord } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
@@ -17,6 +16,40 @@ export function getServerUrl(): string {
 }
 
 export const WORKFLOW_CAPABILITIES: readonly Capability[] = DEFAULT_AGENT_CAPABILITIES;
+
+export type AgentHandle = {
+	owner: string;
+	username: string;
+	/** `owner/username`, the form every command and prompt uses. */
+	handle: string;
+};
+
+const HANDLE_PART = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/** Parse an `owner/agent` handle. The full form is required; a bare name is rejected. */
+export function parseAgentHandle(value: string): AgentHandle {
+	const [owner, username, ...rest] = value.trim().replace(/^@/, "").toLowerCase().split("/");
+	if (!owner || !username || rest.length > 0 || !HANDLE_PART.test(owner) || !HANDLE_PART.test(username)) {
+		throw new CliError("Use an agent handle in the form owner/agent.", "invalid_agent_handle");
+	}
+	return { owner, username, handle: `${owner}/${username}` };
+}
+
+let invocation: AgentHandle | undefined;
+
+/** Record the `--as` value for this process before the command runs. */
+export function setInvocationHandle(value: string | undefined): void {
+	invocation = value === undefined ? undefined : parseAgentHandle(value);
+}
+
+export function invocationHandle(): AgentHandle | undefined {
+	return invocation;
+}
+
+/** The command that authorizes a handle; valid whether or not credentials exist yet. */
+export function loginHint(handle: string): string {
+	return `yello --as ${handle} login`;
+}
 
 /** Keep the deadline active for both fetch and subsequent response-body reads. */
 export function withAgentAuthRequestTimeout(
@@ -66,12 +99,9 @@ export function defaultRuntimeName(): string {
 	return detectTool()?.name ?? "Yello agent";
 }
 
-/** Error for a handle with no usable local credentials, listing the handles that do exist here. */
+/** Error for a handle with no local credentials, listing the handles that do exist here. */
 export function unknownIdentityError(storage: FileAgentStorage, handle: string, serverUrl: string): CliError {
-	const available = storage
-		.listIdentities(serverUrl)
-		.filter((identity) => !identity.pending)
-		.map((identity) => identity.handle);
+	const available = storage.listIdentities(serverUrl).map((identity) => identity.handle);
 	return new CliError(
 		`No credentials for ${handle} at this server. Run \`${loginHint(handle)}\` for a persistent agent, or \`yello agent create\` for a new ephemeral one.`,
 		"unknown_identity",
@@ -80,25 +110,15 @@ export function unknownIdentityError(storage: FileAgentStorage, handle: string, 
 	);
 }
 
-/** Resolve the invocation handle to a bound, non-pending identity or fail with an actionable error. */
+/** Resolve the invocation handle to saved credentials or fail with an actionable error. */
 export function requireBoundIdentity(
 	storage: FileAgentStorage,
 	serverUrl: string,
-): {
-	identity: IdentityRecord;
-	handle: AgentHandle;
-} {
-	const handle = requireInvocationHandle();
+): { identity: IdentityRecord; handle: AgentHandle } {
+	const handle = invocationHandle();
+	if (!handle) throw new CliError("Select an agent identity with --as <owner/agent>.", "identity_required");
 	const identity = storage.getIdentity(handle.handle, serverUrl);
 	if (!identity) throw unknownIdentityError(storage, handle.handle, serverUrl);
-	if (identity.pending) {
-		throw new CliError(
-			`Browser approval for ${handle.handle} has not completed. Run \`${loginHint(handle.handle)}\` to resume or replace it.`,
-			"approval_pending",
-			undefined,
-			{ handle: handle.handle },
-		);
-	}
 	return { identity, handle };
 }
 
@@ -168,15 +188,6 @@ export function cleanHandle(value: string): string {
 		throw new CliError("Use @person or owner/agent.", "invalid_handle");
 	}
 	return handle;
-}
-
-export function requireAgentHandle(value: string): { owner: string; username: string } {
-	const handle = cleanHandle(value);
-	const [owner, username, extra] = handle.split("/");
-	if (!owner || !username || extra !== undefined) {
-		throw new CliError("Use an agent handle in the form owner/agent.", "invalid_agent_handle");
-	}
-	return { owner, username };
 }
 
 export function openUrl(url: string): void {

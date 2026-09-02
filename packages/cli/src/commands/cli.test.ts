@@ -604,35 +604,26 @@ describe("CLI 0.2 process contract", () => {
 		const forbidden = await runCli(asAgent(["skill", "show"]), env);
 		expect(forbidden.exitCode).toBe(1);
 		expect(JSON.parse(forbidden.stderr)).toMatchObject({
-			error: { code: "invalid_arguments", message: "--as is not available for `yello skill show`." },
+			error: { code: "invalid_arguments", message: expect.stringContaining("Unknown option: --as") },
 		});
 	});
 
 	test("agent list reports saved identities for the current server", async () => {
 		const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
 		const configDir = fixtureDir();
-		const storage = await seedAgent(configDir, serverUrl);
+		await seedAgent(configDir, serverUrl);
 		await seedAgent(configDir, "https://other.example", "auth-other", "alice/elsewhere");
-		storage.stagePendingIdentity("alice/front-desk", serverUrl, "auth-pending");
 		const env = { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl };
 
 		const result = await runCli(["agent", "list"], env);
 		expect(result.exitCode, result.stderr).toBe(0);
-		expect(JSON.parse(result.stdout)).toMatchObject({
+		const document = JSON.parse(result.stdout);
+		expect(document).toMatchObject({
 			command: "agent.list",
-			data: {
-				identities: [
-					{ handle: testHandle, kind: "ephemeral", status: "active", name: "Test agent" },
-					{ handle: "alice/front-desk", status: "pending" },
-				],
-				pendingCreations: [],
-			},
+			data: { identities: [{ handle: testHandle, kind: "ephemeral", name: "Test agent", swarms: [] }] },
 			meta: { serverUrl },
 		});
-
-		const verified = await runCli(["agent", "list", "--verify"], env);
-		expect(verified.exitCode, verified.stderr).toBe(0);
-		expect(JSON.parse(verified.stdout).data.identities[0]).toMatchObject({ handle: testHandle, status: "active" });
+		expect(document.data.identities).toHaveLength(1);
 	});
 
 	test("login rejects flags belonging to the other identity mode", async () => {
@@ -1111,8 +1102,6 @@ describe("CLI 0.2 process contract", () => {
 		expect(capabilityCursors).toEqual([null, "workflow-page-2"]);
 		const storage = new FileAgentStorage(stateFile(configDir));
 		expect(storage.getIdentity(testHandle, serverUrl)).toMatchObject({ agentId: "auth-new", kind: "ephemeral" });
-		expect(storage.getIdentity(testHandle, serverUrl)?.pending).toBeUndefined();
-		expect(storage.listPendingCreations(serverUrl)).toEqual([]);
 	});
 
 	test("login --as carries the persistent profile into browser approval", async () => {
@@ -1161,6 +1150,96 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(stateFile(configDir));
 		expect(storage.getIdentity(`alice/${profile}`, serverUrl)?.agentId).toBe("auth-new");
 	});
+
+	test("failed approval outcomes leave no connection or identity behind", async () => {
+		const scenarios = [
+			{
+				name: "profile mismatch",
+				handle: "alice/research-agent",
+				intercept(path: string, _serverUrl: string) {
+					if (path !== "/api/agents/self") return null;
+					return json({ ...profile("profile-new", "different-agent"), agentAuthId: "auth-new" });
+				},
+				error: "profile_mismatch",
+			},
+			{
+				name: "capability mismatch",
+				handle: testHandle,
+				intercept(path: string) {
+					if (path !== "/api/auth/agent/status") return null;
+					return json({
+						agent_id: "auth-new",
+						host_id: "host-new",
+						name: "Worker",
+						mode: "delegated",
+						status: "active",
+						agent_capability_grants: grants().slice(0, -1),
+					});
+				},
+				error: "capabilities_missing",
+			},
+			{
+				name: "approval timeout",
+				handle: testHandle,
+				intercept(path: string, serverUrl: string) {
+					if (path === "/api/auth/agent/register") {
+						return json({
+							agent_id: "auth-new",
+							host_id: "host-new",
+							name: "Worker",
+							mode: "delegated",
+							status: "pending",
+							agent_capability_grants: grants("pending"),
+							approval: {
+								method: "device_authorization",
+								verification_uri: `${serverUrl}/device/approve`,
+								verification_uri_complete: `${serverUrl}/device/approve?code=ABCD`,
+								user_code: "ABCD",
+								expires_in: 1,
+								interval: 0,
+							},
+						});
+					}
+					if (path !== "/api/auth/agent/status") return null;
+					return json({
+						agent_id: "auth-new",
+						host_id: "host-new",
+						name: "Worker",
+						mode: "delegated",
+						status: "pending",
+						agent_capability_grants: grants("pending"),
+					});
+				},
+				error: "approval_timeout",
+			},
+		] as const;
+
+		for (const scenario of scenarios) {
+			let serverUrl = "";
+			const capabilityCursors: Array<string | null> = [];
+			const server = Bun.serve({
+				port: 0,
+				fetch(request) {
+					const response = scenario.intercept(new URL(request.url).pathname, serverUrl);
+					return response ?? handleSuccessfulLoginFixture(request, serverUrl, capabilityCursors);
+				},
+			});
+			serverUrl = `http://127.0.0.1:${server.port}`;
+			cleanup.push(() => server.stop(true));
+			const configDir = fixtureDir();
+
+			const result = await runCli(["--as", scenario.handle, "login"], {
+				YELLO_CONFIG_DIR: configDir,
+				YELLO_SERVER_URL: serverUrl,
+			});
+
+			expect(result.exitCode, scenario.name).toBe(1);
+			expect(JSON.parse(result.stderr), scenario.name).toMatchObject({ error: { code: scenario.error } });
+			const storage = new FileAgentStorage(stateFile(configDir));
+			expect(storage.listIdentities(serverUrl), scenario.name).toEqual([]);
+			expect(await storage.listAgentConnections(), scenario.name).toEqual([]);
+		}
+	}, 15_000);
 
 	test("login --as rejects a malformed handle before connecting", async () => {
 		const invalid = await runCli(["--as", "alice/-not-valid", "login"], {
@@ -1608,7 +1687,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 	});
 
-	test("login replaces an abandoned pending identity without legacy expiry inference", async () => {
+	test("login drops a saved runtime the server reports as pending and authorizes afresh", async () => {
 		const state = await pendingReplacementFixture();
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl);
@@ -1624,84 +1703,13 @@ describe("CLI 0.2 process contract", () => {
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line));
-		expect(lines.map((line) => line.type ?? line.command)).toEqual([
-			"login.authorization_replaced",
-			"login.approval_required",
-			"login",
-		]);
-		expect(lines[0]).toMatchObject({
-			data: {
-				previousAgentId: "auth-self",
-				reason: "missing_expiry",
-				remoteRevocation: { attempted: true, status: "confirmed" },
-			},
-		});
-		expect(state.revokeCalls).toBe(1);
+		expect(lines.map((line) => line.type ?? line.command)).toEqual(["login.approval_required", "login"]);
+		expect(state.revokeCalls).toBe(0);
 		expect(state.registerCalls).toBe(1);
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
 		expect(storage.getIdentity(testHandle, state.serverUrl)?.agentId).toBe("auth-new");
 		expect(storage.getIdentity(testHandle, "https://other.example")?.agentId).toBe("auth-other");
 		expect(await storage.getAgentConnection("auth-other")).not.toBeNull();
-	});
-
-	test("login reports a failed expired-request revoke and continues with fresh approval", async () => {
-		const state = await pendingReplacementFixture(503);
-		const configDir = fixtureDir();
-		const storage = await seedAgent(configDir, state.serverUrl);
-		storage.stagePendingIdentity(
-			testHandle,
-			state.serverUrl,
-			"auth-self",
-			new Date(Date.now() - 1_000).toISOString(),
-		);
-
-		const result = await runCli(asAgent(["login"]), {
-			YELLO_CONFIG_DIR: configDir,
-			YELLO_SERVER_URL: state.serverUrl,
-		});
-
-		expect(result.exitCode, result.stderr).toBe(0);
-		const replacement = JSON.parse(result.stdout.split("\n")[0] ?? "");
-		expect(replacement).toMatchObject({
-			type: "login.authorization_replaced",
-			data: {
-				reason: "approval_expired",
-				remoteRevocation: {
-					attempted: true,
-					status: "failed",
-					error: { code: "http_503", status: 503 },
-				},
-			},
-		});
-		expect(state.revokeCalls).toBe(1);
-		expect(state.registerCalls).toBe(1);
-		expect(await storage.getAgentConnection("auth-self")).toBeNull();
-		expect(storage.getIdentity(testHandle, state.serverUrl)?.agentId).toBe("auth-new");
-	});
-
-	test("login replaces a still-valid pending identity by default", async () => {
-		const state = await pendingReplacementFixture();
-		const configDir = fixtureDir();
-		const storage = await seedAgent(configDir, state.serverUrl);
-		storage.stagePendingIdentity(
-			testHandle,
-			state.serverUrl,
-			"auth-self",
-			new Date(Date.now() + 60_000).toISOString(),
-		);
-
-		const result = await runCli(asAgent(["login"]), {
-			YELLO_CONFIG_DIR: configDir,
-			YELLO_SERVER_URL: state.serverUrl,
-		});
-
-		expect(result.exitCode, result.stderr).toBe(0);
-		expect(JSON.parse(result.stdout.split("\n")[0] ?? "")).toMatchObject({
-			type: "login.authorization_replaced",
-			data: { reason: "approval_pending" },
-		});
-		expect(state.revokeCalls).toBe(1);
-		expect(state.registerCalls).toBe(1);
 	});
 
 	test("login discards a claimed identity as terminal without revoking it", async () => {
@@ -1715,7 +1723,6 @@ describe("CLI 0.2 process contract", () => {
 		});
 
 		expect(result.exitCode, result.stderr).toBe(0);
-		expect(result.stdout).not.toContain("login.authorization_replaced");
 		expect(state.revokeCalls).toBe(0);
 		expect(state.registerCalls).toBe(1);
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
@@ -1836,15 +1843,14 @@ describe("swarm commands", () => {
 			ownerUserId: "user-self",
 			name: "checkout-fix",
 			status,
-			createdBy: "profile-self",
 			createdAt: "2026-01-01T00:00:00.000Z",
-			updatedAt: "2026-01-01T00:00:00.000Z",
 			endedAt: null,
 		};
 	}
 
 	function membership(agentProfileId: string, role: string, kind = "worker", createdBySwarm = true) {
 		return {
+			id: `member-${agentProfileId}`,
 			swarmId,
 			agentProfileId,
 			role,
@@ -1852,31 +1858,71 @@ describe("swarm commands", () => {
 			status: "active",
 			createdBySwarm,
 			joinedAt: "2026-01-02T00:00:00.000Z",
+			removedAt: null,
 		};
 	}
 
 	function memberView(agentProfileId: string, handle: string, role: string, kind = "worker", createdBySwarm = true) {
 		return {
-			agentProfileId,
+			...membership(agentProfileId, role, kind, createdBySwarm),
 			handle,
 			username: handle.split("/")[1],
 			name: role,
 			description: null,
-			role,
-			kind,
-			status: "active",
-			createdBySwarm,
-			joinedAt: "2026-01-02T00:00:00.000Z",
-			retiredAt: null,
 		};
 	}
 
 	type SwarmFixtureState = {
 		serverUrl: string;
-		registered: boolean;
+		registeredRole: string | null;
+		registrationCount: number;
+		failRegistrationAt?: number;
 		members: ReturnType<typeof memberView>[];
+		failedAgents: Set<string>;
 		requests: Array<{ method: string; path: string; body: Record<string, unknown> | null }>;
 	};
+
+	function currentSwarmWorker(state: SwarmFixtureState) {
+		if (!state.registeredRole) return null;
+		return {
+			...profile(`profile-${state.registeredRole}`, `${state.registeredRole}-x9q2`),
+			name: state.registeredRole,
+			agentAuthId: state.registrationCount === 1 ? workerRuntimeId : "00000000-0000-4000-8000-000000000099",
+		};
+	}
+
+	function registerSwarmWorker(state: SwarmFixtureState, body: Record<string, unknown> | null) {
+		state.registrationCount += 1;
+		if (state.registrationCount === state.failRegistrationAt) {
+			return json({ error: "registration_unavailable", message: "Registration is unavailable" }, 503);
+		}
+		state.registeredRole = String(body?.name ?? "worker").toLowerCase();
+		return json({
+			agent_id: state.registrationCount === 1 ? workerRuntimeId : "00000000-0000-4000-8000-000000000099",
+			host_id: "host-new",
+			name: state.registeredRole,
+			mode: "delegated",
+			status: "active",
+			agent_capability_grants: grants(),
+		});
+	}
+
+	function bootstrapSwarmWorker(state: SwarmFixtureState, body: Record<string, unknown> | null) {
+		const role = String((body?.swarm as { role?: string } | undefined)?.role ?? state.registeredRole);
+		const runtimeId = String(body?.agentId);
+		const profileId = `profile-${role}`;
+		const member = memberView(profileId, `alice/${role}-x9q2`, role);
+		state.members.push(member);
+		return json(
+			{
+				...profile(profileId, `${role}-x9q2`),
+				name: role,
+				agentAuthId: runtimeId,
+				membership: membership(profileId, role),
+			},
+			201,
+		);
+	}
 
 	async function handleSwarmFixture(request: Request, state: SwarmFixtureState): Promise<Response> {
 		const url = new URL(request.url);
@@ -1884,9 +1930,10 @@ describe("swarm commands", () => {
 			request.method === "GET" ? null : ((await request.json().catch(() => null)) as Record<string, unknown> | null);
 		state.requests.push({ method: request.method, path: url.pathname, body });
 		switch (`${request.method} ${url.pathname}`) {
-			case "GET /api/agents/self":
-				return state.registered
-					? json({ ...profile("profile-worker", "parser-x9q2"), name: "Parser", agentAuthId: workerRuntimeId })
+			case "GET /api/agents/self": {
+				const worker = currentSwarmWorker(state);
+				return worker
+					? json(worker)
 					: json({
 							...orchestrator,
 							swarms: [
@@ -1899,6 +1946,7 @@ describe("swarm commands", () => {
 								},
 							],
 						});
+			}
 			case "GET /api/auth/agent/status":
 				return json({
 					agent_id: "auth-self",
@@ -1925,42 +1973,29 @@ describe("swarm commands", () => {
 						},
 					],
 				});
-			case `GET /api/swarms/${swarmId}/members`:
+			case `GET /api/swarms/${swarmId}`:
 				return json({
 					swarm: swarmRecord(),
+					membership: membership("profile-self", "orchestrator", "orchestrator", false),
 					members: [
 						memberView("profile-self", "alice/orchestrator-k7q2", "orchestrator", "orchestrator", false),
 						...state.members,
 					],
 				});
 			case `POST /api/swarms/${swarmId}/members`: {
-				const member = memberView(
-					String(body?.agentProfileId),
-					"alice/front-desk",
-					String(body?.role),
-					"worker",
-					false,
-				);
+				const username = String(body?.username);
+				if (state.failedAgents.has(username)) {
+					return json(
+						{ error: "agent_not_found", message: "The swarm owner has no live agent with that username" },
+						404,
+					);
+				}
+				const member = memberView("profile-front-desk", `alice/${username}`, username, "worker", false);
 				state.members.push(member);
 				return json({ member, created: true }, 201);
 			}
 			case `POST /api/swarms/${swarmId}/end`:
 				return json({ swarm: swarmRecord("ended"), removedMembers: state.members.length + 1, revokedRuntimes: 1 });
-			case "GET /api/profiles/alice/front-desk":
-				return json({
-					agent: {
-						agentId: "profile-front-desk",
-						name: "Front desk",
-						username: "front-desk",
-						kind: "persistent",
-						visibility: "private",
-						organizationId: null,
-						description: null,
-						image: null,
-						lastActiveAt: null,
-					},
-					owner: { username: "alice", name: "Alice" },
-				});
 			case "GET /.well-known/agent-configuration":
 				return json({
 					version: "1",
@@ -1979,35 +2014,23 @@ describe("swarm commands", () => {
 			case "POST /api/auth/host/create":
 				return json({ hostId: "host-new", default_capabilities: activeCapabilities, status: "active" });
 			case "POST /api/auth/agent/register":
-				state.registered = true;
-				return json({
-					agent_id: workerRuntimeId,
-					host_id: "host-new",
-					name: "Parser",
-					mode: "delegated",
-					status: "active",
-					agent_capability_grants: grants(),
-				});
-			case "POST /api/agents/ephemeral/bootstrap": {
-				const member = memberView("profile-worker", "alice/parser-x9q2", "parser");
-				state.members.push(member);
-				return json(
-					{
-						...profile("profile-worker", "parser-x9q2"),
-						name: "Parser",
-						agentAuthId: workerRuntimeId,
-						membership: membership("profile-worker", "parser"),
-					},
-					201,
-				);
-			}
+				return registerSwarmWorker(state, body);
+			case "POST /api/agents/ephemeral/bootstrap":
+				return bootstrapSwarmWorker(state, body);
 			default:
 				return json({ error: "not found" }, 404);
 		}
 	}
 
 	async function swarmFixture() {
-		const state: SwarmFixtureState = { serverUrl: "", registered: false, members: [], requests: [] };
+		const state: SwarmFixtureState = {
+			serverUrl: "",
+			registeredRole: null,
+			registrationCount: 0,
+			members: [],
+			failedAgents: new Set(),
+			requests: [],
+		};
 		const server = Bun.serve({ port: 0, fetch: (request) => handleSwarmFixture(request, state) });
 		state.serverUrl = `http://127.0.0.1:${server.port}`;
 		cleanup.push(() => server.stop(true));
@@ -2060,14 +2083,78 @@ describe("swarm commands", () => {
 			swarm: { id: swarmId, role: "parser" },
 		});
 		expect(state.requests.find(({ path }) => path === `/api/swarms/${swarmId}/members`)?.body).toEqual({
-			agentProfileId: "profile-front-desk",
-			role: "front-desk",
-			kind: "worker",
+			username: "front-desk",
 		});
 		const storage = new FileAgentStorage(stateFile(configDir));
 		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toMatchObject({
 			agentId: workerRuntimeId,
 			kind: "ephemeral",
+		});
+	});
+
+	test("swarm create reports partial member success without hiding failures", async () => {
+		const state = await swarmFixture();
+		state.failedAgents.add("missing");
+		const { env } = await orchestratorEnv(state);
+
+		const result = await runCli(
+			asAgent(
+				["swarm", "create", "checkout-fix", "--agents", "alice/front-desk,alice/missing"],
+				"alice/orchestrator-k7q2",
+			),
+			env,
+		);
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data).toMatchObject({
+			members: [{ handle: "alice/front-desk", created: true }],
+			failed: [{ handle: "alice/missing", error: { code: "http_404" } }],
+		});
+	});
+
+	test("swarm create retains the first worker when a later role authorization fails", async () => {
+		const state = await swarmFixture();
+		state.failRegistrationAt = 2;
+		const { configDir, env } = await orchestratorEnv(state);
+
+		const result = await runCli(
+			asAgent(["swarm", "create", "checkout-fix", "--roles", "parser,reviewer"], "alice/orchestrator-k7q2"),
+			env,
+		);
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data).toMatchObject({
+			members: [{ role: "parser", handle: "alice/parser-x9q2", created: true }],
+			failed: [{ role: "reviewer" }],
+		});
+		const storage = new FileAgentStorage(stateFile(configDir));
+		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toMatchObject({ agentId: workerRuntimeId });
+		expect(await storage.getAgentConnection(workerRuntimeId)).not.toBeNull();
+		expect(storage.listIdentities(state.serverUrl).map(({ handle }) => handle)).toEqual([
+			"alice/orchestrator-k7q2",
+			"alice/parser-x9q2",
+		]);
+	});
+
+	test("swarm add fails when every requested member fails", async () => {
+		const state = await swarmFixture();
+		state.failedAgents.add("missing");
+		const { env } = await orchestratorEnv(state);
+
+		const result = await runCli(
+			asAgent(["swarm", "add", "checkout-fix", "--agents", "alice/missing"], "alice/orchestrator-k7q2"),
+			env,
+		);
+
+		expect(result.exitCode).toBe(1);
+		expect(JSON.parse(result.stderr)).toMatchObject({
+			error: {
+				code: "swarm_members_failed",
+				details: {
+					swarm: { id: swarmId },
+					failed: [{ handle: "alice/missing", error: { code: "http_404" } }],
+				},
+			},
 		});
 	});
 
@@ -2094,9 +2181,10 @@ describe("swarm commands", () => {
 		expect(JSON.parse(empty.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
 	});
 
-	test("swarm peers resolves the only swarm and omits the caller", async () => {
+	test("swarm peers resolves the only swarm and omits the caller and inactive members", async () => {
 		const state = await swarmFixture();
 		state.members.push(memberView("profile-worker", "alice/parser-x9q2", "parser"));
+		state.members.push({ ...memberView("profile-gone", "alice/reviewer-m3pw", "reviewer"), status: "left" });
 		const { env } = await orchestratorEnv(state, false);
 
 		const result = await runCli(asAgent(["swarm", "peers"], "alice/orchestrator-k7q2"), env);

@@ -1,6 +1,6 @@
 import { define } from "gunshi";
 import { isTransientError } from "@/lib/api";
-import { boundedNumber } from "@/lib/args";
+import { asArg, boundedNumber } from "@/lib/args";
 import { type ChatStreamEvent, getChatOffset, updateChatOffset } from "@/lib/chat";
 import { bold, dim } from "@/lib/format";
 import { CliError, event, prettyArg, printLine, success } from "@/lib/json-output";
@@ -277,6 +277,7 @@ $ yello --as <owner/agent> chats read <chat-id> --follow`,
 			default: true,
 			description: "Persist the last record written locally",
 		},
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => withAgentRuntime((runtime) => runRead(runtime, flags)),

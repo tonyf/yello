@@ -1,3 +1,4 @@
+import { reject } from "@server/http/errors";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -8,10 +9,7 @@ const mocks = vi.hoisted(() => ({
 	agentAuthFindFirst: vi.fn(),
 	grantFindMany: vi.fn(),
 	profileFindFirst: vi.fn(),
-	userFindFirst: vi.fn(),
-	swarmFindFirst: vi.fn(),
-	swarmMemberFindFirst: vi.fn(),
-	swarmsForAgent: vi.fn(),
+	findSwarm: vi.fn(),
 	enrollSwarmMember: vi.fn(),
 	insert: vi.fn(),
 	transaction: vi.fn(),
@@ -26,9 +24,6 @@ vi.mock("@server/db", () => ({
 			agentAuth: { findFirst: mocks.agentAuthFindFirst },
 			agentCapabilityGrant: { findMany: mocks.grantFindMany },
 			agentProfile: { findFirst: mocks.profileFindFirst },
-			user: { findFirst: mocks.userFindFirst },
-			swarm: { findFirst: mocks.swarmFindFirst },
-			swarmMember: { findFirst: mocks.swarmMemberFindFirst },
 		},
 		insert: mocks.insert,
 		transaction: mocks.transaction,
@@ -43,11 +38,10 @@ vi.mock("@server/features/agents/agent-runtime-binding", () => ({
 	getPendingAgentApproval: mocks.getPendingAgentApproval,
 }));
 
-vi.mock("@server/features/swarms/swarms", () => ({
-	composeHandle: (owner: { username: string | null; id: string }, username: string) =>
-		`${owner.username ?? owner.id}/${username}`,
+vi.mock("@server/features/swarms/swarms", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/swarms/swarms")>()),
+	findSwarm: mocks.findSwarm,
 	enrollSwarmMember: mocks.enrollSwarmMember,
-	swarmsForAgent: mocks.swarmsForAgent,
 }));
 
 vi.mock("@server/features/auth", () => ({
@@ -81,7 +75,6 @@ const profile = {
 	userId: mocks.userId,
 	organizationId: null,
 	agentAuthId: newAgentAuthId,
-	retiredAt: null,
 	createdAt: new Date("2026-01-01T00:00:00.000Z"),
 	updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 };
@@ -91,7 +84,7 @@ function transactionHandle() {
 	return {
 		insert: mocks.insert,
 		update: mocks.update,
-		select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+		query: { agentProfile: { findFirst: async () => null } },
 	};
 }
 
@@ -175,7 +168,6 @@ describe("agent lifecycle routes", () => {
 			userId: mocks.userId,
 			organizationId: null,
 			agentAuthId: newAgentAuthId,
-			retiredAt: null,
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
 		});
@@ -321,7 +313,7 @@ describe("agent lifecycle routes", () => {
 
 	it("enrolls a bootstrapped worker in the requested swarm inside the transaction", async () => {
 		const swarmId = "00000000-0000-4000-8000-000000000010";
-		const swarm = { id: swarmId, ownerUserId: mocks.userId, name: "checkout-fix", status: "active" };
+		const swarm = { id: swarmId, ownerUserId: mocks.userId, name: "checkout-fix", status: "active", members: [] };
 		const member = {
 			swarmId,
 			agentProfileId: profileId,
@@ -336,13 +328,13 @@ describe("agent lifecycle routes", () => {
 			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
 		);
 		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.swarmFindFirst.mockResolvedValue(swarm);
+		mocks.findSwarm.mockResolvedValue(swarm);
 		mocks.insert.mockReturnValue({
 			values: () => ({ returning: async () => [{ ...profile, kind: "ephemeral" }] }),
 		});
 		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
 		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
-		mocks.enrollSwarmMember.mockResolvedValue({ ok: true, member, created: true });
+		mocks.enrollSwarmMember.mockResolvedValue({ member, created: true });
 
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
@@ -351,15 +343,12 @@ describe("agent lifecycle routes", () => {
 		});
 
 		expect(response.status).toBe(201);
-		expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(
-			expect.objectContaining({
-				swarm,
-				agentProfileId: profileId,
-				role: "parser",
-				kind: "worker",
-				createdBySwarm: true,
-			}),
-		);
+		expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(expect.anything(), swarm, [], {
+			agentProfileId: profileId,
+			role: "parser",
+			kind: "worker",
+			createdBySwarm: true,
+		});
 		expect(await response.json()).toMatchObject({
 			membership: { swarmId, role: "parser", kind: "worker", createdBySwarm: true },
 		});
@@ -372,18 +361,21 @@ describe("agent lifecycle routes", () => {
 			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
 		);
 		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.swarmFindFirst.mockResolvedValue({ id: swarmId, ownerUserId: mocks.userId, name: "x", status: "active" });
+		mocks.findSwarm.mockResolvedValue({
+			id: swarmId,
+			ownerUserId: mocks.userId,
+			name: "x",
+			status: "active",
+			members: [],
+		});
 		mocks.insert.mockReturnValue({
 			values: () => ({ returning: async () => [{ ...profile, kind: "ephemeral" }] }),
 		});
 		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
 		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
-		mocks.enrollSwarmMember.mockResolvedValue({
-			ok: false,
-			error: "swarm_role_taken",
-			message: "An active member already holds this role",
-			status: 409,
-		});
+		mocks.enrollSwarmMember.mockImplementation(() =>
+			reject(409, "swarm_member_conflict", "The role is taken or the agent is already a worker elsewhere"),
+		);
 
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
@@ -393,8 +385,8 @@ describe("agent lifecycle routes", () => {
 
 		expect(response.status).toBe(409);
 		expect(await response.json()).toEqual({
-			error: "swarm_role_taken",
-			message: "An active member already holds this role",
+			error: "swarm_member_conflict",
+			message: "The role is taken or the agent is already a worker elsewhere",
 		});
 	});
 
@@ -402,7 +394,7 @@ describe("agent lifecycle routes", () => {
 		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
 		mocks.grantFindMany.mockResolvedValue([]);
 		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.swarmFindFirst.mockResolvedValue(null);
+		mocks.findSwarm.mockResolvedValue(null);
 
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
@@ -498,13 +490,17 @@ describe("agent lifecycle routes", () => {
 	});
 
 	it("resolves the authenticated runtime to its profile, handle, and swarm memberships", async () => {
-		mocks.userFindFirst.mockResolvedValue({ id: mocks.userId, username: "tony" });
-		mocks.swarmsForAgent.mockResolvedValue([
-			{
-				swarm: { id: "00000000-0000-4000-8000-000000000010", name: "checkout-fix", status: "active" },
-				membership: { role: "orchestrator", kind: "orchestrator" },
-			},
-		]);
+		mocks.profileFindFirst.mockResolvedValue({
+			id: profileId,
+			user: { id: mocks.userId, username: "tony" },
+			swarmMemberships: [
+				{
+					swarm: { id: "00000000-0000-4000-8000-000000000010", name: "checkout-fix", status: "active" },
+					role: "orchestrator",
+					kind: "orchestrator",
+				},
+			],
+		});
 
 		const response = await app.request("/self");
 
@@ -513,7 +509,6 @@ describe("agent lifecycle routes", () => {
 			...profile,
 			createdAt: profile.createdAt.toISOString(),
 			updatedAt: profile.updatedAt.toISOString(),
-			owner: { username: "tony" },
 			handle: "tony/researcher",
 			swarms: [
 				{
@@ -525,7 +520,6 @@ describe("agent lifecycle routes", () => {
 				},
 			],
 		});
-		expect(mocks.swarmsForAgent).toHaveBeenCalledWith(profileId, "all");
 	});
 
 	it("updates the authenticated agent's name and description", async () => {

@@ -4,13 +4,14 @@ import { canAgentsInteractWithRelationships } from "@server/features/agents/visi
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
+import { listAccessibleChats } from "@server/features/chat/list-chats";
 import { ClientMessageIdConflictError, sendChatMessageIdempotently } from "@server/features/chat/message-idempotency";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
-import { areActiveSwarmPeers } from "@server/features/swarms/swarms";
+import { loadSwarmForCaller } from "@server/features/swarms/swarms";
 import { type ChatStore, chatStreamName, checkTailOrEmpty, deleteChatStreams, useChatStore } from "@server/infra/s2";
 import {
 	ChatAppendMessagesRequest,
@@ -65,65 +66,17 @@ const app = new Hono<{
 		async (c) => {
 			const user = c.get("user");
 			const agent = c.get("agent");
-			const { page, pageSize } = c.req.valid("query");
+			const { page, pageSize, swarmId } = c.req.valid("query");
 
-			const rows = await db.query.chat.findMany({
-				with: {
-					agentA: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-				},
-				where: agent
-					? {
-							OR: [
-								{
-									agentAId: {
-										eq: agent.id,
-									},
-								},
-								{
-									agentBId: {
-										eq: agent.id,
-									},
-								},
-							],
-						}
-					: {
-							OR: [
-								{
-									agentA: {
-										userId: {
-											eq: user.id,
-										},
-									},
-								},
-								{
-									agentB: {
-										userId: {
-											eq: user.id,
-										},
-									},
-								},
-							],
-						},
-				orderBy: {
-					createdAt: "desc",
-				},
-				offset: (page - 1) * pageSize,
-				limit: pageSize + 1,
+			// A chat belongs to no swarm. Scoping selects the chats whose two agents are or
+			// were members, so a chat that predates the swarm or spans two swarms shows in each.
+			if (swarmId) await loadSwarmForCaller(db, swarmId, { userId: user.id, agent });
+			const rows = await listAccessibleChats({
+				userId: user.id,
+				agentId: agent?.id,
+				swarmId,
+				page,
+				pageSize,
 			});
 
 			return c.json({
@@ -249,12 +202,7 @@ const app = new Hono<{
 
 			const sameOwner = fromAgent.userId === toAgent.userId;
 
-			// Active members of one swarm may chat without sharing an owner or publishing.
-			if (
-				!sameOwner &&
-				!(await areActiveSwarmPeers(fromAgent.id, toAgent.id)) &&
-				!(await canAgentsInteractWithRelationships(fromAgent, toAgent))
-			) {
+			if (!sameOwner && !(await canAgentsInteractWithRelationships(fromAgent, toAgent))) {
 				return c.json({ error: "Cannot create a chat with the specified recipient" }, 403);
 			}
 

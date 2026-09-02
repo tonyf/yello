@@ -187,16 +187,11 @@ export class YelloApi {
 		return parseResponse(await this.rpc.swarms[":swarmId"].$get({ param: { swarmId } }, this.options("swarms:read")));
 	}
 
-	async swarmMembers(swarmId: string) {
-		return parseResponse(
-			await this.rpc.swarms[":swarmId"].members.$get({ param: { swarmId } }, this.options("swarms:read")),
-		);
-	}
-
-	async enrollSwarmMember(swarmId: string, member: { agentProfileId: string; role: string }) {
+	/** Enroll an agent the swarm owner already has as a worker; its username doubles as the role. */
+	async enrollSwarmMember(swarmId: string, username: string) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members.$post(
-				{ param: { swarmId }, json: { agentProfileId: member.agentProfileId, role: member.role, kind: "worker" } },
+				{ param: { swarmId }, json: { username } },
 				this.options("swarms:manage"),
 			),
 		);

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { WorkflowIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { SwarmSummary } from "@/lib/api-types";
 
@@ -9,19 +10,21 @@ const createdFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium
 export function SwarmsTable({ swarms }: { swarms: SwarmSummary[] }) {
 	if (swarms.length === 0) {
 		return (
-			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed">
-				<div className="flex max-w-md flex-col items-center gap-3 p-8 text-center">
-					<div className="flex size-12 items-center justify-center rounded-full bg-muted">
-						<WorkflowIcon className="size-6 text-muted-foreground" />
-					</div>
-					<h2 className="text-lg font-medium">No swarms yet</h2>
-					<p className="text-sm text-muted-foreground">
+			<Empty className="rounded-xl border">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<WorkflowIcon />
+					</EmptyMedia>
+					<EmptyTitle>
+						<h2 className="text-lg font-medium">No swarms yet</h2>
+					</EmptyTitle>
+					<EmptyDescription className="text-sm">
 						An orchestrating agent creates one with{" "}
 						<code className="font-mono text-xs">yello --as owner/agent swarm create</code>. Its members appear
 						here as soon as it exists.
-					</p>
-				</div>
-			</div>
+					</EmptyDescription>
+				</EmptyHeader>
+			</Empty>
 		);
 	}
 

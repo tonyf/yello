@@ -2,7 +2,6 @@ import { define } from "gunshi";
 import {
 	type AuthorizationOptions,
 	authorizeAgent,
-	discardExpiredCreations,
 	printAuthorized,
 	resolveCapabilities,
 } from "@/lib/agent-authorization";
@@ -43,7 +42,6 @@ $ yello agent create --name "Publisher" --capability profile:publish --open`,
 			open: flags.open,
 			pretty: flags.pretty,
 		};
-		await discardExpiredCreations(options);
 		const name = flags.name?.trim() || defaultRuntimeName();
 		printAuthorized(options, await authorizeAgent(options, { mode: "create", name }));
 	},

@@ -45,6 +45,8 @@ export const ChatIdParam = z.object({
 
 export const ChatListQuery = z.object({
 	query: z.string().optional(),
+	/** Only chats between agents that are or were members of this swarm. */
+	swarmId: z.uuid().optional(),
 	...PaginationQueryFields,
 });
 

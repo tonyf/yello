@@ -6,15 +6,15 @@ import {
 	resolveCapabilities,
 	reuseBoundIdentity,
 } from "@/lib/agent-authorization";
-import { type AgentHandle, invocationHandle } from "@/lib/agent-identity";
 import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
+import { asArg } from "@/lib/args";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { lookupAgentWithHumanSession } from "@/lib/human-agent-bootstrap";
 import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
-import { getServerUrl, openUrl } from "@/lib/runtime";
+import { type AgentHandle, getServerUrl, invocationHandle, openUrl } from "@/lib/runtime";
 
 type LoginFlags = {
 	capability?: string[];
@@ -246,6 +246,7 @@ $ yello --as tony/front-desk login --capability chats:send --reason "Answer the 
 		reason: { type: "string", description: "Why this runtime needs access" },
 		headless: { type: "boolean", description: "Do not open the human authorization page", default: false },
 		open: { type: "boolean", description: "Open the approval page in the default browser", default: false },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => runLogin(flags),

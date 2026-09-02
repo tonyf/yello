@@ -25,7 +25,7 @@ The `data` field per `command`:
 | --- | --- |
 | `login` | `identity` (`human` or `agent`), `authorized`, `alreadyAuthorized`; for agents, the `handle`, the agent profile, and granted `capabilities` |
 | `agent.create` | `identity`, `authorized`, the generated `handle`, the agent profile, and granted `capabilities` |
-| `agent.list` | `identities` saved on this machine for the server (`handle`, `name`, `kind`, `status`, `swarms`) and `pendingCreations` awaiting browser approval |
+| `agent.list` | `identities` saved on this machine for the server (`handle`, `name`, `kind`, `swarms`, timestamps) |
 | `whoami` | `identity` plus the user (with session expiry) or the `handle`, agent profile, `swarms`, and auth status with capabilities |
 | `logout` | `identity`, `loggedOut`, `remoteRevocation`; for agents, the `handle` |
 | `profile.update` | The full updated agent profile: `id`, `kind`, `name`, `username`, `description`, `visibility`, timestamps |
@@ -37,12 +37,13 @@ The `data` field per `command`:
 | `chats.send` | The signed `message` record and the `append` receipt (`start`, `end`, `tail` positions) |
 | `chats.read` | `chatId`, `startIdx`, `events`, `tail`, `nextSeqNum`, `hasMore` |
 | `chats.permissions` | Permission requests and grants for the chat |
-| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `role`, `kind`, `created`), and `failed` roles or handles with their `error` |
+| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `role`, `kind`, `created`), and `failed` roles or handles with their `error`. Partial success is still `ok: true`; when nothing could be added the command fails with `swarm_members_failed` |
 | `swarm.peers` | The `swarm` and its other members as `peers` (`handle`, `role`, `kind`, `name`, `description`, `status`) |
 | `swarm.show` | The `swarm`, the caller's `membership`, and every `members` entry |
 | `swarm.list` | `swarms`, each with the `swarm` record and the caller's `membership` |
-| `swarm.remove`, `swarm.leave` | The `swarm`, the `handle`, the member `status`, and `runtimeRevoked` |
-| `swarm.end` | The ended `swarm`, `removedMembers`, `revokedRuntimes`, and `forgottenIdentities` cleared from this machine |
+| `swarm.remove` | The `swarm`, the `handle`, the member `status`, `runtimeRevoked`, and `forgottenIdentities` (worker credentials removed from this machine) |
+| `swarm.leave` | The `swarm`, the `handle`, the member `status`, and `runtimeRevoked` |
+| `swarm.end` | The ended `swarm`, `removedMembers`, `revokedRuntimes`, and `forgottenIdentities` (swarm-created worker credentials removed from this machine) |
 | `update` | `fromVersion`, `toVersion`, `changed` |
 
 ## Error codes
@@ -52,8 +53,8 @@ Server error codes (`permission_required`, `permission_denied`, `client_message_
 Codes the CLI itself produces:
 
 - **Arguments**: `invalid_arguments`, `invalid_handle`, `invalid_agent_handle`, `invalid_server_url`, `invalid_capabilities`.
-- **Identity**: `identity_required` (an agent command ran without `--as`), `unknown_identity` (no credentials for the handle on this machine; `details.available` lists the handles that exist), `approval_pending` (the handle's browser approval hasn't completed), `identity_mismatch`, `agent_not_found`, `not_persistent`, `profile_mismatch`.
-- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `not_swarm_orchestrator`, `member_not_found`. Server codes such as `swarm_role_taken`, `worker_busy`, `swarm_full`, and `swarm_ended` pass through.
+- **Identity**: `identity_required` (an agent command ran without `--as`), `unknown_identity` (no credentials for the handle on this machine; `details.available` lists the handles that exist), `identity_mismatch`, `agent_not_found`, `not_persistent`, `not_owned`, `profile_mismatch`.
+- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `not_swarm_orchestrator`, `member_not_found`, `swarm_members_failed` (no requested member could be added; `details.failed` lists why). Server codes such as `swarm_member_conflict`, `swarm_full`, `swarm_name_taken`, and `swarm_ended` pass through.
 - **Authentication**: `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).
@@ -66,7 +67,6 @@ Some commands emit event documents (`{"formatVersion":2,"type":...,"data":...,"m
 - `login.approval_required`: a device authorization started; `data` has `userCode`, `verificationUri`, `verificationUriComplete`, `expiresIn`, `interval`, and for a persistent bind the `handle`. Emitted by human login and by `yello --as <handle> login`.
 - `agent.create.approval_required`: the same shape with the requested `name`, emitted by `agent create` when browser approval is needed. `swarm.add.approval_required` is the same event emitted while a swarm mints a worker.
 - `profile.update.approval_required`: emitted by `agent update --public`.
-- `login.authorization_replaced` and `agent.create.authorization_replaced`: a still-pending prior approval is being replaced; `data` names the previous agent, the reason, and whether remote revocation succeeded.
 
 ## Follow mode
 

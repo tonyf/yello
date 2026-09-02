@@ -1,14 +1,18 @@
 import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { persistentAgentBindingMessage } from "@yellobook/server/username";
-import type { AgentHandle } from "@/lib/agent-identity";
-import { revokeRemote } from "@/lib/agent-revocation";
-import type { FileAgentStorage, IdentityDetails, IdentityRecord } from "@/lib/agent-storage";
+import { AttemptStorage, type FileAgentStorage, type IdentityDetails } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { CliError, event, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
-import { createAgentAuthClient, defaultRuntimeName, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
+import {
+	type AgentHandle,
+	createAgentAuthClient,
+	defaultRuntimeName,
+	openUrl,
+	WORKFLOW_CAPABILITIES,
+} from "@/lib/runtime";
 
 const defaultCapabilities = new Set<string>(WORKFLOW_CAPABILITIES);
 
@@ -56,8 +60,6 @@ export type AuthorizedAgent = {
 };
 
 type CapabilityGrant = { status: string; capability: string };
-type PendingRegistration = { agentId: string | null };
-type PendingReplacementReason = "approval_expired" | "approval_pending" | "missing_expiry";
 
 const INVALID_SAVED_AGENT_CODES = new Set([
 	"agent_not_found",
@@ -66,13 +68,6 @@ const INVALID_SAVED_AGENT_CODES = new Set([
 	"agent_expired",
 	"agent_claimed",
 ]);
-const TERMINAL_REGISTRATION_CODES = new Set([
-	"agent_rejected",
-	"agent_revoked",
-	"agent_expired",
-	"invalid_registration",
-]);
-const TERMINAL_AGENT_STATUSES = new Set(["rejected", "revoked", "expired", "claimed"]);
 
 export function identityDetails(agent: AgentSelf): IdentityDetails {
 	return {
@@ -136,122 +131,6 @@ export function printAuthorized(options: AuthorizationOptions, result: Authorize
 	);
 }
 
-function isInvalidSavedAgent(error: unknown): boolean {
-	return error instanceof AgentAuthSDKError && INVALID_SAVED_AGENT_CODES.has(error.code);
-}
-
-function approvalExpiration(info: ApprovalInfo): string | undefined {
-	if (!Number.isFinite(info.expires_in) || info.expires_in <= 0) return undefined;
-	const expiresAt = Date.now() + info.expires_in * 1000;
-	if (!Number.isFinite(expiresAt)) return undefined;
-	const expiration = new Date(expiresAt);
-	return Number.isNaN(expiration.getTime()) ? undefined : expiration.toISOString();
-}
-
-function pendingReplacementReason(approvalExpiresAt: string | undefined): PendingReplacementReason {
-	if (!approvalExpiresAt) return "missing_expiry";
-	const expiresAt = Date.parse(approvalExpiresAt);
-	if (!Number.isFinite(expiresAt)) return "missing_expiry";
-	return expiresAt <= Date.now() ? "approval_expired" : "approval_pending";
-}
-
-function printPendingReplacement(
-	options: AuthorizationOptions,
-	agentId: string,
-	reason: PendingReplacementReason,
-	remoteRevocation: Awaited<ReturnType<typeof revokeRemote>>,
-): void {
-	if (options.pretty) {
-		const description = reason === "approval_pending" ? "Pending approval replaced." : "Abandoned approval cleared.";
-		console.log(`${green("✓")} ${description}`);
-		if (remoteRevocation.status !== "confirmed") {
-			console.log(dim("Remote revocation could not be confirmed; continuing with a new approval."));
-		}
-		return;
-	}
-	printDocument(
-		event(
-			`${options.command}.authorization_replaced`,
-			{ previousAgentId: agentId, reason, remoteRevocation },
-			{ serverUrl: options.serverUrl },
-		),
-	);
-}
-
-/** Revoke and forget a pending registration for a known handle, reporting the replacement. */
-export async function replacePendingIdentity(
-	options: AuthorizationOptions,
-	identity: IdentityRecord,
-	reason = pendingReplacementReason(identity.pending?.approvalExpiresAt),
-): Promise<void> {
-	let remoteRevocation: Awaited<ReturnType<typeof revokeRemote>>;
-	try {
-		remoteRevocation = await revokeRemote(options.storage, identity.agentId);
-	} finally {
-		try {
-			await options.storage.deleteAgentConnection(identity.agentId);
-		} finally {
-			options.storage.deleteIdentity(identity.handle, options.serverUrl);
-		}
-	}
-	printPendingReplacement(options, identity.agentId, reason, remoteRevocation);
-}
-
-/** Revoke and forget creations whose browser approval has lapsed. */
-export async function discardExpiredCreations(options: AuthorizationOptions): Promise<void> {
-	const staleAfter = Date.now() - 15 * 60 * 1000;
-	for (const pending of options.storage.listPendingCreations(options.serverUrl)) {
-		const expiresAt = pending.approvalExpiresAt ? Date.parse(pending.approvalExpiresAt) : Number.NaN;
-		const expired = Number.isFinite(expiresAt)
-			? expiresAt <= Date.now()
-			: Date.parse(pending.createdAt) <= staleAfter;
-		if (!expired) continue;
-		try {
-			await revokeRemote(options.storage, pending.agentId);
-		} finally {
-			options.storage.clearPendingCreation(pending.agentId, true);
-		}
-	}
-}
-
-/** Outcome of checking saved credentials against the server. */
-type SavedIdentityCheck = { reuse: true; result: AuthorizedAgent } | { reuse: false };
-
-async function inspectSavedIdentity(
-	options: AuthorizationOptions,
-	handle: AgentHandle,
-	identity: IdentityRecord,
-): Promise<SavedIdentityCheck> {
-	const auth = createAgentAuthClient(options.storage, {}, options.serverUrl);
-	try {
-		const status = await auth.agentStatus(identity.agentId);
-		if (status.status === "pending") {
-			await replacePendingIdentity(options, identity, "missing_expiry");
-			return { reuse: false };
-		}
-		if (TERMINAL_AGENT_STATUSES.has(status.status)) {
-			await options.storage.deleteAgentConnection(identity.agentId);
-			return { reuse: false };
-		}
-		const capabilities = activeCapabilities(status.agent_capability_grants);
-		assertRequestedCapabilities(
-			options.capabilities,
-			capabilities,
-			identity.agentId,
-			`The saved agent does not have every requested capability. Run \`yello --as ${handle.handle} logout\`, then authorize again to request a different grant set.`,
-		);
-		const agent = await resolveSavedProfile(new YelloApi(options.serverUrl, auth, identity.agentId));
-		if (agent?.handle !== handle.handle) return { reuse: false };
-		return { reuse: true, result: { agentId: identity.agentId, agent, capabilities, alreadyAuthorized: true } };
-	} catch (error) {
-		if (!isInvalidSavedAgent(error)) throw error;
-		await options.storage.deleteAgentConnection(identity.agentId);
-		return { reuse: false };
-	} finally {
-		auth.destroy();
-	}
-}
-
 /** A runtime the server no longer honors for its profile resolves to null so the caller rebinds. */
 async function resolveSavedProfile(api: YelloApi): Promise<AgentSelf | null> {
 	try {
@@ -264,29 +143,41 @@ async function resolveSavedProfile(api: YelloApi): Promise<AgentSelf | null> {
 
 /**
  * Reuse credentials already bound to a handle. Returns false when the caller
- * should authorize afresh; pending and terminal runtimes are cleared on the way.
+ * should authorize afresh; runtimes the server no longer honors are forgotten.
  */
 export async function reuseBoundIdentity(options: AuthorizationOptions, handle: AgentHandle): Promise<boolean> {
 	const identity = options.storage.getIdentity(handle.handle, options.serverUrl);
 	if (!identity) return false;
-	if (identity.pending) {
-		await replacePendingIdentity(options, identity);
-		return false;
-	}
 	if (!(await options.storage.getAgentConnection(identity.agentId))) {
 		options.storage.deleteIdentity(handle.handle, options.serverUrl);
 		return false;
 	}
-	const checked = await inspectSavedIdentity(options, handle, identity);
-	if (!checked.reuse) return false;
-	options.storage.setIdentity(
-		handle.handle,
-		options.serverUrl,
-		identity.agentId,
-		identityDetails(checked.result.agent),
-	);
-	printAuthorized(options, checked.result);
-	return true;
+	const auth = createAgentAuthClient(options.storage, {}, options.serverUrl);
+	try {
+		const status = await auth.agentStatus(identity.agentId);
+		if (status.status !== "active") {
+			await options.storage.deleteAgentConnection(identity.agentId);
+			return false;
+		}
+		const capabilities = activeCapabilities(status.agent_capability_grants);
+		assertRequestedCapabilities(
+			options.capabilities,
+			capabilities,
+			identity.agentId,
+			`The saved agent does not have every requested capability. Run \`yello --as ${handle.handle} logout\`, then authorize again to request a different grant set.`,
+		);
+		const agent = await resolveSavedProfile(new YelloApi(options.serverUrl, auth, identity.agentId));
+		if (agent?.handle !== handle.handle) return false;
+		options.storage.setIdentity(handle.handle, options.serverUrl, identity.agentId, identityDetails(agent));
+		printAuthorized(options, { agentId: identity.agentId, agent, capabilities, alreadyAuthorized: true });
+		return true;
+	} catch (error) {
+		if (!(error instanceof AgentAuthSDKError && INVALID_SAVED_AGENT_CODES.has(error.code))) throw error;
+		await options.storage.deleteAgentConnection(identity.agentId);
+		return false;
+	} finally {
+		auth.destroy();
+	}
 }
 
 function verificationUrl(info: ApprovalInfo, serverUrl: string, profile?: string): string {
@@ -295,19 +186,6 @@ function verificationUrl(info: ApprovalInfo, serverUrl: string, profile?: string
 	const url = new URL(value, serverUrl);
 	url.searchParams.set("profile", profile);
 	return url.toString();
-}
-
-function stagePending(
-	options: AuthorizationOptions,
-	target: AuthorizationTarget,
-	agentId: string,
-	approvalExpiresAt?: string,
-): void {
-	if (target.mode === "bind") {
-		options.storage.stagePendingIdentity(target.handle.handle, options.serverUrl, agentId, approvalExpiresAt);
-	} else {
-		options.storage.stagePendingCreation(agentId, options.serverUrl, approvalExpiresAt);
-	}
 }
 
 function approvalEventData(info: ApprovalInfo, target: AuthorizationTarget, approvalUrl: string) {
@@ -324,58 +202,23 @@ function approvalEventData(info: ApprovalInfo, target: AuthorizationTarget, appr
 	};
 }
 
-function printApprovalRequired(options: AuthorizationOptions, info: ApprovalInfo, approvalUrl: string, data: unknown) {
-	if (!options.pretty) {
-		printDocument(event(`${options.command}.approval_required`, data, { serverUrl: options.serverUrl }));
-		return;
-	}
-	console.log(`Open ${cyan(approvalUrl)}`);
-	if (info.user_code) console.log(`Approval code: ${bold(info.user_code)}`);
-	console.log(dim("Waiting for browser approval…"));
-}
-
-function approvalRequiredHandler(
-	options: AuthorizationOptions,
-	target: AuthorizationTarget,
-	pending: PendingRegistration,
-) {
+function approvalRequiredHandler(options: AuthorizationOptions, target: AuthorizationTarget) {
 	return async (info: ApprovalInfo) => {
-		const registeredAgentId = options.storage.lastSetAgentId;
-		if (registeredAgentId) {
-			pending.agentId = registeredAgentId;
-			stagePending(options, target, registeredAgentId, approvalExpiration(info));
-		}
 		const profile = target.mode === "bind" ? target.handle.username : undefined;
 		const approvalUrl = verificationUrl(info, options.serverUrl, profile);
-		printApprovalRequired(options, info, approvalUrl, approvalEventData(info, target, approvalUrl));
+		if (options.pretty) {
+			console.log(`Open ${cyan(approvalUrl)}`);
+			if (info.user_code) console.log(`Approval code: ${bold(info.user_code)}`);
+			console.log(dim("Waiting for browser approval…"));
+		} else {
+			const data = approvalEventData(info, target, approvalUrl);
+			printDocument(event(`${options.command}.approval_required`, data, { serverUrl: options.serverUrl }));
+		}
 		if (options.open) openUrl(approvalUrl);
 	};
 }
 
-function isTerminalRegistrationError(error: unknown): error is AgentAuthSDKError {
-	return error instanceof AgentAuthSDKError && TERMINAL_REGISTRATION_CODES.has(error.code);
-}
-
-function cleanUpFailedRegistration(
-	options: AuthorizationOptions,
-	target: AuthorizationTarget,
-	pending: PendingRegistration,
-	error: unknown,
-): void {
-	const failedAgentId = error instanceof AgentAuthSDKError ? (error.agentId ?? pending.agentId) : pending.agentId;
-	if (!failedAgentId || !isTerminalRegistrationError(error)) return;
-	if (target.mode === "bind") {
-		options.storage.abortPendingIdentity(target.handle.handle, options.serverUrl, failedAgentId);
-	} else {
-		options.storage.clearPendingCreation(failedAgentId, true);
-	}
-}
-
-type RegisteredRuntime = {
-	agentId: string;
-	capabilities: string[];
-	frictionless: boolean;
-};
+type RegisteredRuntime = { agentId: string; capabilities: string[]; frictionless: boolean };
 
 /** Discover the provider, register the runtime, and confirm the grants it received. */
 async function registerRuntime(
@@ -404,7 +247,6 @@ async function registerRuntime(
 		...(target.mode === "bind" ? { bindingMessage: persistentAgentBindingMessage(target.handle.username) } : {}),
 		...(options.reason?.trim() ? { reason: options.reason.trim() } : {}),
 	});
-	stagePending(options, target, connected.agentId);
 	const capabilities = activeCapabilities(connected.capabilityGrants);
 	assertRequestedCapabilities(
 		options.capabilities,
@@ -448,28 +290,28 @@ async function resolveRegisteredProfile(
 /**
  * Register a runtime and resolve it to a Yello profile. Ephemeral creation is
  * frictionless under a human session with default capabilities; everything
- * else goes through browser approval.
+ * else goes through browser approval. The attempt runs against an in-memory
+ * copy of the connection store: the connection and its identity reach the
+ * file together, only once the profile resolves, so a timeout, mismatch, or
+ * killed process leaves no key behind and cannot disturb other identities.
  */
 export async function authorizeAgent(
 	options: AuthorizationOptions,
 	target: AuthorizationTarget,
 ): Promise<AuthorizedAgent> {
-	const pending: PendingRegistration = { agentId: null };
+	const attempt = new AttemptStorage(options.storage.file);
 	const auth = createAgentAuthClient(
-		options.storage,
-		{ onApprovalRequired: approvalRequiredHandler(options, target, pending) },
+		attempt,
+		{ onApprovalRequired: approvalRequiredHandler(options, target) },
 		options.serverUrl,
 	);
 	try {
 		const runtime = await registerRuntime(auth, options, target);
-		pending.agentId = runtime.agentId;
 		const agent = await resolveRegisteredProfile(auth, options, target, runtime);
-		options.storage.setIdentity(agent.handle, options.serverUrl, runtime.agentId, identityDetails(agent));
-		if (target.mode === "create") options.storage.clearPendingCreation(runtime.agentId, false);
+		const connection = await attempt.getAgentConnection(runtime.agentId);
+		if (!connection) throw new Error(`Runtime ${runtime.agentId} was registered without a local connection.`);
+		options.storage.setAuthorizedIdentity(agent.handle, options.serverUrl, connection, identityDetails(agent));
 		return { agentId: runtime.agentId, agent, capabilities: runtime.capabilities, alreadyAuthorized: false };
-	} catch (error) {
-		cleanUpFailedRegistration(options, target, pending, error);
-		throw error;
 	} finally {
 		auth.destroy();
 	}

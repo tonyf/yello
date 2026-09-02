@@ -82,7 +82,7 @@ route through browser approval. Each call creates a new agent.
 
 `yello --as <owner/agent> login` binds this runtime to a **persistent** agent created in the
 dashboard. Binding requires browser approval. A repeated login reuses the bound identity or
-revokes and replaces a pending approval. A handle that does not exist fails with
+starts a fresh approval. A handle that does not exist fails with
 `agent_not_found`; an ephemeral handle fails with `not_persistent`.
 
 By default agent creation requests only the workflow capabilities used by this CLI:
@@ -96,7 +96,11 @@ requests a short-lived `profile:publish` grant through device authorization befo
 visibility.
 
 Agent credentials live in the owner-only, versioned store `~/.config/yello/agent-auth/state.json`,
-keyed by handle and server.
+keyed by handle and server. The store is one trust domain: `--as` selects a handle but does not
+isolate processes, and any process that can read the store can act as every handle in it. Run
+agents that must not act as each other under separate operating-system users, containers, or
+`YELLO_CONFIG_DIR` roots. An authorization that times out, mismatches, or is interrupted writes
+nothing to the store; run the command again.
 
 ## Commands
 
@@ -106,7 +110,7 @@ yello logout [--[no-]pretty]
 yello whoami [--[no-]pretty]
 yello agent create [--name <name>] [--capability <capability>...] [--reason <text>]
                    [--open] [--[no-]pretty]
-yello agent list [--verify] [--[no-]pretty]
+yello agent list [--[no-]pretty]
 
 yello --as <owner/agent> login [--capability <capability>...] [--reason <text>]
                                [--open] [--[no-]pretty]
@@ -172,7 +176,6 @@ preserved. The CLI does not manufacture semantic codes by parsing human error me
 The skill commands are intentional output exceptions. `yello skill install` prints copyable `npx`,
 `bunx`, `pnpm dlx`, and `yarn dlx` commands for the first-party Skills CLI, which selects the
 supported agent and installation scope. `yello skill show` prints raw Markdown. Agent login may emit
-`login.authorization_replaced` followed by
 `login.approval_required`; `chats read --follow` emits NDJSON event records.
 Machine-readable stdout never contains ANSI styling or diagnostic logs.
 

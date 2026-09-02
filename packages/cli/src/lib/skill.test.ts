@@ -54,15 +54,10 @@ describe("agent skill", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
 		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
 		try {
-			const build = Bun.spawnSync([
-				"bun",
-				"build",
-				"--compile",
-				"--minify",
-				join(import.meta.dir, "..", "index.ts"),
-				"--outfile",
-				binary,
-			]);
+			const build = Bun.spawnSync(
+				["bun", "build", "--compile", "--minify", join(import.meta.dir, "..", "index.ts"), "--outfile", binary],
+				{ cwd: root },
+			);
 			expect(build.exitCode, build.stderr.toString()).toBe(0);
 
 			const show = Bun.spawnSync([binary, "skill", "show"], { cwd: root });

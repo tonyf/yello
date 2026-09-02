@@ -1,12 +1,12 @@
 import { define } from "gunshi";
-import { type AgentHandle, invocationHandle } from "@/lib/agent-identity";
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { asArg } from "@/lib/args";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { prettyArg, printDocument, success } from "@/lib/json-output";
-import { getServerUrl } from "@/lib/runtime";
+import { type AgentHandle, getServerUrl, invocationHandle } from "@/lib/runtime";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -62,7 +62,7 @@ async function runHumanLogout(pretty: boolean): Promise<void> {
 	}
 }
 
-/** Revoke and forget one handle's credentials, pending or active. */
+/** Revoke and forget one handle's credentials. */
 async function runAgentLogout(handle: AgentHandle, pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
@@ -104,9 +104,7 @@ const logoutCommand = define({
 	description: "Revoke and forget the human session, or an agent identity selected with --as",
 	examples: `$ yello logout
 $ yello --as tony/parser-x9q2 logout`,
-	args: {
-		pretty: prettyArg,
-	},
+	args: { as: asArg, pretty: prettyArg },
 	run: async ({ values: flags }) => {
 		const handle = invocationHandle();
 		return handle ? runAgentLogout(handle, flags.pretty) : runHumanLogout(flags.pretty);

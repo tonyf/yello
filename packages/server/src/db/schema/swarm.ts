@@ -4,9 +4,8 @@ import { agentProfile, user } from "./auth";
 
 /**
  * A named group of agents under one owner. Members discover and message each
- * other through the swarm. Membership lives here rather than on the profile so
- * an orchestrator can belong to several swarms and phase-2 cross-owner members
- * need no schema change.
+ * other through the swarm. Membership is its own table so an orchestrator can
+ * belong to several swarms.
  */
 export const swarm = pgTable(
 	"swarm",
@@ -19,22 +18,20 @@ export const swarm = pgTable(
 		status: text("status", { enum: ["active", "ended"] })
 			.default("active")
 			.notNull(),
-		createdBy: uuid("created_by").references(() => agentProfile.id, { onDelete: "set null" }),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
-		updatedAt: timestamp("updated_at")
-			.defaultNow()
-			.$onUpdate(() => new Date())
-			.notNull(),
 		endedAt: timestamp("ended_at"),
 	},
 	(table) => [
 		uniqueIndex("swarm_owner_active_name_uidx")
 			.on(table.ownerUserId, table.name)
 			.where(sql`${table.status} = 'active'`),
-		index("swarm_ownerUserId_idx").on(table.ownerUserId),
 	],
 );
 
+/**
+ * The partial unique indexes carry the membership rules: one row per agent per
+ * swarm, one active role per swarm, and one active swarm per worker.
+ */
 export const swarmMember = pgTable(
 	"swarm_member",
 	{
@@ -45,9 +42,6 @@ export const swarmMember = pgTable(
 		agentProfileId: uuid("agent_profile_id")
 			.notNull()
 			.references(() => agentProfile.id, { onDelete: "cascade" }),
-		ownerUserId: uuid("owner_user_id")
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
 		kind: text("kind", { enum: ["orchestrator", "worker"] }).notNull(),
 		role: text("role").notNull(),
 		// Runtimes the swarm created are revoked when the member leaves or the swarm ends.
@@ -67,6 +61,5 @@ export const swarmMember = pgTable(
 			.on(table.swarmId, table.role)
 			.where(sql`${table.status} = 'active'`),
 		index("swarmMember_agentProfileId_idx").on(table.agentProfileId),
-		index("swarmMember_swarmId_idx").on(table.swarmId),
 	],
 );

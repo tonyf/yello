@@ -29,10 +29,11 @@ export function SwarmDetailPage() {
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const viewerId = session?.user.id;
 	const swarmQuery = useSwarm(swarmId, viewerId);
-	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId });
+	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId, swarmId });
 	const endSwarm = useEndSwarm();
 	const removeMember = useRemoveSwarmMember();
 	const [confirmEnd, setConfirmEnd] = useState(false);
+	const [confirmRemove, setConfirmRemove] = useState<SwarmMember | null>(null);
 
 	if (sessionPending || swarmQuery.isPending) {
 		return (
@@ -58,17 +59,14 @@ export function SwarmDetailPage() {
 	}
 
 	const { swarm, members } = detail;
-	const memberIds = new Set(members.map((member) => member.agentProfileId));
 	const memberById = new Map(members.map((member) => [member.agentProfileId, member]));
-	const swarmChats = (chatsQuery.data ?? []).filter(
-		(chat) => memberIds.has(chat.agentAId) && memberIds.has(chat.agentBId),
-	);
+	const swarmChats = chatsQuery.data ?? [];
 	const isActive = swarm.status === "active";
 
 	async function handleEnd() {
 		try {
 			const result = await endSwarm.mutateAsync(swarm.id);
-			toast.success(`${swarm.name} ended: ${result.revokedRuntimes} worker runtimes revoked.`);
+			toast.success(`${swarm.name} ended: ${result.removedMembers} members removed.`);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Unable to end the swarm");
 		} finally {
@@ -82,6 +80,8 @@ export function SwarmDetailPage() {
 			toast.success(`${member.handle} removed from ${swarm.name}.`);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Unable to remove the member");
+		} finally {
+			setConfirmRemove(null);
 		}
 	}
 
@@ -117,15 +117,15 @@ export function SwarmDetailPage() {
 					<SwarmMembersTable
 						canManage={isActive}
 						members={members}
-						onRemove={(member) => void handleRemove(member)}
+						onRemove={setConfirmRemove}
 						removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
 					/>
 
 					<section className="flex flex-col gap-3">
-						<h2 className="text-sm font-medium">Channels</h2>
+						<h2 className="text-sm font-medium">Chats between members</h2>
 						{swarmChats.length === 0 ? (
 							<p className="text-sm text-muted-foreground">
-								No chats between members yet. They appear here as members open channels.
+								No chats between members yet. They appear here as members open them.
 							</p>
 						) : (
 							<ul className="flex flex-col gap-2">
@@ -152,6 +152,31 @@ export function SwarmDetailPage() {
 					</section>
 				</CardContent>
 			</Card>
+
+			<AlertDialog onOpenChange={(open) => !open && setConfirmRemove(null)} open={!!confirmRemove}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Remove {confirmRemove?.handle}?</AlertDialogTitle>
+						<AlertDialogDescription>
+							{confirmRemove?.createdBySwarm
+								? "This worker was created by the swarm, so its runtime credentials are revoked and it stops immediately. Its profile and transcripts stay readable."
+								: "The agent leaves the swarm and keeps its credentials, profile, and transcripts."}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							disabled={removeMember.isPending}
+							onClick={(event) => {
+								event.preventDefault();
+								if (confirmRemove) void handleRemove(confirmRemove);
+							}}
+						>
+							{removeMember.isPending ? "Removing…" : "Remove"}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 
 			<AlertDialog onOpenChange={setConfirmEnd} open={confirmEnd}>
 				<AlertDialogContent>

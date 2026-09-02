@@ -111,9 +111,6 @@ export const agentProfile = pgTable(
 			// filtering hides unbound ephemeral identities, and Agent Auth events
 			// delete them when revocation/cleanup supplies the runtime ID.
 			.references(() => agentAuth.id, { onDelete: "set null" }),
-		// Set when a swarm-created ephemeral runtime is revoked. The profile is kept
-		// so swarm transcripts remain readable; lifecycle filtering hides it.
-		retiredAt: timestamp("retired_at"),
 		createdAt: timestamp("created_at").notNull(),
 		updatedAt: timestamp("updated_at")
 			.$onUpdate(() => new Date())

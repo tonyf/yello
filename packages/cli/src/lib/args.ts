@@ -1,5 +1,4 @@
 import { type ArgSchema, parseArgs } from "gunshi";
-import { identityRequirement } from "@/lib/command-roots";
 import { CliError } from "@/lib/json-output";
 
 type CliCommandShape = {
@@ -10,64 +9,49 @@ type CliCommandShape = {
 
 type ParsedToken = ReturnType<typeof parseArgs>[number];
 
-export type GlobalIdentity = {
-	argv: string[];
-	as?: string;
-};
+/** Declared on every command that can act as an agent; the value is read from the process-level handle. */
+export const asArg = {
+	type: "string",
+	description: "Agent identity to act as, in the form owner/agent",
+} as const satisfies ArgSchema;
 
+export type GlobalIdentity = { argv: string[]; as?: string };
+
+/** The handle named by `--as <handle>` or `--as=<handle>` at this position, and how many tokens it used. */
 function identityFlagAt(argv: string[], index: number): { consumed: number; value: string } | null {
 	const arg = argv[index] ?? "";
 	const inline = arg.startsWith("--as=") ? arg.slice("--as=".length) : undefined;
 	if (arg !== "--as" && inline === undefined) return null;
-	const value = inline ?? argv[index + 1];
-	if (!value?.trim() || (inline === undefined && value.startsWith("-"))) {
+	const value = (inline ?? argv[index + 1])?.trim();
+	if (!value || (inline === undefined && value.startsWith("-"))) {
 		throw new CliError("--as requires an agent handle in the form owner/agent.", "invalid_arguments");
 	}
-	return { consumed: inline === undefined ? 2 : 1, value: value.trim() };
+	return { consumed: inline === undefined ? 2 : 1, value };
 }
 
 /**
- * Extract `--as <handle>` before gunshi resolves the command. gunshi derives
- * the command name from positional tokens before it knows any option schema,
- * so a global option ahead of the command name has to be lifted out here.
+ * Move `--as <handle>` behind the command tokens. gunshi derives the command
+ * name from leading positionals before it knows any option schema, so the flag
+ * cannot precede the command name; once relocated, gunshi validates it like any
+ * declared option and rejects it on commands that never act as an agent.
  */
-export function extractGlobalIdentity(argv: string[]): GlobalIdentity {
+export function relocateIdentityFlag(argv: string[]): GlobalIdentity {
+	const end = argv.indexOf("--");
+	const head = end < 0 ? argv : argv.slice(0, end);
+	const tail = end < 0 ? [] : argv.slice(end);
 	const remaining: string[] = [];
 	let as: string | undefined;
-	let terminated = false;
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index] ?? "";
-		if (terminated) {
-			remaining.push(arg);
-			continue;
-		}
-		if (arg === "--") {
-			terminated = true;
-			remaining.push(arg);
-			continue;
-		}
-		const parsed = identityFlagAt(argv, index);
-		if (!parsed) {
-			remaining.push(arg);
+	for (let index = 0; index < head.length; index += 1) {
+		const flag = identityFlagAt(head, index);
+		if (!flag) {
+			remaining.push(head[index] ?? "");
 			continue;
 		}
 		if (as !== undefined) throw new CliError("Provide --as at most once.", "invalid_arguments");
-		as = parsed.value;
-		index += parsed.consumed - 1;
+		as = flag.value;
+		index += flag.consumed - 1;
 	}
-	return { argv: remaining, ...(as ? { as } : {}) };
-}
-
-const HELP_OR_VERSION = new Set(["--help", "-h", "--version", "-v"]);
-
-/** Reject `--as` on commands that never act as an agent. Missing identities are reported by the command itself. */
-export function assertIdentityCommand(argv: string[], as: string | undefined): void {
-	if (!as) return;
-	const path = argv.filter((arg) => !arg.startsWith("-")).slice(0, 2);
-	if (argv.length === 0 || HELP_OR_VERSION.has(argv[0] ?? "")) return;
-	if (identityRequirement(path) === "forbidden") {
-		throw new CliError(`--as is not available for \`yello ${path.join(" ")}\`.`, "invalid_arguments");
-	}
+	return as ? { argv: [...remaining, "--as", as, ...tail], as } : { argv };
 }
 
 export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {

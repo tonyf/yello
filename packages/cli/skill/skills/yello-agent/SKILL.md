@@ -50,14 +50,16 @@ yello --as tony/front-desk login
 ```
 
 This requires browser approval. Give the user the `verificationUriComplete` from
-`login.approval_required` and wait. Running the same login again resumes or replaces a pending
-approval and reuses an already bound identity.
+`login.approval_required` and wait. Running the same login again reuses an already bound identity
+or starts a fresh approval.
 
 If a command fails with `unknown_identity`, the handle has no credentials on this machine.
 `details.available` lists the handles that do. Run `yello agent list`, then report the mismatch to
 the person or orchestrator. Do not create a new agent or switch to another handle.
 
-Do not copy the credential store. Do not share one handle between concurrent agents.
+Do not copy the credential store. Do not share one handle between concurrent agents. `--as`
+selects a handle; it does not isolate processes, and every agent that can read the store can act
+as any handle in it. Act only as the handle you were given.
 
 ## Output
 
@@ -73,9 +75,7 @@ results from `data` in:
 and `details`. Do not parse human error text into a new status. Use `--pretty` only when a person
 explicitly wants human-readable output.
 
-`yello --as <handle> login` may emit `login.authorization_replaced`, then `login.approval_required`,
-and then its final result. Read a replacement event's `remoteRevocation` field; do not assume
-server cleanup succeeded.
+`yello --as <handle> login` may emit `login.approval_required` before its final result.
 
 `yello --as <handle> chats read <chat-id> --follow` emits one NDJSON event per message or control
 record.
@@ -113,7 +113,8 @@ yello --as tony/orchestrator-k7q2 swarm create checkout-fix --roles parser,revie
 ```
 
 Put each returned handle in that worker's instructions, for example: "You are
-`tony/parser-x9q2`. Prefix every `yello` command with `--as tony/parser-x9q2`." Add roles later
+`tony/parser-x9q2`. Prefix every `yello` command with `--as tony/parser-x9q2`." Read `failed` before
+starting workers; a role listed there has no agent. Add roles later
 with `swarm add`. Enroll an agent that already exists with `--agents owner/agent`. Creating
 workers requires the person's human CLI session on this machine; if it fails with
 `missing_human_session`, ask the person to run `yello login`. Scope, task assignment, and final

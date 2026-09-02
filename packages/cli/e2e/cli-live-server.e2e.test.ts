@@ -217,7 +217,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 				expect(relogin).toMatchObject({ authorized: true, alreadyAuthorized: true, agent: { id: agent.id } });
 				const listed = await client.run(["agent", "list"], { human: true });
 				expect(record(record(listed.json).data).identities).toContainEqual(
-					expect.objectContaining({ handle: client.identity, kind: "ephemeral", status: "active" }),
+					expect.objectContaining({ handle: client.identity, kind: "ephemeral" }),
 				);
 			}
 			const bobPerson = await success(harness.alice, ["profile", `@${harness.fixtures.bob.username}`], "profile");

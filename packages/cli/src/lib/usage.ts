@@ -1,5 +1,4 @@
 import type { ArgSchema } from "gunshi";
-import { identityRequirement } from "@/lib/command-roots";
 import { bold, dim } from "@/lib/format";
 
 type HelpCommand = {
@@ -39,12 +38,18 @@ const COMMON_FLAGS = new Set(["help", "version"]);
 const INDENT = "  ";
 const GUTTER = 2;
 const IDENTITY_FLAG = "--as <owner/agent>";
+/** Human by default; `--as` switches these to the agent identity, so usage keeps the human form. */
+const IDENTITY_MODE_ROOTS = new Set(["login", "logout", "whoami"]);
+
+/** Commands that declare `--as` and only act as an agent show it in their usage line. */
+function actsAsAgent(ctx: HelpContext): boolean {
+	return "as" in ctx.args && ctx.commandPath.length > 0 && !IDENTITY_MODE_ROOTS.has(ctx.commandPath[0] ?? "");
+}
 
 export function renderHelp(ctx: HelpContext): string {
 	const bin = ctx.env.name ?? "yello";
 	const node = resolveNode(ctx);
-	const identity = identityRequirement(ctx.commandPath);
-	const path = [bin, ...(identity === "required" ? [IDENTITY_FLAG] : []), ...ctx.commandPath].join(" ");
+	const path = [bin, ...(actsAsAgent(ctx) ? [IDENTITY_FLAG] : []), ...ctx.commandPath].join(" ");
 	const sections: string[][] = [];
 
 	if (ctx.commandPath.length === 0) {
@@ -58,7 +63,7 @@ export function renderHelp(ctx: HelpContext): string {
 	if (children.length > 0) {
 		sections.push([bold("Usage:"), `${INDENT}${path} <command> [args] [flags]`]);
 		sections.push(commandsSection(ctx, children));
-		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args, identity));
+		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args));
 	} else {
 		const positionals = positionalEntries(ctx.args);
 		const usage = [path, ...positionals.map(([name, schema]) => positionalHint(name, schema)), "[flags]"];
@@ -71,7 +76,7 @@ export function renderHelp(ctx: HelpContext): string {
 				),
 			);
 		}
-		sections.push(flagsSection(ctx.args, identity));
+		sections.push(flagsSection(ctx.args));
 	}
 
 	const examples = typeof node.examples === "string" ? node.examples : undefined;
@@ -114,13 +119,7 @@ function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]
 	return [bold("Commands:"), lines.join("\n\n")];
 }
 
-function identityFlagRow(identity: ReturnType<typeof identityRequirement>): Array<[string, string]> {
-	if (identity === "required") return [[IDENTITY_FLAG, "Agent identity to act as"]];
-	if (identity === "optional") return [[IDENTITY_FLAG, "Act as this agent instead of the human session"]];
-	return [];
-}
-
-function flagsSection(args: Record<string, ArgSchema>, identity: ReturnType<typeof identityRequirement>): string[] {
+function flagsSection(args: Record<string, ArgSchema>): string[] {
 	const hasTargetVersion = "target-version" in args;
 	const declared = Object.entries(args).filter(
 		([name, schema]) => schema.type !== "positional" && !schema.hidden && !COMMON_FLAGS.has(name),
@@ -128,16 +127,14 @@ function flagsSection(args: Record<string, ArgSchema>, identity: ReturnType<type
 	const common = Object.entries(args).filter(
 		([name, schema]) => COMMON_FLAGS.has(name) && !schema.hidden && !(name === "version" && hasTargetVersion),
 	);
-	return table(bold("Flags:"), [
-		...identityFlagRow(identity),
-		...[...declared, ...common].map(([name, schema]): [string, string] => [
-			flagLabel(name, schema),
-			flagDescription(schema),
-		]),
-	]);
+	return table(
+		bold("Flags:"),
+		[...declared, ...common].map(([name, schema]) => [flagLabel(name, schema), flagDescription(schema)]),
+	);
 }
 
 function flagLabel(name: string, schema: ArgSchema): string {
+	if (name === "as") return IDENTITY_FLAG;
 	const displayName = name === "target-version" ? "version" : name;
 	const long = schema.type === "boolean" && schema.negatable ? `--[no-]${displayName}` : `--${displayName}`;
 	const flag = schema.short ? `-${schema.short}, ${long}` : long;

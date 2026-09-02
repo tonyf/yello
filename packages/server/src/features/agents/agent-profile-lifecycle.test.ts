@@ -48,14 +48,11 @@ describe("agent profile lifecycle", () => {
 		return mocks.updateSet.mock.calls.map(([values]) => values as Record<string, unknown>);
 	}
 
-	it("retires swarm members, deletes other ephemeral profiles, and unbinds persistent profiles when a runtime is revoked", async () => {
+	it("deletes ephemeral profiles outside swarms and unbinds persistent profiles when a runtime is revoked", async () => {
 		await applyAgentProfileLifecycle({ type: "agent.revoked", agentId: crypto.randomUUID() });
 
 		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
-		expect(setCalls()).toEqual([
-			expect.objectContaining({ retiredAt: expect.any(Date) }),
-			expect.objectContaining({ agentAuthId: null }),
-		]);
+		expect(setCalls()).toEqual([expect.objectContaining({ agentAuthId: null })]);
 	});
 
 	it("keeps the swarm exemption in the delete condition", async () => {
@@ -73,7 +70,7 @@ describe("agent profile lifecycle", () => {
 		});
 
 		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
-		expect(setCalls()).toEqual([expect.objectContaining({ retiredAt: expect.any(Date) })]);
+		expect(setCalls()).toEqual([]);
 	});
 
 	it("retires every profile bound to a revoked host", async () => {
@@ -83,6 +80,6 @@ describe("agent profile lifecycle", () => {
 
 		expect(mocks.selectWhere).toHaveBeenCalledOnce();
 		expect(mocks.deleteWhere).toHaveBeenCalledOnce();
-		expect(setCalls()).toHaveLength(2);
+		expect(setCalls()).toHaveLength(1);
 	});
 });

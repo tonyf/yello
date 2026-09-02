@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, generateKeypair, type ProviderConfig } from "@auth/agent";
-import { acquireLoginLease, FileAgentStorage, identityKey } from "@/lib/agent-storage";
+import { AttemptStorage, acquireLoginLease, FileAgentStorage, identityKey } from "@/lib/agent-storage";
 
 async function fixtureConnection(agentId: string): Promise<AgentConnection> {
 	return {
@@ -42,7 +42,6 @@ describe("agent credential storage", () => {
 			await storage.setProviderConfig(provider.issuer, provider);
 			storage.setIdentity("tony/parser-x9q2", server, "agent-a", { name: "Parser", kind: "ephemeral" });
 
-			expect(storage.lastSetAgentId).toBe("agent-a");
 			expect(storage.getIdentity("tony/parser-x9q2", server)).toMatchObject({
 				agentId: "agent-a",
 				handle: "tony/parser-x9q2",
@@ -55,6 +54,45 @@ describe("agent credential storage", () => {
 			const state = JSON.parse(readFileSync(file, "utf8"));
 			expect(state.version).toBe(3);
 			expect(Object.keys(state.identities)).toEqual([identityKey("tony/parser-x9q2", server)]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("keeps an authorization attempt's connection in memory until it is committed", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-agent-attempt-"));
+		const file = join(root, "agent-auth", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			const attempt = new AttemptStorage(file);
+			const connection = await fixtureConnection("agent-attempt");
+
+			await attempt.setAgentConnection(connection.agentId, connection);
+			await attempt.setProviderConfig(provider.issuer, provider);
+
+			expect(await attempt.getAgentConnection(connection.agentId)).toEqual(connection);
+			expect(await storage.getAgentConnection(connection.agentId)).toBeNull();
+			expect(await storage.getProviderConfig(provider.issuer)).toEqual(provider);
+
+			storage.setAuthorizedIdentity("tony/parser", server, connection, {
+				name: "Parser",
+				kind: "ephemeral",
+			});
+
+			expect(await storage.getAgentConnection(connection.agentId)).toEqual(connection);
+			expect(storage.getIdentity("tony/parser", server)).toMatchObject({
+				agentId: connection.agentId,
+				name: "Parser",
+			});
+
+			const failedAttempt = new AttemptStorage(file);
+			const failedConnection = await fixtureConnection("agent-failed");
+			await failedAttempt.setAgentConnection(failedConnection.agentId, failedConnection);
+			await failedAttempt.deleteAgentConnection(failedConnection.agentId);
+
+			expect(await storage.getAgentConnection(connection.agentId)).toEqual(connection);
+			expect(storage.getIdentity("tony/parser", server)?.agentId).toBe(connection.agentId);
+			expect(await storage.getAgentConnection(failedConnection.agentId)).toBeNull();
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -74,61 +112,6 @@ describe("agent credential storage", () => {
 			storage.deleteIdentity("tony/front-desk", "https://a.example");
 			expect(storage.getIdentity("tony/front-desk", "https://a.example")).toBeNull();
 			expect(storage.getIdentity("tony/front-desk", "https://b.example")?.agentId).toBe("agent-b");
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	test("promotes a pending identity to active and aborts it with its connection", async () => {
-		const root = mkdtempSync(join(tmpdir(), "yello-pending-identity-"));
-		const file = join(root, "agent-auth", "state.json");
-		try {
-			const storage = new FileAgentStorage(file);
-			const candidate = await fixtureConnection("agent-candidate");
-			await storage.setAgentConnection(candidate.agentId, candidate);
-			const approvalExpiresAt = new Date(Date.now() + 60_000).toISOString();
-
-			storage.stagePendingIdentity("tony/front-desk", server, candidate.agentId, approvalExpiresAt);
-			expect(storage.getIdentity("tony/front-desk", server)).toMatchObject({
-				agentId: candidate.agentId,
-				pending: { approvalExpiresAt },
-			});
-
-			storage.setIdentity("tony/front-desk", server, candidate.agentId, { kind: "persistent" });
-			expect(storage.getIdentity("tony/front-desk", server)?.pending).toBeUndefined();
-
-			storage.stagePendingIdentity("tony/front-desk", server, candidate.agentId);
-			storage.abortPendingIdentity("tony/front-desk", server, candidate.agentId);
-			expect(storage.getIdentity("tony/front-desk", server)).toBeNull();
-			expect(await storage.getAgentConnection(candidate.agentId)).toBeNull();
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	test("tracks creations without a handle until the profile resolves", async () => {
-		const root = mkdtempSync(join(tmpdir(), "yello-pending-creation-"));
-		const file = join(root, "agent-auth", "state.json");
-		try {
-			const storage = new FileAgentStorage(file);
-			const connection = await fixtureConnection("agent-new");
-			await storage.setAgentConnection(connection.agentId, connection);
-
-			storage.stagePendingCreation("agent-new", server, "2026-01-01T00:10:00.000Z");
-			expect(storage.listPendingCreations(server)).toMatchObject([
-				{ agentId: "agent-new", approvalExpiresAt: "2026-01-01T00:10:00.000Z" },
-			]);
-			expect(storage.listPendingCreations("https://other.test")).toEqual([]);
-
-			storage.setIdentity("tony/worker-k7q2", server, "agent-new");
-			storage.clearPendingCreation("agent-new", false);
-			expect(storage.listPendingCreations(server)).toEqual([]);
-			expect(await storage.getAgentConnection("agent-new")).not.toBeNull();
-
-			storage.stagePendingCreation("agent-orphan", server);
-			await storage.setAgentConnection("agent-orphan", await fixtureConnection("agent-orphan"));
-			storage.clearPendingCreation("agent-orphan", true);
-			expect(await storage.getAgentConnection("agent-orphan")).toBeNull();
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

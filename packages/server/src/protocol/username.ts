@@ -17,6 +17,15 @@ export const Username = z
 
 export type Username = z.infer<typeof Username>;
 
+/** Swarm role labels: short, lowercase, and unique among a swarm's active members. */
+export const SwarmRole = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.min(1)
+	.max(32)
+	.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "Use lowercase letters, numbers, or hyphens");
+
 export function persistentAgentBindingMessage(username: string): string {
 	return `Bind this runtime to persistent profile "${username}".`;
 }

@@ -1,27 +1,25 @@
+import { SwarmRole } from "@yellobook/server/username";
 import { type AuthorizationOptions, authorizeAgent, resolveCapabilities } from "@/lib/agent-authorization";
-import type { AgentSelf } from "@/lib/api";
+import type { FileAgentStorage } from "@/lib/agent-storage";
 import { hasHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument } from "@/lib/json-output";
-import type { AgentRuntime } from "@/lib/runtime";
-import { requireAgentHandle } from "@/lib/runtime";
+import { type AgentRuntime, parseAgentHandle } from "@/lib/runtime";
 
 type SwarmSummary = Awaited<ReturnType<AgentRuntime["api"]["swarms"]>>["swarms"][number];
 export type SwarmRecord = SwarmSummary["swarm"];
-export type SwarmMemberView = Awaited<ReturnType<AgentRuntime["api"]["swarmMembers"]>>["members"][number];
+export type SwarmMemberView = Awaited<ReturnType<AgentRuntime["api"]["swarm"]>>["members"][number];
 
-const ROLE_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-
-/** Split a repeatable, comma-separated flag into trimmed, non-empty values. */
+/** Split a repeatable, comma-separated flag into trimmed, distinct values. */
 export function splitList(values: string[] | undefined): string[] {
 	return [...new Set((values ?? []).flatMap((value) => value.split(/[\s,]+/)).filter(Boolean))];
 }
 
 export function normalizeRole(value: string): string {
-	const role = value.trim().toLowerCase();
-	if (!ROLE_PATTERN.test(role) || role.length > 32) {
+	const role = SwarmRole.safeParse(value);
+	if (!role.success) {
 		throw new CliError(`Role "${value}" must use lowercase letters, numbers, or hyphens.`, "invalid_arguments");
 	}
-	return role;
+	return role.data;
 }
 
 /** Display name for a worker created from a role label. */
@@ -39,30 +37,22 @@ export function roleDisplayName(role: string): string {
  */
 export async function resolveSwarm(runtime: AgentRuntime, name: string | undefined): Promise<SwarmSummary> {
 	const { swarms } = await runtime.api.swarms("active");
-	if (name) {
-		const wanted = name.trim().toLowerCase();
-		const match = swarms.find((entry) => entry.swarm.name === wanted || entry.swarm.id === wanted);
-		if (!match) {
-			throw new CliError(
-				`${runtime.agent.handle} is not a member of an active swarm named "${name}".`,
-				"swarm_not_found",
-				undefined,
-				{
-					available: swarms.map((entry) => entry.swarm.name),
-				},
-			);
-		}
-		return match;
+	const available = swarms.map((entry) => entry.swarm.name);
+	const wanted = name?.trim().toLowerCase();
+	const match = wanted ? swarms.find((entry) => entry.swarm.name === wanted || entry.swarm.id === wanted) : undefined;
+	if (match) return match;
+	if (wanted || swarms.length === 0) {
+		const which = wanted ? `an active swarm named "${name}"` : "any active swarm";
+		throw new CliError(`${runtime.agent.handle} is not a member of ${which}.`, "swarm_not_found", undefined, {
+			available,
+		});
 	}
 	if (swarms.length === 1 && swarms[0]) return swarms[0];
-	if (swarms.length === 0) {
-		throw new CliError(`${runtime.agent.handle} is not a member of any active swarm.`, "swarm_not_found");
-	}
 	throw new CliError(
-		`${runtime.agent.handle} belongs to several swarms; name one: ${swarms.map((entry) => entry.swarm.name).join(", ")}.`,
+		`${runtime.agent.handle} belongs to several swarms; name one: ${available.join(", ")}.`,
 		"swarm_ambiguous",
 		undefined,
-		{ available: swarms.map((entry) => entry.swarm.name) },
+		{ available },
 	);
 }
 
@@ -71,23 +61,8 @@ export function requireOrchestrator(entry: SwarmSummary, handle: string): void {
 	throw new CliError(`${handle} is not an orchestrator of ${entry.swarm.name}.`, "not_swarm_orchestrator");
 }
 
-export type MemberAddition = {
-	handle: string;
-	role: string;
-	kind: "worker" | "orchestrator";
-	created: boolean;
-};
-
-export type MemberFailure = {
-	role?: string;
-	handle?: string;
-	error: ReturnType<typeof errorDocument>["error"];
-};
-
-export type AddMembersResult = {
-	members: MemberAddition[];
-	failed: MemberFailure[];
-};
+export type MemberAddition = { handle: string; role: string; kind: "worker"; created: boolean };
+export type MemberFailure = { role?: string; handle?: string; error: ReturnType<typeof errorDocument>["error"] };
 
 type AddMembersInput = {
 	runtime: AgentRuntime;
@@ -98,47 +73,32 @@ type AddMembersInput = {
 	authorization: Omit<AuthorizationOptions, "command" | "capabilities">;
 };
 
-async function createWorker(
-	input: AddMembersInput,
-	role: string,
-): Promise<{ agent: AgentSelf; created: boolean } | { error: unknown }> {
+async function createWorker(input: AddMembersInput, role: string): Promise<MemberAddition> {
 	const current = input.existing.find((member) => member.role === role && member.status === "active");
-	if (current) return { agent: { handle: current.handle } as AgentSelf, created: false };
-	try {
-		const authorized = await authorizeAgent(
-			{ ...input.authorization, command: "swarm.add", capabilities: resolveCapabilities(undefined) },
-			{ mode: "create", name: roleDisplayName(role), swarm: { id: input.swarm.id, role } },
-		);
-		return { agent: authorized.agent, created: true };
-	} catch (error) {
-		return { error };
-	}
+	if (current) return { handle: current.handle, role, kind: "worker", created: false };
+	const authorized = await authorizeAgent(
+		{ ...input.authorization, command: "swarm.add", capabilities: resolveCapabilities(undefined) },
+		{ mode: "create", name: roleDisplayName(role), swarm: { id: input.swarm.id, role } },
+	);
+	return { handle: authorized.agent.handle, role, kind: "worker", created: true };
 }
 
-async function enrollExisting(
-	input: AddMembersInput,
-	handle: string,
-): Promise<{ handle: string; role: string; created: boolean } | { error: unknown }> {
-	try {
-		const target = requireAgentHandle(handle);
-		const profile = await input.runtime.api.profile(`${target.owner}/${target.username}`);
-		if (!("agent" in profile)) throw new CliError(`${handle} was not found.`, "agent_not_found");
-		const result = await input.runtime.api.enrollSwarmMember(input.swarm.id, {
-			agentProfileId: profile.agent.agentId,
-			role: normalizeRole(target.username),
-		});
-		return { handle: result.member.handle, role: result.member.role, created: result.created };
-	} catch (error) {
-		return { error };
+async function enrollExisting(input: AddMembersInput, handle: string): Promise<MemberAddition> {
+	const target = parseAgentHandle(handle);
+	if (target.owner !== input.runtime.identity.owner) {
+		throw new CliError(`${target.handle} belongs to another owner.`, "not_owned");
 	}
+	const { member, created } = await input.runtime.api.enrollSwarmMember(input.swarm.id, target.username);
+	return { handle: member.handle, role: member.role, kind: "worker", created };
 }
 
 /**
  * Add workers one at a time so a failure part way leaves a consistent swarm.
  * Roles mint new ephemeral agents under the human session; handles enroll
- * agents that already exist.
+ * agents that already exist. Partial success returns both lists; when nothing
+ * requested could be added the command fails so an orchestrator cannot miss it.
  */
-export async function addSwarmMembers(input: AddMembersInput): Promise<AddMembersResult> {
+export async function addSwarmMembers(input: AddMembersInput) {
 	const members: MemberAddition[] = [];
 	const failed: MemberFailure[] = [];
 	if (input.roles.length > 0 && !(await hasHumanSession(input.runtime.serverUrl))) {
@@ -148,14 +108,42 @@ export async function addSwarmMembers(input: AddMembersInput): Promise<AddMember
 		);
 	}
 	for (const role of input.roles) {
-		const outcome = await createWorker(input, role);
-		if ("error" in outcome) failed.push({ role, error: errorDocument(outcome.error).error });
-		else members.push({ handle: outcome.agent.handle, role, kind: "worker", created: outcome.created });
+		await createWorker(input, role).then(
+			(member) => members.push(member),
+			(error) => failed.push({ role, error: errorDocument(error).error }),
+		);
 	}
 	for (const handle of input.agents) {
-		const outcome = await enrollExisting(input, handle);
-		if ("error" in outcome) failed.push({ handle, error: errorDocument(outcome.error).error });
-		else members.push({ handle: outcome.handle, role: outcome.role, kind: "worker", created: outcome.created });
+		await enrollExisting(input, handle).then(
+			(member) => members.push(member),
+			(error) => failed.push({ handle, error: errorDocument(error).error }),
+		);
+	}
+	if (members.length === 0 && failed.length > 0) {
+		throw new CliError("None of the requested members could be added.", "swarm_members_failed", undefined, {
+			swarm: input.swarm,
+			failed,
+		});
 	}
 	return { members, failed };
+}
+
+/**
+ * Forget local credentials for workers the swarm created. The server revoked
+ * their runtimes with the membership change; this is cleanup only.
+ */
+export async function forgetCreatedWorkers(
+	storage: FileAgentStorage,
+	serverUrl: string,
+	members: SwarmMemberView[],
+): Promise<string[]> {
+	const forgotten: string[] = [];
+	for (const member of members) {
+		if (!member.createdBySwarm || member.kind !== "worker") continue;
+		const identity = storage.getIdentity(member.handle, serverUrl);
+		if (!identity) continue;
+		await storage.deleteAgentConnection(identity.agentId);
+		forgotten.push(member.handle);
+	}
+	return forgotten;
 }

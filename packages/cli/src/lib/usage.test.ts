@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { asArg } from "@/lib/args";
 import type { HelpContext } from "@/lib/usage";
 import { renderHelp } from "@/lib/usage";
 
@@ -68,9 +69,10 @@ function context(overrides: Partial<HelpContext>): HelpContext {
 
 describe("renderHelp", () => {
 	test("root help documents the identity flag once", () => {
-		const help = renderHelp(context({}));
+		const help = renderHelp(context({ args: { as: asArg, ...commonArgs } }));
 
-		expect(help).toContain("--as <owner/agent>  Act as this agent instead of the human session");
+		expect(help.match(/--as <owner\/agent>/g)).toHaveLength(1);
+		expect(help).toContain("--as <owner/agent>  Agent identity to act as, in the form owner/agent");
 	});
 
 	test("agent-only help puts the identity flag in usage and flags", () => {
@@ -82,6 +84,7 @@ describe("renderHelp", () => {
 				args: {
 					chat: { type: "positional", description: "Chat ID" },
 					message: { type: "positional", description: "Message" },
+					as: asArg,
 					...commonArgs,
 				},
 			}),
@@ -98,13 +101,13 @@ describe("renderHelp", () => {
 				name: "whoami",
 				description: "Show current session info",
 				commandPath: ["whoami"],
-				args: { ...commonArgs },
+				args: { as: asArg, ...commonArgs },
 			}),
 		);
 
 		expect(help).toContain("yello whoami [flags]");
 		expect(help).not.toContain("yello --as <owner/agent> whoami");
-		expect(help).toContain("--as <owner/agent>  Act as this agent instead of the human session");
+		expect(help).toContain("--as <owner/agent>  Agent identity to act as");
 		expect(help).toContain("$ yello --as tony/parser-x9q2 whoami");
 	});
 

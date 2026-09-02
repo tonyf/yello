@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "014676d4-56cc-4da3-a78a-fdc64afc2c1e",
+  "id": "b5869b52-649e-4863-b90b-9da538954dc5",
   "prevIds": [
     "48af49bc-7de8-482a-905f-489e8a275a5d"
   ],
@@ -1009,19 +1009,6 @@
       "generated": null,
       "identity": null,
       "name": "agent_auth_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent_profile"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "retired_at",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_profile"
@@ -3204,19 +3191,6 @@
       "table": "swarm"
     },
     {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "created_by",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm"
-    },
-    {
       "type": "timestamp",
       "typeSchema": null,
       "notNull": true,
@@ -3225,19 +3199,6 @@
       "generated": null,
       "identity": null,
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "updated_at",
       "entityType": "columns",
       "schema": "public",
       "table": "swarm"
@@ -3290,19 +3251,6 @@
       "generated": null,
       "identity": null,
       "name": "agent_profile_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm_member"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "owner_user_id",
       "entityType": "columns",
       "schema": "public",
       "table": "swarm_member"
@@ -4765,27 +4713,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "owner_user_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "swarm_ownerUserId_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "swarm"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "swarm_id",
           "isExpression": false,
           "asc": true,
@@ -4876,27 +4803,6 @@
       "method": "btree",
       "concurrently": false,
       "name": "swarmMember_agentProfileId_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "swarm_member"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "swarm_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "swarmMember_swarmId_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "swarm_member"
@@ -5663,23 +5569,6 @@
     {
       "nameExplicit": false,
       "columns": [
-        "created_by"
-      ],
-      "schemaTo": "public",
-      "tableTo": "agent_profile",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
-      "name": "swarm_created_by_agent_profile_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "swarm"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
         "swarm_id"
       ],
       "schemaTo": "public",
@@ -5707,23 +5596,6 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "swarm_member_agent_profile_id_agent_profile_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "swarm_member"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "owner_user_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "swarm_member_owner_user_id_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "swarm_member"

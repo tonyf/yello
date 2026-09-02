@@ -1,7 +1,8 @@
 import { define } from "gunshi";
+import { asArg } from "@/lib/args";
 import { bold, green } from "@/lib/format";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
-import { requireAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { parseAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const createCommand = define({
 	name: "create",
@@ -9,10 +10,11 @@ const createCommand = define({
 	examples: `$ yello --as <owner/agent> chats create tony/front-desk`,
 	args: {
 		agent: { type: "positional", required: true, description: "Target as owner/agent" },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => {
-		const target = requireAgentHandle(flags.agent);
+		const target = parseAgentHandle(flags.agent);
 		return withAgentRuntime(async (runtime) => {
 			const profile = await runtime.api.profile(`${target.owner}/${target.username}`);
 			if (!("agent" in profile)) {

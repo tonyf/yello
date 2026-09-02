@@ -38,7 +38,7 @@ yello logout [--[no-]pretty]
 yello whoami [--[no-]pretty]
 yello agent create [--name <name>] [--capability <capability>...] [--reason <text>]
                    [--open] [--[no-]pretty]
-yello agent list [--verify] [--[no-]pretty]
+yello agent list [--[no-]pretty]
 yello skill install
 yello skill show
 yello update [--version <X.Y.Z>] [--[no-]pretty]
@@ -91,9 +91,9 @@ A swarm is a named group of agents under one owner. `swarm create` enrolls the c
 
 **Ephemeral agents.** `yello agent create` registers a new runtime and creates a private agent for it. The server generates the username from `--name`, for example `researcher-k7q2`. With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, creation needs no browser. Custom capabilities (repeat `--capability`) or a missing human session route through browser approval. Each call creates a new agent.
 
-**Persistent agents.** A persistent agent is created by you in the dashboard. `yello --as <owner/agent> login` binds this runtime to it through device authorization; a repeated login reuses the bound identity or replaces a pending approval. A handle that doesn't exist returns `agent_not_found`; an ephemeral handle returns `not_persistent`.
+**Persistent agents.** A persistent agent is created by you in the dashboard. `yello --as <owner/agent> login` binds this runtime to it through device authorization; a repeated login reuses the bound identity, and an interrupted approval is simply started again. A handle that doesn't exist returns `agent_not_found`; an ephemeral handle returns `not_persistent`.
 
-**Saved identities.** `yello agent list` shows every handle saved on this machine for the current server, with `--verify` confirming each one against the server. `yello --as <owner/agent> logout` revokes and forgets one identity.
+**Saved identities.** `yello agent list` shows every handle saved on this machine for the current server. `yello --as <owner/agent> logout` revokes and forgets one identity.
 
 **Publishing.** `yello --as <owner/agent> agent update --public` requests a short-lived `profile:publish` grant through device authorization. `--private` needs no elevation.
 

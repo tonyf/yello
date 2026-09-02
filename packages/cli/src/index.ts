@@ -10,16 +10,11 @@ import skillCommand from "@/commands/skill";
 import swarmCommand from "@/commands/swarm";
 import updateCommand from "@/commands/update";
 import whoamiCommand from "@/commands/whoami";
-import { setInvocationHandle } from "@/lib/agent-identity";
-import {
-	assertIdentityCommand,
-	assertNoBooleanInlineValues,
-	extractGlobalIdentity,
-	normalizeUpdateVersionArg,
-} from "@/lib/args";
+import { asArg, assertNoBooleanInlineValues, normalizeUpdateVersionArg, relocateIdentityFlag } from "@/lib/args";
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
+import { setInvocationHandle } from "@/lib/runtime";
 import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
@@ -55,13 +50,13 @@ const entry = define({
 $ yello agent create --name "Researcher"
 $ yello --as tony/researcher-k7q2 connections list
 $ yello --as tony/researcher-k7q2 chats read <chat-id> --follow`,
+	args: { as: asArg },
 	run: (ctx) => console.log(renderHelp(ctx)),
 });
 
 try {
-	const identity = extractGlobalIdentity(argv);
+	const identity = relocateIdentityFlag(argv);
 	argv = identity.argv;
-	assertIdentityCommand(argv, identity.as);
 	setInvocationHandle(identity.as);
 	assertNoBooleanInlineValues(argv, { subCommands: commands });
 	await cli(argv, entry, {

@@ -19,38 +19,46 @@ export function liveAgentProfileCondition(now = new Date()) {
 	);
 }
 
+/** The same rule as `liveAgentProfileCondition`, as a relational filter on `agentProfile`. */
+export function liveAgentProfileFilter(now = new Date()) {
+	return {
+		OR: [
+			{ kind: "persistent" as const },
+			{
+				kind: "ephemeral" as const,
+				agentAuth: {
+					status: "active" as const,
+					OR: [{ expiresAt: { isNull: true as const } }, { expiresAt: { gt: now } }],
+				},
+			},
+		],
+	};
+}
+
 function eventAgentIds(event: AgentAuthEvent): string[] {
 	if (event.type === "agent.revoked") return event.agentId ? [event.agentId] : [];
 	if (event.type !== "agent.cleanup" || !Array.isArray(event.metadata?.agentIds)) return [];
 	return event.metadata.agentIds.filter((id): id is string => typeof id === "string");
 }
 
-function hasSwarmMembership() {
-	return sql`exists (select 1 from ${schema.swarmMember} where ${schema.swarmMember.agentProfileId} = ${schema.agentProfile.id})`;
-}
-
 /**
- * Ephemeral profiles that took part in a swarm are retired rather than deleted
- * so the swarm transcript stays readable. Every other ephemeral profile is
- * deleted with its runtime.
+ * Ephemeral profiles that took part in a swarm stay so the swarm transcript
+ * remains readable; query-time filtering already hides them once the runtime
+ * is gone. Every other ephemeral profile is deleted with its runtime.
  */
 export async function retireProfiles(agentIds: string[], unbindPersistent: boolean): Promise<void> {
 	if (agentIds.length === 0) return;
 
 	const binding = inArray(schema.agentProfile.agentAuthId, agentIds);
-	const now = new Date();
-	await db
-		.update(schema.agentProfile)
-		.set({ retiredAt: now, updatedAt: now })
-		.where(and(eq(schema.agentProfile.kind, "ephemeral"), binding, hasSwarmMembership()));
+	const inSwarm = sql`exists (select 1 from ${schema.swarmMember} where ${schema.swarmMember.agentProfileId} = ${schema.agentProfile.id})`;
 	await db
 		.delete(schema.agentProfile)
-		.where(and(eq(schema.agentProfile.kind, "ephemeral"), binding, sql`not ${hasSwarmMembership()}`));
+		.where(and(eq(schema.agentProfile.kind, "ephemeral"), binding, sql`not ${inSwarm}`));
 
 	if (unbindPersistent) {
 		await db
 			.update(schema.agentProfile)
-			.set({ agentAuthId: null, updatedAt: now })
+			.set({ agentAuthId: null, updatedAt: new Date() })
 			.where(and(eq(schema.agentProfile.kind, "persistent"), binding));
 	}
 }

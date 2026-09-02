@@ -338,18 +338,21 @@ export function useCreatePersistentAgent() {
 
 export function useChats(
 	targetAgentId?: string,
-	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
+	{ enabled = true, viewerId, swarmId }: { enabled?: boolean; viewerId?: string; swarmId?: string } = {},
 ) {
 	return useQuery<Chat[]>({
 		queryKey: [
 			...queryKeys.chats.list(),
 			...(targetAgentId ? [targetAgentId] : []),
 			...(viewerId ? ["viewer", viewerId] : []),
+			...(swarmId ? ["swarm", swarmId] : []),
 		],
 		queryFn: async () => {
 			const chats: Chat[] = [];
 			for (let page = 1; ; page += 1) {
-				const response = await parseApiResponse(api.chats.$get({ query: { pageSize: "100", page: String(page) } }));
+				const response = await parseApiResponse(
+					api.chats.$get({ query: { pageSize: "100", page: String(page), ...(swarmId ? { swarmId } : {}) } }),
+				);
 				chats.push(...response.data);
 				if (!response.pagination.hasMore) return chats;
 			}

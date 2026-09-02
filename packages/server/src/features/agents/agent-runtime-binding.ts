@@ -6,7 +6,7 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
 import { and, eq, isNull } from "drizzle-orm";
-import { allocateEphemeralUsername } from "./ephemeral-username";
+import { allocateUsername } from "./usernames";
 
 type ApproveDeviceRuntimeInput = {
 	headers: Headers;
@@ -203,7 +203,7 @@ export async function activateEphemeralAgentRuntime(
 	if (!approved.ok) return approved;
 
 	const now = new Date();
-	const username = input.username ?? (await allocateEphemeralUsername(db, input.userId, approved.runtime.name));
+	const username = input.username ?? (await allocateUsername(db, input.userId, approved.runtime.name));
 	const [created] = await db
 		.insert(schema.agentProfile)
 		.values({
@@ -253,6 +253,15 @@ async function revokePreviousRuntime(input: BindPersistentAgentInput, agentAuthI
 	}
 }
 
+type DeviceApproval = Awaited<ReturnType<typeof findDeviceApproval>>;
+
+function usableDeviceApproval(approval: DeviceApproval): NonNullable<DeviceApproval> | null {
+	if (!approval?.agentId) return null;
+	if (approval.status !== "pending" && approval.status !== "approved") return null;
+	if (approval.status === "pending" && approval.expiresAt.getTime() <= Date.now()) return null;
+	return approval;
+}
+
 export async function bindPersistentAgentRuntime(
 	input: BindPersistentAgentInput,
 ): Promise<LifecycleResult<{ profile: AgentProfile }>> {
@@ -267,12 +276,8 @@ export async function bindPersistentAgentRuntime(
 		return lifecycleFailure("not_persistent", "Only persistent agents can be bound", 409);
 	}
 
-	const approval = await findDeviceApproval(input);
-	if (
-		!approval?.agentId ||
-		(approval.status !== "pending" && approval.status !== "approved") ||
-		(approval.status === "pending" && approval.expiresAt.getTime() <= Date.now())
-	) {
+	const approval = usableDeviceApproval(await findDeviceApproval(input));
+	if (!approval) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
 	}
 	if (approval.bindingMessage !== persistentAgentBindingMessage(target.username)) {

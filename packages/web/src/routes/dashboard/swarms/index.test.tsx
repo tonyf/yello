@@ -30,9 +30,7 @@ const swarms: SwarmSummary[] = [
 			ownerUserId: "user-1",
 			name: "checkout-fix",
 			status: "active",
-			createdBy: "profile-orchestrator",
 			createdAt: "2026-09-01T18:45:00.000Z",
-			updatedAt: "2026-09-01T18:45:00.000Z",
 			endedAt: null,
 		},
 		membership: null,
@@ -43,9 +41,7 @@ const swarms: SwarmSummary[] = [
 			ownerUserId: "user-1",
 			name: "docs-sweep",
 			status: "ended",
-			createdBy: null,
 			createdAt: "2026-08-30T10:00:00.000Z",
-			updatedAt: "2026-08-31T10:00:00.000Z",
 			endedAt: "2026-08-31T10:00:00.000Z",
 		},
 		membership: null,
@@ -54,6 +50,8 @@ const swarms: SwarmSummary[] = [
 
 const members: SwarmMember[] = [
 	{
+		id: "member-orchestrator",
+		swarmId: "00000000-0000-4000-8000-000000000010",
 		agentProfileId: "profile-orchestrator",
 		handle: "tony/orchestrator-k7q2",
 		username: "orchestrator-k7q2",
@@ -64,9 +62,11 @@ const members: SwarmMember[] = [
 		status: "active",
 		createdBySwarm: false,
 		joinedAt: "2026-09-01T18:45:00.000Z",
-		retiredAt: null,
+		removedAt: null,
 	},
 	{
+		id: "member-parser",
+		swarmId: "00000000-0000-4000-8000-000000000010",
 		agentProfileId: "profile-parser",
 		handle: "tony/parser-x9q2",
 		username: "parser-x9q2",
@@ -77,7 +77,7 @@ const members: SwarmMember[] = [
 		status: "active",
 		createdBySwarm: true,
 		joinedAt: "2026-09-01T18:46:00.000Z",
-		retiredAt: "2026-09-01T19:00:00.000Z",
+		removedAt: null,
 	},
 ];
 
@@ -102,13 +102,12 @@ describe("swarms table", () => {
 });
 
 describe("swarm members table", () => {
-	test("shows handles, roles, and retirement, and offers removal only for active workers", () => {
+	test("shows handles and roles, and offers removal only for active workers", () => {
 		const onRemove = vi.fn();
 		render(<SwarmMembersTable canManage members={members} onRemove={onRemove} />);
 		expect(screen.getByText("tony/orchestrator-k7q2")).toBeInTheDocument();
 		expect(screen.getByText("tony/parser-x9q2")).toBeInTheDocument();
 		expect(screen.getByText("orchestrator", { selector: "span[data-slot='badge']" })).toBeInTheDocument();
-		expect(screen.getByText("retired")).toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
 	});
 

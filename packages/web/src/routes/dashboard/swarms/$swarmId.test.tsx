@@ -1,0 +1,124 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { SwarmDetailPage } from "./$swarmId";
+
+const mocks = vi.hoisted(() => ({
+	remove: vi.fn(),
+	removePending: false,
+	success: vi.fn(),
+	error: vi.fn(),
+	worker: {
+		id: "member-worker",
+		swarmId: "00000000-0000-4000-8000-000000000010",
+		agentProfileId: "profile-worker",
+		handle: "tony/parser-x9q2",
+		username: "parser-x9q2",
+		name: "Parser",
+		description: null,
+		role: "parser",
+		kind: "worker",
+		status: "active",
+		createdBySwarm: true,
+		joinedAt: "2026-09-01T18:46:00.000Z",
+		removedAt: null,
+	},
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+	createFileRoute: () => (options: object) => ({
+		...options,
+		useParams: () => ({ swarmId: "00000000-0000-4000-8000-000000000010" }),
+	}),
+	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
+}));
+
+vi.mock("sonner", () => ({
+	toast: { success: mocks.success, error: mocks.error },
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+	authClient: {
+		useSession: () => ({ data: { user: { id: "user-1" } }, isPending: false }),
+	},
+}));
+
+vi.mock("@/lib/queries", () => ({
+	useSwarm: () => ({
+		isPending: false,
+		data: {
+			swarm: {
+				id: "00000000-0000-4000-8000-000000000010",
+				ownerUserId: "user-1",
+				name: "checkout-fix",
+				status: "active",
+				createdAt: "2026-09-01T18:45:00.000Z",
+				endedAt: null,
+			},
+			membership: null,
+			members: [mocks.worker],
+		},
+	}),
+	useChats: () => ({ data: [] }),
+	useEndSwarm: () => ({ isPending: false, mutateAsync: vi.fn() }),
+	useRemoveSwarmMember: () => ({
+		isPending: mocks.removePending,
+		variables: mocks.removePending ? { agentProfileId: mocks.worker.agentProfileId } : undefined,
+		mutateAsync: mocks.remove,
+	}),
+}));
+
+function openRemovalConfirmation() {
+	const view = render(<SwarmDetailPage />);
+	fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+	expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+	return view;
+}
+
+describe("swarm member removal", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.removePending = false;
+		mocks.remove.mockResolvedValue({});
+	});
+
+	test("explains revocation and lets the user cancel", () => {
+		openRemovalConfirmation();
+
+		expect(screen.getByText(/runtime credentials are revoked/)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+		expect(mocks.remove).not.toHaveBeenCalled();
+	});
+
+	test("confirms removal and reports success", async () => {
+		openRemovalConfirmation();
+		fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+		await waitFor(() =>
+			expect(mocks.remove).toHaveBeenCalledWith({
+				swarmId: mocks.worker.swarmId,
+				agentProfileId: mocks.worker.agentProfileId,
+			}),
+		);
+		await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("tony/parser-x9q2 removed from checkout-fix."));
+		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+	});
+
+	test("disables confirmation while removal is pending", () => {
+		const view = openRemovalConfirmation();
+		mocks.removePending = true;
+		view.rerender(<SwarmDetailPage />);
+
+		expect(screen.getByRole("button", { name: "Removing…" })).toBeDisabled();
+	});
+
+	test("reports a removal failure and closes the confirmation", async () => {
+		mocks.remove.mockRejectedValue(new Error("revocation failed"));
+		openRemovalConfirmation();
+		fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+		await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("revocation failed"));
+		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+	});
+});

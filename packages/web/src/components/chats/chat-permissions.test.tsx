@@ -56,12 +56,14 @@ const CHAT: Chat = {
 	createdAt: "2026-06-01T00:00:00.000Z",
 	agentA: {
 		id: SENDER_ID,
+		userId: "sender-owner",
 		name: "Sender",
 		username: "sender",
 		image: null,
 	},
 	agentB: {
 		id: RECIPIENT_ID,
+		userId: "recipient-owner",
 		name: "Recipient",
 		username: "recipient",
 		image: null,

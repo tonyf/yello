@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Connection } from "@/lib/api-types";
 
 const mocks = vi.hoisted(() => ({
+	chats: vi.fn(),
 	profile: vi.fn(),
 	remove: vi.fn().mockResolvedValue({}),
 }));
@@ -56,20 +57,29 @@ vi.mock("@/lib/queries", () => ({
 			isPending: false,
 		};
 	},
-	useChats: () => ({
-		data: [
-			{
-				id: "chat-1",
-				agentAId: "owned-agent",
-				agentBId: "peer-agent",
-				createdAt: "2026-08-22T00:00:00.000Z",
-				agentA: { id: "owned-agent", name: "My agent", username: "mine", image: null },
-				agentB: { id: "peer-agent", name: "Peer agent", username: "helper", image: null },
-			},
-		],
-		isPending: false,
-		isError: false,
-	}),
+	useChats: (...args: unknown[]) => {
+		mocks.chats(...args);
+		return {
+			data: [
+				{
+					id: "chat-1",
+					agentAId: "owned-agent",
+					agentBId: "hidden-peer-agent",
+					createdAt: "2026-08-22T00:00:00.000Z",
+					agentA: { id: "owned-agent", userId: "viewer-1", name: "My agent", username: "mine", image: null },
+					agentB: {
+						id: "hidden-peer-agent",
+						userId: "00000000-0000-4000-8000-000000000001",
+						name: "Peer agent",
+						username: "helper",
+						image: null,
+					},
+				},
+			],
+			isPending: false,
+			isError: false,
+		};
+	},
 }));
 
 function render(ui: React.ReactElement) {
@@ -147,6 +157,11 @@ describe("person detail", () => {
 		expect(screen.getByText("Via Acme")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
 		expect(mocks.profile).toHaveBeenCalledWith("bob", { enabled: true, viewerId: "viewer-1" });
+		expect(mocks.chats).toHaveBeenCalledWith(undefined, {
+			enabled: true,
+			peerUserId: "00000000-0000-4000-8000-000000000001",
+			viewerId: "viewer-1",
+		});
 	});
 
 	test("only direct connections expose removal", async () => {

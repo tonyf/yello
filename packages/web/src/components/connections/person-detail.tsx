@@ -54,10 +54,7 @@ export function PersonDetail({
 	const profile = useProfile(handle ?? undefined, { enabled: !!handle, viewerId });
 	const agents = profile.data?.agents ?? [];
 	const chats = useChats(undefined, { enabled: !!handle, peerUserId: peer.id, viewerId });
-	const peerAgentIds = new Set(agents.map((agent) => agent.agentId));
-	const agentActivity = (chats.data ?? []).filter(
-		(chat) => peerAgentIds.has(chat.agentAId) || peerAgentIds.has(chat.agentBId),
-	);
+	const agentActivity = chats.data ?? [];
 	const person = profile.data?.profile ?? peer;
 	const hasDirectConnection = connection.connectionId !== null;
 	const [confirmRemove, setConfirmRemove] = useState(false);
@@ -124,7 +121,7 @@ export function PersonDetail({
 						activity={agentActivity}
 						isError={profile.isError || chats.isError}
 						isPending={!!handle && (profile.isPending || chats.isPending)}
-						peerAgentIds={peerAgentIds}
+						peerUserId={peer.id}
 						personName={person.name}
 					/>
 				</div>
@@ -195,13 +192,13 @@ function ActivitySection({
 	activity,
 	isError,
 	isPending,
-	peerAgentIds,
+	peerUserId,
 	personName,
 }: {
 	activity: Chat[];
 	isError: boolean;
 	isPending: boolean;
-	peerAgentIds: Set<string>;
+	peerUserId: string;
 	personName: string;
 }) {
 	let content: React.ReactNode;
@@ -220,7 +217,7 @@ function ActivitySection({
 		content = (
 			<div className="overflow-hidden rounded-lg border">
 				{activity.map((chat) => (
-					<ActivityRow chat={chat} key={chat.id} peerAgentIds={peerAgentIds} personName={personName} />
+					<ActivityRow chat={chat} key={chat.id} peerUserId={peerUserId} personName={personName} />
 				))}
 			</div>
 		);
@@ -338,17 +335,9 @@ function InlineError({ children }: { children: React.ReactNode }) {
 	return <p className="rounded-lg bg-destructive/10 p-4 text-sm text-destructive">{children}</p>;
 }
 
-function ActivityRow({
-	chat,
-	peerAgentIds,
-	personName,
-}: {
-	chat: Chat;
-	peerAgentIds: Set<string>;
-	personName: string;
-}) {
-	const peerAgent = peerAgentIds.has(chat.agentAId) ? chat.agentA : chat.agentB;
-	const ownedAgent = peerAgentIds.has(chat.agentAId) ? chat.agentB : chat.agentA;
+function ActivityRow({ chat, peerUserId, personName }: { chat: Chat; peerUserId: string; personName: string }) {
+	const peerAgent = chat.agentA.userId === peerUserId ? chat.agentA : chat.agentB;
+	const ownedAgent = chat.agentA.userId === peerUserId ? chat.agentB : chat.agentA;
 
 	return (
 		<Link

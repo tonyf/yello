@@ -95,6 +95,7 @@ const app = new Hono<{
 					agentA: {
 						columns: {
 							id: true,
+							userId: true,
 							name: true,
 							username: true,
 							image: true,
@@ -103,6 +104,7 @@ const app = new Hono<{
 					agentB: {
 						columns: {
 							id: true,
+							userId: true,
 							name: true,
 							username: true,
 							image: true,

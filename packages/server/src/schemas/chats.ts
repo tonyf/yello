@@ -7,6 +7,7 @@ export const ChatSelectSchema = createSelectSchema(chat);
 
 const ChatAgentSchema = z.object({
 	id: z.uuid(),
+	userId: z.uuid(),
 	name: z.string(),
 	username: z.string(),
 	image: z.string().nullable(),

@@ -133,7 +133,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			agentId: id,
 			status: "pending",
 			userCodeHash: Buffer.from(digest).toString("base64url"),
-			bindingMessage: 'Bind this runtime to persistent profile "persistent-agent".',
+			bindingMessage: 'Bind this runtime to persistent profile "owner/persistent-agent".',
 			interval: 5,
 			expiresAt: new Date(Date.now() + 60_000),
 			createdAt: now,
@@ -147,6 +147,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			agentId,
 			userCode: "ABCD-1234",
 			userId,
+			owner: "owner",
 			headers: new Headers(),
 		});
 	}

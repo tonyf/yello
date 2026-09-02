@@ -26,8 +26,8 @@ export const SwarmRole = z
 	.max(32)
 	.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "Use lowercase letters, numbers, or hyphens");
 
-export function persistentAgentBindingMessage(username: string): string {
-	return `Bind this runtime to persistent profile "${username}".`;
+export function persistentAgentBindingMessage(handle: string): string {
+	return `Bind this runtime to persistent profile "${handle}".`;
 }
 
 /** Normalize a raw handle from a URL path or request body (lenient). */

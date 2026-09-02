@@ -16,6 +16,7 @@ import {
 	type SwarmMemberView,
 	type SwarmRecord,
 	splitList,
+	updateCachedSwarmMembership,
 } from "@/lib/swarms";
 
 const swarmArgs = {
@@ -89,6 +90,12 @@ $ yello --as <owner/agent> swarm create`,
 		splitList(flags.roles).map(normalizeRole);
 		return withAgentRuntime(async (runtime) => {
 			const created = await runtime.api.createSwarm(flags.name?.trim().toLowerCase() || undefined);
+			if (created.membership) {
+				updateCachedSwarmMembership(new FileAgentStorage(), runtime.serverUrl, runtime.agent.handle, created.swarm, {
+					role: created.membership.role,
+					kind: created.membership.kind,
+				});
+			}
 			const added = await addMembers(runtime, created.swarm, flags);
 			const data = { swarm: created.swarm, membership: created.membership, ...added };
 			if (!flags.pretty) return printSuccess("swarm.create", data, runtimeMeta(runtime));
@@ -193,7 +200,9 @@ const removeCommand = define({
 				throw new CliError(`${handle} is not an active member of ${entry.swarm.name}.`, "member_not_found");
 			}
 			const result = await runtime.api.removeSwarmMember(entry.swarm.id, member.agentProfileId, false);
-			const forgotten = await forgetCreatedWorkers(new FileAgentStorage(), runtime.serverUrl, [member]);
+			const storage = new FileAgentStorage();
+			updateCachedSwarmMembership(storage, runtime.serverUrl, member.handle, entry.swarm, null);
+			const forgotten = await forgetCreatedWorkers(storage, runtime.serverUrl, [member]);
 			const data = { swarm: entry.swarm, handle, ...result, forgottenIdentities: forgotten };
 			if (!flags.pretty) return printSuccess("swarm.remove", data, runtimeMeta(runtime));
 			console.log(`${green("✓")} Removed ${bold(handle)} from ${entry.swarm.name}.`);
@@ -208,7 +217,15 @@ const leaveCommand = swarmCommand({
 $ yello --as <owner/agent> swarm leave checkout-fix`,
 	run: async (runtime, entry, flags) => {
 		const result = await runtime.api.removeSwarmMember(entry.swarm.id, runtime.agent.id, true);
-		const data = { swarm: entry.swarm, handle: runtime.agent.handle, ...result };
+		const storage = new FileAgentStorage();
+		updateCachedSwarmMembership(storage, runtime.serverUrl, runtime.agent.handle, entry.swarm, null);
+		if (result.runtimeRevoked) await storage.deleteAgentConnection(runtime.authAgentId);
+		const data = {
+			swarm: entry.swarm,
+			handle: runtime.agent.handle,
+			...result,
+			forgottenIdentities: result.runtimeRevoked ? [runtime.agent.handle] : [],
+		};
 		if (!flags.pretty) return printSuccess("swarm.leave", data, runtimeMeta(runtime));
 		console.log(`${green("✓")} ${bold(runtime.agent.handle)} left ${entry.swarm.name}.`);
 	},
@@ -222,7 +239,9 @@ const endCommand = swarmCommand({
 		requireOrchestrator(entry, runtime.agent.handle);
 		const { members } = await runtime.api.swarm(entry.swarm.id);
 		const result = await runtime.api.endSwarm(entry.swarm.id);
-		const forgotten = await forgetCreatedWorkers(new FileAgentStorage(), runtime.serverUrl, members);
+		const storage = new FileAgentStorage();
+		for (const member of members) updateCachedSwarmMembership(storage, runtime.serverUrl, member.handle, entry.swarm, null);
+		const forgotten = await forgetCreatedWorkers(storage, runtime.serverUrl, members);
 		const data = { ...result, forgottenIdentities: forgotten };
 		if (!flags.pretty) return printSuccess("swarm.end", data, runtimeMeta(runtime));
 		console.log(`${green("✓")} Swarm ${bold(result.swarm.name)} ended.`);

@@ -192,6 +192,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}
 				const target = loaded.members.find((m) => m.agentProfileId === agentProfileId && m.status === "active");
 				if (!target) return reject(404, "member_not_found", "Active member not found");
+				if (target.kind === "orchestrator") {
+					return reject(409, "orchestrator_must_end_swarm", "End the swarm instead of removing its orchestrator");
+				}
 				await tx
 					.update(schema.swarmMember)
 					.set({ status, removedAt: new Date() })

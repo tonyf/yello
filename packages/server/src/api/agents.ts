@@ -223,6 +223,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json(created, 201);
 			} catch (error) {
 				if (!isUniqueViolation(error)) throw error;
+				// A concurrent retry can lose the unique agentAuthId race after both
+				// requests observed no profile. The winning transaction already made
+				// the runtime's bootstrap durable, so return that result idempotently.
+				const existing = await db.query.agentProfile.findFirst({
+					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
+				});
+				if (existing?.kind === "ephemeral") {
+					const resolvedSwarm = enrollment ? await findSwarm(db, enrollment.id) : null;
+					const membership = resolvedSwarm?.members.find((member) => member.agentProfileId === existing.id);
+					return c.json({ ...existing, membership: membership ? membershipRow(membership) : null }, 200);
+				}
 				return reject(409, "username_conflict", "Username allocation collided; retry");
 			}
 		},
@@ -431,6 +442,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				targetAgentId,
 				agentId: body.deviceCode,
 				userCode: body.userCode,
+				owner: body.owner,
 				capabilities: body.capabilities,
 				userId: user.id,
 				headers: c.req.raw.headers,

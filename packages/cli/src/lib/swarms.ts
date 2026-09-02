@@ -1,6 +1,6 @@
 import { SwarmRole } from "@yellobook/server/username";
 import { type AuthorizationOptions, authorizeAgent, resolveCapabilities } from "@/lib/agent-authorization";
-import type { FileAgentStorage } from "@/lib/agent-storage";
+import type { FileAgentStorage, IdentitySwarm } from "@/lib/agent-storage";
 import { hasHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument } from "@/lib/json-output";
 import { type AgentRuntime, parseAgentHandle } from "@/lib/runtime";
@@ -64,6 +64,26 @@ export function requireOrchestrator(entry: SwarmSummary, handle: string): void {
 export type MemberAddition = { handle: string; role: string; kind: "worker"; created: boolean };
 export type MemberFailure = { role?: string; handle?: string; error: ReturnType<typeof errorDocument>["error"] };
 
+/** Keep the locally displayed swarm snapshot in step with a membership mutation. */
+export function updateCachedSwarmMembership(
+	storage: FileAgentStorage,
+	serverUrl: string,
+	handle: string,
+	swarm: SwarmRecord,
+	membership: Pick<IdentitySwarm, "role" | "kind"> | null,
+): void {
+	const identity = storage.getIdentity(handle, serverUrl);
+	if (!identity) return;
+	const swarms = (identity.swarms ?? []).filter((entry) => entry.id !== swarm.id);
+	if (membership) swarms.push({ id: swarm.id, name: swarm.name, role: membership.role, kind: membership.kind });
+	storage.setIdentity(handle, serverUrl, identity.agentId, {
+		profileId: identity.profileId,
+		name: identity.name,
+		kind: identity.kind,
+		swarms,
+	});
+}
+
 type AddMembersInput = {
 	runtime: AgentRuntime;
 	swarm: SwarmRecord;
@@ -74,7 +94,9 @@ type AddMembersInput = {
 };
 
 async function createWorker(input: AddMembersInput, role: string): Promise<MemberAddition> {
-	const current = input.existing.find((member) => member.role === role && member.status === "active");
+	const current = input.existing.find(
+		(member) => member.role === role && member.kind === "worker" && member.status === "active",
+	);
 	if (current) return { handle: current.handle, role, kind: "worker", created: false };
 	const authorized = await authorizeAgent(
 		{ ...input.authorization, command: "swarm.add", capabilities: resolveCapabilities(undefined) },
@@ -124,6 +146,15 @@ export async function addSwarmMembers(input: AddMembersInput) {
 			swarm: input.swarm,
 			failed,
 		});
+	}
+	for (const member of members) {
+		updateCachedSwarmMembership(
+			input.authorization.storage,
+			input.authorization.serverUrl,
+			member.handle,
+			input.swarm,
+			member,
+		);
 	}
 	return { members, failed };
 }

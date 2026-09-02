@@ -45,6 +45,8 @@ const PersistentAgentApprovalFields = {
 
 export const PersistentAgentBindBody = z.strictObject({
 	...PersistentAgentApprovalFields,
+	/** Owner portion of the requested persistent profile's canonical handle. */
+	owner: Username,
 });
 
 const AgentDisplayName = z.string().trim().min(1).max(100);

@@ -61,12 +61,13 @@ const profile = {
 	createdAt: new Date("2026-01-01T00:00:00.000Z"),
 	updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 };
+const ownedProfile = { ...profile, user: { username: "alice" } };
 
 const approval = {
 	id: deviceCode,
 	agentId: newAgentAuthId,
 	status: "pending",
-	bindingMessage: 'Bind this runtime to persistent profile "researcher".',
+	bindingMessage: 'Bind this runtime to persistent profile "alice/researcher".',
 	expiresAt: new Date(Date.now() + 60_000),
 };
 const runtime = { id: newAgentAuthId, name: "Runtime agent", status: "active", userId };
@@ -101,6 +102,7 @@ function bindInput() {
 		capabilities: ["profile:read"],
 		userId,
 		targetAgentId: profileId,
+		owner: "alice",
 	};
 }
 
@@ -133,6 +135,7 @@ function mockUpdate(result: unknown[] | Error) {
 describe("agent runtime lifecycle", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.agentProfileFindFirst.mockResolvedValue(ownedProfile);
 		mocks.approvalRequestFindFirst.mockResolvedValue(approval);
 		mocks.agentAuthFindFirst.mockResolvedValue(runtime);
 		mocks.agentCapabilityGrantFindMany.mockResolvedValue([{ capability: "profile:read" }]);
@@ -193,6 +196,16 @@ describe("agent runtime lifecycle", () => {
 		}
 	});
 
+	it("rejects an approval opened for the same username under a different owner", async () => {
+		mocks.agentProfileFindFirst.mockResolvedValue({ ...profile, user: { username: "bob" } });
+
+		const result = await bindPersistentAgentRuntime(bindInput());
+
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "agent_not_found" });
+		expect(mocks.approveCapability).not.toHaveBeenCalled();
+	});
+
 	it("previews only a code-verified unexpired pending runtime", async () => {
 		mocks.agentAuthFindFirst.mockResolvedValue({
 			id: newAgentAuthId,
@@ -207,7 +220,7 @@ describe("agent runtime lifecycle", () => {
 			status: "pending",
 			mode: "delegated",
 			capabilities: ["profile:read"],
-			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
+			bindingMessage: 'Bind this runtime to persistent profile "alice/researcher".',
 			expiresAt: approval.expiresAt.toISOString(),
 		});
 		expect(mocks.approvalRequestFindFirst).toHaveBeenCalledWith(
@@ -348,7 +361,7 @@ describe("agent runtime lifecycle", () => {
 	});
 
 	it("rejects a profile target that was not recorded by the approval request", async () => {
-		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.agentProfileFindFirst.mockResolvedValue(ownedProfile);
 		mocks.approvalRequestFindFirst.mockResolvedValue({
 			...approval,
 			bindingMessage: 'Bind this runtime to persistent profile "another-profile".',
@@ -363,7 +376,7 @@ describe("agent runtime lifecycle", () => {
 
 	it("moves a persistent binding before revoking the previous runtime", async () => {
 		const updated = { ...profile, agentAuthId: newAgentAuthId };
-		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.agentProfileFindFirst.mockResolvedValue(ownedProfile);
 		mockUpdate([updated]);
 
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });
@@ -373,7 +386,7 @@ describe("agent runtime lifecycle", () => {
 
 	it("keeps a committed binding when cleanup revocation fails", async () => {
 		const updated = { ...profile, agentAuthId: newAgentAuthId };
-		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.agentProfileFindFirst.mockResolvedValue(ownedProfile);
 		mocks.revokeAgent.mockRejectedValue(new Error("cleanup failed"));
 		mockUpdate([updated]);
 
@@ -381,7 +394,7 @@ describe("agent runtime lifecycle", () => {
 	});
 
 	it("uses compare-and-swap to reject a concurrent binding change", async () => {
-		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.agentProfileFindFirst.mockResolvedValue(ownedProfile);
 		mockUpdate([]);
 
 		const result = await bindPersistentAgentRuntime(bindInput());
@@ -393,7 +406,7 @@ describe("agent runtime lifecycle", () => {
 
 	it("treats a unique-conflict winner with the requested binding as success", async () => {
 		const updated = { ...profile, agentAuthId: newAgentAuthId };
-		mocks.agentProfileFindFirst.mockResolvedValueOnce(profile).mockResolvedValueOnce(updated);
+		mocks.agentProfileFindFirst.mockResolvedValueOnce(ownedProfile).mockResolvedValueOnce(updated);
 		mockUpdate(Object.assign(new Error("unique"), { code: "23505" }));
 
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });

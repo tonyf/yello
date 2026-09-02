@@ -341,12 +341,12 @@ describe("swarm routes", () => {
 			expect(await response.json()).toMatchObject({ error: "member_not_found" });
 		});
 
-		it("removes a member for the owner and reports when no runtime needed revoking", async () => {
+		it("requires ending the swarm instead of removing its orchestrator", async () => {
 			actAs(null);
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
 			const response = await app.request(`/${swarmId}/members/${orchestratorId}`, { method: "DELETE" });
-			expect(response.status).toBe(200);
-			expect(await response.json()).toMatchObject({ status: "removed", runtimeRevoked: false });
+			expect(response.status).toBe(409);
+			expect(await response.json()).toMatchObject({ error: "orchestrator_must_end_swarm" });
 		});
 
 		it("fails the request when revocation fails, so the removal rolls back with it", async () => {

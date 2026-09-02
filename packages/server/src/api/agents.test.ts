@@ -92,7 +92,7 @@ function bindRequest(target = profileId) {
 	return app.request(`/${target}/bind`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", capabilities: ["profile:read"] }),
+		body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", owner: "alice", capabilities: ["profile:read"] }),
 	});
 }
 
@@ -153,6 +153,7 @@ describe("agent lifecycle routes", () => {
 				targetAgentId: profileId,
 				agentId: deviceCode,
 				userCode: "ABCD-1234",
+				owner: "alice",
 				capabilities: ["profile:read"],
 				userId: mocks.userId,
 			}),
@@ -283,6 +284,38 @@ describe("agent lifecycle routes", () => {
 		});
 		expect(mocks.transaction).toHaveBeenCalledOnce();
 		expect(mocks.enrollSwarmMember).not.toHaveBeenCalled();
+	});
+
+	it("returns the winning profile when concurrent bootstrap requests collide on the runtime", async () => {
+		const existing = {
+			...profile,
+			kind: "ephemeral" as const,
+			agentAuthId: newAgentAuthId,
+		};
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(existing);
+		const collision = Object.assign(new Error("duplicate runtime"), { code: "23505" });
+		mocks.insert.mockReturnValue({
+			values: () => ({
+				returning: async () => {
+					throw collision;
+				},
+			}),
+		});
+		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
+
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: profileId, agentAuthId: newAgentAuthId, membership: null });
 	});
 
 	it("generates the ephemeral username from the requested display name", async () => {

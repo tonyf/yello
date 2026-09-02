@@ -197,14 +197,14 @@ function approvalEventData(info: ApprovalInfo, target: AuthorizationTarget, appr
 		expiresIn: info.expires_in,
 		interval: info.interval,
 		...(target.mode === "bind"
-			? { handle: target.handle.handle, profile: target.handle.username }
+			? { handle: target.handle.handle, profile: target.handle.handle }
 			: { name: target.name }),
 	};
 }
 
 function approvalRequiredHandler(options: AuthorizationOptions, target: AuthorizationTarget) {
 	return async (info: ApprovalInfo) => {
-		const profile = target.mode === "bind" ? target.handle.username : undefined;
+		const profile = target.mode === "bind" ? target.handle.handle : undefined;
 		const approvalUrl = verificationUrl(info, options.serverUrl, profile);
 		if (options.pretty) {
 			console.log(`Open ${cyan(approvalUrl)}`);
@@ -244,16 +244,10 @@ async function registerRuntime(
 		name: runtimeName,
 		capabilities: options.capabilities,
 		forceApproval: !frictionless,
-		...(target.mode === "bind" ? { bindingMessage: persistentAgentBindingMessage(target.handle.username) } : {}),
+		...(target.mode === "bind" ? { bindingMessage: persistentAgentBindingMessage(target.handle.handle) } : {}),
 		...(options.reason?.trim() ? { reason: options.reason.trim() } : {}),
 	});
 	const capabilities = activeCapabilities(connected.capabilityGrants);
-	assertRequestedCapabilities(
-		options.capabilities,
-		capabilities,
-		connected.agentId,
-		"The approved agent does not have every requested capability.",
-	);
 	return { agentId: connected.agentId, capabilities, frictionless };
 }
 
@@ -265,15 +259,10 @@ async function resolveRegisteredProfile(
 	runtime: RegisteredRuntime,
 ): Promise<AgentSelf> {
 	if (runtime.frictionless && target.mode === "create") {
-		try {
-			await bootstrapPrivateAgent(options.serverUrl, runtime.agentId, {
-				name: target.name,
-				...(target.swarm ? { swarm: target.swarm } : {}),
-			});
-		} catch (error) {
-			await auth.disconnectAgent(runtime.agentId).catch(() => undefined);
-			throw error;
-		}
+		await bootstrapPrivateAgent(options.serverUrl, runtime.agentId, {
+			name: target.name,
+			...(target.swarm ? { swarm: target.swarm } : {}),
+		});
 	}
 	const agent = await waitForProfile(new YelloApi(options.serverUrl, auth, runtime.agentId));
 	if (target.mode === "bind" && agent.handle !== target.handle.handle) {
@@ -305,13 +294,25 @@ export async function authorizeAgent(
 		{ onApprovalRequired: approvalRequiredHandler(options, target) },
 		options.serverUrl,
 	);
+	let runtime: RegisteredRuntime | undefined;
+	let committed = false;
 	try {
-		const runtime = await registerRuntime(auth, options, target);
+		runtime = await registerRuntime(auth, options, target);
+		assertRequestedCapabilities(
+			options.capabilities,
+			runtime.capabilities,
+			runtime.agentId,
+			"The approved agent does not have every requested capability.",
+		);
 		const agent = await resolveRegisteredProfile(auth, options, target, runtime);
 		const connection = await attempt.getAgentConnection(runtime.agentId);
 		if (!connection) throw new Error(`Runtime ${runtime.agentId} was registered without a local connection.`);
 		options.storage.setAuthorizedIdentity(agent.handle, options.serverUrl, connection, identityDetails(agent));
+		committed = true;
 		return { agentId: runtime.agentId, agent, capabilities: runtime.capabilities, alreadyAuthorized: false };
+	} catch (error) {
+		if (runtime && !committed) await auth.disconnectAgent(runtime.agentId).catch(() => undefined);
+		throw error;
 	} finally {
 		auth.destroy();
 	}

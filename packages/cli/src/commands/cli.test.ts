@@ -1120,6 +1120,7 @@ describe("CLI 0.2 process contract", () => {
 		serverUrl = `http://127.0.0.1:${server.port}`;
 		cleanup.push(() => server.stop(true));
 		const profile = "research-agent";
+		const handle = `alice/${profile}`;
 		const configDir = fixtureDir();
 		const result = await runCli(["--as", "  Alice/Research-Agent  ", "login"], {
 			YELLO_CONFIG_DIR: configDir,
@@ -1134,21 +1135,21 @@ describe("CLI 0.2 process contract", () => {
 		expect(lines[0]).toMatchObject({
 			type: "login.approval_required",
 			data: {
-				handle: `alice/${profile}`,
-				profile,
-				verificationUriComplete: `${serverUrl}/device/approve?code=ABCD&profile=${profile}`,
+				handle,
+				profile: handle,
+				verificationUriComplete: `${serverUrl}/device/approve?code=ABCD&profile=alice%2Fresearch-agent`,
 			},
 		});
 		expect(lines[1]).toMatchObject({
 			command: "login",
-			data: { handle: `alice/${profile}`, alreadyAuthorized: false },
-			meta: { agent: { handle: `alice/${profile}` } },
+			data: { handle, alreadyAuthorized: false },
+			meta: { agent: { handle } },
 		});
 		expect(registrationBody).toMatchObject({
-			binding_message: `Bind this runtime to persistent profile "${profile}".`,
+			binding_message: `Bind this runtime to persistent profile "${handle}".`,
 		});
 		const storage = new FileAgentStorage(stateFile(configDir));
-		expect(storage.getIdentity(`alice/${profile}`, serverUrl)?.agentId).toBe("auth-new");
+		expect(storage.getIdentity(handle, serverUrl)?.agentId).toBe("auth-new");
 	});
 
 	test("failed approval outcomes leave no connection or identity behind", async () => {
@@ -1994,6 +1995,13 @@ describe("swarm commands", () => {
 				state.members.push(member);
 				return json({ member, created: true }, 201);
 			}
+			case `DELETE /api/swarms/${swarmId}/members/profile-parser`:
+				return json({
+					swarmId,
+					agentProfileId: "profile-parser",
+					status: "left",
+					runtimeRevoked: true,
+				});
 			case `POST /api/swarms/${swarmId}/end`:
 				return json({ swarm: swarmRecord("ended"), removedMembers: state.members.length + 1, revokedRuntimes: 1 });
 			case "GET /.well-known/agent-configuration":
@@ -2086,8 +2094,12 @@ describe("swarm commands", () => {
 			username: "front-desk",
 		});
 		const storage = new FileAgentStorage(stateFile(configDir));
+		expect(storage.getIdentity("alice/orchestrator-k7q2", state.serverUrl)?.swarms).toEqual([
+			{ id: swarmId, name: "checkout-fix", role: "orchestrator", kind: "orchestrator" },
+		]);
 		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toMatchObject({
 			agentId: workerRuntimeId,
+			swarms: [{ id: swarmId, name: "checkout-fix", role: "parser", kind: "worker" }],
 			kind: "ephemeral",
 		});
 	});
@@ -2223,6 +2235,25 @@ describe("swarm commands", () => {
 		});
 		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toBeNull();
 		expect(storage.getIdentity("alice/orchestrator-k7q2", state.serverUrl)).not.toBeNull();
+	});
+
+	test("swarm leave forgets the current worker after its runtime is revoked", async () => {
+		const state = await swarmFixture();
+		state.registeredRole = "parser";
+		const configDir = fixtureDir();
+		const storage = await seedAgent(configDir, state.serverUrl, workerRuntimeId, "alice/parser-x9q2");
+
+		const result = await runCli(asAgent(["swarm", "leave"], "alice/parser-x9q2"), {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: state.serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			data: { runtimeRevoked: true, forgottenIdentities: ["alice/parser-x9q2"] },
+		});
+		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toBeNull();
+		expect(await storage.getAgentConnection(workerRuntimeId)).toBeNull();
 	});
 
 	test("swarm help shows the identity flag and the command surface", async () => {

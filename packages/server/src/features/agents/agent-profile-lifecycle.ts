@@ -51,6 +51,17 @@ export async function retireProfiles(agentIds: string[], unbindPersistent: boole
 
 	const binding = inArray(schema.agentProfile.agentAuthId, agentIds);
 	const inSwarm = sql`exists (select 1 from ${schema.swarmMember} where ${schema.swarmMember.agentProfileId} = ${schema.agentProfile.id})`;
+	const activeSwarmMembershipForRetiredRuntime = sql`exists (
+		select 1 from ${schema.agentProfile}
+		where ${schema.agentProfile.id} = ${schema.swarmMember.agentProfileId}
+			and ${schema.agentProfile.kind} = 'ephemeral'
+			and ${binding}
+	)`;
+	const now = new Date();
+	await db
+		.update(schema.swarmMember)
+		.set({ status: "removed", removedAt: now })
+		.where(and(eq(schema.swarmMember.status, "active"), activeSwarmMembershipForRetiredRuntime));
 	await db
 		.delete(schema.agentProfile)
 		.where(and(eq(schema.agentProfile.kind, "ephemeral"), binding, sql`not ${inSwarm}`));
@@ -58,7 +69,7 @@ export async function retireProfiles(agentIds: string[], unbindPersistent: boole
 	if (unbindPersistent) {
 		await db
 			.update(schema.agentProfile)
-			.set({ agentAuthId: null, updatedAt: new Date() })
+			.set({ agentAuthId: null, updatedAt: now })
 			.where(and(eq(schema.agentProfile.kind, "persistent"), binding));
 	}
 }

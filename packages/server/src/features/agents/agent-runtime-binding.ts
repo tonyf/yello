@@ -236,6 +236,7 @@ export async function activateEphemeralAgentRuntime(
 type BindPersistentAgentInput = DeviceApprovalLookup & {
 	headers: Headers;
 	targetAgentId: string;
+	owner: string;
 	capabilities?: string[];
 	userId: string;
 };
@@ -270,9 +271,13 @@ export async function bindPersistentAgentRuntime(
 			id: { eq: input.targetAgentId },
 			userId: { eq: input.userId },
 		},
+		with: { user: { columns: { username: true } } },
 	});
-	if (!target) return lifecycleFailure("agent_not_found", "Agent not found", 404);
-	if (target.kind !== "persistent") {
+	if (!target?.user || target.user.username !== input.owner) {
+		return lifecycleFailure("agent_not_found", "Agent not found", 404);
+	}
+	const { user: _user, ...profile } = target;
+	if (profile.kind !== "persistent") {
 		return lifecycleFailure("not_persistent", "Only persistent agents can be bound", 409);
 	}
 
@@ -280,13 +285,13 @@ export async function bindPersistentAgentRuntime(
 	if (!approval) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
 	}
-	if (approval.bindingMessage !== persistentAgentBindingMessage(target.username)) {
+	if (approval.bindingMessage !== persistentAgentBindingMessage(`${input.owner}/${profile.username}`)) {
 		return lifecycleFailure("binding_target_mismatch", "Approval was requested for a different profile", 409);
 	}
 
 	const approved = await approveDeviceRuntime({ ...input, approvalId: approval.id });
 	if (!approved.ok) return approved;
-	if (target.agentAuthId === approved.runtime.id) return { ok: true, profile: target };
+	if (profile.agentAuthId === approved.runtime.id) return { ok: true, profile };
 
 	try {
 		const [updated] = await db
@@ -294,24 +299,24 @@ export async function bindPersistentAgentRuntime(
 			.set({ agentAuthId: approved.runtime.id, updatedAt: new Date() })
 			.where(
 				and(
-					eq(schema.agentProfile.id, target.id),
+					eq(schema.agentProfile.id, profile.id),
 					eq(schema.agentProfile.userId, input.userId),
 					eq(schema.agentProfile.kind, "persistent"),
-					target.agentAuthId
-						? eq(schema.agentProfile.agentAuthId, target.agentAuthId)
+					profile.agentAuthId
+						? eq(schema.agentProfile.agentAuthId, profile.agentAuthId)
 						: isNull(schema.agentProfile.agentAuthId),
 				),
 			)
 			.returning();
 
 		if (!updated) return lifecycleFailure("binding_conflict", "Agent binding changed; try again", 409);
-		if (target.agentAuthId) await revokePreviousRuntime(input, target.agentAuthId);
+		if (profile.agentAuthId) await revokePreviousRuntime(input, profile.agentAuthId);
 		return { ok: true, profile: updated };
 	} catch (error) {
 		if (!isUniqueViolation(error)) throw error;
 
 		const current = await db.query.agentProfile.findFirst({
-			where: { id: { eq: target.id }, userId: { eq: input.userId } },
+			where: { id: { eq: profile.id }, userId: { eq: input.userId } },
 		});
 		if (current?.agentAuthId === approved.runtime.id) {
 			return { ok: true, profile: current };

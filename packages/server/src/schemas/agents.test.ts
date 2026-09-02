@@ -44,11 +44,13 @@ describe("persistent agent schemas", () => {
 			PersistentAgentBindBody.parse({
 				deviceCode,
 				userCode: "  ABCD-1234  ",
+				owner: " Alice ",
 				capabilities: ["  chats:read  ", "profile:read"],
 			}),
 		).toEqual({
 			deviceCode,
 			userCode: "ABCD-1234",
+			owner: "alice",
 			capabilities: ["chats:read", "profile:read"],
 		});
 	});

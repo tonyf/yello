@@ -164,7 +164,13 @@ vi.mock("@/lib/queries", () => ({
 			data: mocks.profileError
 				? undefined
 				: {
-						profile: { userId: "peer-1", name: "Bob", username: "bob", image: null },
+						profile: {
+							userId: "peer-1",
+							name: "Bob",
+							username: "bob",
+							image: null,
+							bio: "I build dependable tools.\nUsually with robots.",
+						},
 						agents: [
 							{
 								agentId: "peer-agent",
@@ -337,6 +343,9 @@ describe("person detail", () => {
 		);
 
 		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		const bio = screen.getByText(/I build dependable tools/);
+		expect(bio).toHaveClass("whitespace-pre-wrap", "break-words");
+		expect(screen.getByText("@bob").nextElementSibling).toBe(bio);
 		expect(screen.queryByRole("link", { name: "View Bob's profile" })).not.toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
 		expect(screen.getByText("Coordinates research and turns findings into concise briefs.")).toBeInTheDocument();

@@ -72,6 +72,7 @@ export function PersonDetail({
 	const chats = useChats(undefined, { peerUserId: peer.id, viewerId });
 	const agentActivity = chats.data ?? [];
 	const person = profile.data?.profile ?? peer;
+	const bio = profile.data?.profile.bio?.trim();
 	const hasDirectConnection = connection.connectionId !== null;
 	const [confirmRemove, setConfirmRemove] = useState(false);
 
@@ -96,6 +97,11 @@ export function PersonDetail({
 							<h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{person.name}</h1>
 							{handle ? (
 								<p className="mt-1 truncate font-mono text-sm text-muted-foreground">@{handle}</p>
+							) : null}
+							{bio ? (
+								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+									{bio}
+								</p>
 							) : null}
 							<p className="mt-3 text-sm text-muted-foreground">
 								{connectionRelationship(connection, organizationName)}

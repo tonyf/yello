@@ -187,7 +187,16 @@ const commandFixtureResponses: Record<string, CommandFixtureResponder> = {
 		}),
 	"/api/agents/self": () => json(profile()),
 	"/api/profiles/peer": () =>
-		json({ profile: { userId: "peer-user", name: "Peer", username: "peer", image: null }, agents: [] }),
+		json({
+			profile: {
+				userId: "peer-user",
+				name: "Peer",
+				username: "peer",
+				image: null,
+				bio: "Builds dependable tools for people and agents.",
+			},
+			agents: [],
+		}),
 	"/api/profiles/peer/bot": () =>
 		json({
 			agent: {
@@ -646,6 +655,20 @@ describe("CLI 0.2 process contract", () => {
 		expect(send?.body).toMatchObject({ content: "hello peer", clientMessageId: expect.any(String) });
 		expect(requests.some((request) => request.path === "/api/chats/chat-1/permission-requests")).toBe(true);
 		expect(requests.some((request) => request.path === "/api/chats/chat-1/grants")).toBe(true);
+	});
+
+	test("profile pretty output includes a person's bio", async () => {
+		const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(["profile", "@peer", "--pretty"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/Bio\s+Builds dependable tools for people and agents\./);
 	});
 
 	test("agent publication requests step-up approval before updating visibility", async () => {

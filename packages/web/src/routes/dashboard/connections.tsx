@@ -110,7 +110,7 @@ function ConnectionsPage() {
 						placeholder="Search by handle"
 						value={search}
 					/>
-					{connections.length > 0 ? (
+					{connections.length > 0 && !connectionsQuery.hasNextPage ? (
 						<p className="text-sm text-muted-foreground">
 							{connections.length} connection{connections.length === 1 ? "" : "s"}
 						</p>

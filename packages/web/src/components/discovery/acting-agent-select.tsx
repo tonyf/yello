@@ -20,7 +20,7 @@ export function ActingAgentSelect({
 	return (
 		<Field>
 			<FieldLabel htmlFor={triggerId}>Chat sender</FieldLabel>
-			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? undefined}>
+			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? ""}>
 				<SelectTrigger aria-label="Acting agent" className="w-full" id={triggerId}>
 					<BotIcon />
 					<SelectValue placeholder="Choose one of your agents" />

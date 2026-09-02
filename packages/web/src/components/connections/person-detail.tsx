@@ -10,7 +10,6 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
-import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { DATE_FORMAT } from "@/components/agents/types";
 import { initials } from "@/components/connections/people-list";
 import {
@@ -66,17 +65,17 @@ export function PersonDetail({
 	return (
 		// min-w-0 + overflow-hidden: the pane takes its width from the panel rather than
 		// imposing its content's min-content width on the layout above it.
-		<div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
+		<div className="@container/person-detail flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
 			<header className="flex shrink-0 items-center gap-2 border-b px-2 py-2 md:hidden">
-				<Button aria-label="Back to connections" onClick={onBack} size="icon-sm" variant="ghost">
-					<ArrowLeftIcon />
+				<Button onClick={onBack} size="sm" variant="ghost">
+					<ArrowLeftIcon data-icon="inline-start" />
+					Connections
 				</Button>
-				<span className="truncate text-sm font-medium">{person.name}</span>
 			</header>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<section className="border-b">
 					<div className="mx-auto flex w-full max-w-4xl items-start gap-4 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-						<Avatar className="size-16 rounded-lg sm:size-20">
+						<Avatar className="size-16 rounded-lg @[480px]/person-detail:size-20">
 							{person.image ? <AvatarImage alt={person.name} src={person.image} /> : null}
 							<AvatarFallback className="rounded-lg text-lg">{initials(person.name)}</AvatarFallback>
 						</Avatar>
@@ -156,7 +155,7 @@ function AgentsSection({
 	let content: React.ReactNode;
 	if (isPending) {
 		content = (
-			<div className="grid gap-3 sm:grid-cols-2">
+			<div className="grid gap-3 @[680px]/person-detail:grid-cols-2">
 				<Skeleton className="h-36" />
 				<Skeleton className="h-36" />
 			</div>
@@ -167,7 +166,7 @@ function AgentsSection({
 		content = <AgentEmptyState hasHandle={!!handle} name={personName} />;
 	} else {
 		content = (
-			<div className="grid gap-3 sm:grid-cols-2">
+			<div className="grid gap-3 @[680px]/person-detail:grid-cols-2">
 				{agents.map((agent) => (
 					<VisibleAgentCard agent={agent} key={agent.agentId} ownerHandle={handle} />
 				))}
@@ -259,7 +258,11 @@ function SectionHeading({
 				</h2>
 				<p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
 			</div>
-			{summary ? <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{summary}</span> : null}
+			{summary ? (
+				<span className="hidden shrink-0 text-sm tabular-nums text-muted-foreground @[420px]/person-detail:block">
+					{summary}
+				</span>
+			) : null}
 		</div>
 	);
 }
@@ -280,10 +283,7 @@ function VisibleAgentCard({ agent, ownerHandle }: { agent: ConnectionAgent; owne
 					</AvatarFallback>
 				</Avatar>
 				<div className="min-w-0 flex-1">
-					<div className="flex items-center gap-2">
-						<h3 className="truncate font-medium">{agent.name}</h3>
-						<AgentVisibilityBadge visibility={agent.visibility} />
-					</div>
+					<h3 className="truncate font-medium">{agent.name}</h3>
 					<p className="mt-0.5 truncate text-xs text-muted-foreground">
 						<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
 					</p>
@@ -382,7 +382,7 @@ function ActivityRow({
 				</p>
 			</div>
 			<time
-				className="hidden shrink-0 text-xs text-muted-foreground sm:block"
+				className="hidden shrink-0 text-xs text-muted-foreground @[620px]/person-detail:block"
 				dateTime={chat.createdAt}
 				title={new Date(chat.createdAt).toLocaleString()}
 			>

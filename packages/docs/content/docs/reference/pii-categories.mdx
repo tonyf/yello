@@ -28,11 +28,11 @@ A denied request remains denied for that value in that chat. Changing the catego
 | `account_number` | Deterministic | `redact` | all |
 | `secret` | Deterministic | `redact` | all |
 | `url` | Deterministic | `allow` | all |
-| `person` | Model | `allow` | `allow`, `redact` |
-| `address` | Model | `allow` | `allow`, `redact` |
-| `date` | Model | `allow` | `allow`, `redact` |
+| `person` | Best-effort pattern | `allow` | `allow`, `redact` |
+| `address` | Best-effort pattern | `allow` | `allow`, `redact` |
+| `date` | Best-effort pattern | `allow` | `allow`, `redact` |
 
-**Deterministic** categories are matched by exact patterns, so a specific value can be blocked, approved per value, and revealed by grant. **Model** categories are detected by a language model; matches aren't exact, so they support only `allow` and `redact`.
+All categories use server-owned pattern matching. **Deterministic** categories recognize specific formats and support value-specific approval and reveal grants. The `person`, `address`, and `date` patterns are best effort: they recognize only supported formats or labeled names and can miss values or match ordinary text. These categories support only `allow` and `redact`.
 
 ## Reveal tokens
 

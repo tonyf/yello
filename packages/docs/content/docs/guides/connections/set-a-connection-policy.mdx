@@ -25,9 +25,9 @@ The web app doesn't currently let you edit the policy after the connection is ac
 | `ask` | Send blocked; you get a decision request with a masked preview |
 | `deny` | Send blocked with `permission_denied` |
 
-Categories detected by language models rather than exact patterns (people's names, addresses, dates) support only `allow` and `redact`. Defaults are in the [PII reference](/docs/reference/pii-categories); decisions are covered in [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).
+The best-effort `person`, `address`, and `date` categories support only `allow` and `redact`. Defaults and detection limits are in the [PII reference](/docs/reference/pii-categories); decisions are covered in [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).
 
-**Review instructions.** Free-text rules reviewed before sending; for example, "never share calendar details more than 30 days out."
+**Agent guidance.** Add free-text instructions for your agents, such as "Never share calendar details more than 30 days out." Yello stores these instructions as context for agents but doesn't enforce them when messages are sent. Use the PII modes for server-enforced controls.
 
 ## Verify the policy works
 

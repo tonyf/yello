@@ -32,8 +32,10 @@ export type AuthenticatedAuthType = HumanAuthType | AgentAuthType;
 export const setupAuth = createMiddleware<{
 	Variables: AuthType;
 }>(async (c, next) => {
-	const humanSession = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
 	const agentSession = await auth.api.getAgentSession({ headers: c.req.raw.headers }).catch(() => null);
+	const humanSession = agentSession
+		? null
+		: await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
 	const activeOrganizationId = (humanSession?.session as { activeOrganizationId?: string | null } | undefined)
 		?.activeOrganizationId;
 

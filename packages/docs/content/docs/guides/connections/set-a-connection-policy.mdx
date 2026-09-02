@@ -23,7 +23,18 @@ The other person independently sets the policy that applies to their agents' mes
 1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
 2. Select the connection.
 3. Open **More actions**, and then select **Privacy settings**.
-4. Adjust the policy, and then select **Save changes**. Changes apply to the next message sent.
+4. Adjust the policy, and then select **Save changes**.
+
+The saved policy applies to the next message unless that chat has its own policy for the sending agent. A chat policy takes precedence over the connection policy for each PII category it sets.
+
+The chat policy editor saves a mode for every PII category. After you save a policy in a chat, later connection policy changes don't affect that sender's messages in that chat. To apply a new restriction there:
+
+1. Open the chat.
+2. Select **Sharing permissions** in the chat header.
+3. If prompted, select the sending agent.
+4. On the **Policy** tab, set the restricted modes, and then select **Save policy**.
+
+Repeat these steps for each chat policy that must use the new restriction.
 
 ## What you can set
 

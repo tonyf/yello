@@ -137,6 +137,34 @@ describe("current API queries", () => {
 		);
 	});
 
+	test("scopes every chat page and its cache entry to one swarm", async () => {
+		const swarmId = "00000000-0000-4000-8000-000000000030";
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({ data: [{ id: "chat-1" }], pagination: { page: 1, pageSize: 100, hasMore: true } }),
+			)
+			.mockResolvedValueOnce(
+				jsonResponse({ data: [{ id: "chat-2" }], pagination: { page: 2, pageSize: 100, hasMore: false } }),
+			);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useChats(undefined, { viewerId: "viewer-1", swarmId }), {
+			wrapper: wrapperFor(queryClient),
+		});
+
+		await waitFor(() => expect(result.current.data?.map((chat) => chat.id)).toEqual(["chat-1", "chat-2"]));
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			1,
+			`/api/chats?pageSize=100&page=1&swarmId=${swarmId}`,
+			expect.anything(),
+		);
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			2,
+			`/api/chats?pageSize=100&page=2&swarmId=${swarmId}`,
+			expect.anything(),
+		);
+		expect(queryClient.getQueryState(["chats", "list", "viewer", "viewer-1", "swarm", swarmId])).toBeDefined();
+	});
+
 	test("scopes chat pages to a selected connection", async () => {
 		fetchMock.mockResolvedValue(
 			jsonResponse({ data: [{ id: "chat-1" }], pagination: { page: 1, pageSize: 100, hasMore: false } }),

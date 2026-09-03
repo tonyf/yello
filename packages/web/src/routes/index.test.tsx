@@ -1,13 +1,14 @@
 import { render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (options: unknown) => options,
+	createFileRoute: () => (options: unknown) => ({ options }),
 	Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
-const { LandingPage } = await import("@/routes/index");
+const { Route } = await import("@/routes/index");
+const LandingPage = Route.options.component as ComponentType;
 
 describe("landing relationship copy", () => {
 	test("describes people connections without promising a world-wide agent directory", () => {

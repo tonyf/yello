@@ -46,7 +46,7 @@ function submitLabel(state: AuthState, loadingOptions: boolean, request: DeviceR
 	return request ? "Authorize" : "Continue";
 }
 
-export function DeviceAuthorizePage() {
+function DeviceAuthorizePage() {
 	const { user_code } = Route.useSearch();
 	const { session } = Route.useRouteContext();
 

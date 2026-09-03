@@ -1,5 +1,5 @@
 import { Link, useMatchRoute, useRouterState } from "@tanstack/react-router";
-import { BotIcon, MessageSquareIcon, UsersRoundIcon } from "lucide-react";
+import { BotIcon, MessageSquareIcon, UsersRoundIcon, WorkflowIcon } from "lucide-react";
 import { useEffect } from "react";
 import { NavUser } from "@/components/nav-user";
 import { OrgSwitcher } from "@/components/org-switcher";
@@ -21,6 +21,7 @@ import { authClient } from "@/lib/auth-client";
 
 const navItems = [
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
+	{ title: "Swarms", to: "/dashboard/swarms" as const, icon: WorkflowIcon },
 	{ title: "Connections", to: "/dashboard/connections" as const, icon: UsersRoundIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
 ];

@@ -1,12 +1,13 @@
 import { render, screen } from "@testing-library/react";
+import type { ComponentType } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { AgentsTable } from "@/components/agents/agents-table";
 import type { Agent } from "@/components/agents/types";
-import { AgentsPage } from "./index";
+import { Route } from "./index";
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: object) => ({
-		...options,
+		options,
 		useRouteContext: () => ({
 			ownerHandle: "tony",
 			session: { user: { id: "user-1" } },
@@ -34,6 +35,8 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("@/lib/queries", () => ({
 	useOwnedAgents: () => ({ data: [], isPending: false }),
 }));
+
+const AgentsPage = Route.options.component as ComponentType;
 
 const agents: Agent[] = [
 	{

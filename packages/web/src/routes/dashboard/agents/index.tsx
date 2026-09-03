@@ -9,7 +9,7 @@ export const Route = createFileRoute("/dashboard/agents/")({
 	component: AgentsPage,
 });
 
-export function AgentsPage() {
+function AgentsPage() {
 	const { data: session, isPending: sessionLoading } = authClient.useSession();
 	const ownerHandle = (session?.user as { username?: string | null } | undefined)?.username ?? undefined;
 	const { data: agents = [], isPending: agentsLoading } = useOwnedAgents(session?.user.id);

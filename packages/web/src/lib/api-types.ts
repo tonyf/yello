@@ -26,6 +26,13 @@ export type CreateConnectionRequest = InferRequestType<RpcClient["connections"][
 export type ConnectionPolicy = NonNullable<CreateConnectionRequest["policy"]>;
 
 export type PresenceSnapshotResponse = InferResponseType<RpcClient["presence"]["snapshots"]["$get"], 200>;
+
+export type SwarmListResponse = InferResponseType<RpcClient["swarms"]["$get"], 200>;
+export type SwarmSummary = SwarmListResponse["swarms"][number];
+export type Swarm = SwarmSummary["swarm"];
+export type SwarmDetail = InferResponseType<RpcClient["swarms"][":swarmId"]["$get"], 200>;
+export type SwarmMember = SwarmDetail["members"][number];
+export type SwarmEndResponse = InferResponseType<RpcClient["swarms"][":swarmId"]["end"]["$post"], 200>;
 export type PresenceSnapshot = PresenceSnapshotResponse["snapshots"][number];
 
 export type ChatPolicyModes = InferResponseType<RpcClient["chats"][":chatId"]["policies"][":agentId"]["$get"], 200>;

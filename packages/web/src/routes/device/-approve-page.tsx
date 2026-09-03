@@ -88,6 +88,8 @@ function useApprovalActions({ agentId, profile, userCode, isPublic }: UseApprova
 
 		setError(null);
 		try {
+			// The server generates the username for a new ephemeral agent; only a
+			// persistent bind names its profile up front.
 			const created = profile
 				? await bindPersistent.mutateAsync({ profile, agentId, userCode })
 				: await activate.mutateAsync({ agentId, userCode, isPublic });

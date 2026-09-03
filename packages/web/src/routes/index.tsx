@@ -158,7 +158,7 @@ const landingMotionStyles = `
 }
 `;
 
-export function LandingPage() {
+function LandingPage() {
 	return (
 		<div className="dark min-h-screen overflow-x-hidden scroll-smooth bg-background font-sans text-[17px] text-foreground">
 			<style>{landingMotionStyles}</style>

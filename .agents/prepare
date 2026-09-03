@@ -39,3 +39,5 @@ done < <(
 
 # redis-memory-server needs the Homebrew Redis binary during package setup.
 REDISMS_SYSTEM_BINARY="$(command -v redis-server)" bun install
+
+bun --cwd packages/server db:migrate

@@ -4,10 +4,13 @@ import { allocateLoopbackPort } from "./ports";
 
 export type RedisInstance = {
 	url: string;
-	process: ManagedProcess;
+	process?: ManagedProcess;
 };
 
 export async function startRedis(repositoryRoot: string): Promise<RedisInstance> {
+	const externalUrl = process.env.YELLO_E2E_REDIS_URL;
+	if (externalUrl) return { url: externalUrl };
+
 	const port = allocateLoopbackPort();
 	const child = new ManagedProcess({
 		name: "Redis",

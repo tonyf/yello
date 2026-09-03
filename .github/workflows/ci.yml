@@ -6,25 +6,53 @@ on:
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  quality:
+  changes:
+    name: Detect E2E changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      cli_e2e: ${{ steps.filter.outputs.cli_e2e }}
+    steps:
+      - name: Check out push history
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect CLI E2E changes
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            cli_e2e:
+              - ".github/actions/setup-bun/**"
+              - ".github/workflows/ci.yml"
+              - ".bun-version"
+              - "bun.lock"
+              - "bunfig.toml"
+              - "package.json"
+              - "tsconfig.json"
+              - "packages/cli/**"
+              - "packages/postgres/**"
+              - "packages/redis/**"
+              - "packages/server/**"
+
+  quality-build:
+    name: Quality and build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
 
       - name: Lint
         run: bun run lint
@@ -32,42 +60,35 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Build
+        run: bun run build
+
   unit:
+    name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install Redis
-        run: sudo apt-get update && sudo apt-get install --yes redis-server
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
 
       - name: Test
         run: bun run test
 
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build
-        run: bun run build
-
   cli-live-server-e2e:
+    name: CLI live-server E2E
+    needs: changes
+    if: needs.changes.outputs.cli_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -84,15 +105,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
-      - name: Install Redis
-        run: sudo apt-get update && sudo apt-get install --yes redis-server
+      - uses: ./.github/actions/setup-bun
 
       - name: Install S2 CLI 0.42.7
         run: |
@@ -105,10 +130,8 @@ jobs:
           sudo install -m 0755 /tmp/s2/s2 /usr/local/bin/s2
           s2 --version
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
       - name: Run CLI live-server E2E
         env:
           YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e
+          YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
         run: bun run test:cli:e2e

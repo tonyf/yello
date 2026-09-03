@@ -47,11 +47,9 @@ jobs:
             runner: windows-11-arm
             smoke: windows
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
+      - uses: ./.github/actions/setup-bun
 
       - name: Validate release version
         shell: bash
@@ -61,9 +59,6 @@ jobs:
           plugin_version="$(bun -e 'process.stdout.write(require("./packages/cli/skill/plugin.json").version)')"
           test "${GITHUB_REF_NAME}" = "cli-v${version}"
           test "$plugin_version" = "$version"
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
 
       - name: Build release archive
         run: bun run packages/cli/scripts/build-executables.ts ${{ matrix.target }}
@@ -186,7 +181,7 @@ jobs:
           }
 
       - name: Upload release archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yello-${{ matrix.target }}
           path: |
@@ -210,13 +205,11 @@ jobs:
       RELEASES_ENDPOINT: ${{ secrets.YELLO_RELEASES_ENDPOINT }}
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
+      - uses: ./.github/actions/setup-bun
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: yello-*
           path: release
@@ -244,9 +237,6 @@ jobs:
             cat "release/$name.sha256" >> release/SHA256SUMS
           done
           (cd release && sha256sum --check SHA256SUMS)
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
 
       - name: Publish npm fallback
         working-directory: packages/cli

@@ -66,7 +66,7 @@ export class CliE2EHarness {
 		for (const process of [...this.cliProcesses]) await process.kill("SIGINT").catch(() => {});
 		await this.server?.process.stop("SIGTERM").catch(() => {});
 		await this.s2?.process.stop("SIGTERM").catch(() => {});
-		await this.redis?.process.stop("SIGTERM").catch(() => {});
+		await this.redis?.process?.stop("SIGTERM").catch(() => {});
 		await this.postgres?.process?.stop("SIGTERM").catch(() => {});
 		rmSync(this.temporaryRoot, { recursive: true, force: true });
 	}

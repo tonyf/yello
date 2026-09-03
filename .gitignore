@@ -28,6 +28,7 @@ packages/cli/.agents
 # production
 /build
 **/dist
+**.bun-build
 
 # misc
 .DS_Store

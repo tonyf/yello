@@ -1142,6 +1142,36 @@ describe("CLI 0.2 process contract", () => {
 		expect(storage.getSession("explicit:worker-1", serverUrl)?.approvalExpiresAt).toBeUndefined();
 	});
 
+	test("login waits for agent authentication to become ready after approval", async () => {
+		let serverUrl = "";
+		let profileCalls = 0;
+		const capabilityCursors: Array<string | null> = [];
+		const server = Bun.serve({
+			port: 0,
+			fetch(request) {
+				if (new URL(request.url).pathname === "/api/agents/self") {
+					profileCalls += 1;
+					if (profileCalls === 1) return json({ error: "Unauthorized" }, 401);
+				}
+				return handleSuccessfulLoginFixture(request, serverUrl, capabilityCursors);
+			},
+		});
+		serverUrl = `http://127.0.0.1:${server.port}`;
+		cleanup.push(() => server.stop(true));
+
+		const result = await runCli(["login", "--agent", "--name", "Worker"], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(profileCalls).toBe(2);
+		expect(JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}")).toMatchObject({
+			command: "login",
+			data: { authorized: true, alreadyAuthorized: false },
+		});
+	});
+
 	test("profile-targeted login carries the persistent profile into browser approval", async () => {
 		let serverUrl = "";
 		const capabilityCursors: Array<string | null> = [];
@@ -1518,6 +1548,43 @@ describe("CLI 0.2 process contract", () => {
 		expect(registerCalls).toBe(0);
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(await storage.getHostIdentity()).toBeNull();
+	});
+
+	test("login retries a transient authentication race when reusing an approved agent", async () => {
+		let statusCalls = 0;
+		const serverUrl = await fixtureServer((request) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/auth/agent/status") {
+				statusCalls += 1;
+				if (statusCalls === 1) {
+					return json({ error: "not_authenticated", message: "Agent authentication is not ready" }, 401);
+				}
+				return json({
+					agent_id: "auth-self",
+					host_id: "host-self",
+					name: "Test agent",
+					mode: "delegated",
+					status: "active",
+					agent_capability_grants: grants(),
+				});
+			}
+			if (url.pathname === "/api/agents/self") return json(profile());
+			return json({ error: "unexpected" }, 500);
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(["login", "--agent"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(statusCalls).toBe(2);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "login",
+			data: { authorized: true, alreadyAuthorized: true, agent: { id: "profile-self" } },
+		});
 	});
 
 	test("login preserves an active identity when requested capabilities are missing", async () => {

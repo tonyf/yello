@@ -86,18 +86,45 @@ const TERMINAL_REGISTRATION_CODES = new Set([
 	"invalid_registration",
 ]);
 const TERMINAL_AGENT_STATUSES = new Set(["rejected", "revoked", "expired", "claimed"]);
+const AGENT_READINESS_TIMEOUT_MS = 20_000;
 
-async function waitForProfile(api: YelloApi) {
-	let lastError: unknown;
-	for (let attempt = 0; attempt < 12; attempt += 1) {
+async function waitForReadiness<T>(
+	operation: () => Promise<T>,
+	shouldRetry: (error: unknown) => boolean,
+	timeoutMs = AGENT_READINESS_TIMEOUT_MS,
+): Promise<T> {
+	const deadline = Date.now() + timeoutMs;
+	let attempt = 0;
+	for (;;) {
 		try {
-			return await api.self();
+			return await operation();
 		} catch (error) {
-			lastError = error;
-			await Bun.sleep(Math.min(1000, 100 + attempt * 100));
+			const remaining = deadline - Date.now();
+			if (!shouldRetry(error) || remaining <= 0) throw error;
+			await Bun.sleep(Math.min(remaining, 1000, 100 + attempt * 100));
+			attempt += 1;
 		}
 	}
-	throw lastError;
+}
+
+function isAgentAuthenticationRace(error: unknown): boolean {
+	return (
+		(error instanceof AgentAuthSDKError && (error.status === 401 || error.code === "not_authenticated")) ||
+		(error instanceof CliError &&
+			error.status === 401 &&
+			(error.code === "not_authenticated" || error.code === "http_401"))
+	);
+}
+
+async function waitForProfile(api: YelloApi, includeUnboundProfile: boolean): Promise<AgentSelf> {
+	return waitForReadiness(
+		() => api.self(),
+		(error) =>
+			isAgentAuthenticationRace(error) ||
+			(includeUnboundProfile &&
+				error instanceof CliError &&
+				(error.status === 401 || error.status === 403 || error.status === 404)),
+	);
 }
 
 function activeCapabilities(grants: readonly CapabilityGrant[]): string[] {
@@ -214,7 +241,7 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 	const agentId = binding.agentId;
 	const auth = createAgentAuthClient(context.storage, {}, context.serverUrl);
 	try {
-		const status = await auth.agentStatus(agentId);
+		const status = await waitForReadiness(() => auth.agentStatus(agentId), isAgentAuthenticationRace);
 		if (status.status === "pending") {
 			await replacePendingLogin(context, agentId, pendingReplacementReason(binding));
 			return false;
@@ -227,7 +254,7 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 		let profileTarget: AgentSelf | null = null;
 		if (context.flags.profile) {
 			try {
-				profileTarget = await api.self();
+				profileTarget = await waitForProfile(api, false);
 			} catch (error) {
 				if (isUnauthorizedProfileLookup(error)) return false;
 				throw error;
@@ -241,7 +268,7 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 			agentId,
 			"The saved agent does not have every requested capability. Run `yello logout --agent`, then log in again to request a different grant set.",
 		);
-		const agent = profileTarget ?? (await api.self());
+		const agent = profileTarget ?? (await waitForProfile(api, false));
 		context.storage.setSession(context.sessionKey, agentId, context.serverUrl);
 		printAuthorized(context, agent, grantedCapabilities, true);
 		return true;
@@ -364,7 +391,7 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 				throw error;
 			}
 		}
-		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId));
+		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId), true);
 		if (context.flags.profile && agent.username !== context.flags.profile) {
 			throw new CliError("The approved runtime was bound to a different persistent profile.", "profile_mismatch");
 		}

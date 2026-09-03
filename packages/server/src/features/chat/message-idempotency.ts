@@ -1,5 +1,6 @@
 import { type S2Basin, SeqNumMismatchError } from "@s2-dev/streamstore";
 import { type DbTransaction, db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
 import {
 	type ChatAppendResult,
@@ -11,7 +12,7 @@ import {
 import { PermissionRequiredError, prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { appendJsonRecord, chatStreamName, checkTailOrEmpty } from "@server/infra/s2";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -23,15 +24,11 @@ type DeliveryPatch = Partial<
 function encodeDeliveryPatch(patch: DeliveryPatch) {
 	return {
 		...patch,
-		...(patch.message !== undefined
-			? { message: patch.message === null ? null : sql`${JSON.stringify(patch.message)}::jsonb` }
-			: {}),
+		...(patch.message !== undefined ? { message: patch.message === null ? null : toJsonb(patch.message) } : {}),
 		...(patch.pendingRevealGrantIds !== undefined
-			? { pendingRevealGrantIds: sql`${JSON.stringify(patch.pendingRevealGrantIds)}::jsonb` }
+			? { pendingRevealGrantIds: toJsonb(patch.pendingRevealGrantIds) }
 			: {}),
-		...(patch.append !== undefined
-			? { append: patch.append === null ? null : sql`${JSON.stringify(patch.append)}::jsonb` }
-			: {}),
+		...(patch.append !== undefined ? { append: patch.append === null ? null : toJsonb(patch.append) } : {}),
 	};
 }
 

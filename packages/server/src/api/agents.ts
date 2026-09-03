@@ -1,5 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import {
 	activateEphemeralAgentRuntime,
 	bindPersistentAgentRuntime,
@@ -30,7 +31,8 @@ import {
 	PersistentAgentCreateBody,
 	PersistentAgentParams,
 } from "@server/schemas/agents";
-import { eq } from "drizzle-orm";
+import { OwnedAgentsResponse } from "@server/schemas/profiles";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -38,6 +40,41 @@ const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
+
+	.get(
+		"/",
+		requireHuman,
+		describeRoute({
+			description: "List the authenticated human's live agents.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(OwnedAgentsResponse) } },
+				},
+			},
+		}),
+		async (c) => {
+			const user = c.get("user");
+			const agents = await db
+				.select({
+					agentId: schema.agentProfile.id,
+					name: schema.agentProfile.name,
+					username: schema.agentProfile.username,
+					description: schema.agentProfile.description,
+					image: schema.agentProfile.image,
+					kind: schema.agentProfile.kind,
+					lastActiveAt: schema.agentAuth.lastUsedAt,
+					visibility: schema.agentProfile.visibility,
+					organizationId: schema.agentProfile.organizationId,
+				})
+				.from(schema.agentProfile)
+				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+				.where(and(eq(schema.agentProfile.userId, user.id), liveAgentProfileCondition()))
+				.orderBy(schema.agentProfile.createdAt);
+			return c.json({ agents }, 200);
+		},
+	)
 
 	.post(
 		"/",

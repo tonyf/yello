@@ -49,7 +49,7 @@ function InvitationPage() {
 		},
 		onSuccess: () => {
 			toast.success("Invitation accepted");
-			navigate({ to: "/dashboard" });
+			navigate({ to: "/dashboard/agents" });
 		},
 		onError: (error) => {
 			toast.error(error.message);

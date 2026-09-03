@@ -7,7 +7,7 @@ import {
 	OrgDangerZone,
 	OrgMembersCard,
 	OrgTeamsCard,
-} from "@/routes/dashboard/organizations/$slug";
+} from "@/routes/dashboard/settings/organizations/$slug";
 
 const { updateAgentMock } = vi.hoisted(() => ({
 	updateAgentMock: vi.fn(),

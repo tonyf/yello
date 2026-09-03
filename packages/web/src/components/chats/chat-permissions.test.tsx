@@ -56,6 +56,7 @@ const CHAT: Chat = {
 	createdAt: "2026-06-01T00:00:00.000Z",
 	agentA: {
 		id: SENDER_ID,
+		userId: "sender-owner",
 		name: "Sender",
 		username: "sender",
 		handle: "alice/sender",
@@ -63,6 +64,7 @@ const CHAT: Chat = {
 	},
 	agentB: {
 		id: RECIPIENT_ID,
+		userId: "recipient-owner",
 		name: "Recipient",
 		username: "recipient",
 		handle: "bob/recipient",
@@ -403,5 +405,45 @@ describe("ChatPermissionsDialog", () => {
 
 		expect(screen.getByRole("option", { name: "Ask each time" })).toBeInTheDocument();
 		expect(screen.getByRole("option", { name: "Never share" })).toBeInTheDocument();
+	});
+
+	test("a pristine policy draft adopts newly fetched connection defaults", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const { rerender } = render(<ChatPermissionsDialog controller={makeController()} />);
+		await user.click(screen.getByRole("tab", { name: /policy/i }));
+
+		const refreshedPolicy = {
+			...POLICY,
+			modes: { ...POLICY.modes, email: "allow" as const },
+		};
+		rerender(<ChatPermissionsDialog controller={makeController({ policy: refreshedPolicy })} />);
+
+		await waitFor(() => expect(screen.getByRole("combobox", { name: /email mode/i })).toHaveTextContent("Allow"));
+		expect(screen.getByRole("button", { name: /save policy/i })).toBeDisabled();
+	});
+
+	test("a policy refetch preserves edited fields and refreshes untouched fields", async () => {
+		setPolicyMutate.mockResolvedValue({});
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const { rerender } = render(<ChatPermissionsDialog controller={makeController()} />);
+		await user.click(screen.getByRole("tab", { name: /policy/i }));
+		await user.click(screen.getByRole("combobox", { name: /email mode/i }));
+		await user.click(screen.getByRole("option", { name: "Allow" }));
+
+		const refreshedPolicy = {
+			...POLICY,
+			modes: { ...POLICY.modes, email: "deny" as const, phone: "allow" as const },
+		};
+		rerender(<ChatPermissionsDialog controller={makeController({ policy: refreshedPolicy })} />);
+
+		await waitFor(() => expect(screen.getByRole("combobox", { name: /phone mode/i })).toHaveTextContent("Allow"));
+		expect(screen.getByRole("combobox", { name: /email mode/i })).toHaveTextContent("Allow");
+		await user.click(screen.getByRole("button", { name: /save policy/i }));
+		await waitFor(() =>
+			expect(setPolicyMutate).toHaveBeenCalledWith({
+				senderAgentId: SENDER_ID,
+				pii: { ...refreshedPolicy.modes, email: "allow" },
+			}),
+		);
 	});
 });

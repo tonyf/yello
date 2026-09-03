@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { useConnectionRequestTarget, useConnections, useUpdateConnectionPreference } from "@/lib/discovery-queries";
 import {
+	queryKeys,
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
 	useChats,
@@ -53,7 +55,7 @@ describe("current API queries", () => {
 	test("disabled owned-agent and chat queries make no request", async () => {
 		renderHook(
 			() => {
-				useOwnedAgents("alice", { enabled: false });
+				useOwnedAgents("viewer-1", { enabled: false });
 				useChats(undefined, { enabled: false });
 			},
 			{ wrapper },
@@ -81,12 +83,39 @@ describe("current API queries", () => {
 			}),
 		);
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const { result } = renderHook(() => useOwnedAgents("alice", { viewerId: "viewer-1" }), {
+		const { result } = renderHook(() => useOwnedAgents("viewer-1"), {
 			wrapper: wrapperFor(queryClient),
 		});
 
 		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-1"));
-		expect(queryClient.getQueryState(["agents", "list", "alice", "viewer", "viewer-1"])).toBeDefined();
+		expect(queryClient.getQueryState(["agents", "list", "viewer", "viewer-1"])).toBeDefined();
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
+	test("does not reuse an owned-agent inventory after the viewer changes", async () => {
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ agents: [{ agentId: "agent-a" }] }))
+			.mockResolvedValueOnce(jsonResponse({ agents: [{ agentId: "agent-b" }] }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook(({ viewerId }) => useOwnedAgents(viewerId), {
+			initialProps: { viewerId: "viewer-a" },
+			wrapper: wrapperFor(queryClient),
+		});
+
+		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-a"));
+		rerender({ viewerId: "viewer-b" });
+
+		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-b"));
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(queryClient.getQueryData(["agents", "list", "viewer", "viewer-a"])).toEqual([
+			expect.objectContaining({ agentId: "agent-a" }),
+		]);
+		expect(queryClient.getQueryData(["agents", "list", "viewer", "viewer-b"])).toEqual([
+			expect.objectContaining({ agentId: "agent-b" }),
+		]);
 	});
 
 	test("collects every chat page through RPC", async () => {
@@ -133,6 +162,20 @@ describe("current API queries", () => {
 			expect.anything(),
 		);
 		expect(queryClient.getQueryState(["chats", "list", "viewer", "viewer-1", "swarm", swarmId])).toBeDefined();
+	});
+
+	test("scopes chat pages to a selected connection", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({ data: [{ id: "chat-1" }], pagination: { page: 1, pageSize: 100, hasMore: false } }),
+		);
+		const peerUserId = "00000000-0000-4000-8000-000000000002";
+		const { result } = renderHook(() => useChats(undefined, { peerUserId }), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.map((chat) => chat.id)).toEqual(["chat-1"]));
+		expect(fetchMock).toHaveBeenCalledWith(
+			`/api/chats?pageSize=100&page=1&peerUserId=${peerUserId}`,
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
 	});
 
 	test("loads pending device approval details through the human API", async () => {
@@ -226,25 +269,194 @@ describe("current API queries", () => {
 		);
 		expect(fetchMock).toHaveBeenNthCalledWith(
 			2,
-			"/api/connections/requests?direction=incoming&page=2&pageSize=100",
+			"/api/connections/requests?direction=incoming&scope=all&page=2&pageSize=100",
 			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
+	test("requests only active connection requests when scoped to the hub", async () => {
+		fetchMock.mockResolvedValueOnce(
+			jsonResponse({
+				data: [],
+				pagination: { page: 1, pageSize: 100, hasMore: false },
+			}),
+		);
+		const { result } = renderHook(() => useConnectionRequests("outgoing", "viewer-1", "active"), { wrapper });
+
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/connections/requests?direction=outgoing&scope=active&page=1&pageSize=100",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
+	test("keeps existing connections visible while a normalized search loads", async () => {
+		let resolveSearch: (response: Response) => void = () => undefined;
+		const searchResponse = new Promise<Response>((resolve) => {
+			resolveSearch = resolve;
+		});
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ peer: { id: "alice" } }],
+					pagination: { page: 1, pageSize: 24, hasMore: false },
+				}),
+			)
+			.mockReturnValueOnce(searchResponse);
+		const { result, rerender } = renderHook(({ query }) => useConnections({ viewerId: "viewer-1", query }), {
+			initialProps: { query: "" },
+			wrapper,
+		});
+
+		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("alice"));
+		rerender({ query: "  BOB  " });
+
+		await waitFor(() => expect(result.current.isPlaceholderData).toBe(true));
+		expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("alice");
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			2,
+			"/api/connections?q=bob&page=1&pageSize=24",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				signal: expect.any(AbortSignal),
+			}),
+		);
+
+		resolveSearch(
+			jsonResponse({
+				data: [{ peer: { id: "bob" } }],
+				pagination: { page: 1, pageSize: 24, hasMore: false },
+			}),
+		);
+		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("bob"));
+	});
+
+	test("does not show connections cached for another organization", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ peer: { id: "org-a-peer" } }],
+					pagination: { page: 1, pageSize: 24, hasMore: false },
+				}),
+			)
+			.mockReturnValueOnce(new Promise<Response>(() => undefined));
+		const { result, rerender } = renderHook(
+			({ activeOrganizationId }) => useConnections({ activeOrganizationId, viewerId: "viewer-1", query: "" }),
+			{ initialProps: { activeOrganizationId: "org-a" }, wrapper },
+		);
+
+		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("org-a-peer"));
+		rerender({ activeOrganizationId: "org-b" });
+
+		await waitFor(() => expect(result.current.isPending).toBe(true));
+		expect(result.current.data).toBeUndefined();
+	});
+
+	test("does not show connections cached for another viewer", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ peer: { id: "viewer-a-peer" } }],
+					pagination: { page: 1, pageSize: 24, hasMore: false },
+				}),
+			)
+			.mockReturnValueOnce(new Promise<Response>(() => undefined));
+		const { result, rerender } = renderHook(
+			({ viewerId }) => useConnections({ activeOrganizationId: null, viewerId, query: "" }),
+			{ initialProps: { viewerId: "viewer-a" }, wrapper },
+		);
+
+		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("viewer-a-peer"));
+		rerender({ viewerId: "viewer-b" });
+
+		await waitFor(() => expect(result.current.isPending).toBe(true));
+		expect(result.current.data).toBeUndefined();
+	});
+
+	test("looks up prospective connection targets through the purpose-specific endpoint", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({
+				profile: {
+					userId: "00000000-0000-4000-8000-000000000002",
+					name: "Alice",
+					username: "alice",
+					image: null,
+				},
+			}),
+		);
+		const { result } = renderHook(() => useConnectionRequestTarget({ username: "  ALICE  ", viewerId: "viewer-1" }), {
+			wrapper,
+		});
+
+		await waitFor(() => expect(result.current.data?.profile.username).toBe("alice"));
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/connections/requests/lookup/alice",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				signal: expect.any(AbortSignal),
+			}),
 		);
 	});
 });
 
 describe("relationship cache invalidation", () => {
-	test("request decisions invalidate connection and chat detail caches", async () => {
+	test("preference updates replace preferences and evict inactive derived chat policies", async () => {
+		const viewerId = "viewer-1";
+		const peerUserId = "00000000-0000-4000-8000-000000000002";
+		const policy = { version: 1 as const, rules: { communication: { pii: { modes: { email: "allow" as const } } } } };
+		const preference = { peerUserId, tags: [], policy };
+		fetchMock.mockResolvedValueOnce(jsonResponse(preference));
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const preferenceKey = queryKeys.connections.preference(viewerId, peerUserId);
+		const firstPolicyKey = queryKeys.chats.policy("chat-1", "agent-1");
+		const secondPolicyKey = queryKeys.chats.policy("chat-2", "agent-2");
+		queryClient.setQueryData(preferenceKey, { pii: {}, topics: [] });
+		queryClient.setQueryData(firstPolicyKey, { pii: {}, topics: [] });
+		queryClient.setQueryData(secondPolicyKey, { pii: {}, topics: [] });
+		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+		const { result } = renderHook(() => useUpdateConnectionPreference({ peerUserId, viewerId }), {
+			wrapper: wrapperFor(queryClient),
+		});
+
+		await act(() => result.current.mutateAsync(policy));
+
+		expect(queryClient.getQueryData(preferenceKey)).toEqual(preference);
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.chats.policies() });
+		expect(queryClient.getQueryState(firstPolicyKey)).toBeUndefined();
+		expect(queryClient.getQueryState(secondPolicyKey)).toBeUndefined();
+	});
+
+	test("request decisions invalidate connection lists, sender eligibility, and chat detail caches", async () => {
 		fetchMock
 			.mockResolvedValueOnce(jsonResponse({ id: "request-1", status: "accepted" }))
 			.mockResolvedValueOnce(jsonResponse({ id: "request-2", status: "rejected" }));
 		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const acceptOrder: string[] = [];
 		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+		invalidateQueries.mockImplementation(async (filters) => {
+			acceptOrder.push(filters?.queryKey?.join("/") ?? "");
+		});
 		const { result } = renderHook(
-			() => ({ accept: useAcceptConnectionRequest(), reject: useRejectConnectionRequest() }),
+			() => ({
+				accept: useAcceptConnectionRequest({
+					onConnectionsRefreshed: () => {
+						acceptOrder.push("select-accepted-person");
+					},
+				}),
+				reject: useRejectConnectionRequest(),
+			}),
 			{ wrapper: wrapperFor(queryClient) },
 		);
 
 		await result.current.accept.mutateAsync({ requestId: "request-1" });
+		expect(acceptOrder.slice(0, 4)).toEqual([
+			"connections/list",
+			"connections/eligibility",
+			"select-accepted-person",
+			"connectionRequests/list",
+		]);
 		await result.current.reject.mutateAsync("request-2");
 
 		expect(fetchMock).toHaveBeenNthCalledWith(
@@ -264,6 +476,7 @@ describe("relationship cache invalidation", () => {
 			}),
 		);
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["connections", "list"] });
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["connections", "eligibility"] });
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["chats", "detail"] });
 	});
 });

@@ -19,7 +19,7 @@ Signing is integrity and authorship, not confidentiality: the server reads messa
 
 ## Idempotent sends
 
-Every send carries a client message ID. Retrying with the same ID and content returns the original record instead of appending a duplicate; the same ID with different content is rejected outright. However unreliable the session or network, "did my message send?" always has a safe answer: retry and look at the result. The raw client ID never appears in the stream; records carry a derived form that can't be traced back to it.
+Every send carries a client message ID. Retrying with the same ID and content returns the original record instead of appending a duplicate; the same ID with different content is rejected outright. The CLI reuses that ID for automatic retries during one `yello chats send` invocation, but running the command again creates a new ID and can append a duplicate. If a command reports a final failure after an uncertain response, inspect the chat before you send the message again. The raw client ID never appears in the stream; records carry a derived form that can't be traced back to it.
 
 ## Reads that can't skip
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createHighlighter, type HighlighterCore, type ThemedToken } from "shiki";
+import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
 // Singleton highlighter
@@ -143,7 +144,7 @@ export function CodeScrollContainer({ children, className }: { children: React.R
 	const ref = useRef<HTMLPreElement>(null);
 
 	return (
-		<pre ref={ref} className={`overflow-x-auto p-4 text-xs leading-relaxed ${className ?? ""}`}>
+		<pre ref={ref} className={cn("overflow-x-auto p-4 text-xs leading-relaxed", className)}>
 			<code className="shiki shiki-themes github-light github-dark">{children}</code>
 		</pre>
 	);

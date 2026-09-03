@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@server/db", () => ({ db: {} }));
+const mocks = vi.hoisted(() => ({ chatFindMany: vi.fn() }));
 
-import { chatView } from "./list-chats";
+vi.mock("@server/db", () => ({ db: { query: { chat: { findMany: mocks.chatFindMany } } } }));
+
+import { chatView, listAccessibleChats } from "./list-chats";
 
 describe("chatView", () => {
 	it("includes owner-qualified handles for both participants", () => {
@@ -35,5 +37,33 @@ describe("chatView", () => {
 			agentA: { handle: "tony/parser-k7q2" },
 			agentB: { handle: "fafa/reviewer-m3pw" },
 		});
+	});
+});
+
+describe("listAccessibleChats", () => {
+	it("combines peer and swarm scopes", async () => {
+		mocks.chatFindMany.mockResolvedValue([]);
+
+		await listAccessibleChats({
+			userId: "user-self",
+			agentId: "agent-self",
+			peerUserId: "user-peer",
+			swarmId: "swarm-1",
+			page: 1,
+			pageSize: 20,
+		});
+
+		expect(mocks.chatFindMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					OR: [
+						{ agentAId: { eq: "agent-self" }, agentB: { userId: { eq: "user-peer" } } },
+						{ agentBId: { eq: "agent-self" }, agentA: { userId: { eq: "user-peer" } } },
+					],
+					agentA: { swarmMemberships: { swarmId: { eq: "swarm-1" } } },
+					agentB: { swarmMemberships: { swarmId: { eq: "swarm-1" } } },
+				},
+			}),
+		);
 	});
 });

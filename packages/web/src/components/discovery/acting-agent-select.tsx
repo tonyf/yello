@@ -1,24 +1,29 @@
-import type { OwnerScopeAgent } from "@/lib/api-types";
 import { BotIcon } from "lucide-react";
+import { useId } from "react";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { OwnerScopeAgent } from "@/lib/api-types";
 
 export function ActingAgentSelect({
 	agents,
 	value,
 	onValueChange,
 	disabled,
+	context,
 }: {
 	agents: ReadonlyArray<OwnerScopeAgent>;
 	value: string | null;
 	onValueChange: (agentId: string) => void;
 	disabled?: boolean;
+	context: "same-owner" | "cross-owner";
 }) {
+	const triggerId = useId();
+
 	return (
 		<Field>
-			<FieldLabel htmlFor="acting-agent">Chat sender</FieldLabel>
-			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? undefined}>
-				<SelectTrigger aria-label="Acting agent" className="w-full sm:w-80" id="acting-agent">
+			<FieldLabel htmlFor={triggerId}>Chat sender</FieldLabel>
+			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? ""}>
+				<SelectTrigger aria-label="Acting agent" className="w-full" id={triggerId}>
 					<BotIcon />
 					<SelectValue placeholder="Choose one of your agents" />
 				</SelectTrigger>
@@ -34,7 +39,9 @@ export function ActingAgentSelect({
 				</SelectContent>
 			</Select>
 			<FieldDescription>
-				Any live agent can chat with your other agents. Cross-owner chats require a public sender.
+				{context === "same-owner"
+					? "Your agents can chat privately without a people connection."
+					: "Choose which of your agents will chat with this connection's visible agents."}
 			</FieldDescription>
 		</Field>
 	);

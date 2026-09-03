@@ -2,19 +2,22 @@
 
 import type { SettingsView } from "@better-auth-ui/core";
 import { useAuth, useAuthenticate } from "@better-auth-ui/react";
-import { Shield, User2 } from "lucide-react";
+import { Building2Icon, Shield, User2 } from "lucide-react";
 import { useMemo } from "react";
 
+import { OrganizationSettings } from "@/components/organizations/organization-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { AccountSettings } from "./account/account-settings";
 import { SecuritySettings } from "./security/security-settings";
 
+export type AppSettingsView = SettingsView | "organizations";
+
 export type SettingsProps = {
 	className?: string;
 	path?: string;
 	/** @remarks `SettingsView` */
-	view?: SettingsView;
+	view?: AppSettingsView;
 	hideNav?: boolean;
 };
 
@@ -55,8 +58,8 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 	return (
 		<Tabs value={currentView} className={cn("w-full gap-4 md:gap-6", className)}>
-			<div className={cn(hideNav && "hidden")}>
-				<TabsList aria-label={localization.settings.settings}>
+			<div className={cn("scrollbar-subtle w-full overflow-x-auto overscroll-x-contain", hideNav && "hidden")}>
+				<TabsList className="min-w-max" aria-label={localization.settings.settings}>
 					<TabsTrigger
 						value="account"
 						className="gap-1"
@@ -85,6 +88,19 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 						{localization.settings.security}
 					</TabsTrigger>
 
+					<TabsTrigger
+						value="organizations"
+						className="gap-1"
+						onClick={() =>
+							navigate({
+								to: `${basePaths.settings}/organizations`,
+							})
+						}
+					>
+						<Building2Icon className="text-muted-foreground" />
+						Organizations
+					</TabsTrigger>
+
 					{plugins.flatMap(
 						(plugin) =>
 							plugin.settingsTabs?.map((settingsTab) => (
@@ -111,6 +127,10 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 			<TabsContent value="security" tabIndex={-1}>
 				<SecuritySettings />
+			</TabsContent>
+
+			<TabsContent value="organizations" tabIndex={-1}>
+				<OrganizationSettings />
 			</TabsContent>
 
 			{plugins.flatMap((plugin) =>

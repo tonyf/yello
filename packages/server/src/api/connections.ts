@@ -1,10 +1,13 @@
 import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
-import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import { canViewAgent } from "@server/features/agents/visibility";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import {
+	ConnectionEligibilityBody,
+	ConnectionEligibilityResponse,
 	ConnectionListQuery,
 	ConnectionListResponse,
 	ConnectionPeerParams,
@@ -12,11 +15,31 @@ import {
 	ConnectionPreferenceResponse,
 	ConnectionRemoveResponse,
 } from "@server/schemas/connections";
-import { and, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { alias, union } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import connectionRequests from "./connection-requests";
+
+async function canManagePeerPreferences(userId: string, peerUserId: string, activeOrganizationId: string | null) {
+	const [userAId, userBId] = userId < peerUserId ? [userId, peerUserId] : [peerUserId, userId];
+	const [directConnection] = await db
+		.select({ id: schema.connection.id })
+		.from(schema.connection)
+		.where(and(eq(schema.connection.userAId, userAId), eq(schema.connection.userBId, userBId)))
+		.limit(1);
+
+	if (directConnection) return true;
+	if (activeOrganizationId === null) return false;
+
+	const [peerMembership] = await db
+		.select({ id: schema.member.id })
+		.from(schema.member)
+		.where(and(eq(schema.member.organizationId, activeOrganizationId), eq(schema.member.userId, peerUserId)))
+		.limit(1);
+
+	return peerMembership !== undefined;
+}
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -100,6 +123,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.select({
 					peerUserId: schema.member.userId,
 					organizationId: schema.member.organizationId,
+					organizationRole: schema.member.role,
 					createdAt: schema.member.createdAt,
 				})
 				.from(schema.member)
@@ -130,6 +154,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			).as("connected_peers");
 
 			const peer = alias(schema.user, "peer");
+			const callerMembership = alias(schema.member, "caller_membership");
+			const peerMembership = alias(schema.member, "peer_membership");
 
 			/*
 			 * Fetch pageSize + 1 so hasMore can be determined without a
@@ -139,6 +165,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.select({
 					connectionId: directConnections.connectionId,
 					organizationId: organizationConnections.organizationId,
+					organizationRole: organizationConnections.organizationRole,
+					hasSharedOrganization: sql<boolean>`EXISTS (
+						SELECT 1
+						FROM ${callerMembership}
+						INNER JOIN ${peerMembership}
+							ON ${peerMembership.organizationId} = ${callerMembership.organizationId}
+						WHERE ${callerMembership.userId} = ${userId}
+							AND ${peerMembership.userId} = ${connectedPeers.peerUserId}
+					)`,
 
 					/*
 					 * If both relationship types exist, use the most recent
@@ -195,6 +230,138 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
+	.post(
+		"/eligibility",
+		requireHuman,
+		describeRoute({
+			description: "Evaluate chat eligibility for an exact set of currently connected people.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(ConnectionEligibilityResponse) } },
+				},
+			},
+		}),
+		validator("json", ConnectionEligibilityBody),
+		async (c) => {
+			const user = c.get("user");
+			const activeOrganizationId = c.get("activeOrganizationId");
+			const { sourceAgentId, peerUserIds } = c.req.valid("json");
+			const sourceAgent = await db.query.agentProfile.findFirst({
+				where: { id: { eq: sourceAgentId }, userId: { eq: user.id } },
+				columns: { id: true, userId: true, organizationId: true, visibility: true },
+			});
+			if (!sourceAgent) return c.json({ error: "Source agent not found" }, 404);
+
+			const direct = alias(schema.connection, "eligibility_direct_connection");
+			const viewerMember = alias(schema.member, "eligibility_viewer_member");
+			const peerMember = alias(schema.member, "eligibility_peer_member");
+			const connectedPeerIds = await db
+				.select({ id: schema.user.id })
+				.from(schema.user)
+				.where(
+					and(
+						inArray(schema.user.id, peerUserIds),
+						or(
+							exists(
+								db
+									.select({ id: direct.id })
+									.from(direct)
+									.where(
+										or(
+											and(eq(direct.userAId, user.id), eq(direct.userBId, schema.user.id)),
+											and(eq(direct.userBId, user.id), eq(direct.userAId, schema.user.id)),
+										),
+									),
+							),
+							activeOrganizationId
+								? exists(
+										db
+											.select({ userId: peerMember.userId })
+											.from(viewerMember)
+											.innerJoin(
+												peerMember,
+												and(
+													eq(peerMember.organizationId, viewerMember.organizationId),
+													eq(peerMember.userId, schema.user.id),
+												),
+											)
+											.where(
+												and(
+													eq(viewerMember.userId, user.id),
+													eq(viewerMember.organizationId, activeOrganizationId),
+												),
+											),
+									)
+								: undefined,
+						),
+					),
+				);
+			if (connectedPeerIds.length !== peerUserIds.length) {
+				return c.json({ error: "One or more peers are not connected" }, 403);
+			}
+
+			const visibilityContext = await loadVisibilityContext([sourceAgent.userId, ...peerUserIds]);
+			return c.json({
+				data: peerUserIds.map((peerUserId) => ({
+					peerUserId,
+					canStartCrossOwnerChat: canViewAgent(visibilityContext, peerUserId, sourceAgent),
+				})),
+			});
+		},
+	)
+
+	/**
+	 * Read this user's private preferences for a connected person.
+	 */
+	.get(
+		"/:peerUserId/preferences",
+		requireHuman,
+		describeRoute({
+			description: "Get this user's private tags and outbound PII defaults for a connected person.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ConnectionPreferenceResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ConnectionPeerParams),
+		async (c) => {
+			const user = c.get("user");
+			const activeOrganizationId = c.get("activeOrganizationId");
+			const { peerUserId } = c.req.valid("param");
+
+			if (peerUserId === user.id || !(await canManagePeerPreferences(user.id, peerUserId, activeOrganizationId))) {
+				return c.json({ error: "User is not connected" }, 404);
+			}
+
+			const preference = await db.query.connectionPreference.findFirst({
+				where: {
+					userId: { eq: user.id },
+					peerUserId: { eq: peerUserId },
+				},
+				columns: {
+					peerUserId: true,
+					tags: true,
+					policy: true,
+				},
+			});
+
+			return c.json({
+				peerUserId,
+				tags: preference?.tags ?? [],
+				policy: preference?.policy ?? null,
+			});
+		},
+	)
+
 	/**
 	 * Replace per-peer preferences.
 	 */
@@ -228,50 +395,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Cannot update preferences for yourself" }, 400);
 			}
 
-			/*
-			 * connection rows are stored canonically as:
-			 *
-			 * userAId < userBId
-			 */
-			const [userAId, userBId] = user.id < peerUserId ? [user.id, peerUserId] : [peerUserId, user.id];
-
-			const [directConnection] = await db
-				.select({
-					id: schema.connection.id,
-				})
-				.from(schema.connection)
-				.where(and(eq(schema.connection.userAId, userAId), eq(schema.connection.userBId, userBId)))
-				.limit(1);
-
-			/*
-			 * If there is no explicit connection, an active-organization
-			 * relationship is sufficient.
-			 *
-			 * This assumes activeOrganizationId has already been authorized
-			 * for the current user by your auth/context middleware.
-			 */
-			let organizationConnection = false;
-
-			if (!directConnection && activeOrganizationId !== null) {
-				const [peerMembership] = await db
-					.select({
-						id: schema.member.id,
-					})
-					.from(schema.member)
-					.where(and(eq(schema.member.organizationId, activeOrganizationId), eq(schema.member.userId, peerUserId)))
-					.limit(1);
-
-				organizationConnection = peerMembership !== undefined;
-			}
-
-			if (!directConnection && !organizationConnection) {
+			if (!(await canManagePeerPreferences(user.id, peerUserId, activeOrganizationId))) {
 				return c.json({ error: "User is not connected" }, 404);
 			}
 
-			const values: typeof schema.connectionPreference.$inferInsert = {
+			const encodedPolicy = policy === null || policy === undefined ? policy : toJsonb(policy);
+			const values = {
 				userId: user.id,
 				peerUserId,
-				policy,
+				policy: encodedPolicy,
 				tags,
 			};
 
@@ -281,7 +413,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.onConflictDoUpdate({
 					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
 					set: {
-						policy,
+						policy: encodedPolicy,
 						tags,
 					},
 				})

@@ -110,7 +110,7 @@ export function CreateOrganizationDialog({
 		onOpenChange(false);
 		reset();
 		void router.navigate({
-			to: "/dashboard/organizations/$slug",
+			to: "/dashboard/settings/organizations/$slug",
 			params: { slug: data?.slug ?? normalizedSlug },
 			hash: "billing",
 		});

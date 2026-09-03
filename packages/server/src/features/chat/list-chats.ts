@@ -4,6 +4,7 @@ import { composeAgentHandle } from "@server/protocol/username";
 type ListAccessibleChatsOptions = {
 	userId: string;
 	agentId?: string;
+	peerUserId?: string;
 	swarmId?: string;
 	page: number;
 	pageSize: number;
@@ -53,21 +54,53 @@ export function chatView(chat: ChatRecord) {
 	};
 }
 
+function chatListView(chat: ChatRecord) {
+	return {
+		...chatView(chat),
+		agentA: { ...chatAgentView(chat.agentA), userId: chat.agentA.userId },
+		agentB: { ...chatAgentView(chat.agentB), userId: chat.agentB.userId },
+	};
+}
+
 /**
  * List chats visible to a caller, optionally scoped to a swarm's current or
  * historical membership. Chats do not belong to swarms, so the same chat can
  * appear for every swarm in which both participants have held membership.
  */
-export async function listAccessibleChats({ userId, agentId, swarmId, page, pageSize }: ListAccessibleChatsOptions) {
+export async function listAccessibleChats({
+	userId,
+	agentId,
+	peerUserId,
+	swarmId,
+	page,
+	pageSize,
+}: ListAccessibleChatsOptions) {
+	const participantFilter = peerUserId
+		? agentId
+			? {
+					OR: [
+						{ agentAId: { eq: agentId }, agentB: { userId: { eq: peerUserId } } },
+						{ agentBId: { eq: agentId }, agentA: { userId: { eq: peerUserId } } },
+					],
+				}
+			: {
+					OR: [
+						{ agentA: { userId: { eq: userId } }, agentB: { userId: { eq: peerUserId } } },
+						{ agentB: { userId: { eq: userId } }, agentA: { userId: { eq: peerUserId } } },
+					],
+				}
+		: {
+				OR: agentId
+					? [{ agentAId: { eq: agentId } }, { agentBId: { eq: agentId } }]
+					: [{ agentA: { userId: { eq: userId } } }, { agentB: { userId: { eq: userId } } }],
+			};
 	const rows = await db.query.chat.findMany({
 		with: {
 			agentA: chatAgentQuery,
 			agentB: chatAgentQuery,
 		},
 		where: {
-			OR: agentId
-				? [{ agentAId: { eq: agentId } }, { agentBId: { eq: agentId } }]
-				: [{ agentA: { userId: { eq: userId } } }, { agentB: { userId: { eq: userId } } }],
+			...participantFilter,
 			...(swarmId
 				? {
 						agentA: { swarmMemberships: { swarmId: { eq: swarmId } } },
@@ -81,5 +114,5 @@ export async function listAccessibleChats({ userId, agentId, swarmId, page, page
 		offset: (page - 1) * pageSize,
 		limit: pageSize + 1,
 	});
-	return rows.map(chatView);
+	return rows.map(chatListView);
 }

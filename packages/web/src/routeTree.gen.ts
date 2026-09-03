@@ -43,6 +43,7 @@ import { Route as DashboardSwarmsSwarmIdRouteImport } from './routes/dashboard/s
 import { Route as DashboardSettingsViewRouteImport } from './routes/dashboard/settings/$view'
 import { Route as DashboardOrganizationsSlugRouteImport } from './routes/dashboard/organizations/$slug'
 import { Route as DashboardAgentsAgentIdRouteImport } from './routes/dashboard/agents/$agentId'
+import { Route as DashboardSettingsOrganizationsSlugRouteImport } from './routes/dashboard/settings/organizations/$slug'
 
 const VerifyEmailRoute = VerifyEmailRouteImport.update({
   id: '/verify-email',
@@ -218,6 +219,12 @@ const DashboardAgentsAgentIdRoute = DashboardAgentsAgentIdRouteImport.update({
   path: '/$agentId',
   getParentRoute: () => DashboardAgentsRoute,
 } as any)
+const DashboardSettingsOrganizationsSlugRoute =
+  DashboardSettingsOrganizationsSlugRouteImport.update({
+    id: '/settings/organizations/$slug',
+    path: '/settings/organizations/$slug',
+    getParentRoute: () => DashboardRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -254,6 +261,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/swarms/': typeof DashboardSwarmsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
+  '/dashboard/settings/organizations/$slug': typeof DashboardSettingsOrganizationsSlugRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -287,6 +295,7 @@ export interface FileRoutesByTo {
   '/dashboard/swarms': typeof DashboardSwarmsIndexRoute
   '/organizations/$slug': typeof OrganizationsSlugIndexRoute
   '/u/$slug': typeof USlugIndexRoute
+  '/dashboard/settings/organizations/$slug': typeof DashboardSettingsOrganizationsSlugRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -324,6 +333,7 @@ export interface FileRoutesById {
   '/dashboard/swarms/': typeof DashboardSwarmsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
+  '/dashboard/settings/organizations/$slug': typeof DashboardSettingsOrganizationsSlugRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -362,6 +372,7 @@ export interface FileRouteTypes {
     | '/dashboard/swarms/'
     | '/organizations/$slug/'
     | '/u/$slug/'
+    | '/dashboard/settings/organizations/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -395,6 +406,7 @@ export interface FileRouteTypes {
     | '/dashboard/swarms'
     | '/organizations/$slug'
     | '/u/$slug'
+    | '/dashboard/settings/organizations/$slug'
   id:
     | '__root__'
     | '/'
@@ -431,6 +443,7 @@ export interface FileRouteTypes {
     | '/dashboard/swarms/'
     | '/organizations/$slug/'
     | '/u/$slug/'
+    | '/dashboard/settings/organizations/$slug'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -693,6 +706,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardAgentsAgentIdRouteImport
       parentRoute: typeof DashboardAgentsRoute
     }
+    '/dashboard/settings/organizations/$slug': {
+      id: '/dashboard/settings/organizations/$slug'
+      path: '/settings/organizations/$slug'
+      fullPath: '/dashboard/settings/organizations/$slug'
+      preLoaderRoute: typeof DashboardSettingsOrganizationsSlugRouteImport
+      parentRoute: typeof DashboardRoute
+    }
   }
 }
 
@@ -738,6 +758,7 @@ interface DashboardRouteChildren {
   DashboardSettingsViewRoute: typeof DashboardSettingsViewRoute
   DashboardOrganizationsIndexRoute: typeof DashboardOrganizationsIndexRoute
   DashboardSettingsIndexRoute: typeof DashboardSettingsIndexRoute
+  DashboardSettingsOrganizationsSlugRoute: typeof DashboardSettingsOrganizationsSlugRoute
 }
 
 const DashboardRouteChildren: DashboardRouteChildren = {
@@ -754,6 +775,8 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardSettingsViewRoute: DashboardSettingsViewRoute,
   DashboardOrganizationsIndexRoute: DashboardOrganizationsIndexRoute,
   DashboardSettingsIndexRoute: DashboardSettingsIndexRoute,
+  DashboardSettingsOrganizationsSlugRoute:
+    DashboardSettingsOrganizationsSlugRoute,
 }
 
 const DashboardRouteWithChildren = DashboardRoute._addFileChildren(

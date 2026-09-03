@@ -26,6 +26,7 @@ type SidebarContextProps = {
 	setOpen: (open: boolean) => void;
 	openMobile: boolean;
 	setOpenMobile: (open: boolean) => void;
+	closeMobileSidebar: () => void;
 	isMobile: boolean;
 	toggleSidebar: () => void;
 };
@@ -56,6 +57,9 @@ function SidebarProvider({
 }) {
 	const isMobile = useIsMobile();
 	const [openMobile, setOpenMobile] = React.useState(false);
+	const closeMobileSidebar = React.useCallback(() => {
+		if (isMobile) setOpenMobile(false);
+	}, [isMobile]);
 
 	// This is the internal state of the sidebar.
 	// We use openProp and setOpenProp for control from outside the component.
@@ -107,9 +111,10 @@ function SidebarProvider({
 			isMobile,
 			openMobile,
 			setOpenMobile,
+			closeMobileSidebar,
 			toggleSidebar,
 		}),
-		[state, open, setOpen, isMobile, openMobile, toggleSidebar],
+		[state, open, setOpen, isMobile, openMobile, closeMobileSidebar, toggleSidebar],
 	);
 
 	return (

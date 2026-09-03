@@ -66,7 +66,7 @@ const app = new Hono<{
 		async (c) => {
 			const user = c.get("user");
 			const agent = c.get("agent");
-			const { page, pageSize, swarmId } = c.req.valid("query");
+			const { page, pageSize, peerUserId, swarmId } = c.req.valid("query");
 
 			// A chat belongs to no swarm. Scoping selects the chats whose two agents are or
 			// were members, so a chat that predates the swarm or spans two swarms shows in each.
@@ -74,6 +74,7 @@ const app = new Hono<{
 			const rows = await listAccessibleChats({
 				userId: user.id,
 				agentId: agent?.id,
+				peerUserId,
 				swarmId,
 				page,
 				pageSize,

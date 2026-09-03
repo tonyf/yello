@@ -6,6 +6,7 @@ import { NavUser } from "@/components/nav-user";
 const mocks = vi.hoisted(() => ({
 	clear: vi.fn(),
 	navigate: vi.fn(),
+	setOpenMobile: vi.fn(),
 	signOut: vi.fn(),
 	toastError: vi.fn(),
 }));
@@ -13,7 +14,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ clear: mocks.clear }) }));
 
 vi.mock("@tanstack/react-router", () => ({
-	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
+	Link: ({ children, onClick }: React.PropsWithChildren<{ onClick?: () => void }>) => (
+		<a href="/" onClick={onClick}>
+			{children}
+		</a>
+	),
 	useRouter: () => ({ navigate: mocks.navigate }),
 }));
 
@@ -31,7 +36,10 @@ vi.mock("@/components/ui/sidebar", () => ({
 	SidebarMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 	SidebarMenuButton: ({ children }: { children: React.ReactNode }) => <button type="button">{children}</button>,
 	SidebarMenuItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-	useSidebar: () => ({ isMobile: false }),
+	useSidebar: () => ({
+		closeMobileSidebar: () => mocks.setOpenMobile(false),
+		isMobile: true,
+	}),
 }));
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
@@ -57,7 +65,16 @@ beforeEach(() => {
 	mocks.navigate.mockResolvedValue(undefined);
 });
 
-describe("NavUser logout", () => {
+describe("NavUser", () => {
+	test("closes the mobile sidebar when a same-route settings link is selected", async () => {
+		const user = userEvent.setup();
+		render(<NavUser user={{ name: "Alice", email: "alice@example.com", avatar: "" }} />);
+
+		await user.click(screen.getByRole("link", { name: "Settings" }));
+
+		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
+	});
+
 	test("keeps authenticated cache and navigation intact when sign out fails", async () => {
 		mocks.signOut.mockResolvedValue({ data: null, error: { message: "Session service unavailable" } });
 		const user = userEvent.setup();

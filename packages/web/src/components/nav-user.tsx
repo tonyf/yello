@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
+import { cn } from "@/lib/utils";
 
 export function NavUser({
 	user,
@@ -26,7 +27,7 @@ export function NavUser({
 		role?: string | null;
 	};
 }) {
-	const { isMobile } = useSidebar();
+	const { closeMobileSidebar, isMobile } = useSidebar();
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const isAdmin = user.role === "admin";
@@ -57,7 +58,10 @@ export function NavUser({
 					<DropdownMenuTrigger asChild>
 						<SidebarMenuButton
 							size="lg"
-							className={`data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground ${isAdmin ? "bg-amber-500/10 border border-amber-500/30" : ""}`}
+							className={cn(
+								"data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground",
+								isAdmin && "border border-amber-500/30 bg-amber-500/10",
+							)}
 						>
 							<UserView
 								className={isAdmin ? "[&_span:first-child]:text-amber-500" : undefined}
@@ -80,13 +84,17 @@ export function NavUser({
 						<DropdownMenuSeparator />
 						<DropdownMenuGroup>
 							<DropdownMenuItem asChild>
-								<Link to="/dashboard/settings/$view" params={{ view: "account" }}>
+								<Link
+									onClick={closeMobileSidebar}
+									to="/dashboard/settings/$view"
+									params={{ view: "account" }}
+								>
 									<CircleUserRoundIcon />
 									Settings
 								</Link>
 							</DropdownMenuItem>
 							<DropdownMenuItem asChild>
-								<Link to="/dashboard/billing">
+								<Link onClick={closeMobileSidebar} to="/dashboard/billing">
 									<CreditCardIcon />
 									Billing
 								</Link>

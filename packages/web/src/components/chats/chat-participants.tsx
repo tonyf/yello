@@ -1,7 +1,6 @@
-import type { PresenceSnapshot } from "@/lib/api-types";
 import type { Chat } from "@/components/agents/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { authClient } from "@/lib/auth-client";
+import type { PresenceSnapshot } from "@/lib/api-types";
 import { useOwnedAgents } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -23,11 +22,7 @@ export type ChatParticipantDirectory = {
  * disconnects and retirement without widening directory visibility.
  */
 export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: string | null): ChatParticipantDirectory {
-	const { data: session } = authClient.useSession();
-	const agentsQuery = useOwnedAgents(session?.user.username ?? undefined, {
-		enabled: !!viewerId,
-		viewerId: viewerId ?? undefined,
-	});
+	const agentsQuery = useOwnedAgents(viewerId ?? undefined);
 	const agents = agentsQuery.data ?? [];
 
 	const participantIds = new Set(chats.flatMap((chat) => [chat.agentAId, chat.agentBId]));

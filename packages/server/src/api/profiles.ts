@@ -1,12 +1,12 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
-import { normalizeUsername } from "@server/protocol/username";
-import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import { canViewAgent } from "@server/features/agents/visibility";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
 import { rateLimit } from "@server/infra/rate-limit";
+import { normalizeUsername } from "@server/protocol/username";
 import type { AgentVisibility } from "@server/schemas/agents";
 import {
 	AgentProfileParams,
@@ -107,6 +107,7 @@ const app = new Hono<{
 					name: true,
 					username: true,
 					image: true,
+					bio: true,
 				},
 			});
 
@@ -131,6 +132,7 @@ const app = new Hono<{
 					name: owner.name,
 					username: owner.username,
 					image: owner.image,
+					bio: owner.bio,
 				},
 				agents,
 			});

@@ -12,11 +12,11 @@ import type {
 } from "@/components/agents/types";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 import type {
-	PublicAgentProfile as AgentProfile,
 	AgentProfileResponse,
 	ConnectionPolicy,
 	ConnectionRequest,
 	CreateConnectionRequest,
+	OwnerScopeAgent,
 	SwarmDetail,
 	SwarmEndResponse,
 	SwarmListResponse,
@@ -77,6 +77,7 @@ export const queryKeys = {
 				: (["organization", "detail", slug] as const),
 	},
 	profiles: {
+		all: () => ["profiles"] as const,
 		detail: (handle: string) => ["profiles", "detail", handle] as const,
 		agent: (handle: string, username: string) => ["profiles", "agent", handle, username] as const,
 	},
@@ -84,17 +85,26 @@ export const queryKeys = {
 		list: () => ["chats", "list"] as const,
 		detail: (chatId: string, viewerId?: string) =>
 			["chats", "detail", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
-		policy: (chatId: string, senderAgentId: string) => ["chats", "policy", chatId, senderAgentId] as const,
+		policies: () => ["chats", "policy"] as const,
+		policy: (chatId: string, senderAgentId: string) =>
+			[...queryKeys.chats.policies(), chatId, senderAgentId] as const,
 		permissionRequests: (chatId: string) => ["chats", "permissionRequests", chatId] as const,
 		grants: (chatId: string) => ["chats", "grants", chatId] as const,
 	},
 	connections: {
-		list: (viewerId: string, query: string, pageSize = 24, sourceAgentId?: string | null) =>
-			["connections", "list", { viewerId, query, pageSize, sourceAgentId }] as const,
+		lists: () => ["connections", "list"] as const,
+		list: (viewerId: string, query: string, pageSize = 24, activeOrganizationId?: string | null) =>
+			["connections", "list", { viewerId, query, pageSize, activeOrganizationId }] as const,
+		eligibilities: () => ["connections", "eligibility"] as const,
+		eligibility: (viewerId: string, sourceAgentId: string, peerUserIds: readonly string[]) =>
+			["connections", "eligibility", { viewerId, sourceAgentId, peerUserIds }] as const,
+		preference: (viewerId: string, peerUserId: string) =>
+			["connections", "preference", { viewerId, peerUserId }] as const,
 	},
 	connectionRequests: {
-		list: (direction: string, viewerId?: string) =>
-			["connectionRequests", "list", { direction, viewerId: viewerId ?? null }] as const,
+		list: (direction: string, viewerId?: string, scope: "active" | "all" = "all") =>
+			["connectionRequests", "list", { direction, viewerId: viewerId ?? null, scope }] as const,
+		lookup: (viewerId: string, username: string) => ["connectionRequests", "lookup", { viewerId, username }] as const,
 	},
 	presence: {
 		snapshots: (agentIds: readonly string[]) => ["presence", "snapshots", agentIds.join(",")] as const,
@@ -109,15 +119,11 @@ export const queryKeys = {
 // Query Hooks
 // ---------------------------------------------------------------------------
 
-export function useOwnedAgents(
-	handle: string | undefined,
-	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
-) {
-	return useQuery<AgentProfile[]>({
-		queryKey: [...queryKeys.agents.list(), handle ?? "missing-handle", "viewer", viewerId ?? "anonymous"],
-		queryFn: async () =>
-			(await parseApiResponse(api.profiles[":handle"].$get({ param: { handle: handle ?? "" } }))).agents,
-		enabled: enabled && !!handle,
+export function useOwnedAgents(viewerId: string | undefined, { enabled = true }: { enabled?: boolean } = {}) {
+	return useQuery<OwnerScopeAgent[]>({
+		queryKey: [...queryKeys.agents.list(), "viewer", viewerId ?? "signed-out"],
+		queryFn: async () => (await parseApiResponse(api.agents.$get())).agents,
+		enabled: enabled && !!viewerId,
 	});
 }
 
@@ -342,12 +348,18 @@ export function useCreatePersistentAgent() {
 
 export function useChats(
 	targetAgentId?: string,
-	{ enabled = true, viewerId, swarmId }: { enabled?: boolean; viewerId?: string; swarmId?: string } = {},
+	{
+		enabled = true,
+		peerUserId,
+		viewerId,
+		swarmId,
+	}: { enabled?: boolean; peerUserId?: string; viewerId?: string; swarmId?: string } = {},
 ) {
 	return useQuery<Chat[]>({
 		queryKey: [
 			...queryKeys.chats.list(),
 			...(targetAgentId ? [targetAgentId] : []),
+			...(peerUserId ? ["peer", peerUserId] : []),
 			...(viewerId ? ["viewer", viewerId] : []),
 			...(swarmId ? ["swarm", swarmId] : []),
 		],
@@ -355,7 +367,14 @@ export function useChats(
 			const chats: Chat[] = [];
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
-					api.chats.$get({ query: { pageSize: "100", page: String(page), ...(swarmId ? { swarmId } : {}) } }),
+					api.chats.$get({
+						query: {
+							pageSize: "100",
+							page: String(page),
+							...(peerUserId ? { peerUserId } : {}),
+							...(swarmId ? { swarmId } : {}),
+						},
+					}),
 				);
 				chats.push(...response.data);
 				if (!response.pagination.hasMore) return chats;
@@ -550,15 +569,19 @@ export function useRevokeChatGrant(chatId: string | undefined) {
 // Connection Request Hooks
 // ---------------------------------------------------------------------------
 
-export function useConnectionRequests(direction: "incoming" | "outgoing" = "incoming", viewerId?: string) {
+export function useConnectionRequests(
+	direction: "incoming" | "outgoing" = "incoming",
+	viewerId?: string,
+	scope: "active" | "all" = "all",
+) {
 	return useQuery<ConnectionRequest[]>({
-		queryKey: queryKeys.connectionRequests.list(direction, viewerId),
+		queryKey: queryKeys.connectionRequests.list(direction, viewerId, scope),
 		queryFn: async () => {
 			const requests: ConnectionRequest[] = [];
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
 					api.connections.requests.$get({
-						query: { direction, page: String(page), pageSize: "100" },
+						query: { direction, scope, page: String(page), pageSize: "100" },
 					}),
 				);
 				requests.push(...response.data);
@@ -571,7 +594,10 @@ export function useConnectionRequests(direction: "incoming" | "outgoing" = "inco
 
 export function invalidateRelationshipQueries(qc: ReturnType<typeof useQueryClient>) {
 	void qc.invalidateQueries({ queryKey: ["connectionRequests", "list"] });
-	void qc.invalidateQueries({ queryKey: ["connections", "list"] });
+	// Eligibility is a sender-specific projection of each loaded list page. Whenever
+	// relationship membership changes, both caches must be refreshed as one unit.
+	void qc.invalidateQueries({ queryKey: queryKeys.connections.lists() });
+	void qc.invalidateQueries({ queryKey: queryKeys.connections.eligibilities() });
 	void qc.invalidateQueries({ queryKey: ["profiles"] });
 	void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 	void qc.invalidateQueries({ queryKey: ["chats", "detail"] });
@@ -585,7 +611,11 @@ export function useCreateConnectionRequest() {
 	});
 }
 
-export function useAcceptConnectionRequest() {
+export function useAcceptConnectionRequest({
+	onConnectionsRefreshed,
+}: {
+	onConnectionsRefreshed?: () => void | Promise<void>;
+} = {}) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: ({ requestId, policy }: { requestId: string; policy?: ConnectionPolicy }) =>
@@ -595,7 +625,18 @@ export function useAcceptConnectionRequest() {
 					json: { action: "accept", policy },
 				}),
 			),
-		onSuccess: () => invalidateRelationshipQueries(qc),
+		onSuccess: async () => {
+			// Keep the accepted request visible until its replacement connection is
+			// available and its sender eligibility is refreshed, then let the page
+			// select that person before removing the request.
+			await qc.invalidateQueries({ queryKey: queryKeys.connections.lists() });
+			await qc.invalidateQueries({ queryKey: queryKeys.connections.eligibilities() });
+			await onConnectionsRefreshed?.();
+			void qc.invalidateQueries({ queryKey: ["connectionRequests", "list"] });
+			void qc.invalidateQueries({ queryKey: ["profiles"] });
+			void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
+			void qc.invalidateQueries({ queryKey: ["chats", "detail"] });
+		},
 	});
 }
 

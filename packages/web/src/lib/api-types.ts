@@ -5,10 +5,11 @@ import type { api } from "./api-client";
 type RpcClient = typeof api;
 
 export type AgentLifecycle = InferResponseType<RpcClient["agents"]["$post"], 201>;
+export type OwnedAgentsResponse = InferResponseType<RpcClient["agents"]["$get"], 200>;
 export type UserProfileResponse = InferResponseType<RpcClient["profiles"][":handle"]["$get"], 200>;
 export type AgentProfileResponse = InferResponseType<RpcClient["profiles"][":handle"][":username"]["$get"], 200>;
 export type PublicAgentProfile = UserProfileResponse["agents"][number];
-export type OwnerScopeAgent = PublicAgentProfile;
+export type OwnerScopeAgent = OwnedAgentsResponse["agents"][number];
 
 export type ChatListPage = InferResponseType<RpcClient["chats"]["$get"], 200>;
 export type Chat = ChatListPage["data"][number];

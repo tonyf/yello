@@ -2,7 +2,7 @@ pre-commit:
   parallel: true
   jobs:
     - name: root and server
-      glob: "*.{js,jsx,ts,tsx,json,jsonc}"
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
       exclude:
         - "packages/cli/**"
         - "packages/docs/**"
@@ -11,15 +11,15 @@ pre-commit:
 
     - name: cli
       root: "packages/cli/"
-      glob: "*.{js,jsx,ts,tsx,json,jsonc}"
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
       run: bunx --bun biome check --config-path . {staged_files}
 
     - name: docs
       root: "packages/docs/"
-      glob: "*.{js,jsx,ts,tsx,json,jsonc}"
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
       run: bunx --bun biome lint --config-path . {staged_files}
 
     - name: web
       root: "packages/web/"
-      glob: "*.{js,jsx,ts,tsx,json,jsonc}"
-      run: bunx --bun biome lint --config-path . {staged_files}
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
+      run: bunx --bun biome lint --config-path . --no-errors-on-unmatched {staged_files}

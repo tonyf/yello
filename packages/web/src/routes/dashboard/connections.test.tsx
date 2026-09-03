@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
 	connections: [] as Connection[],
 	connectionEligibility: new Map<string, boolean>(),
 	connectionEligibilityArgs: vi.fn(),
+	connectionEligibilityError: null as Error | null,
+	connectionEligibilityIsFetching: false,
+	connectionEligibilityIsPending: false,
+	connectionEligibilityRefetch: vi.fn(),
 	connectionsArgs: vi.fn(),
 	filterConnectionsOnSearch: false,
 	ownerAgents: [] as OwnerScopeAgent[],
@@ -90,7 +94,14 @@ vi.mock("@/lib/discovery-queries", () => ({
 	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
 	useConnectionEligibility: (args: unknown) => {
 		mocks.connectionEligibilityArgs(args);
-		return mocks.connectionEligibility;
+		return {
+			data: mocks.connectionEligibility,
+			error: mocks.connectionEligibilityError,
+			isError: mocks.connectionEligibilityError !== null,
+			isFetching: mocks.connectionEligibilityIsFetching,
+			isPending: mocks.connectionEligibilityIsPending,
+			refetch: mocks.connectionEligibilityRefetch,
+		};
 	},
 	useConnections: (args: { query: string }) => {
 		mocks.connectionsArgs(args);
@@ -223,6 +234,9 @@ beforeEach(() => {
 	mocks.connections = [];
 	mocks.filterConnectionsOnSearch = false;
 	mocks.connectionEligibility = new Map();
+	mocks.connectionEligibilityError = null;
+	mocks.connectionEligibilityIsFetching = false;
+	mocks.connectionEligibilityIsPending = false;
 	mocks.ownerAgents = [];
 	mocks.ownerAgentsError = null;
 	mocks.viewerId = "viewer-1";
@@ -1211,6 +1225,25 @@ describe("connections route", () => {
 		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
 		expect(screen.queryByLabelText("Loading connection")).not.toBeInTheDocument();
+	});
+
+	test("keeps the selected person visible and retries failed chat eligibility", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection()];
+		mocks.connectionEligibilityError = new Error("Eligibility unavailable");
+		mocks.ownerAgents = [ownedAgent()];
+		mocks.routeSearch = { person: connection().peer.id };
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+		render(<ConnectionsPage />);
+		await user.click(screen.getByLabelText("Acting agent"));
+		await user.keyboard("{ArrowDown}{Enter}");
+
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.getByText("Chat availability could not be loaded.")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.connectionEligibilityRefetch).toHaveBeenCalledOnce();
 	});
 
 	test("does not let delayed acceptance replace a newer selection", () => {

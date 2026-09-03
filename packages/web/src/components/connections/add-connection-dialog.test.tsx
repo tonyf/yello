@@ -74,7 +74,7 @@ describe("AddConnectionDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 		await user.click(screen.getByRole("button", { name: "Review rules" }));
 		await user.type(
-			screen.getByPlaceholderText("For example: Do not discuss unreleased roadmap items."),
+			screen.getByPlaceholderText("Add context about why you chose these settings."),
 			"Only discuss the launch plan.",
 		);
 		await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -101,9 +101,24 @@ describe("AddConnectionDialog", () => {
 		await user.type(screen.getByLabelText(/Yello handle/), "alice");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 		await user.click(screen.getByRole("button", { name: "Review rules" }));
+
+		const policyDialog = screen.getByRole("dialog");
+		const policyTitleId = policyDialog.getAttribute("aria-labelledby");
+		expect(policyTitleId).toBeTruthy();
+		expect(document.querySelectorAll(`[id="${policyTitleId}"]`)).toHaveLength(1);
+		expect(screen.getByRole("heading", { name: "Review connection rules" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Add a contact" })).not.toBeInTheDocument();
+
 		await user.click(screen.getByRole("button", { name: "Back" }));
 
 		expect(mocks.request).not.toHaveBeenCalled();
+		const lookupDialog = screen.getByRole("dialog");
+		const lookupTitleId = lookupDialog.getAttribute("aria-labelledby");
+		expect(lookupTitleId).toBeTruthy();
+		expect(document.querySelectorAll(`[id="${lookupTitleId}"]`)).toHaveLength(1);
+		expect(screen.getByRole("heading", { name: "Add a contact" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Review connection rules" })).not.toBeInTheDocument();
+		expect(screen.getByLabelText(/Yello handle/)).toHaveValue("alice");
 		expect(screen.getByRole("button", { name: "Review rules" })).toBeInTheDocument();
 	});
 
@@ -153,5 +168,18 @@ describe("AddConnectionDialog", () => {
 		await act(async () => rejectRequest?.(new Error("Request failed")));
 
 		expect(mocks.error).not.toHaveBeenCalled();
+	});
+
+	test("shows a request failure while the current dialog remains open", async () => {
+		mocks.request.mockRejectedValueOnce(new Error("Request failed"));
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={() => undefined} open />);
+
+		await user.type(screen.getByLabelText(/Yello handle/), "alice");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review rules" }));
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+
+		await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("Request failed"));
 	});
 });

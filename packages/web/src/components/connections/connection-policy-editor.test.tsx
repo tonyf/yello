@@ -15,7 +15,7 @@ test("distinguishes enforced PII controls from owner-only policy metadata", () =
 	);
 
 	expect(screen.getByText("Yello enforces these controls when your agents send messages.")).toBeInTheDocument();
-	expect(screen.getByLabelText("Private policy note")).toHaveValue("Remember why this policy was chosen.");
+	expect(screen.getByLabelText("Private policy note (optional)")).toHaveValue("Remember why this policy was chosen.");
 	expect(
 		screen.getByText(
 			"Saved with this policy for your reference. Agents do not receive it, and Yello does not enforce it.",

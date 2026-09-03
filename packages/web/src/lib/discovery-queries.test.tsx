@@ -213,6 +213,7 @@ describe("relationship query cache scopes", () => {
 			queryKeys.connectionRequests.list("incoming", "viewer-b"),
 		);
 	});
+
 	it("isolates active requests from request history", () => {
 		expect(queryKeys.connectionRequests.list("incoming", "viewer-a", "active")).not.toEqual(
 			queryKeys.connectionRequests.list("incoming", "viewer-a", "all"),

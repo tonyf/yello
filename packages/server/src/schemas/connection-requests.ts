@@ -54,7 +54,7 @@ export const ConnectionRequestListQuery = z.object({
 	...PaginationQueryFields,
 });
 
-const ConnectionRequestRowBase = z.object({
+const ConnectionRequestRow = z.object({
 	id: z.uuid(),
 
 	fromUser: ConnectionRequestUser,
@@ -73,11 +73,11 @@ const ConnectionRequestRowBase = z.object({
 	rejectedAt: Timestamp.nullable(),
 });
 
-const IncomingConnectionRequestRow = ConnectionRequestRowBase.extend({
+const IncomingConnectionRequestRow = ConnectionRequestRow.extend({
 	direction: z.literal("incoming"),
 });
 
-const OutgoingConnectionRequestRow = ConnectionRequestRowBase.extend({
+const OutgoingConnectionRequestRow = ConnectionRequestRow.extend({
 	direction: z.literal("outgoing"),
 	policy: ConnectionPolicySchema.nullable(),
 });

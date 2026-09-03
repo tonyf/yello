@@ -99,11 +99,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						return { ...row, direction };
 					}
 
-					/*
-					 * The policy contains the sender's private outbound instructions. Keep it
-					 * for acceptance and the sender's workflow, but never serialize it to the
-					 * recipient.
-					 */
 					const { policy: _senderPolicy, ...incomingRequest } = row;
 					return { ...incomingRequest, direction };
 				}),

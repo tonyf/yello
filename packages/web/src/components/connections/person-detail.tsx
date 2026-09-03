@@ -32,6 +32,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import type { Chat, Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
 import { connectionRelationship } from "@/lib/connection-relationship";
 import { useCreateAgentChat, useRemoveDiscoveryConnection } from "@/lib/discovery-queries";
@@ -46,6 +47,10 @@ export function PersonDetail({
 	onBack,
 	onRemoved,
 	onSourceAgentChange = () => undefined,
+	chatEligibilityError = null,
+	isChatEligibilityPending = false,
+	isChatEligibilityFetching = false,
+	onRetryChatEligibility = () => undefined,
 }: {
 	connection: Connection;
 	ownerAgents?: readonly OwnerScopeAgent[];
@@ -55,6 +60,10 @@ export function PersonDetail({
 	onBack: () => void;
 	onRemoved: () => void;
 	onSourceAgentChange?: (agentId: string) => void;
+	chatEligibilityError?: unknown;
+	isChatEligibilityPending?: boolean;
+	isChatEligibilityFetching?: boolean;
+	onRetryChatEligibility?: () => unknown;
 }) {
 	const { peer } = connection;
 	const handle = peer.username;
@@ -113,9 +122,13 @@ export function PersonDetail({
 					<AgentsSection
 						agents={agents}
 						canStartChat={connection.canStartCrossOwnerChat}
+						chatEligibilityError={chatEligibilityError}
 						handle={handle}
+						isChatEligibilityFetching={isChatEligibilityFetching}
+						isChatEligibilityPending={isChatEligibilityPending}
 						isError={profile.isError}
 						isPending={!!handle && profile.isPending}
+						onRetryChatEligibility={onRetryChatEligibility}
 						onSourceAgentChange={onSourceAgentChange}
 						ownerAgents={ownerAgents}
 						personName={person.name}
@@ -143,9 +156,13 @@ export function PersonDetail({
 function AgentsSection({
 	agents,
 	canStartChat,
+	chatEligibilityError,
 	handle,
+	isChatEligibilityFetching,
+	isChatEligibilityPending,
 	isError,
 	isPending,
+	onRetryChatEligibility,
 	onSourceAgentChange,
 	ownerAgents,
 	personName,
@@ -153,9 +170,13 @@ function AgentsSection({
 }: {
 	agents: ConnectionAgent[];
 	canStartChat: boolean;
+	chatEligibilityError: unknown;
 	handle: string | null;
+	isChatEligibilityFetching: boolean;
+	isChatEligibilityPending: boolean;
 	isError: boolean;
 	isPending: boolean;
+	onRetryChatEligibility: () => unknown;
 	onSourceAgentChange: (agentId: string) => void;
 	ownerAgents: readonly OwnerScopeAgent[];
 	personName: string;
@@ -205,11 +226,54 @@ function AgentsSection({
 			/>
 			{hasAvailableSender && !isPending && !isError && agents.length > 0 ? (
 				<div className="mb-4 max-w-sm">
-					<ActingAgentSelect agents={ownerAgents} onValueChange={onSourceAgentChange} value={sourceAgentId} />
+					<ActingAgentSelect
+						agents={ownerAgents}
+						context="cross-owner"
+						onValueChange={onSourceAgentChange}
+						value={sourceAgentId}
+					/>
 				</div>
 			) : null}
+			<ChatEligibilityNotice
+				error={chatEligibilityError}
+				isFetching={isChatEligibilityFetching}
+				isPending={isChatEligibilityPending}
+				onRetry={onRetryChatEligibility}
+			/>
 			{content}
 		</section>
+	);
+}
+
+function ChatEligibilityNotice({
+	error,
+	isFetching,
+	isPending,
+	onRetry,
+}: {
+	error: unknown;
+	isFetching: boolean;
+	isPending: boolean;
+	onRetry: () => unknown;
+}) {
+	if (error) {
+		return (
+			<div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+				<span>Chat availability could not be loaded.</span>
+				<Button disabled={isFetching} onClick={() => void onRetry()} size="sm" variant="outline">
+					{isFetching ? <Spinner data-icon="inline-start" /> : null}
+					Try again
+				</Button>
+			</div>
+		);
+	}
+
+	if (!isPending) return null;
+	return (
+		<p className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status">
+			<Spinner />
+			Checking chat availability…
+		</p>
 	);
 }
 

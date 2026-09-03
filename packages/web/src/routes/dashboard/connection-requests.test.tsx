@@ -132,7 +132,7 @@ describe("connection request policy privacy", () => {
 		render(<ConnectionRequestCard request={request} />);
 		await user.click(screen.getByRole("button", { name: "Accept" }));
 
-		expect(screen.getByLabelText("Agent instructions (optional)")).toHaveValue("");
+		expect(screen.getByLabelText("Private policy note (optional)")).toHaveValue("");
 		await user.click(screen.getByRole("button", { name: "Accept connection" }));
 
 		const payload = mocks.accept.mock.calls[0]?.[0] as {
@@ -173,7 +173,7 @@ describe("connection request policy privacy", () => {
 		render(<ConnectionRequestCard request={request} />);
 		await user.click(screen.getByRole("button", { name: "Approve send" }));
 
-		expect(screen.getByLabelText("Agent instructions (optional)")).toHaveValue(privateSourceInstructions);
+		expect(screen.getByLabelText("Private policy note (optional)")).toHaveValue(privateSourceInstructions);
 		await user.click(screen.getByRole("button", { name: "Approve and send" }));
 		expect(JSON.stringify(mocks.approveSend.mock.calls[0]?.[0])).toContain(privateSourceInstructions);
 	});

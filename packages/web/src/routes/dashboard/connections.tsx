@@ -102,9 +102,7 @@ function ConnectionsPage() {
 	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	const connectionEligibility = useConnectionEligibility({
-		activeOrganizationId,
 		viewerId,
-		query,
 		pages: connectionsQuery.data?.pages ?? [],
 		sourceAgentId,
 	});
@@ -518,10 +516,14 @@ function ConnectionsPage() {
 			/>
 		) : selectedConnection ? (
 			<PersonDetail
+				chatEligibilityError={selectedEligibilityError}
 				connection={selectedConnection}
+				isChatEligibilityFetching={connectionEligibility.isFetching}
+				isChatEligibilityPending={isSelectedEligibilityPending}
 				key={selectedConnection.peer.id}
 				onBack={() => void select(null, true)}
 				onRemoved={() => void select(null, true)}
+				onRetryChatEligibility={connectionEligibility.refetch}
 				onSourceAgentChange={setSelectedSourceAgentId}
 				ownerAgents={ownerAgents}
 				organizationName={organizationName}

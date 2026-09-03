@@ -67,11 +67,7 @@ export function useConnectionEligibility({
 					if (peerUserIds.length === 0) return [];
 					return [
 						{
-							queryKey: queryKeys.connections.eligibility(
-								viewerId ?? "signed-out",
-								sourceAgentId,
-								peerUserIds,
-							),
+							queryKey: queryKeys.connections.eligibility(viewerId ?? "signed-out", sourceAgentId, peerUserIds),
 							queryFn: ({ signal }: { signal: AbortSignal }) =>
 								parseApiResponse(
 									api.connections.eligibility.$post(

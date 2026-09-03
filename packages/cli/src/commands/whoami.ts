@@ -30,7 +30,7 @@ async function runHumanWhoami(pretty: boolean): Promise<void> {
 	};
 	if (!pretty) return printSuccess("whoami", data, { serverUrl });
 	printTable([
-		["Name", bold(result.data.user.name)],
+		["Name", result.data.user.name],
 		["Email", result.data.user.email],
 		["Username", result.data.user.username ?? ""],
 		["User ID", result.data.user.id],
@@ -56,7 +56,7 @@ async function runAgentWhoami(pretty: boolean): Promise<void> {
 		};
 		if (!pretty) return printSuccess("whoami", data, runtimeMeta(runtime));
 		printTable([
-			["Name", bold(runtime.agent.name)],
+			["Name", runtime.agent.name],
 			["Username", runtime.agent.username],
 			["Agent ID", runtime.agent.id],
 			["Kind", runtime.agent.kind],

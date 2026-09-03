@@ -20,7 +20,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { authClient } from "@/lib/auth-client";
 import {
 	useApprovePermissionRequest,
 	useChatGrants,
@@ -90,11 +89,7 @@ export function useChatPermissionsController({
 	onSenderAgentIdChange?: (senderAgentId: string) => void;
 	requiredSenderAgentId?: string | null;
 }) {
-	const { data: session } = authClient.useSession();
-	const { data: agents = [] } = useOwnedAgents(session?.user.username ?? undefined, {
-		enabled: !!currentUserId,
-		viewerId: currentUserId ?? undefined,
-	});
+	const { data: agents = [] } = useOwnedAgents(currentUserId ?? undefined);
 	const [open, setOpen] = useState(false);
 	const [uncontrolledSenderAgentId, setUncontrolledSenderAgentId] = useState<string | null>(null);
 
@@ -499,8 +494,26 @@ function PolicyTab({
 	modes: Record<PiiCategory, PiiMode>;
 }) {
 	const setPolicy = useSetChatPolicy(chatId);
-	const [draft, setDraft] = useState<Record<PiiCategory, PiiMode>>(modes);
-	const dirty = PII_CATEGORIES.some((c) => draft[c] !== modes[c]);
+	const [form, setForm] = useState(() => ({ baseline: modes, draft: modes }));
+
+	useEffect(() => {
+		setForm((current) => {
+			if (PII_CATEGORIES.every((category) => current.baseline[category] === modes[category])) return current;
+
+			// A refetch can change inherited connection defaults while this tab is mounted.
+			// Refresh untouched fields while retaining edits made against the prior baseline.
+			const draft = { ...modes };
+			for (const category of PII_CATEGORIES) {
+				if (current.draft[category] !== current.baseline[category]) {
+					draft[category] = current.draft[category];
+				}
+			}
+			return { baseline: modes, draft };
+		});
+	}, [modes]);
+
+	const { draft } = form;
+	const dirty = PII_CATEGORIES.some((category) => draft[category] !== form.baseline[category]);
 
 	async function handleSave() {
 		if (!senderAgentId) return;
@@ -523,7 +536,12 @@ function PolicyTab({
 						</div>
 						<Select
 							disabled={!canManage}
-							onValueChange={(v) => setDraft((prev) => ({ ...prev, [category]: v as PiiMode }))}
+							onValueChange={(value) =>
+								setForm((current) => ({
+									...current,
+									draft: { ...current.draft, [category]: value as PiiMode },
+								}))
+							}
 							value={draft[category]}
 						>
 							<SelectTrigger aria-label={`${CATEGORY_LABELS[category]} mode`} className="w-40">

@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { delimiter, join } from "node:path";
+import { printTable, terminalSafeText } from "@/lib/format";
 
 const packageRoot = join(import.meta.dir, "..", "..");
 const humanPath = (process.env.PATH ?? "")
@@ -48,5 +49,37 @@ describe("agent-aware output", () => {
 
 		const humanStderr = await runStyledError({}, "--no-pretty");
 		expect(JSON.parse(humanStderr)).toMatchObject({ formatVersion: 2, ok: false });
+	});
+});
+
+describe("terminal-safe table output", () => {
+	test("removes ANSI, OSC, and other terminal controls while retaining readable text", () => {
+		expect(
+			terminalSafeText(
+				"before\x1b[31mred\x1b[0m\x1b]0;forged title\x07after\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\x00!\nnext",
+			),
+		).toBe("beforeredafterlink!\nnext");
+	});
+
+	test("removes bidi formatting controls without removing ordinary RTL text", () => {
+		const controls = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069";
+		expect(terminalSafeText(`before${controls}עברית العربية${controls}after`)).toBe("beforeעברית العربيةafter");
+	});
+
+	test("renders multiline values as aligned continuation lines", () => {
+		const log = mock((_line: string) => undefined);
+		const originalLog = console.log;
+		console.log = log;
+		try {
+			printTable([["Bio", "first\nHeading  forged\rthird"]]);
+		} finally {
+			console.log = originalLog;
+		}
+
+		expect(log.mock.calls.map(([line]) => terminalSafeText(String(line)))).toEqual([
+			"  Bio  first",
+			"       Heading  forged",
+			"       third",
+		]);
 	});
 });

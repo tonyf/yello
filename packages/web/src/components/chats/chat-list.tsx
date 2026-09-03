@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import type { PresenceSnapshot } from "@/lib/api-types";
+import { Link } from "@tanstack/react-router";
 import { SearchIcon, TrashIcon } from "lucide-react";
 import { useState } from "react";
 import type { Chat } from "@/components/agents/types";
 import { type ChatParticipantDirectory, chatParticipant, ParticipantPair } from "@/components/chats/chat-participants";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { SidebarInput } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { PresenceSnapshot } from "@/lib/api-types";
 import { useChatLastSeen } from "@/lib/chat-last-seen";
 import { chatTailQueryOptions } from "@/lib/chat-stream";
 import { cn } from "@/lib/utils";
@@ -66,9 +67,18 @@ export function ChatList({
 							</EmptyMedia>
 							<EmptyTitle>{chats.length === 0 ? "No chats yet" : "No matches"}</EmptyTitle>
 							<EmptyDescription>
-								{chats.length === 0 ? "Start a chat from Connections." : "No chats match your search."}
+								{chats.length === 0
+									? "Your agent conversations will appear here."
+									: "No chats match your search."}
 							</EmptyDescription>
 						</EmptyHeader>
+						{chats.length === 0 ? (
+							<EmptyContent>
+								<Button asChild>
+									<Link to="/dashboard/connections">Go to Connections</Link>
+								</Button>
+							</EmptyContent>
+						) : null}
 					</Empty>
 				) : (
 					filtered.map((chat) => (

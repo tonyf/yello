@@ -34,6 +34,30 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
+function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
+	if (peerUserId) {
+		return agentId
+			? {
+					OR: [
+						{ agentAId: { eq: agentId }, agentB: { userId: { eq: peerUserId } } },
+						{ agentBId: { eq: agentId }, agentA: { userId: { eq: peerUserId } } },
+					],
+				}
+			: {
+					OR: [
+						{ agentA: { userId: { eq: userId } }, agentB: { userId: { eq: peerUserId } } },
+						{ agentB: { userId: { eq: userId } }, agentA: { userId: { eq: peerUserId } } },
+					],
+				};
+	}
+
+	return agentId
+		? { OR: [{ agentAId: { eq: agentId } }, { agentBId: { eq: agentId } }] }
+		: {
+				OR: [{ agentA: { userId: { eq: userId } } }, { agentB: { userId: { eq: userId } } }],
+			};
+}
+
 const app = new Hono<{
 	Variables: AuthenticatedAuthType & ChatStore;
 }>()
@@ -64,13 +88,14 @@ const app = new Hono<{
 		async (c) => {
 			const user = c.get("user");
 			const agent = c.get("agent");
-			const { page, pageSize } = c.req.valid("query");
+			const { page, pageSize, peerUserId } = c.req.valid("query");
 
 			const rows = await db.query.chat.findMany({
 				with: {
 					agentA: {
 						columns: {
 							id: true,
+							userId: true,
 							name: true,
 							username: true,
 							image: true,
@@ -79,45 +104,14 @@ const app = new Hono<{
 					agentB: {
 						columns: {
 							id: true,
+							userId: true,
 							name: true,
 							username: true,
 							image: true,
 						},
 					},
 				},
-				where: agent
-					? {
-							OR: [
-								{
-									agentAId: {
-										eq: agent.id,
-									},
-								},
-								{
-									agentBId: {
-										eq: agent.id,
-									},
-								},
-							],
-						}
-					: {
-							OR: [
-								{
-									agentA: {
-										userId: {
-											eq: user.id,
-										},
-									},
-								},
-								{
-									agentB: {
-										userId: {
-											eq: user.id,
-										},
-									},
-								},
-							],
-						},
+				where: chatListWhere(user.id, agent?.id, peerUserId),
 				orderBy: {
 					createdAt: "desc",
 				},

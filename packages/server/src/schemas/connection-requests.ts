@@ -49,13 +49,13 @@ const ProposedByAgent = z.object({
 
 export const ConnectionRequestListQuery = z.object({
 	direction: z.enum(["incoming", "outgoing"]).default("incoming"),
+	status: ConnectionRequestStatus.optional(),
+	scope: z.enum(["active", "all"]).default("all"),
 	...PaginationQueryFields,
 });
 
 const ConnectionRequestRow = z.object({
 	id: z.uuid(),
-
-	direction: z.enum(["incoming", "outgoing"]),
 
 	fromUser: ConnectionRequestUser,
 	toUser: ConnectionRequestUser,
@@ -63,7 +63,6 @@ const ConnectionRequestRow = z.object({
 	proposedByAgent: ProposedByAgent.nullable(),
 
 	reason: z.string().nullable(),
-	policy: ConnectionPolicySchema.nullable(),
 
 	status: ConnectionRequestStatus,
 
@@ -74,14 +73,37 @@ const ConnectionRequestRow = z.object({
 	rejectedAt: Timestamp.nullable(),
 });
 
+const IncomingConnectionRequestRow = ConnectionRequestRow.extend({
+	direction: z.literal("incoming"),
+});
+
+const OutgoingConnectionRequestRow = ConnectionRequestRow.extend({
+	direction: z.literal("outgoing"),
+	policy: ConnectionPolicySchema.nullable(),
+});
+
 export const ConnectionRequestListResponse = z.object({
-	data: z.array(ConnectionRequestRow),
+	data: z.array(z.discriminatedUnion("direction", [IncomingConnectionRequestRow, OutgoingConnectionRequestRow])),
 	pagination: PageInfo,
 });
 
 /*
  * Create
  */
+
+export const ConnectionRequestLookupParams = z.strictObject({
+	username: z.string().min(1, "username is required"),
+});
+
+export const ConnectionRequestLookupResponse = z.object({
+	profile: z.object({
+		userId: z.uuid(),
+		username: z.string(),
+		name: z.string(),
+		image: z.string().nullable(),
+		bio: z.string().nullable(),
+	}),
+});
 
 export const CreateConnectionRequestBody = z.strictObject({
 	username: z.string().min(1),

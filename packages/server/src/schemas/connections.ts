@@ -53,6 +53,13 @@ export const ConnectionResponse = z.object({
 	 * Both IDs may be populated simultaneously.
 	 */
 	organizationId: z.uuid().nullable(),
+	organizationRole: z.string().nullable(),
+
+	/*
+	 * True when the caller and peer belong to at least one of the same
+	 * organizations, independent of the caller's active organization.
+	 */
+	hasSharedOrganization: z.boolean(),
 
 	createdAt: z.date(),
 	canStartCrossOwnerChat: z.boolean(),
@@ -63,6 +70,26 @@ export const ConnectionResponse = z.object({
 export const ConnectionListResponse = z.object({
 	data: z.array(ConnectionResponse),
 	pagination: PageInfo,
+});
+
+const MAX_ELIGIBILITY_PEERS = 100;
+
+export const ConnectionEligibilityBody = z.strictObject({
+	sourceAgentId: z.uuid(),
+	peerUserIds: z
+		.array(z.uuid())
+		.min(1)
+		.max(MAX_ELIGIBILITY_PEERS)
+		.transform((ids) => [...new Set(ids)]),
+});
+
+export const ConnectionEligibilityResponse = z.object({
+	data: z.array(
+		z.object({
+			peerUserId: z.uuid(),
+			canStartCrossOwnerChat: z.boolean(),
+		}),
+	),
 });
 
 export const ConnectionPeerParams = z.object({

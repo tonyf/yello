@@ -1,7 +1,6 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { usernamePluginOptions } from "@server/protocol/username";
 // import { inArray } from "drizzle-orm";
 import { autumn } from "@server/features/billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -15,10 +14,12 @@ import {
 	sendVerificationEmail,
 } from "@server/infra/email";
 import { getWebUrl } from "@server/infra/portless";
+import { usernamePluginOptions } from "@server/protocol/username";
 import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
+import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 import { authEmailNotificationsPlugin } from "./email-notifications";
@@ -50,6 +51,17 @@ export const auth = betterAuth({
 							required: false,
 							input: false,
 							defaultValue: false,
+						},
+						bio: {
+							type: "string",
+							required: false,
+							input: true,
+							validator: {
+								input: z.string().trim().max(500).nullable().optional(),
+							},
+							transform: {
+								input: (value) => (typeof value === "string" ? value.trim() || null : value),
+							},
 						},
 					},
 				},

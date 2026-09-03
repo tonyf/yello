@@ -16,10 +16,7 @@ function AgentDetailPage() {
 	const { agentId } = Route.useParams();
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const ownerHandle = session?.user.username ?? undefined;
-	const agents = useOwnedAgents(ownerHandle, {
-		enabled: !!session?.user.id,
-		viewerId: session?.user.id,
-	});
+	const agents = useOwnedAgents(session?.user.id);
 	const agent = agents.data?.find((candidate) => candidate.agentId === agentId);
 
 	if (sessionPending || agents.isPending) {

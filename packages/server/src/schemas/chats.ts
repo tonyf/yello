@@ -12,10 +12,20 @@ const ChatAgentSchema = z.object({
 	image: z.string().nullable(),
 });
 
+const ChatListAgentSchema = ChatAgentSchema.extend({
+	userId: z.uuid(),
+});
+
 export const ChatResponseSchema = z.object({
 	...ChatSelectSchema.shape,
 	agentA: ChatAgentSchema,
 	agentB: ChatAgentSchema,
+});
+
+const ChatListItemSchema = z.object({
+	...ChatSelectSchema.shape,
+	agentA: ChatListAgentSchema,
+	agentB: ChatListAgentSchema,
 });
 
 export const ChatCreateBody = z.strictObject({
@@ -45,11 +55,12 @@ export const ChatIdParam = z.object({
 
 export const ChatListQuery = z.object({
 	query: z.string().optional(),
+	peerUserId: z.uuid().optional(),
 	...PaginationQueryFields,
 });
 
 export const ChatListResponse = z.object({
-	data: z.array(ChatResponseSchema),
+	data: z.array(ChatListItemSchema),
 	pagination: PageInfo,
 });
 

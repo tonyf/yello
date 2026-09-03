@@ -16,7 +16,7 @@ export const Route = createFileRoute("/onboarding")({
 		}
 
 		if ((session.data.user as { username?: string | null }).username) {
-			throw redirect({ to: "/dashboard" });
+			throw redirect({ to: "/dashboard/agents" });
 		}
 
 		return { user: session.data.user };
@@ -71,7 +71,7 @@ function OnboardingPage() {
 		// bounces /dashboard right back here for the length of the stale window.
 		await invalidateSessionQuery();
 		toast.success("You're all set!");
-		router.navigate({ to: "/dashboard" });
+		router.navigate({ to: "/dashboard/agents" });
 	}
 
 	const firstName = user.name?.split(" ")[0] ?? "there";

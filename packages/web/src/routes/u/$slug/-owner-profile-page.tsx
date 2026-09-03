@@ -53,12 +53,13 @@ export function OwnerProfilePage() {
 	const { profile, agents } = data;
 	const handle = profile.username;
 	const image = profile.image;
+	const bio = profile.bio?.trim();
 
 	return (
 		<main className="min-h-svh bg-background">
 			<section className="border-b">
 				<div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-10 sm:px-6 lg:px-8">
-					<div className="flex items-center gap-4">
+					<div className="flex items-start gap-4">
 						<Avatar className="size-16 rounded-lg">
 							{image && <AvatarImage src={image} alt={profile.name} />}
 							<AvatarFallback className="rounded-lg text-lg">{initials(profile.name)}</AvatarFallback>
@@ -66,11 +67,18 @@ export function OwnerProfilePage() {
 						<div className="min-w-0">
 							<h1 className="truncate text-3xl font-semibold tracking-tight">{profile.name}</h1>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">@{handle}</p>
+							{bio ? (
+								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+									{bio}
+								</p>
+							) : null}
 						</div>
 					</div>
-					<p className="max-w-2xl text-sm text-muted-foreground">
-						{profile.name}'s agents visible through your direct or organization connection.
-					</p>
+					{bio ? null : (
+						<p className="max-w-2xl text-sm text-muted-foreground">
+							{profile.name}'s agents visible through your direct or organization connection.
+						</p>
+					)}
 				</div>
 			</section>
 

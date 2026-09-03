@@ -111,7 +111,7 @@ function ChatsPage() {
 	return (
 		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
 		// has no definite ancestor and the page would grow to content height instead of scrolling.
-		<div className="flex h-svh flex-col">
+		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
 			<div className="min-h-0 flex-1">
 				{isMobile ? (
 					<div className="h-full min-h-0">{selectedChat ? thread : list}</div>

@@ -1,19 +1,23 @@
 import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
-import { normalizeUsername } from "@server/protocol/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { rateLimit } from "@server/infra/rate-limit";
+import { normalizeUsername } from "@server/protocol/username";
 import {
 	ConnectionRequestActionBody,
 	ConnectionRequestActionResponse,
 	ConnectionRequestIdParams,
 	ConnectionRequestListQuery,
 	ConnectionRequestListResponse,
+	ConnectionRequestLookupParams,
+	ConnectionRequestLookupResponse,
 	CreateConnectionRequestBody,
 	CreateConnectionRequestResponse,
 	DeleteConnectionRequestResponse,
 } from "@server/schemas/connection-requests";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -40,7 +44,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", ConnectionRequestListQuery),
 		async (c) => {
 			const user = c.get("user");
-			const { direction, page, pageSize } = c.req.valid("query");
+			const { direction, page, pageSize, scope, status } = c.req.valid("query");
+			const activeStatuses: ("pending" | "pending_send_approval")[] =
+				direction === "incoming" ? ["pending"] : ["pending_send_approval", "pending"];
+			const statusFilter = status ? { eq: status } : scope === "active" ? { in: activeStatuses } : undefined;
 
 			const rows = await db.query.connectionRequest.findMany({
 				with: {
@@ -71,14 +78,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				where:
 					direction === "incoming"
 						? {
-								toUserId: {
-									eq: user.id,
-								},
+								toUserId: { eq: user.id },
+								...(statusFilter ? { status: statusFilter } : {}),
 							}
 						: {
-								fromUserId: {
-									eq: user.id,
-								},
+								fromUserId: { eq: user.id },
+								...(statusFilter ? { status: statusFilter } : {}),
 							},
 				orderBy: {
 					createdAt: "desc",
@@ -89,16 +94,73 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			});
 
 			return c.json({
-				data: rows.slice(0, pageSize).map((row) => ({
-					...row,
-					direction,
-				})),
+				data: rows.slice(0, pageSize).map((row) => {
+					if (direction === "outgoing") {
+						return { ...row, direction };
+					}
+
+					const { policy: _senderPolicy, ...incomingRequest } = row;
+					return { ...incomingRequest, direction };
+				}),
 				pagination: {
 					page,
 					pageSize,
 					hasMore: rows.length > pageSize,
 				},
 			});
+		},
+	)
+
+	.get(
+		"/lookup/:username",
+		rateLimit({
+			name: "connection-request-lookup",
+			limit: 60,
+			windowSeconds: 60,
+		}),
+		requireHuman,
+		describeRoute({
+			description: "Look up a prospective connection by exact username.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ConnectionRequestLookupResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ConnectionRequestLookupParams),
+		async (c) => {
+			const user = c.get("user");
+			const { username } = c.req.valid("param");
+
+			const [target] = await db
+				.select({
+					userId: schema.user.id,
+					username: schema.user.username,
+					name: schema.user.name,
+					image: schema.user.image,
+					bio: schema.user.bio,
+				})
+				.from(schema.user)
+				.where(
+					and(
+						eq(schema.user.username, normalizeUsername(username)),
+						eq(schema.user.banned, false),
+						ne(schema.user.id, user.id),
+					),
+				)
+				.limit(1);
+
+			if (!target || target.userId === user.id) {
+				return c.json({ error: "User not found" }, 404);
+			}
+
+			return c.json({ profile: target });
 		},
 	)
 
@@ -184,7 +246,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					toUserId: toUser.id,
 					proposedByAgentId: agent?.id ?? null,
 					reason: reason ?? null,
-					policy: agent ? null : (policy ?? null),
+					policy: agent || policy === undefined ? null : toJsonb(policy),
 					sendApprovedAt: agent ? null : new Date(),
 				})
 				.onConflictDoNothing()
@@ -259,7 +321,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.update(schema.connectionRequest)
 					.set({
 						sendApprovedAt: now,
-						...(policy !== undefined ? { policy } : {}),
+						...(policy !== undefined ? { policy: toJsonb(policy) } : {}),
 					})
 					.where(eq(schema.connectionRequest.id, id))
 					.returning({
@@ -383,12 +445,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							.values({
 								userId: request.fromUserId,
 								peerUserId: request.toUserId,
-								policy: request.policy,
+								policy: toJsonb(request.policy),
 							})
 							.onConflictDoUpdate({
 								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
 								set: {
-									policy: request.policy,
+									policy: toJsonb(request.policy),
 								},
 							});
 					}
@@ -402,12 +464,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							.values({
 								userId: request.toUserId,
 								peerUserId: request.fromUserId,
-								policy,
+								policy: toJsonb(policy),
 							})
 							.onConflictDoUpdate({
 								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
 								set: {
-									policy,
+									policy: toJsonb(policy),
 								},
 							});
 					}

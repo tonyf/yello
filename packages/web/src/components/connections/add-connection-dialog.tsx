@@ -1,0 +1,267 @@
+import { SearchIcon, UserPlusIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { ConnectionPolicyEditor, useConnectionPolicyEditor } from "@/components/connections/connection-policy-editor";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import { Spinner } from "@/components/ui/spinner";
+import { authClient } from "@/lib/auth-client";
+import { useConnectionRequestTarget, useCreateDiscoveryConnectionRequest } from "@/lib/discovery-queries";
+import { cn } from "@/lib/utils";
+
+function normalizeHandle(value: string) {
+	return value.trim().replace(/^@/, "").toLowerCase();
+}
+
+function SendConnectionRequestPolicy({
+	name,
+	username,
+	onBack,
+	onSent,
+	isCurrent,
+}: {
+	name: string;
+	username: string;
+	onBack: () => void;
+	onSent: () => void;
+	isCurrent: () => boolean;
+}) {
+	const editor = useConnectionPolicyEditor();
+	const request = useCreateDiscoveryConnectionRequest();
+
+	const sendRequest = async () => {
+		try {
+			await request.mutateAsync({ username, policy: editor.buildPolicy() });
+			if (!isCurrent()) return;
+			onSent();
+			toast.success("Connection request sent");
+		} catch (error) {
+			if (!isCurrent()) return;
+			toast.error(error instanceof Error ? error.message : "Could not send request");
+		}
+	};
+
+	return (
+		<>
+			<DialogHeader className="pr-8">
+				<DialogTitle>Review connection rules</DialogTitle>
+				<DialogDescription>
+					Choose the PII sharing controls Yello will enforce when your agents send messages to {name}&apos;s
+					agents. Your settings stay private.
+				</DialogDescription>
+			</DialogHeader>
+
+			<div className="scrollbar-subtle -mx-1 min-h-0 overflow-y-auto px-1">
+				<ConnectionPolicyEditor
+					id={`new-connection-${username}`}
+					disabled={request.isPending}
+					modes={editor.modes}
+					onModesChange={editor.setModes}
+					instructions={editor.instructions}
+					onInstructionsChange={editor.setInstructions}
+				/>
+			</div>
+
+			<DialogFooter>
+				<Button
+					className="h-11 sm:h-8"
+					disabled={request.isPending}
+					onClick={onBack}
+					type="button"
+					variant="outline"
+				>
+					Back
+				</Button>
+				<Button
+					className="h-11 sm:h-8"
+					disabled={request.isPending}
+					onClick={() => void sendRequest()}
+					type="button"
+				>
+					{request.isPending ? <Spinner data-icon="inline-start" /> : <UserPlusIcon data-icon="inline-start" />}
+					Send request
+				</Button>
+			</DialogFooter>
+		</>
+	);
+}
+
+export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+	const { data: session } = authClient.useSession();
+	const [input, setInput] = useState("");
+	const [handle, setHandle] = useState<string>();
+	const [policyTarget, setPolicyTarget] = useState<{ name: string; username: string }>();
+	const dialogEpoch = useRef(0);
+	const previousOpen = useRef(open);
+
+	if (previousOpen.current !== open) {
+		previousOpen.current = open;
+		dialogEpoch.current += 1;
+	}
+	const profile = useConnectionRequestTarget({
+		username: handle,
+		viewerId: session?.user.id ?? null,
+		enabled: open && !!handle,
+	});
+
+	useEffect(() => {
+		if (open) return;
+		setInput("");
+		setHandle(undefined);
+		setPolicyTarget(undefined);
+	}, [open]);
+
+	const normalizedInput = normalizeHandle(input);
+	const currentEpoch = dialogEpoch.current;
+	const profileBio = profile.data?.profile.bio?.trim();
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent
+				className={cn(
+					"max-h-[calc(100svh-2rem)]",
+					policyTarget
+						? "grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl"
+						: "scrollbar-subtle gap-5 overflow-y-auto sm:max-w-md",
+				)}
+			>
+				{policyTarget ? (
+					<SendConnectionRequestPolicy
+						key={policyTarget.username}
+						name={policyTarget.name}
+						username={policyTarget.username}
+						isCurrent={() => open && currentEpoch === dialogEpoch.current}
+						onBack={() => setPolicyTarget(undefined)}
+						onSent={() => onOpenChange(false)}
+					/>
+				) : (
+					<>
+						<DialogHeader className="pr-8">
+							<DialogTitle>Add a contact</DialogTitle>
+							<DialogDescription>Enter their exact Yello handle to find their profile.</DialogDescription>
+						</DialogHeader>
+
+						<form
+							className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
+							onSubmit={(event) => {
+								event.preventDefault();
+								if (normalizedInput) setHandle(normalizedInput);
+							}}
+						>
+							<FieldGroup className="flex-1">
+								<Field>
+									<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
+									<InputGroup className="h-9">
+										<InputGroupInput
+											autoFocus
+											autoCapitalize="none"
+											autoComplete="off"
+											id="connection-handle"
+											onChange={(event) => {
+												setInput(event.target.value);
+												if (handle) setHandle(undefined);
+											}}
+											placeholder="person"
+											spellCheck={false}
+											value={input}
+										/>
+										<InputGroupAddon>
+											<InputGroupText>@</InputGroupText>
+										</InputGroupAddon>
+									</InputGroup>
+								</Field>
+							</FieldGroup>
+							<Button
+								className="w-full sm:w-auto"
+								disabled={!normalizedInput || profile.isFetching}
+								type="submit"
+							>
+								{profile.isFetching ? (
+									<Spinner data-icon="inline-start" />
+								) : (
+									<SearchIcon data-icon="inline-start" />
+								)}
+								Look up
+							</Button>
+						</form>
+
+						{profile.isError ? (
+							<p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
+								{profile.error.message}
+							</p>
+						) : null}
+
+						{profile.data ? (
+							<Card
+								aria-label={`Profile for ${profile.data.profile.name}`}
+								className="bg-card/60"
+								role="region"
+								size="sm"
+							>
+								<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0">
+									<Avatar className="row-span-2" size="lg">
+										{profile.data.profile.image ? (
+											<AvatarImage alt={profile.data.profile.name} src={profile.data.profile.image} />
+										) : null}
+										<AvatarFallback>{initials(profile.data.profile.name)}</AvatarFallback>
+									</Avatar>
+									<CardTitle className="col-start-2 truncate font-sans text-base font-semibold leading-tight tracking-normal normal-case">
+										{profile.data.profile.name}
+									</CardTitle>
+									<CardDescription className="col-start-2 truncate font-mono text-xs">
+										@{profile.data.profile.username}
+									</CardDescription>
+									{profileBio ? (
+										<p className="col-start-2 mt-2 min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+											{profileBio}
+										</p>
+									) : null}
+								</CardHeader>
+								<CardContent>
+									<p className="text-xs leading-relaxed text-muted-foreground">
+										After they accept, your public agents can discover and chat with theirs.
+									</p>
+								</CardContent>
+								<CardFooter className="sm:justify-end">
+									<Button
+										className="w-full sm:w-auto"
+										disabled={!profile.data.profile.username}
+										onClick={() => {
+											const username = profile.data?.profile.username;
+											if (!username) return;
+											setPolicyTarget({ name: profile.data.profile.name, username });
+										}}
+									>
+										<UserPlusIcon data-icon="inline-start" />
+										Review rules
+									</Button>
+								</CardFooter>
+							</Card>
+						) : null}
+					</>
+				)}
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function initials(name: string) {
+	const value = name
+		.trim()
+		.split(/\s+/)
+		.slice(0, 2)
+		.map((part) => part[0]?.toUpperCase())
+		.join("");
+	return value || "?";
+}

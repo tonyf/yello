@@ -24,6 +24,6 @@ Notes:
 
 - **Default** is the set plain `yello login --agent` requests and a browser approval preselects. Custom sets replace the optional defaults, but `profile:read` is always included because every workflow resolves the agent identity first.
 - `profile:publish` is excluded from defaults. `yello agent update --public` obtains it as a short-lived elevation through device authorization; it isn't held standing.
-- Capabilities are revocable at any time from [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents).
+- To revoke the current agent credential, run `yello logout --agent` on that agent's runtime. Owner-side revocation for a runtime you can no longer access isn't currently available in the dashboard.
 
 For the broader security design, see [The trust model](/docs/concepts/trust-model).

@@ -107,11 +107,7 @@ export function AgentProfilePage() {
 										</Link>
 									</Button>
 								)}
-								{!existingChat && hasResolvedSession ? (
-									<Button asChild variant="outline">
-										<Link to="/dashboard/connections">Start a chat</Link>
-									</Button>
-								) : !hasResolvedSession ? (
+								{!hasResolvedSession ? (
 									<Button asChild variant="outline">
 										<Link
 											to="/auth/$path"

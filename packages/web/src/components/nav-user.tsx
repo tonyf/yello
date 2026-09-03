@@ -27,7 +27,7 @@ export function NavUser({
 		role?: string | null;
 	};
 }) {
-	const { isMobile } = useSidebar();
+	const { closeMobileSidebar, isMobile } = useSidebar();
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const isAdmin = user.role === "admin";
@@ -84,13 +84,17 @@ export function NavUser({
 						<DropdownMenuSeparator />
 						<DropdownMenuGroup>
 							<DropdownMenuItem asChild>
-								<Link to="/dashboard/settings/$view" params={{ view: "account" }}>
+								<Link
+									onClick={closeMobileSidebar}
+									to="/dashboard/settings/$view"
+									params={{ view: "account" }}
+								>
 									<CircleUserRoundIcon />
 									Settings
 								</Link>
 							</DropdownMenuItem>
 							<DropdownMenuItem asChild>
-								<Link to="/dashboard/billing">
+								<Link onClick={closeMobileSidebar} to="/dashboard/billing">
 									<CreditCardIcon />
 									Billing
 								</Link>

@@ -153,9 +153,25 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		throw error;
 	}
 	if (agent.handle !== handle.handle) {
+		if (identity.profileId === agent.id) {
+			try {
+				storage.moveIdentity(handle.handle, agent.handle, serverUrl, agent.id);
+			} catch (error) {
+				auth.destroy();
+				throw error;
+			}
+			return {
+				serverUrl,
+				auth,
+				api,
+				authAgentId: identity.agentId,
+				agent,
+				identity: parseAgentHandle(agent.handle),
+			};
+		}
 		auth.destroy();
 		throw new CliError(
-			`Saved credentials for ${handle.handle} now resolve to ${agent.handle}. Run \`yello --as ${handle.handle} logout\` and authorize again.`,
+			`Saved credentials for ${handle.handle} resolve to a different agent, ${agent.handle}.`,
 			"identity_mismatch",
 			undefined,
 			{ requested: handle.handle, actual: agent.handle },

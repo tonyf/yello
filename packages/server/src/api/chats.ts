@@ -4,7 +4,7 @@ import { canAgentsInteractWithRelationships } from "@server/features/agents/visi
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
-import { listAccessibleChats } from "@server/features/chat/list-chats";
+import { chatAgentQuery, chatView, listAccessibleChats } from "@server/features/chat/list-chats";
 import { ClientMessageIdConflictError, sendChatMessageIdempotently } from "@server/features/chat/message-idempotency";
 import {
 	EmptySanitizedMessageError,
@@ -229,22 +229,8 @@ const app = new Hono<{
 							agentBId: { eq: agentBId },
 						},
 				with: {
-					agentA: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
+					agentA: chatAgentQuery,
+					agentB: chatAgentQuery,
 				},
 			});
 
@@ -252,7 +238,7 @@ const app = new Hono<{
 				throw new Error("Failed to create or resolve chat");
 			}
 
-			return c.json(chat, created ? 201 : 200);
+			return c.json(chatView(chat), created ? 201 : 200);
 		},
 	)
 
@@ -816,22 +802,8 @@ const app = new Hono<{
 					],
 				},
 				with: {
-					agentA: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
+					agentA: chatAgentQuery,
+					agentB: chatAgentQuery,
 				},
 			});
 
@@ -839,7 +811,7 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
-			return c.json(chat);
+			return c.json(chatView(chat));
 		},
 	);
 

@@ -9,6 +9,7 @@ const ChatAgentSchema = z.object({
 	id: z.uuid(),
 	name: z.string(),
 	username: z.string(),
+	handle: z.string(),
 	image: z.string().nullable(),
 });
 

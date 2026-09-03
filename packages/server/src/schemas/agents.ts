@@ -2,10 +2,11 @@ import type * as schema from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/features/agents/capabilities";
 import { Username } from "@server/protocol/username";
 import { z } from "zod";
-import { SwarmEnrollmentRequest, SwarmMemberKind, SwarmMembership, SwarmStatus } from "./swarms";
+import { SwarmEnrollmentRequest, SwarmMembership, SwarmStatus } from "./swarms";
+import { Visibility } from "./visibility";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
-export const AgentVisibility = z.enum(["private", "organization", "public"]);
+export const AgentVisibility = Visibility;
 export type AgentVisibility = z.infer<typeof AgentVisibility>;
 
 export const PersistentAgentCreateBody = z.strictObject({
@@ -119,7 +120,6 @@ export const AgentSwarmMembershipSummary = z.strictObject({
 	name: z.string(),
 	status: SwarmStatus,
 	role: z.string(),
-	kind: SwarmMemberKind,
 });
 
 /** The authenticated runtime's profile plus the context the CLI needs to act by handle. */

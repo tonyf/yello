@@ -117,6 +117,34 @@ describe("agent credential storage", () => {
 		}
 	});
 
+	test("moves an identity to a changed owner-qualified handle by stable profile ID", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-move-identity-"));
+		const file = join(root, "agent-auth", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			const connection = await fixtureConnection("agent-a");
+			storage.setAuthorizedIdentity("tony/parser", server, connection, {
+				profileId: "profile-a",
+				name: "Parser",
+				swarms: [{ id: "swarm-a", name: "checkout", role: "parser" }],
+			});
+
+			const moved = storage.moveIdentity("tony/parser", "anthony/parser", server, "profile-a");
+
+			expect(storage.getIdentity("tony/parser", server)).toBeNull();
+			expect(moved).toMatchObject({
+				agentId: "agent-a",
+				profileId: "profile-a",
+				handle: "anthony/parser",
+				swarms: [{ id: "swarm-a", name: "checkout", role: "parser" }],
+			});
+			expect(storage.getIdentity("anthony/parser", server)).toEqual(moved);
+			expect(await storage.getAgentConnection("agent-a")).toEqual(connection);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("deleting a connection forgets every identity that used it", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-delete-connection-"));
 		const file = join(root, "agent-auth", "state.json");

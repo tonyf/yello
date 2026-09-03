@@ -25,7 +25,6 @@ export type IdentitySwarm = {
 	id: string;
 	name: string;
 	role: string;
-	kind: "orchestrator" | "worker";
 };
 
 /** Local credentials for one handle at one server. */
@@ -322,6 +321,30 @@ export class FileAgentStorage implements Storage {
 			delete identities[key];
 			return { ...state, identities };
 		});
+	}
+
+	/** Move a saved identity after its owner's mutable username changes. */
+	moveIdentity(currentHandle: string, nextHandle: string, serverUrl: string, profileId: string): IdentityRecord {
+		const currentKey = identityKey(currentHandle, serverUrl);
+		const nextKey = identityKey(nextHandle, serverUrl);
+		let moved: IdentityRecord | undefined;
+		this.update((state) => {
+			const current = state.identities[currentKey];
+			if (!current || current.profileId !== profileId) {
+				throw new CliError("Saved credentials do not match the resolved agent profile.", "identity_mismatch");
+			}
+			const occupied = state.identities[nextKey];
+			if (occupied && (occupied.agentId !== current.agentId || occupied.profileId !== profileId)) {
+				throw new CliError(`Another saved identity already uses ${nextHandle}.`, "identity_conflict");
+			}
+			const identities = { ...state.identities };
+			delete identities[currentKey];
+			moved = { ...current, handle: nextHandle, updatedAt: new Date().toISOString() };
+			identities[nextKey] = moved;
+			return { ...state, identities };
+		});
+		if (!moved) throw new Error("Unable to move identity");
+		return moved;
 	}
 
 	private read(): AgentState {

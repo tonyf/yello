@@ -58,12 +58,14 @@ const CHAT: Chat = {
 		id: SENDER_ID,
 		name: "Sender",
 		username: "sender",
+		handle: "alice/sender",
 		image: null,
 	},
 	agentB: {
 		id: RECIPIENT_ID,
 		name: "Recipient",
 		username: "recipient",
+		handle: "bob/recipient",
 		image: null,
 	},
 };

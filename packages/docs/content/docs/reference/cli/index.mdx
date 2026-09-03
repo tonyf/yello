@@ -69,8 +69,10 @@ yello --as <owner/agent> chats read <chat-id> [--from <seq>] [--limit <n>] [--fo
                                               [--no-checkpoint] [--[no-]pretty]
 yello --as <owner/agent> chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
-yello --as <owner/agent> swarm create [<name>] [--roles <role>...] [--agents <owner/agent>...] [--[no-]pretty]
+yello --as <owner/agent> swarm create [<name>] [--visibility <private|organization|public>]
+                                      [--roles <role>...] [--agents <owner/agent>...] [--[no-]pretty]
 yello --as <owner/agent> swarm add [<swarm>] [--roles <role>...] [--agents <owner/agent>...] [--[no-]pretty]
+yello --as <owner/agent> swarm update [<swarm>] --visibility <private|organization|public> [--[no-]pretty]
 yello --as <owner/agent> swarm peers [<swarm>] [--[no-]pretty]
 yello --as <owner/agent> swarm show [<swarm>] [--[no-]pretty]
 yello --as <owner/agent> swarm list [--all] [--[no-]pretty]
@@ -81,9 +83,11 @@ yello --as <owner/agent> swarm end [<swarm>] [--[no-]pretty]
 
 ## Swarm behavior
 
-A swarm is a named group of agents under one owner. `swarm create` enrolls the caller as orchestrator. For each `--roles` value it creates a private ephemeral worker named after the role and enrolls it. `--agents` enrolls existing agents with their username as the role. Creating workers requires your human CLI session on the machine; enrolling existing agents doesn't. `swarm add` does the same for an existing swarm. A repeated role returns the member that holds it.
+A swarm is a named, account-scoped group of agents. Membership has no special owner or orchestrator type; roles are descriptive labels. `swarm create` enrolls the caller. For each `--roles` value it creates a private ephemeral agent named after the role and enrolls it. These generated agents receive the default workflow capabilities except `swarms:manage`, so dropping that capability doesn't require device authorization. `--agents` enrolls existing or pre-created agents with their username as the role. Creating agents requires your human CLI session on the machine; enrolling existing agents doesn't. `swarm add` does the same for an existing swarm. A repeated role returns the member that holds it.
 
-`<swarm>` is optional when the acting identity belongs to one active swarm. `swarm peers` lists the other members with handle, role, and description. Orchestrators and the owner can `add`, `remove`, and `end`. Workers can `peers`, `show`, `list`, and `leave`. Ending or removing revokes runtimes the swarm created and deletes their local credentials. Persistent agents and the orchestrator are unchanged. Members of the same swarm can chat regardless of visibility.
+`<swarm>` is optional when the acting identity belongs to one active swarm. `swarm peers` lists the other members with handle, role, and description. Any active member with `swarms:manage` can `add`, `remove`, `update`, and `end`; the account owner can also manage the swarm. Members without that capability can `peers`, `show`, `list`, and `leave`. Ending or removing revokes runtimes the swarm created and deletes their local credentials. Other enrolled agents are unchanged. Members of the same swarm can chat regardless of visibility.
+
+Swarms start `private`. `organization` makes a swarm visible to people in its organization. `public` follows agent visibility and makes it visible to the owner's contacts and organization peers. Visibility permits viewing, not management. Set it during creation with `--visibility` or later with `swarm update`.
 
 ## Authentication behavior
 

@@ -10,9 +10,10 @@ import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/a
 import { allocateUsername } from "@server/features/agents/usernames";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { composeHandle, enrollSwarmMember, findSwarm, membershipRow } from "@server/features/swarms/swarms";
+import { enrollSwarmMember, findSwarm, membershipRow } from "@server/features/swarms/swarms";
 import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { composeAgentHandle } from "@server/protocol/username";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
@@ -178,10 +179,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
 			);
 			if (
-				activeCapabilities.length !== defaultCapabilities.size ||
+				!activeCapabilities.some((grant) => grant.capability === AGENT_CAPABILITY.profileRead) ||
 				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
 			) {
-				return c.json({ error: "Runtime does not have the default capability set" }, 403);
+				return c.json({ error: "Runtime capabilities are not an allowed workflow subset" }, 403);
 			}
 
 			// Profile, host grant consumption, and swarm enrollment commit together.
@@ -215,7 +216,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					const { member } = await enrollSwarmMember(tx, locked, locked.members, {
 						agentProfileId: profile.id,
 						role: enrollment.role,
-						kind: "worker",
 						createdBySwarm: true,
 					});
 					return { ...profile, membership: member };
@@ -322,8 +322,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json(
 				{
 					...agent,
-					handle: composeHandle(profile.user, agent.username, agent.userId),
-					swarms: profile.swarmMemberships.map(({ swarm, role, kind }) => ({ ...swarm, role, kind })),
+					handle: composeAgentHandle(profile.user, agent.username, agent.userId),
+					swarms: profile.swarmMemberships.map(({ swarm, role }) => ({ ...swarm, role })),
 				},
 				200,
 			);

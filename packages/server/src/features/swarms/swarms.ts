@@ -1,12 +1,14 @@
 import type { DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { canViewResource } from "@server/features/agents/visibility";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { composeAgentHandle } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
-import type { SwarmMemberKind } from "@server/schemas/swarms";
 import { and, eq, inArray, ne } from "drizzle-orm";
 
-export const MAX_SWARM_WORKERS = 32;
+export const MAX_SWARM_MEMBERS = 32;
 
 type Database = typeof db | DbTransaction;
 
@@ -24,7 +26,7 @@ export const memberQuery = {
 /**
  * Load a swarm with its members. Inside a transaction, `lock` takes the swarm
  * row first so enrollment, removal, and ending serialize on it and their
- * status and worker-count checks see committed state.
+ * status and member-count checks see committed state.
  */
 export async function findSwarm(database: Database, swarmId: string, lock = false) {
 	if (lock) {
@@ -40,11 +42,6 @@ export async function findSwarm(database: Database, swarmId: string, lock = fals
 export type LoadedSwarm = NonNullable<Awaited<ReturnType<typeof findSwarm>>>;
 export type LoadedMember = LoadedSwarm["members"][number];
 
-/** Owners always carry a username in practice; the id is a typed fallback. */
-export function composeHandle(owner: { id: string; username: string | null } | null, username: string, userId = "") {
-	return `${owner?.username ?? owner?.id ?? userId}/${username}`;
-}
-
 export function membershipRow({ agent: _agent, ...row }: LoadedMember) {
 	return row;
 }
@@ -53,7 +50,7 @@ export function memberView(member: LoadedMember) {
 	const { agent, ...row } = member;
 	return {
 		...row,
-		handle: composeHandle(agent.user, agent.username),
+		handle: composeAgentHandle(agent.user, agent.username),
 		username: agent.username,
 		name: agent.name,
 		description: agent.description,
@@ -63,30 +60,40 @@ export function memberView(member: LoadedMember) {
 type Caller = { userId: string; agent: AgentProfile | null };
 
 /**
- * The swarm as one caller sees it. A human sees the swarms it owns; an agent
- * sees only swarms it is an active member of, so a same-owner agent cannot
- * browse by id. Orchestrators and the owner may manage.
+ * Members and the owning account can always see a swarm. Other authenticated
+ * callers use the same contact and organization visibility rules as agents.
  */
 export async function loadSwarmForCaller(database: Database, swarmId: string, caller: Caller, lock = false) {
 	const swarm = await findSwarm(database, swarmId, lock);
-	const membership = swarm?.members.find((member) => member.agentProfileId === caller.agent?.id) ?? null;
-	const visible = caller.agent ? membership?.status === "active" : swarm?.ownerUserId === caller.userId;
-	if (!swarm || !visible) return reject(404, "swarm_not_found", "Swarm not found");
+	if (!swarm) return reject(404, "swarm_not_found", "Swarm not found");
+	const membership = swarm.members.find((member) => member.agentProfileId === caller.agent?.id) ?? null;
+	const ownsSwarm = swarm.ownerUserId === caller.userId;
+	const isActiveMember = membership?.status === "active";
+	let visible = ownsSwarm || isActiveMember;
+	if (!visible) {
+		const context = await loadVisibilityContext([caller.userId, swarm.ownerUserId], database);
+		visible = canViewResource(context, caller.userId, {
+			userId: swarm.ownerUserId,
+			organizationId: swarm.organizationId,
+			visibility: swarm.visibility,
+		});
+	}
+	if (!visible) return reject(404, "swarm_not_found", "Swarm not found");
 	const { members, ...record } = swarm;
 	return {
 		swarm: record,
 		members,
 		membership: membership ? membershipRow(membership) : null,
-		canManage: !caller.agent || (membership?.kind === "orchestrator" && membership.status === "active"),
+		canManage: caller.agent ? isActiveMember : ownsSwarm,
 	};
 }
 
-type EnrollInput = { agentProfileId: string; role: string; kind: SwarmMemberKind; createdBySwarm: boolean };
+type EnrollInput = { agentProfileId: string; role: string; createdBySwarm: boolean };
 
 /**
  * Enroll a profile the swarm owner controls. Idempotent for an active member
  * that already holds the role; the partial unique indexes reject every other
- * overlap, so no pre-checks are needed beyond the worker limit. Call with a
+ * overlap, so no pre-checks are needed beyond the member limit. Call with a
  * swarm loaded under lock.
  */
 export async function enrollSwarmMember(
@@ -98,14 +105,14 @@ export async function enrollSwarmMember(
 	if (swarm.status !== "active") reject(409, "swarm_ended", "Swarm has ended");
 	const existing = members.find((member) => member.agentProfileId === input.agentProfileId);
 	if (existing?.status === "active") {
-		if (existing.role === input.role && existing.kind === input.kind) {
+		if (existing.role === input.role) {
 			return { member: membershipRow(existing), created: false };
 		}
 		reject(409, "swarm_member_conflict", "Agent is already an active member with a different role");
 	}
-	const workers = members.filter((member) => member.kind === "worker" && member.status === "active").length;
-	if (input.kind === "worker" && workers >= MAX_SWARM_WORKERS) {
-		reject(409, "swarm_full", `A swarm can have at most ${MAX_SWARM_WORKERS} active workers`);
+	const activeMembers = members.filter((member) => member.status === "active").length;
+	if (activeMembers >= MAX_SWARM_MEMBERS) {
+		reject(409, "swarm_full", `A swarm can have at most ${MAX_SWARM_MEMBERS} active members`);
 	}
 	try {
 		const [member] = await database
@@ -120,20 +127,20 @@ export async function enrollSwarmMember(
 		return { member, created: true };
 	} catch (error) {
 		if (!isUniqueViolation(error)) throw error;
-		return reject(409, "swarm_member_conflict", "The role is taken or the agent is already a worker elsewhere");
+		return reject(409, "swarm_member_conflict", "The role is already assigned to an active member");
 	}
 }
 
 /**
- * Revoke the runtimes of ephemeral workers the swarm created, in the same
+ * Revoke the runtimes of ephemeral agents the swarm created, in the same
  * transaction as the membership change so neither commits without the other.
  * Agent Auth's revoke endpoint lets an agent revoke only itself, so this
  * applies the same row changes directly; the profiles stay (they have a
  * membership) and query-time filtering hides them. Returns the runtime count.
  */
-export async function revokeCreatedWorkers(database: Database, members: LoadedMember[]): Promise<number> {
+export async function revokeCreatedAgents(database: Database, members: LoadedMember[]): Promise<number> {
 	const ids = members
-		.filter((member) => member.createdBySwarm && member.kind === "worker" && member.agent.kind === "ephemeral")
+		.filter((member) => member.createdBySwarm && member.agent.kind === "ephemeral")
 		.flatMap((member) => (member.agent.agentAuthId ? [member.agent.agentAuthId] : []));
 	if (ids.length === 0) return 0;
 	const now = new Date();

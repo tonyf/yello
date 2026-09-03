@@ -28,7 +28,9 @@ const swarms: SwarmSummary[] = [
 		swarm: {
 			id: "00000000-0000-4000-8000-000000000010",
 			ownerUserId: "user-1",
+			organizationId: null,
 			name: "checkout-fix",
+			visibility: "private",
 			status: "active",
 			createdAt: "2026-09-01T18:45:00.000Z",
 			endedAt: null,
@@ -39,7 +41,9 @@ const swarms: SwarmSummary[] = [
 		swarm: {
 			id: "00000000-0000-4000-8000-000000000011",
 			ownerUserId: "user-1",
+			organizationId: null,
 			name: "docs-sweep",
+			visibility: "public",
 			status: "ended",
 			createdAt: "2026-08-30T10:00:00.000Z",
 			endedAt: "2026-08-31T10:00:00.000Z",
@@ -58,7 +62,6 @@ const members: SwarmMember[] = [
 		name: "Orchestrator",
 		description: "Coordinating the checkout fix",
 		role: "orchestrator",
-		kind: "orchestrator",
 		status: "active",
 		createdBySwarm: false,
 		joinedAt: "2026-09-01T18:45:00.000Z",
@@ -73,7 +76,6 @@ const members: SwarmMember[] = [
 		name: "Parser",
 		description: null,
 		role: "parser",
-		kind: "worker",
 		status: "active",
 		createdBySwarm: true,
 		joinedAt: "2026-09-01T18:46:00.000Z",
@@ -82,12 +84,14 @@ const members: SwarmMember[] = [
 ];
 
 describe("swarms table", () => {
-	test("renders swarm names, statuses, and creation times", () => {
+	test("renders swarm names, visibility, statuses, and creation times", () => {
 		render(<SwarmsTable swarms={swarms} />);
 		expect(screen.getByText("checkout-fix")).toBeInTheDocument();
 		expect(screen.getByText("docs-sweep")).toBeInTheDocument();
 		expect(screen.getByText("active")).toBeInTheDocument();
 		expect(screen.getByText("ended")).toBeInTheDocument();
+		expect(screen.getByText("Private")).toBeInTheDocument();
+		expect(screen.getByText("Public")).toBeInTheDocument();
 		expect(screen.getByText("checkout-fix").closest("tr")?.querySelector("time")).toHaveAttribute(
 			"datetime",
 			"2026-09-01T18:45:00.000Z",
@@ -102,13 +106,13 @@ describe("swarms table", () => {
 });
 
 describe("swarm members table", () => {
-	test("shows handles and roles, and offers removal only for active workers", () => {
+	test("shows handles and roles, and offers removal for every active member", () => {
 		const onRemove = vi.fn();
 		render(<SwarmMembersTable canManage members={members} onRemove={onRemove} />);
 		expect(screen.getByText("tony/orchestrator-k7q2")).toBeInTheDocument();
 		expect(screen.getByText("tony/parser-x9q2")).toBeInTheDocument();
-		expect(screen.getByText("orchestrator", { selector: "span[data-slot='badge']" })).toBeInTheDocument();
-		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+		expect(screen.getByText("orchestrator")).toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
 	});
 
 	test("hides removal when the swarm cannot be managed", () => {

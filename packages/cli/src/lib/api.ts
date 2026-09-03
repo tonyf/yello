@@ -175,8 +175,8 @@ export class YelloApi {
 		);
 	}
 
-	async createSwarm(name?: string) {
-		return parseResponse(await this.rpc.swarms.$post({ json: name ? { name } : {} }, this.options("swarms:manage")));
+	async createSwarm(input: { name?: string; visibility?: "private" | "organization" | "public" } = {}) {
+		return parseResponse(await this.rpc.swarms.$post({ json: input }, this.options("swarms:manage")));
 	}
 
 	async swarms(status: "active" | "ended" | "all" = "active") {
@@ -187,11 +187,20 @@ export class YelloApi {
 		return parseResponse(await this.rpc.swarms[":swarmId"].$get({ param: { swarmId } }, this.options("swarms:read")));
 	}
 
-	/** Enroll an agent the swarm owner already has as a worker; its username doubles as the role. */
+	/** Enroll an agent from the swarm's account; its username doubles as the role. */
 	async enrollSwarmMember(swarmId: string, username: string) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members.$post(
 				{ param: { swarmId }, json: { username } },
+				this.options("swarms:manage"),
+			),
+		);
+	}
+
+	async updateSwarm(swarmId: string, visibility: "private" | "organization" | "public") {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].$patch(
+				{ param: { swarmId }, json: { visibility } },
 				this.options("swarms:manage"),
 			),
 		);

@@ -35,11 +35,6 @@ export function SwarmMembersTable({
 							</TableCell>
 							<TableCell>
 								<span className="font-mono text-xs">{member.role}</span>
-								{member.kind === "orchestrator" ? (
-									<Badge className="ml-2" variant="secondary">
-										orchestrator
-									</Badge>
-								) : null}
 							</TableCell>
 							<TableCell className="max-w-72 whitespace-normal text-muted-foreground">
 								<span className="line-clamp-2">{member.description || "—"}</span>
@@ -51,7 +46,7 @@ export function SwarmMembersTable({
 							</TableCell>
 							{canManage ? (
 								<TableCell>
-									{member.status === "active" && member.kind === "worker" ? (
+									{member.status === "active" ? (
 										<Button
 											disabled={removing === member.agentProfileId}
 											onClick={() => onRemove?.(member)}

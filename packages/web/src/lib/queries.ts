@@ -400,6 +400,20 @@ export function useEndSwarm() {
 	});
 }
 
+export function useUpdateSwarm() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (input: { swarmId: string; visibility: "private" | "organization" | "public" }) =>
+			parseApiResponse(
+				api.swarms[":swarmId"].$patch({
+					param: { swarmId: input.swarmId },
+					json: { visibility: input.visibility },
+				}),
+			),
+		onSuccess: (_data, input) => invalidateSwarms(qc, input.swarmId),
+	});
+}
+
 export function useRemoveSwarmMember() {
 	const qc = useQueryClient();
 	return useMutation({

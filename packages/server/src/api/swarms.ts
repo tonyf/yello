@@ -10,7 +10,7 @@ import {
 	loadSwarmForCaller,
 	memberQuery,
 	memberView,
-	revokeCreatedWorkers,
+	revokeCreatedAgents,
 } from "@server/features/swarms/swarms";
 import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
@@ -25,17 +25,19 @@ import {
 	SwarmMemberEnrollResponse,
 	SwarmMemberParams,
 	SwarmMemberRemoveResponse,
+	SwarmResponse,
 	SwarmSummary,
+	SwarmUpdateBody,
 } from "@server/schemas/swarms";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 /**
- * Swarms group agents under one owner so members can find and message each
- * other. Humans act as owners; agents act through their membership. Every
- * mutation runs in one transaction that locks the swarm row, so membership
- * changes and runtime revocation commit together or not at all.
+ * Swarms group agents in one account so members can find and message each
+ * other. Agent management requires both active membership and the manage
+ * capability. Multi-write mutations lock the swarm row so membership changes
+ * and runtime revocation commit together or not at all.
  */
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -44,7 +46,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
 		describeRoute({
-			description: "Create a swarm. An agent caller is enrolled as its orchestrator.",
+			description: "Create a swarm. An agent caller is enrolled as a member.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				201: {
@@ -56,32 +58,35 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("json", SwarmCreateBody),
 		async (c) => {
 			const agent = c.get("agent");
+			const { visibility } = c.req.valid("json");
 			const name = c.req.valid("json").name ?? `swarm-${randomSuffix()}`;
+			const organizationId = agent?.organizationId ?? c.get("activeOrganizationId");
+			if (visibility === "organization" && !organizationId) {
+				return c.json(
+					{ error: "organization_required", message: "Select an organization before sharing a swarm with it" },
+					400,
+				);
+			}
+			const values = { ownerUserId: c.get("user").id, organizationId, name, visibility };
 			try {
 				if (!agent) {
-					const [swarm] = await db
-						.insert(schema.swarm)
-						.values({ ownerUserId: c.get("user").id, name })
-						.returning();
+					const [swarm] = await db.insert(schema.swarm).values(values).returning();
 					if (!swarm) throw new Error("Unable to create swarm");
 					return c.json({ swarm, membership: null }, 201);
 				}
 
 				const created = await db.transaction(async (tx) => {
-					const [swarm] = await tx
-						.insert(schema.swarm)
-						.values({ ownerUserId: c.get("user").id, name })
-						.returning();
+					const [swarm] = await tx.insert(schema.swarm).values(values).returning();
 					if (!swarm) throw new Error("Unable to create swarm");
 					const [membership] = await tx
 						.insert(schema.swarmMember)
 						.values({
 							swarmId: swarm.id,
 							agentProfileId: agent.id,
-							kind: "orchestrator",
-							role: "orchestrator",
+							role: agent.username,
 						})
 						.returning();
+					if (!membership) throw new Error("Unable to enroll swarm creator");
 					return { swarm, membership };
 				});
 				return c.json(created, 201);
@@ -147,11 +152,56 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		validator("param", SwarmIdParams),
 		async (c) => {
-			const { swarm, membership, members } = await loadSwarmForCaller(db, c.req.valid("param").swarmId, {
+			const { swarm, membership, members, canManage } = await loadSwarmForCaller(db, c.req.valid("param").swarmId, {
 				userId: c.get("user").id,
 				agent: c.get("agent"),
 			});
-			return c.json({ swarm, membership, members: members.map(memberView) }, 200);
+			const session = c.get("agentSession");
+			const capabilityAllowsManagement =
+				!session || agentHasCapability(session.agent, AGENT_CAPABILITY.swarmsManage);
+			return c.json(
+				{ swarm, membership, members: members.map(memberView), canManage: canManage && capabilityAllowsManagement },
+				200,
+			);
+		},
+	)
+
+	.patch(
+		"/:swarmId",
+		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
+		describeRoute({
+			description: "Update a swarm's visibility.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Updated",
+					content: { "application/json": { schema: resolver(SwarmResponse) } },
+				},
+			},
+		}),
+		validator("param", SwarmIdParams),
+		validator("json", SwarmUpdateBody),
+		async (c) => {
+			const loaded = await loadSwarmForCaller(db, c.req.valid("param").swarmId, {
+				userId: c.get("user").id,
+				agent: c.get("agent"),
+			});
+			if (!loaded.canManage) reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
+			const { visibility } = c.req.valid("json");
+			const organizationId = c.get("agent")?.organizationId ?? c.get("activeOrganizationId");
+			if (visibility === "organization" && !organizationId) {
+				return c.json(
+					{ error: "organization_required", message: "Select an organization before sharing a swarm with it" },
+					400,
+				);
+			}
+			const [swarm] = await db
+				.update(schema.swarm)
+				.set({ visibility, ...(visibility === "organization" ? { organizationId } : {}) })
+				.where(eq(schema.swarm.id, loaded.swarm.id))
+				.returning();
+			if (!swarm) return reject(404, "swarm_not_found", "Swarm not found");
+			return c.json(swarm, 200);
 		},
 	)
 
@@ -159,7 +209,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:swarmId/members",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
 		describeRoute({
-			description: "Enroll an agent the swarm owner controls. Orchestrators and the owner may enroll.",
+			description: "Enroll an agent from the swarm's account.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				201: {
@@ -179,8 +229,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					{ userId: c.get("user").id, agent: c.get("agent") },
 					true,
 				);
-				if (!loaded.canManage) reject(403, "not_swarm_orchestrator", "Only an orchestrator can enroll members");
-				// A retired worker keeps its profile for swarm history; only a live profile can join.
+				if (!loaded.canManage) reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
+				// A retired subagent keeps its profile for swarm history; only a live profile can join.
 				const agent = await tx.query.agentProfile.findFirst({
 					where: {
 						userId: { eq: loaded.swarm.ownerUserId },
@@ -193,7 +243,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				const enrolled = await enrollSwarmMember(tx, loaded.swarm, loaded.members, {
 					agentProfileId: agent.id,
 					role: body.role ?? body.username,
-					kind: body.kind,
 					createdBySwarm: false,
 				});
 				return { ...enrolled, agent };
@@ -207,7 +256,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability(AGENT_CAPABILITY.swarmsRead),
 		describeRoute({
 			description:
-				"Remove a member. A member may leave; an orchestrator or the owner may remove anyone. A swarm-created worker's runtime is revoked with it.",
+				"Remove a member. Members may leave themselves; active members with management permission may remove others.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -233,18 +282,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					true,
 				);
 				if (!isSelf && !loaded.canManage) {
-					reject(403, "not_swarm_orchestrator", "Only an orchestrator can remove members");
+					reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
 				}
 				const target = loaded.members.find((m) => m.agentProfileId === agentProfileId && m.status === "active");
 				if (!target) return reject(404, "member_not_found", "Active member not found");
-				if (target.kind === "orchestrator") {
-					return reject(409, "orchestrator_must_end_swarm", "End the swarm instead of removing its orchestrator");
-				}
 				await tx
 					.update(schema.swarmMember)
 					.set({ status, removedAt: new Date() })
 					.where(eq(schema.swarmMember.id, target.id));
-				return (await revokeCreatedWorkers(tx, [target])) > 0;
+				return (await revokeCreatedAgents(tx, [target])) > 0;
 			});
 			return c.json({ swarmId, agentProfileId, status, runtimeRevoked }, 200);
 		},
@@ -254,7 +300,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:swarmId/end",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
 		describeRoute({
-			description: "End a swarm: remove every member and revoke the worker runtimes the swarm created.",
+			description: "End a swarm: remove every member and revoke the agent runtimes the swarm created.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -272,7 +318,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					{ userId: c.get("user").id, agent: c.get("agent") },
 					true,
 				);
-				if (!loaded.canManage) reject(403, "not_swarm_orchestrator", "Only an orchestrator can end a swarm");
+				if (!loaded.canManage) reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
 				if (loaded.swarm.status !== "active") reject(409, "swarm_ended", "Swarm has already ended");
 				const active = loaded.members.filter((member) => member.status === "active");
 				const now = new Date();
@@ -286,7 +332,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
 				if (!swarm) throw new Error("Unable to end swarm");
-				const revokedRuntimes = await revokeCreatedWorkers(tx, active);
+				const revokedRuntimes = await revokeCreatedAgents(tx, active);
 				return { swarm, removedMembers: active.length, revokedRuntimes };
 			});
 			return c.json(result, 200);

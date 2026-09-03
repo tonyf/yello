@@ -1,6 +1,6 @@
 import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { persistentAgentBindingMessage } from "@yellobook/server/username";
-import { AttemptStorage, type FileAgentStorage, type IdentityDetails } from "@/lib/agent-storage";
+import { AttemptStorage, acquireLoginLease, type FileAgentStorage, type IdentityDetails } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
@@ -22,10 +22,9 @@ export function resolveCapabilities(values: string[] | undefined): string[] {
 	return [...new Set(["profile:read", ...capabilities])];
 }
 
-export function hasExactDefaultCapabilities(capabilities: readonly string[]): boolean {
+export function hasOnlyWorkflowCapabilities(capabilities: readonly string[]): boolean {
 	return (
-		capabilities.length === WORKFLOW_CAPABILITIES.length &&
-		capabilities.every((capability) => defaultCapabilities.has(capability))
+		capabilities.includes("profile:read") && capabilities.every((capability) => defaultCapabilities.has(capability))
 	);
 }
 
@@ -74,7 +73,7 @@ export function identityDetails(agent: AgentSelf): IdentityDetails {
 		profileId: agent.id,
 		name: agent.name,
 		kind: agent.kind,
-		swarms: agent.swarms.map((swarm) => ({ id: swarm.id, name: swarm.name, role: swarm.role, kind: swarm.kind })),
+		swarms: agent.swarms.map((swarm) => ({ id: swarm.id, name: swarm.name, role: swarm.role })),
 	};
 }
 
@@ -230,7 +229,7 @@ async function registerRuntime(
 	const host = await options.storage.ensureHostIdentity();
 	const runtimeName = target.mode === "create" ? target.name : defaultRuntimeName();
 	const frictionless =
-		target.mode === "create" && hasExactDefaultCapabilities(options.capabilities)
+		target.mode === "create" && hasOnlyWorkflowCapabilities(options.capabilities)
 			? await prepareAgentHost({
 					serverUrl: options.serverUrl,
 					host,
@@ -278,42 +277,51 @@ async function resolveRegisteredProfile(
 
 /**
  * Register a runtime and resolve it to a Yello profile. Ephemeral creation is
- * frictionless under a human session with default capabilities; everything
- * else goes through browser approval. The attempt runs against an in-memory
- * copy of the connection store: the connection and its identity reach the
- * file together, only once the profile resolves, so a timeout, mismatch, or
- * killed process leaves no key behind and cannot disturb other identities.
+ * frictionless under a human session with an allowed subset of workflow
+ * capabilities; everything else goes through browser approval. The attempt
+ * runs against an in-memory copy of the connection store: the connection and
+ * its identity reach the file together, only once the profile resolves, so a
+ * timeout, mismatch, or killed process leaves no key behind and cannot disturb
+ * other identities.
  */
 export async function authorizeAgent(
 	options: AuthorizationOptions,
 	target: AuthorizationTarget,
 ): Promise<AuthorizedAgent> {
-	const attempt = new AttemptStorage(options.storage.file);
-	const auth = createAgentAuthClient(
-		attempt,
-		{ onApprovalRequired: approvalRequiredHandler(options, target) },
-		options.serverUrl,
-	);
-	let runtime: RegisteredRuntime | undefined;
-	let committed = false;
+	// All frictionless creations consume the same host defaults, so serialize
+	// them until registration and bootstrap have both completed.
+	const releaseCreationLease =
+		target.mode === "create" ? acquireLoginLease("frictionless-agent-creation", options.serverUrl) : undefined;
 	try {
-		runtime = await registerRuntime(auth, options, target);
-		assertRequestedCapabilities(
-			options.capabilities,
-			runtime.capabilities,
-			runtime.agentId,
-			"The approved agent does not have every requested capability.",
+		const attempt = new AttemptStorage(options.storage.file);
+		const auth = createAgentAuthClient(
+			attempt,
+			{ onApprovalRequired: approvalRequiredHandler(options, target) },
+			options.serverUrl,
 		);
-		const agent = await resolveRegisteredProfile(auth, options, target, runtime);
-		const connection = await attempt.getAgentConnection(runtime.agentId);
-		if (!connection) throw new Error(`Runtime ${runtime.agentId} was registered without a local connection.`);
-		options.storage.setAuthorizedIdentity(agent.handle, options.serverUrl, connection, identityDetails(agent));
-		committed = true;
-		return { agentId: runtime.agentId, agent, capabilities: runtime.capabilities, alreadyAuthorized: false };
-	} catch (error) {
-		if (runtime && !committed) await auth.disconnectAgent(runtime.agentId).catch(() => undefined);
-		throw error;
+		let runtime: RegisteredRuntime | undefined;
+		let committed = false;
+		try {
+			runtime = await registerRuntime(auth, options, target);
+			assertRequestedCapabilities(
+				options.capabilities,
+				runtime.capabilities,
+				runtime.agentId,
+				"The approved agent does not have every requested capability.",
+			);
+			const agent = await resolveRegisteredProfile(auth, options, target, runtime);
+			const connection = await attempt.getAgentConnection(runtime.agentId);
+			if (!connection) throw new Error(`Runtime ${runtime.agentId} was registered without a local connection.`);
+			options.storage.setAuthorizedIdentity(agent.handle, options.serverUrl, connection, identityDetails(agent));
+			committed = true;
+			return { agentId: runtime.agentId, agent, capabilities: runtime.capabilities, alreadyAuthorized: false };
+		} catch (error) {
+			if (runtime && !committed) await auth.disconnectAgent(runtime.agentId).catch(() => undefined);
+			throw error;
+		} finally {
+			auth.destroy();
+		}
 	} finally {
-		auth.destroy();
+		releaseCreationLease?.();
 	}
 }

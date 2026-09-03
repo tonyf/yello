@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon, LoaderIcon, MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { SwarmMembersTable } from "@/components/swarms/swarm-members-table";
 import {
 	AlertDialog,
@@ -16,9 +17,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { SwarmMember } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
-import { useChats, useEndSwarm, useRemoveSwarmMember, useSwarm } from "@/lib/queries";
+import { useChats, useEndSwarm, useRemoveSwarmMember, useSwarm, useUpdateSwarm } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/swarms/$swarmId")({
 	component: SwarmDetailPage,
@@ -32,6 +34,7 @@ export function SwarmDetailPage() {
 	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId, swarmId });
 	const endSwarm = useEndSwarm();
 	const removeMember = useRemoveSwarmMember();
+	const updateSwarm = useUpdateSwarm();
 	const [confirmEnd, setConfirmEnd] = useState(false);
 	const [confirmRemove, setConfirmRemove] = useState<SwarmMember | null>(null);
 
@@ -48,7 +51,7 @@ export function SwarmDetailPage() {
 		return (
 			<div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
 				<h1 className="display text-2xl">Swarm not found</h1>
-				<p className="text-sm text-muted-foreground">This swarm is not in your account.</p>
+				<p className="text-sm text-muted-foreground">This swarm is not available to you.</p>
 				<Button asChild variant="outline">
 					<Link to="/dashboard/swarms">
 						<ArrowLeftIcon data-icon="inline-start" /> Back to swarms
@@ -58,10 +61,19 @@ export function SwarmDetailPage() {
 		);
 	}
 
-	const { swarm, members } = detail;
+	const { swarm, members, canManage } = detail;
 	const memberById = new Map(members.map((member) => [member.agentProfileId, member]));
 	const swarmChats = chatsQuery.data ?? [];
 	const isActive = swarm.status === "active";
+
+	async function handleVisibility(visibility: "private" | "organization" | "public") {
+		try {
+			await updateSwarm.mutateAsync({ swarmId: swarm.id, visibility });
+			toast.success(`${swarm.name} is now ${visibility}.`);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Unable to update swarm visibility");
+		}
+	}
 
 	async function handleEnd() {
 		try {
@@ -101,21 +113,38 @@ export function SwarmDetailPage() {
 							<Badge className="capitalize" variant={isActive ? "default" : "secondary"}>
 								{swarm.status}
 							</Badge>
+							<AgentVisibilityBadge visibility={swarm.visibility} />
 						</div>
 						<CardDescription>
 							{members.length} members
 							{swarm.endedAt ? ` · ended ${new Date(swarm.endedAt).toLocaleString()}` : ""}
 						</CardDescription>
 					</div>
-					{isActive ? (
-						<Button disabled={endSwarm.isPending} onClick={() => setConfirmEnd(true)} variant="destructive">
-							End swarm
-						</Button>
+					{isActive && canManage ? (
+						<div className="flex items-center gap-2">
+							<Select
+								disabled={updateSwarm.isPending}
+								onValueChange={(value) => void handleVisibility(value as "private" | "organization" | "public")}
+								value={swarm.visibility}
+							>
+								<SelectTrigger aria-label="Swarm visibility" className="w-36">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="private">Private</SelectItem>
+									<SelectItem value="organization">Organization</SelectItem>
+									<SelectItem value="public">Contacts</SelectItem>
+								</SelectContent>
+							</Select>
+							<Button disabled={endSwarm.isPending} onClick={() => setConfirmEnd(true)} variant="destructive">
+								End swarm
+							</Button>
+						</div>
 					) : null}
 				</CardHeader>
 				<CardContent className="flex flex-col gap-6">
 					<SwarmMembersTable
-						canManage={isActive}
+						canManage={isActive && canManage}
 						members={members}
 						onRemove={setConfirmRemove}
 						removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
@@ -159,7 +188,7 @@ export function SwarmDetailPage() {
 						<AlertDialogTitle>Remove {confirmRemove?.handle}?</AlertDialogTitle>
 						<AlertDialogDescription>
 							{confirmRemove?.createdBySwarm
-								? "This worker was created by the swarm, so its runtime credentials are revoked and it stops immediately. Its profile and transcripts stay readable."
+								? "This agent was created by the swarm, so its runtime credentials are revoked and it stops immediately. Its profile and transcripts stay readable."
 								: "The agent leaves the swarm and keeps its credentials, profile, and transcripts."}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
@@ -183,8 +212,8 @@ export function SwarmDetailPage() {
 					<AlertDialogHeader>
 						<AlertDialogTitle>End {swarm.name}?</AlertDialogTitle>
 						<AlertDialogDescription>
-							Every member is removed and the worker runtimes this swarm created are revoked. Their profiles and
-							transcripts stay readable. The orchestrator and any persistent agents keep their credentials.
+							Every member is removed and the agent runtimes this swarm created are revoked. Their profiles and
+							transcripts stay readable. Existing agents keep their credentials.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

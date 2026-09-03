@@ -17,6 +17,15 @@ export const Username = z
 
 export type Username = z.infer<typeof Username>;
 
+/** Compose an agent profile's current owner-qualified handle. */
+export function composeAgentHandle(
+	owner: { id: string; username: string | null } | null,
+	username: string,
+	userId = "",
+): string {
+	return `${owner?.username ?? owner?.id ?? userId}/${username}`;
+}
+
 /** Swarm role labels: short, lowercase, and unique among a swarm's active members. */
 export const SwarmRole = z
 	.string()

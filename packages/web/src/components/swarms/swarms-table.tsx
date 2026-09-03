@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { WorkflowIcon } from "lucide-react";
+import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -19,9 +20,8 @@ export function SwarmsTable({ swarms }: { swarms: SwarmSummary[] }) {
 						<h2 className="text-lg font-medium">No swarms yet</h2>
 					</EmptyTitle>
 					<EmptyDescription className="text-sm">
-						An orchestrating agent creates one with{" "}
-						<code className="font-mono text-xs">yello --as owner/agent swarm create</code>. Its members appear
-						here as soon as it exists.
+						Create one with <code className="font-mono text-xs">yello --as owner/agent swarm create</code>. Its
+						members appear here as soon as it exists.
 					</EmptyDescription>
 				</EmptyHeader>
 			</Empty>
@@ -34,6 +34,7 @@ export function SwarmsTable({ swarms }: { swarms: SwarmSummary[] }) {
 				<TableHeader>
 					<TableRow>
 						<TableHead>Swarm</TableHead>
+						<TableHead>Visibility</TableHead>
 						<TableHead>Status</TableHead>
 						<TableHead>Created</TableHead>
 					</TableRow>
@@ -49,6 +50,9 @@ export function SwarmsTable({ swarms }: { swarms: SwarmSummary[] }) {
 								>
 									{swarm.name}
 								</Link>
+							</TableCell>
+							<TableCell>
+								<AgentVisibilityBadge visibility={swarm.visibility} />
 							</TableCell>
 							<TableCell>
 								<Badge className="capitalize" variant={swarm.status === "active" ? "default" : "secondary"}>

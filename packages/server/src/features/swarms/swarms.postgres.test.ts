@@ -19,7 +19,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 	let schema: typeof import("@server/db/schema");
 	let findSwarm: typeof import("./swarms")["findSwarm"];
 	let enrollSwarmMember: typeof import("./swarms")["enrollSwarmMember"];
-	let revokeCreatedWorkers: typeof import("./swarms")["revokeCreatedWorkers"];
+	let revokeCreatedAgents: typeof import("./swarms")["revokeCreatedAgents"];
 	let liveAgentProfileFilter: typeof import("@server/features/agents/agent-profile-lifecycle")["liveAgentProfileFilter"];
 	let listAccessibleChats: typeof import("@server/features/chat/list-chats")["listAccessibleChats"];
 	let requireAuth: typeof import("@server/features/auth/middleware")["requireAuth"];
@@ -38,7 +38,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		process.env.WEB_URL = baseUrl;
 		({ db, dbPool } = await import("@server/db"));
 		schema = await import("@server/db/schema");
-		({ findSwarm, enrollSwarmMember, revokeCreatedWorkers } = await import("./swarms"));
+		({ findSwarm, enrollSwarmMember, revokeCreatedAgents } = await import("./swarms"));
 		({ liveAgentProfileFilter } = await import("@server/features/agents/agent-profile-lifecycle"));
 		({ listAccessibleChats } = await import("@server/features/chat/list-chats"));
 		({ requireAuth, setupAuth } = await import("@server/features/auth/middleware"));
@@ -107,7 +107,6 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			return enrollSwarmMember(tx, swarm, swarm.members, {
 				agentProfileId,
 				role,
-				kind: "worker",
 				createdBySwarm: false,
 			});
 		});
@@ -122,7 +121,6 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			profiles.slice(0, 31).map((profile, index) => ({
 				swarmId: swarm.id,
 				agentProfileId: profile.id,
-				kind: "worker" as const,
 				role: `role-${index}`,
 			})),
 		);
@@ -177,7 +175,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		expect(membership).toBeUndefined();
 	}, 30_000);
 
-	it("enforces active role and active-worker uniqueness in partial indexes", async () => {
+	it("enforces active role uniqueness and allows membership in several swarms", async () => {
 		const [swarmA, swarmB, profileA, profileB] = await Promise.all([
 			createSwarm("constraints-a"),
 			createSwarm("constraints-b"),
@@ -187,7 +185,6 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		await db.insert(schema.swarmMember).values({
 			swarmId: swarmA.id,
 			agentProfileId: profileA.id,
-			kind: "worker",
 			role: "shared-role",
 		});
 
@@ -195,18 +192,12 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			db.insert(schema.swarmMember).values({
 				swarmId: swarmA.id,
 				agentProfileId: profileB.id,
-				kind: "worker",
 				role: "shared-role",
 			}),
 		).rejects.toMatchObject({ cause: { errno: "23505" } });
 		await expect(
-			db.insert(schema.swarmMember).values({
-				swarmId: swarmB.id,
-				agentProfileId: profileA.id,
-				kind: "worker",
-				role: "other-role",
-			}),
-		).rejects.toMatchObject({ cause: { errno: "23505" } });
+			db.insert(schema.swarmMember).values({ swarmId: swarmB.id, agentProfileId: profileA.id, role: "other-role" }),
+		).resolves.toBeDefined();
 	}, 30_000);
 
 	it("returns only persistent and active unexpired ephemeral profiles as live", async () => {
@@ -313,13 +304,11 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			{
 				swarmId: historicalSwarm.id,
 				agentProfileId: agentA.id,
-				kind: "orchestrator",
-				role: "orchestrator",
+				role: "coordinator",
 			},
 			{
 				swarmId: historicalSwarm.id,
 				agentProfileId: agentB.id,
-				kind: "worker",
 				role: "historical-worker",
 				status: "removed",
 				removedAt: new Date(),
@@ -327,13 +316,11 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			{
 				swarmId: secondSwarm.id,
 				agentProfileId: agentA.id,
-				kind: "orchestrator",
-				role: "orchestrator",
+				role: "coordinator",
 			},
 			{
 				swarmId: secondSwarm.id,
 				agentProfileId: agentB.id,
-				kind: "worker",
 				role: "current-worker",
 			},
 		]);
@@ -402,7 +389,6 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			.values({
 				swarmId: swarm.id,
 				agentProfileId: profileId,
-				kind: "worker",
 				role: "worker",
 				createdBySwarm: true,
 			})
@@ -425,7 +411,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 
 		expect((await authenticatedRequest()).status).toBe(200);
 		await db.transaction(async (tx) => {
-			await revokeCreatedWorkers(tx, [
+			await revokeCreatedAgents(tx, [
 				{ ...membership, agent: { ...profile, user: { id: userId, username: "swarm-test-owner" } } },
 			]);
 		});

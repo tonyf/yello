@@ -240,7 +240,7 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
-	it("bootstraps only an owned active runtime with the exact default grants as a private agent", async () => {
+	it("bootstraps an owned active runtime with an allowed workflow capability subset", async () => {
 		const ephemeral = {
 			...profile,
 			kind: "ephemeral" as const,
@@ -254,7 +254,7 @@ describe("agent lifecycle routes", () => {
 			hostId: "host-1",
 		});
 		mocks.grantFindMany.mockResolvedValue(
-			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({
+			DEFAULT_AGENT_CAPABILITIES.filter((capability) => capability !== "swarms:manage").map((capability) => ({
 				capability,
 				status: "active",
 				expiresAt: null,
@@ -351,7 +351,6 @@ describe("agent lifecycle routes", () => {
 			swarmId,
 			agentProfileId: profileId,
 			role: "parser",
-			kind: "worker" as const,
 			status: "active" as const,
 			createdBySwarm: true,
 			joinedAt: new Date("2026-01-02T00:00:00.000Z"),
@@ -379,11 +378,10 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(expect.anything(), swarm, [], {
 			agentProfileId: profileId,
 			role: "parser",
-			kind: "worker",
 			createdBySwarm: true,
 		});
 		expect(await response.json()).toMatchObject({
-			membership: { swarmId, role: "parser", kind: "worker", createdBySwarm: true },
+			membership: { swarmId, role: "parser", createdBySwarm: true },
 		});
 	});
 
@@ -407,7 +405,7 @@ describe("agent lifecycle routes", () => {
 		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
 		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
 		mocks.enrollSwarmMember.mockImplementation(() =>
-			reject(409, "swarm_member_conflict", "The role is taken or the agent is already a worker elsewhere"),
+			reject(409, "swarm_member_conflict", "The role is already assigned to an active member"),
 		);
 
 		const response = await app.request("/ephemeral/bootstrap", {
@@ -419,7 +417,7 @@ describe("agent lifecycle routes", () => {
 		expect(response.status).toBe(409);
 		expect(await response.json()).toEqual({
 			error: "swarm_member_conflict",
-			message: "The role is taken or the agent is already a worker elsewhere",
+			message: "The role is already assigned to an active member",
 		});
 	});
 
@@ -529,8 +527,7 @@ describe("agent lifecycle routes", () => {
 			swarmMemberships: [
 				{
 					swarm: { id: "00000000-0000-4000-8000-000000000010", name: "checkout-fix", status: "active" },
-					role: "orchestrator",
-					kind: "orchestrator",
+					role: "coordinator",
 				},
 			],
 		});
@@ -548,8 +545,7 @@ describe("agent lifecycle routes", () => {
 					id: "00000000-0000-4000-8000-000000000010",
 					name: "checkout-fix",
 					status: "active",
-					role: "orchestrator",
-					kind: "orchestrator",
+					role: "coordinator",
 				},
 			],
 		});

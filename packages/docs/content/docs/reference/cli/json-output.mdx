@@ -37,8 +37,9 @@ The `data` field per `command`:
 | `chats.send` | The signed `message` record and the `append` receipt (`start`, `end`, `tail` positions) |
 | `chats.read` | `chatId`, `startIdx`, `events`, `tail`, `nextSeqNum`, `hasMore` |
 | `chats.permissions` | Permission requests and grants for the chat |
-| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `role`, `kind`, `created`), and `failed` roles or handles with their `error`. Partial success is still `ok: true`; when nothing could be added the command fails with `swarm_members_failed` |
-| `swarm.peers` | The `swarm` and its other members as `peers` (`handle`, `role`, `kind`, `name`, `description`, `status`) |
+| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `role`, `created`), and `failed` roles or handles with their `error`. Partial success is still `ok: true`; when nothing could be added the command fails with `swarm_members_failed` |
+| `swarm.update` | The updated `swarm` |
+| `swarm.peers` | The `swarm` and its other members as `peers` (`handle`, `role`, `name`, `description`, `status`) |
 | `swarm.show` | The `swarm`, the caller's `membership`, and every `members` entry |
 | `swarm.list` | `swarms`, each with the `swarm` record and the caller's `membership` |
 | `swarm.remove` | The `swarm`, the `handle`, the member `status`, `runtimeRevoked`, and `forgottenIdentities` (worker credentials removed from this machine) |
@@ -54,7 +55,7 @@ Codes the CLI itself produces:
 
 - **Arguments**: `invalid_arguments`, `invalid_handle`, `invalid_agent_handle`, `invalid_server_url`, `invalid_capabilities`.
 - **Identity**: `identity_required` (an agent command ran without `--as`), `unknown_identity` (no credentials for the handle on this machine; `details.available` lists the handles that exist), `identity_mismatch`, `agent_not_found`, `not_persistent`, `not_owned`, `profile_mismatch`.
-- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `not_swarm_orchestrator`, `member_not_found`, `swarm_members_failed` (no requested member could be added; `details.failed` lists why). Server codes such as `swarm_member_conflict`, `swarm_full`, `swarm_name_taken`, and `swarm_ended` pass through.
+- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `member_not_found`, `swarm_members_failed` (no requested member could be added; `details.failed` lists why). Server codes such as `swarm_management_forbidden`, `swarm_member_conflict`, `swarm_full`, `swarm_name_taken`, and `swarm_ended` pass through.
 - **Authentication**: `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).

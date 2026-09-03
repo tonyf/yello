@@ -1,11 +1,10 @@
 import { sql } from "drizzle-orm";
 import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import { agentProfile, user } from "./auth";
+import { agentProfile, organization, user } from "./auth";
 
 /**
- * A named group of agents under one owner. Members discover and message each
- * other through the swarm. Membership is its own table so an orchestrator can
- * belong to several swarms.
+ * A named group of agents in one account. Members discover and message each
+ * other through the swarm.
  */
 export const swarm = pgTable(
 	"swarm",
@@ -14,7 +13,11 @@ export const swarm = pgTable(
 		ownerUserId: uuid("owner_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
+		organizationId: uuid("organization_id").references(() => organization.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
+		visibility: text("visibility", { enum: ["private", "organization", "public"] })
+			.default("private")
+			.notNull(),
 		status: text("status", { enum: ["active", "ended"] })
 			.default("active")
 			.notNull(),
@@ -29,8 +32,7 @@ export const swarm = pgTable(
 );
 
 /**
- * The partial unique indexes carry the membership rules: one row per agent per
- * swarm, one active role per swarm, and one active swarm per worker.
+ * The indexes allow one row per agent and one active role in each swarm.
  */
 export const swarmMember = pgTable(
 	"swarm_member",
@@ -42,7 +44,6 @@ export const swarmMember = pgTable(
 		agentProfileId: uuid("agent_profile_id")
 			.notNull()
 			.references(() => agentProfile.id, { onDelete: "cascade" }),
-		kind: text("kind", { enum: ["orchestrator", "worker"] }).notNull(),
 		role: text("role").notNull(),
 		// Runtimes the swarm created are revoked when the member leaves or the swarm ends.
 		createdBySwarm: boolean("created_by_swarm").default(false).notNull(),
@@ -54,9 +55,6 @@ export const swarmMember = pgTable(
 	},
 	(table) => [
 		uniqueIndex("swarmMember_swarm_agent_uidx").on(table.swarmId, table.agentProfileId),
-		uniqueIndex("swarmMember_active_worker_uidx")
-			.on(table.agentProfileId)
-			.where(sql`${table.kind} = 'worker' AND ${table.status} = 'active'`),
 		uniqueIndex("swarmMember_swarm_active_role_uidx")
 			.on(table.swarmId, table.role)
 			.where(sql`${table.status} = 'active'`),

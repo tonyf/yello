@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	insert: vi.fn(),
 	lock: vi.fn(),
 	updateSet: vi.fn(),
+	loadVisibilityContext: vi.fn(),
 }));
 
 vi.mock("@server/db", () => ({
@@ -16,25 +17,37 @@ vi.mock("@server/db", () => ({
 	},
 }));
 
+vi.mock("@server/features/agents/visibility-context", () => ({
+	loadVisibilityContext: mocks.loadVisibilityContext,
+}));
+
 import { db } from "@server/db";
+import { connectionKey } from "@server/features/agents/visibility";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import type { HTTPException } from "hono/http-exception";
 import {
 	enrollSwarmMember,
 	type LoadedMember,
 	loadSwarmForCaller,
-	MAX_SWARM_WORKERS,
+	MAX_SWARM_MEMBERS,
 	memberView,
-	revokeCreatedWorkers,
+	revokeCreatedAgents,
 } from "./swarms";
 
 const userId = "00000000-0000-4000-8000-000000000001";
 const otherUserId = "00000000-0000-4000-8000-000000000009";
-const orchestratorId = "00000000-0000-4000-8000-000000000002";
+const coordinatorId = "00000000-0000-4000-8000-000000000002";
 const workerId = "00000000-0000-4000-8000-000000000003";
 const swarmId = "00000000-0000-4000-8000-000000000010";
 
-const swarm = { id: swarmId, ownerUserId: userId, name: "checkout-fix", status: "active" as const };
+const swarm = {
+	id: swarmId,
+	ownerUserId: userId,
+	organizationId: null,
+	name: "checkout-fix",
+	visibility: "private" as const,
+	status: "active" as const,
+};
 
 function member(overrides: Partial<LoadedMember> & Partial<{ username: string }> = {}): LoadedMember {
 	const { username = "parser-x9q2", ...rest } = overrides;
@@ -42,7 +55,6 @@ function member(overrides: Partial<LoadedMember> & Partial<{ username: string }>
 		id: crypto.randomUUID(),
 		swarmId,
 		agentProfileId: workerId,
-		kind: "worker",
 		role: "parser",
 		createdBySwarm: true,
 		status: "active",
@@ -61,12 +73,11 @@ function member(overrides: Partial<LoadedMember> & Partial<{ username: string }>
 	};
 }
 
-const orchestrator = member({
-	agentProfileId: orchestratorId,
-	kind: "orchestrator",
-	role: "orchestrator",
+const coordinator = member({
+	agentProfileId: coordinatorId,
+	role: "coordinator",
 	createdBySwarm: false,
-	username: "orchestrator-k7q2",
+	username: "coordinator-k7q2",
 });
 
 function agent(id: string) {
@@ -82,10 +93,16 @@ async function rejection(promise: Promise<unknown>) {
 }
 
 describe("swarm access", () => {
-	beforeEach(() => vi.resetAllMocks());
+	beforeEach(() => {
+		vi.resetAllMocks();
+		mocks.loadVisibilityContext.mockResolvedValue({
+			connectionPairs: new Set(),
+			organizationIdsByUserId: new Map(),
+		});
+	});
 
 	it("shows the owner every swarm and lets the owner manage it", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [orchestrator] });
+		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [coordinator] });
 		const loaded = await loadSwarmForCaller(db, swarmId, { userId, agent: null });
 		expect(loaded).toMatchObject({ swarm, membership: null, canManage: true });
 		expect(loaded.members).toHaveLength(1);
@@ -98,7 +115,7 @@ describe("swarm access", () => {
 		expect(mocks.lock).toHaveBeenCalledWith("update");
 	});
 
-	it("reports an unknown swarm and a foreign owner as not found", async () => {
+	it("reports an unknown private swarm and a foreign account as not found", async () => {
 		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, ownerUserId: otherUserId, members: [] });
 		expect(await rejection(loadSwarmForCaller(db, swarmId, { userId, agent: null }))).toEqual({
 			status: 404,
@@ -108,19 +125,67 @@ describe("swarm access", () => {
 		expect((await rejection(loadSwarmForCaller(db, swarmId, { userId, agent: null }))).status).toBe(404);
 	});
 
-	it("hides a same-owner swarm from an agent without active membership", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [orchestrator, member({ status: "removed" })] });
-		expect((await rejection(loadSwarmForCaller(db, swarmId, { userId, agent: agent(workerId) }))).status).toBe(404);
-		expect((await rejection(loadSwarmForCaller(db, swarmId, { userId, agent: agent("outsider") }))).status).toBe(404);
+	it("shows a contacts-visible swarm to a connected account without granting management", async () => {
+		mocks.swarmFindFirst.mockResolvedValue({
+			...swarm,
+			ownerUserId: otherUserId,
+			visibility: "public",
+			members: [],
+		});
+		mocks.loadVisibilityContext.mockResolvedValue({
+			connectionPairs: new Set([connectionKey(userId, otherUserId)]),
+			organizationIdsByUserId: new Map(),
+		});
+
+		const loaded = await loadSwarmForCaller(db, swarmId, { userId, agent: null });
+
+		expect(loaded).toMatchObject({ swarm: { visibility: "public" }, membership: null, canManage: false });
 	});
 
-	it("lets only an active orchestrator manage as an agent", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [orchestrator, member()] });
-		expect((await loadSwarmForCaller(db, swarmId, { userId, agent: agent(orchestratorId) })).canManage).toBe(true);
-		const asWorker = await loadSwarmForCaller(db, swarmId, { userId, agent: agent(workerId) });
-		expect(asWorker.canManage).toBe(false);
-		expect(asWorker.membership).toMatchObject({ role: "parser" });
-		expect(asWorker.membership).not.toHaveProperty("agent");
+	it("shows an organization-visible swarm only to members of its organization", async () => {
+		const organizationId = "00000000-0000-4000-8000-000000000020";
+		mocks.swarmFindFirst.mockResolvedValue({
+			...swarm,
+			ownerUserId: otherUserId,
+			organizationId,
+			visibility: "organization",
+			members: [],
+		});
+		mocks.loadVisibilityContext.mockResolvedValue({
+			connectionPairs: new Set(),
+			organizationIdsByUserId: new Map([
+				[userId, new Set([organizationId])],
+				[otherUserId, new Set([organizationId])],
+			]),
+		});
+
+		expect(await loadSwarmForCaller(db, swarmId, { userId, agent: null })).toMatchObject({
+			swarm: { visibility: "organization", organizationId },
+			canManage: false,
+		});
+
+		mocks.loadVisibilityContext.mockResolvedValue({
+			connectionPairs: new Set(),
+			organizationIdsByUserId: new Map([[otherUserId, new Set([organizationId])]]),
+		});
+		expect((await rejection(loadSwarmForCaller(db, swarmId, { userId, agent: null }))).status).toBe(404);
+	});
+
+	it("lets the owning account view a private swarm without granting management", async () => {
+		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [coordinator, member({ status: "removed" })] });
+		const removed = await loadSwarmForCaller(db, swarmId, { userId, agent: agent(workerId) });
+		expect(removed.canManage).toBe(false);
+		const outsider = await loadSwarmForCaller(db, swarmId, { userId, agent: agent("outsider") });
+		expect(outsider.canManage).toBe(false);
+	});
+
+	it("lets every active member manage when its session has the manage capability", async () => {
+		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [coordinator, member()] });
+		expect((await loadSwarmForCaller(db, swarmId, { userId, agent: agent(coordinatorId) })).canManage).toBe(true);
+		const worker = await loadSwarmForCaller(db, swarmId, { userId, agent: agent(workerId) });
+		expect(worker.canManage).toBe(true);
+		expect(worker.membership).toMatchObject({ role: "parser" });
+		expect(worker.membership).not.toHaveProperty("agent");
 	});
 
 	it("composes handles from the owner and agent usernames", () => {
@@ -129,7 +194,7 @@ describe("swarm access", () => {
 });
 
 describe("enrollSwarmMember", () => {
-	const input = { agentProfileId: workerId, role: "parser", kind: "worker" as const, createdBySwarm: false };
+	const input = { agentProfileId: workerId, role: "parser", createdBySwarm: false };
 
 	beforeEach(() => vi.resetAllMocks());
 
@@ -151,8 +216,8 @@ describe("enrollSwarmMember", () => {
 		expect(result).toMatchObject({ status: 409, body: { error: "swarm_member_conflict" } });
 	});
 
-	it("enforces the worker limit", async () => {
-		const workers = Array.from({ length: MAX_SWARM_WORKERS }, (_, index) =>
+	it("enforces the member limit", async () => {
+		const workers = Array.from({ length: MAX_SWARM_MEMBERS }, (_, index) =>
 			member({ agentProfileId: `worker-${index}`, role: `role-${index}` }),
 		);
 		expect((await rejection(enrollSwarmMember(db, swarm, workers, input))).body).toMatchObject({
@@ -187,15 +252,15 @@ describe("enrollSwarmMember", () => {
 	});
 });
 
-describe("revokeCreatedWorkers", () => {
+describe("revokeCreatedAgents", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
 		mocks.updateSet.mockReturnValue({ where: async () => undefined });
 	});
 
-	it("revokes only the runtimes of ephemeral workers the swarm created", async () => {
-		const revoked = await revokeCreatedWorkers(db, [
-			orchestrator,
+	it("revokes only the runtimes of ephemeral agents the swarm created", async () => {
+		const revoked = await revokeCreatedAgents(db, [
+			coordinator,
 			member(),
 			member({ createdBySwarm: false, agentProfileId: "enrolled" }),
 			member({ agentProfileId: "persistent", agent: { ...member().agent, kind: "persistent" } }),
@@ -209,7 +274,7 @@ describe("revokeCreatedWorkers", () => {
 	});
 
 	it("touches nothing when no member qualifies", async () => {
-		expect(await revokeCreatedWorkers(db, [orchestrator])).toBe(0);
+		expect(await revokeCreatedAgents(db, [coordinator])).toBe(0);
 		expect(mocks.updateSet).not.toHaveBeenCalled();
 	});
 });

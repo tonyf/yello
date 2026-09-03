@@ -1,9 +1,10 @@
 import { SwarmRole, Username } from "@server/protocol/username";
 import { z } from "zod";
+import { Visibility } from "./visibility";
 
-export const SwarmMemberKind = z.enum(["orchestrator", "worker"]);
 export const SwarmMemberStatus = z.enum(["active", "removed", "left"]);
 export const SwarmStatus = z.enum(["active", "ended"]);
+export const SwarmVisibility = Visibility;
 
 export const SwarmIdParams = z.strictObject({ swarmId: z.uuid("swarmId must be a valid UUID") });
 
@@ -12,17 +13,23 @@ export const SwarmMemberParams = SwarmIdParams.extend({
 });
 
 /** Swarm names share the username shape so they read well in prompts. */
-export const SwarmCreateBody = z.strictObject({ name: Username.optional() });
+export const SwarmCreateBody = z.strictObject({
+	name: Username.optional(),
+	visibility: SwarmVisibility.optional().default("private"),
+});
+
+export const SwarmUpdateBody = z.strictObject({
+	visibility: SwarmVisibility,
+});
 
 export const SwarmListQuery = z.strictObject({
 	status: z.enum(["active", "ended", "all"]).default("active"),
 });
 
-/** Enroll an agent the swarm owner already has, named by username. The role defaults to the username. */
+/** Enroll an agent from the swarm's account, named by username. The role defaults to the username. */
 export const SwarmMemberEnrollBody = z.strictObject({
 	username: Username,
 	role: SwarmRole.optional(),
-	kind: SwarmMemberKind.default("worker"),
 });
 
 /** Enrollment requested alongside ephemeral profile creation. */
@@ -36,7 +43,9 @@ const Timestamp = z.iso.datetime({ offset: true });
 export const SwarmResponse = z.strictObject({
 	id: z.uuid(),
 	ownerUserId: z.uuid(),
+	organizationId: z.uuid().nullable(),
 	name: z.string(),
+	visibility: SwarmVisibility,
 	status: SwarmStatus,
 	createdAt: Timestamp,
 	endedAt: Timestamp.nullable(),
@@ -47,7 +56,6 @@ export const SwarmMembership = z.strictObject({
 	swarmId: z.uuid(),
 	agentProfileId: z.uuid(),
 	role: z.string(),
-	kind: SwarmMemberKind,
 	status: SwarmMemberStatus,
 	createdBySwarm: z.boolean(),
 	joinedAt: Timestamp,
@@ -64,7 +72,10 @@ export const SwarmMemberView = SwarmMembership.extend({
 
 export const SwarmSummary = z.strictObject({ swarm: SwarmResponse, membership: SwarmMembership.nullable() });
 export const SwarmListResponse = z.strictObject({ swarms: z.array(SwarmSummary) });
-export const SwarmDetailResponse = SwarmSummary.extend({ members: z.array(SwarmMemberView) });
+export const SwarmDetailResponse = SwarmSummary.extend({
+	members: z.array(SwarmMemberView),
+	canManage: z.boolean(),
+});
 export const SwarmMemberEnrollResponse = z.strictObject({ member: SwarmMemberView, created: z.boolean() });
 export const SwarmMemberRemoveResponse = z.strictObject({
 	swarmId: z.uuid(),
@@ -77,5 +88,3 @@ export const SwarmEndResponse = z.strictObject({
 	removedMembers: z.number().int(),
 	revokedRuntimes: z.number().int(),
 });
-
-export type SwarmMemberKind = z.infer<typeof SwarmMemberKind>;

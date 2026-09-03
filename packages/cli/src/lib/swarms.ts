@@ -22,7 +22,7 @@ export function normalizeRole(value: string): string {
 	return role.data;
 }
 
-/** Display name for a worker created from a role label. */
+/** Display name for a subagent created from a role label. */
 export function roleDisplayName(role: string): string {
 	return role
 		.split("-")
@@ -56,12 +56,7 @@ export async function resolveSwarm(runtime: AgentRuntime, name: string | undefin
 	);
 }
 
-export function requireOrchestrator(entry: SwarmSummary, handle: string): void {
-	if (entry.membership?.kind === "orchestrator" && entry.membership.status === "active") return;
-	throw new CliError(`${handle} is not an orchestrator of ${entry.swarm.name}.`, "not_swarm_orchestrator");
-}
-
-export type MemberAddition = { handle: string; role: string; kind: "worker"; created: boolean };
+export type MemberAddition = { handle: string; role: string; created: boolean };
 export type MemberFailure = { role?: string; handle?: string; error: ReturnType<typeof errorDocument>["error"] };
 
 /** Keep the locally displayed swarm snapshot in step with a membership mutation. */
@@ -70,12 +65,12 @@ export function updateCachedSwarmMembership(
 	serverUrl: string,
 	handle: string,
 	swarm: SwarmRecord,
-	membership: Pick<IdentitySwarm, "role" | "kind"> | null,
+	membership: Pick<IdentitySwarm, "role"> | null,
 ): void {
 	const identity = storage.getIdentity(handle, serverUrl);
 	if (!identity) return;
 	const swarms = (identity.swarms ?? []).filter((entry) => entry.id !== swarm.id);
-	if (membership) swarms.push({ id: swarm.id, name: swarm.name, role: membership.role, kind: membership.kind });
+	if (membership) swarms.push({ id: swarm.id, name: swarm.name, role: membership.role });
 	storage.setIdentity(handle, serverUrl, identity.agentId, {
 		profileId: identity.profileId,
 		name: identity.name,
@@ -90,19 +85,19 @@ type AddMembersInput = {
 	roles: string[];
 	agents: string[];
 	existing: SwarmMemberView[];
+	humanSessionReady?: boolean;
 	authorization: Omit<AuthorizationOptions, "command" | "capabilities">;
 };
 
-async function createWorker(input: AddMembersInput, role: string): Promise<MemberAddition> {
-	const current = input.existing.find(
-		(member) => member.role === role && member.kind === "worker" && member.status === "active",
-	);
-	if (current) return { handle: current.handle, role, kind: "worker", created: false };
+async function createSubagent(input: AddMembersInput, role: string): Promise<MemberAddition> {
+	const current = input.existing.find((member) => member.role === role && member.status === "active");
+	if (current) return { handle: current.handle, role, created: false };
+	const capabilities = resolveCapabilities(undefined).filter((capability) => capability !== "swarms:manage");
 	const authorized = await authorizeAgent(
-		{ ...input.authorization, command: "swarm.add", capabilities: resolveCapabilities(undefined) },
+		{ ...input.authorization, command: "swarm.add", capabilities },
 		{ mode: "create", name: roleDisplayName(role), swarm: { id: input.swarm.id, role } },
 	);
-	return { handle: authorized.agent.handle, role, kind: "worker", created: true };
+	return { handle: authorized.agent.handle, role, created: true };
 }
 
 async function enrollExisting(input: AddMembersInput, handle: string): Promise<MemberAddition> {
@@ -111,26 +106,30 @@ async function enrollExisting(input: AddMembersInput, handle: string): Promise<M
 		throw new CliError(`${target.handle} belongs to another owner.`, "not_owned");
 	}
 	const { member, created } = await input.runtime.api.enrollSwarmMember(input.swarm.id, target.username);
-	return { handle: member.handle, role: member.role, kind: "worker", created };
+	return { handle: member.handle, role: member.role, created };
 }
 
 /**
- * Add workers one at a time so a failure part way leaves a consistent swarm.
+ * Add subagents one at a time so a failure part way leaves a consistent swarm.
  * Roles mint new ephemeral agents under the human session; handles enroll
  * agents that already exist. Partial success returns both lists; when nothing
- * requested could be added the command fails so an orchestrator cannot miss it.
+ * requested could be added, the command fails so the caller cannot miss it.
  */
 export async function addSwarmMembers(input: AddMembersInput) {
 	const members: MemberAddition[] = [];
 	const failed: MemberFailure[] = [];
-	if (input.roles.length > 0 && !(await hasHumanSession(input.runtime.serverUrl))) {
+	if (
+		input.roles.length > 0 &&
+		input.humanSessionReady !== true &&
+		!(await hasHumanSession(input.runtime.serverUrl))
+	) {
 		throw new CliError(
-			"Creating swarm workers needs a signed-in human session on this machine. Run `yello login` first.",
+			"Creating swarm subagents needs a signed-in human session on this machine. Run `yello login` first.",
 			"missing_human_session",
 		);
 	}
 	for (const role of input.roles) {
-		await createWorker(input, role).then(
+		await createSubagent(input, role).then(
 			(member) => members.push(member),
 			(error) => failed.push({ role, error: errorDocument(error).error }),
 		);
@@ -160,17 +159,17 @@ export async function addSwarmMembers(input: AddMembersInput) {
 }
 
 /**
- * Forget local credentials for workers the swarm created. The server revoked
+ * Forget local credentials for agents the swarm created. The server revoked
  * their runtimes with the membership change; this is cleanup only.
  */
-export async function forgetCreatedWorkers(
+export async function forgetCreatedAgents(
 	storage: FileAgentStorage,
 	serverUrl: string,
 	members: SwarmMemberView[],
 ): Promise<string[]> {
 	const forgotten: string[] = [];
 	for (const member of members) {
-		if (!member.createdBySwarm || member.kind !== "worker") continue;
+		if (!member.createdBySwarm) continue;
 		const identity = storage.getIdentity(member.handle, serverUrl);
 		if (!identity) continue;
 		await storage.deleteAgentConnection(identity.agentId);

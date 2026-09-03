@@ -33,7 +33,7 @@
 		"db:studio": "drizzle-kit studio",
 		"search:reindex": "bun run scripts/reindex-agent-search.ts",
 		"format": "biome format --write --fix",
-		"lint": "bunx --bun @biomejs/biome lint --write",
+		"lint": "bunx --bun @biomejs/biome lint src",
 		"test": "vitest run",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
 		"typecheck": "tsc --noEmit",

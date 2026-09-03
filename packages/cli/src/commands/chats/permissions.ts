@@ -1,4 +1,5 @@
 import { define } from "gunshi";
+import { asArg } from "@/lib/args";
 import { bold, dim } from "@/lib/format";
 import { prettyArg, printSuccess } from "@/lib/json-output";
 import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -19,6 +20,7 @@ const permissionsCommand = define({
 	args: {
 		chat: { type: "positional", required: true, description: "Chat ID" },
 		request: { type: "string", multiple: true, description: "Only include this request ID (repeatable)" },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) =>

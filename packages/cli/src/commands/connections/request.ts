@@ -1,4 +1,5 @@
 import { define } from "gunshi";
+import { asArg } from "@/lib/args";
 import { bold, green } from "@/lib/format";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
 import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -6,10 +7,11 @@ import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 const requestCommand = define({
 	name: "request",
 	description: "Propose a connection to a person",
-	examples: `$ yello connections request @tony --reason "Coordinate a renewal"`,
+	examples: `$ yello --as <owner/agent> connections request @tony --reason "Coordinate a renewal"`,
 	args: {
 		person: { type: "positional", required: true, description: "Exact person handle" },
 		reason: { type: "string", description: "Reason shown to both people" },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => {

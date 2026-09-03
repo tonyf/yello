@@ -1,6 +1,6 @@
 import { define } from "gunshi";
 import { isTransientError } from "@/lib/api";
-import { boundedNumber } from "@/lib/args";
+import { asArg, boundedNumber } from "@/lib/args";
 import { type ChatStreamEvent, getChatOffset, updateChatOffset } from "@/lib/chat";
 import { bold, dim } from "@/lib/format";
 import { CliError, event, prettyArg, printLine, success } from "@/lib/json-output";
@@ -254,9 +254,9 @@ async function runRead(runtime: AgentRuntime, flags: ReadFlags): Promise<void> {
 const readCommand = define({
 	name: "read",
 	description: "Read unread messages once or follow them continuously",
-	examples: `$ yello chats read <chat-id>
-$ yello chats read <chat-id> --from 0 --limit 1000
-$ yello chats read <chat-id> --follow`,
+	examples: `$ yello --as <owner/agent> chats read <chat-id>
+$ yello --as <owner/agent> chats read <chat-id> --from 0 --limit 1000
+$ yello --as <owner/agent> chats read <chat-id> --follow`,
 	args: {
 		chat: { type: "positional", required: true, description: "Chat ID" },
 		from: {
@@ -277,6 +277,7 @@ $ yello chats read <chat-id> --follow`,
 			default: true,
 			description: "Persist the last record written locally",
 		},
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => withAgentRuntime((runtime) => runRead(runtime, flags)),

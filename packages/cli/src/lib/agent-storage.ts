@@ -21,37 +21,42 @@ import {
 } from "@auth/agent";
 import { CliError } from "@/lib/json-output";
 
-type SessionBinding = {
+export type IdentitySwarm = {
+	id: string;
+	name: string;
+};
+
+/** Local credentials for one handle at one server. */
+export type IdentityRecord = {
 	agentId: string;
 	serverUrl: string;
-	approvalExpiresAt?: string;
+	handle: string;
+	profileId?: string;
+	name?: string;
+	kind?: "ephemeral" | "persistent";
+	swarms?: IdentitySwarm[];
+	createdAt: string;
 	updatedAt: string;
 };
 
-type SessionOptions = {
-	approvalExpiresAt?: string;
-};
-
-type PendingRegistrationBinding = SessionBinding;
+export type IdentityDetails = Pick<IdentityRecord, "profileId" | "name" | "kind" | "swarms">;
 
 type AgentState = {
-	version: 2;
+	version: 3;
 	host: HostIdentity | null;
 	connections: Record<string, AgentConnection>;
 	providers: Record<string, ProviderConfig>;
-	sessions: Record<string, SessionBinding>;
-	registrations: Record<string, PendingRegistrationBinding>;
+	identities: Record<string, IdentityRecord>;
 	updatedAt: string;
 };
 
 function emptyState(): AgentState {
 	return {
-		version: 2,
+		version: 3,
 		host: null,
 		connections: {},
 		providers: {},
-		sessions: {},
-		registrations: {},
+		identities: {},
 		updatedAt: new Date(0).toISOString(),
 	};
 }
@@ -60,35 +65,22 @@ function configDir(): string {
 	return process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello");
 }
 
+const STORE_DIRECTORY = "agent-auth";
+
 function agentStateFile(): string {
-	return join(configDir(), "agent-auth-v2", "state.json");
+	return join(configDir(), STORE_DIRECTORY, "state.json");
 }
 
-export function hasLegacyCredentials(): boolean {
-	return existsSync(join(configDir(), "agent-auth")) || existsSync(join(configDir(), "session.json"));
+/** Stable index for one handle at one server origin. */
+export function identityKey(handle: string, serverUrl: string): string {
+	return `identity:${JSON.stringify([serverUrl, handle])}`;
 }
 
-export function resolveSessionKey(explicit?: string): { key: string; source: string } {
-	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
-	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
-	if (process.env.CODEX_THREAD_ID?.trim())
-		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
-	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
-		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
-	}
-	return { key: "default", source: "default" };
-}
-
-/** Stable, collision-safe index for one harness identity at one server origin. */
-export function sessionBindingKey(sessionKey: string, serverUrl: string): string {
-	return `server-session:${JSON.stringify([serverUrl, sessionKey])}`;
-}
-
-/** Hold one registration/approval workflow per server and harness session. */
-export function acquireLoginLease(sessionKey: string, serverUrl: string): () => void {
-	const root = join(configDir(), "agent-auth-v2");
+/** Hold one registration or approval workflow per server and handle. */
+export function acquireLoginLease(scope: string, serverUrl: string): () => void {
+	const root = join(configDir(), STORE_DIRECTORY);
 	mkdirSync(root, { recursive: true, mode: 0o700 });
-	const digest = createHash("sha256").update(`${serverUrl}\n${sessionKey}`).digest("hex");
+	const digest = createHash("sha256").update(`${serverUrl}\n${scope}`).digest("hex");
 	const lease = join(root, `login-${digest}.lock`);
 	try {
 		mkdirSync(lease, { mode: 0o700 });
@@ -185,8 +177,6 @@ function writeStateFile(file: string, state: AgentState): void {
 
 export class FileAgentStorage implements Storage {
 	readonly file: string;
-	/** Exact connection most recently written through this adapter instance. */
-	lastSetAgentId: string | null = null;
 
 	constructor(file = agentStateFile()) {
 		this.file = file;
@@ -222,21 +212,21 @@ export class FileAgentStorage implements Storage {
 	}
 
 	async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
-		this.lastSetAgentId = agentId;
 		this.update((state) => ({
 			...state,
 			connections: { ...state.connections, [agentId]: connection },
 		}));
 	}
 
+	/** Remove a connection and every identity that pointed at it. */
 	async deleteAgentConnection(agentId: string): Promise<void> {
 		this.update((state) => {
 			const connections = { ...state.connections };
 			delete connections[agentId];
-			const sessions = Object.fromEntries(
-				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== agentId),
+			const identities = Object.fromEntries(
+				Object.entries(state.identities).filter(([, identity]) => identity.agentId !== agentId),
 			);
-			return { ...state, connections, sessions };
+			return { ...state, connections, identities };
 		});
 	}
 
@@ -259,104 +249,101 @@ export class FileAgentStorage implements Storage {
 		return Object.values(this.read().providers);
 	}
 
-	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		const sessions = this.read().sessions;
-		const binding = sessions[storageKey];
-		if (binding?.serverUrl === serverUrl) return binding;
-
-		// Early v2 stores keyed only by the harness session. Migrate a matching
-		// entry under the update lock without overwriting a concurrent winner.
-		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
-		let migrated: SessionBinding | null = null;
-		this.update((state) => {
-			const current = state.sessions[storageKey];
-			if (current?.serverUrl === serverUrl) {
-				migrated = current;
-				return state;
-			}
-			const legacy = state.sessions[sessionKey];
-			if (legacy?.serverUrl !== serverUrl) return state;
-			const next = { ...state.sessions, [storageKey]: legacy };
-			delete next[sessionKey];
-			migrated = legacy;
-			return { ...state, sessions: next };
-		});
-		return migrated;
+	getIdentity(handle: string, serverUrl: string): IdentityRecord | null {
+		const identity = this.read().identities[identityKey(handle, serverUrl)];
+		return identity?.serverUrl === serverUrl ? identity : null;
 	}
 
-	setSession(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+	listIdentities(serverUrl: string): IdentityRecord[] {
+		return Object.values(this.read().identities)
+			.filter((identity) => identity.serverUrl === serverUrl)
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	}
+
+	/** Bind a handle to credentials, keeping whatever profile details were already known. */
+	setIdentity(handle: string, serverUrl: string, agentId: string, details: IdentityDetails = {}): IdentityRecord {
+		const key = identityKey(handle, serverUrl);
+		const now = new Date().toISOString();
+		let written: IdentityRecord | undefined;
 		this.update((state) => {
-			const sessions = { ...state.sessions };
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			sessions[storageKey] = {
+			const previous = state.identities[key];
+			written = {
+				...previous,
+				...details,
 				agentId,
 				serverUrl,
-				...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
-				updatedAt: new Date().toISOString(),
+				handle,
+				createdAt: previous?.createdAt ?? now,
+				updatedAt: now,
 			};
-			return { ...state, sessions };
+			return { ...state, identities: { ...state.identities, [key]: written } };
 		});
+		if (!written) throw new Error("Unable to write identity");
+		return written;
 	}
 
-	getRegistration(sessionKey: string, serverUrl: string): PendingRegistrationBinding | null {
-		return this.read().registrations[sessionBindingKey(sessionKey, serverUrl)] ?? null;
-	}
-
-	stageRegistration(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		this.update((state) => ({
-			...state,
-			registrations: {
-				...state.registrations,
-				[storageKey]: {
-					agentId,
-					serverUrl,
-					...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
-					updatedAt: new Date().toISOString(),
-				},
-			},
-		}));
-	}
-
-	commitRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+	/** Commit an approved connection and its discoverable handle in one file update. */
+	setAuthorizedIdentity(
+		handle: string,
+		serverUrl: string,
+		connection: AgentConnection,
+		details: IdentityDetails = {},
+	): IdentityRecord {
+		const key = identityKey(handle, serverUrl);
+		const now = new Date().toISOString();
+		let written: IdentityRecord | undefined;
 		this.update((state) => {
-			const registrations = { ...state.registrations };
-			delete registrations[storageKey];
-			const sessions = {
-				...state.sessions,
-				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
+			const previous = state.identities[key];
+			written = {
+				...previous,
+				...details,
+				agentId: connection.agentId,
+				serverUrl,
+				handle,
+				createdAt: previous?.createdAt ?? now,
+				updatedAt: now,
 			};
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			return { ...state, registrations, sessions };
+			return {
+				...state,
+				connections: { ...state.connections, [connection.agentId]: connection },
+				identities: { ...state.identities, [key]: written },
+			};
+		});
+		if (!written) throw new Error("Unable to write authorized identity");
+		return written;
+	}
+
+	deleteIdentity(handle: string, serverUrl: string): void {
+		const key = identityKey(handle, serverUrl);
+		this.update((state) => {
+			const identities = { ...state.identities };
+			delete identities[key];
+			return { ...state, identities };
 		});
 	}
 
-	abortRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+	/** Move a saved identity after its owner's mutable username changes. */
+	moveIdentity(currentHandle: string, nextHandle: string, serverUrl: string, profileId: string): IdentityRecord {
+		const currentKey = identityKey(currentHandle, serverUrl);
+		const nextKey = identityKey(nextHandle, serverUrl);
+		let moved: IdentityRecord | undefined;
 		this.update((state) => {
-			const registrations = { ...state.registrations };
-			if (registrations[storageKey]?.agentId === agentId) delete registrations[storageKey];
-			const referenced =
-				Object.values(state.sessions).some((binding) => binding.agentId === agentId) ||
-				Object.values(registrations).some((binding) => binding.agentId === agentId);
-			if (referenced) return { ...state, registrations };
-			const connections = { ...state.connections };
-			delete connections[agentId];
-			return { ...state, registrations, connections };
+			const current = state.identities[currentKey];
+			if (!current || current.profileId !== profileId) {
+				throw new CliError("Saved credentials do not match the resolved agent profile.", "identity_mismatch");
+			}
+			const occupied = state.identities[nextKey];
+			if (occupied && (occupied.agentId !== current.agentId || occupied.profileId !== profileId)) {
+				throw new CliError(`Another saved identity already uses ${nextHandle}.`, "identity_conflict");
+			}
+			const identities = { ...state.identities };
+			delete identities[currentKey];
+			moved = { ...current, handle: nextHandle, updatedAt: new Date().toISOString() };
+			identities[nextKey] = moved;
+			return { ...state, identities };
 		});
-	}
-
-	deleteSession(sessionKey: string, serverUrl: string): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		this.update((state) => {
-			const sessions = { ...state.sessions };
-			delete sessions[storageKey];
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			return { ...state, sessions };
-		});
+		if (!moved) throw new Error("Unable to move identity");
+		return moved;
 	}
 
 	private read(): AgentState {
@@ -369,14 +356,17 @@ export class FileAgentStorage implements Storage {
 			}
 			chmodSync(this.file, 0o600);
 			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
-			if (parsed.version !== 2) throw new Error("unsupported version");
+			if (parsed.version !== 3) {
+				throw new Error(
+					`unsupported version ${String(parsed.version)}; delete ${dirname(this.file)} and log in again`,
+				);
+			}
 			return {
-				version: 2,
+				version: 3,
 				host: parsed.host ?? null,
 				connections: parsed.connections ?? {},
 				providers: parsed.providers ?? {},
-				sessions: parsed.sessions ?? {},
-				registrations: parsed.registrations ?? {},
+				identities: parsed.identities ?? {},
 				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
 			};
 		} catch (error) {
@@ -395,5 +385,32 @@ export class FileAgentStorage implements Storage {
 		} finally {
 			rmdirSync(lock);
 		}
+	}
+}
+
+/**
+ * One authorization attempt's view of the store. Host and provider state are
+ * shared with the file, but the connection the SDK writes during registration
+ * and approval stays in memory. The caller copies it to the file once the
+ * profile resolves, so a failed or interrupted attempt leaves no private key
+ * behind and cannot touch a connection another attempt wrote.
+ */
+export class AttemptStorage extends FileAgentStorage {
+	private readonly connections = new Map<string, AgentConnection>();
+
+	override async getAgentConnection(agentId: string): Promise<AgentConnection | null> {
+		return this.connections.get(agentId) ?? null;
+	}
+
+	override async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
+		this.connections.set(agentId, connection);
+	}
+
+	override async deleteAgentConnection(agentId: string): Promise<void> {
+		this.connections.delete(agentId);
+	}
+
+	override async listAgentConnections(): Promise<AgentConnection[]> {
+		return [...this.connections.values()];
 	}
 }

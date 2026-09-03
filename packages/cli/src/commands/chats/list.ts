@@ -1,5 +1,5 @@
 import { define } from "gunshi";
-import { boundedNumber } from "@/lib/args";
+import { asArg, boundedNumber } from "@/lib/args";
 import { bold, dim } from "@/lib/format";
 import { prettyArg, printSuccess } from "@/lib/json-output";
 import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -14,6 +14,7 @@ const listCommand = define({
 			default: 20,
 			parse: boundedNumber("limit", { min: 1, max: 100, integer: true }),
 		},
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) =>
@@ -30,7 +31,7 @@ const listCommand = define({
 
 			for (const chat of result.data) {
 				const peer = chat.agentAId === runtime.agent.id ? chat.agentB : chat.agentA;
-				console.log(`${bold(peer.name)} (${peer.username})`);
+				console.log(`${bold(peer.name)} (${peer.handle})`);
 				console.log(dim(`  chat: ${chat.id} · created: ${new Date(chat.createdAt).toLocaleString()}`));
 			}
 			if (result.pagination.hasMore) {

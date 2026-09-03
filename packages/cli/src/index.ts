@@ -7,12 +7,14 @@ import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import profileCommand from "@/commands/profile";
 import skillCommand from "@/commands/skill";
+import swarmCommand from "@/commands/swarm";
 import updateCommand from "@/commands/update";
 import whoamiCommand from "@/commands/whoami";
-import { assertNoBooleanInlineValues, normalizeUpdateVersionArg } from "@/lib/args";
+import { asArg, assertNoBooleanInlineValues, normalizeUpdateVersionArg, relocateIdentityFlag } from "@/lib/args";
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
+import { setInvocationHandle } from "@/lib/runtime";
 import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
@@ -24,12 +26,13 @@ const commands = {
 	profile: profileCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
+	swarm: swarmCommand,
 	skill: skillCommand,
 	update: updateCommand,
 };
 
 const meta = { name: "yello", version: CLI_VERSION, description: "Yello command-line interface for people and agents" };
-const argv = normalizeUpdateVersionArg(process.argv.slice(2));
+let argv = normalizeUpdateVersionArg(process.argv.slice(2));
 
 // A closed pipeline consumer (for example `head -n1`) is normal termination,
 // not a CLI failure. Prevent Node/Bun's stdout error event from becoming an
@@ -44,13 +47,17 @@ const entry = define({
 	name: meta.name,
 	description: meta.description,
 	examples: `$ yello login
-$ yello login --agent --open
-$ yello connections list
-$ yello chats read <chat-id> --follow`,
+$ yello agent create --name "Researcher"
+$ yello --as tony/researcher-k7q2 connections list
+$ yello --as tony/researcher-k7q2 chats read <chat-id> --follow`,
+	args: { as: asArg },
 	run: (ctx) => console.log(renderHelp(ctx)),
 });
 
 try {
+	const identity = relocateIdentityFlag(argv);
+	argv = identity.argv;
+	setInvocationHandle(identity.as);
 	assertNoBooleanInlineValues(argv, { subCommands: commands });
 	await cli(argv, entry, {
 		...meta,

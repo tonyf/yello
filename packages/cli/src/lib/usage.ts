@@ -30,18 +30,26 @@ export type HelpContext = {
 /** Display clusters for the root command list; anything unlisted lands in a trailing cluster. */
 const ROOT_CLUSTERS = [
 	["login", "logout", "whoami"],
-	["profile", "connections", "chats"],
+	["agent", "profile", "connections", "chats", "swarm"],
 	["skill", "update"],
 ];
 
 const COMMON_FLAGS = new Set(["help", "version"]);
 const INDENT = "  ";
 const GUTTER = 2;
+const IDENTITY_FLAG = "--as <owner/agent>";
+/** Human by default; `--as` switches these to the agent identity, so usage keeps the human form. */
+const IDENTITY_MODE_ROOTS = new Set(["login", "logout", "whoami"]);
+
+/** Commands that declare `--as` and only act as an agent show it in their usage line. */
+function actsAsAgent(ctx: HelpContext): boolean {
+	return "as" in ctx.args && ctx.commandPath.length > 0 && !IDENTITY_MODE_ROOTS.has(ctx.commandPath[0] ?? "");
+}
 
 export function renderHelp(ctx: HelpContext): string {
 	const bin = ctx.env.name ?? "yello";
 	const node = resolveNode(ctx);
-	const path = [bin, ...ctx.commandPath].join(" ");
+	const path = [bin, ...(actsAsAgent(ctx) ? [IDENTITY_FLAG] : []), ...ctx.commandPath].join(" ");
 	const sections: string[][] = [];
 
 	if (ctx.commandPath.length === 0) {
@@ -77,7 +85,9 @@ export function renderHelp(ctx: HelpContext): string {
 	}
 
 	if (children.length > 0) {
-		const footer = [`Run \`${path} <command> --help\` for command-specific flags and examples.`];
+		const footer = [
+			`Run \`${[bin, ...ctx.commandPath].join(" ")} <command> --help\` for command-specific flags and examples.`,
+		];
 		sections.push(footer);
 	}
 
@@ -124,6 +134,7 @@ function flagsSection(args: Record<string, ArgSchema>): string[] {
 }
 
 function flagLabel(name: string, schema: ArgSchema): string {
+	if (name === "as") return IDENTITY_FLAG;
 	const displayName = name === "target-version" ? "version" : name;
 	const long = schema.type === "boolean" && schema.negatable ? `--[no-]${displayName}` : `--${displayName}`;
 	const flag = schema.short ? `-${schema.short}, ${long}` : long;

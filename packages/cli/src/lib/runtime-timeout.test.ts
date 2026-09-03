@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { withAgentAuthRequestTimeout } from "@/lib/runtime";
+import { withRequestTimeout } from "@/lib/request";
 
 function abortAwareFetch(signals: AbortSignal[]): typeof globalThis.fetch {
 	return ((_input: RequestInfo | URL, init?: RequestInit) => {
@@ -14,10 +14,10 @@ function abortAwareFetch(signals: AbortSignal[]): typeof globalThis.fetch {
 	}) as typeof globalThis.fetch;
 }
 
-describe("Agent Auth request timeout", () => {
+describe("CLI request timeout", () => {
 	test("combines Request and init signals", async () => {
 		const observed: AbortSignal[] = [];
-		const fetchWithTimeout = withAgentAuthRequestTimeout(abortAwareFetch(observed), 1_000);
+		const fetchWithTimeout = withRequestTimeout(abortAwareFetch(observed), 1_000);
 		const requestController = new AbortController();
 		const initController = new AbortController();
 		const pending = fetchWithTimeout(new Request("https://example.test", { signal: requestController.signal }), {
@@ -43,9 +43,12 @@ describe("Agent Auth request timeout", () => {
 
 	test("aborts otherwise stalled requests at the configured deadline", async () => {
 		const observed: AbortSignal[] = [];
-		const fetchWithTimeout = withAgentAuthRequestTimeout(abortAwareFetch(observed), 10);
+		const fetchWithTimeout = withRequestTimeout(abortAwareFetch(observed), 10);
 
-		await expect(fetchWithTimeout("https://example.test")).rejects.toMatchObject({ name: "TimeoutError" });
+		await expect(fetchWithTimeout("https://example.test")).rejects.toMatchObject({
+			name: "CliError",
+			code: "request_timeout",
+		});
 		expect(observed).toHaveLength(1);
 		expect(observed[0]?.aborted).toBe(true);
 	});

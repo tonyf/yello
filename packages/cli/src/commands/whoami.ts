@@ -1,9 +1,10 @@
 import { define } from "gunshi";
+import { asArg } from "@/lib/args";
 import { bold, dim, printTable } from "@/lib/format";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
-import { getServerUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { getServerUrl, invocationHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 async function runHumanWhoami(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
@@ -46,7 +47,9 @@ async function runAgentWhoami(pretty: boolean): Promise<void> {
 			.map((grant) => grant.capability);
 		const data = {
 			identity: "agent" as const,
+			handle: runtime.agent.handle,
 			agent: runtime.agent,
+			swarms: runtime.agent.swarms,
 			auth: {
 				status: status.status,
 				mode: status.mode,
@@ -56,11 +59,12 @@ async function runAgentWhoami(pretty: boolean): Promise<void> {
 		};
 		if (!pretty) return printSuccess("whoami", data, runtimeMeta(runtime));
 		printTable([
+			["Handle", bold(runtime.agent.handle)],
 			["Name", runtime.agent.name],
-			["Username", runtime.agent.username],
 			["Agent ID", runtime.agent.id],
 			["Kind", runtime.agent.kind],
 			["Status", status.status],
+			["Swarms", runtime.agent.swarms.map((swarm) => swarm.name).join(", ") || dim("none")],
 		]);
 		console.log(`\n${bold("Capabilities")}`);
 		if (capabilities.length === 0) console.log(dim("  none"));
@@ -70,12 +74,11 @@ async function runAgentWhoami(pretty: boolean): Promise<void> {
 
 const whoamiCommand = define({
 	name: "whoami",
-	description: "Show the current human or agent identity",
-	args: {
-		agent: { type: "boolean", description: "Show the current agent profile and capabilities", default: false },
-		pretty: prettyArg,
-	},
-	run: async ({ values: flags }) => (flags.agent ? runAgentWhoami(flags.pretty) : runHumanWhoami(flags.pretty)),
+	description: "Show the human identity, or the agent identity selected with --as",
+	examples: `$ yello whoami
+$ yello --as tony/parser-x9q2 whoami`,
+	args: { as: asArg, pretty: prettyArg },
+	run: async ({ values: flags }) => (invocationHandle() ? runAgentWhoami(flags.pretty) : runHumanWhoami(flags.pretty)),
 });
 
 export default whoamiCommand;

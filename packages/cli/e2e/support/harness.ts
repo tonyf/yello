@@ -116,7 +116,6 @@ export class CliE2EHarness {
 			this.executable,
 			this.serverOrigin,
 			join(this.temporaryRoot, "agents", "alice"),
-			"alice-e2e",
 			register,
 			unregister,
 		);
@@ -124,7 +123,6 @@ export class CliE2EHarness {
 			this.executable,
 			this.serverOrigin,
 			join(this.temporaryRoot, "agents", "bob"),
-			"bob-e2e",
 			register,
 			unregister,
 		);

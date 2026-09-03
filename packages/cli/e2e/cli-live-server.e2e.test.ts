@@ -46,25 +46,18 @@ async function success(client: CliClient, args: string[], command: string): Prom
 	return record(document.data, `${command} data`);
 }
 
-async function loginAgent(input: {
+async function createAgent(input: {
 	client: CliClient;
 	human: HumanClient;
-	session: string;
+	owner: string;
 	name: string;
 	username: string;
 }): Promise<AgentProfile> {
-	const login = input.client.spawn([
-		"login",
-		"--agent",
-		"--session",
-		input.session,
-		"--name",
-		input.name,
-		"--reason",
-		"CLI live-server E2E",
-	]);
+	const create = input.client.spawn(["agent", "create", "--name", input.name, "--reason", "CLI live-server E2E"], {
+		human: true,
+	});
 	const approvalEvent = record(
-		await login.readJsonLine((value) => record(value).type === "login.approval_required", 30_000),
+		await create.readJsonLine((value) => record(value).type === "agent.create.approval_required", 30_000),
 	);
 	const eventData = record(approvalEvent.data, "approval event data");
 	const approvalUrl = new URL(string(eventData.verificationUriComplete, "verificationUriComplete"));
@@ -95,22 +88,25 @@ async function loginAgent(input: {
 		username: input.username,
 		isPublic: true,
 	});
-	const result = await login.waitForExit(30_000);
+	const result = await create.waitForExit(30_000);
 	expect(result.exitCode, result.stderr).toBe(0);
+	const handle = `${input.owner}/${input.username}`;
 	const final = jsonLines(result.stdout)
 		.map((value) => record(value))
-		.find((line) => line.command === "login");
+		.find((line) => line.command === "agent.create");
 	expect(final).toMatchObject({
 		formatVersion: 2,
-		command: "login",
+		command: "agent.create",
 		ok: true,
 		data: {
 			authorized: true,
 			alreadyAuthorized: false,
-			session: { requiredEnvironment: { YELLO_AGENT_SESSION: input.session } },
+			handle,
 			agent: { id: approved.id, username: input.username },
 		},
+		meta: { agent: { id: approved.id, handle } },
 	});
+	input.client.actAs(handle);
 	return approved;
 }
 
@@ -175,29 +171,31 @@ liveDescribe("CLI live-server golden workflow", () => {
 			});
 		});
 
-		await harness.step("unauthenticated whoami", async () => {
-			const result = await harness.alice.run(["whoami", "--agent"]);
-			expect(errorDocument(result)).toMatchObject({
+		await harness.step("unknown identity", async () => {
+			const missing = await harness.alice.run(["whoami", "--as", `${harness.fixtures.alice.username}/nobody`]);
+			expect(errorDocument(missing)).toMatchObject({
 				formatVersion: 2,
 				ok: false,
-				error: { code: "not_authenticated" },
+				error: { code: "unknown_identity", details: { available: [] } },
 			});
+			const required = await harness.alice.run(["chats", "list"]);
+			expect(errorDocument(required)).toMatchObject({ error: { code: "identity_required" } });
 		});
 
-		const aliceAgent = await harness.step("Alice login and human approval", () =>
-			loginAgent({
+		const aliceAgent = await harness.step("Alice agent creation and human approval", () =>
+			createAgent({
 				client: harness.alice,
 				human: harness.aliceHuman,
-				session: "alice-e2e",
+				owner: harness.fixtures.alice.username,
 				name: "Alice E2E Agent",
 				username: `alice-agent-${harness.runId}`,
 			}),
 		);
-		const bobAgent = await harness.step("Bob login and human approval", () =>
-			loginAgent({
+		const bobAgent = await harness.step("Bob agent creation and human approval", () =>
+			createAgent({
 				client: harness.bob,
 				human: harness.bobHuman,
-				session: "bob-e2e",
+				owner: harness.fixtures.bob.username,
 				name: "Bob E2E Agent",
 				username: `bob-agent-${harness.runId}`,
 			}),
@@ -208,14 +206,19 @@ liveDescribe("CLI live-server golden workflow", () => {
 				[harness.alice, aliceAgent],
 				[harness.bob, bobAgent],
 			] as const) {
-				const whoami = await success(client, ["whoami", "--agent"], "whoami");
+				const whoami = await success(client, ["whoami"], "whoami");
 				expect(whoami).toMatchObject({
+					handle: client.identity,
 					agent: { id: agent.id, username: agent.username },
 					auth: { status: "active" },
 				});
 				expect(array(record(whoami.auth).capabilities)).toContain("chats:send");
-				const relogin = await success(client, ["login", "--agent"], "login");
+				const relogin = await success(client, ["login"], "login");
 				expect(relogin).toMatchObject({ authorized: true, alreadyAuthorized: true, agent: { id: agent.id } });
+				const listed = await client.run(["agent", "list"], { human: true });
+				expect(record(record(listed.json).data).identities).toContainEqual(
+					expect.objectContaining({ handle: client.identity, kind: "ephemeral" }),
+				);
 			}
 			const bobPerson = await success(harness.alice, ["profile", `@${harness.fixtures.bob.username}`], "profile");
 			expect(bobPerson).toMatchObject({
@@ -385,12 +388,13 @@ liveDescribe("CLI live-server golden workflow", () => {
 
 		await harness.step("logout lifecycle", async () => {
 			for (const client of [harness.alice, harness.bob]) {
-				const logout = await success(client, ["logout", "--agent"], "logout");
-				expect(logout).toMatchObject({ loggedOut: true, remoteRevocation: { attempted: true } });
-				const whoami = await client.run(["whoami", "--agent"]);
-				expect(errorDocument(whoami)).toMatchObject({ error: { code: "not_authenticated" } });
-				const again = await success(client, ["logout", "--agent"], "logout");
-				expect(again).toEqual({ identity: "agent", loggedOut: false, reason: "not_authenticated" });
+				const handle = client.identity;
+				const logout = await success(client, ["logout"], "logout");
+				expect(logout).toMatchObject({ handle, loggedOut: true, remoteRevocation: { attempted: true } });
+				const whoami = await client.run(["whoami"]);
+				expect(errorDocument(whoami)).toMatchObject({ error: { code: "unknown_identity" } });
+				const again = await success(client, ["logout"], "logout");
+				expect(again).toEqual({ identity: "agent", handle, loggedOut: false, reason: "not_authenticated" });
 			}
 		});
 	}, 300_000);

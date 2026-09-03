@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "@/lib/args";
+import {
+	assertNoBooleanInlineValues,
+	hasFlagBeforeTerminator,
+	normalizeUpdateVersionArg,
+	relocateIdentityFlag,
+} from "@/lib/args";
+import { invocationHandle, loginHint, parseAgentHandle, setInvocationHandle } from "@/lib/runtime";
 
 const tree = {
 	subCommands: {
@@ -59,6 +65,67 @@ describe("hasFlagBeforeTerminator", () => {
 	test("does not treat positional message text as an output flag", () => {
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--", "--pretty"], "pretty")).toBe(false);
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--pretty", "--", "text"], "pretty")).toBe(true);
+	});
+});
+
+describe("relocateIdentityFlag", () => {
+	test("moves the handle behind the command tokens wherever it appears", () => {
+		expect(relocateIdentityFlag(["--as", "tony/parser", "chats", "list"])).toEqual({
+			argv: ["chats", "list", "--as", "tony/parser"],
+			as: "tony/parser",
+		});
+		expect(relocateIdentityFlag(["login", "--as=tony/front-desk", "--open"])).toEqual({
+			argv: ["login", "--open", "--as", "tony/front-desk"],
+			as: "tony/front-desk",
+		});
+		expect(relocateIdentityFlag(["chats", "list"])).toEqual({ argv: ["chats", "list"] });
+	});
+
+	test("keeps message data after the option terminator in place", () => {
+		expect(relocateIdentityFlag(["--as", "a/b", "chats", "send", "chat-1", "--", "--as", "message"])).toEqual({
+			argv: ["chats", "send", "chat-1", "--as", "a/b", "--", "--as", "message"],
+			as: "a/b",
+		});
+		expect(relocateIdentityFlag(["chats", "send", "chat-1", "--", "--as", "message"])).toEqual({
+			argv: ["chats", "send", "chat-1", "--", "--as", "message"],
+		});
+	});
+
+	test("rejects missing, empty, or duplicate values", () => {
+		expect(() => relocateIdentityFlag(["chats", "list", "--as"])).toThrow("--as requires an agent handle");
+		expect(() => relocateIdentityFlag(["chats", "list", "--as="])).toThrow("--as requires an agent handle");
+		expect(() => relocateIdentityFlag(["chats", "list", "--as", "--pretty"])).toThrow(
+			"--as requires an agent handle",
+		);
+		expect(() => relocateIdentityFlag(["--as", "a/b", "chats", "list", "--as", "c/d"])).toThrow(
+			"Provide --as at most once.",
+		);
+	});
+});
+
+describe("agent handles", () => {
+	test("parses owner/agent and normalizes case and a leading @", () => {
+		expect(parseAgentHandle("Tony/Parser-X9Q2")).toEqual({
+			owner: "tony",
+			username: "parser-x9q2",
+			handle: "tony/parser-x9q2",
+		});
+		expect(parseAgentHandle("@tony/front-desk").handle).toBe("tony/front-desk");
+	});
+
+	test("rejects bare names, people, and malformed handles", () => {
+		for (const value of ["parser", "@tony", "tony/", "/parser", "tony/a/b", "tony/-bad", "to ny/x", ""]) {
+			expect(() => parseAgentHandle(value), value).toThrow("owner/agent");
+		}
+	});
+
+	test("records the invocation identity for the process", () => {
+		setInvocationHandle(undefined);
+		expect(invocationHandle()).toBeUndefined();
+		setInvocationHandle("tony/parser-x9q2");
+		expect(invocationHandle()?.handle).toBe("tony/parser-x9q2");
+		setInvocationHandle(undefined);
+		expect(loginHint("tony/front-desk")).toBe("yello --as tony/front-desk login");
 	});
 });
 

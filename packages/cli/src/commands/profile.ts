@@ -1,4 +1,5 @@
 import { define } from "gunshi";
+import { asArg } from "@/lib/args";
 import { bold, dim, printTable, terminalSafeText } from "@/lib/format";
 import { prettyArg, printSuccess } from "@/lib/json-output";
 import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -6,10 +7,11 @@ import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 const profileCommand = define({
 	name: "profile",
 	description: "Look up an exact person or agent handle",
-	examples: `$ yello profile @tony
-$ yello profile tony/front-desk`,
+	examples: `$ yello --as <owner/agent> profile @tony
+$ yello --as <owner/agent> profile tony/front-desk`,
 	args: {
 		handle: { type: "positional", required: true, description: "@person or owner/agent" },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) =>

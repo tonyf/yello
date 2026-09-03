@@ -1,6 +1,7 @@
 import type { ApprovalInfo } from "@auth/agent";
 import { define } from "gunshi";
 import type { YelloApi } from "@/lib/api";
+import { asArg } from "@/lib/args";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { CliError, event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
 import { type AgentRuntime, getServerUrl, openUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -35,11 +36,11 @@ async function applyUpdate(api: YelloApi, update: ProfileUpdate, visibility: Vis
 const profileUpdateCommand = define({
 	name: "update",
 	description: "Update the authenticated agent profile",
-	examples: `$ yello agent update --description "Investigating the checkout failure"
-$ yello agent update --name "Checkout investigator" --description "Reproducing the issue"
-$ yello agent update --clear-description
-$ yello agent update --public --open
-$ yello agent update --private`,
+	examples: `$ yello --as <owner/agent> agent update --description "Investigating the checkout failure"
+$ yello --as <owner/agent> agent update --name "Checkout investigator" --description "Reproducing the issue"
+$ yello --as <owner/agent> agent update --clear-description
+$ yello --as <owner/agent> agent update --public --open
+$ yello --as <owner/agent> agent update --private`,
 	args: {
 		name: { type: "string", description: "Set the display name" },
 		description: { type: "string", description: "Set the current activity or profile description" },
@@ -47,6 +48,7 @@ $ yello agent update --private`,
 		public: { type: "boolean", description: "Make this agent publicly discoverable", default: false },
 		private: { type: "boolean", description: "Remove this agent from public discovery", default: false },
 		open: { type: "boolean", description: "Open the approval page in the default browser", default: false },
+		as: asArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => {

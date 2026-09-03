@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { define } from "gunshi";
 import { green } from "@/lib/format";
 import { CliError, prettyArg, printDocument, success } from "@/lib/json-output";
+import { requestWithTimeout } from "@/lib/request";
 import { CLI_DISTRIBUTION, CLI_VERSION } from "@/lib/version";
 
 const DEFAULT_INSTALLER_BASE_URL = "https://yello.sh";
@@ -48,10 +49,13 @@ async function runInstaller(version?: string): Promise<string> {
 	const name = installerName();
 	let response: Response;
 	try {
-		response = await fetch(`${installerBaseUrl()}/${name}`, {
-			redirect: "follow",
-			signal: AbortSignal.timeout(30_000),
-		});
+		response = await requestWithTimeout(
+			`${installerBaseUrl()}/${name}`,
+			{
+				redirect: "follow",
+			},
+			30_000,
+		);
 	} catch (error) {
 		throw new CliError(
 			`Could not download the Yello installer: ${error instanceof Error ? error.message : String(error)}`,

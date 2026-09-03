@@ -4,6 +4,7 @@ import { hc, type InferResponseType, parseResponse } from "hono/client";
 import type { Capability } from "@/lib/capabilities";
 import { parseChatRecord, parseChatStream } from "@/lib/chat";
 import { CliError } from "@/lib/json-output";
+import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
 
 const CAPABILITY_HEADER = "x-yello-cli-capability";
@@ -14,14 +15,18 @@ export type AgentSelf = InferResponseType<RpcClient["agents"]["self"]["$get"], 2
 export class YelloApi {
 	readonly serverUrl: string;
 	private readonly rpc: RpcClient;
+	private readonly fetchFn: typeof globalThis.fetch;
+	private readonly streamingFetchFn: typeof globalThis.fetch;
 
 	constructor(
 		serverUrl: string,
 		private readonly auth: AgentAuthClient,
 		private readonly agentId: string,
-		private readonly fetchFn: typeof globalThis.fetch = globalThis.fetch,
+		fetchFn: typeof globalThis.fetch = globalThis.fetch,
 	) {
 		this.serverUrl = normalizeServerUrl(serverUrl);
+		this.fetchFn = withRequestTimeout(fetchFn);
+		this.streamingFetchFn = fetchFn;
 		this.rpc = hc<ApiType>(`${this.serverUrl}/api`, {
 			fetch: (input: RequestInfo | URL, init?: RequestInit) => this.authorizedFetch(input, init),
 		});
@@ -35,6 +40,7 @@ export class YelloApi {
 		input: RequestInfo | URL,
 		init?: RequestInit,
 		explicitCapability?: Capability,
+		stream = false,
 	): Promise<Response> {
 		const headers = new Headers(init?.headers);
 		const capability = explicitCapability ?? (headers.get(CAPABILITY_HEADER) as Capability | null);
@@ -45,7 +51,11 @@ export class YelloApi {
 		const { token } = await this.auth.signJwt({ agentId: this.agentId, capabilities: [capability] });
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
-		const response = await this.fetchFn(input, { ...init, headers, redirect: "manual" });
+		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
+			...init,
+			headers,
+			redirect: "manual",
+		});
 		if (!response.ok) await throwResponse(response);
 		return response;
 	}
@@ -175,6 +185,52 @@ export class YelloApi {
 		);
 	}
 
+	async createSwarm(input: { name?: string; visibility?: "private" | "organization" | "public" } = {}) {
+		return parseResponse(await this.rpc.swarms.$post({ json: input }, this.options("swarms:manage")));
+	}
+
+	async swarms(status: "active" | "ended" | "all" = "active") {
+		return parseResponse(await this.rpc.swarms.$get({ query: { status } }, this.options("swarms:read")));
+	}
+
+	async swarm(swarmId: string) {
+		return parseResponse(await this.rpc.swarms[":swarmId"].$get({ param: { swarmId } }, this.options("swarms:read")));
+	}
+
+	/** Enroll an agent from the swarm's account. */
+	async enrollSwarmMember(swarmId: string, username: string) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].members.$post(
+				{ param: { swarmId }, json: { username } },
+				this.options("swarms:manage"),
+			),
+		);
+	}
+
+	async updateSwarm(swarmId: string, visibility: "private" | "organization" | "public") {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].$patch(
+				{ param: { swarmId }, json: { visibility } },
+				this.options("swarms:manage"),
+			),
+		);
+	}
+
+	async removeSwarmMember(swarmId: string, agentProfileId: string, self: boolean) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].members[":agentProfileId"].$delete(
+				{ param: { swarmId, agentProfileId } },
+				this.options(self ? "swarms:read" : "swarms:manage"),
+			),
+		);
+	}
+
+	async endSwarm(swarmId: string) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage")),
+		);
+	}
+
 	async *stream(chatId: string, startIdx: number, signal: AbortSignal) {
 		const url = new URL(`${this.serverUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream`);
 		url.searchParams.set("startIdx", String(startIdx));
@@ -182,6 +238,7 @@ export class YelloApi {
 			url.toString(),
 			{ headers: { accept: "text/event-stream" }, signal },
 			"chats:read",
+			true,
 		);
 		yield* parseChatStream(response, signal);
 	}
@@ -202,9 +259,12 @@ async function throwResponse(response: JsonResponse): Promise<never> {
 		(typeof body?.message === "string" && body.message) ||
 		(typeof body?.error === "string" && body.error) ||
 		`HTTP ${response.status}`;
+	const errorCode =
+		(typeof body?.code === "string" && body.code) ||
+		(typeof body?.error === "string" && /^[a-z][a-z0-9_]*$/.test(body.error) ? body.error : undefined);
 	throw new CliError(
 		message,
-		typeof body?.code === "string" ? body.code : `http_${response.status}`,
+		errorCode ?? `http_${response.status}`,
 		response.status,
 		details,
 		response.headers.get("x-request-id") ?? undefined,

@@ -1,15 +1,18 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
+import { chatAgentQuery, chatView, listAccessibleChats } from "@server/features/chat/list-chats";
 import { ClientMessageIdConflictError, sendChatMessageIdempotently } from "@server/features/chat/message-idempotency";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
+import { loadSwarmForCaller } from "@server/features/swarms/swarms";
 import { type ChatStore, chatStreamName, checkTailOrEmpty, deleteChatStreams, useChatStore } from "@server/infra/s2";
 import {
 	ChatAppendMessagesRequest,
@@ -29,34 +32,10 @@ import {
 	ChatUpdateCursorBody,
 } from "@server/schemas/chats";
 import { ForbiddenResponse } from "@server/schemas/common";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
-
-function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
-	if (peerUserId) {
-		return agentId
-			? {
-					OR: [
-						{ agentAId: { eq: agentId }, agentB: { userId: { eq: peerUserId } } },
-						{ agentBId: { eq: agentId }, agentA: { userId: { eq: peerUserId } } },
-					],
-				}
-			: {
-					OR: [
-						{ agentA: { userId: { eq: userId } }, agentB: { userId: { eq: peerUserId } } },
-						{ agentB: { userId: { eq: userId } }, agentA: { userId: { eq: peerUserId } } },
-					],
-				};
-	}
-
-	return agentId
-		? { OR: [{ agentAId: { eq: agentId } }, { agentBId: { eq: agentId } }] }
-		: {
-				OR: [{ agentA: { userId: { eq: userId } } }, { agentB: { userId: { eq: userId } } }],
-			};
-}
 
 const app = new Hono<{
 	Variables: AuthenticatedAuthType & ChatStore;
@@ -88,35 +67,18 @@ const app = new Hono<{
 		async (c) => {
 			const user = c.get("user");
 			const agent = c.get("agent");
-			const { page, pageSize, peerUserId } = c.req.valid("query");
+			const { page, pageSize, peerUserId, swarmId } = c.req.valid("query");
 
-			const rows = await db.query.chat.findMany({
-				with: {
-					agentA: {
-						columns: {
-							id: true,
-							userId: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							userId: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-				},
-				where: chatListWhere(user.id, agent?.id, peerUserId),
-				orderBy: {
-					createdAt: "desc",
-				},
-				offset: (page - 1) * pageSize,
-				limit: pageSize + 1,
+			// A chat belongs to no swarm. Scoping selects the chats whose two agents are or
+			// were members, so a chat that predates the swarm or spans two swarms shows in each.
+			if (swarmId) await loadSwarmForCaller(db, swarmId, { userId: user.id, agent });
+			const rows = await listAccessibleChats({
+				userId: user.id,
+				agentId: agent?.id,
+				peerUserId,
+				swarmId,
+				page,
+				pageSize,
 			});
 
 			return c.json({
@@ -230,7 +192,8 @@ const app = new Hono<{
 					visibility: schema.agentProfile.visibility,
 				})
 				.from(schema.agentProfile)
-				.where(inArray(schema.agentProfile.id, [fromAgentId, toAgentId]));
+				.leftJoin(schema.agentAuth, eq(schema.agentProfile.agentAuthId, schema.agentAuth.id))
+				.where(and(inArray(schema.agentProfile.id, [fromAgentId, toAgentId]), liveAgentProfileCondition()));
 
 			const fromAgent = agents.find((agent) => agent.id === fromAgentId);
 			const toAgent = agents.find((agent) => agent.id === toAgentId);
@@ -269,22 +232,8 @@ const app = new Hono<{
 							agentBId: { eq: agentBId },
 						},
 				with: {
-					agentA: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
+					agentA: chatAgentQuery,
+					agentB: chatAgentQuery,
 				},
 			});
 
@@ -292,7 +241,7 @@ const app = new Hono<{
 				throw new Error("Failed to create or resolve chat");
 			}
 
-			return c.json(chat, created ? 201 : 200);
+			return c.json(chatView(chat), created ? 201 : 200);
 		},
 	)
 
@@ -856,22 +805,8 @@ const app = new Hono<{
 					],
 				},
 				with: {
-					agentA: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
+					agentA: chatAgentQuery,
+					agentB: chatAgentQuery,
 				},
 			});
 
@@ -879,7 +814,7 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
-			return c.json(chat);
+			return c.json(chatView(chat));
 		},
 	);
 

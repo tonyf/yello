@@ -1,6 +1,11 @@
-import type { AgentProfile } from "@server/schemas/agents";
+import type { Visibility } from "@server/schemas/visibility";
 
-export type VisibleAgent = Pick<AgentProfile, "id" | "userId" | "organizationId" | "visibility">;
+export type VisibleResource = {
+	userId: string;
+	organizationId: string | null;
+	visibility: Visibility;
+};
+export type VisibleAgent = VisibleResource & { id: string };
 
 export type VisibilityContext = {
 	connectionPairs: Set<string>;
@@ -18,7 +23,7 @@ function usersShareOrganization(context: VisibilityContext, userAId: string, use
 	return [...userAOrganizations].some((organizationId) => userBOrganizations.has(organizationId));
 }
 
-export function canViewAgent(context: VisibilityContext, viewerUserId: string, target: VisibleAgent): boolean {
+export function canViewResource(context: VisibilityContext, viewerUserId: string, target: VisibleResource): boolean {
 	if (viewerUserId === target.userId) return true;
 
 	switch (target.visibility) {
@@ -35,6 +40,10 @@ export function canViewAgent(context: VisibilityContext, viewerUserId: string, t
 				usersShareOrganization(context, viewerUserId, target.userId)
 			);
 	}
+}
+
+export function canViewAgent(context: VisibilityContext, viewerUserId: string, target: VisibleAgent): boolean {
+	return canViewResource(context, viewerUserId, target);
 }
 
 export function canAgentsInteract(context: VisibilityContext, agentA: VisibleAgent, agentB: VisibleAgent): boolean {

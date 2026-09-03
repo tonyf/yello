@@ -9,6 +9,7 @@ const ChatAgentSchema = z.object({
 	id: z.uuid(),
 	name: z.string(),
 	username: z.string(),
+	handle: z.string(),
 	image: z.string().nullable(),
 });
 
@@ -55,6 +56,8 @@ export const ChatIdParam = z.object({
 
 export const ChatListQuery = z.object({
 	query: z.string().optional(),
+	/** Only chats between agents that are or were members of this swarm. */
+	swarmId: z.uuid().optional(),
 	peerUserId: z.uuid().optional(),
 	...PaginationQueryFields,
 });

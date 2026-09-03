@@ -11,14 +11,26 @@ const mocks = vi.hoisted(() => {
 
 	return {
 		agent: { id: "00000000-0000-4000-8000-000000000001" },
+		agentRows: [] as Array<{
+			id: string;
+			userId: string;
+			organizationId: string | null;
+			visibility: "private" | "organization" | "public";
+		}>,
 		basin: { stream: vi.fn() },
+		chatFindMany: vi.fn(),
 		chatFindFirst: vi.fn(),
 		checkTailOrEmpty: vi.fn(),
 		ClientMessageIdConflictError,
 		dbDelete: vi.fn(),
 		dbDeleteReturning: vi.fn(),
 		dbDeleteWhere: vi.fn(),
+		dbLeftJoin: vi.fn(),
+		dbSelect: vi.fn(),
+		dbSelectFrom: vi.fn(),
+		dbSelectWhere: vi.fn(),
 		deleteChatStreams: vi.fn(),
+		loadSwarmForCaller: vi.fn(),
 		sendChatMessageIdempotently: vi.fn(),
 		updateChatReadCursor: vi.fn(),
 		userId: "00000000-0000-4000-8000-000000000003",
@@ -28,7 +40,8 @@ const mocks = vi.hoisted(() => {
 vi.mock("@server/db", () => ({
 	db: {
 		delete: mocks.dbDelete,
-		query: { chat: { findFirst: mocks.chatFindFirst } },
+		select: mocks.dbSelect,
+		query: { chat: { findMany: mocks.chatFindMany, findFirst: mocks.chatFindFirst } },
 	},
 }));
 
@@ -64,6 +77,10 @@ vi.mock("@server/infra/s2", () => ({
 
 vi.mock("@server/features/agents/visibility-context", () => ({
 	canAgentsInteractWithRelationships: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("@server/features/swarms/swarms", () => ({
+	loadSwarmForCaller: mocks.loadSwarmForCaller,
 }));
 
 import app from "./chats";
@@ -103,12 +120,30 @@ function deleteRequest() {
 	return app.request(`/${chatId}`, { method: "DELETE" });
 }
 
+function createRequest() {
+	return app.request("/", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ fromAgentId: mocks.agent.id, toAgentId: peerAgentId }),
+	});
+}
+
 describe("chat routes", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.agentRows = [
+			{ id: mocks.agent.id, userId: mocks.userId, organizationId: null, visibility: "private" },
+			{ id: peerAgentId, userId: mocks.userId, organizationId: null, visibility: "private" },
+		];
+		mocks.dbSelect.mockReturnValue({ from: mocks.dbSelectFrom });
+		mocks.dbSelectFrom.mockReturnValue({ leftJoin: mocks.dbLeftJoin });
+		mocks.dbLeftJoin.mockReturnValue({ where: mocks.dbSelectWhere });
+		mocks.dbSelectWhere.mockImplementation(async () => mocks.agentRows);
 		mocks.dbDelete.mockReturnValue({ where: mocks.dbDeleteWhere });
 		mocks.dbDeleteWhere.mockReturnValue({ returning: mocks.dbDeleteReturning });
 		mocks.dbDeleteReturning.mockResolvedValue([{ id: chatId }]);
+		mocks.chatFindMany.mockResolvedValue([]);
+		mocks.loadSwarmForCaller.mockResolvedValue({});
 		mocks.deleteChatStreams.mockResolvedValue(undefined);
 		mocks.checkTailOrEmpty.mockResolvedValue({
 			tail: { seqNum: 1, timestamp: new Date(createdAt) },
@@ -132,6 +167,83 @@ describe("chat routes", () => {
 			agentA: { id: mocks.agent.id, userId: mocks.userId, organizationId: null, visibility: "private" },
 			agentB: { id: peerAgentId, userId: mocks.userId, organizationId: null, visibility: "private" },
 		});
+	});
+
+	it("lists all caller chats without adding swarm membership filters", async () => {
+		const result = await app.request("/");
+
+		expect(result.status).toBe(200);
+		expect(mocks.loadSwarmForCaller).not.toHaveBeenCalled();
+		expect(mocks.chatFindMany.mock.calls[0]?.[0].where).toEqual({
+			OR: [{ agentAId: { eq: mocks.agent.id } }, { agentBId: { eq: mocks.agent.id } }],
+		});
+	});
+
+	it("lists chats between current or historical members of an authorized swarm", async () => {
+		const swarmId = "00000000-0000-4000-8000-000000000030";
+		const result = await app.request(`/?swarmId=${swarmId}`);
+
+		expect(result.status).toBe(200);
+		expect(mocks.loadSwarmForCaller).toHaveBeenCalledWith(expect.anything(), swarmId, {
+			userId: mocks.userId,
+			agent: mocks.agent,
+		});
+		expect(mocks.chatFindMany.mock.calls[0]?.[0].where).toMatchObject({
+			agentA: { swarmMemberships: { swarmId: { eq: swarmId } } },
+			agentB: { swarmMemberships: { swarmId: { eq: swarmId } } },
+		});
+	});
+
+	it.each(["revoked", "expired"])("rejects a %s ephemeral recipient when creating a new chat", async () => {
+		// The live-profile predicate filters the retired recipient from the joined
+		// profile/runtime query, regardless of whether status or expiry made it dead.
+		const [sender] = mocks.agentRows;
+		if (!sender) throw new Error("Expected the active sender fixture");
+		mocks.agentRows = [sender];
+
+		const result = await createRequest();
+
+		expect(result.status).toBe(403);
+		expect(await result.json()).toEqual({ error: "Cannot create a chat with the specified recipient" });
+		expect(mocks.dbLeftJoin).toHaveBeenCalledOnce();
+	});
+
+	it("keeps historical chats readable after a participant retires", async () => {
+		mocks.chatFindMany.mockResolvedValue([
+			{
+				id: chatId,
+				agentAId: mocks.agent.id,
+				agentBId: peerAgentId,
+				createdAt: new Date(createdAt),
+				agentA: {
+					id: mocks.agent.id,
+					name: "Active agent",
+					username: "active-agent",
+					image: null,
+					userId: mocks.userId,
+					user: { id: mocks.userId, username: "owner" },
+				},
+				agentB: {
+					id: peerAgentId,
+					name: "Retired agent",
+					username: "retired-agent",
+					image: null,
+					userId: mocks.userId,
+					user: { id: mocks.userId, username: "owner" },
+				},
+			},
+		]);
+
+		const result = await app.request("/");
+		const body = await result.json();
+
+		expect(result.status).toBe(200);
+		expect(body.data).toEqual([
+			expect.objectContaining({
+				id: chatId,
+				agentB: expect.objectContaining({ handle: "owner/retired-agent" }),
+			}),
+		]);
 	});
 
 	it("returns the same 201 body for concurrent/replayed idempotent sends", async () => {

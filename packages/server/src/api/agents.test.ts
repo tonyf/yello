@@ -72,11 +72,20 @@ const profile = {
 	updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 };
 
+/** Transaction handle whose username lookup finds no collision. */
+function transactionHandle() {
+	return {
+		insert: mocks.insert,
+		update: mocks.update,
+		query: { agentProfile: { findFirst: async () => null } },
+	};
+}
+
 function bindRequest(target = profileId) {
 	return app.request(`/${target}/bind`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", capabilities: ["profile:read"] }),
+		body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", owner: "alice", capabilities: ["profile:read"] }),
 	});
 }
 
@@ -164,6 +173,7 @@ describe("agent lifecycle routes", () => {
 				targetAgentId: profileId,
 				agentId: deviceCode,
 				userCode: "ABCD-1234",
+				owner: "alice",
 				capabilities: ["profile:read"],
 				userId: mocks.userId,
 			}),
@@ -231,7 +241,7 @@ describe("agent lifecycle routes", () => {
 		const response = await app.request("/ephemeral", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId, userCode: "ABCD-1234", username: "Session-Agent" }),
+			body: JSON.stringify({ agentId: newAgentAuthId, userCode: "ABCD-1234" }),
 		});
 
 		expect(response.status).toBe(201);
@@ -239,7 +249,6 @@ describe("agent lifecycle routes", () => {
 			expect.objectContaining({
 				agentId: newAgentAuthId,
 				userCode: "ABCD-1234",
-				username: "session-agent",
 				isPublic: false,
 			}),
 		);
@@ -250,7 +259,22 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
-	it("bootstraps only an owned active runtime with the exact default grants as a private agent", async () => {
+	it("rejects caller-selected ephemeral usernames", async () => {
+		const response = await app.request("/ephemeral", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				agentId: newAgentAuthId,
+				userCode: "ABCD-1234",
+				username: "persistent-looking-name",
+			}),
+		});
+
+		expect(response.status).toBe(400);
+		expect(mocks.activateEphemeralAgentRuntime).not.toHaveBeenCalled();
+	});
+
+	it("bootstraps an owned active runtime with an allowed workflow capability subset", async () => {
 		const ephemeral = {
 			...profile,
 			kind: "ephemeral" as const,
@@ -264,7 +288,7 @@ describe("agent lifecycle routes", () => {
 			hostId: "host-1",
 		});
 		mocks.grantFindMany.mockResolvedValue(
-			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({
+			DEFAULT_AGENT_CAPABILITIES.filter((capability) => capability !== "swarms:manage").map((capability) => ({
 				capability,
 				status: "active",
 				expiresAt: null,
@@ -277,9 +301,7 @@ describe("agent lifecycle routes", () => {
 		mocks.update.mockReturnValue({
 			set: () => ({ where: async () => undefined }),
 		});
-		mocks.transaction.mockImplementation(async (operation) =>
-			operation({ insert: mocks.insert, update: mocks.update }),
-		);
+		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
 
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
@@ -294,6 +316,64 @@ describe("agent lifecycle routes", () => {
 			kind: "ephemeral",
 		});
 		expect(mocks.transaction).toHaveBeenCalledOnce();
+	});
+
+	it("returns the winning profile when concurrent bootstrap requests collide on the runtime", async () => {
+		const existing = {
+			...profile,
+			kind: "ephemeral" as const,
+			agentAuthId: newAgentAuthId,
+		};
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(existing);
+		const collision = Object.assign(new Error("duplicate runtime"), { code: "23505" });
+		mocks.insert.mockReturnValue({
+			values: () => ({
+				returning: async () => {
+					throw collision;
+				},
+			}),
+		});
+		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
+
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: profileId, agentAuthId: newAgentAuthId });
+	});
+
+	it("generates the ephemeral username from the requested display name", async () => {
+		const values = vi.fn().mockReturnValue({ returning: async () => [{ ...profile, kind: "ephemeral" }] });
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst.mockResolvedValue(null);
+		mocks.insert.mockReturnValue({ values });
+		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
+
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId, name: "Checkout Investigator" }),
+		});
+
+		expect(response.status).toBe(201);
+		expect(values).toHaveBeenCalledWith(
+			expect.objectContaining({
+				name: "Checkout Investigator",
+				username: expect.stringMatching(/^checkout-investigator-[a-z2-9]{4}$/),
+			}),
+		);
 	});
 
 	it("rejects silent bootstrap when a runtime has any non-default grant", async () => {
@@ -376,7 +456,17 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
-	it("resolves the authenticated runtime to its application profile", async () => {
+	it("resolves the authenticated runtime to its profile, handle, and swarm memberships", async () => {
+		mocks.profileFindFirst.mockResolvedValue({
+			id: profileId,
+			user: { id: mocks.userId, username: "tony" },
+			swarmMemberships: [
+				{
+					swarm: { id: "00000000-0000-4000-8000-000000000010", name: "checkout-fix", status: "active" },
+				},
+			],
+		});
+
 		const response = await app.request("/self");
 
 		expect(response.status).toBe(200);
@@ -384,6 +474,14 @@ describe("agent lifecycle routes", () => {
 			...profile,
 			createdAt: profile.createdAt.toISOString(),
 			updatedAt: profile.updatedAt.toISOString(),
+			handle: "tony/researcher",
+			swarms: [
+				{
+					id: "00000000-0000-4000-8000-000000000010",
+					name: "checkout-fix",
+					status: "active",
+				},
+			],
 		});
 	});
 

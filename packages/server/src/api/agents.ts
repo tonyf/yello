@@ -8,14 +8,19 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
+import { allocateUsername } from "@server/features/agents/usernames";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { composeAgentHandle } from "@server/protocol/username";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
+	AgentSelfResponse,
 	AgentSelfUpdateBody,
 	EphemeralAgentBootstrapBody,
+	EphemeralAgentBootstrapResponse,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
 	EphemeralAgentDenyResponse,
@@ -152,7 +157,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				userCode: body.userCode,
 				userId: user.id,
 				organizationId: c.get("activeOrganizationId"),
-				username: body.username,
 				isPublic: body.isPublic,
 			});
 
@@ -165,23 +169,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/ephemeral/bootstrap",
 		requireHuman,
 		describeRoute({
-			description: "Create a private profile for an active runtime registered by the current human.",
+			description:
+				"Create a private profile for an active runtime registered by the current human. The username is generated from the display name.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Existing profile",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(EphemeralAgentBootstrapResponse) } },
 				},
 				201: {
 					description: "Created",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(EphemeralAgentBootstrapResponse) } },
 				},
 			},
 		}),
 		validator("json", EphemeralAgentBootstrapBody),
 		async (c) => {
 			const user = c.get("user");
-			const { agentId } = c.req.valid("json");
+			const { agentId, name } = c.req.valid("json");
 			const now = new Date();
 			const [runtime, grants, existing] = await Promise.all([
 				db.query.agentAuth.findFirst({
@@ -204,37 +209,53 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
 			);
 			if (
-				activeCapabilities.length !== defaultCapabilities.size ||
+				!activeCapabilities.some((grant) => grant.capability === AGENT_CAPABILITY.profileRead) ||
 				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
 			) {
-				return c.json({ error: "Runtime does not have the default capability set" }, 403);
+				return c.json({ error: "Runtime capabilities are not an allowed workflow subset" }, 403);
 			}
 
-			const [created] = await db.transaction(async (tx) => {
-				const profile = await tx
-					.insert(schema.agentProfile)
-					.values({
-						name: runtime.name,
-						username: agentId.replaceAll("-", ""),
-						description: null,
-						image: null,
-						visibility: "private",
-						kind: "ephemeral",
-						userId: user.id,
-						organizationId: c.get("activeOrganizationId"),
-						agentAuthId: agentId,
-						createdAt: now,
-						updatedAt: now,
-					})
-					.returning();
-				await tx
-					.update(schema.agentHost)
-					.set({ defaultCapabilities: "[]", updatedAt: now })
-					.where(eq(schema.agentHost.id, runtime.hostId));
-				return profile;
-			});
-			if (!created) throw new Error("Unable to create ephemeral agent");
-			return c.json(created, 201);
+			// Profile creation and host grant consumption commit together.
+			const displayName = name ?? runtime.name;
+			try {
+				const created = await db.transaction(async (tx) => {
+					const [profile] = await tx
+						.insert(schema.agentProfile)
+						.values({
+							name: displayName,
+							username: await allocateUsername(tx, user.id, displayName),
+							description: null,
+							image: null,
+							visibility: "private",
+							kind: "ephemeral",
+							userId: user.id,
+							organizationId: c.get("activeOrganizationId"),
+							agentAuthId: agentId,
+							createdAt: now,
+							updatedAt: now,
+						})
+						.returning();
+					if (!profile) throw new Error("Unable to create ephemeral agent");
+					await tx
+						.update(schema.agentHost)
+						.set({ defaultCapabilities: "[]", updatedAt: now })
+						.where(eq(schema.agentHost.id, runtime.hostId));
+					return profile;
+				});
+				return c.json(created, 201);
+			} catch (error) {
+				if (!isUniqueViolation(error)) throw error;
+				// A concurrent retry can lose the unique agentAuthId race after both
+				// requests observed no profile. The winning transaction already made
+				// the runtime's bootstrap durable, so return that result idempotently.
+				const existing = await db.query.agentProfile.findFirst({
+					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
+				});
+				if (existing?.kind === "ephemeral") {
+					return c.json(existing, 200);
+				}
+				return reject(409, "username_conflict", "Username allocation collided; retry");
+			}
 		},
 	)
 
@@ -295,16 +316,38 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/self",
 		requireAgent,
 		describeRoute({
-			description: "Resolve the authenticated runtime to its Yello agent profile.",
+			description: "Resolve the authenticated runtime to its Yello agent profile, handle, and swarm memberships.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Current agent",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(AgentSelfResponse) } },
 				},
 			},
 		}),
-		(c) => c.json(c.get("agent"), 200),
+		async (c) => {
+			const agent = c.get("agent");
+			const profile = await db.query.agentProfile.findFirst({
+				where: { id: { eq: agent.id } },
+				columns: { id: true },
+				with: {
+					user: { columns: { id: true, username: true } },
+					swarmMemberships: {
+						where: { status: { eq: "active" } },
+						with: { swarm: { columns: { id: true, name: true, status: true } } },
+					},
+				},
+			});
+			if (!profile) return c.json({ error: "Agent not found" }, 404);
+			return c.json(
+				{
+					...agent,
+					handle: composeAgentHandle(profile.user, agent.username, agent.userId),
+					swarms: profile.swarmMemberships.map(({ swarm }) => swarm),
+				},
+				200,
+			);
+		},
 	)
 
 	.patch(
@@ -419,6 +462,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				targetAgentId,
 				agentId: body.deviceCode,
 				userCode: body.userCode,
+				owner: body.owner,
 				capabilities: body.capabilities,
 				userId: user.id,
 				headers: c.req.raw.headers,

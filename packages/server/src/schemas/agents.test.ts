@@ -44,11 +44,13 @@ describe("persistent agent schemas", () => {
 			PersistentAgentBindBody.parse({
 				deviceCode,
 				userCode: "  ABCD-1234  ",
+				owner: " Alice ",
 				capabilities: ["  chats:read  ", "profile:read"],
 			}),
 		).toEqual({
 			deviceCode,
 			userCode: "ABCD-1234",
+			owner: "alice",
 			capabilities: ["chats:read", "profile:read"],
 		});
 	});
@@ -91,14 +93,22 @@ describe("persistent agent schemas", () => {
 			EphemeralAgentCreateBody.parse({
 				agentId,
 				userCode: "  ABCD-1234  ",
-				username: "  Session-Agent  ",
 			}),
 		).toEqual({
 			agentId,
 			userCode: "ABCD-1234",
-			username: "session-agent",
 			isPublic: false,
 		});
+	});
+
+	test("rejects caller-selected ephemeral usernames", () => {
+		expect(() =>
+			EphemeralAgentCreateBody.parse({
+				agentId: crypto.randomUUID(),
+				userCode: "ABCD-1234",
+				username: "persistent-looking-name",
+			}),
+		).toThrow();
 	});
 
 	test("validates the pending approval lookup", () => {

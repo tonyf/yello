@@ -71,5 +71,7 @@ describe("agent profile resolution", () => {
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ agentId: profileId });
+		expect(mocks.getAgentSession).toHaveBeenCalledTimes(1);
+		expect(mocks.getSession).not.toHaveBeenCalled();
 	});
 });

@@ -17,8 +17,17 @@ export const Username = z
 
 export type Username = z.infer<typeof Username>;
 
-export function persistentAgentBindingMessage(username: string): string {
-	return `Bind this runtime to persistent profile "${username}".`;
+/** Compose an agent profile's current owner-qualified handle. */
+export function composeAgentHandle(
+	owner: { id: string; username: string | null } | null,
+	username: string,
+	userId = "",
+): string {
+	return `${owner?.username ?? owner?.id ?? userId}/${username}`;
+}
+
+export function persistentAgentBindingMessage(handle: string): string {
+	return `Bind this runtime to persistent profile "${handle}".`;
 }
 
 /** Normalize a raw handle from a URL path or request body (lenient). */

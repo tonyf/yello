@@ -11,8 +11,6 @@ if [[ ! -d "$source_root" || "$source_root" == "$target_root" ]]; then
 	exit 0
 fi
 
-database_copied=false
-
 # Clone the database directory when the filesystem supports copy-on-write.
 # This keeps worktree creation fast even when the local database is large.
 if [[ -d "$source_root/.db" ]]; then
@@ -23,10 +21,8 @@ if [[ -d "$source_root/.db" ]]; then
 	else
 		cp -Rp "$source_root/.db" "$target_root/"
 	fi
-	database_copied=true
 elif [[ -f "$source_root/.db" ]]; then
 	cp -p "$source_root/.db" "$target_root/.db"
-	database_copied=true
 fi
 
 # Preserve package-local env files without walking generated dependency trees
@@ -47,7 +43,7 @@ REDISMS_SYSTEM_BINARY="$(command -v redis-server)" bun install
 # Migrate through a temporary server that is bound to the copied data. The
 # direct loopback URL and isolated Portless state prevent routing back to the
 # source worktree's database.
-if [[ "$database_copied" == true ]]; then
+if [[ -e "$target_root/.db" ]]; then
 	runtime_dir=$(mktemp -d "${TMPDIR:-/tmp}/yello-prepare.XXXXXX")
 	postgres_log="$runtime_dir/postgres.log"
 	postgres_pid=

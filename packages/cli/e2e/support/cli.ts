@@ -98,6 +98,8 @@ export class CliClient {
 			command: [this.executable, ...args],
 			env: {
 				...basicProcessEnvironment(),
+				// Exercise the machine-readable agent contract regardless of the host environment.
+				AI_AGENT: "yello-cli-e2e",
 				YELLO_SERVER_URL: this.serverUrl,
 				YELLO_CONFIG_DIR: this.configDirectory,
 				YELLO_AGENT_SESSION: this.sessionName,

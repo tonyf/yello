@@ -166,14 +166,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					connectionId: directConnections.connectionId,
 					organizationId: organizationConnections.organizationId,
 					organizationRole: organizationConnections.organizationRole,
-					hasSharedOrganization: sql<boolean>`EXISTS (
-						SELECT 1
-						FROM ${callerMembership}
-						INNER JOIN ${peerMembership}
-							ON ${peerMembership.organizationId} = ${callerMembership.organizationId}
-						WHERE ${callerMembership.userId} = ${userId}
-							AND ${peerMembership.userId} = ${connectedPeers.peerUserId}
-					)`,
+					hasSharedOrganization: exists(
+						db
+							.select({ id: callerMembership.id })
+							.from(callerMembership)
+							.innerJoin(peerMembership, eq(peerMembership.organizationId, callerMembership.organizationId))
+							.where(
+								and(eq(callerMembership.userId, userId), eq(peerMembership.userId, connectedPeers.peerUserId)),
+							),
+					),
 
 					/*
 					 * If both relationship types exist, use the most recent

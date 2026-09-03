@@ -35,7 +35,7 @@ const server = new PGLiteSocketServer({ db, port, host, maxConnections });
 
 try {
 	await server.start();
-	console.log(`PGlite server running at ${host}:${port}/${databaseName}`);
+	console.log(`PGlite server running at ${server.getServerConn()}/${databaseName}`);
 } catch (error) {
 	console.error("PGlite server failed to start", error);
 	process.exit(1);

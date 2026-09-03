@@ -35,9 +35,7 @@ export function hasOnlyWorkflowCapabilities(capabilities: readonly string[]): bo
  *   handle is unknown until the profile resolves.
  * - `bind`: this runtime bound to an existing persistent agent named by handle.
  */
-export type AuthorizationTarget =
-	| { mode: "create"; name: string; swarm?: { id: string; role: string } }
-	| { mode: "bind"; handle: AgentHandle };
+export type AuthorizationTarget = { mode: "create"; name: string } | { mode: "bind"; handle: AgentHandle };
 
 export type AuthorizationOptions = {
 	/** Command name for result and event documents. */
@@ -73,7 +71,7 @@ export function identityDetails(agent: AgentSelf): IdentityDetails {
 		profileId: agent.id,
 		name: agent.name,
 		kind: agent.kind,
-		swarms: agent.swarms.map((swarm) => ({ id: swarm.id, name: swarm.name, role: swarm.role })),
+		swarms: agent.swarms.map((swarm) => ({ id: swarm.id, name: swarm.name })),
 	};
 }
 
@@ -258,10 +256,7 @@ async function resolveRegisteredProfile(
 	runtime: RegisteredRuntime,
 ): Promise<AgentSelf> {
 	if (runtime.frictionless && target.mode === "create") {
-		await bootstrapPrivateAgent(options.serverUrl, runtime.agentId, {
-			name: target.name,
-			...(target.swarm ? { swarm: target.swarm } : {}),
-		});
+		await bootstrapPrivateAgent(options.serverUrl, runtime.agentId, { name: target.name });
 	}
 	const agent = await waitForProfile(new YelloApi(options.serverUrl, auth, runtime.agentId));
 	if (target.mode === "bind" && agent.handle !== target.handle.handle) {

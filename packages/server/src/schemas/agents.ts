@@ -2,7 +2,7 @@ import type * as schema from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/features/agents/capabilities";
 import { Username } from "@server/protocol/username";
 import { z } from "zod";
-import { SwarmEnrollmentRequest, SwarmMembership, SwarmStatus } from "./swarms";
+import { SwarmStatus } from "./swarms";
 import { Visibility } from "./visibility";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
@@ -63,7 +63,6 @@ export const EphemeralAgentCreateBody = z.strictObject({
 export const EphemeralAgentBootstrapBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 	name: AgentDisplayName.optional(),
-	swarm: SwarmEnrollmentRequest.optional(),
 });
 
 export const EphemeralAgentDenyBody = z.strictObject({
@@ -111,15 +110,12 @@ export const AgentLifecycleResponse = z.strictObject({
 
 export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;
 
-export const EphemeralAgentBootstrapResponse = AgentLifecycleResponse.extend({
-	membership: SwarmMembership.nullable(),
-});
+export const EphemeralAgentBootstrapResponse = AgentLifecycleResponse;
 
 export const AgentSwarmMembershipSummary = z.strictObject({
 	id: z.uuid(),
 	name: z.string(),
 	status: SwarmStatus,
-	role: z.string(),
 });
 
 /** The authenticated runtime's profile plus the context the CLI needs to act by handle. */

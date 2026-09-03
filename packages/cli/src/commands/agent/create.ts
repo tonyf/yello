@@ -17,7 +17,7 @@ import { defaultRuntimeName, getServerUrl } from "@/lib/runtime";
 const createCommand = define({
 	name: "create",
 	description: "Create a new ephemeral agent and print the handle to act as",
-	examples: `$ yello agent create --name "Orchestrator"
+	examples: `$ yello agent create --name "Research assistant"
 $ yello agent create --name "Researcher" --reason "Drafting the Q3 plan"
 $ yello agent create --name "Publisher" --capability profile:publish --open`,
 	args: {

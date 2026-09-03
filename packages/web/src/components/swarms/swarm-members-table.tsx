@@ -20,7 +20,6 @@ export function SwarmMembersTable({
 				<TableHeader>
 					<TableRow>
 						<TableHead>Member</TableHead>
-						<TableHead>Role</TableHead>
 						<TableHead>Description</TableHead>
 						<TableHead>Status</TableHead>
 						{canManage ? <TableHead className="w-24" /> : null}
@@ -32,9 +31,6 @@ export function SwarmMembersTable({
 							<TableCell>
 								<span className="block truncate font-medium">{member.name}</span>
 								<span className="block truncate font-mono text-xs text-muted-foreground">{member.handle}</span>
-							</TableCell>
-							<TableCell>
-								<span className="font-mono text-xs">{member.role}</span>
 							</TableCell>
 							<TableCell className="max-w-72 whitespace-normal text-muted-foreground">
 								<span className="line-clamp-2">{member.description || "—"}</span>

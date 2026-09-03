@@ -1,34 +1,13 @@
-import { SwarmRole } from "@yellobook/server/username";
-import { type AuthorizationOptions, authorizeAgent, resolveCapabilities } from "@/lib/agent-authorization";
-import type { FileAgentStorage, IdentitySwarm } from "@/lib/agent-storage";
-import { hasHumanSession } from "@/lib/human-agent-bootstrap";
+import type { FileAgentStorage } from "@/lib/agent-storage";
 import { CliError, errorDocument } from "@/lib/json-output";
 import { type AgentRuntime, parseAgentHandle } from "@/lib/runtime";
 
 type SwarmSummary = Awaited<ReturnType<AgentRuntime["api"]["swarms"]>>["swarms"][number];
 export type SwarmRecord = SwarmSummary["swarm"];
-export type SwarmMemberView = Awaited<ReturnType<AgentRuntime["api"]["swarm"]>>["members"][number];
 
 /** Split a repeatable, comma-separated flag into trimmed, distinct values. */
 export function splitList(values: string[] | undefined): string[] {
 	return [...new Set((values ?? []).flatMap((value) => value.split(/[\s,]+/)).filter(Boolean))];
-}
-
-export function normalizeRole(value: string): string {
-	const role = SwarmRole.safeParse(value);
-	if (!role.success) {
-		throw new CliError(`Role "${value}" must use lowercase letters, numbers, or hyphens.`, "invalid_arguments");
-	}
-	return role.data;
-}
-
-/** Display name for a subagent created from a role label. */
-export function roleDisplayName(role: string): string {
-	return role
-		.split("-")
-		.filter(Boolean)
-		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-		.join(" ");
 }
 
 /**
@@ -56,8 +35,8 @@ export async function resolveSwarm(runtime: AgentRuntime, name: string | undefin
 	);
 }
 
-export type MemberAddition = { handle: string; role: string; created: boolean };
-export type MemberFailure = { role?: string; handle?: string; error: ReturnType<typeof errorDocument>["error"] };
+export type MemberAddition = { handle: string; created: boolean };
+export type MemberFailure = { handle: string; error: ReturnType<typeof errorDocument>["error"] };
 
 /** Keep the locally displayed swarm snapshot in step with a membership mutation. */
 export function updateCachedSwarmMembership(
@@ -65,12 +44,12 @@ export function updateCachedSwarmMembership(
 	serverUrl: string,
 	handle: string,
 	swarm: SwarmRecord,
-	membership: Pick<IdentitySwarm, "role"> | null,
+	enrolled: boolean,
 ): void {
 	const identity = storage.getIdentity(handle, serverUrl);
 	if (!identity) return;
 	const swarms = (identity.swarms ?? []).filter((entry) => entry.id !== swarm.id);
-	if (membership) swarms.push({ id: swarm.id, name: swarm.name, role: membership.role });
+	if (enrolled) swarms.push({ id: swarm.id, name: swarm.name });
 	storage.setIdentity(handle, serverUrl, identity.agentId, {
 		profileId: identity.profileId,
 		name: identity.name,
@@ -82,23 +61,9 @@ export function updateCachedSwarmMembership(
 type AddMembersInput = {
 	runtime: AgentRuntime;
 	swarm: SwarmRecord;
-	roles: string[];
 	agents: string[];
-	existing: SwarmMemberView[];
-	humanSessionReady?: boolean;
-	authorization: Omit<AuthorizationOptions, "command" | "capabilities">;
+	storage: FileAgentStorage;
 };
-
-async function createSubagent(input: AddMembersInput, role: string): Promise<MemberAddition> {
-	const current = input.existing.find((member) => member.role === role && member.status === "active");
-	if (current) return { handle: current.handle, role, created: false };
-	const capabilities = resolveCapabilities(undefined).filter((capability) => capability !== "swarms:manage");
-	const authorized = await authorizeAgent(
-		{ ...input.authorization, command: "swarm.add", capabilities },
-		{ mode: "create", name: roleDisplayName(role), swarm: { id: input.swarm.id, role } },
-	);
-	return { handle: authorized.agent.handle, role, created: true };
-}
 
 async function enrollExisting(input: AddMembersInput, handle: string): Promise<MemberAddition> {
 	const target = parseAgentHandle(handle);
@@ -106,34 +71,17 @@ async function enrollExisting(input: AddMembersInput, handle: string): Promise<M
 		throw new CliError(`${target.handle} belongs to another owner.`, "not_owned");
 	}
 	const { member, created } = await input.runtime.api.enrollSwarmMember(input.swarm.id, target.username);
-	return { handle: member.handle, role: member.role, created };
+	return { handle: member.handle, created };
 }
 
 /**
- * Add subagents one at a time so a failure part way leaves a consistent swarm.
- * Roles mint new ephemeral agents under the human session; handles enroll
- * agents that already exist. Partial success returns both lists; when nothing
- * requested could be added, the command fails so the caller cannot miss it.
+ * Add agents one at a time so a failure part way leaves a consistent swarm.
+ * Partial success returns both lists; when nothing requested could be added,
+ * the command fails so the caller cannot miss it.
  */
 export async function addSwarmMembers(input: AddMembersInput) {
 	const members: MemberAddition[] = [];
 	const failed: MemberFailure[] = [];
-	if (
-		input.roles.length > 0 &&
-		input.humanSessionReady !== true &&
-		!(await hasHumanSession(input.runtime.serverUrl))
-	) {
-		throw new CliError(
-			"Creating swarm subagents needs a signed-in human session on this machine. Run `yello login` first.",
-			"missing_human_session",
-		);
-	}
-	for (const role of input.roles) {
-		await createSubagent(input, role).then(
-			(member) => members.push(member),
-			(error) => failed.push({ role, error: errorDocument(error).error }),
-		);
-	}
 	for (const handle of input.agents) {
 		await enrollExisting(input, handle).then(
 			(member) => members.push(member),
@@ -147,33 +95,7 @@ export async function addSwarmMembers(input: AddMembersInput) {
 		});
 	}
 	for (const member of members) {
-		updateCachedSwarmMembership(
-			input.authorization.storage,
-			input.authorization.serverUrl,
-			member.handle,
-			input.swarm,
-			member,
-		);
+		updateCachedSwarmMembership(input.storage, input.runtime.serverUrl, member.handle, input.swarm, true);
 	}
 	return { members, failed };
-}
-
-/**
- * Forget local credentials for agents the swarm created. The server revoked
- * their runtimes with the membership change; this is cleanup only.
- */
-export async function forgetCreatedAgents(
-	storage: FileAgentStorage,
-	serverUrl: string,
-	members: SwarmMemberView[],
-): Promise<string[]> {
-	const forgotten: string[] = [];
-	for (const member of members) {
-		if (!member.createdBySwarm) continue;
-		const identity = storage.getIdentity(member.handle, serverUrl);
-		if (!identity) continue;
-		await storage.deleteAgentConnection(identity.agentId);
-		forgotten.push(member.handle);
-	}
-	return forgotten;
 }

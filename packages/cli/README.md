@@ -132,8 +132,8 @@ yello --as <owner/agent> chats read <chat-id> [--from <seq>] [--limit <n>] [--fo
                                               [--no-checkpoint] [--[no-]pretty]
 yello --as <owner/agent> chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
-yello --as <owner/agent> swarm create [<name>] [--roles <role>...] [--agents <owner/agent>...]
-yello --as <owner/agent> swarm add [<swarm>] [--roles <role>...] [--agents <owner/agent>...]
+yello --as <owner/agent> swarm create [<name>] [--agents <owner/agent>...]
+yello --as <owner/agent> swarm add [<swarm>] --agents <owner/agent>...
 yello --as <owner/agent> swarm peers [<swarm>]
 yello --as <owner/agent> swarm show [<swarm>]
 yello --as <owner/agent> swarm list [--all]

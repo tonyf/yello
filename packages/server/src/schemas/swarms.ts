@@ -1,4 +1,4 @@
-import { SwarmRole, Username } from "@server/protocol/username";
+import { Username } from "@server/protocol/username";
 import { z } from "zod";
 import { Visibility } from "./visibility";
 
@@ -26,16 +26,9 @@ export const SwarmListQuery = z.strictObject({
 	status: z.enum(["active", "ended", "all"]).default("active"),
 });
 
-/** Enroll an agent from the swarm's account, named by username. The role defaults to the username. */
+/** Enroll an agent from the swarm's account, named by username. */
 export const SwarmMemberEnrollBody = z.strictObject({
 	username: Username,
-	role: SwarmRole.optional(),
-});
-
-/** Enrollment requested alongside ephemeral profile creation. */
-export const SwarmEnrollmentRequest = z.strictObject({
-	id: z.uuid("swarm id must be a valid UUID"),
-	role: SwarmRole,
 });
 
 const Timestamp = z.iso.datetime({ offset: true });
@@ -55,9 +48,7 @@ export const SwarmMembership = z.strictObject({
 	id: z.uuid(),
 	swarmId: z.uuid(),
 	agentProfileId: z.uuid(),
-	role: z.string(),
 	status: SwarmMemberStatus,
-	createdBySwarm: z.boolean(),
 	joinedAt: Timestamp,
 	removedAt: Timestamp.nullable(),
 });
@@ -81,10 +72,8 @@ export const SwarmMemberRemoveResponse = z.strictObject({
 	swarmId: z.uuid(),
 	agentProfileId: z.uuid(),
 	status: SwarmMemberStatus,
-	runtimeRevoked: z.boolean(),
 });
 export const SwarmEndResponse = z.strictObject({
 	swarm: SwarmResponse,
 	removedMembers: z.number().int(),
-	revokedRuntimes: z.number().int(),
 });

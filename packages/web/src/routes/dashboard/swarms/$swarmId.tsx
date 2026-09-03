@@ -170,7 +170,7 @@ export function SwarmDetailPage() {
 											>
 												<MessageSquareIcon className="size-4 text-muted-foreground" />
 												<span className="font-mono">
-													{a?.role ?? chat.agentA.username} ↔ {b?.role ?? chat.agentB.username}
+													{a?.handle ?? chat.agentA.handle} ↔ {b?.handle ?? chat.agentB.handle}
 												</span>
 											</Link>
 										</li>
@@ -187,9 +187,7 @@ export function SwarmDetailPage() {
 					<AlertDialogHeader>
 						<AlertDialogTitle>Remove {confirmRemove?.handle}?</AlertDialogTitle>
 						<AlertDialogDescription>
-							{confirmRemove?.createdBySwarm
-								? "This agent was created by the swarm, so its runtime credentials are revoked and it stops immediately. Its profile and transcripts stay readable."
-								: "The agent leaves the swarm and keeps its credentials, profile, and transcripts."}
+							The agent leaves the swarm and keeps its credentials, profile, and transcripts.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -212,8 +210,7 @@ export function SwarmDetailPage() {
 					<AlertDialogHeader>
 						<AlertDialogTitle>End {swarm.name}?</AlertDialogTitle>
 						<AlertDialogDescription>
-							Every member is removed and the agent runtimes this swarm created are revoked. Their profiles and
-							transcripts stay readable. Existing agents keep their credentials.
+							Every member is removed. The agents keep their credentials, profiles, and transcripts.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

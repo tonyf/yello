@@ -10,7 +10,6 @@ import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/a
 import { allocateUsername } from "@server/features/agents/usernames";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { enrollSwarmMember, findSwarm, membershipRow } from "@server/features/swarms/swarms";
 import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { composeAgentHandle } from "@server/protocol/username";
@@ -135,7 +134,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireHuman,
 		describeRoute({
 			description:
-				"Create a private profile for an active runtime registered by the current human. The username is generated from the display name. Optionally enroll the new profile in a swarm.",
+				"Create a private profile for an active runtime registered by the current human. The username is generated from the display name.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -151,9 +150,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("json", EphemeralAgentBootstrapBody),
 		async (c) => {
 			const user = c.get("user");
-			const { agentId, name, swarm: enrollment } = c.req.valid("json");
+			const { agentId, name } = c.req.valid("json");
 			const now = new Date();
-			const [runtime, grants, existing, swarm] = await Promise.all([
+			const [runtime, grants, existing] = await Promise.all([
 				db.query.agentAuth.findFirst({
 					where: { id: { eq: agentId }, userId: { eq: user.id }, status: { eq: "active" } },
 					columns: { id: true, name: true, hostId: true },
@@ -165,15 +164,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				db.query.agentProfile.findFirst({
 					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
 				}),
-				enrollment ? findSwarm(db, enrollment.id) : null,
 			]);
 
 			if (!runtime) return c.json({ error: "Runtime not found" }, 404);
-			if (enrollment && swarm?.ownerUserId !== user.id) reject(404, "swarm_not_found", "Swarm not found");
-			if (existing) {
-				const membership = swarm?.members.find((member) => member.agentProfileId === existing.id);
-				return c.json({ ...existing, membership: membership ? membershipRow(membership) : null }, 200);
-			}
+			if (existing) return c.json(existing, 200);
 
 			const activeCapabilities = grants.filter(
 				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
@@ -185,7 +179,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Runtime capabilities are not an allowed workflow subset" }, 403);
 			}
 
-			// Profile, host grant consumption, and swarm enrollment commit together.
+			// Profile creation and host grant consumption commit together.
 			const displayName = name ?? runtime.name;
 			try {
 				const created = await db.transaction(async (tx) => {
@@ -210,15 +204,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						.update(schema.agentHost)
 						.set({ defaultCapabilities: "[]", updatedAt: now })
 						.where(eq(schema.agentHost.id, runtime.hostId));
-					if (!swarm || !enrollment) return { ...profile, membership: null };
-					const locked = await findSwarm(tx, swarm.id, true);
-					if (!locked) return reject(404, "swarm_not_found", "Swarm not found");
-					const { member } = await enrollSwarmMember(tx, locked, locked.members, {
-						agentProfileId: profile.id,
-						role: enrollment.role,
-						createdBySwarm: true,
-					});
-					return { ...profile, membership: member };
+					return profile;
 				});
 				return c.json(created, 201);
 			} catch (error) {
@@ -230,9 +216,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
 				});
 				if (existing?.kind === "ephemeral") {
-					const resolvedSwarm = enrollment ? await findSwarm(db, enrollment.id) : null;
-					const membership = resolvedSwarm?.members.find((member) => member.agentProfileId === existing.id);
-					return c.json({ ...existing, membership: membership ? membershipRow(membership) : null }, 200);
+					return c.json(existing, 200);
 				}
 				return reject(409, "username_conflict", "Username allocation collided; retry");
 			}
@@ -323,7 +307,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				{
 					...agent,
 					handle: composeAgentHandle(profile.user, agent.username, agent.userId),
-					swarms: profile.swarmMemberships.map(({ swarm, role }) => ({ ...swarm, role })),
+					swarms: profile.swarmMemberships.map(({ swarm }) => swarm),
 				},
 				200,
 			);

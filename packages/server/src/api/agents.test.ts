@@ -1,4 +1,3 @@
-import { reject } from "@server/http/errors";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -9,8 +8,6 @@ const mocks = vi.hoisted(() => ({
 	agentAuthFindFirst: vi.fn(),
 	grantFindMany: vi.fn(),
 	profileFindFirst: vi.fn(),
-	findSwarm: vi.fn(),
-	enrollSwarmMember: vi.fn(),
 	insert: vi.fn(),
 	transaction: vi.fn(),
 	update: vi.fn(),
@@ -36,12 +33,6 @@ vi.mock("@server/features/agents/agent-runtime-binding", () => ({
 	bindPersistentAgentRuntime: mocks.bindPersistentAgentRuntime,
 	denyEphemeralAgentRuntime: mocks.denyEphemeralAgentRuntime,
 	getPendingAgentApproval: mocks.getPendingAgentApproval,
-}));
-
-vi.mock("@server/features/swarms/swarms", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@server/features/swarms/swarms")>()),
-	findSwarm: mocks.findSwarm,
-	enrollSwarmMember: mocks.enrollSwarmMember,
 }));
 
 vi.mock("@server/features/auth", () => ({
@@ -280,10 +271,8 @@ describe("agent lifecycle routes", () => {
 			agentAuthId: newAgentAuthId,
 			visibility: "private",
 			kind: "ephemeral",
-			membership: null,
 		});
 		expect(mocks.transaction).toHaveBeenCalledOnce();
-		expect(mocks.enrollSwarmMember).not.toHaveBeenCalled();
 	});
 
 	it("returns the winning profile when concurrent bootstrap requests collide on the runtime", async () => {
@@ -315,7 +304,7 @@ describe("agent lifecycle routes", () => {
 		});
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ id: profileId, agentAuthId: newAgentAuthId, membership: null });
+		expect(await response.json()).toMatchObject({ id: profileId, agentAuthId: newAgentAuthId });
 	});
 
 	it("generates the ephemeral username from the requested display name", async () => {
@@ -342,102 +331,6 @@ describe("agent lifecycle routes", () => {
 				username: expect.stringMatching(/^checkout-investigator-[a-z2-9]{4}$/),
 			}),
 		);
-	});
-
-	it("enrolls a bootstrapped worker in the requested swarm inside the transaction", async () => {
-		const swarmId = "00000000-0000-4000-8000-000000000010";
-		const swarm = { id: swarmId, ownerUserId: mocks.userId, name: "checkout-fix", status: "active", members: [] };
-		const member = {
-			swarmId,
-			agentProfileId: profileId,
-			role: "parser",
-			status: "active" as const,
-			createdBySwarm: true,
-			joinedAt: new Date("2026-01-02T00:00:00.000Z"),
-		};
-		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
-		mocks.grantFindMany.mockResolvedValue(
-			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
-		);
-		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.findSwarm.mockResolvedValue(swarm);
-		mocks.insert.mockReturnValue({
-			values: () => ({ returning: async () => [{ ...profile, kind: "ephemeral" }] }),
-		});
-		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
-		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
-		mocks.enrollSwarmMember.mockResolvedValue({ member, created: true });
-
-		const response = await app.request("/ephemeral/bootstrap", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId, name: "Parser", swarm: { id: swarmId, role: "parser" } }),
-		});
-
-		expect(response.status).toBe(201);
-		expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(expect.anything(), swarm, [], {
-			agentProfileId: profileId,
-			role: "parser",
-			createdBySwarm: true,
-		});
-		expect(await response.json()).toMatchObject({
-			membership: { swarmId, role: "parser", createdBySwarm: true },
-		});
-	});
-
-	it("rolls back bootstrap when swarm enrollment is rejected", async () => {
-		const swarmId = "00000000-0000-4000-8000-000000000010";
-		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
-		mocks.grantFindMany.mockResolvedValue(
-			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
-		);
-		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.findSwarm.mockResolvedValue({
-			id: swarmId,
-			ownerUserId: mocks.userId,
-			name: "x",
-			status: "active",
-			members: [],
-		});
-		mocks.insert.mockReturnValue({
-			values: () => ({ returning: async () => [{ ...profile, kind: "ephemeral" }] }),
-		});
-		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
-		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle()));
-		mocks.enrollSwarmMember.mockImplementation(() =>
-			reject(409, "swarm_member_conflict", "The role is already assigned to an active member"),
-		);
-
-		const response = await app.request("/ephemeral/bootstrap", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId, swarm: { id: swarmId, role: "parser" } }),
-		});
-
-		expect(response.status).toBe(409);
-		expect(await response.json()).toEqual({
-			error: "swarm_member_conflict",
-			message: "The role is already assigned to an active member",
-		});
-	});
-
-	it("rejects bootstrap into a swarm the human does not own", async () => {
-		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
-		mocks.grantFindMany.mockResolvedValue([]);
-		mocks.profileFindFirst.mockResolvedValue(null);
-		mocks.findSwarm.mockResolvedValue(null);
-
-		const response = await app.request("/ephemeral/bootstrap", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				agentId: newAgentAuthId,
-				swarm: { id: "00000000-0000-4000-8000-000000000010", role: "parser" },
-			}),
-		});
-
-		expect(response.status).toBe(404);
-		expect(mocks.transaction).not.toHaveBeenCalled();
 	});
 
 	it("rejects silent bootstrap when a runtime has any non-default grant", async () => {
@@ -527,7 +420,6 @@ describe("agent lifecycle routes", () => {
 			swarmMemberships: [
 				{
 					swarm: { id: "00000000-0000-4000-8000-000000000010", name: "checkout-fix", status: "active" },
-					role: "coordinator",
 				},
 			],
 		});
@@ -545,7 +437,6 @@ describe("agent lifecycle routes", () => {
 					id: "00000000-0000-4000-8000-000000000010",
 					name: "checkout-fix",
 					status: "active",
-					role: "coordinator",
 				},
 			],
 		});

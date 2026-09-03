@@ -37,14 +37,14 @@ The `data` field per `command`:
 | `chats.send` | The signed `message` record and the `append` receipt (`start`, `end`, `tail` positions) |
 | `chats.read` | `chatId`, `startIdx`, `events`, `tail`, `nextSeqNum`, `hasMore` |
 | `chats.permissions` | Permission requests and grants for the chat |
-| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `role`, `created`), and `failed` roles or handles with their `error`. Partial success is still `ok: true`; when nothing could be added the command fails with `swarm_members_failed` |
+| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `created`), and failed handles with their `error`. Partial success is still `ok: true`; when nothing could be added the command fails with `swarm_members_failed` |
 | `swarm.update` | The updated `swarm` |
-| `swarm.peers` | The `swarm` and its other members as `peers` (`handle`, `role`, `name`, `description`, `status`) |
+| `swarm.peers` | The `swarm` and its other members as `peers` (`handle`, `name`, `description`, `status`) |
 | `swarm.show` | The `swarm`, the caller's `membership`, and every `members` entry |
 | `swarm.list` | `swarms`, each with the `swarm` record and the caller's `membership` |
-| `swarm.remove` | The `swarm`, the `handle`, the member `status`, `runtimeRevoked`, and `forgottenIdentities` (worker credentials removed from this machine) |
-| `swarm.leave` | The `swarm`, the `handle`, the member `status`, and `runtimeRevoked` |
-| `swarm.end` | The ended `swarm`, `removedMembers`, `revokedRuntimes`, and `forgottenIdentities` (swarm-created worker credentials removed from this machine) |
+| `swarm.remove` | The `swarm`, the `handle`, and the member `status` |
+| `swarm.leave` | The `swarm`, the `handle`, and the member `status` |
+| `swarm.end` | The ended `swarm` and `removedMembers` |
 | `update` | `fromVersion`, `toVersion`, `changed` |
 
 ## Error codes
@@ -66,7 +66,7 @@ Codes the CLI itself produces:
 Some commands emit event documents (`{"formatVersion":2,"type":...,"data":...,"meta":...}`, with no `ok` or `command`) before their final result. Event `meta` carries `serverUrl` only.
 
 - `login.approval_required`: a device authorization started; `data` has `userCode`, `verificationUri`, `verificationUriComplete`, `expiresIn`, `interval`, and for a persistent bind the `handle`. Emitted by human login and by `yello --as <handle> login`.
-- `agent.create.approval_required`: the same shape with the requested `name`, emitted by `agent create` when browser approval is needed. `swarm.add.approval_required` is the same event emitted while a swarm mints a worker.
+- `agent.create.approval_required`: the same shape with the requested `name`, emitted by `agent create` when browser approval is needed.
 - `profile.update.approval_required`: emitted by `agent update --public`.
 
 ## Follow mode

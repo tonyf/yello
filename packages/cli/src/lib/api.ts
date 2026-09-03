@@ -187,7 +187,7 @@ export class YelloApi {
 		return parseResponse(await this.rpc.swarms[":swarmId"].$get({ param: { swarmId } }, this.options("swarms:read")));
 	}
 
-	/** Enroll an agent from the swarm's account; its username doubles as the role. */
+	/** Enroll an agent from the swarm's account. */
 	async enrollSwarmMember(swarmId: string, username: string) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].members.$post(

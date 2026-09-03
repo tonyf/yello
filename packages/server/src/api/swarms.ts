@@ -5,13 +5,7 @@ import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { randomSuffix } from "@server/features/agents/usernames";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
-import {
-	enrollSwarmMember,
-	loadSwarmForCaller,
-	memberQuery,
-	memberView,
-	revokeCreatedAgents,
-} from "@server/features/swarms/swarms";
+import { enrollSwarmMember, loadSwarmForCaller, memberQuery, memberView } from "@server/features/swarms/swarms";
 import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
@@ -83,7 +77,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						.values({
 							swarmId: swarm.id,
 							agentProfileId: agent.id,
-							role: agent.username,
 						})
 						.returning();
 					if (!membership) throw new Error("Unable to enroll swarm creator");
@@ -242,8 +235,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!agent) return reject(404, "agent_not_found", "The swarm owner has no live agent with that username");
 				const enrolled = await enrollSwarmMember(tx, loaded.swarm, loaded.members, {
 					agentProfileId: agent.id,
-					role: body.role ?? body.username,
-					createdBySwarm: false,
 				});
 				return { ...enrolled, agent };
 			});
@@ -274,7 +265,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: `Requires capability ${AGENT_CAPABILITY.swarmsManage}` }, 403);
 			}
 			const status = isSelf ? ("left" as const) : ("removed" as const);
-			const runtimeRevoked = await db.transaction(async (tx) => {
+			await db.transaction(async (tx) => {
 				const loaded = await loadSwarmForCaller(
 					tx,
 					swarmId,
@@ -290,9 +281,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.update(schema.swarmMember)
 					.set({ status, removedAt: new Date() })
 					.where(eq(schema.swarmMember.id, target.id));
-				return (await revokeCreatedAgents(tx, [target])) > 0;
 			});
-			return c.json({ swarmId, agentProfileId, status, runtimeRevoked }, 200);
+			return c.json({ swarmId, agentProfileId, status }, 200);
 		},
 	)
 
@@ -300,7 +290,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:swarmId/end",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
 		describeRoute({
-			description: "End a swarm: remove every member and revoke the agent runtimes the swarm created.",
+			description: "End a swarm and remove every member.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -332,8 +322,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
 				if (!swarm) throw new Error("Unable to end swarm");
-				const revokedRuntimes = await revokeCreatedAgents(tx, active);
-				return { swarm, removedMembers: active.length, revokedRuntimes };
+				return { swarm, removedMembers: active.length };
 			});
 			return c.json(result, 200);
 		},

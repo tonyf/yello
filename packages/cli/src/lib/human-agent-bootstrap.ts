@@ -74,7 +74,6 @@ export async function prepareAgentHost(options: PrepareAgentHostOptions): Promis
 export type BootstrapOptions = {
 	/** Display name; the server derives the generated username from it. */
 	name?: string;
-	swarm?: { id: string; role: string };
 };
 
 export async function bootstrapPrivateAgent(
@@ -89,7 +88,6 @@ export async function bootstrapPrivateAgent(
 		body: JSON.stringify({
 			agentId,
 			...(options.name ? { name: options.name } : {}),
-			...(options.swarm ? { swarm: options.swarm } : {}),
 		}),
 	});
 	if (!response.ok) await throwResponse(response, "Unable to create the private agent profile.");

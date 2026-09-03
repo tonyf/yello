@@ -6,7 +6,7 @@ import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { composeAgentHandle } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 export const MAX_SWARM_MEMBERS = 32;
 
@@ -16,7 +16,7 @@ type Database = typeof db | DbTransaction;
 export const memberQuery = {
 	with: {
 		agent: {
-			columns: { id: true, username: true, name: true, description: true, kind: true, agentAuthId: true },
+			columns: { id: true, username: true, name: true, description: true },
 			with: { user: { columns: { id: true, username: true } } },
 		},
 	},
@@ -88,13 +88,12 @@ export async function loadSwarmForCaller(database: Database, swarmId: string, ca
 	};
 }
 
-type EnrollInput = { agentProfileId: string; role: string; createdBySwarm: boolean };
+type EnrollInput = { agentProfileId: string };
 
 /**
- * Enroll a profile the swarm owner controls. Idempotent for an active member
- * that already holds the role; the partial unique indexes reject every other
- * overlap, so no pre-checks are needed beyond the member limit. Call with a
- * swarm loaded under lock.
+ * Enroll a profile the swarm owner controls. An active membership is
+ * idempotent. Call with a swarm loaded under lock so the member limit is based
+ * on committed state.
  */
 export async function enrollSwarmMember(
 	database: Database,
@@ -105,10 +104,7 @@ export async function enrollSwarmMember(
 	if (swarm.status !== "active") reject(409, "swarm_ended", "Swarm has ended");
 	const existing = members.find((member) => member.agentProfileId === input.agentProfileId);
 	if (existing?.status === "active") {
-		if (existing.role === input.role) {
-			return { member: membershipRow(existing), created: false };
-		}
-		reject(409, "swarm_member_conflict", "Agent is already an active member with a different role");
+		return { member: membershipRow(existing), created: false };
 	}
 	const activeMembers = members.filter((member) => member.status === "active").length;
 	if (activeMembers >= MAX_SWARM_MEMBERS) {
@@ -127,30 +123,6 @@ export async function enrollSwarmMember(
 		return { member, created: true };
 	} catch (error) {
 		if (!isUniqueViolation(error)) throw error;
-		return reject(409, "swarm_member_conflict", "The role is already assigned to an active member");
+		return reject(409, "swarm_member_conflict", "Agent membership changed concurrently; retry");
 	}
-}
-
-/**
- * Revoke the runtimes of ephemeral agents the swarm created, in the same
- * transaction as the membership change so neither commits without the other.
- * Agent Auth's revoke endpoint lets an agent revoke only itself, so this
- * applies the same row changes directly; the profiles stay (they have a
- * membership) and query-time filtering hides them. Returns the runtime count.
- */
-export async function revokeCreatedAgents(database: Database, members: LoadedMember[]): Promise<number> {
-	const ids = members
-		.filter((member) => member.createdBySwarm && member.agent.kind === "ephemeral")
-		.flatMap((member) => (member.agent.agentAuthId ? [member.agent.agentAuthId] : []));
-	if (ids.length === 0) return 0;
-	const now = new Date();
-	await database
-		.update(schema.agentAuth)
-		.set({ status: "revoked", publicKey: "", kid: null, updatedAt: now })
-		.where(and(inArray(schema.agentAuth.id, ids), ne(schema.agentAuth.status, "revoked")));
-	await database
-		.update(schema.agentCapabilityGrant)
-		.set({ status: "revoked", updatedAt: now })
-		.where(and(inArray(schema.agentCapabilityGrant.agentId, ids), ne(schema.agentCapabilityGrant.status, "revoked")));
-	return ids.length;
 }

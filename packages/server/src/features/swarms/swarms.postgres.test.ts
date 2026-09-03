@@ -1,6 +1,5 @@
-import { generateKeypair, signAgentJWT } from "@auth/agent";
+import { generateKeypair } from "@auth/agent";
 import { count, eq } from "drizzle-orm";
-import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Keep the integration test on the real Agent Auth plugin. Username validation
@@ -19,15 +18,10 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 	let schema: typeof import("@server/db/schema");
 	let findSwarm: typeof import("./swarms")["findSwarm"];
 	let enrollSwarmMember: typeof import("./swarms")["enrollSwarmMember"];
-	let revokeCreatedAgents: typeof import("./swarms")["revokeCreatedAgents"];
 	let liveAgentProfileFilter: typeof import("@server/features/agents/agent-profile-lifecycle")["liveAgentProfileFilter"];
 	let listAccessibleChats: typeof import("@server/features/chat/list-chats")["listAccessibleChats"];
-	let requireAuth: typeof import("@server/features/auth/middleware")["requireAuth"];
-	let setupAuth: typeof import("@server/features/auth/middleware")["setupAuth"];
 
 	const baseUrl = "http://swarm-postgres.test";
-	const issuer = `${baseUrl}/api/auth`;
-	const probeUrl = `${baseUrl}/probe`;
 	const userId = "20000000-0000-4000-8000-000000000001";
 
 	beforeAll(async () => {
@@ -38,10 +32,9 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		process.env.WEB_URL = baseUrl;
 		({ db, dbPool } = await import("@server/db"));
 		schema = await import("@server/db/schema");
-		({ findSwarm, enrollSwarmMember, revokeCreatedAgents } = await import("./swarms"));
+		({ findSwarm, enrollSwarmMember } = await import("./swarms"));
 		({ liveAgentProfileFilter } = await import("@server/features/agents/agent-profile-lifecycle"));
 		({ listAccessibleChats } = await import("@server/features/chat/list-chats"));
-		({ requireAuth, setupAuth } = await import("@server/features/auth/middleware"));
 	}, 30_000);
 
 	async function clean() {
@@ -100,14 +93,12 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		return swarm;
 	}
 
-	async function enrollLocked(swarmId: string, agentProfileId: string, role: string) {
+	async function enrollLocked(swarmId: string, agentProfileId: string) {
 		return db.transaction(async (tx) => {
 			const swarm = await findSwarm(tx, swarmId, true);
 			if (!swarm) throw new Error("Swarm fixture disappeared");
 			return enrollSwarmMember(tx, swarm, swarm.members, {
 				agentProfileId,
-				role,
-				createdBySwarm: false,
 			});
 		});
 	}
@@ -118,10 +109,9 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			Array.from({ length: 33 }, (_, index) => createProfile(`worker-${index.toString().padStart(2, "0")}`)),
 		);
 		await db.insert(schema.swarmMember).values(
-			profiles.slice(0, 31).map((profile, index) => ({
+			profiles.slice(0, 31).map((profile) => ({
 				swarmId: swarm.id,
 				agentProfileId: profile.id,
-				role: `role-${index}`,
 			})),
 		);
 		const candidateA = profiles[31];
@@ -129,8 +119,8 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		if (!candidateA || !candidateB) throw new Error("Unable to create capacity candidates");
 
 		const results = await Promise.allSettled([
-			enrollLocked(swarm.id, candidateA.id, "candidate-a"),
-			enrollLocked(swarm.id, candidateB.id, "candidate-b"),
+			enrollLocked(swarm.id, candidateA.id),
+			enrollLocked(swarm.id, candidateB.id),
 		]);
 
 		expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
@@ -164,7 +154,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 				.where(eq(schema.swarm.id, swarm.id));
 		});
 		await endLocked;
-		const enrolling = enrollLocked(swarm.id, candidate.id, "late-worker");
+		const enrolling = enrollLocked(swarm.id, candidate.id);
 		releaseEnd?.();
 
 		await ending;
@@ -175,28 +165,25 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		expect(membership).toBeUndefined();
 	}, 30_000);
 
-	it("enforces active role uniqueness and allows membership in several swarms", async () => {
-		const [swarmA, swarmB, profileA, profileB] = await Promise.all([
+	it("allows a profile in several swarms but only once in each swarm", async () => {
+		const [swarmA, swarmB, profile] = await Promise.all([
 			createSwarm("constraints-a"),
 			createSwarm("constraints-b"),
 			createProfile("profile-a"),
-			createProfile("profile-b"),
 		]);
 		await db.insert(schema.swarmMember).values({
 			swarmId: swarmA.id,
-			agentProfileId: profileA.id,
-			role: "shared-role",
+			agentProfileId: profile.id,
 		});
 
 		await expect(
 			db.insert(schema.swarmMember).values({
 				swarmId: swarmA.id,
-				agentProfileId: profileB.id,
-				role: "shared-role",
+				agentProfileId: profile.id,
 			}),
 		).rejects.toMatchObject({ cause: { errno: "23505" } });
 		await expect(
-			db.insert(schema.swarmMember).values({ swarmId: swarmB.id, agentProfileId: profileA.id, role: "other-role" }),
+			db.insert(schema.swarmMember).values({ swarmId: swarmB.id, agentProfileId: profile.id }),
 		).resolves.toBeDefined();
 	}, 30_000);
 
@@ -304,24 +291,20 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			{
 				swarmId: historicalSwarm.id,
 				agentProfileId: agentA.id,
-				role: "coordinator",
 			},
 			{
 				swarmId: historicalSwarm.id,
 				agentProfileId: agentB.id,
-				role: "historical-worker",
 				status: "removed",
 				removedAt: new Date(),
 			},
 			{
 				swarmId: secondSwarm.id,
 				agentProfileId: agentA.id,
-				role: "coordinator",
 			},
 			{
 				swarmId: secondSwarm.id,
 				agentProfileId: agentB.id,
-				role: "current-worker",
 			},
 		]);
 		if (!sharedChat) throw new Error("Unable to create shared chat fixture");
@@ -334,87 +317,5 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 
 		expect(historicalChats.map(({ id }) => id)).toEqual([sharedChat.id]);
 		expect(secondSwarmChats.map(({ id }) => id)).toEqual([sharedChat.id]);
-	}, 30_000);
-
-	it("rejects a swarm-created worker credential after revocation", async () => {
-		const now = new Date();
-		const hostId = "swarm-auth-host";
-		const runtimeId = "20000000-0000-4000-8000-000000000002";
-		const profileId = "20000000-0000-4000-8000-000000000003";
-		const keypair = await generateKeypair();
-		await db.insert(schema.agentHost).values({
-			id: hostId,
-			name: "Swarm auth host",
-			userId,
-			status: "active",
-			createdAt: now,
-			updatedAt: now,
-		});
-		await db.insert(schema.agentAuth).values({
-			id: runtimeId,
-			name: "Swarm worker",
-			userId,
-			hostId,
-			status: "active",
-			mode: "delegated",
-			publicKey: JSON.stringify(keypair.publicKey),
-			kid: keypair.publicKey.kid,
-			createdAt: now,
-			updatedAt: now,
-		});
-		await db.insert(schema.agentCapabilityGrant).values({
-			agentId: runtimeId,
-			capability: "profile:read",
-			status: "active",
-			createdAt: now,
-			updatedAt: now,
-		});
-		const [profile] = await db
-			.insert(schema.agentProfile)
-			.values({
-				id: profileId,
-				name: "Swarm worker",
-				username: "swarm-worker",
-				kind: "ephemeral",
-				visibility: "private",
-				userId,
-				agentAuthId: runtimeId,
-				createdAt: now,
-				updatedAt: now,
-			})
-			.returning();
-		const swarm = await createSwarm("revocation");
-		const [membership] = await db
-			.insert(schema.swarmMember)
-			.values({
-				swarmId: swarm.id,
-				agentProfileId: profileId,
-				role: "worker",
-				createdBySwarm: true,
-			})
-			.returning();
-		if (!profile || !membership) throw new Error("Unable to create revocation fixture");
-
-		const app = new Hono()
-			.use("*", setupAuth)
-			.use("*", requireAuth)
-			.get("/probe", (c) => c.json({ ok: true }));
-		async function authenticatedRequest() {
-			const jwt = await signAgentJWT({
-				agentKeypair: keypair,
-				agentId: runtimeId,
-				audience: issuer,
-				capabilities: ["profile:read"],
-			});
-			return app.request(probeUrl, { headers: { authorization: `Bearer ${jwt}` } });
-		}
-
-		expect((await authenticatedRequest()).status).toBe(200);
-		await db.transaction(async (tx) => {
-			await revokeCreatedAgents(tx, [
-				{ ...membership, agent: { ...profile, user: { id: userId, username: "swarm-test-owner" } } },
-			]);
-		});
-		expect((await authenticatedRequest()).status).toBe(401);
 	}, 30_000);
 });

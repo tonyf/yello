@@ -54,16 +54,14 @@ const swarms: SwarmSummary[] = [
 
 const members: SwarmMember[] = [
 	{
-		id: "member-orchestrator",
+		id: "member-manager",
 		swarmId: "00000000-0000-4000-8000-000000000010",
-		agentProfileId: "profile-orchestrator",
-		handle: "tony/orchestrator-k7q2",
-		username: "orchestrator-k7q2",
-		name: "Orchestrator",
+		agentProfileId: "profile-manager",
+		handle: "tony/manager-k7q2",
+		username: "manager-k7q2",
+		name: "Manager",
 		description: "Coordinating the checkout fix",
-		role: "orchestrator",
 		status: "active",
-		createdBySwarm: false,
 		joinedAt: "2026-09-01T18:45:00.000Z",
 		removedAt: null,
 	},
@@ -75,9 +73,7 @@ const members: SwarmMember[] = [
 		username: "parser-x9q2",
 		name: "Parser",
 		description: null,
-		role: "parser",
 		status: "active",
-		createdBySwarm: true,
 		joinedAt: "2026-09-01T18:46:00.000Z",
 		removedAt: null,
 	},
@@ -106,12 +102,11 @@ describe("swarms table", () => {
 });
 
 describe("swarm members table", () => {
-	test("shows handles and roles, and offers removal for every active member", () => {
+	test("shows handles and offers removal for every active member", () => {
 		const onRemove = vi.fn();
 		render(<SwarmMembersTable canManage members={members} onRemove={onRemove} />);
-		expect(screen.getByText("tony/orchestrator-k7q2")).toBeInTheDocument();
+		expect(screen.getByText("tony/manager-k7q2")).toBeInTheDocument();
 		expect(screen.getByText("tony/parser-x9q2")).toBeInTheDocument();
-		expect(screen.getByText("orchestrator")).toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
 	});
 

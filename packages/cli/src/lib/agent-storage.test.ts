@@ -126,7 +126,7 @@ describe("agent credential storage", () => {
 			storage.setAuthorizedIdentity("tony/parser", server, connection, {
 				profileId: "profile-a",
 				name: "Parser",
-				swarms: [{ id: "swarm-a", name: "checkout", role: "parser" }],
+				swarms: [{ id: "swarm-a", name: "checkout" }],
 			});
 
 			const moved = storage.moveIdentity("tony/parser", "anthony/parser", server, "profile-a");
@@ -136,7 +136,7 @@ describe("agent credential storage", () => {
 				agentId: "agent-a",
 				profileId: "profile-a",
 				handle: "anthony/parser",
-				swarms: [{ id: "swarm-a", name: "checkout", role: "parser" }],
+				swarms: [{ id: "swarm-a", name: "checkout" }],
 			});
 			expect(storage.getIdentity("anthony/parser", server)).toEqual(moved);
 			expect(await storage.getAgentConnection("agent-a")).toEqual(connection);

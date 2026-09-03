@@ -64,7 +64,7 @@ async function runAgentWhoami(pretty: boolean): Promise<void> {
 			["Agent ID", runtime.agent.id],
 			["Kind", runtime.agent.kind],
 			["Status", status.status],
-			["Swarms", runtime.agent.swarms.map((swarm) => `${swarm.name} (${swarm.role})`).join(", ") || dim("none")],
+			["Swarms", runtime.agent.swarms.map((swarm) => swarm.name).join(", ") || dim("none")],
 		]);
 		console.log(`\n${bold("Capabilities")}`);
 		if (capabilities.length === 0) console.log(dim("  none"));

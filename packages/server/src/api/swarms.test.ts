@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 	profileFindFirst: vi.fn(),
 	loadSwarmForCaller: vi.fn(),
 	enrollSwarmMember: vi.fn(),
-	revokeCreatedAgents: vi.fn(),
 }));
 
 vi.mock("@server/db", () => ({
@@ -49,14 +48,13 @@ vi.mock("@server/features/swarms/swarms", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@server/features/swarms/swarms")>()),
 	loadSwarmForCaller: mocks.loadSwarmForCaller,
 	enrollSwarmMember: mocks.enrollSwarmMember,
-	revokeCreatedAgents: mocks.revokeCreatedAgents,
 }));
 
 import { reject } from "@server/http/errors";
 import app from "./swarms";
 
 const swarmId = "00000000-0000-4000-8000-000000000010";
-const coordinatorId = "00000000-0000-4000-8000-000000000002";
+const managerId = "00000000-0000-4000-8000-000000000002";
 const workerId = "00000000-0000-4000-8000-000000000003";
 const swarm = {
 	id: swarmId,
@@ -72,8 +70,6 @@ function member(overrides: Record<string, unknown> = {}) {
 		id: "member-worker",
 		swarmId,
 		agentProfileId: workerId,
-		role: "parser",
-		createdBySwarm: true,
 		status: "active",
 		joinedAt: new Date("2026-01-02T00:00:00.000Z"),
 		removedAt: null,
@@ -90,28 +86,24 @@ function member(overrides: Record<string, unknown> = {}) {
 	};
 }
 
-const coordinator = member({
-	id: "member-coordinator",
-	agentProfileId: coordinatorId,
-	role: "coordinator-k7q2",
-	createdBySwarm: false,
+const manager = member({
+	id: "member-manager",
+	agentProfileId: managerId,
 	agent: {
 		...member().agent,
-		id: coordinatorId,
-		username: "coordinator-k7q2",
-		name: "Coordinator",
-		agentAuthId: "runtime-coordinator",
+		id: managerId,
+		username: "manager-k7q2",
+		name: "Manager",
+		agentAuthId: "runtime-manager",
 	},
 });
 
 function loaded(overrides: Record<string, unknown> = {}) {
-	return { swarm, members: [coordinator, member()], membership: null, canManage: true, ...overrides };
+	return { swarm, members: [manager, member()], membership: null, canManage: true, ...overrides };
 }
 
 function actAs(agentId: string | null, grants = ["swarms:read", "swarms:manage"]) {
-	mocks.agent = agentId
-		? { id: agentId, userId: mocks.userId, username: "coordinator-k7q2", organizationId: null }
-		: null;
+	mocks.agent = agentId ? { id: agentId, userId: mocks.userId, username: "manager-k7q2", organizationId: null } : null;
 	mocks.grants = grants;
 }
 
@@ -151,13 +143,12 @@ function patch(path: string, body: unknown) {
 describe("swarm routes", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
-		actAs(coordinatorId);
+		actAs(managerId);
 		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle().handle));
-		mocks.revokeCreatedAgents.mockResolvedValue(0);
 	});
 
 	it("creates a swarm and enrolls an agent caller as a member", async () => {
-		const tx = transactionHandle(swarm, [swarm, coordinator]);
+		const tx = transactionHandle(swarm, [swarm, manager]);
 		mocks.transaction.mockImplementation(async (operation) => operation(tx.handle));
 
 		const response = await post("/", { name: "checkout-fix" });
@@ -171,12 +162,11 @@ describe("swarm routes", () => {
 		});
 		expect(tx.values).toHaveBeenNthCalledWith(2, {
 			swarmId,
-			agentProfileId: coordinatorId,
-			role: "coordinator-k7q2",
+			agentProfileId: managerId,
 		});
 		expect(await response.json()).toMatchObject({
 			swarm: { name: "checkout-fix" },
-			membership: { role: "coordinator-k7q2" },
+			membership: { agentProfileId: managerId },
 		});
 	});
 
@@ -203,7 +193,7 @@ describe("swarm routes", () => {
 	});
 
 	it("requires swarms:manage to create", async () => {
-		actAs(coordinatorId, ["swarms:read"]);
+		actAs(managerId, ["swarms:read"]);
 		expect((await post("/")).status).toBe(403);
 	});
 
@@ -218,13 +208,13 @@ describe("swarm routes", () => {
 	it("lists an agent's memberships by swarm status, reaching ended swarms beyond the active filter", async () => {
 		const ended = { ...swarm, id: "ended", status: "ended" };
 		mocks.memberFindMany.mockResolvedValue([
-			{ ...coordinator, agent: undefined, swarm },
-			{ ...coordinator, agent: undefined, status: "removed", swarm: ended },
+			{ ...manager, agent: undefined, swarm },
+			{ ...manager, agent: undefined, status: "removed", swarm: ended },
 		]);
 
 		const active = await (await app.request("/")).json();
 		expect(active.swarms).toHaveLength(1);
-		expect(active.swarms[0]).toMatchObject({ swarm: { id: swarmId }, membership: { role: "coordinator-k7q2" } });
+		expect(active.swarms[0]).toMatchObject({ swarm: { id: swarmId }, membership: { agentProfileId: managerId } });
 		expect(mocks.memberFindMany.mock.calls[0]?.[0]).toMatchObject({ where: { status: { eq: "active" } } });
 
 		const all = await (await app.request("/?status=all")).json();
@@ -248,16 +238,13 @@ describe("swarm routes", () => {
 		expect(mocks.loadSwarmForCaller).toHaveBeenCalledWith(expect.anything(), swarmId, expect.anything());
 		expect(await response.json()).toMatchObject({
 			swarm,
-			members: [
-				{ handle: "tony/coordinator-k7q2", role: "coordinator-k7q2" },
-				{ handle: "tony/parser-x9q2", role: "parser", name: "Parser", createdBySwarm: true },
-			],
+			members: [{ handle: "tony/manager-k7q2" }, { handle: "tony/parser-x9q2", name: "Parser" }],
 			canManage: true,
 		});
 	});
 
 	it("does not advertise management to a member without swarms:manage", async () => {
-		actAs(coordinatorId, ["swarms:read"]);
+		actAs(managerId, ["swarms:read"]);
 		mocks.loadSwarmForCaller.mockResolvedValue(loaded());
 
 		const response = await app.request(`/${swarmId}`);
@@ -335,7 +322,7 @@ describe("swarm routes", () => {
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
 			mocks.profileFindFirst.mockResolvedValue(profile);
 			mocks.enrollSwarmMember.mockResolvedValue({
-				member: { ...member({ agentProfileId: "front-desk-id", role: "front-desk" }), agent: undefined },
+				member: { ...member({ agentProfileId: "front-desk-id" }), agent: undefined },
 				created: true,
 			});
 
@@ -345,12 +332,10 @@ describe("swarm routes", () => {
 			expect(mocks.loadSwarmForCaller).toHaveBeenCalledWith(expect.anything(), swarmId, expect.anything(), true);
 			expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(expect.anything(), swarm, expect.any(Array), {
 				agentProfileId: "front-desk-id",
-				role: "front-desk",
-				createdBySwarm: false,
 			});
 			expect(await response.json()).toMatchObject({
 				created: true,
-				member: { handle: "tony/front-desk", role: "front-desk", name: "Front desk" },
+				member: { handle: "tony/front-desk", name: "Front desk" },
 			});
 		});
 
@@ -368,32 +353,27 @@ describe("swarm routes", () => {
 	});
 
 	describe("removal", () => {
-		it("lets a member leave with the read capability and revokes its swarm-created runtime", async () => {
+		it("lets a member leave with the read capability", async () => {
 			actAs(workerId, ["swarms:read"]);
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded({ canManage: false }));
-			mocks.revokeCreatedAgents.mockResolvedValue(1);
 			const response = await app.request(`/${swarmId}/members/${workerId}`, { method: "DELETE" });
 			expect(response.status).toBe(200);
 			expect(await response.json()).toEqual({
 				swarmId,
 				agentProfileId: workerId,
 				status: "left",
-				runtimeRevoked: true,
 			});
-			expect(mocks.revokeCreatedAgents).toHaveBeenCalledWith(expect.anything(), [
-				expect.objectContaining({ agentProfileId: workerId }),
-			]);
 		});
 
 		it("stops a nonmember from removing someone else", async () => {
 			actAs(workerId);
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded({ canManage: false }));
-			const response = await app.request(`/${swarmId}/members/${coordinatorId}`, { method: "DELETE" });
+			const response = await app.request(`/${swarmId}/members/${managerId}`, { method: "DELETE" });
 			expect(response.status).toBe(403);
 		});
 
 		it("requires swarms:manage to remove another member", async () => {
-			actAs(coordinatorId, ["swarms:read"]);
+			actAs(managerId, ["swarms:read"]);
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
 			const response = await app.request(`/${swarmId}/members/${workerId}`, { method: "DELETE" });
 			expect(response.status).toBe(403);
@@ -401,7 +381,7 @@ describe("swarm routes", () => {
 		});
 
 		it("reports a member that is not active", async () => {
-			mocks.loadSwarmForCaller.mockResolvedValue(loaded({ members: [coordinator, member({ status: "removed" })] }));
+			mocks.loadSwarmForCaller.mockResolvedValue(loaded({ members: [manager, member({ status: "removed" })] }));
 			const response = await app.request(`/${swarmId}/members/${workerId}`, { method: "DELETE" });
 			expect(response.status).toBe(404);
 			expect(await response.json()).toMatchObject({ error: "member_not_found" });
@@ -410,16 +390,9 @@ describe("swarm routes", () => {
 		it("lets the account owner remove any active member", async () => {
 			actAs(null);
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
-			const response = await app.request(`/${swarmId}/members/${coordinatorId}`, { method: "DELETE" });
+			const response = await app.request(`/${swarmId}/members/${managerId}`, { method: "DELETE" });
 			expect(response.status).toBe(200);
-			expect(await response.json()).toMatchObject({ agentProfileId: coordinatorId, status: "removed" });
-		});
-
-		it("fails the request when revocation fails, so the removal rolls back with it", async () => {
-			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
-			mocks.revokeCreatedAgents.mockRejectedValue(new Error("db down"));
-			const response = await app.request(`/${swarmId}/members/${workerId}`, { method: "DELETE" });
-			expect(response.status).toBe(500);
+			expect(await response.json()).toMatchObject({ agentProfileId: managerId, status: "removed" });
 		});
 	});
 
@@ -431,21 +404,16 @@ describe("swarm routes", () => {
 			expect(await response.json()).toMatchObject({ error: "swarm_ended" });
 		});
 
-		it("removes every active member and revokes swarm-created workers in the same transaction", async () => {
+		it("removes every active member in the same transaction that ends the swarm", async () => {
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
 			const ended = { ...swarm, status: "ended" };
 			mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle(ended).handle));
-			mocks.revokeCreatedAgents.mockResolvedValue(1);
 
 			const response = await post(`/${swarmId}/end`);
 
 			expect(response.status).toBe(200);
-			expect(await response.json()).toEqual({ swarm: ended, removedMembers: 2, revokedRuntimes: 1 });
+			expect(await response.json()).toEqual({ swarm: ended, removedMembers: 2 });
 			expect(mocks.loadSwarmForCaller).toHaveBeenCalledWith(expect.anything(), swarmId, expect.anything(), true);
-			expect(mocks.revokeCreatedAgents).toHaveBeenCalledWith(expect.anything(), [
-				expect.objectContaining({ agentProfileId: coordinatorId }),
-				expect.objectContaining({ agentProfileId: workerId }),
-			]);
 		});
 
 		it("refuses callers who cannot manage the swarm", async () => {
@@ -453,7 +421,6 @@ describe("swarm routes", () => {
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded({ canManage: false }));
 			const response = await post(`/${swarmId}/end`);
 			expect(response.status).toBe(403);
-			expect(mocks.revokeCreatedAgents).not.toHaveBeenCalled();
 		});
 	});
 });

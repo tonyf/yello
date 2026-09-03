@@ -24,7 +24,6 @@ import { CliError } from "@/lib/json-output";
 export type IdentitySwarm = {
 	id: string;
 	name: string;
-	role: string;
 };
 
 /** Local credentials for one handle at one server. */

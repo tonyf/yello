@@ -15,9 +15,7 @@ const mocks = vi.hoisted(() => ({
 		username: "parser-x9q2",
 		name: "Parser",
 		description: null,
-		role: "parser",
 		status: "active",
-		createdBySwarm: true,
 		joinedAt: "2026-09-01T18:46:00.000Z",
 		removedAt: null,
 	},
@@ -84,10 +82,10 @@ describe("swarm member removal", () => {
 		mocks.remove.mockResolvedValue({});
 	});
 
-	test("explains revocation and lets the user cancel", () => {
+	test("explains removal and lets the user cancel", () => {
 		openRemovalConfirmation();
 
-		expect(screen.getByText(/runtime credentials are revoked/)).toBeInTheDocument();
+		expect(screen.getByText(/keeps its credentials/)).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

@@ -1945,7 +1945,7 @@ describe("CLI 0.2 process contract", () => {
 
 describe("swarm commands", () => {
 	const swarmId = "00000000-0000-4000-8000-000000000010";
-	const orchestrator = { ...profile("profile-self", "orchestrator-k7q2") };
+	const manager = { ...profile("profile-self", "manager-k7q2") };
 	const workerRuntimeId = "00000000-0000-4000-8000-000000000003";
 
 	function swarmRecord(status = "active") {
@@ -1961,80 +1961,34 @@ describe("swarm commands", () => {
 		};
 	}
 
-	function membership(agentProfileId: string, role: string, createdBySwarm = true) {
+	function membership(agentProfileId: string) {
 		return {
 			id: `member-${agentProfileId}`,
 			swarmId,
 			agentProfileId,
-			role,
 			status: "active",
-			createdBySwarm,
 			joinedAt: "2026-01-02T00:00:00.000Z",
 			removedAt: null,
 		};
 	}
 
-	function memberView(agentProfileId: string, handle: string, role: string, createdBySwarm = true) {
+	function memberView(agentProfileId: string, handle: string) {
 		return {
-			...membership(agentProfileId, role, createdBySwarm),
+			...membership(agentProfileId),
 			handle,
 			username: handle.split("/")[1],
-			name: role,
+			name: handle.split("/")[1],
 			description: null,
 		};
 	}
 
 	type SwarmFixtureState = {
 		serverUrl: string;
-		registeredRole: string | null;
-		registrationCount: number;
-		failRegistrationAt?: number;
+		selfAgent?: ReturnType<typeof profile>;
 		members: ReturnType<typeof memberView>[];
 		failedAgents: Set<string>;
 		requests: Array<{ method: string; path: string; body: Record<string, unknown> | null }>;
 	};
-
-	function currentSwarmWorker(state: SwarmFixtureState) {
-		if (!state.registeredRole) return null;
-		return {
-			...profile(`profile-${state.registeredRole}`, `${state.registeredRole}-x9q2`),
-			name: state.registeredRole,
-			agentAuthId: state.registrationCount === 1 ? workerRuntimeId : "00000000-0000-4000-8000-000000000099",
-		};
-	}
-
-	function registerSwarmWorker(state: SwarmFixtureState, body: Record<string, unknown> | null) {
-		state.registrationCount += 1;
-		if (state.registrationCount === state.failRegistrationAt) {
-			return json({ error: "registration_unavailable", message: "Registration is unavailable" }, 503);
-		}
-		state.registeredRole = String(body?.name ?? "worker").toLowerCase();
-		return json({
-			agent_id: state.registrationCount === 1 ? workerRuntimeId : "00000000-0000-4000-8000-000000000099",
-			host_id: "host-new",
-			name: state.registeredRole,
-			mode: "delegated",
-			status: "active",
-			agent_capability_grants: grants(),
-		});
-	}
-
-	function bootstrapSwarmWorker(state: SwarmFixtureState, body: Record<string, unknown> | null) {
-		const role = String((body?.swarm as { role?: string } | undefined)?.role ?? state.registeredRole);
-		const runtimeId = String(body?.agentId);
-		const profileId = `profile-${role}`;
-		const member = memberView(profileId, `alice/${role}-x9q2`, role);
-		state.members.push(member);
-		return json(
-			{
-				...profile(profileId, `${role}-x9q2`),
-				name: role,
-				agentAuthId: runtimeId,
-				membership: membership(profileId, role),
-			},
-			201,
-		);
-	}
 
 	async function handleSwarmFixture(request: Request, state: SwarmFixtureState): Promise<Response> {
 		const url = new URL(request.url);
@@ -2042,27 +1996,16 @@ describe("swarm commands", () => {
 			request.method === "GET" ? null : ((await request.json().catch(() => null)) as Record<string, unknown> | null);
 		state.requests.push({ method: request.method, path: url.pathname, body });
 		switch (`${request.method} ${url.pathname}`) {
-			case "GET /api/agents/self": {
-				const worker = currentSwarmWorker(state);
-				return worker
-					? json(worker)
-					: json({
-							...orchestrator,
-							swarms: [
-								{
-									id: swarmId,
-									name: "checkout-fix",
-									status: "active",
-									role: "orchestrator",
-								},
-							],
-						});
-			}
+			case "GET /api/agents/self":
+				return json({
+					...(state.selfAgent ?? manager),
+					swarms: [{ id: swarmId, name: "checkout-fix", status: "active" }],
+				});
 			case "GET /api/auth/agent/status":
 				return json({
 					agent_id: "auth-self",
 					host_id: "host-self",
-					name: "Orchestrator",
+					name: "Manager",
 					mode: "delegated",
 					status: "active",
 					agent_capability_grants: grants(),
@@ -2071,7 +2014,7 @@ describe("swarm commands", () => {
 				return json(
 					{
 						swarm: { ...swarmRecord(), name: (body?.name as string) ?? "swarm-q2mx" },
-						membership: membership("profile-self", "orchestrator", false),
+						membership: membership("profile-self"),
 					},
 					201,
 				);
@@ -2080,18 +2023,15 @@ describe("swarm commands", () => {
 					swarms: [
 						{
 							swarm: swarmRecord(),
-							membership: membership("profile-self", "orchestrator", false),
+							membership: membership("profile-self"),
 						},
 					],
 				});
 			case `GET /api/swarms/${swarmId}`:
 				return json({
 					swarm: swarmRecord(),
-					membership: membership("profile-self", "orchestrator", false),
-					members: [
-						memberView("profile-self", "alice/orchestrator-k7q2", "orchestrator", false),
-						...state.members,
-					],
+					membership: membership("profile-self"),
+					members: [memberView("profile-self", "alice/manager-k7q2"), ...state.members],
 					canManage: true,
 				});
 			case `PATCH /api/swarms/${swarmId}`:
@@ -2104,7 +2044,7 @@ describe("swarm commands", () => {
 						404,
 					);
 				}
-				const member = memberView("profile-front-desk", `alice/${username}`, username, false);
+				const member = memberView("profile-front-desk", `alice/${username}`);
 				state.members.push(member);
 				return json({ member, created: true }, 201);
 			}
@@ -2113,31 +2053,9 @@ describe("swarm commands", () => {
 					swarmId,
 					agentProfileId: "profile-parser",
 					status: "left",
-					runtimeRevoked: true,
 				});
 			case `POST /api/swarms/${swarmId}/end`:
-				return json({ swarm: swarmRecord("ended"), removedMembers: state.members.length + 1, revokedRuntimes: 1 });
-			case "GET /.well-known/agent-configuration":
-				return json({
-					version: "1",
-					provider_name: "Yello",
-					description: "test",
-					issuer: `${state.serverUrl}/api/auth`,
-					algorithms: ["EdDSA"],
-					modes: ["delegated"],
-					approval_methods: ["device_authorization"],
-					endpoints: { register: "/agent/register", status: "/agent/status" },
-				});
-			case "GET /api/auth/capability/list":
-				return json({ capabilities: capabilityDefinitions(), has_more: false });
-			case "GET /api/auth/get-session":
-				return json(humanSession());
-			case "POST /api/auth/host/create":
-				return json({ hostId: "host-new", default_capabilities: activeCapabilities, status: "active" });
-			case "POST /api/auth/agent/register":
-				return registerSwarmWorker(state, body);
-			case "POST /api/agents/ephemeral/bootstrap":
-				return bootstrapSwarmWorker(state, body);
+				return json({ swarm: swarmRecord("ended"), removedMembers: state.members.length + 1 });
 			default:
 				return json({ error: "not found" }, 404);
 		}
@@ -2146,8 +2064,6 @@ describe("swarm commands", () => {
 	async function swarmFixture() {
 		const state: SwarmFixtureState = {
 			serverUrl: "",
-			registeredRole: null,
-			registrationCount: 0,
 			members: [],
 			failedAgents: new Set(),
 			requests: [],
@@ -2158,28 +2074,18 @@ describe("swarm commands", () => {
 		return state;
 	}
 
-	async function orchestratorEnv(state: SwarmFixtureState, withHuman = true) {
+	async function managerEnv(state: SwarmFixtureState) {
 		const configDir = fixtureDir();
-		await seedAgent(configDir, state.serverUrl, "auth-self", "alice/orchestrator-k7q2");
-		if (withHuman) {
-			new FileHumanCredentialStorage(join(configDir, "credentials.json")).set(state.serverUrl, {
-				accessToken: "human-token",
-				tokenType: "Bearer",
-				expiresAt: "2026-09-07T12:00:00.000Z",
-			});
-		}
+		await seedAgent(configDir, state.serverUrl, "auth-self", "alice/manager-k7q2");
 		return { configDir, env: { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: state.serverUrl } };
 	}
 
-	test("swarm create mints workers by role, enrolls existing agents, and saves worker identities", async () => {
+	test("swarm create enrolls existing agents and caches the caller's membership", async () => {
 		const state = await swarmFixture();
-		const { configDir, env } = await orchestratorEnv(state);
+		const { configDir, env } = await managerEnv(state);
 
 		const result = await runCli(
-			asAgent(
-				["swarm", "create", "checkout-fix", "--roles", "parser", "--agents", "alice/front-desk"],
-				"alice/orchestrator-k7q2",
-			),
+			asAgent(["swarm", "create", "checkout-fix", "--agents", "alice/front-desk"], "alice/manager-k7q2"),
 			env,
 		);
 
@@ -2188,50 +2094,34 @@ describe("swarm commands", () => {
 			command: "swarm.create",
 			data: {
 				swarm: { id: swarmId, name: "checkout-fix" },
-				membership: { role: "orchestrator" },
-				members: [
-					{ role: "parser", handle: "alice/parser-x9q2", created: true },
-					{ role: "front-desk", handle: "alice/front-desk", created: true },
-				],
+				membership: { agentProfileId: "profile-self" },
+				members: [{ handle: "alice/front-desk", created: true }],
 				failed: [],
 			},
-			meta: { agent: { handle: "alice/orchestrator-k7q2" } },
+			meta: { agent: { handle: "alice/manager-k7q2" } },
 		});
 		expect(state.requests.find(({ path }) => path === "/api/swarms")?.body).toEqual({
 			name: "checkout-fix",
 			visibility: "private",
 		});
-		expect(state.requests.find(({ path }) => path === "/api/agents/ephemeral/bootstrap")?.body).toEqual({
-			agentId: workerRuntimeId,
-			name: "Parser",
-			swarm: { id: swarmId, role: "parser" },
-		});
-		expect(state.requests.find(({ path }) => path === "/api/auth/host/create")?.body).toMatchObject({
-			default_capabilities: expect.not.arrayContaining(["swarms:manage"]),
-		});
 		expect(state.requests.find(({ path }) => path === `/api/swarms/${swarmId}/members`)?.body).toEqual({
 			username: "front-desk",
 		});
 		const storage = new FileAgentStorage(stateFile(configDir));
-		expect(storage.getIdentity("alice/orchestrator-k7q2", state.serverUrl)?.swarms).toEqual([
-			{ id: swarmId, name: "checkout-fix", role: "orchestrator" },
+		expect(storage.getIdentity("alice/manager-k7q2", state.serverUrl)?.swarms).toEqual([
+			{ id: swarmId, name: "checkout-fix" },
 		]);
-		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toMatchObject({
-			agentId: workerRuntimeId,
-			swarms: [{ id: swarmId, name: "checkout-fix", role: "parser" }],
-			kind: "ephemeral",
-		});
 	});
 
 	test("swarm create reports partial member success without hiding failures", async () => {
 		const state = await swarmFixture();
 		state.failedAgents.add("missing");
-		const { env } = await orchestratorEnv(state);
+		const { env } = await managerEnv(state);
 
 		const result = await runCli(
 			asAgent(
 				["swarm", "create", "checkout-fix", "--agents", "alice/front-desk,alice/missing"],
-				"alice/orchestrator-k7q2",
+				"alice/manager-k7q2",
 			),
 			env,
 		);
@@ -2243,51 +2133,12 @@ describe("swarm commands", () => {
 		});
 	});
 
-	test("swarm create retains the first worker when a later role authorization fails", async () => {
-		const state = await swarmFixture();
-		state.failRegistrationAt = 2;
-		const { configDir, env } = await orchestratorEnv(state);
-
-		const result = await runCli(
-			asAgent(["swarm", "create", "checkout-fix", "--roles", "parser,reviewer"], "alice/orchestrator-k7q2"),
-			env,
-		);
-
-		expect(result.exitCode, result.stderr).toBe(0);
-		expect(JSON.parse(result.stdout).data).toMatchObject({
-			members: [{ role: "parser", handle: "alice/parser-x9q2", created: true }],
-			failed: [{ role: "reviewer" }],
-		});
-		const storage = new FileAgentStorage(stateFile(configDir));
-		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toMatchObject({ agentId: workerRuntimeId });
-		expect(await storage.getAgentConnection(workerRuntimeId)).not.toBeNull();
-		expect(storage.listIdentities(state.serverUrl).map(({ handle }) => handle)).toEqual([
-			"alice/orchestrator-k7q2",
-			"alice/parser-x9q2",
-		]);
-	});
-
-	test("swarm create checks subagent prerequisites before creating the swarm", async () => {
-		const state = await swarmFixture();
-		const { env } = await orchestratorEnv(state, false);
-
-		const result = await runCli(
-			asAgent(["swarm", "create", "checkout-fix", "--roles", "parser"], "alice/orchestrator-k7q2"),
-			env,
-		);
-
-		expect(result.exitCode).toBe(1);
-		expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "missing_human_session" } });
-		expect(state.requests.some(({ path }) => path === "/api/swarms")).toBe(false);
-		expect(state.requests.some(({ path }) => path === "/api/auth/agent/register")).toBe(false);
-	});
-
 	test("swarm update changes visibility", async () => {
 		const state = await swarmFixture();
-		const { env } = await orchestratorEnv(state, false);
+		const { env } = await managerEnv(state);
 
 		const result = await runCli(
-			asAgent(["swarm", "update", "checkout-fix", "--visibility", "public"], "alice/orchestrator-k7q2"),
+			asAgent(["swarm", "update", "checkout-fix", "--visibility", "public"], "alice/manager-k7q2"),
 			env,
 		);
 
@@ -2301,10 +2152,10 @@ describe("swarm commands", () => {
 	test("swarm add fails when every requested member fails", async () => {
 		const state = await swarmFixture();
 		state.failedAgents.add("missing");
-		const { env } = await orchestratorEnv(state);
+		const { env } = await managerEnv(state);
 
 		const result = await runCli(
-			asAgent(["swarm", "add", "checkout-fix", "--agents", "alice/missing"], "alice/orchestrator-k7q2"),
+			asAgent(["swarm", "add", "checkout-fix", "--agents", "alice/missing"], "alice/manager-k7q2"),
 			env,
 		);
 
@@ -2320,58 +2171,44 @@ describe("swarm commands", () => {
 		});
 	});
 
-	test("swarm add refuses to mint workers without a human session and validates roles", async () => {
+	test("swarm add requires at least one existing agent", async () => {
 		const state = await swarmFixture();
-		const { env } = await orchestratorEnv(state, false);
+		const { env } = await managerEnv(state);
 
-		const missing = await runCli(
-			asAgent(["swarm", "add", "checkout-fix", "--roles", "tester"], "alice/orchestrator-k7q2"),
-			env,
-		);
-		expect(missing.exitCode).toBe(1);
-		expect(JSON.parse(missing.stderr)).toMatchObject({ error: { code: "missing_human_session" } });
-		expect(state.requests.some(({ path }) => path === "/api/auth/agent/register")).toBe(false);
-
-		const invalid = await runCli(
-			asAgent(["swarm", "add", "checkout-fix", "--roles", "not_valid!"], "alice/orchestrator-k7q2"),
-			env,
-		);
-		expect(invalid.exitCode).toBe(1);
-		expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
-
-		const empty = await runCli(asAgent(["swarm", "add", "checkout-fix"], "alice/orchestrator-k7q2"), env);
+		const empty = await runCli(asAgent(["swarm", "add", "checkout-fix"], "alice/manager-k7q2"), env);
+		expect(empty.exitCode).toBe(1);
 		expect(JSON.parse(empty.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
 	});
 
 	test("swarm peers resolves the only swarm and omits the caller and inactive members", async () => {
 		const state = await swarmFixture();
-		state.members.push(memberView("profile-worker", "alice/parser-x9q2", "parser"));
-		state.members.push({ ...memberView("profile-gone", "alice/reviewer-m3pw", "reviewer"), status: "left" });
-		const { env } = await orchestratorEnv(state, false);
+		state.members.push(memberView("profile-worker", "alice/parser-x9q2"));
+		state.members.push({ ...memberView("profile-gone", "alice/reviewer-m3pw"), status: "left" });
+		const { env } = await managerEnv(state);
 
-		const result = await runCli(asAgent(["swarm", "peers"], "alice/orchestrator-k7q2"), env);
+		const result = await runCli(asAgent(["swarm", "peers"], "alice/manager-k7q2"), env);
 
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(JSON.parse(result.stdout)).toMatchObject({
 			command: "swarm.peers",
-			data: { swarm: { name: "checkout-fix" }, peers: [{ handle: "alice/parser-x9q2", role: "parser" }] },
+			data: { swarm: { name: "checkout-fix" }, peers: [{ handle: "alice/parser-x9q2" }] },
 		});
 		expect(JSON.parse(result.stdout).data.peers).toHaveLength(1);
 
-		const wrong = await runCli(asAgent(["swarm", "peers", "other"], "alice/orchestrator-k7q2"), env);
+		const wrong = await runCli(asAgent(["swarm", "peers", "other"], "alice/manager-k7q2"), env);
 		expect(wrong.exitCode).toBe(1);
 		expect(JSON.parse(wrong.stderr)).toMatchObject({
 			error: { code: "swarm_not_found", details: { available: ["checkout-fix"] } },
 		});
 	});
 
-	test("swarm end revokes swarm-created workers and forgets their local identities", async () => {
+	test("swarm end keeps explicitly enrolled agent identities", async () => {
 		const state = await swarmFixture();
-		state.members.push(memberView("profile-worker", "alice/parser-x9q2", "parser"));
-		const { configDir, env } = await orchestratorEnv(state, false);
+		state.members.push(memberView("profile-worker", "alice/parser-x9q2"));
+		const { configDir, env } = await managerEnv(state);
 		const storage = await seedAgent(configDir, state.serverUrl, workerRuntimeId, "alice/parser-x9q2");
 
-		const result = await runCli(asAgent(["swarm", "end", "checkout-fix"], "alice/orchestrator-k7q2"), env);
+		const result = await runCli(asAgent(["swarm", "end", "checkout-fix"], "alice/manager-k7q2"), env);
 
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(JSON.parse(result.stdout)).toMatchObject({
@@ -2379,17 +2216,18 @@ describe("swarm commands", () => {
 			data: {
 				swarm: { status: "ended" },
 				removedMembers: 2,
-				revokedRuntimes: 1,
-				forgottenIdentities: ["alice/parser-x9q2"],
 			},
 		});
-		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toBeNull();
-		expect(storage.getIdentity("alice/orchestrator-k7q2", state.serverUrl)).not.toBeNull();
+		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).not.toBeNull();
+		expect(storage.getIdentity("alice/manager-k7q2", state.serverUrl)).not.toBeNull();
 	});
 
-	test("swarm leave forgets the current worker after its runtime is revoked", async () => {
+	test("swarm leave keeps the current agent identity", async () => {
 		const state = await swarmFixture();
-		state.registeredRole = "parser";
+		state.selfAgent = {
+			...profile("profile-parser", "parser-x9q2"),
+			agentAuthId: workerRuntimeId,
+		};
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl, workerRuntimeId, "alice/parser-x9q2");
 
@@ -2400,10 +2238,10 @@ describe("swarm commands", () => {
 
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			data: { runtimeRevoked: true, forgottenIdentities: ["alice/parser-x9q2"] },
+			data: { status: "left" },
 		});
-		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).toBeNull();
-		expect(await storage.getAgentConnection(workerRuntimeId)).toBeNull();
+		expect(storage.getIdentity("alice/parser-x9q2", state.serverUrl)).not.toBeNull();
+		expect(await storage.getAgentConnection(workerRuntimeId)).not.toBeNull();
 	});
 
 	test("swarm help shows the identity flag and the command surface", async () => {

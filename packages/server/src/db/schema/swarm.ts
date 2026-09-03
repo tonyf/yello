@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agentProfile, organization, user } from "./auth";
 
 /**
@@ -31,9 +31,7 @@ export const swarm = pgTable(
 	],
 );
 
-/**
- * The indexes allow one row per agent and one active role in each swarm.
- */
+/** A profile has at most one membership record in a swarm. */
 export const swarmMember = pgTable(
 	"swarm_member",
 	{
@@ -44,9 +42,6 @@ export const swarmMember = pgTable(
 		agentProfileId: uuid("agent_profile_id")
 			.notNull()
 			.references(() => agentProfile.id, { onDelete: "cascade" }),
-		role: text("role").notNull(),
-		// Runtimes the swarm created are revoked when the member leaves or the swarm ends.
-		createdBySwarm: boolean("created_by_swarm").default(false).notNull(),
 		status: text("status", { enum: ["active", "removed", "left"] })
 			.default("active")
 			.notNull(),
@@ -55,9 +50,6 @@ export const swarmMember = pgTable(
 	},
 	(table) => [
 		uniqueIndex("swarmMember_swarm_agent_uidx").on(table.swarmId, table.agentProfileId),
-		uniqueIndex("swarmMember_swarm_active_role_uidx")
-			.on(table.swarmId, table.role)
-			.where(sql`${table.status} = 'active'`),
 		index("swarmMember_agentProfileId_idx").on(table.agentProfileId),
 	],
 );

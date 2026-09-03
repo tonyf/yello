@@ -26,15 +26,6 @@ export function composeAgentHandle(
 	return `${owner?.username ?? owner?.id ?? userId}/${username}`;
 }
 
-/** Swarm role labels: short, lowercase, and unique among a swarm's active members. */
-export const SwarmRole = z
-	.string()
-	.trim()
-	.toLowerCase()
-	.min(1)
-	.max(32)
-	.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "Use lowercase letters, numbers, or hyphens");
-
 export function persistentAgentBindingMessage(handle: string): string {
 	return `Bind this runtime to persistent profile "${handle}".`;
 }

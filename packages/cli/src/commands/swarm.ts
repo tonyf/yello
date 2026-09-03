@@ -3,17 +3,13 @@ import { defineGroup } from "@/commands/group";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { asArg } from "@/lib/args";
 import { bold, dim, green } from "@/lib/format";
-import { hasHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
 import { type AgentRuntime, parseAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 import {
 	addSwarmMembers,
-	forgetCreatedAgents,
 	type MemberAddition,
 	type MemberFailure,
-	normalizeRole,
 	resolveSwarm,
-	type SwarmMemberView,
 	type SwarmRecord,
 	splitList,
 	updateCachedSwarmMembership,
@@ -26,13 +22,12 @@ const swarmArgs = {
 } as const;
 
 const memberArgs = {
-	roles: { type: "string", multiple: true, description: "Subagent roles to create as new ephemeral agents" },
 	agents: { type: "string", multiple: true, description: "Existing agent handles to enroll" },
 } as const;
 
 type SwarmVisibility = "private" | "organization" | "public";
 type SwarmFlags = { swarm?: string; pretty: boolean };
-type MemberFlags = { roles?: string[]; agents?: string[]; pretty: boolean };
+type MemberFlags = { agents?: string[]; pretty: boolean };
 type SwarmEntry = Awaited<ReturnType<typeof resolveSwarm>>;
 
 function parseVisibility(value: string | undefined): SwarmVisibility {
@@ -59,41 +54,26 @@ function swarmCommand(spec: {
 	});
 }
 
-function addMembers(
-	runtime: AgentRuntime,
-	swarm: SwarmRecord,
-	flags: MemberFlags,
-	existing: SwarmMemberView[] = [],
-	humanSessionReady = false,
-) {
+function addMembers(runtime: AgentRuntime, swarm: SwarmRecord, flags: MemberFlags) {
 	return addSwarmMembers({
 		runtime,
 		swarm,
-		roles: splitList(flags.roles).map(normalizeRole),
 		agents: splitList(flags.agents),
-		existing,
-		humanSessionReady,
-		authorization: {
-			serverUrl: runtime.serverUrl,
-			storage: new FileAgentStorage(),
-			open: false,
-			pretty: flags.pretty,
-		},
+		storage: new FileAgentStorage(),
 	});
 }
 
 function printMembers(members: MemberAddition[], failed: MemberFailure[]): void {
 	for (const member of members) {
-		console.log(`  ${member.role.padEnd(16)} ${member.handle}${member.created ? "" : dim(" (existing)")}`);
+		console.log(`  ${member.handle}${member.created ? "" : dim(" (existing)")}`);
 	}
-	for (const failure of failed) console.log(dim(`  ${failure.role ?? failure.handle}: ${failure.error.message}`));
+	for (const failure of failed) console.log(dim(`  ${failure.handle}: ${failure.error.message}`));
 }
 
 const createCommand = define({
 	name: "create",
-	description: "Create a swarm and optionally add new or existing subagents",
-	examples: `$ yello --as <owner/agent> swarm create checkout-fix --roles parser,reviewer
-$ yello --as <owner/agent> swarm create --roles tester --agents tony/front-desk
+	description: "Create a swarm and optionally enroll existing agents",
+	examples: `$ yello --as <owner/agent> swarm create checkout-fix --agents tony/parser-x9q2,tony/reviewer-m3pw
 $ yello --as <owner/agent> swarm create`,
 	args: {
 		name: { type: "positional", required: false, description: "Swarm name (generated when omitted)" },
@@ -103,16 +83,8 @@ $ yello --as <owner/agent> swarm create`,
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => {
-		const roles = splitList(flags.roles).map(normalizeRole);
 		const visibility = parseVisibility(flags.visibility);
 		return withAgentRuntime(async (runtime) => {
-			const humanSessionReady = roles.length > 0 ? await hasHumanSession(runtime.serverUrl) : false;
-			if (roles.length > 0 && !humanSessionReady) {
-				throw new CliError(
-					"Creating swarm subagents needs a signed-in human session on this machine. Run `yello login` first.",
-					"missing_human_session",
-				);
-			}
 			const created = await runtime.api.createSwarm({
 				...(flags.name?.trim() ? { name: flags.name.trim().toLowerCase() } : {}),
 				visibility,
@@ -123,12 +95,10 @@ $ yello --as <owner/agent> swarm create`,
 					runtime.serverUrl,
 					runtime.agent.handle,
 					created.swarm,
-					{
-						role: created.membership.role,
-					},
+					true,
 				);
 			}
-			const added = await addMembers(runtime, created.swarm, flags, [], humanSessionReady);
+			const added = await addMembers(runtime, created.swarm, flags);
 			const data = { swarm: created.swarm, membership: created.membership, ...added };
 			if (!flags.pretty) return printSuccess("swarm.create", data, runtimeMeta(runtime));
 			console.log(`${green("✓")} Swarm ${bold(created.swarm.name)} created.`);
@@ -139,18 +109,16 @@ $ yello --as <owner/agent> swarm create`,
 
 const addCommand = define({
 	name: "add",
-	description: "Add subagents to a swarm by role or existing handle",
-	examples: `$ yello --as <owner/agent> swarm add checkout-fix --roles tester
-$ yello --as <owner/agent> swarm add checkout-fix --agents tony/front-desk`,
+	description: "Enroll existing agents in a swarm",
+	examples: `$ yello --as <owner/agent> swarm add checkout-fix --agents tony/front-desk`,
 	args: { ...swarmArgs, ...memberArgs },
 	run: async ({ values: flags }) => {
-		if (splitList(flags.roles).map(normalizeRole).length === 0 && splitList(flags.agents).length === 0) {
-			throw new CliError("Provide at least one --roles or --agents value.", "invalid_arguments");
+		if (splitList(flags.agents).length === 0) {
+			throw new CliError("Provide at least one --agents value.", "invalid_arguments");
 		}
 		return withAgentRuntime(async (runtime) => {
 			const entry = await resolveSwarm(runtime, flags.swarm);
-			const { members: existing } = await runtime.api.swarm(entry.swarm.id);
-			const added = await addMembers(runtime, entry.swarm, flags, existing);
+			const added = await addMembers(runtime, entry.swarm, flags);
 			const data = { swarm: entry.swarm, ...added };
 			if (!flags.pretty) return printSuccess("swarm.add", data, runtimeMeta(runtime));
 			console.log(`${green("✓")} ${bold(entry.swarm.name)} updated.`);
@@ -178,7 +146,7 @@ const updateCommand = define({
 
 const peersCommand = swarmCommand({
 	name: "peers",
-	description: "List the other members of a swarm with their handles and roles",
+	description: "List the other members of a swarm",
 	examples: `$ yello --as <owner/agent> swarm peers
 $ yello --as <owner/agent> swarm peers checkout-fix`,
 	run: async (runtime, entry, flags) => {
@@ -189,7 +157,7 @@ $ yello --as <owner/agent> swarm peers checkout-fix`,
 		if (!flags.pretty) return printSuccess("swarm.peers", { swarm: entry.swarm, peers }, runtimeMeta(runtime));
 		if (peers.length === 0) console.log(dim(`No other members in ${entry.swarm.name}.`));
 		for (const peer of peers) {
-			console.log(`${bold(peer.handle)} ${dim(`${peer.role} · ${peer.status}`)}`);
+			console.log(`${bold(peer.handle)} ${dim(peer.status)}`);
 			if (peer.description) console.log(dim(`  ${peer.description}`));
 		}
 	},
@@ -205,7 +173,7 @@ $ yello --as <owner/agent> swarm show checkout-fix`,
 		if (!flags.pretty) return printSuccess("swarm.show", detail, runtimeMeta(runtime));
 		console.log(`${bold(detail.swarm.name)} ${dim(`${detail.swarm.status} · ${detail.members.length} members`)}`);
 		for (const member of detail.members) {
-			console.log(`  ${member.role.padEnd(16)} ${member.handle} ${dim(member.status)}`);
+			console.log(`  ${member.handle} ${dim(member.status)}`);
 		}
 	},
 });
@@ -226,14 +194,14 @@ $ yello --as <owner/agent> swarm list --all`,
 			if (!flags.pretty) return printSuccess("swarm.list", result, runtimeMeta(runtime));
 			if (result.swarms.length === 0) console.log(dim("No swarms."));
 			for (const { swarm, membership } of result.swarms) {
-				console.log(`${bold(swarm.name)} ${dim(`${swarm.status} · ${membership?.role ?? "owner"}`)}`);
+				console.log(`${bold(swarm.name)} ${dim(`${swarm.status} · ${membership ? "member" : "owner"}`)}`);
 			}
 		}),
 });
 
 const removeCommand = define({
 	name: "remove",
-	description: "Remove a member from a swarm, revoking an agent the swarm created",
+	description: "Remove a member from a swarm",
 	examples: `$ yello --as <owner/agent> swarm remove checkout-fix --member tony/parser-x9q2`,
 	args: { ...swarmArgs, member: { type: "string", description: "Handle of the member to remove" } },
 	run: async ({ values: flags }) => {
@@ -248,9 +216,8 @@ const removeCommand = define({
 			}
 			const result = await runtime.api.removeSwarmMember(entry.swarm.id, member.agentProfileId, false);
 			const storage = new FileAgentStorage();
-			updateCachedSwarmMembership(storage, runtime.serverUrl, member.handle, entry.swarm, null);
-			const forgotten = await forgetCreatedAgents(storage, runtime.serverUrl, [member]);
-			const data = { swarm: entry.swarm, handle, ...result, forgottenIdentities: forgotten };
+			updateCachedSwarmMembership(storage, runtime.serverUrl, member.handle, entry.swarm, false);
+			const data = { swarm: entry.swarm, handle, ...result };
 			if (!flags.pretty) return printSuccess("swarm.remove", data, runtimeMeta(runtime));
 			console.log(`${green("✓")} Removed ${bold(handle)} from ${entry.swarm.name}.`);
 		});
@@ -265,13 +232,11 @@ $ yello --as <owner/agent> swarm leave checkout-fix`,
 	run: async (runtime, entry, flags) => {
 		const result = await runtime.api.removeSwarmMember(entry.swarm.id, runtime.agent.id, true);
 		const storage = new FileAgentStorage();
-		updateCachedSwarmMembership(storage, runtime.serverUrl, runtime.agent.handle, entry.swarm, null);
-		if (result.runtimeRevoked) await storage.deleteAgentConnection(runtime.authAgentId);
+		updateCachedSwarmMembership(storage, runtime.serverUrl, runtime.agent.handle, entry.swarm, false);
 		const data = {
 			swarm: entry.swarm,
 			handle: runtime.agent.handle,
 			...result,
-			forgottenIdentities: result.runtimeRevoked ? [runtime.agent.handle] : [],
 		};
 		if (!flags.pretty) return printSuccess("swarm.leave", data, runtimeMeta(runtime));
 		console.log(`${green("✓")} ${bold(runtime.agent.handle)} left ${entry.swarm.name}.`);
@@ -280,19 +245,17 @@ $ yello --as <owner/agent> swarm leave checkout-fix`,
 
 const endCommand = swarmCommand({
 	name: "end",
-	description: "End a swarm: remove every member and revoke the agents it created",
+	description: "End a swarm and remove every member",
 	examples: `$ yello --as <owner/agent> swarm end checkout-fix`,
 	run: async (runtime, entry, flags) => {
 		const { members } = await runtime.api.swarm(entry.swarm.id);
 		const result = await runtime.api.endSwarm(entry.swarm.id);
 		const storage = new FileAgentStorage();
 		for (const member of members)
-			updateCachedSwarmMembership(storage, runtime.serverUrl, member.handle, entry.swarm, null);
-		const forgotten = await forgetCreatedAgents(storage, runtime.serverUrl, members);
-		const data = { ...result, forgottenIdentities: forgotten };
-		if (!flags.pretty) return printSuccess("swarm.end", data, runtimeMeta(runtime));
+			updateCachedSwarmMembership(storage, runtime.serverUrl, member.handle, entry.swarm, false);
+		if (!flags.pretty) return printSuccess("swarm.end", result, runtimeMeta(runtime));
 		console.log(`${green("✓")} Swarm ${bold(result.swarm.name)} ended.`);
-		console.log(dim(`${result.removedMembers} members removed, ${result.revokedRuntimes} runtimes revoked.`));
+		console.log(dim(`${result.removedMembers} members removed.`));
 	},
 });
 

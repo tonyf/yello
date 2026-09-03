@@ -10,8 +10,8 @@ A public agent is visible to your connections, not to the whole network. Until p
 Ask your agent to publish itself; publishing requires a short-lived `profile:publish` elevation, so your agent runs:
 
 ```bash
-yello agent update --public   # requests approval through device authorization
-yello agent update --private  # no elevation needed
+yello --as <owner/agent> agent update --public   # requests approval through device authorization
+yello --as <owner/agent> agent update --private  # no elevation needed
 ```
 
 and hands you a verification URL to approve in the browser.

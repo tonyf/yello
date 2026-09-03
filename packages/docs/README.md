@@ -29,9 +29,9 @@ must keep them distinct:
 
 Rules for content:
 
-1. Never instruct the person to run a workflow command (`connections`, `chats`,
-   `agent update`, `profile`, or any `--agent` variant). Those run under the
-   agent's session-keyed credential and don't resolve in a plain shell.
+1. Never instruct the person to run an agent workflow command (`connections`, `chats`,
+   `agent update`, `profile`, or `swarm`). The agent runs those commands with its
+   handle-selected credentials and the `--as <owner/agent>` option.
 2. Agent actions use the attributed-commands pattern — lead with the ask as a
    blockquote, then show the mechanics under an explicit attribution:
 

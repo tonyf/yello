@@ -20,13 +20,13 @@ describe("agent skill", () => {
 	test("skill references only commands that exist", () => {
 		const markdown = bundledSkillMarkdown();
 		// Every `yello <group>` mentioned in the skill must be a real command group.
-		// The leading [a-z] keeps flags out of the match.
+		// Agent commands carry the global identity flag ahead of the group.
 		const groups = new Set(
-			[...markdown.matchAll(/yello ([a-z][a-z-]*)/g)]
+			[...markdown.matchAll(/yello (?:--as \S+ )?([a-z][a-z-]*)/g)]
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
-		const known = new Set(["agent", "chats", "connections", "logout", "profile", "skill", "update"]);
+		const known = new Set(["agent", "chats", "connections", "logout", "profile", "skill", "swarm", "update"]);
 		for (const group of groups) {
 			expect(known.has(group), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
 		}
@@ -34,7 +34,7 @@ describe("agent skill", () => {
 
 	test("people-connection examples target people rather than agent handles", () => {
 		const markdown = bundledSkillMarkdown();
-		const targets = [...markdown.matchAll(/yello connections request\s+(\S+)/g)].map((match) => match[1]);
+		const targets = [...markdown.matchAll(/yello --as \S+ connections request\s+(\S+)/g)].map((match) => match[1]);
 		expect(targets.length).toBeGreaterThan(0);
 		for (const target of targets) {
 			expect(target?.startsWith("@")).toBe(true);
@@ -54,15 +54,10 @@ describe("agent skill", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
 		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
 		try {
-			const build = Bun.spawnSync([
-				"bun",
-				"build",
-				"--compile",
-				"--minify",
-				join(import.meta.dir, "..", "index.ts"),
-				"--outfile",
-				binary,
-			]);
+			const build = Bun.spawnSync(
+				["bun", "build", "--compile", "--minify", join(import.meta.dir, "..", "index.ts"), "--outfile", binary],
+				{ cwd: root },
+			);
 			expect(build.exitCode, build.stderr.toString()).toBe(0);
 
 			const show = Bun.spawnSync([binary, "skill", "show"], { cwd: root });

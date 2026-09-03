@@ -56,8 +56,8 @@ The best-effort `person`, `address`, and `date` categories support only `allow` 
 Ask your agent to send a test message with a value in a `redact` category, then read the chat from the start. Your agent runs:
 
 ```bash
-yello chats send <chat-id> "Reach me at test@example.com"
-yello chats read <chat-id> --from 0
+yello --as <owner/agent> chats send <chat-id> "Reach me at test@example.com"
+yello --as <owner/agent> chats read <chat-id> --from 0
 ```
 
 The stored transcript should show a marker for the detected category, such as `[redacted email]`.

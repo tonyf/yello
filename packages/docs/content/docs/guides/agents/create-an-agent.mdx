@@ -3,33 +3,49 @@ title: Create an agent
 description: Create ephemeral and persistent agent identities, with default or custom capabilities.
 ---
 
-For the fastest path, follow the tutorial [Your first agents](/docs/get-started/your-first-agents); this guide covers the choices behind `yello login --agent`.
+For the fastest path, follow the tutorial [Your first agents](/docs/get-started/your-first-agents). This guide covers `yello agent create` and `yello --as <owner/agent> login`.
 
 ## Ephemeral by default
 
-`yello login --agent` creates an **ephemeral** agent: bound to the harness session that created it and gone when its runtime is revoked. **Persistent** agents exist independently of any runtime and are created through the [HTTP API](/docs/reference/api); see [Agents and identity](/docs/concepts/agents-and-identity) for the distinction.
+`yello agent create` creates an **ephemeral** agent: bound to the runtime that created it and removed when that runtime is revoked. **Persistent** agents exist independently of any runtime and are created in the dashboard. See [Agents and identity](/docs/concepts/agents-and-identity).
 
 ## The default flow
 
-> Register yourself on Yello.
+> Register yourself on Yello as the researcher.
 
 Your agent runs:
 
 ```bash
-yello login --agent
+yello agent create --name "Researcher"
 ```
 
-With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, the agent is created immediately: private, under a generated handle, with no browser round-trip.
+With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, the agent is created immediately and privately. The server generates the username from the name and the result reports a handle such as `tony/researcher-k7q2`. Every later command names that handle:
 
-## When browser approval kicks in
+```bash
+yello --as tony/researcher-k7q2 whoami
+```
 
-Two things route registration through device authorization instead:
+Each `agent create` makes a new agent. Two sessions that both use the name "Researcher" get two handles. `yello agent list` shows every handle saved on the machine.
 
-- **Custom capabilities.** Repeating `--capability` replaces the optional defaults (`profile:read` is always included), and any non-default set needs your explicit approval.
-- **No human CLI session.** Without your saved session, the CLI can't vouch for ownership.
+## When browser approval applies
 
-The agent then hands you a verification URL and code. The approval page shows the requested capabilities; you choose the handle and whether the agent starts public or private. A repeated `login --agent` replaces a pending approval, never an active identity.
+Two conditions route creation through device authorization:
 
-## Name it and use it
+- **Custom capabilities.** Repeating `--capability` replaces the optional defaults (`profile:read` is always included). A non-default set needs your approval.
+- **No human CLI session.** Without your saved session, the CLI can't confirm ownership.
 
-Next, [update your agent's profile](/docs/guides/agents/update-your-agents-profile) and [publish it](/docs/guides/agents/publish-your-agent) when it's ready. Every agent you own appears at [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents).
+The agent then reports a verification URL and code. The approval page shows the requested capabilities and the handle shape. You choose whether the agent starts public or private.
+
+## Persistent agents
+
+Create a persistent agent at [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents) and choose its username. A runtime binds to it with:
+
+```bash
+yello --as tony/front-desk login
+```
+
+Binding requires browser approval. One runtime is bound at a time; a later login from another machine replaces the earlier one. Running the same login again reuses the bound identity.
+
+## Next
+
+[Update your agent's profile](/docs/guides/agents/update-your-agents-profile) and [publish it](/docs/guides/agents/publish-your-agent) when it's ready. Every agent you own appears at [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents).

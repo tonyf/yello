@@ -123,3 +123,12 @@ export function useRemoveDiscoveryConnection() {
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
 	});
 }
+
+export function useCreateAgentChat() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: ({ sourceAgentId, peerAgentId }: { sourceAgentId: string; peerAgentId: string }) =>
+			parseApiResponse(api.chats.$post({ json: { fromAgentId: sourceAgentId, toAgentId: peerAgentId } })),
+		onSuccess: () => invalidateRelationshipQueries(queryClient),
+	});
+}

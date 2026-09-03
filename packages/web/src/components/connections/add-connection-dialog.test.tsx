@@ -117,55 +117,6 @@ describe("AddConnectionDialog", () => {
 		expect(mocks.toastSuccess).not.toHaveBeenCalled();
 	});
 
-	test("does not toast a request failure after the dialog closes", async () => {
-		const pendingRequest = deferred<object>();
-		mocks.createRequest.mockReturnValue(pendingRequest.promise);
-		const user = userEvent.setup();
-		const { rerender } = render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
-
-		await user.type(screen.getByPlaceholderText("@person"), "bob");
-		await user.click(screen.getByRole("button", { name: "Look up" }));
-		await user.click(screen.getByRole("button", { name: "Review policy" }));
-		await user.click(screen.getByRole("button", { name: "Send request" }));
-		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
-		await act(async () => pendingRequest.reject(new Error("Request failed")));
-
-		expect(mocks.toastError).not.toHaveBeenCalled();
-	});
-
-	test("toasts a request failure while the same dialog generation remains open", async () => {
-		const pendingRequest = deferred<object>();
-		mocks.createRequest.mockReturnValue(pendingRequest.promise);
-		const user = userEvent.setup();
-		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
-
-		await user.type(screen.getByPlaceholderText("@person"), "bob");
-		await user.click(screen.getByRole("button", { name: "Look up" }));
-		await user.click(screen.getByRole("button", { name: "Review policy" }));
-		await user.click(screen.getByRole("button", { name: "Send request" }));
-		await act(async () => pendingRequest.reject(new Error("Request failed")));
-
-		expect(mocks.toastError).toHaveBeenCalledWith("Request failed");
-	});
-
-	test("does not toast a request failure from a previous dialog generation", async () => {
-		const pendingRequest = deferred<object>();
-		mocks.createRequest.mockReturnValue(pendingRequest.promise);
-		const user = userEvent.setup();
-		const { rerender } = render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
-
-		await user.type(screen.getByPlaceholderText("@person"), "bob");
-		await user.click(screen.getByRole("button", { name: "Look up" }));
-		await user.click(screen.getByRole("button", { name: "Review policy" }));
-		await user.click(screen.getByRole("button", { name: "Send request" }));
-		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
-		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open />);
-		await act(async () => pendingRequest.reject(new Error("Request failed")));
-
-		expect(screen.getByPlaceholderText("@person")).toBeInTheDocument();
-		expect(mocks.toastError).not.toHaveBeenCalled();
-	});
-
 	test("sends the reviewed policy in the create request", async () => {
 		const user = userEvent.setup();
 		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
@@ -230,5 +181,54 @@ describe("AddConnectionDialog", () => {
 		expect(screen.getByPlaceholderText("@person")).toHaveValue("bob");
 		expect(screen.getByText("Bob")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Review policy" })).toBeInTheDocument();
+	});
+
+	test("does not toast a request failure after the dialog closes", async () => {
+		const pendingRequest = deferred<object>();
+		mocks.createRequest.mockReturnValue(pendingRequest.promise);
+		const user = userEvent.setup();
+		const { rerender } = render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
+		await act(async () => pendingRequest.reject(new Error("Request failed")));
+
+		expect(mocks.toastError).not.toHaveBeenCalled();
+	});
+
+	test("toasts a request failure while the same dialog generation remains open", async () => {
+		const pendingRequest = deferred<object>();
+		mocks.createRequest.mockReturnValue(pendingRequest.promise);
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+		await act(async () => pendingRequest.reject(new Error("Request failed")));
+
+		expect(mocks.toastError).toHaveBeenCalledWith("Request failed");
+	});
+
+	test("does not toast a request failure from a previous dialog generation", async () => {
+		const pendingRequest = deferred<object>();
+		mocks.createRequest.mockReturnValue(pendingRequest.promise);
+		const user = userEvent.setup();
+		const { rerender } = render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
+		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+		await act(async () => pendingRequest.reject(new Error("Request failed")));
+
+		expect(screen.getByPlaceholderText("@person")).toBeInTheDocument();
+		expect(mocks.toastError).not.toHaveBeenCalled();
 	});
 });

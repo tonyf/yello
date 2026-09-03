@@ -11,6 +11,8 @@ if [[ ! -d "$source_root" || "$source_root" == "$target_root" ]]; then
 	exit 0
 fi
 
+database_copied=false
+
 # Clone the database directory when the filesystem supports copy-on-write.
 # This keeps worktree creation fast even when the local database is large.
 if [[ -d "$source_root/.db" ]]; then
@@ -21,8 +23,10 @@ if [[ -d "$source_root/.db" ]]; then
 	else
 		cp -Rp "$source_root/.db" "$target_root/"
 	fi
+	database_copied=true
 elif [[ -f "$source_root/.db" ]]; then
 	cp -p "$source_root/.db" "$target_root/.db"
+	database_copied=true
 fi
 
 # Preserve package-local env files without walking generated dependency trees
@@ -40,4 +44,55 @@ done < <(
 # redis-memory-server needs the Homebrew Redis binary during package setup.
 REDISMS_SYSTEM_BINARY="$(command -v redis-server)" bun install
 
-bun --cwd packages/server db:migrate
+# Migrate through a temporary server that is bound to the copied data. The
+# direct loopback URL and isolated Portless state prevent routing back to the
+# source worktree's database.
+if [[ "$database_copied" == true ]]; then
+	runtime_dir=$(mktemp -d "${TMPDIR:-/tmp}/yello-prepare.XXXXXX")
+	postgres_log="$runtime_dir/postgres.log"
+	postgres_pid=
+
+	cleanup_postgres() {
+		if [[ -n "$postgres_pid" ]] && kill -0 "$postgres_pid" 2>/dev/null; then
+			kill "$postgres_pid" 2>/dev/null || true
+			wait "$postgres_pid" 2>/dev/null || true
+		fi
+		rm -rf "$runtime_dir"
+	}
+	trap cleanup_postgres EXIT
+
+	HOST=127.0.0.1 \
+		PORT=0 \
+		POSTGRES_DB=yello \
+		PGLITE_DATA_DIR="$target_root/.db" \
+		bun --cwd "$target_root/packages/postgres" dev >"$postgres_log" 2>&1 &
+	postgres_pid=$!
+
+	postgres_ready=false
+	for ((attempt = 0; attempt < 200; attempt++)); do
+		if grep -q "^PGlite server running at " "$postgres_log"; then
+			postgres_ready=true
+			break
+		fi
+		if ! kill -0 "$postgres_pid" 2>/dev/null; then
+			cat "$postgres_log" >&2
+			exit 1
+		fi
+		sleep 0.1
+	done
+
+	if [[ "$postgres_ready" != true ]]; then
+		echo "Timed out waiting for the copied database to start." >&2
+		cat "$postgres_log" >&2
+		exit 1
+	fi
+
+	database_address=$(sed -n 's/^PGlite server running at //p' "$postgres_log")
+	DATABASE_URL="postgresql://postgres@$database_address" \
+		NODE_ENV=test \
+		PORTLESS_STATE_DIR="$runtime_dir/portless" \
+		bun --cwd "$target_root/packages/server" db:migrate
+
+	cleanup_postgres
+	trap - EXIT
+fi

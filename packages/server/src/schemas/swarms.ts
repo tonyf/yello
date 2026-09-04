@@ -15,7 +15,7 @@ export const SwarmMemberParams = SwarmIdParams.extend({
 });
 
 export const SwarmCreateBody = z.strictObject({
-	name: Username.optional(),
+	name: Username,
 	visibility: SwarmVisibility.optional().default("private"),
 });
 

@@ -128,7 +128,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		validator("json", SwarmCreateBody),
 		async (c) => {
-			const { name: requestedName, visibility } = c.req.valid("json");
+			const { name, visibility } = c.req.valid("json");
 			const agent = c.get("agent");
 			const user = c.get("user");
 			const owner = await db.query.user.findFirst({
@@ -143,8 +143,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return reject(400, "organization_required", "Select an organization before sharing a swarm with it");
 			}
 
-			// Generated names use 96 random bits to make collisions negligible.
-			const name = requestedName ?? `swarm-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
 			const values = {
 				ownerUserId: user.id,
 				createdByAgentId: agent?.id ?? null,

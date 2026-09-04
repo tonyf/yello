@@ -30,6 +30,9 @@ coordinator-and-subagent workflow. The database and API must not encode those wo
 Agent commands select a local identity with `--as <owner/agent>`. Handles are unique per owner,
 not globally.
 
+Creation, persistent binding, and identity selection have separate command paths. See
+[Agent identity architecture](agent-identity.md) for the implemented state machine and invariants.
+
 The CLI stores Agent Auth connections and handle bindings in
 `~/.config/yello/agent-auth/state.json`. When set, `YELLO_CONFIG_DIR` changes the base directory.
 The file format is version 3. Writes use private permissions, an atomic rename, and a short-lived

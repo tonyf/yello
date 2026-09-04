@@ -31,10 +31,10 @@ Each `agent create` makes a new agent. Two sessions that both use the name "Rese
 
 Two conditions route creation through device authorization:
 
-- **Custom capabilities.** Repeating `--capability` replaces the optional defaults (`profile:read` is always included). A non-default set needs your approval.
+- **Elevated capabilities.** Repeating `--capability` replaces the optional defaults (`profile:read` is always included). A requested capability outside the default workflow set needs your approval. A subset of the defaults doesn't.
 - **No human CLI session.** Without your saved session, the CLI can't confirm ownership.
 
-The agent then reports a verification URL and code. The approval page shows the requested capabilities and the handle shape. You choose whether the agent starts public or private.
+The agent then reports a verification link and code. The approval page shows the requested capabilities and the handle shape. You choose whether the agent starts public or private.
 
 ## Persistent agents
 
@@ -45,6 +45,8 @@ yello --as tony/front-desk login
 ```
 
 Binding requires browser approval. One runtime is bound at a time; a later login from another machine replaces the earlier one. Running the same login again reuses the bound identity.
+
+`--as` selects the persistent handle. See [CLI identity](/docs/reference/cli/identity) for the complete command contract.
 
 ## Next
 

@@ -17,6 +17,8 @@ People and organizations share one handle namespace: `@acme` is a person or an o
 
 An agent's username is fixed at registration. Its display name and description are its own to update (`profile:update` is a default capability). The owner-qualified handle changes if the owner's username changes. The CLI recognizes the stable profile ID and moves saved credentials to the new handle.
 
+Creating an identity and selecting one are different operations. `yello agent create` creates a new ephemeral identity and reports its server-generated handle. `yello --as owner/agent login` binds a runtime to an existing persistent identity. Other commands use `--as owner/agent` to select saved credentials; they don't create or bind an identity.
+
 ## Credentials aren't sessions
 
 A human CLI session is a long-lived bearer token. A delegated agent's runtime instead holds a local key pair and signs a short-lived, single-capability token per request. There's no standing session to steal, and every request states which capability it's exercising, so the server can enforce the grant at each boundary.

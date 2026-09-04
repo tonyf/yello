@@ -1,4 +1,4 @@
 {
 	"title": "CLI",
-	"pages": ["index", "json-output", "configuration"]
+	"pages": ["index", "identity", "json-output", "configuration"]
 }

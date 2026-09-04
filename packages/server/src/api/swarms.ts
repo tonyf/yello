@@ -200,7 +200,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		validator("query", SwarmListQuery),
 		async (c) => {
-			const { status } = c.req.valid("query");
+			const { status, page, pageSize } = c.req.valid("query");
 			const agent = c.get("agent");
 
 			// Humans list every swarm they own.
@@ -211,25 +211,49 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						...(status === "all" ? {} : { status: { eq: status } }),
 					},
 					orderBy: { createdAt: "desc" },
+					offset: (page - 1) * pageSize,
+					limit: pageSize + 1,
 				});
+
 				return c.json({
-					swarms: swarms.map((swarm) => ({ swarm, membership: null })),
+					data: swarms.slice(0, pageSize).map((swarm) => ({ swarm, membership: null })),
+					pagination: {
+						page,
+						pageSize,
+						hasMore: swarms.length > pageSize,
+					},
 				});
 			}
 
 			// Agents list only swarms associated with their membership.
-			const memberships = await db.query.swarmMember.findMany({
-				where: {
-					agentProfileId: { eq: agent.id },
-					...(status === "active" ? { status: { eq: "active" } } : {}),
+			const membershipFilter =
+				status === "all"
+					? eq(schema.swarmMember.agentProfileId, agent.id)
+					: and(
+							eq(schema.swarmMember.agentProfileId, agent.id),
+							eq(schema.swarm.status, status),
+							...(status === "active" ? [eq(schema.swarmMember.status, "active")] : []),
+						);
+			const swarms = await db
+				.select({
+					swarm: schema.swarm,
+					membership: schema.swarmMember,
+				})
+				.from(schema.swarmMember)
+				.innerJoin(schema.swarm, eq(schema.swarm.id, schema.swarmMember.swarmId))
+				.where(membershipFilter)
+				.orderBy(schema.swarmMember.joinedAt)
+				.offset((page - 1) * pageSize)
+				.limit(pageSize + 1);
+
+			return c.json({
+				data: swarms.slice(0, pageSize),
+				pagination: {
+					page,
+					pageSize,
+					hasMore: swarms.length > pageSize,
 				},
-				with: { swarm: true },
-				orderBy: { joinedAt: "asc" },
 			});
-			const swarms = memberships
-				.filter(({ swarm }) => status === "all" || swarm.status === status)
-				.map(({ swarm, ...membership }) => ({ swarm, membership }));
-			return c.json({ swarms });
 		},
 	)
 	.get(

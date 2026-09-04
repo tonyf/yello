@@ -1,5 +1,6 @@
 import { Username } from "@server/protocol/username";
 import { AgentVisibility } from "@server/schemas/agents";
+import { PageInfo, PaginationQueryFields } from "@server/schemas/common";
 import { z } from "zod";
 
 export const SwarmMemberStatus = z.enum(["active", "removed", "left"]);
@@ -25,6 +26,7 @@ export const SwarmUpdateBody = z.strictObject({
 
 export const SwarmListQuery = z.strictObject({
 	status: z.enum(["active", "ended", "all"]).default("active"),
+	...PaginationQueryFields,
 });
 
 export const SwarmMemberEnrollBody = z.strictObject({
@@ -67,7 +69,8 @@ export const SwarmSummary = z.strictObject({
 });
 
 export const SwarmListResponse = z.strictObject({
-	swarms: z.array(SwarmSummary),
+	data: z.array(SwarmSummary),
+	pagination: PageInfo,
 });
 
 export const SwarmDetailResponse = SwarmSummary.extend({

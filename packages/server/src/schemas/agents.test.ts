@@ -61,6 +61,12 @@ describe("persistent agent schemas", () => {
 			PersistentAgentBindBody.parse({
 				deviceCode: crypto.randomUUID(),
 				userCode: "ABCD-1234",
+			}),
+		).toThrow();
+		expect(() =>
+			PersistentAgentBindBody.parse({
+				deviceCode: crypto.randomUUID(),
+				userCode: "ABCD-1234",
 				capabilities: [],
 			}),
 		).toThrow();

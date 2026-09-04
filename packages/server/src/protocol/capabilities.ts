@@ -11,6 +11,8 @@ export const AGENT_CAPABILITY = {
 	presenceRead: "presence:read",
 	presenceWrite: "presence:write",
 	dataRequest: "data:request",
+	swarmsRead: "swarms:read",
+	swarmsManage: "swarms:manage",
 } as const;
 
 export const AGENT_CAPABILITY_NAMES = [
@@ -26,6 +28,8 @@ export const AGENT_CAPABILITY_NAMES = [
 	AGENT_CAPABILITY.presenceRead,
 	AGENT_CAPABILITY.presenceWrite,
 	AGENT_CAPABILITY.dataRequest,
+	AGENT_CAPABILITY.swarmsRead,
+	AGENT_CAPABILITY.swarmsManage,
 ] as const;
 
 export type AgentCapability = (typeof AGENT_CAPABILITY_NAMES)[number];
@@ -40,4 +44,5 @@ export const DEFAULT_AGENT_CAPABILITIES = [
 	AGENT_CAPABILITY.chatsRead,
 	AGENT_CAPABILITY.chatsSend,
 	AGENT_CAPABILITY.dataRequest,
+	AGENT_CAPABILITY.swarmsRead,
 ] as const satisfies readonly AgentCapability[];

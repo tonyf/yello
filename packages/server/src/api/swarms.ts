@@ -29,6 +29,7 @@ import { describeRoute, resolver, validator } from "hono-openapi";
 type Database = typeof db | DbTransaction;
 type Caller = { userId: string; agent: { id: string } | null };
 
+/** Load a swarm, enforce visibility, and derive caller-specific access. */
 async function loadForCaller(database: Database, swarmId: string, caller: Caller, lock = false) {
 	// Lock the swarm before any membership or lifecycle mutation.
 	if (lock) {
@@ -65,6 +66,7 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 			(agent.runtime?.status === "active" && (!agent.runtime.expiresAt || agent.runtime.expiresAt > now)),
 	);
 
+	// Separate the caller's membership from its loaded agent relation.
 	const membership = loaded.members.find((member) => member.agentProfileId === caller.agent?.id) ?? null;
 	let membershipRow = null;
 	if (membership) {
@@ -99,6 +101,7 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 
 type LoadedMember = Awaited<ReturnType<typeof loadForCaller>>["members"][number];
 
+/** Convert an internal membership relation into its public member shape. */
 function memberView(member: LoadedMember) {
 	const { agent, ...membership } = member;
 	if (!agent.user?.username) throw new Error("Swarm member owner has no username");
@@ -131,6 +134,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { name, visibility } = c.req.valid("json");
 			const agent = c.get("agent");
 			const user = c.get("user");
+
+			// Member handles require the owner's username.
 			const owner = await db.query.user.findFirst({
 				where: { id: { eq: user.id } },
 				columns: { username: true },
@@ -138,6 +143,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!owner?.username) {
 				return reject(400, "username_required", "Choose a username before creating a swarm");
 			}
+
+			// Organization visibility requires an active organization.
 			const organizationId = agent?.organizationId ?? c.get("activeOrganizationId");
 			if (visibility === "organization" && !organizationId) {
 				return reject(400, "organization_required", "Select an organization before sharing a swarm with it");
@@ -152,15 +159,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			};
 
 			try {
+				// Human-created swarms do not have a creator membership.
 				if (!agent) {
 					const [swarm] = await db.insert(schema.swarm).values(values).returning();
 					if (!swarm) throw new Error("Unable to create swarm");
 					return c.json({ swarm, membership: null }, 201);
 				}
 
+				// Agent-created swarms enroll their creator atomically.
 				const result = await db.transaction(async (tx) => {
 					const [swarm] = await tx.insert(schema.swarm).values(values).returning();
 					if (!swarm) throw new Error("Unable to create swarm");
+
 					const [membership] = await tx
 						.insert(schema.swarmMember)
 						.values({ swarmId: swarm.id, agentProfileId: agent.id })
@@ -193,6 +203,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { status } = c.req.valid("query");
 			const agent = c.get("agent");
 
+			// Humans list every swarm they own.
 			if (!agent) {
 				const swarms = await db.query.swarm.findMany({
 					where: {
@@ -206,6 +217,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 			}
 
+			// Agents list only swarms associated with their membership.
 			const memberships = await db.query.swarmMember.findMany({
 				where: {
 					agentProfileId: { eq: agent.id },
@@ -239,6 +251,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				userId: c.get("user").id,
 				agent: c.get("agent"),
 			});
+
+			// Management requires both creator access and the manage capability.
 			const session = c.get("agentSession");
 			const capabilityAllowsManagement =
 				!session || agentHasCapability(session.agent, AGENT_CAPABILITY.swarmsManage);
@@ -272,6 +286,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return reject(400, "organization_required", "Select an organization before sharing a swarm with it");
 			}
 
+			// Recheck management access while holding the swarm lock.
 			const swarm = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -282,6 +297,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!loaded.canManage) return reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
 				if (loaded.swarm.status !== "active") return reject(409, "swarm_ended", "Swarm has ended");
 
+				// Keep the organization scope aligned with visibility.
 				const [updated] = await tx
 					.update(schema.swarm)
 					.set({
@@ -317,6 +333,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("json", SwarmMemberEnrollBody),
 		async (c) => {
 			const body = c.req.valid("json");
+
+			// Recheck management access while holding the swarm lock.
 			const result = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -354,6 +372,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					return { member: existing, created: false };
 				}
 
+				// Reactivate historical memberships instead of duplicating them.
 				const [membership] = await tx
 					.insert(schema.swarmMember)
 					.values({ swarmId: loaded.swarm.id, agentProfileId: agent.id })
@@ -395,11 +414,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const session = c.get("agentSession");
 			const isSelf = c.get("agent")?.id === agentProfileId;
 			const capability = isSelf ? AGENT_CAPABILITY.swarmsRead : AGENT_CAPABILITY.swarmsManage;
+
+			// Leaving requires read access; removing another member requires manage access.
 			if (session && !agentHasCapability(session.agent, capability)) {
 				return reject(403, "capability_required", `Requires capability ${capability}`);
 			}
 
 			const status = isSelf ? ("left" as const) : ("removed" as const);
+
+			// Recheck membership access while holding the swarm lock.
 			await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(tx, swarmId, { userId: c.get("user").id, agent: c.get("agent") }, true);
 				if (!isSelf && !loaded.canManage) {
@@ -411,6 +434,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 				if (!target) return reject(404, "member_not_found", "Active member not found");
 
+				// Retain the membership row for lifecycle history.
 				await tx
 					.update(schema.swarmMember)
 					.set({ status, removedAt: new Date() })
@@ -434,6 +458,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		validator("param", SwarmIdParams),
 		async (c) => {
+			// End the swarm and all active memberships atomically.
 			const result = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -448,6 +473,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				const active = loaded.members.filter((member) => member.status === "active");
 				const endedAt = new Date();
+
+				// Use one timestamp for the swarm and its memberships.
 				await tx
 					.update(schema.swarmMember)
 					.set({ status: "removed", removedAt: endedAt })

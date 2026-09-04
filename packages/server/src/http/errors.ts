@@ -1,0 +1,5 @@
+import { HTTPException } from "hono/http-exception";
+
+export function reject(status: 400 | 401 | 403 | 404 | 409, error: string, message: string): never {
+	throw new HTTPException(status, { res: Response.json({ error, message }, { status }) });
+}

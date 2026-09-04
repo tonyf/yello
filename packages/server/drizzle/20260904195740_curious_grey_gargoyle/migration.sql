@@ -1,0 +1,2 @@
+CREATE INDEX "swarm_owner_created_idx" ON "swarm" ("owner_user_id","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "swarm_owner_status_created_idx" ON "swarm" ("owner_user_id","status","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);

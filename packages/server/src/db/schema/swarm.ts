@@ -25,6 +25,14 @@ export const swarm = pgTable(
 		uniqueIndex("swarm_owner_active_name_uidx")
 			.on(table.ownerUserId, table.name)
 			.where(sql`${table.status} = 'active'`),
+		// Support owner lists both with and without a status filter.
+		index("swarm_owner_created_idx").on(table.ownerUserId, table.createdAt.desc(), table.id.desc()),
+		index("swarm_owner_status_created_idx").on(
+			table.ownerUserId,
+			table.status,
+			table.createdAt.desc(),
+			table.id.desc(),
+		),
 	],
 );
 

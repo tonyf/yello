@@ -60,17 +60,19 @@ async function loadForCaller(
 			.for("update");
 	}
 
-	const loaded = await database.query.swarm.findFirst({ where: { id: { eq: swarmId } } });
+	const [loaded, foundMembership] = await Promise.all([
+		database.query.swarm.findFirst({ where: { id: { eq: swarmId } } }),
+		caller.agent
+			? database.query.swarmMember.findFirst({
+					where: { swarmId: { eq: swarmId }, agentProfileId: { eq: caller.agent.id } },
+				})
+			: null,
+	]);
 	if (!loaded) {
 		reject("swarm_not_found");
 	}
 
-	const membership = caller.agent
-		? ((await database.query.swarmMember.findFirst({
-				where: { swarmId: { eq: swarmId }, agentProfileId: { eq: caller.agent.id } },
-			})) ?? null)
-		: null;
-
+	const membership = foundMembership ?? null;
 	const ownsSwarm = caller.agent === null && loaded.ownerUserId === caller.userId;
 	const isActiveMember = membership?.status === "active";
 
@@ -102,7 +104,8 @@ async function loadForCaller(
 	return {
 		swarm: loaded,
 		membership,
-		canManage: caller.agent ? loaded.createdByAgentId === caller.agent.id : ownsSwarm,
+		// Creator management ends when the creator's membership is no longer active.
+		canManage: caller.agent ? isActiveMember && loaded.createdByAgentId === caller.agent.id : ownsSwarm,
 	};
 }
 

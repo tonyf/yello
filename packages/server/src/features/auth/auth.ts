@@ -17,6 +17,7 @@ import { getWebUrl } from "@server/infra/portless";
 import { usernamePluginOptions } from "@server/protocol/username";
 import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
@@ -117,7 +118,18 @@ export const auth = betterAuth({
 			afterDelete: cleanupDeletedUserAvatars,
 		},
 	},
-	hooks: {},
+	databaseHooks: {
+		user: {
+			create: {
+				before: async (user) => {
+					if (typeof user.username !== "string" || user.username.trim() === "") {
+						throw new APIError("BAD_REQUEST", { message: "Username is required" });
+					}
+					return { data: user };
+				},
+			},
+		},
+	},
 	// Signup Methods
 	emailAndPassword: {
 		enabled: true,

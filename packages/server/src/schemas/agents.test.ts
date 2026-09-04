@@ -11,7 +11,7 @@ import {
 } from "./agents";
 
 describe("persistent agent schemas", () => {
-	test("normalizes an optional username and defaults visibility", () => {
+	test("normalizes a username and defaults visibility", () => {
 		expect(
 			PersistentAgentCreateBody.parse({
 				name: "  Researcher  ",
@@ -22,6 +22,16 @@ describe("persistent agent schemas", () => {
 			username: "research-agent",
 			visibility: "private",
 		});
+	});
+
+	test("requires usernames for persistent and ephemeral agents", () => {
+		expect(() => PersistentAgentCreateBody.parse({ name: "Researcher" })).toThrow();
+		expect(() =>
+			EphemeralAgentCreateBody.parse({
+				agentId: crypto.randomUUID(),
+				userCode: "ABCD-1234",
+			}),
+		).toThrow();
 	});
 
 	test("rejects unknown creation fields", () => {

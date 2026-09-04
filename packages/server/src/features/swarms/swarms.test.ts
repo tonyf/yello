@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	swarmFindFirst: vi.fn(),
+	memberFindFirst: vi.fn(),
+	memberFindMany: vi.fn(),
 	insert: vi.fn(),
 	lock: vi.fn(),
 	loadVisibilityContext: vi.fn(),
@@ -9,7 +11,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@server/db", () => ({
 	db: {
-		query: { swarm: { findFirst: mocks.swarmFindFirst } },
+		query: {
+			swarm: { findFirst: mocks.swarmFindFirst },
+			swarmMember: { findFirst: mocks.memberFindFirst, findMany: mocks.memberFindMany },
+		},
 		insert: mocks.insert,
 		select: () => ({ from: () => ({ where: () => ({ for: mocks.lock }) }) }),
 	},
@@ -23,7 +28,7 @@ import { db } from "@server/db";
 import { connectionKey } from "@server/features/agents/visibility";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import type { HTTPException } from "hono/http-exception";
-import { enrollSwarmMember, type LoadedMember, loadSwarmForCaller, MAX_SWARM_MEMBERS, memberView } from "./swarms";
+import { enrollSwarmMember, type LoadedMember, listSwarmMembers, loadSwarmForCaller, memberView } from "./swarms";
 
 const userId = "00000000-0000-4000-8000-000000000001";
 const otherUserId = "00000000-0000-4000-8000-000000000009";
@@ -89,21 +94,21 @@ describe("swarm access", () => {
 	});
 
 	it("shows the owner every swarm and lets the owner manage it", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [manager] });
+		mocks.swarmFindFirst.mockResolvedValue(swarm);
 		const loaded = await loadSwarmForCaller(db, swarmId, { userId, agent: null });
 		expect(loaded).toMatchObject({ swarm, membership: null, canManage: true });
-		expect(loaded.members).toHaveLength(1);
+		expect(mocks.memberFindFirst).not.toHaveBeenCalled();
 		expect(mocks.lock).not.toHaveBeenCalled();
 	});
 
 	it("locks the swarm row before loading it for a mutation", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [] });
+		mocks.swarmFindFirst.mockResolvedValue(swarm);
 		await loadSwarmForCaller(db, swarmId, { userId, agent: null }, true);
 		expect(mocks.lock).toHaveBeenCalledWith("update");
 	});
 
 	it("reports an unknown private swarm and a foreign account as not found", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, ownerUserId: otherUserId, members: [] });
+		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, ownerUserId: otherUserId });
 		expect(await rejection(loadSwarmForCaller(db, swarmId, { userId, agent: null }))).toEqual({
 			status: 404,
 			body: { error: "swarm_not_found", message: "Swarm not found" },
@@ -117,7 +122,6 @@ describe("swarm access", () => {
 			...swarm,
 			ownerUserId: otherUserId,
 			visibility: "public",
-			members: [],
 		});
 		mocks.loadVisibilityContext.mockResolvedValue({
 			connectionPairs: new Set([connectionKey(userId, otherUserId)]),
@@ -136,7 +140,6 @@ describe("swarm access", () => {
 			ownerUserId: otherUserId,
 			organizationId,
 			visibility: "organization",
-			members: [],
 		});
 		mocks.loadVisibilityContext.mockResolvedValue({
 			connectionPairs: new Set(),
@@ -159,7 +162,8 @@ describe("swarm access", () => {
 	});
 
 	it("lets the owning account view a private swarm without granting management", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [manager, member({ status: "removed" })] });
+		mocks.swarmFindFirst.mockResolvedValue(swarm);
+		mocks.memberFindFirst.mockResolvedValueOnce(member({ status: "removed" })).mockResolvedValueOnce(undefined);
 		const removed = await loadSwarmForCaller(db, swarmId, { userId, agent: agent(workerId) });
 		expect(removed.canManage).toBe(false);
 		const outsider = await loadSwarmForCaller(db, swarmId, { userId, agent: agent("outsider") });
@@ -167,7 +171,8 @@ describe("swarm access", () => {
 	});
 
 	it("lets every active member manage when its session has the manage capability", async () => {
-		mocks.swarmFindFirst.mockResolvedValue({ ...swarm, members: [manager, member()] });
+		mocks.swarmFindFirst.mockResolvedValue(swarm);
+		mocks.memberFindFirst.mockResolvedValueOnce(manager).mockResolvedValueOnce(member());
 		expect((await loadSwarmForCaller(db, swarmId, { userId, agent: agent(managerId) })).canManage).toBe(true);
 		const worker = await loadSwarmForCaller(db, swarmId, { userId, agent: agent(workerId) });
 		expect(worker.canManage).toBe(true);
@@ -177,6 +182,26 @@ describe("swarm access", () => {
 	it("composes handles from the owner and agent usernames", () => {
 		expect(memberView(member())).toMatchObject({ handle: "tony/parser-x9q2", name: "Parser" });
 	});
+
+	it("returns a stable roster page and detects a following page", async () => {
+		const rows = [manager, member(), member({ agentProfileId: "member-3" })];
+		mocks.memberFindMany.mockResolvedValue(rows);
+
+		const result = await listSwarmMembers(db, swarmId, 2, 2);
+
+		expect(result).toEqual({
+			members: rows.slice(0, 2),
+			pagination: { page: 2, pageSize: 2, hasMore: true },
+		});
+		expect(mocks.memberFindMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: { swarmId: { eq: swarmId } },
+				orderBy: { joinedAt: "asc", id: "asc" },
+				limit: 3,
+				offset: 2,
+			}),
+		);
+	});
 });
 
 describe("enrollSwarmMember", () => {
@@ -185,25 +210,17 @@ describe("enrollSwarmMember", () => {
 	beforeEach(() => vi.resetAllMocks());
 
 	it("rejects an ended swarm", async () => {
-		expect((await rejection(enrollSwarmMember(db, { ...swarm, status: "ended" }, [], input))).body).toMatchObject({
+		expect((await rejection(enrollSwarmMember(db, { ...swarm, status: "ended" }, input))).body).toMatchObject({
 			error: "swarm_ended",
 		});
 	});
 
 	it("returns an existing active membership", async () => {
 		const existing = member();
-		const result = await enrollSwarmMember(db, swarm, [existing], input);
+		mocks.memberFindFirst.mockResolvedValue(existing);
+		const result = await enrollSwarmMember(db, swarm, input);
 		expect(result).toEqual({ member: expect.objectContaining({ id: existing.id }), created: false });
 		expect(mocks.insert).not.toHaveBeenCalled();
-	});
-
-	it("enforces the member limit", async () => {
-		const members = Array.from({ length: MAX_SWARM_MEMBERS }, (_, index) =>
-			member({ agentProfileId: `member-${index}` }),
-		);
-		expect((await rejection(enrollSwarmMember(db, swarm, members, input))).body).toMatchObject({
-			error: "swarm_full",
-		});
 	});
 
 	it("upserts the membership row and reports it as created", async () => {
@@ -213,7 +230,8 @@ describe("enrollSwarmMember", () => {
 		mocks.insert.mockReturnValue({ values });
 
 		const removed = member({ status: "removed" });
-		expect(await enrollSwarmMember(db, swarm, [removed], input)).toEqual({ member: row, created: true });
+		mocks.memberFindFirst.mockResolvedValue(removed);
+		expect(await enrollSwarmMember(db, swarm, input)).toEqual({ member: row, created: true });
 		expect(values).toHaveBeenCalledWith({ swarmId, ...input });
 		expect(onConflictDoUpdate).toHaveBeenCalledWith(
 			expect.objectContaining({ set: expect.objectContaining({ status: "active", removedAt: null }) }),
@@ -226,7 +244,7 @@ describe("enrollSwarmMember", () => {
 		mocks.insert.mockReturnValue({
 			values: () => ({ onConflictDoUpdate: () => ({ returning: () => Promise.reject(violation) }) }),
 		});
-		expect(await rejection(enrollSwarmMember(db, swarm, [], input))).toMatchObject({
+		expect(await rejection(enrollSwarmMember(db, swarm, input))).toMatchObject({
 			status: 409,
 			body: { error: "swarm_member_conflict" },
 		});

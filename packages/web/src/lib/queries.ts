@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
 	AgentLifecycle,
 	Chat,
@@ -397,9 +397,21 @@ export function useSwarms(status: "active" | "ended" | "all", viewerId: string |
 }
 
 export function useSwarm(swarmId: string | undefined, viewerId: string | undefined, enabled = true) {
-	return useQuery<SwarmDetail>({
+	const pageSize = 50;
+	return useInfiniteQuery<SwarmDetail>({
 		queryKey: queryKeys.swarms.detail(swarmId ?? "", viewerId),
-		queryFn: async () => parseApiResponse(api.swarms[":swarmId"].$get({ param: { swarmId: swarmId ?? "" } })),
+		queryFn: async ({ pageParam, signal }) =>
+			parseApiResponse(
+				api.swarms[":swarmId"].$get(
+					{
+						param: { swarmId: swarmId ?? "" },
+						query: { page: String(pageParam), pageSize: String(pageSize) },
+					},
+					{ init: { signal } },
+				),
+			),
+		initialPageParam: 1,
+		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		enabled: enabled && !!swarmId && !!viewerId,
 	});
 }

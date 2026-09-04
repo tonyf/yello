@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
 	swarmError: null as Error | null,
 	chatError: null as Error | null,
 	refetchSwarm: vi.fn(),
+	fetchNextPage: vi.fn(),
+	hasNextPage: false,
+	isFetchingNextPage: false,
+	isFetchNextPageError: false,
 	refetchChats: vi.fn(),
 	worker: {
 		id: "member-worker",
@@ -51,20 +55,30 @@ vi.mock("@/lib/queries", () => ({
 		isError: !!mocks.swarmError,
 		error: mocks.swarmError,
 		refetch: mocks.refetchSwarm,
+		fetchNextPage: mocks.fetchNextPage,
+		hasNextPage: mocks.hasNextPage,
+		isFetchingNextPage: mocks.isFetchingNextPage,
+		isFetchNextPageError: mocks.isFetchNextPageError,
 		data: {
-			swarm: {
-				id: "00000000-0000-4000-8000-000000000010",
-				ownerUserId: "user-1",
-				organizationId: null,
-				name: "checkout-fix",
-				visibility: "private",
-				status: "active",
-				createdAt: "2026-09-01T18:45:00.000Z",
-				endedAt: null,
-			},
-			membership: null,
-			members: [mocks.worker],
-			canManage: true,
+			pages: [
+				{
+					swarm: {
+						id: "00000000-0000-4000-8000-000000000010",
+						ownerUserId: "user-1",
+						organizationId: null,
+						name: "checkout-fix",
+						visibility: "private",
+						status: "active",
+						createdAt: "2026-09-01T18:45:00.000Z",
+						endedAt: null,
+					},
+					membership: null,
+					members: [mocks.worker],
+					canManage: true,
+					pagination: { page: 1, pageSize: 50, hasMore: mocks.hasNextPage },
+				},
+			],
+			pageParams: [1],
 		},
 	}),
 	useChats: () => ({
@@ -97,6 +111,9 @@ describe("swarm member removal", () => {
 		mocks.removePending = false;
 		mocks.swarmError = null;
 		mocks.chatError = null;
+		mocks.hasNextPage = false;
+		mocks.isFetchingNextPage = false;
+		mocks.isFetchNextPageError = false;
 		mocks.remove.mockResolvedValue({});
 		mocks.refetchSwarm.mockResolvedValue({});
 		mocks.refetchChats.mockResolvedValue({});
@@ -154,6 +171,16 @@ describe("swarm member removal", () => {
 		expect(screen.getByRole("combobox", { name: "Swarm visibility" })).toHaveClass("min-h-11", "w-full", "sm:w-36");
 		expect(screen.getByRole("button", { name: "End swarm" })).toHaveClass("min-h-11");
 	});
+
+	test("loads the next roster page on demand", () => {
+		mocks.hasNextPage = true;
+		render(<SwarmDetailPage />);
+
+		expect(screen.getByText("1 member loaded")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Load more members" }));
+
+		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
+	});
 });
 
 describe("swarm loading failures", () => {
@@ -161,6 +188,9 @@ describe("swarm loading failures", () => {
 		vi.clearAllMocks();
 		mocks.swarmError = null;
 		mocks.chatError = null;
+		mocks.hasNextPage = false;
+		mocks.isFetchingNextPage = false;
+		mocks.isFetchNextPageError = false;
 	});
 
 	test("reports a swarm failure and retries", () => {

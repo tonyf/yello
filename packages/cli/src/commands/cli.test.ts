@@ -2168,9 +2168,23 @@ describe("swarm commands", () => {
 		serverUrl: string;
 		selfAgent?: ReturnType<typeof profile>;
 		members: ReturnType<typeof memberView>[];
+		paginateRoster: boolean;
 		failedAgents: Set<string>;
 		requests: Array<{ method: string; path: string; body: Record<string, unknown> | null }>;
 	};
+
+	function swarmDetailPage(url: URL, state: SwarmFixtureState) {
+		const roster = [memberView("profile-self", "alice/manager-k7q2"), ...state.members];
+		const page = Number(url.searchParams.get("page") ?? "1");
+		const members = state.paginateRoster ? (page === 1 ? roster.slice(0, 1) : roster.slice(1)) : roster;
+		return json({
+			swarm: swarmRecord(),
+			membership: membership("profile-self"),
+			members,
+			canManage: true,
+			pagination: { page, pageSize: 100, hasMore: state.paginateRoster && page === 1 },
+		});
+	}
 
 	async function handleSwarmFixture(request: Request, state: SwarmFixtureState): Promise<Response> {
 		const url = new URL(request.url);
@@ -2210,12 +2224,7 @@ describe("swarm commands", () => {
 					],
 				});
 			case `GET /api/swarms/${swarmId}`:
-				return json({
-					swarm: swarmRecord(),
-					membership: membership("profile-self"),
-					members: [memberView("profile-self", "alice/manager-k7q2"), ...state.members],
-					canManage: true,
-				});
+				return swarmDetailPage(url, state);
 			case `PATCH /api/swarms/${swarmId}`:
 				return json({ ...swarmRecord(), visibility: body?.visibility });
 			case `POST /api/swarms/${swarmId}/members`: {
@@ -2247,6 +2256,7 @@ describe("swarm commands", () => {
 		const state: SwarmFixtureState = {
 			serverUrl: "",
 			members: [],
+			paginateRoster: false,
 			failedAgents: new Set(),
 			requests: [],
 		};
@@ -2389,6 +2399,7 @@ describe("swarm commands", () => {
 		const state = await swarmFixture();
 		state.members.push(memberView("profile-worker", "alice/parser-x9q2"));
 		state.members.push({ ...memberView("profile-gone", "alice/reviewer-m3pw"), status: "left" });
+		state.paginateRoster = true;
 		const { env } = await managerEnv(state);
 
 		const result = await runCli(asAgent(["swarm", "peers"], "alice/manager-k7q2"), env);
@@ -2399,6 +2410,7 @@ describe("swarm commands", () => {
 			data: { swarm: { name: "checkout-fix" }, peers: [{ handle: "alice/parser-x9q2" }] },
 		});
 		expect(JSON.parse(result.stdout).data.peers).toHaveLength(1);
+		expect(state.requests.filter(({ path }) => path === `/api/swarms/${swarmId}`)).toHaveLength(2);
 
 		const wrong = await runCli(asAgent(["swarm", "peers", "other"], "alice/manager-k7q2"), env);
 		expect(wrong.exitCode).toBe(1);

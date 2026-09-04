@@ -11,6 +11,7 @@ const CAPABILITY_HEADER = "x-yello-cli-capability";
 
 type RpcClient = ReturnType<typeof hc<ApiType>>;
 export type AgentSelf = InferResponseType<RpcClient["agents"]["self"]["$get"], 200>;
+type SwarmDetailPage = InferResponseType<RpcClient["swarms"][":swarmId"]["$get"], 200>;
 
 export class YelloApi {
 	readonly serverUrl: string;
@@ -194,7 +195,22 @@ export class YelloApi {
 	}
 
 	async swarm(swarmId: string) {
-		return parseResponse(await this.rpc.swarms[":swarmId"].$get({ param: { swarmId } }, this.options("swarms:read")));
+		const members: SwarmDetailPage["members"] = [];
+		let detail: SwarmDetailPage | undefined;
+		for (let page = 1; ; page += 1) {
+			const response = await parseResponse(
+				await this.rpc.swarms[":swarmId"].$get(
+					{ param: { swarmId }, query: { page: String(page), pageSize: "100" } },
+					this.options("swarms:read"),
+				),
+			);
+			detail ??= response;
+			members.push(...response.members);
+			if (!response.pagination.hasMore) {
+				const { pagination: _pagination, ...swarm } = detail;
+				return { ...swarm, members };
+			}
+		}
 	}
 
 	/** Enroll an agent from the swarm's account. */

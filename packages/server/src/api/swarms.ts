@@ -7,6 +7,8 @@ import { agentHasCapability, requireAgentCapability, requireAuth } from "@server
 import {
 	enrollSwarmMember,
 	findLiveOwnedAgentForEnrollment,
+	findSwarmMember,
+	listSwarmMembers,
 	loadSwarmForCaller,
 	memberView,
 } from "@server/features/swarms/swarms";
@@ -14,6 +16,7 @@ import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	SwarmCreateBody,
+	SwarmDetailQuery,
 	SwarmDetailResponse,
 	SwarmEndResponse,
 	SwarmIdParams,
@@ -153,7 +156,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:swarmId",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsRead),
 		describeRoute({
-			description: "Show a swarm with its members and their handles.",
+			description: "Show a swarm with one page of members and their handles.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -163,16 +166,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			},
 		}),
 		validator("param", SwarmIdParams),
+		validator("query", SwarmDetailQuery),
 		async (c) => {
-			const { swarm, membership, members, canManage } = await loadSwarmForCaller(db, c.req.valid("param").swarmId, {
+			const swarmId = c.req.valid("param").swarmId;
+			const { page, pageSize } = c.req.valid("query");
+			const { swarm, membership, canManage } = await loadSwarmForCaller(db, swarmId, {
 				userId: c.get("user").id,
 				agent: c.get("agent"),
 			});
+			const { members, pagination } = await listSwarmMembers(db, swarmId, page, pageSize);
 			const session = c.get("agentSession");
 			const capabilityAllowsManagement =
 				!session || agentHasCapability(session.agent, AGENT_CAPABILITY.swarmsManage);
 			return c.json(
-				{ swarm, membership, members: members.map(memberView), canManage: canManage && capabilityAllowsManagement },
+				{
+					swarm,
+					membership,
+					members: members.map(memberView),
+					canManage: canManage && capabilityAllowsManagement,
+					pagination,
+				},
 				200,
 			);
 		},
@@ -248,7 +261,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				// A retired subagent keeps its profile for swarm history; only a live profile can join.
 				const agent = await findLiveOwnedAgentForEnrollment(tx, loaded.swarm.ownerUserId, body.username);
 				if (!agent) return reject(404, "agent_not_found", "The swarm owner has no live agent with that username");
-				const enrolled = await enrollSwarmMember(tx, loaded.swarm, loaded.members, {
+				const enrolled = await enrollSwarmMember(tx, loaded.swarm, {
 					agentProfileId: agent.id,
 				});
 				return { ...enrolled, agent };
@@ -290,8 +303,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!isSelf && !loaded.canManage) {
 					reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
 				}
-				const target = loaded.members.find((m) => m.agentProfileId === agentProfileId && m.status === "active");
-				if (!target) return reject(404, "member_not_found", "Active member not found");
+				const target = await findSwarmMember(tx, swarmId, agentProfileId);
+				if (target?.status !== "active") return reject(404, "member_not_found", "Active member not found");
 				await tx
 					.update(schema.swarmMember)
 					.set({ status, removedAt: new Date() })
@@ -325,19 +338,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 				if (!loaded.canManage) reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
 				if (loaded.swarm.status !== "active") reject(409, "swarm_ended", "Swarm has already ended");
-				const active = loaded.members.filter((member) => member.status === "active");
 				const now = new Date();
-				await tx
+				const removed = await tx
 					.update(schema.swarmMember)
 					.set({ status: "removed", removedAt: now })
-					.where(and(eq(schema.swarmMember.swarmId, loaded.swarm.id), eq(schema.swarmMember.status, "active")));
+					.where(and(eq(schema.swarmMember.swarmId, loaded.swarm.id), eq(schema.swarmMember.status, "active")))
+					.returning({ id: schema.swarmMember.id });
 				const [swarm] = await tx
 					.update(schema.swarm)
 					.set({ status: "ended", endedAt: now })
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
 				if (!swarm) throw new Error("Unable to end swarm");
-				return { swarm, removedMembers: active.length };
+				return { swarm, removedMembers: removed.length };
 			});
 			return c.json(result, 200);
 		},

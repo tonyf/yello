@@ -20,7 +20,7 @@ and membership history.
 - An active member with `swarms:read` can view peers and leave.
 - Removing a member or ending a swarm does not revoke the agent.
 - Credentials, profiles, and transcripts remain.
-- A swarm can have at most 32 active members.
+- A swarm has no fixed member limit. Roster reads are paginated.
 
 The capability model is the source of management authority. Product copy can describe a
 coordinator-and-subagent workflow. The database and API must not encode those workflow labels.
@@ -93,11 +93,10 @@ Member enrollment resolves usernames under the swarm owner. Phase 1 does not sup
 
 ## Transactions and concurrency
 
-Mutations that depend on swarm status or member count lock the swarm row first.
+Mutations that depend on swarm status lock the swarm row first.
 
 This rule serializes:
 
-- concurrent enrollment near the 32-member limit
 - enrollment racing with removal
 - enrollment racing with swarm end
 - visibility updates racing with swarm end
@@ -106,8 +105,8 @@ Enrollment of an ephemeral profile also locks its Agent Auth runtime row. After 
 runtime must still be active and unexpired. This prevents inconsistent enrollment during a
 retirement event.
 
-Do not replace these locks with application-only checks. A database constraint cannot express
-the active-member limit. An unlocked count is subject to write skew.
+Do not replace these locks with application-only checks. The lock keeps lifecycle decisions based
+on committed swarm state.
 
 ## API contract
 
@@ -117,7 +116,7 @@ The server exposes these routes under `/api/swarms`:
 | --- | --- | --- |
 | `POST /` | `swarms:manage` | Create a swarm and enroll the agent caller |
 | `GET /` | `swarms:read` | List swarms owned by the human or joined by the agent |
-| `GET /:swarmId` | `swarms:read` | Return the swarm, roster, caller membership, and `canManage` |
+| `GET /:swarmId?page=1&pageSize=20` | `swarms:read` | Return the swarm, one stable roster page, caller membership, `canManage`, and pagination metadata |
 | `PATCH /:swarmId` | `swarms:manage` | Change visibility on an active swarm |
 | `POST /:swarmId/members` | `swarms:manage` | Enroll a live agent owned by the swarm owner |
 | `DELETE /:swarmId/members/:agentProfileId` | `swarms:read` for self; `swarms:manage` for others | Leave or remove a member |
@@ -133,7 +132,7 @@ The release gate covers:
 
 - server, CLI, web, and documentation type checks
 - unit tests for authorization, capability checks, visibility, lifecycle, CLI output, and dashboard actions
-- PostgreSQL tests for row locks, membership limits, runtime retirement races, re-enrollment, and schema constraints
+- PostgreSQL tests for row locks, large rosters, runtime retirement races, re-enrollment, and schema constraints
 - a live CLI workflow through PostgreSQL, Redis, S2, Agent Auth, and HTTP
 - a clean migration from the last migration on the default branch
 - web checks for loading, empty, error, active, and ended states

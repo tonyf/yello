@@ -8,8 +8,6 @@ import { composeAgentHandle } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
 import { eq } from "drizzle-orm";
 
-export const MAX_SWARM_MEMBERS = 32;
-
 type Database = typeof db | DbTransaction;
 
 /** Membership rows joined with the profile and owner that make up each handle. */
@@ -20,13 +18,12 @@ export const memberQuery = {
 			with: { user: { columns: { id: true, username: true } } },
 		},
 	},
-	orderBy: { joinedAt: "asc" },
+	orderBy: { joinedAt: "asc", id: "asc" },
 } as const;
 
 /**
- * Load a swarm with its members. Inside a transaction, `lock` takes the swarm
- * row first so enrollment, removal, and ending serialize on it and their
- * status and member-count checks see committed state.
+ * Load a swarm. Inside a transaction, `lock` takes the swarm row first so
+ * enrollment, removal, and ending serialize on it and see committed status.
  */
 export async function findSwarm(database: Database, swarmId: string, lock = false) {
 	if (lock) {
@@ -36,11 +33,33 @@ export async function findSwarm(database: Database, swarmId: string, lock = fals
 			.where(eq(schema.swarm.id, swarmId))
 			.for("update");
 	}
-	return database.query.swarm.findFirst({ where: { id: { eq: swarmId } }, with: { members: memberQuery } });
+	return database.query.swarm.findFirst({ where: { id: { eq: swarmId } } });
 }
 
 export type LoadedSwarm = NonNullable<Awaited<ReturnType<typeof findSwarm>>>;
-export type LoadedMember = LoadedSwarm["members"][number];
+
+export async function findSwarmMember(database: Database, swarmId: string, agentProfileId: string) {
+	return database.query.swarmMember.findFirst({
+		where: { swarmId: { eq: swarmId }, agentProfileId: { eq: agentProfileId } },
+		with: memberQuery.with,
+	});
+}
+
+export type LoadedMember = NonNullable<Awaited<ReturnType<typeof findSwarmMember>>>;
+
+/** Return one stable page of roster history without loading the whole swarm. */
+export async function listSwarmMembers(database: Database, swarmId: string, page: number, pageSize: number) {
+	const rows = await database.query.swarmMember.findMany({
+		where: { swarmId: { eq: swarmId } },
+		...memberQuery,
+		limit: pageSize + 1,
+		offset: (page - 1) * pageSize,
+	});
+	return {
+		members: rows.slice(0, pageSize),
+		pagination: { page, pageSize, hasMore: rows.length > pageSize },
+	};
+}
 
 export function membershipRow({ agent: _agent, ...row }: LoadedMember) {
 	return row;
@@ -87,7 +106,7 @@ type Caller = { userId: string; agent: AgentProfile | null };
 export async function loadSwarmForCaller(database: Database, swarmId: string, caller: Caller, lock = false) {
 	const swarm = await findSwarm(database, swarmId, lock);
 	if (!swarm) return reject(404, "swarm_not_found", "Swarm not found");
-	const membership = swarm.members.find((member) => member.agentProfileId === caller.agent?.id) ?? null;
+	const membership = caller.agent ? ((await findSwarmMember(database, swarmId, caller.agent.id)) ?? null) : null;
 	const ownsSwarm = swarm.ownerUserId === caller.userId;
 	const isActiveMember = membership?.status === "active";
 	let visible = ownsSwarm || isActiveMember;
@@ -100,10 +119,8 @@ export async function loadSwarmForCaller(database: Database, swarmId: string, ca
 		});
 	}
 	if (!visible) return reject(404, "swarm_not_found", "Swarm not found");
-	const { members, ...record } = swarm;
 	return {
-		swarm: record,
-		members,
+		swarm,
 		membership: membership ? membershipRow(membership) : null,
 		canManage: caller.agent ? isActiveMember : ownsSwarm,
 	};
@@ -113,23 +130,18 @@ type EnrollInput = { agentProfileId: string };
 
 /**
  * Enroll a profile the swarm owner controls. An active membership is
- * idempotent. Call with a swarm loaded under lock so the member limit is based
- * on committed state.
+ * idempotent. Call with a swarm loaded under lock so enrollment cannot race
+ * with ending the swarm.
  */
 export async function enrollSwarmMember(
 	database: Database,
 	swarm: Pick<LoadedSwarm, "id" | "status">,
-	members: LoadedMember[],
 	input: EnrollInput,
 ) {
 	if (swarm.status !== "active") reject(409, "swarm_ended", "Swarm has ended");
-	const existing = members.find((member) => member.agentProfileId === input.agentProfileId);
+	const existing = await findSwarmMember(database, swarm.id, input.agentProfileId);
 	if (existing?.status === "active") {
 		return { member: membershipRow(existing), created: false };
-	}
-	const activeMembers = members.filter((member) => member.status === "active").length;
-	if (activeMembers >= MAX_SWARM_MEMBERS) {
-		reject(409, "swarm_full", `A swarm can have at most ${MAX_SWARM_MEMBERS} active members`);
 	}
 	try {
 		const [member] = await database

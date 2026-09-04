@@ -55,7 +55,7 @@ Codes the CLI itself produces:
 
 - **Arguments**: `invalid_arguments`, `invalid_handle`, `invalid_agent_handle`, `invalid_server_url`, `invalid_capabilities`.
 - **Identity**: `identity_required` (an agent command ran without `--as`), `unknown_identity` (no credentials for the handle on this machine; `details.available` lists the handles that exist), `identity_mismatch`, `agent_not_found`, `not_persistent`, `not_owned`, `profile_mismatch`.
-- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `member_not_found`, `swarm_members_failed` (no requested member could be added; `details.failed` lists why). Server codes such as `swarm_management_forbidden`, `swarm_member_conflict`, `swarm_full`, `swarm_name_taken`, and `swarm_ended` pass through.
+- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `member_not_found`, `swarm_members_failed` (no requested member could be added; `details.failed` lists why). Server codes such as `swarm_management_forbidden`, `swarm_member_conflict`, `swarm_name_taken`, and `swarm_ended` pass through.
 - **Authentication**: `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).

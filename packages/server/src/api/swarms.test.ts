@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	swarmFindMany: vi.fn(),
 	memberFindMany: vi.fn(),
 	loadSwarmForCaller: vi.fn(),
+	listSwarmMembers: vi.fn(),
+	findSwarmMember: vi.fn(),
 	enrollSwarmMember: vi.fn(),
 	findLiveOwnedAgentForEnrollment: vi.fn(),
 	randomSuffix: vi.fn(),
@@ -48,6 +50,8 @@ vi.mock("@server/features/auth", () => ({
 vi.mock("@server/features/swarms/swarms", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@server/features/swarms/swarms")>()),
 	loadSwarmForCaller: mocks.loadSwarmForCaller,
+	listSwarmMembers: mocks.listSwarmMembers,
+	findSwarmMember: mocks.findSwarmMember,
 	enrollSwarmMember: mocks.enrollSwarmMember,
 	findLiveOwnedAgentForEnrollment: mocks.findLiveOwnedAgentForEnrollment,
 }));
@@ -106,7 +110,7 @@ const manager = member({
 });
 
 function loaded(overrides: Record<string, unknown> = {}) {
-	return { swarm, members: [manager, member()], membership: null, canManage: true, ...overrides };
+	return { swarm, membership: null, canManage: true, ...overrides };
 }
 
 function actAs(agentId: string | null, grants = ["swarms:read", "swarms:manage"]) {
@@ -115,15 +119,17 @@ function actAs(agentId: string | null, grants = ["swarms:read", "swarms:manage"]
 }
 
 /** Transaction handle for mutations; the swarm lookup itself is mocked at the feature level. */
-function transactionHandle(updated: unknown = swarm, inserted: unknown[] = []) {
-	const returning = vi.fn();
-	for (const row of inserted) returning.mockResolvedValueOnce([row]);
-	const values = vi.fn().mockReturnValue({ returning });
+function transactionHandle(updated: unknown = swarm, inserted: unknown[] = [], updateResults: unknown[][] = []) {
+	const insertReturning = vi.fn();
+	for (const row of inserted) insertReturning.mockResolvedValueOnce([row]);
+	const updateReturning = vi.fn().mockResolvedValue([updated]);
+	for (const rows of updateResults) updateReturning.mockResolvedValueOnce(rows);
+	const values = vi.fn().mockReturnValue({ returning: insertReturning });
 	return {
 		handle: {
 			insert: () => ({ values }),
 			update: () => ({
-				set: () => ({ where: () => Object.assign(Promise.resolve(), { returning: async () => [updated] }) }),
+				set: () => ({ where: () => ({ returning: updateReturning }) }),
 			}),
 		},
 		values,
@@ -152,6 +158,11 @@ describe("swarm routes", () => {
 		actAs(managerId);
 		mocks.randomSuffix.mockReturnValue("x9q2");
 		mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle().handle));
+		mocks.listSwarmMembers.mockResolvedValue({
+			members: [manager, member()],
+			pagination: { page: 1, pageSize: 20, hasMore: false },
+		});
+		mocks.findSwarmMember.mockResolvedValue(member());
 	});
 
 	it("creates a swarm and enrolls an agent caller as a member", async () => {
@@ -266,6 +277,24 @@ describe("swarm routes", () => {
 			swarm,
 			members: [{ handle: "tony/manager-k7q2" }, { handle: "tony/parser-x9q2", name: "Parser" }],
 			canManage: true,
+			pagination: { page: 1, pageSize: 20, hasMore: false },
+		});
+	});
+
+	it("returns the requested roster page", async () => {
+		mocks.loadSwarmForCaller.mockResolvedValue(loaded());
+		mocks.listSwarmMembers.mockResolvedValue({
+			members: [member()],
+			pagination: { page: 2, pageSize: 1, hasMore: true },
+		});
+
+		const response = await app.request(`/${swarmId}?page=2&pageSize=1`);
+
+		expect(response.status).toBe(200);
+		expect(mocks.listSwarmMembers).toHaveBeenCalledWith(expect.anything(), swarmId, 2, 1);
+		expect(await response.json()).toMatchObject({
+			members: [{ handle: "tony/parser-x9q2" }],
+			pagination: { page: 2, pageSize: 1, hasMore: true },
 		});
 	});
 
@@ -355,7 +384,7 @@ describe("swarm routes", () => {
 
 			expect(response.status).toBe(201);
 			expect(mocks.loadSwarmForCaller).toHaveBeenCalledWith(expect.anything(), swarmId, expect.anything(), true);
-			expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(expect.anything(), swarm, expect.any(Array), {
+			expect(mocks.enrollSwarmMember).toHaveBeenCalledWith(expect.anything(), swarm, {
 				agentProfileId: "front-desk-id",
 			});
 			expect(await response.json()).toMatchObject({
@@ -405,7 +434,8 @@ describe("swarm routes", () => {
 		});
 
 		it("reports a member that is not active", async () => {
-			mocks.loadSwarmForCaller.mockResolvedValue(loaded({ members: [manager, member({ status: "removed" })] }));
+			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
+			mocks.findSwarmMember.mockResolvedValue(member({ status: "removed" }));
 			const response = await app.request(`/${swarmId}/members/${workerId}`, { method: "DELETE" });
 			expect(response.status).toBe(404);
 			expect(await response.json()).toMatchObject({ error: "member_not_found" });
@@ -431,7 +461,8 @@ describe("swarm routes", () => {
 		it("removes every active member in the same transaction that ends the swarm", async () => {
 			mocks.loadSwarmForCaller.mockResolvedValue(loaded());
 			const ended = { ...swarm, status: "ended" };
-			mocks.transaction.mockImplementation(async (operation) => operation(transactionHandle(ended).handle));
+			const tx = transactionHandle(ended, [], [[{ id: "member-1" }, { id: "member-2" }], [ended]]);
+			mocks.transaction.mockImplementation(async (operation) => operation(tx.handle));
 
 			const response = await post(`/${swarmId}/end`);
 

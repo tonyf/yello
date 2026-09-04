@@ -53,12 +53,13 @@ function SwarmDetailPage() {
 		return <SwarmLoadError error={swarmQuery.error} onRetry={() => void swarmQuery.refetch()} />;
 	}
 
-	const detail = swarmQuery.data;
+	const detail = swarmQuery.data?.pages[0];
 	if (!detail) {
 		return <SwarmNotFound />;
 	}
 
-	const { swarm, members, canManage } = detail;
+	const { swarm, canManage } = detail;
+	const members = swarmQuery.data.pages.flatMap((page) => page.members);
 	const swarmChats = chatsQuery.data ?? [];
 	const isActive = swarm.status === "active";
 
@@ -112,7 +113,8 @@ function SwarmDetailPage() {
 							<AgentVisibilityBadge visibility={swarm.visibility} />
 						</div>
 						<CardDescription>
-							{members.length} members
+							{members.length} {members.length === 1 ? "member" : "members"}
+							{swarmQuery.hasNextPage ? " loaded" : ""}
 							{swarm.endedAt ? ` · ended ${new Date(swarm.endedAt).toLocaleString()}` : ""}
 						</CardDescription>
 					</div>
@@ -152,6 +154,26 @@ function SwarmDetailPage() {
 						onRemove={setConfirmRemove}
 						removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
 					/>
+					{swarmQuery.hasNextPage ? (
+						<div className="flex flex-col items-center gap-2">
+							<Button
+								className="min-h-11 sm:min-h-9"
+								disabled={swarmQuery.isFetchingNextPage}
+								onClick={() => void swarmQuery.fetchNextPage()}
+								variant="outline"
+							>
+								{swarmQuery.isFetchingNextPage ? (
+									<LoaderIcon aria-hidden="true" className="animate-spin" data-icon="inline-start" />
+								) : null}
+								{swarmQuery.isFetchingNextPage ? "Loading members…" : "Load more members"}
+							</Button>
+							{swarmQuery.isFetchNextPageError ? (
+								<p className="text-sm text-destructive" role="alert">
+									Unable to load more members. Try again.
+								</p>
+							) : null}
+						</div>
+					) : null}
 
 					<SwarmChats
 						chats={swarmChats}

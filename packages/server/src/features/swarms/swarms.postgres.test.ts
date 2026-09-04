@@ -103,39 +103,32 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 		return db.transaction(async (tx) => {
 			const swarm = await findSwarm(tx, swarmId, true);
 			if (!swarm) throw new Error("Swarm fixture disappeared");
-			return enrollSwarmMember(tx, swarm, swarm.members, {
+			return enrollSwarmMember(tx, swarm, {
 				agentProfileId,
 			});
 		});
 	}
 
-	it("serializes concurrent additions at the member limit", async () => {
-		const swarm = await createSwarm("capacity-race");
+	it("allows more than 32 active members", async () => {
+		const swarm = await createSwarm("large-swarm");
 		const profiles = await Promise.all(
 			Array.from({ length: 33 }, (_, index) => createProfile(`worker-${index.toString().padStart(2, "0")}`)),
 		);
 		await db.insert(schema.swarmMember).values(
-			profiles.slice(0, 31).map((profile) => ({
+			profiles.slice(0, 32).map((profile) => ({
 				swarmId: swarm.id,
 				agentProfileId: profile.id,
 			})),
 		);
-		const candidateA = profiles[31];
-		const candidateB = profiles[32];
-		if (!candidateA || !candidateB) throw new Error("Unable to create capacity candidates");
+		const candidate = profiles[32];
+		if (!candidate) throw new Error("Unable to create enrollment candidate");
 
-		const results = await Promise.allSettled([
-			enrollLocked(swarm.id, candidateA.id),
-			enrollLocked(swarm.id, candidateB.id),
-		]);
-
-		expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
-		expect(results.filter(({ status }) => status === "rejected")).toHaveLength(1);
+		await expect(enrollLocked(swarm.id, candidate.id)).resolves.toMatchObject({ created: true });
 		const [stored] = await db
 			.select({ value: count() })
 			.from(schema.swarmMember)
 			.where(eq(schema.swarmMember.swarmId, swarm.id));
-		expect(Number(stored?.value)).toBe(32);
+		expect(Number(stored?.value)).toBe(33);
 	}, 30_000);
 
 	it("does not let enrollment commit after a concurrent end", async () => {
@@ -325,7 +318,7 @@ describe.skipIf(!enabled)("swarm PostgreSQL invariants", () => {
 			if (!agent) throw new Error("Live profile fixture disappeared");
 			runtimeHasLock?.();
 			await enrollmentMayCommit;
-			return enrollSwarmMember(tx, loaded, loaded.members, { agentProfileId: agent.id });
+			return enrollSwarmMember(tx, loaded, { agentProfileId: agent.id });
 		});
 		await runtimeLocked;
 		const retirement = (async () => {

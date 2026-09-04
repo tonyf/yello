@@ -20,12 +20,7 @@ export class HumanClient {
 		return this.request(`/api/agents/${encodeURIComponent(agentId)}/pending-approval?${query}`);
 	}
 
-	approveAgent(input: {
-		agentId: string;
-		userCode: string;
-		username: string;
-		isPublic: boolean;
-	}): Promise<AgentProfile> {
+	approveAgent(input: { agentId: string; userCode: string; isPublic: boolean }): Promise<AgentProfile> {
 		return this.request("/api/agents/ephemeral", { method: "POST", body: JSON.stringify(input) });
 	}
 

@@ -51,7 +51,6 @@ async function createAgent(input: {
 	human: HumanClient;
 	owner: string;
 	name: string;
-	username: string;
 }): Promise<AgentProfile> {
 	const create = input.client.spawn(["agent", "create", "--name", input.name, "--reason", "CLI live-server E2E"], {
 		human: true,
@@ -85,12 +84,11 @@ async function createAgent(input: {
 	const approved = await input.human.approveAgent({
 		agentId,
 		userCode,
-		username: input.username,
 		isPublic: true,
 	});
 	const result = await create.waitForExit(30_000);
 	expect(result.exitCode, result.stderr).toBe(0);
-	const handle = `${input.owner}/${input.username}`;
+	const handle = `${input.owner}/${approved.username}`;
 	const final = jsonLines(result.stdout)
 		.map((value) => record(value))
 		.find((line) => line.command === "agent.create");
@@ -102,7 +100,7 @@ async function createAgent(input: {
 			authorized: true,
 			alreadyAuthorized: false,
 			handle,
-			agent: { id: approved.id, username: input.username },
+			agent: { id: approved.id, username: approved.username },
 		},
 		meta: { agent: { id: approved.id, handle } },
 	});
@@ -188,7 +186,6 @@ liveDescribe("CLI live-server golden workflow", () => {
 				human: harness.aliceHuman,
 				owner: harness.fixtures.alice.username,
 				name: "Alice E2E Agent",
-				username: `alice-agent-${harness.runId}`,
 			}),
 		);
 		const bobAgent = await harness.step("Bob agent creation and human approval", () =>
@@ -197,7 +194,6 @@ liveDescribe("CLI live-server golden workflow", () => {
 				human: harness.bobHuman,
 				owner: harness.fixtures.bob.username,
 				name: "Bob E2E Agent",
-				username: `bob-agent-${harness.runId}`,
 			}),
 		);
 

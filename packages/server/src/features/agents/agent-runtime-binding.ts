@@ -229,7 +229,7 @@ export async function activateEphemeralAgentRuntime(
 		return { ok: true, created: false, profile: existing };
 	}
 	if (existing) return lifecycleFailure("binding_conflict", "Runtime is already linked to another agent", 409);
-	return lifecycleFailure("username_taken", "Username is already taken", 409);
+	return lifecycleFailure("username_conflict", "Username allocation collided; try again", 409);
 }
 
 type BindPersistentAgentInput = DeviceApprovalLookup & {

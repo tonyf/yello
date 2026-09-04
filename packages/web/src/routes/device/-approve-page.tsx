@@ -1,13 +1,12 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot } from "@/components/ui/input-otp";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
@@ -37,33 +36,12 @@ export function DeviceApprovePage() {
 	const userCode = code ?? user_code ?? "";
 	const pending = usePendingAgentAuth(agent_id, userCode);
 
-	const [username, setUsername] = useState("");
-	const [usernameEdited, setUsernameEdited] = useState(false);
-	const [usernameError, setUsernameError] = useState("");
 	const [isPublic, setIsPublic] = useState(false);
-	const approval = useApprovalActions({
-		agentId: agent_id,
-		profile,
-		userCode,
-		username,
-		isPublic,
-		onUsernameError: setUsernameError,
-	});
-
-	useEffect(() => {
-		if (!pending.data || usernameEdited) return;
-		setUsername(suggestAgentUsername(pending.data.name, pending.data.agentId));
-	}, [pending.data, usernameEdited]);
-
-	function handleUsernameChange(value: string) {
-		setUsernameEdited(true);
-		setUsername(value);
-		setUsernameError("");
-		approval.clearError();
-	}
+	const ownerHandle = (session.user as { username?: string | null }).username ?? null;
+	const approval = useApprovalActions({ agentId: agent_id, profile, userCode, isPublic });
 
 	if (approval.result) {
-		return <ApprovalResultCard result={approval.result} />;
+		return <ApprovalResultCard result={approval.result} handle={approval.handle} />;
 	}
 
 	return (
@@ -77,13 +55,11 @@ export function DeviceApprovePage() {
 				request={pending.data}
 				requestError={pending.error}
 				isCheckingRequest={pending.isPending || (pending.isFetching && !pending.data)}
-				username={username}
-				usernameError={usernameError}
+				ownerHandle={ownerHandle}
 				isPublic={isPublic}
 				actionError={approval.error}
 				isApproving={approval.isApproving}
 				isDenying={approval.isDenying}
-				onUsernameChange={handleUsernameChange}
 				onPublicChange={setIsPublic}
 				onApprove={() => void approval.approve()}
 				onDeny={() => void approval.deny()}
@@ -96,45 +72,32 @@ type UseApprovalActionsOptions = {
 	agentId: string | undefined;
 	profile: string | undefined;
 	userCode: string;
-	username: string;
 	isPublic: boolean;
-	onUsernameError: (message: string) => void;
 };
 
-function useApprovalActions({
-	agentId,
-	profile,
-	userCode,
-	username,
-	isPublic,
-	onUsernameError,
-}: UseApprovalActionsOptions) {
+function useApprovalActions({ agentId, profile, userCode, isPublic }: UseApprovalActionsOptions) {
 	const activate = useActivateAgentAuthRequest();
 	const bindPersistent = useBindPersistentAgentAuthRequest();
 	const denyRequest = useDenyAgentAuthRequest();
 	const [result, setResult] = useState<ApprovalResult>(null);
+	const [handle, setHandle] = useState<string | null>(null);
 	const [error, setError] = useState<ActionError | null>(null);
 
 	async function approve() {
 		if (!agentId || !userCode) return;
-		if (!profile && !username.trim()) {
-			onUsernameError("Choose a username for this agent.");
-			return;
-		}
 
 		setError(null);
-		onUsernameError("");
 		try {
-			if (profile) {
-				await bindPersistent.mutateAsync({ profile, agentId, userCode });
-			} else {
-				await activate.mutateAsync({ agentId, userCode, username, isPublic });
-			}
+			const created = profile
+				? await bindPersistent.mutateAsync({ profile, agentId, userCode })
+				: await activate.mutateAsync({ agentId, userCode, isPublic });
+			const username = (created as { username?: unknown } | null | undefined)?.username;
+			setHandle(typeof username === "string" ? username : null);
 			setResult("approved");
 			toast.success("Agent connected");
 		} catch (caughtError) {
-			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
-				onUsernameError("That username is already taken. Choose another and try again.");
+			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_conflict") {
+				setError({ title: "Unable to approve agent", message: "Username allocation collided. Approve again." });
 				return;
 			}
 
@@ -163,10 +126,10 @@ function useApprovalActions({
 		approve,
 		deny,
 		result,
+		handle,
 		error,
 		isApproving: activate.isPending || bindPersistent.isPending,
 		isDenying: denyRequest.isPending,
-		clearError: () => setError(null),
 	};
 }
 
@@ -179,13 +142,11 @@ type ApprovalCardProps = {
 	request: PendingApprovalRequest | undefined;
 	requestError: Error | null;
 	isCheckingRequest: boolean;
-	username: string;
-	usernameError: string;
+	ownerHandle: string | null;
 	isPublic: boolean;
 	actionError: ActionError | null;
 	isApproving: boolean;
 	isDenying: boolean;
-	onUsernameChange: (value: string) => void;
 	onPublicChange: (isPublic: boolean) => void;
 	onApprove: () => void;
 	onDeny: () => void;
@@ -200,13 +161,11 @@ function ApprovalCard({
 	request,
 	requestError,
 	isCheckingRequest,
-	username,
-	usernameError,
+	ownerHandle,
 	isPublic,
 	actionError,
 	isApproving,
 	isDenying,
-	onUsernameChange,
 	onPublicChange,
 	onApprove,
 	onDeny,
@@ -238,10 +197,9 @@ function ApprovalCard({
 
 					{request && !profile && (
 						<AgentSettings
-							username={username}
-							usernameError={usernameError}
+							ownerHandle={ownerHandle}
+							requestName={request.name}
 							isPublic={isPublic}
-							onUsernameChange={onUsernameChange}
 							onPublicChange={onPublicChange}
 						/>
 					)}
@@ -251,8 +209,6 @@ function ApprovalCard({
 				<CardFooter>
 					<ApprovalActions
 						canAct={Boolean(hasApprovalParams && request)}
-						username={username}
-						requiresUsername={!profile}
 						isCheckingRequest={isCheckingRequest}
 						isApproving={isApproving}
 						isDenying={isDenying}
@@ -319,32 +275,24 @@ function ApprovalRequestDetails({
 }
 
 type AgentSettingsProps = {
-	username: string;
-	usernameError: string;
+	ownerHandle: string | null;
+	requestName: string;
 	isPublic: boolean;
-	onUsernameChange: (value: string) => void;
 	onPublicChange: (isPublic: boolean) => void;
 };
 
-function AgentSettings({ username, usernameError, isPublic, onUsernameChange, onPublicChange }: AgentSettingsProps) {
+function AgentSettings({ ownerHandle, requestName, isPublic, onPublicChange }: AgentSettingsProps) {
 	return (
 		<FieldGroup className="rounded-lg border p-3">
-			<Field data-invalid={Boolean(usernameError)}>
-				<FieldLabel htmlFor="agent-username">Agent username</FieldLabel>
-				<Input
-					id="agent-username"
-					name="username"
-					required
-					minLength={3}
-					maxLength={32}
-					value={username}
-					onChange={(event) => onUsernameChange(event.target.value)}
-					aria-invalid={Boolean(usernameError)}
-					aria-describedby={usernameError ? "agent-username-error" : "agent-username-description"}
-				/>
-				{usernameError && <FieldError id="agent-username-error">{usernameError}</FieldError>}
-				<FieldDescription id="agent-username-description">
-					This becomes the agent portion of its Yello handle.
+			<Field>
+				<FieldLabel>Agent handle</FieldLabel>
+				<p className="font-mono text-sm">
+					{ownerHandle ?? "you"}/{previewAgentSlug(requestName)}-
+					<span className="text-muted-foreground">····</span>
+				</p>
+				<FieldDescription>
+					Yello generates the username from the runtime name, so every new agent gets its own handle. The exact
+					value is shown once the agent is connected.
 				</FieldDescription>
 			</Field>
 			<Field orientation="horizontal">
@@ -360,8 +308,6 @@ function AgentSettings({ username, usernameError, isPublic, onUsernameChange, on
 
 type ApprovalActionsProps = {
 	canAct: boolean;
-	username: string;
-	requiresUsername: boolean;
 	isCheckingRequest: boolean;
 	isApproving: boolean;
 	isDenying: boolean;
@@ -371,8 +317,6 @@ type ApprovalActionsProps = {
 
 function ApprovalActions({
 	canAct,
-	username,
-	requiresUsername,
 	isCheckingRequest,
 	isApproving,
 	isDenying,
@@ -380,7 +324,7 @@ function ApprovalActions({
 	onDeny,
 }: ApprovalActionsProps) {
 	const isBusy = isApproving || isDenying;
-	const approveDisabled = !canAct || (requiresUsername && !username.trim()) || isCheckingRequest || isBusy;
+	const approveDisabled = !canAct || isCheckingRequest || isBusy;
 	const denyDisabled = !canAct || isBusy;
 	const approveLabel = isCheckingRequest ? "Checking request..." : isApproving ? "Approving..." : "Approve";
 
@@ -398,7 +342,7 @@ function ApprovalActions({
 	);
 }
 
-function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> }) {
+function ApprovalResultCard({ result, handle }: { result: Exclude<ApprovalResult, null>; handle: string | null }) {
 	if (result === "approved") {
 		return (
 			<CenteredLayout>
@@ -410,6 +354,12 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 						<CardTitle>Agent Connected</CardTitle>
 						<CardDescription>
 							The agent now belongs to your account and can act within its approved capabilities.
+							{handle ? (
+								<>
+									{" "}
+									Its username is <span className="font-mono">{handle}</span>.
+								</>
+							) : null}
 						</CardDescription>
 					</CardHeader>
 					<CardFooter className="justify-center">
@@ -470,20 +420,16 @@ function UserCodeField({ userCode }: { userCode: string }) {
 	);
 }
 
-function suggestAgentUsername(name: string, agentId: string) {
-	const suffix =
-		agentId
-			.replaceAll(/[^a-z0-9]/gi, "")
-			.toLowerCase()
-			.slice(-6) || "agent";
+/** Mirrors the server's slug rule closely enough to preview the handle shape before approval. */
+function previewAgentSlug(name: string) {
 	const normalized = name
 		.trim()
 		.toLowerCase()
 		.replaceAll(/[^a-z0-9]+/g, "-")
 		.replace(/^-|-$/g, "")
-		.slice(0, 32 - suffix.length - 1)
+		.slice(0, 26)
 		.replace(/-$/g, "");
-	return `${normalized || "agent"}-${suffix}`;
+	return normalized || "agent";
 }
 
 function getErrorMessage(error: unknown) {

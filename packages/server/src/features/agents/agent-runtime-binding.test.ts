@@ -324,14 +324,14 @@ describe("agent runtime lifecycle", () => {
 		});
 	});
 
-	it("distinguishes a username conflict from a runtime binding conflict", async () => {
+	it("reports a generated username collision as retryable", async () => {
 		mockInsert([]);
 		mocks.agentProfileFindFirst.mockResolvedValue(undefined);
 
 		const result = await activateEphemeralAgentRuntime(ephemeralInput());
 
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "username_taken" });
+		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "username_conflict" });
 	});
 
 	it("retries profile creation after Agent Auth approval won but the username conflicted", async () => {

@@ -178,7 +178,6 @@ describe("current API queries", () => {
 			await result.current.mutateAsync({
 				agentId: "00000000-0000-4000-8000-000000000001",
 				userCode: "ABCD-1234",
-				username: "research-helper",
 				isPublic: false,
 			});
 		});
@@ -190,7 +189,6 @@ describe("current API queries", () => {
 				body: JSON.stringify({
 					agentId: "00000000-0000-4000-8000-000000000001",
 					userCode: "ABCD-1234",
-					username: "research-helper",
 					isPublic: false,
 				}),
 			}),

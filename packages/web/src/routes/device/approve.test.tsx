@@ -89,25 +89,24 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByText("connections:list")).toBeInTheDocument();
 		expect(screen.getByText("Signed in as Alice (alice@example.com)")).toBeInTheDocument();
 		expect(mocks.pendingArgs).toHaveBeenCalledWith("agent-1", "ABCD-1234");
-		expect(screen.getByLabelText("Agent username")).toHaveValue("local-runtime-agent1");
+		expect(screen.queryByLabelText("Agent username")).not.toBeInTheDocument();
+		expect(screen.getByText("Agent handle").parentElement).toHaveTextContent("alice/local-runtime-");
 		expect(screen.getByRole("switch", { name: "Public profile" })).not.toBeChecked();
 	});
 
-	test("activates through Yello with the selected identity and visibility", async () => {
+	test("activates through Yello with the selected visibility and shows the generated username", async () => {
 		const user = userEvent.setup();
-		mocks.activate.mockResolvedValue({ id: "profile-1" });
+		mocks.activate.mockResolvedValue({ id: "profile-1", username: "local-runtime-k7q2" });
 		render(<DeviceApprovePage />);
 
-		await user.clear(screen.getByLabelText("Agent username"));
-		await user.type(screen.getByLabelText("Agent username"), "research-helper");
 		await user.click(screen.getByRole("switch", { name: "Public profile" }));
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 
 		await waitFor(() => expect(screen.getByText("Agent Connected")).toBeInTheDocument());
+		expect(screen.getByText("local-runtime-k7q2")).toBeInTheDocument();
 		expect(mocks.activate).toHaveBeenCalledWith({
 			agentId: "agent-1",
 			userCode: "ABCD-1234",
-			username: "research-helper",
 			isPublic: true,
 		});
 	});
@@ -160,17 +159,14 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
 	});
 
-	test("keeps username conflicts inline so profile creation can be retried", async () => {
+	test("keeps a username allocation collision inline so approval can be retried", async () => {
 		const user = userEvent.setup();
-		mocks.activate.mockRejectedValue(new AgentApprovalError("Username is already taken", "username_taken"));
+		mocks.activate.mockRejectedValue(new AgentApprovalError("Username allocation collided", "username_conflict"));
 		render(<DeviceApprovePage />);
 
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 
-		await waitFor(() =>
-			expect(screen.getByText("That username is already taken. Choose another and try again.")).toBeInTheDocument(),
-		);
-		expect(screen.getByLabelText("Agent username")).toHaveAttribute("aria-invalid", "true");
+		await waitFor(() => expect(screen.getByText("Username allocation collided. Approve again.")).toBeInTheDocument());
 		expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
 	});
 

@@ -229,7 +229,7 @@ function agentApprovalError(error: unknown, fallback: string) {
 export function useActivateAgentAuthRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { agentId: string; userCode: string; username: string; isPublic: boolean }) => {
+		mutationFn: async (body: { agentId: string; userCode: string; isPublic: boolean }) => {
 			try {
 				return await parseApiResponse(api.agents.ephemeral.$post({ json: body }));
 			} catch (error) {

@@ -59,6 +59,7 @@ const CHAT: Chat = {
 		userId: "sender-owner",
 		name: "Sender",
 		username: "sender",
+		handle: "sender-owner/sender",
 		image: null,
 	},
 	agentB: {
@@ -66,6 +67,7 @@ const CHAT: Chat = {
 		userId: "recipient-owner",
 		name: "Recipient",
 		username: "recipient",
+		handle: "recipient-owner/recipient",
 		image: null,
 	},
 };

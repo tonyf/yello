@@ -139,6 +139,17 @@ export const CAPABILITIES = defineCapabilities([
 			required: ["chatId", "category", "value"],
 		},
 	},
+	{
+		name: AGENT_CAPABILITY.swarmsRead,
+		description: "List swarms the linked Yello agent belongs to and their members.",
+		input: { type: "object", properties: { swarmId: { type: "string" } } },
+	},
+	{
+		name: AGENT_CAPABILITY.swarmsManage,
+		description: "Create swarms and manage members in swarms the linked Yello agent belongs to.",
+		approvalStrength: "session",
+		input: { type: "object", properties: { swarmId: { type: "string" } } },
+	},
 ]);
 
 export type AgentCapability = (typeof CAPABILITIES)[number]["name"];

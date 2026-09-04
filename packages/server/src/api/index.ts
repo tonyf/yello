@@ -9,6 +9,7 @@ import media from "./media";
 import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
+import swarms from "./swarms";
 
 const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.all("/auth/*", (c) => auth.handler(c.req.raw))
@@ -18,6 +19,7 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/profiles", profiles)
 	.route("/connections", connections)
 	.route("/chats", chats)
+	.route("/swarms", swarms)
 	.route("/presence", presence)
 	.route("/chats", permissions);
 

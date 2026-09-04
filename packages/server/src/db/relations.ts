@@ -84,4 +84,28 @@ export const relations = defineRelations(schema, (r) => ({
 			optional: false,
 		}),
 	},
+	agentProfile: {
+		swarmMemberships: r.many.swarmMember({
+			from: r.agentProfile.id,
+			to: r.swarmMember.agentProfileId,
+		}),
+	},
+	swarm: {
+		members: r.many.swarmMember({
+			from: r.swarm.id,
+			to: r.swarmMember.swarmId,
+		}),
+	},
+	swarmMember: {
+		swarm: r.one.swarm({
+			from: r.swarmMember.swarmId,
+			to: r.swarm.id,
+			optional: false,
+		}),
+		agent: r.one.agentProfile({
+			from: r.swarmMember.agentProfileId,
+			to: r.agentProfile.id,
+			optional: false,
+		}),
+	},
 }));

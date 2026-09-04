@@ -59,6 +59,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 		await db.insert(schema.user).values({
 			id: userId,
 			name: "Binding test owner",
+			username: "owner",
 			email: "agent-binding-test@yello.test",
 			emailVerified: true,
 			createdAt: now,

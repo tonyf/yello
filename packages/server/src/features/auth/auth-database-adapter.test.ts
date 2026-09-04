@@ -25,6 +25,10 @@ vi.mock("@server/infra/email", () => ({
 vi.mock("@server/infra/portless", () => ({ getWebUrl: () => "http://localhost:3000" }));
 vi.mock("autumn-js/better-auth", () => ({ autumn: vi.fn(() => ({ id: "autumn" })) }));
 vi.mock("better-auth", () => ({ betterAuth: mocks.betterAuth }));
+vi.mock("better-auth/api", async (importOriginal) => {
+	const original = await importOriginal<typeof import("better-auth/api")>();
+	return { ...original, createAuthMiddleware: vi.fn((handler) => handler) };
+});
 vi.mock("better-auth/plugins", () => ({
 	admin: vi.fn(() => ({ id: "admin" })),
 	bearer: vi.fn(() => ({ id: "bearer" })),
@@ -93,5 +97,27 @@ describe("Better Auth database adapter", () => {
 		};
 		expect(await options.validateClient?.("yello-cli")).toBe(true);
 		expect(await options.validateClient?.("unknown-client")).toBe(false);
+	});
+
+	it("requires a username when a user signs up", async () => {
+		await import("./auth");
+
+		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
+			hooks?: { before?: (context: { path: string; body: Record<string, unknown> }) => Promise<void> };
+		};
+		const beforeRequest = options.hooks?.before;
+		expect(beforeRequest).toBeTypeOf("function");
+		if (!beforeRequest) throw new TypeError("Better Auth before hook must be a function");
+
+		for (const username of [undefined, null, ""]) {
+			await expect(beforeRequest({ path: "/sign-up/email", body: { username } })).rejects.toMatchObject({
+				status: "BAD_REQUEST",
+				body: { message: "Username is required" },
+			});
+		}
+		await expect(
+			beforeRequest({ path: "/sign-up/email", body: { username: "researcher" } }),
+		).resolves.toBeUndefined();
+		await expect(beforeRequest({ path: "/update-user", body: {} })).resolves.toBeUndefined();
 	});
 });

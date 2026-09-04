@@ -1,6 +1,6 @@
 import { db } from "@server/db";
+import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
-import { canViewAgent } from "@server/features/agents/visibility";
 import { logger, serializeError } from "@server/infra/logger";
 
 /**
@@ -74,7 +74,7 @@ export async function canReadPresence(
 	}
 
 	const visibilityContext = await loadVisibilityContext([userId, ...externalTargets.map((target) => target.userId)]);
-	return externalTargets.every((target) => canViewAgent(visibilityContext, userId, target));
+	return externalTargets.every((target) => canViewResource(visibilityContext, userId, target));
 }
 
 export function presenceUnavailable(error: unknown) {

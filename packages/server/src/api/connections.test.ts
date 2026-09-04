@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 	connectedIds: [] as string[],
 	findSourceAgent: vi.fn(),
 	loadVisibilityContext: vi.fn(),
-	canViewAgent: vi.fn(),
+	canViewResource: vi.fn(),
 }));
 
 function queryBuilder(result: unknown[]) {
@@ -46,7 +46,7 @@ vi.mock("@server/features/agents/visibility-context", () => ({
 	loadVisibilityContext: mocks.loadVisibilityContext,
 }));
 
-vi.mock("@server/features/agents/visibility", () => ({ canViewAgent: mocks.canViewAgent }));
+vi.mock("@server/features/agents/visibility", () => ({ canViewResource: mocks.canViewResource }));
 
 import app from "./connections";
 
@@ -61,7 +61,7 @@ describe("exact connection eligibility", () => {
 			visibility: "private",
 		});
 		mocks.loadVisibilityContext.mockResolvedValue({});
-		mocks.canViewAgent.mockImplementation((_context, peerUserId) => peerUserId === peerB);
+		mocks.canViewResource.mockImplementation((_context, peerUserId) => peerUserId === peerB);
 	});
 
 	it("binds each result to the requested peer IDs and deduplicates them", async () => {

@@ -1,7 +1,7 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
-import { canViewAgent } from "@server/features/agents/visibility";
+import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
@@ -123,7 +123,7 @@ const app = new Hono<{
 				.orderBy(schema.agentProfile.createdAt);
 			const visibilityContext = await loadVisibilityContext([viewer.id, owner.id]);
 			const agents = candidates
-				.filter((agent) => canViewAgent(visibilityContext, viewer.id, { ...agent, id: agent.agentId }))
+				.filter((agent) => canViewResource(visibilityContext, viewer.id, agent))
 				.map((agent) => publicAgent(agent, viewer.id === owner.id));
 
 			return c.json({
@@ -204,7 +204,7 @@ const app = new Hono<{
 			}
 
 			const visibilityContext = await loadVisibilityContext([viewer.id, owner.id]);
-			if (!canViewAgent(visibilityContext, viewer.id, { ...target, id: target.agentId })) {
+			if (!canViewResource(visibilityContext, viewer.id, target)) {
 				return c.json({ error: "Agent not found" }, 404);
 			}
 

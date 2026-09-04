@@ -1,7 +1,7 @@
 import { db } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
-import { canViewAgent } from "@server/features/agents/visibility";
+import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
@@ -219,7 +219,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					...connection,
 					canStartCrossOwnerChat:
 						sourceAgent && visibilityContext
-							? canViewAgent(visibilityContext, connection.peer.id, sourceAgent)
+							? canViewResource(visibilityContext, connection.peer.id, sourceAgent)
 							: false,
 				})),
 				pagination: {
@@ -307,7 +307,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({
 				data: peerUserIds.map((peerUserId) => ({
 					peerUserId,
-					canStartCrossOwnerChat: canViewAgent(visibilityContext, peerUserId, sourceAgent),
+					canStartCrossOwnerChat: canViewResource(visibilityContext, peerUserId, sourceAgent),
 				})),
 			});
 		},

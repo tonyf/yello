@@ -248,11 +248,15 @@ export function useBindPersistentAgentAuthRequest() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { profile: string; agentId: string; userCode: string }) => {
+			const [owner, username, ...rest] = body.profile.split("/");
+			if (!owner || !username || rest.length > 0) {
+				throw new AgentApprovalError("Approval link does not identify an owner-qualified persistent profile.");
+			}
 			try {
 				return await parseApiResponse(
 					api.agents[":agentId"].bind.$post({
-						param: { agentId: body.profile },
-						json: { deviceCode: body.agentId, userCode: body.userCode },
+						param: { agentId: username },
+						json: { deviceCode: body.agentId, userCode: body.userCode, owner },
 					}),
 				);
 			} catch (error) {

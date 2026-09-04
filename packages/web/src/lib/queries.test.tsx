@@ -7,6 +7,7 @@ import {
 	queryKeys,
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
+	useBindPersistentAgentAuthRequest,
 	useChats,
 	useConnectionRequests,
 	useDenyAgentAuthRequest,
@@ -190,6 +191,31 @@ describe("current API queries", () => {
 					agentId: "00000000-0000-4000-8000-000000000001",
 					userCode: "ABCD-1234",
 					isPublic: false,
+				}),
+			}),
+		);
+	});
+
+	test("binds a persistent runtime through its owner-qualified handle", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ id: "profile-1", kind: "persistent" }));
+		const { result } = renderHook(() => useBindPersistentAgentAuthRequest(), { wrapper });
+
+		await act(async () => {
+			await result.current.mutateAsync({
+				profile: "alice/research-agent",
+				agentId: "00000000-0000-4000-8000-000000000001",
+				userCode: "ABCD-1234",
+			});
+		});
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents/research-agent/bind",
+			expect.objectContaining({
+				method: "POST",
+				body: JSON.stringify({
+					deviceCode: "00000000-0000-4000-8000-000000000001",
+					userCode: "ABCD-1234",
+					owner: "alice",
 				}),
 			}),
 		);

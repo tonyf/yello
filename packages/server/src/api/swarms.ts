@@ -5,7 +5,6 @@ import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
-import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	SwarmCreateBody,
@@ -24,6 +23,7 @@ import {
 } from "@server/schemas/swarms";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 type Database = typeof db | DbTransaction;
@@ -56,7 +56,11 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 			},
 		},
 	});
-	if (!loaded) return reject(404, "swarm_not_found", "Swarm not found");
+	if (!loaded) {
+		throw new HTTPException(404, {
+			res: Response.json({ error: "swarm_not_found", message: "Swarm not found" }, { status: 404 }),
+		});
+	}
 
 	// Expired ephemeral agents no longer count as swarm members.
 	const now = new Date();
@@ -86,7 +90,9 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 				visibility: loaded.visibility,
 			})
 		) {
-			return reject(404, "swarm_not_found", "Swarm not found");
+			throw new HTTPException(404, {
+				res: Response.json({ error: "swarm_not_found", message: "Swarm not found" }, { status: 404 }),
+			});
 		}
 	}
 
@@ -141,13 +147,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				columns: { username: true },
 			});
 			if (!owner?.username) {
-				return reject(400, "username_required", "Choose a username before creating a swarm");
+				throw new HTTPException(400, {
+					res: Response.json(
+						{ error: "username_required", message: "Choose a username before creating a swarm" },
+						{ status: 400 },
+					),
+				});
 			}
 
 			// Organization visibility requires an active organization.
 			const organizationId = agent?.organizationId ?? c.get("activeOrganizationId");
 			if (visibility === "organization" && !organizationId) {
-				return reject(400, "organization_required", "Select an organization before sharing a swarm with it");
+				throw new HTTPException(400, {
+					res: Response.json(
+						{
+							error: "organization_required",
+							message: "Select an organization before sharing a swarm with it",
+						},
+						{ status: 400 },
+					),
+				});
 			}
 
 			const values = {
@@ -181,7 +200,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json(result, 201);
 			} catch (error) {
 				if (!isUniqueViolation(error)) throw error;
-				return reject(409, "swarm_name_taken", "An active swarm with this name already exists");
+				throw new HTTPException(409, {
+					res: Response.json(
+						{ error: "swarm_name_taken", message: "An active swarm with this name already exists" },
+						{ status: 409 },
+					),
+				});
 			}
 		},
 	)
@@ -307,7 +331,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { visibility } = c.req.valid("json");
 			const organizationId = c.get("agent")?.organizationId ?? c.get("activeOrganizationId");
 			if (visibility === "organization" && !organizationId) {
-				return reject(400, "organization_required", "Select an organization before sharing a swarm with it");
+				throw new HTTPException(400, {
+					res: Response.json(
+						{
+							error: "organization_required",
+							message: "Select an organization before sharing a swarm with it",
+						},
+						{ status: 400 },
+					),
+				});
 			}
 
 			// Recheck management access while holding the swarm lock.
@@ -318,8 +350,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					{ userId: c.get("user").id, agent: c.get("agent") },
 					true,
 				);
-				if (!loaded.canManage) return reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
-				if (loaded.swarm.status !== "active") return reject(409, "swarm_ended", "Swarm has ended");
+				if (!loaded.canManage) {
+					throw new HTTPException(403, {
+						res: Response.json(
+							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
+							{ status: 403 },
+						),
+					});
+				}
+				if (loaded.swarm.status !== "active") {
+					throw new HTTPException(409, {
+						res: Response.json({ error: "swarm_ended", message: "Swarm has ended" }, { status: 409 }),
+					});
+				}
 
 				// Keep the organization scope aligned with visibility.
 				const [updated] = await tx
@@ -366,8 +409,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					{ userId: c.get("user").id, agent: c.get("agent") },
 					true,
 				);
-				if (!loaded.canManage) return reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
-				if (loaded.swarm.status !== "active") return reject(409, "swarm_ended", "Swarm has ended");
+				if (!loaded.canManage) {
+					throw new HTTPException(403, {
+						res: Response.json(
+							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
+							{ status: 403 },
+						),
+					});
+				}
+				if (loaded.swarm.status !== "active") {
+					throw new HTTPException(409, {
+						res: Response.json({ error: "swarm_ended", message: "Swarm has ended" }, { status: 409 }),
+					});
+				}
 
 				// Members must be live agents owned by the swarm owner.
 				const agent = await tx.query.agentProfile.findFirst({
@@ -381,14 +435,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					},
 				});
 				if (!agent) {
-					return reject(404, "agent_not_found", "The swarm owner has no live agent with that username");
+					throw new HTTPException(404, {
+						res: Response.json(
+							{ error: "agent_not_found", message: "The swarm owner has no live agent with that username" },
+							{ status: 404 },
+						),
+					});
 				}
 				if (
 					agent.kind !== "persistent" &&
 					(agent.runtime?.status !== "active" ||
 						(agent.runtime.expiresAt !== null && agent.runtime.expiresAt <= new Date()))
 				) {
-					return reject(401, "agent_inactive", "Agent runtime is not active");
+					throw new HTTPException(401, {
+						res: Response.json(
+							{ error: "agent_inactive", message: "Agent runtime is not active" },
+							{ status: 401 },
+						),
+					});
 				}
 
 				const existing = loaded.members.find((member) => member.agentProfileId === agent.id);
@@ -441,7 +505,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			// Leaving requires read access; removing another member requires manage access.
 			if (session && !agentHasCapability(session.agent, capability)) {
-				return reject(403, "capability_required", `Requires capability ${capability}`);
+				throw new HTTPException(403, {
+					res: Response.json(
+						{ error: "capability_required", message: `Requires capability ${capability}` },
+						{ status: 403 },
+					),
+				});
 			}
 
 			const status = isSelf ? ("left" as const) : ("removed" as const);
@@ -450,13 +519,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(tx, swarmId, { userId: c.get("user").id, agent: c.get("agent") }, true);
 				if (!isSelf && !loaded.canManage) {
-					return reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
+					throw new HTTPException(403, {
+						res: Response.json(
+							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
+							{ status: 403 },
+						),
+					});
 				}
 
 				const target = loaded.members.find(
 					(member) => member.agentProfileId === agentProfileId && member.status === "active",
 				);
-				if (!target) return reject(404, "member_not_found", "Active member not found");
+				if (!target) {
+					throw new HTTPException(404, {
+						res: Response.json(
+							{ error: "member_not_found", message: "Active member not found" },
+							{ status: 404 },
+						),
+					});
+				}
 
 				// Retain the membership row for lifecycle history.
 				await tx
@@ -490,9 +571,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					{ userId: c.get("user").id, agent: c.get("agent") },
 					true,
 				);
-				if (!loaded.canManage) return reject(403, "swarm_management_forbidden", "You cannot manage this swarm");
+				if (!loaded.canManage) {
+					throw new HTTPException(403, {
+						res: Response.json(
+							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
+							{ status: 403 },
+						),
+					});
+				}
 				if (loaded.swarm.status !== "active") {
-					return reject(409, "swarm_ended", "Swarm has already ended");
+					throw new HTTPException(409, {
+						res: Response.json({ error: "swarm_ended", message: "Swarm has already ended" }, { status: 409 }),
+					});
 				}
 
 				const active = loaded.members.filter((member) => member.status === "active");

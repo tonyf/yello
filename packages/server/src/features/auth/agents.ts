@@ -146,7 +146,7 @@ export const CAPABILITIES = defineCapabilities([
 	},
 	{
 		name: AGENT_CAPABILITY.swarmsManage,
-		description: "Create swarms and manage members in swarms the linked Yello agent belongs to.",
+		description: "Create swarms and manage swarms created by the linked Yello agent.",
 		approvalStrength: "session",
 		input: { type: "object", properties: { swarmId: { type: "string" } } },
 	},

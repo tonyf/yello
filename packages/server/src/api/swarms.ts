@@ -111,7 +111,7 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 		swarm,
 		members,
 		membership: membership ? membershipRow(membership) : null,
-		canManage: caller.agent ? isActiveMember : ownsSwarm,
+		canManage: caller.agent ? loaded.createdByAgentId === caller.agent.id : ownsSwarm,
 	};
 }
 
@@ -177,6 +177,7 @@ async function createSwarm(
 			return await persistSwarm(
 				{
 					ownerUserId,
+					createdByAgentId: creator?.id ?? null,
 					organizationId: visibility === "organization" ? organizationId : null,
 					name,
 					visibility,

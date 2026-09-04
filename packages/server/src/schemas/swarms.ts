@@ -36,6 +36,7 @@ const Timestamp = z.iso.datetime({ offset: true });
 export const SwarmResponse = z.strictObject({
 	id: z.uuid(),
 	ownerUserId: z.uuid(),
+	createdByAgentId: z.uuid().nullable(),
 	organizationId: z.uuid().nullable(),
 	name: z.string(),
 	visibility: SwarmVisibility,

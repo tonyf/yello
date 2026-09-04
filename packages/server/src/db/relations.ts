@@ -95,6 +95,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.swarm.id,
 			to: r.swarmMember.swarmId,
 		}),
+		creator: r.one.agentProfile({
+			from: r.swarm.createdByAgentId,
+			to: r.agentProfile.id,
+		}),
 	},
 	swarmMember: {
 		swarm: r.one.swarm({

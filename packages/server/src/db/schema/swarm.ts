@@ -9,6 +9,7 @@ export const swarm = pgTable(
 		ownerUserId: uuid("owner_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
+		createdByAgentId: uuid("created_by_agent_id").references(() => agentProfile.id, { onDelete: "set null" }),
 		organizationId: uuid("organization_id").references(() => organization.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
 		visibility: text("visibility", { enum: ["private", "organization", "public"] })

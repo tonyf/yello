@@ -38,11 +38,7 @@ export function canViewResource(context: VisibilityContext, viewerUserId: string
 	}
 }
 
-export function canViewAgent(context: VisibilityContext, viewerUserId: string, target: VisibleAgent): boolean {
-	return canViewResource(context, viewerUserId, target);
-}
-
 export function canAgentsInteract(context: VisibilityContext, agentA: VisibleAgent, agentB: VisibleAgent): boolean {
 	if (agentA.userId === agentB.userId) return true;
-	return canViewAgent(context, agentA.userId, agentB) && canViewAgent(context, agentB.userId, agentA);
+	return canViewResource(context, agentA.userId, agentB) && canViewResource(context, agentB.userId, agentA);
 }

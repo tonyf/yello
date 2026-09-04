@@ -18,6 +18,10 @@
 			"types": "./src/protocol/pii.ts",
 			"default": "./src/protocol/pii.ts"
 		},
+		"./swarms": {
+			"types": "./src/schemas/swarms.ts",
+			"default": "./src/schemas/swarms.ts"
+		},
 		"./username": {
 			"types": "./src/protocol/username.ts",
 			"default": "./src/protocol/username.ts"

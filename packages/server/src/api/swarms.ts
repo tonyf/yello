@@ -1,15 +1,24 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { ForbiddenResponse } from "@server/schemas/common";
 import {
+	SWARM_ERROR_SCHEMAS,
+	SWARM_ERRORS,
+	SwarmCreateBadRequestResponse,
 	SwarmCreateBody,
+	SwarmDetailQuery,
 	SwarmDetailResponse,
 	SwarmEndResponse,
+	SwarmEnrollConflictResponse,
+	SwarmEnrollNotFoundResponse,
+	type SwarmErrorType,
 	SwarmIdParams,
 	SwarmListQuery,
 	SwarmListResponse,
@@ -17,22 +26,33 @@ import {
 	SwarmMemberEnrollResponse,
 	SwarmMemberParams,
 	SwarmMemberRemoveResponse,
+	SwarmRemoveNotFoundResponse,
 	SwarmResponse,
 	SwarmSummary,
 	SwarmUpdateBody,
 } from "@server/schemas/swarms";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
-type Database = typeof db | DbTransaction;
-type Caller = { userId: string; agent: { id: string } | null };
+function reject(error: SwarmErrorType): never {
+	const { status, message } = SWARM_ERRORS[error];
+	throw new HTTPException(status, { res: Response.json({ error, message }, { status }) });
+}
 
 /** Load a swarm, enforce visibility, and derive caller-specific access. */
-async function loadForCaller(database: Database, swarmId: string, caller: Caller, lock = false) {
+async function loadForCaller(
+	database: typeof db | DbTransaction,
+	swarmId: string,
+	caller: {
+		userId: string;
+		agent: { id: string; organizationId: string | null } | null;
+	},
+	options: { lockForUpdate?: boolean } = {},
+) {
 	// Lock the swarm before any membership or lifecycle mutation.
-	if (lock) {
+	if (options.lockForUpdate) {
 		await database
 			.select({ id: schema.swarm.id })
 			.from(schema.swarm)
@@ -40,77 +60,68 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 			.for("update");
 	}
 
-	const loaded = await database.query.swarm.findFirst({
-		where: { id: { eq: swarmId } },
-		with: {
-			members: {
-				with: {
-					agent: {
-						with: {
-							user: { columns: { username: true } },
-							runtime: { columns: { status: true, expiresAt: true } },
-						},
-					},
-				},
-				orderBy: { joinedAt: "asc" },
-			},
-		},
-	});
+	const loaded = await database.query.swarm.findFirst({ where: { id: { eq: swarmId } } });
 	if (!loaded) {
-		throw new HTTPException(404, {
-			res: Response.json({ error: "swarm_not_found", message: "Swarm not found" }, { status: 404 }),
-		});
+		reject("swarm_not_found");
 	}
 
-	// Expired ephemeral agents no longer count as swarm members.
-	const now = new Date();
-	loaded.members = loaded.members.filter(
-		({ agent }) =>
-			agent.kind === "persistent" ||
-			(agent.runtime?.status === "active" && (!agent.runtime.expiresAt || agent.runtime.expiresAt > now)),
-	);
+	const membership = caller.agent
+		? ((await database.query.swarmMember.findFirst({
+				where: { swarmId: { eq: swarmId }, agentProfileId: { eq: caller.agent.id } },
+			})) ?? null)
+		: null;
 
-	// Separate the caller's membership from its loaded agent relation.
-	const membership = loaded.members.find((member) => member.agentProfileId === caller.agent?.id) ?? null;
-	let membershipRow = null;
-	if (membership) {
-		const { agent: _agent, ...row } = membership;
-		membershipRow = row;
-	}
-	const ownsSwarm = loaded.ownerUserId === caller.userId;
+	const ownsSwarm = caller.agent === null && loaded.ownerUserId === caller.userId;
 	const isActiveMember = membership?.status === "active";
 
 	// Nonmembers use the same visibility rules as other user-owned resources.
 	if (!ownsSwarm && !isActiveMember) {
-		const context = await loadVisibilityContext([caller.userId, loaded.ownerUserId]);
-		if (
-			!canViewResource(context, caller.userId, {
+		let isVisible: boolean;
+
+		// A sibling agent does not inherit its human owner's private swarm access.
+		if (caller.agent && caller.userId === loaded.ownerUserId) {
+			isVisible =
+				loaded.visibility === "public" ||
+				(loaded.visibility === "organization" &&
+					caller.agent.organizationId !== null &&
+					caller.agent.organizationId === loaded.organizationId);
+		} else {
+			const visibilityContext = await loadVisibilityContext([caller.userId, loaded.ownerUserId]);
+			isVisible = canViewResource(visibilityContext, caller.userId, {
 				userId: loaded.ownerUserId,
 				organizationId: loaded.organizationId,
 				visibility: loaded.visibility,
-			})
-		) {
-			throw new HTTPException(404, {
-				res: Response.json({ error: "swarm_not_found", message: "Swarm not found" }, { status: 404 }),
 			});
+		}
+
+		if (!isVisible) {
+			reject("swarm_not_found");
 		}
 	}
 
-	const { members, ...swarm } = loaded;
 	return {
-		swarm,
-		members,
-		membership: membershipRow,
+		swarm: loaded,
+		membership,
 		canManage: caller.agent ? loaded.createdByAgentId === caller.agent.id : ownsSwarm,
 	};
 }
 
-type LoadedMember = Awaited<ReturnType<typeof loadForCaller>>["members"][number];
-
 /** Convert an internal membership relation into its public member shape. */
-function memberView(member: LoadedMember) {
+function memberView(
+	member: typeof schema.swarmMember.$inferSelect & {
+		agent: {
+			username: string;
+			name: string;
+			description: string | null;
+			user: { username: string | null } | null;
+		};
+	},
+) {
 	const { agent, ...membership } = member;
-	if (!agent.user?.username) throw new Error("Swarm member owner has no username");
+	if (!agent.user?.username) {
+		throw new Error("Swarm member owner has no username");
+	}
+
 	return {
 		...membership,
 		handle: `${agent.user.username}/${agent.username}`,
@@ -133,6 +144,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Created",
 					content: { "application/json": { schema: resolver(SwarmSummary) } },
 				},
+				400: {
+					description: "A username or organization is required.",
+					content: { "application/json": { schema: resolver(SwarmCreateBadRequestResponse) } },
+				},
+				403: {
+					description: "The caller lacks the required capability.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
+				},
+				409: {
+					description: "An active swarm already uses the requested name.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_name_taken) } },
+				},
 			},
 		}),
 		validator("json", SwarmCreateBody),
@@ -147,26 +170,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				columns: { username: true },
 			});
 			if (!owner?.username) {
-				throw new HTTPException(400, {
-					res: Response.json(
-						{ error: "username_required", message: "Choose a username before creating a swarm" },
-						{ status: 400 },
-					),
-				});
+				reject("username_required");
 			}
 
 			// Organization visibility requires an active organization.
 			const organizationId = agent?.organizationId ?? c.get("activeOrganizationId");
 			if (visibility === "organization" && !organizationId) {
-				throw new HTTPException(400, {
-					res: Response.json(
-						{
-							error: "organization_required",
-							message: "Select an organization before sharing a swarm with it",
-						},
-						{ status: 400 },
-					),
-				});
+				reject("organization_required");
 			}
 
 			const values = {
@@ -181,31 +191,38 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				// Human-created swarms do not have a creator membership.
 				if (!agent) {
 					const [swarm] = await db.insert(schema.swarm).values(values).returning();
-					if (!swarm) throw new Error("Unable to create swarm");
+					if (!swarm) {
+						throw new Error("Unable to create swarm");
+					}
+
 					return c.json({ swarm, membership: null }, 201);
 				}
 
 				// Agent-created swarms enroll their creator atomically.
 				const result = await db.transaction(async (tx) => {
 					const [swarm] = await tx.insert(schema.swarm).values(values).returning();
-					if (!swarm) throw new Error("Unable to create swarm");
+					if (!swarm) {
+						throw new Error("Unable to create swarm");
+					}
 
 					const [membership] = await tx
 						.insert(schema.swarmMember)
 						.values({ swarmId: swarm.id, agentProfileId: agent.id })
 						.returning();
-					if (!membership) throw new Error("Unable to enroll swarm creator");
+					if (!membership) {
+						throw new Error("Unable to enroll swarm creator");
+					}
+
 					return { swarm, membership };
 				});
+
 				return c.json(result, 201);
 			} catch (error) {
-				if (!isUniqueViolation(error)) throw error;
-				throw new HTTPException(409, {
-					res: Response.json(
-						{ error: "swarm_name_taken", message: "An active swarm with this name already exists" },
-						{ status: 409 },
-					),
-				});
+				if (!isUniqueViolation(error)) {
+					throw error;
+				}
+
+				reject("swarm_name_taken");
 			}
 		},
 	)
@@ -219,6 +236,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				200: {
 					description: "Success",
 					content: { "application/json": { schema: resolver(SwarmListResponse) } },
+				},
+				403: {
+					description: "The caller lacks the required capability.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
 				},
 			},
 		}),
@@ -234,7 +255,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						ownerUserId: { eq: c.get("user").id },
 						...(status === "all" ? {} : { status: { eq: status } }),
 					},
-					orderBy: { createdAt: "desc" },
+					orderBy: { createdAt: "desc", id: "desc" },
 					offset: (page - 1) * pageSize,
 					limit: pageSize + 1,
 				});
@@ -250,14 +271,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			// Agents list only swarms associated with their membership.
-			const membershipFilter =
-				status === "all"
-					? eq(schema.swarmMember.agentProfileId, agent.id)
-					: and(
-							eq(schema.swarmMember.agentProfileId, agent.id),
-							eq(schema.swarm.status, status),
-							...(status === "active" ? [eq(schema.swarmMember.status, "active")] : []),
-						);
+			const historicalMembershipVisibility =
+				agent.organizationId !== null
+					? or(
+							eq(schema.swarm.visibility, "public"),
+							and(
+								eq(schema.swarm.visibility, "organization"),
+								eq(schema.swarm.organizationId, agent.organizationId),
+							),
+						)
+					: eq(schema.swarm.visibility, "public");
+
 			const swarms = await db
 				.select({
 					swarm: schema.swarm,
@@ -265,8 +289,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				})
 				.from(schema.swarmMember)
 				.innerJoin(schema.swarm, eq(schema.swarm.id, schema.swarmMember.swarmId))
-				.where(membershipFilter)
-				.orderBy(schema.swarmMember.joinedAt)
+				.where(
+					and(
+						eq(schema.swarmMember.agentProfileId, agent.id),
+						status === "all" ? undefined : eq(schema.swarm.status, status),
+						or(eq(schema.swarmMember.status, "active"), historicalMembershipVisibility),
+					),
+				)
+				.orderBy(schema.swarmMember.joinedAt, schema.swarmMember.id)
 				.offset((page - 1) * pageSize)
 				.limit(pageSize + 1);
 
@@ -284,31 +314,72 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:swarmId",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsRead),
 		describeRoute({
-			description: "Show a swarm and its members.",
+			description: "Show a swarm and one page of its members.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
 					content: { "application/json": { schema: resolver(SwarmDetailResponse) } },
 				},
+				403: {
+					description: "The caller lacks the required capability.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
+				},
+				404: {
+					description: "The swarm was not found or is not visible to the caller.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_not_found) } },
+				},
 			},
 		}),
 		validator("param", SwarmIdParams),
+		validator("query", SwarmDetailQuery),
 		async (c) => {
-			const loaded = await loadForCaller(db, c.req.valid("param").swarmId, {
+			const swarmId = c.req.valid("param").swarmId;
+			const { page, pageSize } = c.req.valid("query");
+			const loaded = await loadForCaller(db, swarmId, {
 				userId: c.get("user").id,
 				agent: c.get("agent"),
 			});
 
+			// Return one stable page of live member profiles.
+			const rows = await db
+				.select({
+					membership: schema.swarmMember,
+					agent: {
+						username: schema.agentProfile.username,
+						name: schema.agentProfile.name,
+						description: schema.agentProfile.description,
+					},
+					ownerUsername: schema.user.username,
+				})
+				.from(schema.swarmMember)
+				.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.swarmMember.agentProfileId))
+				.innerJoin(schema.user, eq(schema.user.id, schema.agentProfile.userId))
+				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+				.where(and(eq(schema.swarmMember.swarmId, swarmId), liveAgentProfileCondition()))
+				.orderBy(schema.swarmMember.joinedAt, schema.swarmMember.id)
+				.offset((page - 1) * pageSize)
+				.limit(pageSize + 1);
+
 			// Management requires both creator access and the manage capability.
 			const session = c.get("agentSession");
-			const capabilityAllowsManagement =
-				!session || agentHasCapability(session.agent, AGENT_CAPABILITY.swarmsManage);
+			const hasManageCapability = !session || agentHasCapability(session.agent, AGENT_CAPABILITY.swarmsManage);
+
 			return c.json({
 				swarm: loaded.swarm,
 				membership: loaded.membership,
-				members: loaded.members.map(memberView),
-				canManage: loaded.canManage && capabilityAllowsManagement,
+				members: rows.slice(0, pageSize).map((row) =>
+					memberView({
+						...row.membership,
+						agent: { ...row.agent, user: { username: row.ownerUsername } },
+					}),
+				),
+				pagination: {
+					page,
+					pageSize,
+					hasMore: rows.length > pageSize,
+				},
+				canManage: loaded.canManage && hasManageCapability,
 			});
 		},
 	)
@@ -323,45 +394,50 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Updated",
 					content: { "application/json": { schema: resolver(SwarmResponse) } },
 				},
+				400: {
+					description: "Organization visibility requires an active organization.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.organization_required) } },
+				},
+				403: {
+					description: "The caller lacks the required capability or management access.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
+				},
+				404: {
+					description: "The swarm was not found or is not visible to the caller.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_not_found) } },
+				},
+				409: {
+					description: "The swarm has ended.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_ended) } },
+				},
 			},
 		}),
 		validator("param", SwarmIdParams),
 		validator("json", SwarmUpdateBody),
 		async (c) => {
+			const { swarmId } = c.req.valid("param");
 			const { visibility } = c.req.valid("json");
 			const organizationId = c.get("agent")?.organizationId ?? c.get("activeOrganizationId");
+
 			if (visibility === "organization" && !organizationId) {
-				throw new HTTPException(400, {
-					res: Response.json(
-						{
-							error: "organization_required",
-							message: "Select an organization before sharing a swarm with it",
-						},
-						{ status: 400 },
-					),
-				});
+				reject("organization_required");
 			}
 
 			// Recheck management access while holding the swarm lock.
 			const swarm = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
-					c.req.valid("param").swarmId,
+					swarmId,
 					{ userId: c.get("user").id, agent: c.get("agent") },
-					true,
+					{ lockForUpdate: true },
 				);
+
 				if (!loaded.canManage) {
-					throw new HTTPException(403, {
-						res: Response.json(
-							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
-							{ status: 403 },
-						),
-					});
+					reject("swarm_management_forbidden");
 				}
+
 				if (loaded.swarm.status !== "active") {
-					throw new HTTPException(409, {
-						res: Response.json({ error: "swarm_ended", message: "Swarm has ended" }, { status: 409 }),
-					});
+					reject("swarm_ended");
 				}
 
 				// Keep the organization scope aligned with visibility.
@@ -373,9 +449,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					})
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
-				if (!updated) throw new Error("Unable to update swarm");
+				if (!updated) {
+					throw new Error("Unable to update swarm");
+				}
+
 				return updated;
 			});
+
 			return c.json(swarm);
 		},
 	)
@@ -394,68 +474,71 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Created",
 					content: { "application/json": { schema: resolver(SwarmMemberEnrollResponse) } },
 				},
+				403: {
+					description: "The caller lacks the required capability or management access.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
+				},
+				404: {
+					description: "The swarm or requested agent was not found.",
+					content: { "application/json": { schema: resolver(SwarmEnrollNotFoundResponse) } },
+				},
+				409: {
+					description: "The swarm has ended or the requested agent runtime is inactive.",
+					content: { "application/json": { schema: resolver(SwarmEnrollConflictResponse) } },
+				},
 			},
 		}),
 		validator("param", SwarmIdParams),
 		validator("json", SwarmMemberEnrollBody),
 		async (c) => {
-			const body = c.req.valid("json");
+			const { swarmId } = c.req.valid("param");
+			const { username } = c.req.valid("json");
 
 			// Recheck management access while holding the swarm lock.
 			const result = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
-					c.req.valid("param").swarmId,
+					swarmId,
 					{ userId: c.get("user").id, agent: c.get("agent") },
-					true,
+					{ lockForUpdate: true },
 				);
+
 				if (!loaded.canManage) {
-					throw new HTTPException(403, {
-						res: Response.json(
-							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
-							{ status: 403 },
-						),
-					});
+					reject("swarm_management_forbidden");
 				}
+
 				if (loaded.swarm.status !== "active") {
-					throw new HTTPException(409, {
-						res: Response.json({ error: "swarm_ended", message: "Swarm has ended" }, { status: 409 }),
-					});
+					reject("swarm_ended");
 				}
 
 				// Members must be live agents owned by the swarm owner.
 				const agent = await tx.query.agentProfile.findFirst({
 					where: {
 						userId: { eq: loaded.swarm.ownerUserId },
-						username: { eq: body.username },
+						username: { eq: username },
 					},
 					with: {
 						user: { columns: { username: true } },
 						runtime: { columns: { status: true, expiresAt: true } },
 					},
 				});
+
 				if (!agent) {
-					throw new HTTPException(404, {
-						res: Response.json(
-							{ error: "agent_not_found", message: "The swarm owner has no live agent with that username" },
-							{ status: 404 },
-						),
-					});
+					reject("agent_not_found");
 				}
+
 				if (
 					agent.kind !== "persistent" &&
 					(agent.runtime?.status !== "active" ||
 						(agent.runtime.expiresAt !== null && agent.runtime.expiresAt <= new Date()))
 				) {
-					throw new HTTPException(401, {
-						res: Response.json(
-							{ error: "agent_inactive", message: "Agent runtime is not active" },
-							{ status: 401 },
-						),
-					});
+					reject("agent_inactive");
 				}
 
-				const existing = loaded.members.find((member) => member.agentProfileId === agent.id);
+				const existing = await tx.query.swarmMember.findFirst({
+					where: { swarmId: { eq: loaded.swarm.id }, agentProfileId: { eq: agent.id } },
+					with: { agent: { with: { user: { columns: { username: true } } } } },
+				});
 				if (existing?.status === "active") {
 					return { member: existing, created: false };
 				}
@@ -473,7 +556,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						},
 					})
 					.returning();
-				if (!membership) throw new Error("Unable to enroll swarm member");
+				if (!membership) {
+					throw new Error("Unable to enroll swarm member");
+				}
+
 				return { member: { ...membership, agent }, created: true };
 			});
 
@@ -481,6 +567,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				member: memberView(result.member),
 				created: result.created,
 			};
+
 			return result.created ? c.json(response, 201) : c.json(response, 200);
 		},
 	)
@@ -494,58 +581,69 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Success",
 					content: { "application/json": { schema: resolver(SwarmMemberRemoveResponse) } },
 				},
+				403: {
+					description: "The caller lacks the required capability or management access.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
+				},
+				404: {
+					description: "The swarm or active member was not found.",
+					content: { "application/json": { schema: resolver(SwarmRemoveNotFoundResponse) } },
+				},
+				409: {
+					description: "The swarm creator cannot leave.",
+					content: {
+						"application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_creator_cannot_leave) },
+					},
+				},
 			},
 		}),
 		validator("param", SwarmMemberParams),
 		async (c) => {
 			const { swarmId, agentProfileId } = c.req.valid("param");
 			const session = c.get("agentSession");
-			const isSelf = c.get("agent")?.id === agentProfileId;
-			const capability = isSelf ? AGENT_CAPABILITY.swarmsRead : AGENT_CAPABILITY.swarmsManage;
+			const isSelfRemoval = c.get("agent")?.id === agentProfileId;
+			const requiredCapability = isSelfRemoval ? AGENT_CAPABILITY.swarmsRead : AGENT_CAPABILITY.swarmsManage;
 
 			// Leaving requires read access; removing another member requires manage access.
-			if (session && !agentHasCapability(session.agent, capability)) {
-				throw new HTTPException(403, {
-					res: Response.json(
-						{ error: "capability_required", message: `Requires capability ${capability}` },
-						{ status: 403 },
-					),
-				});
+			if (session && !agentHasCapability(session.agent, requiredCapability)) {
+				reject("capability_required");
 			}
 
-			const status = isSelf ? ("left" as const) : ("removed" as const);
+			const membershipStatus = isSelfRemoval ? ("left" as const) : ("removed" as const);
 
 			// Recheck membership access while holding the swarm lock.
 			await db.transaction(async (tx) => {
-				const loaded = await loadForCaller(tx, swarmId, { userId: c.get("user").id, agent: c.get("agent") }, true);
-				if (!isSelf && !loaded.canManage) {
-					throw new HTTPException(403, {
-						res: Response.json(
-							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
-							{ status: 403 },
-						),
-					});
+				const loaded = await loadForCaller(
+					tx,
+					swarmId,
+					{ userId: c.get("user").id, agent: c.get("agent") },
+					{ lockForUpdate: true },
+				);
+
+				if (!isSelfRemoval && !loaded.canManage) {
+					reject("swarm_management_forbidden");
 				}
 
-				const target = loaded.members.find(
-					(member) => member.agentProfileId === agentProfileId && member.status === "active",
-				);
-				if (!target) {
-					throw new HTTPException(404, {
-						res: Response.json(
-							{ error: "member_not_found", message: "Active member not found" },
-							{ status: 404 },
-						),
-					});
+				const target = await tx.query.swarmMember.findFirst({
+					where: { swarmId: { eq: loaded.swarm.id }, agentProfileId: { eq: agentProfileId } },
+				});
+				if (target?.status !== "active") {
+					reject("member_not_found");
+				}
+
+				// The creating agent remains a member until the owner removes it or ends the swarm.
+				if (isSelfRemoval && loaded.swarm.createdByAgentId === agentProfileId) {
+					reject("swarm_creator_cannot_leave");
 				}
 
 				// Retain the membership row for lifecycle history.
 				await tx
 					.update(schema.swarmMember)
-					.set({ status, removedAt: new Date() })
+					.set({ status: membershipStatus, removedAt: new Date() })
 					.where(eq(schema.swarmMember.id, target.id));
 			});
-			return c.json({ swarmId, agentProfileId, status });
+
+			return c.json({ swarmId, agentProfileId, status: membershipStatus });
 		},
 	)
 	.post(
@@ -559,48 +657,62 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Success",
 					content: { "application/json": { schema: resolver(SwarmEndResponse) } },
 				},
+				403: {
+					description: "The caller lacks the required capability or management access.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
+				},
+				404: {
+					description: "The swarm was not found or is not visible to the caller.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_not_found) } },
+				},
+				409: {
+					description: "The swarm has ended.",
+					content: { "application/json": { schema: resolver(SWARM_ERROR_SCHEMAS.swarm_ended) } },
+				},
 			},
 		}),
 		validator("param", SwarmIdParams),
 		async (c) => {
+			const { swarmId } = c.req.valid("param");
+
 			// End the swarm and all active memberships atomically.
 			const result = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
-					c.req.valid("param").swarmId,
+					swarmId,
 					{ userId: c.get("user").id, agent: c.get("agent") },
-					true,
+					{ lockForUpdate: true },
 				);
+
 				if (!loaded.canManage) {
-					throw new HTTPException(403, {
-						res: Response.json(
-							{ error: "swarm_management_forbidden", message: "You cannot manage this swarm" },
-							{ status: 403 },
-						),
-					});
-				}
-				if (loaded.swarm.status !== "active") {
-					throw new HTTPException(409, {
-						res: Response.json({ error: "swarm_ended", message: "Swarm has already ended" }, { status: 409 }),
-					});
+					reject("swarm_management_forbidden");
 				}
 
-				const active = loaded.members.filter((member) => member.status === "active");
+				if (loaded.swarm.status !== "active") {
+					reject("swarm_ended");
+				}
+
 				const endedAt = new Date();
 
 				// Use one timestamp for the swarm and its memberships.
-				await tx
+				const removed = await tx
 					.update(schema.swarmMember)
 					.set({ status: "removed", removedAt: endedAt })
-					.where(and(eq(schema.swarmMember.swarmId, loaded.swarm.id), eq(schema.swarmMember.status, "active")));
+					.where(and(eq(schema.swarmMember.swarmId, loaded.swarm.id), eq(schema.swarmMember.status, "active")))
+					.returning({ id: schema.swarmMember.id });
+
 				const [swarm] = await tx
 					.update(schema.swarm)
 					.set({ status: "ended", endedAt })
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
-				if (!swarm) throw new Error("Unable to end swarm");
-				return { swarm, removedMembers: active.length };
+				if (!swarm) {
+					throw new Error("Unable to end swarm");
+				}
+
+				return { swarm, removedMembers: removed.length };
 			});
+
 			return c.json(result);
 		},
 	);

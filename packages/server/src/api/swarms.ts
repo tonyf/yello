@@ -7,7 +7,6 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { reject } from "@server/http/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
-import type { AgentProfile } from "@server/schemas/agents";
 import {
 	SwarmCreateBody,
 	SwarmDetailResponse,
@@ -28,7 +27,7 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 type Database = typeof db | DbTransaction;
-type Caller = { userId: string; agent: AgentProfile | null };
+type Caller = { userId: string; agent: { id: string } | null };
 
 async function loadForCaller(database: Database, swarmId: string, caller: Caller, lock = false) {
 	// Lock the swarm before any membership or lifecycle mutation.
@@ -46,14 +45,6 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 			members: {
 				with: {
 					agent: {
-						columns: {
-							id: true,
-							username: true,
-							name: true,
-							description: true,
-							kind: true,
-							agentAuthId: true,
-						},
 						with: {
 							user: { columns: { username: true } },
 							runtime: { columns: { status: true, expiresAt: true } },
@@ -82,19 +73,20 @@ async function loadForCaller(database: Database, swarmId: string, caller: Caller
 	}
 	const ownsSwarm = loaded.ownerUserId === caller.userId;
 	const isActiveMember = membership?.status === "active";
-	let visible = ownsSwarm || isActiveMember;
 
 	// Nonmembers use the same visibility rules as other user-owned resources.
-	if (!visible) {
+	if (!ownsSwarm && !isActiveMember) {
 		const context = await loadVisibilityContext([caller.userId, loaded.ownerUserId]);
-		visible = canViewResource(context, caller.userId, {
-			userId: loaded.ownerUserId,
-			organizationId: loaded.organizationId,
-			visibility: loaded.visibility,
-		});
+		if (
+			!canViewResource(context, caller.userId, {
+				userId: loaded.ownerUserId,
+				organizationId: loaded.organizationId,
+				visibility: loaded.visibility,
+			})
+		) {
+			return reject(404, "swarm_not_found", "Swarm not found");
+		}
 	}
-
-	if (!visible) return reject(404, "swarm_not_found", "Swarm not found");
 
 	const { members, ...swarm } = loaded;
 	return {
@@ -117,21 +109,6 @@ function memberView(member: LoadedMember) {
 		name: agent.name,
 		description: agent.description,
 	};
-}
-
-async function lockLiveAgent(database: Database, agent: AgentProfile) {
-	if (agent.kind === "persistent") return;
-	if (!agent.agentAuthId) return reject(401, "agent_inactive", "Agent runtime is not active");
-
-	const [runtime] = await database
-		.select({ status: schema.agentAuth.status, expiresAt: schema.agentAuth.expiresAt })
-		.from(schema.agentAuth)
-		.where(eq(schema.agentAuth.id, agent.agentAuthId))
-		.for("update");
-
-	if (runtime?.status !== "active" || (runtime.expiresAt && runtime.expiresAt <= new Date())) {
-		return reject(401, "agent_inactive", "Agent runtime is not active");
-	}
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -184,7 +161,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}
 
 				const result = await db.transaction(async (tx) => {
-					await lockLiveAgent(tx, agent);
 					const [swarm] = await tx.insert(schema.swarm).values(values).returning();
 					if (!swarm) throw new Error("Unable to create swarm");
 					const [membership] = await tx
@@ -367,7 +343,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!agent) {
 					return reject(404, "agent_not_found", "The swarm owner has no live agent with that username");
 				}
-				await lockLiveAgent(tx, agent);
+				if (
+					agent.kind !== "persistent" &&
+					(agent.runtime?.status !== "active" ||
+						(agent.runtime.expiresAt !== null && agent.runtime.expiresAt <= new Date()))
+				) {
+					return reject(401, "agent_inactive", "Agent runtime is not active");
+				}
 
 				const existing = loaded.members.find((member) => member.agentProfileId === agent.id);
 				if (existing?.status === "active") {

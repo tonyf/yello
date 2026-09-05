@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import init from "../../../s2-lite/init.json";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import { allocateLoopbackPort } from "./ports";
 
@@ -45,33 +47,31 @@ async function waitForHealth(origin: string, child: ManagedProcess, timeoutMs: n
 	throw child.failure(`did not become healthy within ${timeoutMs}ms${lastError ? `: ${String(lastError)}` : ""}`);
 }
 
-export async function startS2Lite(runId: string): Promise<S2LiteInstance> {
+export async function startS2Lite(
+	runId: string,
+	temporaryRoot: string,
+	existingPort?: number,
+): Promise<S2LiteInstance> {
 	const binary = findS2Binary();
-	const port = allocateLoopbackPort();
+	const port = existingPort ?? allocateLoopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
+	const basin = `yello-cli-e2e-${runId}`;
+	const dataRoot = join(temporaryRoot, "s2-lite");
+	mkdirSync(dataRoot, { recursive: true });
+	const spec = structuredClone(init);
+	spec.basins[0].name = basin;
+	const initPath = join(dataRoot, "init.json");
+	writeFileSync(initPath, JSON.stringify(spec));
 	const child = new ManagedProcess({
 		name: "s2-lite",
-		command: [binary, "lite", "--port", String(port)],
+		command: [binary, "lite", "--port", String(port), "--local-root", join(dataRoot, "db"), "--init-file", initPath],
 		env: basicProcessEnvironment(),
 	});
-	await waitForHealth(origin, child, 20_000);
-
-	const basin = `yello-cli-e2e-${runId}`;
-	const create = new ManagedProcess({
-		name: "S2 basin creation",
-		command: [binary, "create-basin", basin, "--create-stream-on-append", "--create-stream-on-read"],
-		env: {
-			...basicProcessEnvironment(),
-			S2_ACCOUNT_ENDPOINT: origin,
-			S2_BASIN_ENDPOINT: origin,
-			S2_ACCESS_TOKEN: "ignored",
-		},
-		capture: "complete",
-	});
-	const result = await create.waitForExit(20_000);
-	if (result.exitCode !== 0) {
+	try {
+		await waitForHealth(origin, child, 20_000);
+	} catch (error) {
 		await child.stop().catch(() => {});
-		throw create.failure(`failed with exit code ${result.exitCode}`);
+		throw error;
 	}
 	return { origin, basin, process: child };
 }

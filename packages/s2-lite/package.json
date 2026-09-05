@@ -1,0 +1,16 @@
+{
+	"name": "@yellobook/s2-lite",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "bun run main.ts",
+		"lint": "biome check .",
+		"typecheck": "tsc --noEmit",
+		"test:storage": "bun run test-storage.ts"
+	},
+	"devDependencies": {
+		"@s2-dev/streamstore": "^0.22.10",
+		"@types/bun": "^1.4.0",
+		"typescript": "^5.9.3"
+	}
+}

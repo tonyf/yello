@@ -204,6 +204,19 @@ bun run build:executables
 bun run build:npm
 ```
 
+## Live-server tests
+
+Install S2 CLI 0.42.7, PostgreSQL, and Redis, then run `bun run test:cli:e2e` from
+the repository root. Set `YELLO_E2E_S2_BIN` to use a binary outside your PATH.
+The harness starts an isolated, persistent S2 Lite database, creates its basin
+from the production init specification, and checks chat history after a crash.
+It doesn't need a hosted S2 token.
+
+CI provides PostgreSQL and Redis through `YELLO_E2E_DATABASE_URL` and
+`YELLO_E2E_REDIS_URL`. Locally, the harness starts its own instances when those
+variables aren't set. See [S2 Lite setup](../../docs/s2-lite.md) for the separate
+Docker object-storage tests.
+
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE).

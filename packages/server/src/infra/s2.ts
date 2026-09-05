@@ -1,5 +1,7 @@
 import { AppendInput, AppendRecord, S2, type S2Basin, S2Error, type StreamPosition } from "@s2-dev/streamstore";
 import { createMiddleware } from "hono/factory";
+import { resolvePortlessUrl } from "./portless";
+import { getS2Config, normalizeS2Endpoint } from "./s2-config";
 
 export type { AppendAck } from "@s2-dev/streamstore";
 
@@ -7,30 +9,22 @@ export type ChatStore = {
 	basin: S2Basin;
 };
 
-function requireEnv(name: "S2_ACCESS_TOKEN" | "S2_BASIN") {
-	const value = process.env[name];
-	if (!value) {
-		throw new Error(`${name} is not configured`);
-	}
-	return value;
-}
-
 export function createS2Basin() {
-	const basinEndpoint = process.env.S2_BASIN_ENDPOINT;
+	const config = getS2Config();
+	const endpoint = normalizeS2Endpoint(resolvePortlessUrl(config.endpoint));
 
 	return new S2({
-		accessToken: requireEnv("S2_ACCESS_TOKEN"),
+		accessToken: config.accessToken,
 		retry: {
 			appendRetryPolicy: "noSideEffects",
 		},
-		...(basinEndpoint
-			? {
-					endpoints: {
-						basin: basinEndpoint,
-					},
-				}
-			: {}),
-	}).basin(requireEnv("S2_BASIN"));
+		endpoints: { basin: endpoint, account: endpoint },
+	}).basin(config.basin);
+}
+
+/** Check the configured basin, not only the process's HTTP health endpoint. */
+export async function checkChatStore() {
+	await createS2Basin().streams.list({ limit: 1 }, { signal: AbortSignal.timeout(5_000) });
 }
 
 export function chatStreamName(chatId: string) {

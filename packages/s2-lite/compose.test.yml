@@ -1,0 +1,14 @@
+# Overlay on the root compose file. Isolate tests from developer ports and data.
+services:
+  minio:
+    ports: !reset []
+    environment:
+      MINIO_DOMAIN: minio
+    networks:
+      default:
+        aliases:
+          - yello-streams.minio
+  s2-lite:
+    ports: !override ["127.0.0.1::8080"]
+    environment:
+      AWS_VIRTUAL_HOSTED_STYLE_REQUEST: "${S2_TEST_VIRTUAL_HOSTED_STYLE_REQUEST:-false}"

@@ -53,7 +53,6 @@ export async function startServer(input: {
 			BETTER_AUTH_SECRET: betterAuthSecret,
 			S2_BASIN: input.s2Basin,
 			S2_BASIN_ENDPOINT: input.s2Origin,
-			S2_ACCESS_TOKEN: "ignored",
 			YELLO_E2E_LOCAL_S2: "1",
 			SECRETS_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
 			DOTENV_CONFIG_PATH: input.dotenvPath,

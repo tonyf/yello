@@ -1,4 +1,8 @@
+FROM node:24-bookworm-slim AS node-runtime
 FROM oven/bun:1.4.0-slim
+
+# React Router's prerender server uses the Node.js runtime during docs builds.
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 

@@ -5,12 +5,18 @@ on:
     tags:
       - "cli-v*"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_ref:
+        description: Release tag prepared after CI passes
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-cli-${{ github.ref_name }}
+  group: release-cli-${{ inputs.release_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -48,16 +54,20 @@ jobs:
             smoke: windows
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.release_ref || github.ref }}
 
       - uses: ./.github/actions/setup-bun
 
       - name: Validate release version
+        env:
+          RELEASE_REF: ${{ inputs.release_ref || github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
           version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
           plugin_version="$(bun -e 'process.stdout.write(require("./packages/cli/skill/plugin.json").version)')"
-          test "${GITHUB_REF_NAME}" = "cli-v${version}"
+          test "$RELEASE_REF" = "cli-v${version}"
           test "$plugin_version" = "$version"
 
       - name: Build release archive
@@ -110,7 +120,7 @@ jobs:
           version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
           archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
           cdn="$(mktemp -d)"
-          home="$(mktemp -d)"
+          installer_home="$(mktemp -d)"
           mkdir -p "$cdn/cli/releases/$version"
           cp "$archive" "$cdn/cli/releases/$version/"
           cp "$archive.sha256" "$cdn/cli/releases/$version/SHA256SUMS"
@@ -119,10 +129,10 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           sleep 1
-          HOME="$home" SHELL=/bin/sh YELLO_DOWNLOAD_BASE_URL=http://127.0.0.1:48731/cli \
+          HOME="$installer_home" SHELL=/bin/sh YELLO_DOWNLOAD_BASE_URL=http://127.0.0.1:48731/cli \
             packages/web/public/install.sh --version "$version" --quiet --print-version
-          "$home/.local/bin/yello" --version
-          HOME="$home" SHELL=/bin/sh packages/web/public/install.sh --uninstall --quiet
+          "$installer_home/.local/bin/yello" --version
+          HOME="$installer_home" SHELL=/bin/sh packages/web/public/install.sh --uninstall --quiet
 
       - name: Smoke-test musl installer on Alpine
         if: matrix.smoke == 'musl'
@@ -203,9 +213,10 @@ jobs:
       AWS_DEFAULT_REGION: ${{ secrets.YELLO_RELEASES_REGION }}
       RELEASES_BUCKET: ${{ secrets.YELLO_RELEASES_BUCKET }}
       RELEASES_ENDPOINT: ${{ secrets.YELLO_RELEASES_ENDPOINT }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.release_ref || github.ref }}
 
       - uses: ./.github/actions/setup-bun
 
@@ -238,19 +249,6 @@ jobs:
           done
           (cd release && sha256sum --check SHA256SUMS)
 
-      - name: Publish npm fallback
-        working-directory: packages/cli
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(bun -e 'process.stdout.write(require("./package.json").version)')"
-          if npm view "@yellobook/cli@$version" version >/dev/null 2>&1; then
-            echo "@yellobook/cli@$version is already published"
-          else
-            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
-            NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc" npm publish --access public
-          fi
-
       - name: Publish immutable release files
         shell: bash
         run: |
@@ -271,6 +269,19 @@ jobs:
             fi
           done
 
+      - name: Verify live installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in install.sh install.ps1; do
+            curl --fail --silent --show-error --retry 3 \
+              "https://yello.sh/$name" --output "$RUNNER_TEMP/$name"
+            cmp "packages/web/public/$name" "$RUNNER_TEMP/$name" || {
+              echo "Deploy the current $name to yello.sh before promoting this release." >&2
+              exit 1
+            }
+          done
+
       - name: Verify public CDN and promote latest
         shell: bash
         run: |
@@ -282,6 +293,11 @@ jobs:
             curl -fsSL "https://downloads.yello.sh/cli/releases/$version/$name" -o "$verify_dir/$name"
           done < "$verify_dir/SHA256SUMS"
           (cd "$verify_dir" && sha256sum --check SHA256SUMS)
+          # Exercise the public installer against the exact version before latest changes.
+          install_home="$(mktemp -d)"
+          HOME="$install_home" SHELL=/bin/sh bash "$RUNNER_TEMP/install.sh" \
+            --version "$version" --quiet --print-version
+          test "$("$install_home/.local/bin/yello" --version | awk '{print $NF}')" = "$version"
           printf '%s\n' "$version" > "$verify_dir/latest"
           endpoint_args=()
           if [ -n "$RELEASES_ENDPOINT" ]; then endpoint_args=(--endpoint-url "$RELEASES_ENDPOINT"); fi

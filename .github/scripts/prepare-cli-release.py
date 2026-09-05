@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Create a version-only release commit and tag without changing main."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def stable_version(value):
+    if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value):
+        raise ValueError(f"Expected a stable version, got {value!r}")
+    return tuple(map(int, value.split(".")))
+
+
+def output_tag(tag):
+    print(f"Release tag: {tag}")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write(f"tag={tag}\n")
+
+
+def main(source_sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
+        raise ValueError("Expected a full source commit SHA")
+    if git("rev-parse", "HEAD") != source_sha or git("status", "--porcelain"):
+        raise ValueError("Release preparation requires a clean checkout of the tested commit")
+    git("fetch", "origin", "--tags")
+    tags = [tag for tag in git("tag", "--list", "cli-v*").splitlines()
+            if re.fullmatch(r"cli-v\d+\.\d+\.\d+", tag)]
+    marker = f"Yello-Source-Commit: {source_sha}"
+    for tag in tags:
+        if marker in git("log", "-1", "--format=%B", tag).splitlines():
+            if git("rev-parse", f"{tag}^{{commit}}^") != source_sha:
+                raise ValueError(f"Release {tag} has an unexpected parent")
+            output_tag(tag)
+            return
+
+    package_path = Path("packages/cli/package.json")
+    plugin_path = Path("packages/cli/skill/plugin.json")
+    package = json.loads(package_path.read_text())
+    plugin = json.loads(plugin_path.read_text())
+    current = package["version"]
+    if plugin["version"] != current:
+        raise ValueError("CLI and plugin versions must match")
+    highest = max([stable_version(current), *[stable_version(tag[5:]) for tag in tags]])
+    version = f"{highest[0]}.{highest[1]}.{highest[2] + 1}"
+    tag = f"cli-v{version}"
+
+    lock_path = Path("bun.lock")
+    lock, replacements = re.subn(
+        r'("packages/cli"\s*:\s*\{\s*"name"\s*:\s*"@yellobook/cli",\s*"version"\s*:\s*")'
+        + re.escape(current) + r'(")',
+        lambda match: match[1] + version + match[2], lock_path.read_text(),
+    )
+    if replacements != 1:
+        raise ValueError("Expected one matching CLI workspace version in bun.lock")
+    for path, metadata in [(package_path, package), (plugin_path, plugin)]:
+        # Preserve formatting and change only the top-level version field.
+        text, replacements = re.subn(
+            r'("version"\s*:\s*")' + re.escape(metadata["version"]) + r'(")',
+            lambda match: match[1] + version + match[2], path.read_text(), count=1,
+        )
+        if replacements != 1:
+            raise ValueError(f"Missing version in {path}")
+        path.write_text(text)
+    lock_path.write_text(lock)
+    git("add", "--", str(package_path), str(plugin_path), str(lock_path))
+    git("-c", "user.name=github-actions[bot]", "-c",
+        "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "-c", "core.hooksPath=/dev/null", "commit", "-m", f"Release CLI {version}", "-m", marker)
+    git("tag", tag)
+    git("push", "origin", f"refs/tags/{tag}")
+    output_tag(tag)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -18,6 +18,10 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
   },
+  // Prerender requests must use the same loopback address as the preview listener.
+  preview: {
+    host: "127.0.0.1",
+  },
   server: {
     watch: {
       ignored: ["**/build/**", "**/.cache/**", "**/.vale/**"],

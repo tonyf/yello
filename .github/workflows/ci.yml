@@ -15,7 +15,7 @@ permissions:
 jobs:
   changes:
     name: Detect E2E changes
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     permissions:
       contents: read
@@ -47,7 +47,7 @@ jobs:
 
   quality-build:
     name: Quality and build
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,15 +57,25 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Test publishing scripts
+        run: python3 .github/scripts/test-publishing.py
+
       - name: Typecheck
         run: bun run typecheck
 
       - name: Build
         run: bun run build
 
+      - name: Build server deployment image
+        run: docker build --tag "yello-ci:${GITHUB_SHA}" .
+
+      - name: Remove deployment test image
+        if: always()
+        run: docker image rm "yello-ci:${GITHUB_SHA}" || true
+
   unit:
     name: Unit tests
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 15
     services:
       redis:
@@ -89,7 +99,7 @@ jobs:
     name: CLI live-server E2E
     needs: changes
     if: needs.changes.outputs.cli_e2e == 'true'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 15
     services:
       postgres:

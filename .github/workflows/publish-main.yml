@@ -1,0 +1,102 @@
+name: Publish main
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Keep release version allocation and latest promotion in order.
+concurrency:
+  group: publish-main
+  cancel-in-progress: false
+
+jobs:
+  current:
+    name: Check tested main commit
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Skip superseded commits
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          current_sha="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$SOURCE_SHA" = "$current_sha" ]; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipping a commit superseded on main.'
+          fi
+
+  skill:
+    name: Publish agent skill
+    needs: [current, release]
+    if: needs.current.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Sync skill mirror
+        env:
+          SKILL_DEPLOY_KEY: ${{ secrets.YELLO_SKILL_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SKILL_DEPLOY_KEY" || { echo 'Configure YELLO_SKILL_DEPLOY_KEY.' >&2; exit 1; }
+          key_dir="$(mktemp -d)"
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s\n' "$SKILL_DEPLOY_KEY" > "$key_dir/key"
+          chmod 600 "$key_dir/key"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$key_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key_dir/known_hosts"
+          bash .github/scripts/publish-skill.sh \
+            packages/cli/skill/skills/yello-agent/SKILL.md \
+            git@github.com:tonyf/yello-skill.git "$SOURCE_SHA"
+
+  prepare:
+    name: Prepare patch release
+    needs: current
+    if: needs.current.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Create or reuse release tag
+        id: release
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 .github/scripts/prepare-cli-release.py "$SOURCE_SHA"
+
+  release:
+    name: Release CLI
+    needs: prepare
+    uses: ./.github/workflows/release-cli.yml
+    with:
+      release_ref: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit

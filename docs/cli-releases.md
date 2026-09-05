@@ -11,7 +11,12 @@ https://downloads.yello.sh/cli/releases/X.Y.Z/yello-vX.Y.Z-<target>.<archive>
 Versioned objects are immutable. The release workflow uploads and verifies all archives before it
 updates `latest`, so installers never discover a partially published release.
 
-## GitHub environment
+## Cloudflare R2 and GitHub environment
+
+Release archives use the dedicated `yello-cli-releases` R2 bucket. Connect `downloads.yello.sh`
+as its custom domain. Use region `auto` and the account's `https://<account-id>.r2.cloudflarestorage.com`
+S3 endpoint. Restrict the publishing access key to object read/write access on this bucket.
+
 
 Create a protected GitHub Actions environment named `cli-releases` and configure:
 
@@ -20,48 +25,93 @@ Create a protected GitHub Actions environment named `cli-releases` and configure
 - `YELLO_RELEASES_REGION`: bucket region.
 - `YELLO_RELEASES_ACCESS_KEY_ID` and `YELLO_RELEASES_SECRET_ACCESS_KEY`: credentials restricted to
   the bucket's `cli/` prefix.
-- `NPM_TOKEN`: publish access for `@yellobook/cli`.
 
 Configure `downloads.yello.sh` as the public CDN for the bucket. It must expose the exact object
 keys without authentication or redirects. Versioned files should retain the workflow's immutable
 cache policy; `/cli/latest` must honor its no-cache policy.
 
-The web deployment serves `packages/web/public/install.sh` and `install.ps1` at the canonical
-`https://yello.sh/` URLs.
+The server serves `packages/web/public/install.sh` and `install.ps1` directly at the canonical
+`https://yello.sh/` URLs as uncached text. Before promoting `latest`, the release workflow compares
+both live scripts with the tagged source and runs the live Unix installer for the exact release.
+A missing, stale, or HTML response stops promotion.
 
-## Release procedure
+## Automatic releases from main
 
-1. Update `packages/cli/package.json` and `packages/cli/skill/plugin.json` to the same version.
-2. Merge and verify the normal CI workflow.
-3. Tag that commit as `cli-vX.Y.Z` and push the tag.
-4. Approve the protected `cli-releases` environment if required.
-5. Confirm all eight native build jobs, the npm fallback publish, CDN verification, and `latest`
-   promotion succeed.
+After a successful push build on `main`, `publish-main.yml` prepares an incremented stable patch
+release, publishes the CLI archives, and then publishes the matching agent skill. Failed CI runs, pull requests, and commits superseded on
+`main` don't publish. Existing CI concurrency can cancel superseded builds.
+
+The release version is one patch above the highest stable `cli-vX.Y.Z` tag or the CLI package
+version, whichever is greater. With the current `0.2.0` baseline, the first release is `0.2.1`.
+Update both source manifests to a higher minor or major baseline when needed; automatic releases
+continue with the next patch in that series.
+
+The preparation script creates a commit containing only version changes in `packages/cli/package.json`,
+`packages/cli/skill/plugin.json`, and `bun.lock`. Its parent is the commit that passed CI. It pushes
+that commit as `cli-vX.Y.Z` without changing `main`, so source versions on `main` remain a baseline.
+The CLI binaries use the version from the release tag. npm publishing is disabled for now.
+
+The publishing workflow calls `release-cli.yml` directly with the tag. Tags pushed by the workflow's
+`GITHUB_TOKEN` don't trigger another push workflow. Re-running preparation for the same source
+commit reuses its existing tag. Release runs are serialized to keep version allocation and `latest`
+promotion in order. GitHub keeps one pending run in a concurrency group; newer pending runs can
+replace older ones.
+
+Configure the `cli-releases` environment and secrets listed above before enabling delivery. Any
+required environment approval still applies. The self-hosted runner must be online for CI, and GitHub-hosted runners must be available for releases.
+
+## Runner placement
+
+All jobs in `ci.yml` use `runs-on: self-hosted`: change detection, lint, publishing-script tests,
+typechecking, the validation build, unit tests, and CLI end-to-end tests. The current runner,
+`d3d-server`, runs Linux x64.
+
+Provide Git, Docker with service-container support, Python 3, Node.js/npm, curl, tar, unzip, and
+SHA-256 tools on the self-hosted runner. The setup action installs the pinned Bun version.
+The CLI E2E setup also uses `sudo install`. Docker must be accessible to the runner account,
+and ports 5432 and 6379 must be available for test services.
+
+All jobs in `publish-main.yml` and `release-cli.yml` use GitHub-hosted runners. Release preparation,
+skill publishing, and CDN publishing use Ubuntu. The eight-target release matrix uses matching
+Linux, macOS, and Windows runners for x64 and ARM64. Each target runs executable and installer
+smoke tests; Linux musl tests run in Alpine containers on matching Linux hosts.
+
+## Manual releases and retries
+
+1. Update the CLI and plugin manifests and the CLI workspace entry in `bun.lock` to the same version.
+2. Verify CI, tag the commit as `cli-vX.Y.Z`, and push the tag.
+3. Approve the `cli-releases` environment if required.
+4. Confirm all eight build jobs, CDN verification, and `latest` promotion succeed.
 
 Re-running a release is safe when existing versioned objects contain identical bytes. The workflow
-fails rather than overwrite an existing object with different bytes. To retry manually, dispatch
-the workflow with the release tag selected as its ref.
+fails rather than overwrite an existing object with different bytes. To retry publishing, dispatch
+`Release CLI` with the existing release tag selected as its ref. Avoid publishing older releases
+while automatic delivery is running: a manual release can update the same `latest` pointer.
 
-## Agent skill publishing (TODO)
+## Agent skill publishing
 
-`yello skill install` prints Skills CLI commands that install the agent skill from
-`https://github.com/tonyf/yello-skill`. That repository is a mirror; the source of truth stays at
-`packages/cli/skill/skills/yello-agent/SKILL.md`, which is embedded in the CLI and printed by
-`yello skill show`. Nothing publishes the embedded file to the mirror yet, so the two can drift.
+The source of truth is `packages/cli/skill/skills/yello-agent/SKILL.md`. The CLI embeds this file
+and prints it through `yello skill show`. After CI passes on `main`, `Publish main` copies it to
+`SKILL.md` at the root of `tonyf/yello-skill`, where the Skills CLI discovers it.
 
-Remaining work:
+The sync supports an empty repository, preserves unrelated mirror files, and commits only when
+`SKILL.md` changes. Each sync commit records the source commit SHA. Edit the source file in this
+repository; direct edits to the mirror's `SKILL.md` are replaced on the next successful sync.
 
-1. Create the public `tonyf/yello-skill` repository with `SKILL.md` at the root, and give the
-   release workflow a deploy key or fine-grained token for it.
-2. Add a job to `release-cli.yml` that runs after the build matrix, copies
-   `packages/cli/skill/skills/yello-agent/` into a checkout of the mirror, commits, and tags it with
-   the same `cli-vX.Y.Z` version. Publishing on release tags, rather than on every push to `main`,
-   keeps installed skills from referencing commands the released CLI doesn't have.
-3. Add a CI step that clones the mirror and diffs it against the embedded file, so manual edits to
-   the mirror fail fast.
-4. Update `packages/cli/README.md`, the agent skill reference page, and the release smoke tests
-   once the mirror exists; the smoke tests currently only check that the printed command contains
-   the URL, not that the URL resolves.
+Give the mirror a write-enabled deploy key and save its private key as the `YELLO_SKILL_DEPLOY_KEY`
+Actions secret in `tonyf/yello`. The key grants access only to the skill repository. Pull request
+runs never receive this publishing step. SSH host keys come from GitHub's HTTPS metadata API.
+
+Skill publishing waits for CLI archive publication, public installer verification, and `latest`
+promotion. If the release fails, the skill mirror remains on its previous version.
+
+Install the published skill with:
+
+```sh
+npx skills add https://github.com/tonyf/yello-skill
+```
+
+Run the publishing script tests locally with `python3 .github/scripts/test-publishing.py`.
 
 ## Signing status
 

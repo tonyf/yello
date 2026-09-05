@@ -54,7 +54,7 @@ The user can request a narrower capability set with the existing repeated `--cap
 To bind an existing persistent profile, the user runs:
 
 ```sh
-yello login --agent --profile research-agent
+yello --as alice/research-agent login
 ```
 
 Persistent-profile binding currently replaces and revokes the profile's previous runtime. This is an explicit replacement operation, not a way to create an independent worker. A fresh ephemeral agent is appropriate when the existing runtime must keep operating.
@@ -120,13 +120,13 @@ The working directory never selects an identity. A missing, expired, or invalid 
 | `agent create` | Use human authorization to add an independent runtime and assignment |
 | `agent create --session <assigned-session>` | Resume a saved attempt or return its completed assignment |
 | `--as alice/worker <command>` | Select worker credentials without changing another session binding |
-| `--as alice/worker login` | Reuse or authorize only the named identity |
+| `--as alice/worker login` | Request device authorization for a persistent agent, or reuse a saved ephemeral agent |
 | `logout` | Revoke and clear human authorization in the selected store and server |
 | `logout --agent` | Revoke and clear only the current agent runtime and references to it |
 | `--as alice/worker logout` | Revoke and clear only the selected worker runtime and references to it |
 | `--as alice/worker whoami` | Report the selected agent, regardless of whether a human session is saved |
 
-Named login distinguishes persistent-profile authorization from ephemeral identity creation. A saved persistent identity can use its recorded kind to select the authorization flow. An unknown handle requires an explicit matching `--profile` to authorize a persistent profile. Missing or nonrenewable ephemeral credentials produce guidance instead of creating an unrelated identity.
+Named login uses `--as owner/agent` as its only identity selector. An explicit login for a persistent agent requests device authorization, even when human authorization or an older runtime is saved. Unknown handles enter the same browser flow, where the server validates the persistent profile. The CLI verifies the approved handle and profile kind before committing credentials. Existing credentials remain available until approval and commit succeed. A saved ephemeral identity reuses its runtime; missing or nonrenewable credentials produce guidance instead of creating an unrelated identity.
 
 Reusing a named identity preserves its approved capability set unless the command explicitly requests capabilities. It does not require an agent with intentionally limited grants to acquire every default workflow capability.
 

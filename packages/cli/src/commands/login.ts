@@ -1,5 +1,5 @@
 import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
-import { persistentAgentBindingMessage, Username } from "@yellobook/server/username";
+import { persistentAgentBindingMessage } from "@yellobook/server/username";
 import { define } from "gunshi";
 import { isAgentAuthenticationRace, waitForProfile, waitForReadiness } from "@/lib/agent-readiness";
 import { revokeRemote } from "@/lib/agent-revocation";
@@ -62,7 +62,6 @@ export type LoginFlags = {
 	agent: boolean;
 	name?: string;
 	username?: string;
-	profile?: string;
 	capability?: string[];
 	reason?: string;
 	session?: string;
@@ -76,7 +75,7 @@ type LoginContext = {
 	command: string;
 	emit: boolean;
 	target: AgentTarget;
-	flags: LoginFlags;
+	flags: LoginFlags & { profile?: string };
 	serverUrl: string;
 	storage: FileAgentStorage;
 	capabilities: string[];
@@ -154,7 +153,7 @@ function assertNamedIdentity(context: LoginContext, agent: AgentSelf): void {
 function namedAuthorizationRequired(context: LoginContext): CliError {
 	const handle = context.target.kind === "named-agent" ? context.target.selected.handle : "this agent";
 	return new CliError(
-		`No usable credentials are saved for ${handle}. For an existing persistent profile, authorize it with --profile. For an ephemeral agent, create a new identity with yello agent create or yello login --agent in a new session.`,
+		`No usable credentials are saved for ${handle}. For an ephemeral agent, create a new identity with yello agent create or yello login --agent in a new session.`,
 		"agent_authorization_required",
 	);
 }
@@ -298,6 +297,8 @@ async function reuseActiveAgent(
 	if (profileTarget === null) return null;
 	if (profileTarget) assertNamedIdentity(context, profileTarget);
 	if (profileTarget && profileTarget.username !== context.flags.profile) return null;
+	// Explicit persistent login requests fresh device authorization, including new capabilities.
+	if (context.flags.profile) return null;
 	assertRequestedCapabilities(
 		context.target.kind === "named-agent" && !context.flags.capability?.length ? [] : context.capabilities,
 		grantedCapabilities,
@@ -451,7 +452,7 @@ async function bootstrapFrictionlessAgent(
 }
 
 function assertConnectedProfile(context: LoginContext, agent: AgentSelf): void {
-	if (context.flags.profile && agent.username !== context.flags.profile) {
+	if (context.flags.profile && (agent.username !== context.flags.profile || agent.kind !== "persistent")) {
 		throw new CliError("The approved runtime was bound to a different persistent profile.", "profile_mismatch");
 	}
 	assertNamedIdentity(context, agent);
@@ -537,17 +538,11 @@ function namedLoginFlags(
 	target: AgentTarget,
 	storage: FileAgentStorage,
 	serverUrl: string,
-): LoginFlags {
+): LoginContext["flags"] {
 	if (target.kind !== "named-agent") return flags;
-	if (flags.profile && flags.profile !== target.selected.username)
-		throw new CliError("--profile must match the agent selected by --as.", "invalid_arguments");
 	const saved = storage.getBinding(target, serverUrl);
-	if (saved?.kind === "ephemeral" && flags.profile)
-		throw new CliError(
-			"An ephemeral agent cannot be rebound as a persistent profile. Create a new agent identity.",
-			"invalid_arguments",
-		);
-	return saved?.kind === "persistent" ? { ...flags, profile: target.selected.username } : flags;
+	// Unknown handles are resolved by the persistent-profile device approval flow.
+	return saved?.kind === "ephemeral" ? flags : { ...flags, profile: target.selected.username };
 }
 
 function requireCompletedProvisioning(context: LoginContext) {
@@ -561,17 +556,7 @@ function requireCompletedProvisioning(context: LoginContext) {
 }
 
 export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOptions = {}): Promise<AgentLoginResult> {
-	let normalizedFlags = flags;
-	if (flags.profile) {
-		const profile = Username.safeParse(flags.profile);
-		if (!profile.success) {
-			throw new CliError(
-				"Profile must be 3-32 characters using letters, numbers, or hyphens, without a leading or trailing hyphen.",
-				"invalid_arguments",
-			);
-		}
-		normalizedFlags = { ...flags, profile: profile.data };
-	}
+	let normalizedFlags: LoginContext["flags"] = flags;
 	if (normalizedFlags.username) {
 		normalizedFlags = { ...normalizedFlags, username: requestedAgentUsername(normalizedFlags.username) };
 	}
@@ -745,7 +730,6 @@ function assertLoginFlags(flags: LoginFlags): void {
 	}
 	const agentFlags = [
 		flags.name ? "--name" : null,
-		flags.profile ? "--profile" : null,
 		flags.capability?.length ? "--capability" : null,
 		flags.reason ? "--reason" : null,
 		flags.session ? "--session" : null,
@@ -773,12 +757,11 @@ const loginCommand = define({
 	examples: `$ yello login
 $ yello login --headless
 $ yello login --agent --name "Research agent" --open
-$ yello login --agent --profile research-agent --open
+$ yello --as alice/research-agent login --open
 $ yello login --agent --session worker-1`,
 	args: {
 		agent: { type: "boolean", description: "Authorize a new agent profile", default: false },
 		name: { type: "string", description: "Runtime name shown during approval" },
-		profile: { type: "string", description: "Persistent agent username to bind this runtime to" },
 		capability: {
 			type: "string",
 			multiple: true,

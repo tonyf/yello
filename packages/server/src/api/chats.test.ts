@@ -1,3 +1,4 @@
+import { S2Error } from "@s2-dev/streamstore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => {
 
 	return {
 		agent: { id: "00000000-0000-4000-8000-000000000001" },
-		basin: { stream: vi.fn() },
+		basin: { stream: vi.fn(), streams: { create: vi.fn() } },
 		chatFindFirst: vi.fn(),
 		checkTailOrEmpty: vi.fn(),
 		ClientMessageIdConflictError,
@@ -106,6 +107,7 @@ function deleteRequest() {
 describe("chat routes", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.basin.streams.create.mockReset().mockResolvedValue(undefined);
 		mocks.dbDelete.mockReturnValue({ where: mocks.dbDeleteWhere });
 		mocks.dbDeleteWhere.mockReturnValue({ returning: mocks.dbDeleteReturning });
 		mocks.dbDeleteReturning.mockResolvedValue([{ id: chatId }]);
@@ -190,6 +192,109 @@ describe("chat routes", () => {
 		expect(response.status).toBe(400);
 		expect(await response.json()).toMatchObject({ error: "cursor_beyond_tail" });
 		expect(mocks.updateChatReadCursor).not.toHaveBeenCalled();
+	});
+
+	it("keeps a never-written chat subscribed until its first record arrives", async () => {
+		let exists = false;
+		let releaseFirstMessage!: () => void;
+		const firstMessage = new Promise<void>((resolve) => {
+			releaseFirstMessage = resolve;
+		});
+		const body = JSON.stringify(response().message);
+		const readSession = vi.fn(async () => {
+			if (!exists) throw new S2Error({ status: 404, message: "Stream not found" });
+			return (async function* () {
+				await firstMessage;
+				yield { seqNum: 0, body };
+			})();
+		});
+		mocks.basin.stream.mockReturnValue({ readSession });
+		mocks.basin.streams.create.mockImplementation(async () => {
+			exists = true;
+		});
+
+		const result = await app.request(`/${chatId}/messages/stream?startIdx=0`);
+		expect(result.status).toBe(200);
+		expect(result.headers.get("content-type")).toContain("text/event-stream");
+		expect(mocks.basin.streams.create).toHaveBeenCalledWith(
+			{ stream: `chats/${chatId}` },
+			{ signal: expect.any(AbortSignal) },
+		);
+		expect(readSession).toHaveBeenCalledTimes(2);
+		expect(readSession).toHaveBeenLastCalledWith(
+			{ start: { from: { seqNum: 0 }, clamp: true } },
+			{ signal: expect.any(AbortSignal) },
+		);
+
+		if (!result.body) throw new Error("Missing SSE response body");
+		const reader = result.body.getReader();
+		let settled = false;
+		const pending = reader.read().then((value) => {
+			settled = true;
+			return value;
+		});
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		releaseFirstMessage();
+		const first = await pending;
+		expect(first.done).toBe(false);
+		expect(new TextDecoder().decode(first.value)).toBe(`event: message\ndata: ${body}\nid: 0\n\n`);
+		expect((await reader.read()).done).toBe(true);
+	});
+
+	it.each([
+		false,
+		true,
+	])("follows an existing stream (concurrent creation: %s) without losing the requested offset", async (race) => {
+		const record = { seqNum: 7, body: "first available record" };
+		const readSession = vi.fn().mockImplementation(async () =>
+			(async function* () {
+				yield record;
+			})(),
+		);
+		if (race) {
+			readSession.mockRejectedValueOnce(new S2Error({ status: 404, message: "Stream not found" }));
+			mocks.basin.streams.create.mockRejectedValue(new S2Error({ status: 409, message: "Stream exists" }));
+		}
+		mocks.basin.stream.mockReturnValue({ readSession });
+
+		const result = await app.request(`/${chatId}/messages/stream?startIdx=7`);
+		expect(result.status).toBe(200);
+		expect(await result.text()).toContain("id: 7");
+		expect(readSession).toHaveBeenLastCalledWith(
+			{ start: { from: { seqNum: 7 }, clamp: true } },
+			{ signal: expect.any(AbortSignal) },
+		);
+		expect(mocks.basin.streams.create).toHaveBeenCalledTimes(race ? 1 : 0);
+	});
+
+	it.each([
+		"read",
+		"create",
+	])("does not commit an empty successful SSE response when %s initialization fails", async (stage) => {
+		const readSession = vi
+			.fn()
+			.mockRejectedValue(new S2Error({ status: stage === "read" ? 503 : 404, message: "S2 failure" }));
+		mocks.basin.stream.mockReturnValue({ readSession });
+		mocks.basin.streams.create.mockRejectedValue(new S2Error({ status: 503, message: "Create unavailable" }));
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			const result = await app.request(`/${chatId}/messages/stream?startIdx=0`);
+			expect(result.status).toBe(500);
+			expect(result.headers.get("content-type")).not.toContain("text/event-stream");
+			expect(readSession).toHaveBeenCalledOnce();
+			expect(mocks.basin.streams.create).toHaveBeenCalledTimes(stage === "create" ? 1 : 0);
+		} finally {
+			consoleError.mockRestore();
+		}
+	});
+
+	it("does not open or create a stream when the chat is not accessible", async () => {
+		mocks.chatFindFirst.mockResolvedValue(undefined);
+		const result = await app.request(`/${chatId}/messages/stream?startIdx=0`);
+		expect(result.status).toBe(404);
+		expect(mocks.basin.stream).not.toHaveBeenCalled();
+		expect(mocks.basin.streams.create).not.toHaveBeenCalled();
 	});
 
 	it("commits a chat deletion before deleting its external stream", async () => {

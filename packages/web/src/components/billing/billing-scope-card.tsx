@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
+import { useOwnedAgents } from "@/lib/queries";
 
 export const ORG_PLAN_ID = "org";
 const BILLING_FEATURES = { agents: "agents" } as const;
@@ -88,6 +89,11 @@ export function useEnsureActiveOrganization(organizationId: string, enabled = tr
  * switching scope means switching the active organization first.
  */
 export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boolean }) {
+	const { data: session } = authClient.useSession();
+	const ownedAgents = useOwnedAgents(session?.user.id, { enabled: scope.type === "personal" });
+	const persistentProfiles = ownedAgents.data?.filter(
+		(agent) => agent.kind === "persistent" && !agent.organizationId,
+	).length;
 	const title = scope.type === "personal" ? "Personal" : scope.name;
 	const description =
 		scope.type === "personal" ? "Your personal billing scope" : `@${scope.slug} organization billing`;
@@ -159,17 +165,29 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Plan</p>
 								<p className="text-lg font-semibold capitalize">{subscription?.plan?.name ?? currentPlanId}</p>
 							</div>
+							{scope.type === "personal" && (
+								<div>
+									<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+										Persistent profiles
+									</p>
+									<p className="text-lg font-semibold">
+										{ownedAgents.isError ? "Unavailable" : (persistentProfiles ?? "Loading…")}
+									</p>
+									<p className="text-xs text-muted-foreground">
+										Your personal profiles, including those without a connected runtime.
+									</p>
+								</div>
+							)}
 							<div>
-								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Agents</p>
+								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+									Plan agent allowance
+								</p>
 								<p className="text-lg font-semibold">
-									{agentBalance
-										? agentBalance.unlimited
-											? `${agentBalance.usage} / unlimited`
-											: `${agentBalance.usage} / ${agentBalance.granted}`
-										: "-"}
+									{agentBalance ? (agentBalance.unlimited ? "Unlimited" : agentBalance.granted) : "-"}
 								</p>
 							</div>
 						</div>
+						<p className="text-sm text-muted-foreground">Plan agent limits are not currently enforced.</p>
 
 						{canManage && (
 							<div className={scope.type === "organization" ? "grid gap-4" : "grid gap-4 md:grid-cols-2"}>

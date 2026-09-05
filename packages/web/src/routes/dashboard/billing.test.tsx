@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BillingPage } from "@/routes/dashboard/-billing-page";
 
 const mocks = vi.hoisted(() => ({
+	agentsError: false,
 	setActive: vi.fn(),
 	refetch: vi.fn(),
 	attach: vi.fn(),
@@ -40,6 +41,14 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/queries", () => ({
+	useOwnedAgents: () => ({
+		data: [
+			{ kind: "persistent", organizationId: null, agentAuthId: null },
+			{ kind: "ephemeral", organizationId: null },
+			{ kind: "persistent", organizationId: "org-admin" },
+		],
+		isError: mocks.agentsError,
+	}),
 	useMeScopes: () => ({
 		data: {
 			scopes: [
@@ -72,6 +81,7 @@ vi.mock("@/lib/queries", () => ({
 
 describe("BillingPage", () => {
 	beforeEach(() => {
+		mocks.agentsError = false;
 		mocks.setActive.mockReset().mockResolvedValue({});
 		mocks.refetch.mockReset().mockResolvedValue(undefined);
 	});
@@ -81,8 +91,20 @@ describe("BillingPage", () => {
 
 		expect(screen.getByText("Your personal billing scope")).toBeInTheDocument();
 		expect(screen.getAllByText("Standard").length).toBeGreaterThan(0);
-		expect(screen.getByText("2 / 10")).toBeInTheDocument();
+		expect(screen.getByText("Persistent profiles")).toBeInTheDocument();
+		expect(screen.getByText("1", { exact: true })).toBeInTheDocument();
+		expect(screen.getByText("Plan agent allowance")).toBeInTheDocument();
+		expect(screen.getByText("10", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("2 / 10")).not.toBeInTheDocument();
+		expect(screen.getByText("Plan agent limits are not currently enforced.")).toBeInTheDocument();
 		expect(screen.queryByText("@acme organization billing")).not.toBeInTheDocument();
+	});
+
+	test("does not present failed inventory loading as zero profiles", () => {
+		mocks.agentsError = true;
+		render(<BillingPage />);
+		expect(screen.getByText("Unavailable", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("1", { exact: true })).not.toBeInTheDocument();
 	});
 
 	test("switching scope sets the active organization before showing its billing", async () => {
@@ -95,6 +117,7 @@ describe("BillingPage", () => {
 		expect(mocks.setActive).toHaveBeenCalledWith({ organizationId: "org-admin" });
 		expect(mocks.refetch).toHaveBeenCalled();
 		expect(await screen.findByText("@acme organization billing")).toBeInTheDocument();
+		expect(screen.queryByText("Persistent profiles")).not.toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: /choose plan/i }).length).toBeGreaterThan(0);
 	});
 

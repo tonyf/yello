@@ -1,3 +1,4 @@
+import { S2Error } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
@@ -33,6 +34,27 @@ import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
+
+/** Open even a never-written chat without relying on basin auto-create-on-read. */
+async function openChatReadSession(basin: ChatStore["basin"], chatId: string, startIdx: number, signal: AbortSignal) {
+	const name = chatStreamName(chatId);
+	const chatStream = basin.stream(name);
+	const read = () => chatStream.readSession({ start: { from: { seqNum: startIdx }, clamp: true } }, { signal });
+	try {
+		return await read();
+	} catch (error) {
+		if (!(error instanceof S2Error) || error.status !== 404) throw error;
+	}
+
+	try {
+		// Preserve basin defaults and do not append a placeholder record.
+		await basin.streams.create({ stream: name }, { signal });
+	} catch (error) {
+		// A concurrent reader or first append may have created the stream.
+		if (!(error instanceof S2Error) || error.status !== 409) throw error;
+	}
+	return read();
+}
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
 	if (peerUserId) {
@@ -549,20 +571,10 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
+			// Establish the upstream session before committing a successful SSE response.
+			const session = await openChatReadSession(basin, chat.id, startIdx, c.req.raw.signal);
 			return streamSSE(c, async (stream) => {
 				try {
-					const chatStream = basin.stream(chatStreamName(chat.id));
-					const session = await chatStream.readSession(
-						{
-							start: {
-								from: { seqNum: startIdx },
-								clamp: true,
-							},
-						},
-						{
-							signal: c.req.raw.signal,
-						},
-					);
 					for await (const record of session) {
 						await stream.writeSSE({
 							id: String(record.seqNum),

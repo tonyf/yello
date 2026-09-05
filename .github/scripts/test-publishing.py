@@ -57,7 +57,9 @@ class PublishingTests(unittest.TestCase):
         (self.work / "bun.lock").write_text(
             '{"workspaces": {"packages/cli": {"name": "@yellobook/cli", "version": "0.2.0",}}}\n')
         source = self.commit()
-        prepare = lambda sha: run("python3", str(SCRIPTS / "prepare-cli-release.py"), sha, cwd=self.work)
+        def prepare(sha):
+            run("git", "checkout", "--detach", sha, cwd=self.work)
+            return run("python3", str(SCRIPTS / "prepare-cli-release.py"), sha, cwd=self.work)
         prepare(source)
         first = run("git", "rev-parse", "cli-v0.2.1", cwd=self.work)
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
@@ -70,9 +72,25 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(first, run("git", "rev-parse", "cli-v0.2.1", cwd=self.work))
         run("git", "checkout", "main", cwd=self.work)
         (self.work / "change.txt").write_text("Next push\n")
+        test_path = self.work / "packages/cli/src/example.test.ts"
+        test_path.parent.mkdir(parents=True, exist_ok=True)
+        test_path.write_text("// Test-only change\n")
+        unrelated_source = self.commit()
+        self.assertIn("skipping release", prepare(unrelated_source))
+        self.assertEqual("cli-v0.2.1", run("git", "tag", cwd=self.work))
+        self.assertEqual(unrelated_source, run("git", "rev-parse", "HEAD", cwd=self.work))
+
+        run("git", "checkout", "main", cwd=self.work)
+        (self.work / "packages/cli/src/index.ts").write_text("// CLI behavior changed\n")
         next_source = self.commit()
         prepare(next_source)
         self.assertEqual(next_source, run("git", "rev-parse", "cli-v0.2.2^", cwd=self.work))
+
+        run("git", "checkout", "main", cwd=self.work)
+        (self.work / "packages/cli/skill/SKILL.md").write_text("Updated agent instructions\n")
+        skill_source = self.commit()
+        prepare(skill_source)
+        self.assertEqual(skill_source, run("git", "rev-parse", "cli-v0.2.3^", cwd=self.work))
 
     def test_release_rejects_mismatched_source(self):
         (self.work / "README.md").write_text("Source\n")

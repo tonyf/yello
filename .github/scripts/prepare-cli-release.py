@@ -9,6 +9,15 @@ import subprocess
 import sys
 
 
+# Compare source commits, not the generated version-only release commits.
+RELEASE_PATHS = [
+    "packages/cli/src", "packages/cli/skill", "packages/cli/package.json",
+    "packages/cli/tsconfig.json", "packages/cli/scripts/build-executables.ts",
+    "packages/cli/LICENSE", ".bun-version",
+    ":(exclude)packages/cli/**/*.test.ts",
+]
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
@@ -23,7 +32,18 @@ def output_tag(tag):
     print(f"Release tag: {tag}")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            output.write(f"tag={tag}\n")
+            output.write(f"tag={tag}\npublish=true\n")
+
+
+def release_source(tag):
+    message = git("log", "-1", "--format=%B", tag)
+    marker = re.search(r"^Yello-Source-Commit: ([0-9a-f]{40})$", message, re.MULTILINE)
+    if marker:
+        source = marker[1]
+        if git("rev-parse", f"{tag}^{{commit}}^") != source:
+            raise ValueError(f"Release {tag} has an unexpected parent")
+        return source
+    return git("rev-parse", f"{tag}^{{commit}}")
 
 
 def main(source_sha):
@@ -40,6 +60,17 @@ def main(source_sha):
             if git("rev-parse", f"{tag}^{{commit}}^") != source_sha:
                 raise ValueError(f"Release {tag} has an unexpected parent")
             output_tag(tag)
+            return
+
+    if tags:
+        previous = max(tags, key=lambda tag: stable_version(tag[5:]))
+        changes = git("diff", "--name-only", release_source(previous), source_sha,
+                      "--", *RELEASE_PATHS)
+        if not changes:
+            print(f"No CLI or skill release inputs changed since {previous}; skipping release.")
+            if os.environ.get("GITHUB_OUTPUT"):
+                with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                    output.write("publish=false\n")
             return
 
     package_path = Path("packages/cli/package.json")

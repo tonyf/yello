@@ -81,13 +81,14 @@ jobs:
       contents: write
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
-      - name: Create or reuse release tag
+      - name: Release only changed CLI or skill inputs
         id: release
         env:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -96,6 +97,7 @@ jobs:
   release:
     name: Release CLI
     needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
     uses: ./.github/workflows/release-cli.yml
     with:
       release_ref: ${{ needs.prepare.outputs.tag }}

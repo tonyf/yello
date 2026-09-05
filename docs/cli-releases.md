@@ -37,8 +37,15 @@ A missing, stale, or HTML response stops promotion.
 
 ## Automatic releases from main
 
-After a successful push build on `main`, `publish-main.yml` prepares an incremented stable patch
-release, publishes the CLI archives, and then publishes the matching agent skill. Failed CI runs, pull requests, and commits superseded on
+After a successful push build on `main`, `publish-main.yml` compares the tested commit with the
+source commit of the most recent CLI release tag. It increments the version only when CLI source,
+the bundled skill, the CLI package manifest, build script, TypeScript configuration, license, or
+pinned Bun runtime changed. CLI tests, web/server changes, general docs, and publishing-workflow
+changes alone don't create a release. This comparison includes changes accumulated across pushes
+whose CI failed or was cancelled. The first release is always eligible.
+
+When release inputs change, the workflow publishes the CLI archives and then the matching agent
+skill. Failed CI runs, pull requests, and commits superseded on
 `main` don't publish. Existing CI concurrency can cancel superseded builds.
 
 The release version is one patch above the highest stable `cli-vX.Y.Z` tag or the CLI package

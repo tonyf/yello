@@ -45,4 +45,5 @@ export const DEFAULT_AGENT_CAPABILITIES = [
 	AGENT_CAPABILITY.chatsSend,
 	AGENT_CAPABILITY.dataRequest,
 	AGENT_CAPABILITY.swarmsRead,
+	AGENT_CAPABILITY.swarmsManage,
 ] as const satisfies readonly AgentCapability[];

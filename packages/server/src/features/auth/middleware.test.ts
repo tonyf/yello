@@ -24,6 +24,7 @@ vi.mock("./auth", () => ({
 	},
 }));
 
+import agentRoutes from "@server/api/agents";
 import type { AuthType } from "./middleware";
 import { requireAuth, setupAuth } from "./middleware";
 
@@ -72,4 +73,18 @@ describe("agent profile resolution", () => {
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ agentId: profileId });
 	});
+
+	for (const path of ["", "/ephemeral", "/ephemeral/bootstrap", `/${profileId}/bind`]) {
+		it(`rejects agent credentials at the human-only provisioning route ${path}`, async () => {
+			mocks.agentProfileFindFirst.mockResolvedValue({ id: profileId });
+			const app = new Hono<{ Variables: AuthType }>().use("*", setupAuth).route("/agents", agentRoutes);
+			const response = await app.request(`/agents${path}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: "{}",
+			});
+			expect(response.status).toBe(401);
+			expect(await response.json()).toEqual({ error: "Unauthorized" });
+		});
+	}
 });

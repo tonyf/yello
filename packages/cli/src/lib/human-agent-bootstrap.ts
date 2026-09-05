@@ -1,7 +1,9 @@
 import type { HostIdentity } from "@auth/agent";
+import { acquireLoginLease } from "@/lib/agent-storage";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
+import { requestWithTimeout } from "@/lib/request";
 
 type PrepareAgentHostOptions = {
 	serverUrl: string;
@@ -36,11 +38,11 @@ function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): H
 	};
 }
 
-export async function prepareAgentHost(options: PrepareAgentHostOptions): Promise<boolean> {
+export async function getHumanSession(serverUrl: string) {
 	const storage = new FileHumanCredentialStorage();
-	if (!storage.get(options.serverUrl)) return false;
+	if (!storage.get(serverUrl)) return null;
 
-	const auth = createHumanAuthClient(storage, options.serverUrl);
+	const auth = createHumanAuthClient(storage, serverUrl);
 	let session: Awaited<ReturnType<typeof auth.getSession>>;
 	try {
 		session = await auth.getSession();
@@ -49,11 +51,41 @@ export async function prepareAgentHost(options: PrepareAgentHostOptions): Promis
 	}
 	if (session.error) throw humanAuthError(session.error, "Unable to validate the saved human session.");
 	if (!session.data) {
-		storage.delete(options.serverUrl);
-		return false;
+		return null;
 	}
 
-	const response = await fetch(`${options.serverUrl}/api/auth/host/create`, {
+	return session.data;
+}
+
+export async function acquireBootstrapLease(serverUrl: string): Promise<() => void> {
+	const deadline = Date.now() + 30_000;
+	for (;;) {
+		try {
+			return acquireLoginLease("host-bootstrap", serverUrl);
+		} catch (error) {
+			if (!(error instanceof CliError) || error.code !== "login_in_progress" || Date.now() >= deadline) throw error;
+			await Bun.sleep(50);
+		}
+	}
+}
+
+/** Hold host defaults from preparation through registration and profile bootstrap. */
+export async function prepareAgentHost(options: PrepareAgentHostOptions): Promise<(() => void) | null> {
+	if (!(await getHumanSession(options.serverUrl))) return null;
+	const release = await acquireBootstrapLease(options.serverUrl);
+	try {
+		await authorizeHost(options);
+		return release;
+	} catch (error) {
+		release();
+		throw error;
+	}
+}
+
+async function authorizeHost(options: PrepareAgentHostOptions): Promise<void> {
+	const storage = new FileHumanCredentialStorage();
+
+	const response = await requestWithTimeout(`${options.serverUrl}/api/auth/host/create`, {
 		method: "POST",
 		headers: humanHeaders(storage, options.serverUrl),
 		body: JSON.stringify({
@@ -63,15 +95,14 @@ export async function prepareAgentHost(options: PrepareAgentHostOptions): Promis
 		}),
 	});
 	if (!response.ok) await throwResponse(response, "Unable to authorize this CLI host.");
-	return true;
 }
 
-export async function bootstrapPrivateAgent(serverUrl: string, agentId: string): Promise<void> {
+export async function bootstrapPrivateAgent(serverUrl: string, agentId: string, username: string): Promise<void> {
 	const storage = new FileHumanCredentialStorage();
-	const response = await fetch(`${serverUrl}/api/agents/ephemeral/bootstrap`, {
+	const response = await requestWithTimeout(`${serverUrl}/api/agents/ephemeral/bootstrap`, {
 		method: "POST",
 		headers: humanHeaders(storage, serverUrl),
-		body: JSON.stringify({ agentId }),
+		body: JSON.stringify({ agentId, username }),
 	});
 	if (!response.ok) await throwResponse(response, "Unable to create the private agent profile.");
 }

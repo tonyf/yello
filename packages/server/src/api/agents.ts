@@ -14,6 +14,7 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
+	AgentSelfResponse,
 	AgentSelfUpdateBody,
 	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
@@ -181,7 +182,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("json", EphemeralAgentBootstrapBody),
 		async (c) => {
 			const user = c.get("user");
-			const { agentId } = c.req.valid("json");
+			const { agentId, username } = c.req.valid("json");
 			const now = new Date();
 			const [runtime, grants, existing] = await Promise.all([
 				db.query.agentAuth.findFirst({
@@ -210,31 +211,42 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Runtime does not have the default capability set" }, 403);
 			}
 
-			const [created] = await db.transaction(async (tx) => {
-				const profile = await tx
-					.insert(schema.agentProfile)
-					.values({
-						name: runtime.name,
-						username: agentId.replaceAll("-", ""),
-						description: null,
-						image: null,
-						visibility: "private",
-						kind: "ephemeral",
-						userId: user.id,
-						organizationId: c.get("activeOrganizationId"),
-						agentAuthId: agentId,
-						createdAt: now,
-						updatedAt: now,
-					})
-					.returning();
-				await tx
-					.update(schema.agentHost)
-					.set({ defaultCapabilities: "[]", updatedAt: now })
-					.where(eq(schema.agentHost.id, runtime.hostId));
-				return profile;
-			});
-			if (!created) throw new Error("Unable to create ephemeral agent");
-			return c.json(created, 201);
+			try {
+				const [created] = await db.transaction(async (tx) => {
+					const profile = await tx
+						.insert(schema.agentProfile)
+						.values({
+							name: runtime.name,
+							username: username ?? agentId.replaceAll("-", ""),
+							description: null,
+							image: null,
+							visibility: "private",
+							kind: "ephemeral",
+							userId: user.id,
+							organizationId: c.get("activeOrganizationId"),
+							agentAuthId: agentId,
+							createdAt: now,
+							updatedAt: now,
+						})
+						.returning();
+					await tx
+						.update(schema.agentHost)
+						.set({ defaultCapabilities: "[]", updatedAt: now })
+						.where(eq(schema.agentHost.id, runtime.hostId));
+					return profile;
+				});
+				if (!created) throw new Error("Unable to create ephemeral agent");
+				return c.json(created, 201);
+			} catch (error) {
+				if (!isUniqueViolation(error)) throw error;
+				// A concurrent retry may have committed this runtime while our
+				// transaction waited on its unique constraint.
+				const recovered = await db.query.agentProfile.findFirst({
+					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
+				});
+				if (recovered) return c.json(recovered, 200);
+				return c.json({ error: "username_taken", message: "Username is already taken" }, 409);
+			}
 		},
 	)
 
@@ -300,11 +312,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			responses: {
 				200: {
 					description: "Current agent",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: { "application/json": { schema: resolver(AgentSelfResponse) } },
 				},
 			},
 		}),
-		(c) => c.json(c.get("agent"), 200),
+		(c) => {
+			const agent = c.get("agent");
+			const owner = c.get("user").username;
+			if (!owner) return c.json({ error: "Unauthorized" }, 401);
+			return c.json({ ...agent, handle: `${owner}/${agent.username}` }, 200);
+		},
 	)
 
 	.patch(

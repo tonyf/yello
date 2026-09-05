@@ -14,25 +14,44 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
 	type AgentConnection,
+	type ApprovalInfo,
 	generateKeypair,
 	type HostIdentity,
 	type ProviderConfig,
 	type Storage,
 } from "@auth/agent";
+import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 
 type SessionBinding = {
+	assignmentRevision?: string;
 	agentId: string;
 	serverUrl: string;
+	handle?: string;
+	profileId?: string;
+	name?: string;
+	kind?: "persistent" | "ephemeral";
 	approvalExpiresAt?: string;
 	updatedAt: string;
 };
+
+export type IdentityRecord = Required<Pick<SessionBinding, "agentId" | "serverUrl" | "handle" | "updatedAt">> &
+	Pick<SessionBinding, "name" | "kind" | "profileId" | "assignmentRevision">;
 
 type SessionOptions = {
 	approvalExpiresAt?: string;
 };
 
 type PendingRegistrationBinding = SessionBinding;
+
+export type ProvisioningAttempt = {
+	name: string;
+	username: string;
+	phase: "ready" | "registering" | "complete" | "cancelled";
+	agentId?: string;
+	approval?: { info: ApprovalInfo; expiresAt: string };
+	identities: IdentityRecord[];
+};
 
 type AgentState = {
 	version: 2;
@@ -41,6 +60,7 @@ type AgentState = {
 	providers: Record<string, ProviderConfig>;
 	sessions: Record<string, SessionBinding>;
 	registrations: Record<string, PendingRegistrationBinding>;
+	provisioning: Record<string, ProvisioningAttempt>;
 	updatedAt: string;
 };
 
@@ -52,6 +72,7 @@ function emptyState(): AgentState {
 		providers: {},
 		sessions: {},
 		registrations: {},
+		provisioning: {},
 		updatedAt: new Date(0).toISOString(),
 	};
 }
@@ -187,6 +208,7 @@ export class FileAgentStorage implements Storage {
 	readonly file: string;
 	/** Exact connection most recently written through this adapter instance. */
 	lastSetAgentId: string | null = null;
+	private provisioningTarget?: { key: string; serverUrl: string };
 
 	constructor(file = agentStateFile()) {
 		this.file = file;
@@ -223,10 +245,55 @@ export class FileAgentStorage implements Storage {
 
 	async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
 		this.lastSetAgentId = agentId;
-		this.update((state) => ({
-			...state,
-			connections: { ...state.connections, [agentId]: connection },
-		}));
+		this.update((state) => {
+			const next = { ...state, connections: { ...state.connections, [agentId]: connection } };
+			const target = this.provisioningTarget;
+			const attempt = target ? state.provisioning[target.key] : undefined;
+			if (target && attempt?.phase === "registering" && (!attempt.agentId || attempt.agentId === agentId)) {
+				next.provisioning = { ...state.provisioning, [target.key]: { ...attempt, agentId } };
+				next.registrations = {
+					...state.registrations,
+					[target.key]: { agentId, serverUrl: target.serverUrl, updatedAt: new Date().toISOString() },
+				};
+			}
+			return next;
+		});
+	}
+
+	trackProvisioning(sessionKey: string, serverUrl: string): void {
+		this.provisioningTarget = { key: sessionBindingKey(sessionKey, serverUrl), serverUrl };
+	}
+
+	getProvisioning(sessionKey: string, serverUrl: string): ProvisioningAttempt | null {
+		return this.read().provisioning[sessionBindingKey(sessionKey, serverUrl)] ?? null;
+	}
+
+	setProvisioning(sessionKey: string, serverUrl: string, attempt: ProvisioningAttempt): void {
+		const key = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => ({ ...state, provisioning: { ...state.provisioning, [key]: attempt } }));
+	}
+
+	/** Atomically forget a revoked attempt without leaving an unrecoverable partial cleanup. */
+	cancelProvisioning(sessionKey: string, serverUrl: string): void {
+		const key = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => {
+			const attempt = state.provisioning[key];
+			if (!attempt) throw new CliError("No provisioning attempt is saved.", "unknown_provisioning_session");
+			const connections = { ...state.connections };
+			const registrations = { ...state.registrations };
+			if (attempt.agentId) delete connections[attempt.agentId];
+			delete registrations[key];
+			const sessions = Object.fromEntries(
+				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== attempt.agentId),
+			);
+			return {
+				...state,
+				connections,
+				registrations,
+				sessions,
+				provisioning: { ...state.provisioning, [key]: { ...attempt, phase: "cancelled" } },
+			};
+		});
 	}
 
 	async deleteAgentConnection(agentId: string): Promise<void> {
@@ -236,7 +303,12 @@ export class FileAgentStorage implements Storage {
 			const sessions = Object.fromEntries(
 				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== agentId),
 			);
-			return { ...state, connections, sessions };
+			const provisioning = { ...state.provisioning };
+			for (const [key, attempt] of Object.entries(provisioning)) {
+				if (attempt.agentId === agentId && attempt.phase === "complete")
+					provisioning[key] = { ...attempt, phase: "cancelled" };
+			}
+			return { ...state, connections, sessions, provisioning };
 		});
 	}
 
@@ -294,10 +366,108 @@ export class FileAgentStorage implements Storage {
 				agentId,
 				serverUrl,
 				...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
+				assignmentRevision: crypto.randomUUID(),
 				updatedAt: new Date().toISOString(),
 			};
 			return { ...state, sessions };
 		});
+	}
+
+	getIdentity(handle: string, serverUrl: string): IdentityRecord | null {
+		const binding = this.getSession(`identity:${handle}`, serverUrl);
+		return binding?.handle === handle ? (binding as IdentityRecord) : null;
+	}
+
+	getBinding(target: AgentTarget, serverUrl: string): SessionBinding | null {
+		return target.kind === "named-agent"
+			? this.getIdentity(target.selected.handle, serverUrl)
+			: this.getSession(target.key, serverUrl);
+	}
+
+	/** Do not erase a replacement saved while a network operation was in flight. */
+	deleteBinding(target: AgentTarget, serverUrl: string, expectedAgentId: string): void {
+		const key = sessionBindingKey(target.key, serverUrl);
+		this.update((state) => {
+			if (state.sessions[key]?.agentId !== expectedAgentId) return state;
+			const sessions = { ...state.sessions };
+			delete sessions[key];
+			return { ...state, sessions };
+		});
+	}
+
+	/** A completed lookup must not restore credentials cleared or replaced during the request. */
+	refreshIdentity(
+		target: AgentTarget,
+		serverUrl: string,
+		expected: SessionBinding,
+		identity: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">,
+	): void {
+		const key = sessionBindingKey(target.key, serverUrl);
+		this.update((state) => {
+			const current = state.sessions[key];
+			if (current?.agentId !== expected.agentId || !state.connections[expected.agentId]) {
+				throw new CliError(
+					"The selected credentials changed during the request. Retry the command.",
+					"identity_conflict",
+				);
+			}
+			const identityKey = sessionBindingKey(`identity:${identity.handle}`, serverUrl);
+			const indexed = state.sessions[identityKey];
+			if (indexed && indexed.agentId !== expected.agentId) {
+				throw new CliError(
+					"Another runtime is saved for this identity. Select its session explicitly.",
+					"identity_conflict",
+				);
+			}
+			const sessions = { ...state.sessions };
+			for (const [alias, binding] of Object.entries(sessions)) {
+				if (binding.serverUrl === serverUrl && binding.handle && binding.agentId === expected.agentId)
+					delete sessions[alias];
+			}
+			sessions[identityKey] = {
+				...identity,
+				agentId: expected.agentId,
+				serverUrl,
+				assignmentRevision: assignmentRevision(indexed) ?? assignmentRevision(current),
+				updatedAt: new Date().toISOString(),
+			};
+			return { ...state, sessions };
+		});
+	}
+
+	setIdentity(
+		handle: string,
+		agentId: string,
+		serverUrl: string,
+		details: Pick<IdentityRecord, "name" | "kind" | "profileId"> = {},
+	): void {
+		const storageKey = sessionBindingKey(`identity:${handle}`, serverUrl);
+		this.update((state) => ({
+			...state,
+			sessions: {
+				...state.sessions,
+				[storageKey]: {
+					agentId,
+					serverUrl,
+					handle,
+					...details,
+					assignmentRevision: crypto.randomUUID(),
+					updatedAt: new Date().toISOString(),
+				},
+			},
+		}));
+	}
+
+	listIdentities(serverUrl: string): IdentityRecord[] {
+		return Object.values(this.read().sessions)
+			.filter(
+				(binding): binding is IdentityRecord => binding.serverUrl === serverUrl && binding.handle !== undefined,
+			)
+			.sort((a, b) => a.handle.localeCompare(b.handle));
+	}
+
+	deleteIdentity(handle: string, serverUrl: string): void {
+		this.deleteSession(`identity:${handle}`, serverUrl);
 	}
 
 	getRegistration(sessionKey: string, serverUrl: string): PendingRegistrationBinding | null {
@@ -314,23 +484,69 @@ export class FileAgentStorage implements Storage {
 					agentId,
 					serverUrl,
 					...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
+					assignmentRevision: crypto.randomUUID(),
 					updatedAt: new Date().toISOString(),
 				},
 			},
 		}));
 	}
 
-	commitRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
+	commitRegistration(
+		sessionKey: string,
+		agentId: string,
+		serverUrl: string,
+		expected: SessionBinding | null,
+		identity?: {
+			expected: IdentityRecord | null;
+			value: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">;
+		},
+	): void {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
+			const current = state.sessions[storageKey];
+			if (!sameAssignment(current, expected)) {
+				throw new CliError("The login target changed during authorization. Retry the login.", "login_conflict");
+			}
+			if (state.registrations[storageKey]?.agentId !== agentId || !state.connections[agentId]) {
+				throw new CliError(
+					"The pending registration changed during authorization. Retry the login.",
+					"login_conflict",
+				);
+			}
 			const registrations = { ...state.registrations };
 			delete registrations[storageKey];
 			const sessions = {
 				...state.sessions,
-				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
+				[storageKey]: {
+					agentId,
+					serverUrl,
+					assignmentRevision: crypto.randomUUID(),
+					updatedAt: new Date().toISOString(),
+				},
 			};
+			if (identity) {
+				const identityKey = sessionBindingKey(`identity:${identity.value.handle}`, serverUrl);
+				// Different harness targets still share this index. Compare against the
+				// snapshot taken before registration, not a fresh post-network lookup.
+				if (!sameAssignment(state.sessions[identityKey], identity.expected)) {
+					throw new CliError(
+						"The named identity changed during authorization. Retry the login.",
+						"login_conflict",
+					);
+				}
+				sessions[identityKey] = {
+					...identity.value,
+					agentId,
+					serverUrl,
+					assignmentRevision: crypto.randomUUID(),
+					updatedAt: new Date().toISOString(),
+				};
+			}
 			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			return { ...state, registrations, sessions };
+			const provisioning = { ...state.provisioning };
+			const attempt = provisioning[storageKey];
+			if (attempt?.agentId === agentId) provisioning[storageKey] = { ...attempt, phase: "complete" };
+			return { ...state, registrations, sessions, provisioning };
 		});
 	}
 
@@ -370,15 +586,7 @@ export class FileAgentStorage implements Storage {
 			chmodSync(this.file, 0o600);
 			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
 			if (parsed.version !== 2) throw new Error("unsupported version");
-			return {
-				version: 2,
-				host: parsed.host ?? null,
-				connections: parsed.connections ?? {},
-				providers: parsed.providers ?? {},
-				sessions: parsed.sessions ?? {},
-				registrations: parsed.registrations ?? {},
-				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
-			};
+			return normalizeState(parsed);
 		} catch (error) {
 			throw new CliError(`Agent credential store is invalid: ${this.file}`, "invalid_credential_store", undefined, {
 				cause: error instanceof Error ? error.message : String(error),
@@ -396,4 +604,25 @@ export class FileAgentStorage implements Storage {
 			rmdirSync(lock);
 		}
 	}
+}
+
+function normalizeState(parsed: Partial<AgentState>): AgentState {
+	return {
+		version: 2,
+		host: parsed.host ?? null,
+		connections: parsed.connections ?? {},
+		providers: parsed.providers ?? {},
+		sessions: parsed.sessions ?? {},
+		registrations: parsed.registrations ?? {},
+		provisioning: parsed.provisioning ?? {},
+		updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
+	};
+}
+
+function assignmentRevision(binding: SessionBinding | null | undefined): string | undefined {
+	return binding?.assignmentRevision ?? binding?.updatedAt;
+}
+
+function sameAssignment(a: SessionBinding | null | undefined, b: SessionBinding | null | undefined): boolean {
+	return a?.agentId === b?.agentId && assignmentRevision(a) === assignmentRevision(b);
 }

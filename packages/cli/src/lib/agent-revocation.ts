@@ -1,6 +1,7 @@
 import { signHostJWT } from "@auth/agent";
 import type { FileAgentStorage } from "@/lib/agent-storage";
 import { CliError, errorDocument } from "@/lib/json-output";
+import { requestWithTimeout } from "@/lib/request";
 
 export type RemoteRevocation = {
 	attempted: boolean;
@@ -37,7 +38,7 @@ export async function revokeRemote(storage: FileAgentStorage, agentId: string): 
 		const token = await signHostJWT({ hostKeypair: host.keypair, audience: provider.issuer });
 		const endpoint = revokeEndpoint(provider.issuer, provider.endpoints.revoke);
 		attempted = true;
-		const response = await fetch(endpoint, {
+		const response = await requestWithTimeout(endpoint, {
 			method: "POST",
 			headers: {
 				accept: "application/json",

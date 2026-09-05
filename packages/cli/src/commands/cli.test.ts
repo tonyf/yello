@@ -30,6 +30,7 @@ function profile(id = "profile-self") {
 		kind: "ephemeral",
 		name: "Test agent",
 		username: "test-agent",
+		handle: "alice/test-agent",
 		description: null,
 		image: null,
 		visibility: "private",
@@ -133,6 +134,100 @@ function fixtureDir() {
 	cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
 	return dir;
 }
+
+describe("completed swarm inspection", () => {
+	const firstId = "00000000-0000-4000-8000-000000000101";
+	const secondId = "00000000-0000-4000-8000-000000000102";
+	function entry(id: string, status = "ended") {
+		return {
+			swarm: { id, name: "checkout-fix", status, visibility: "public" },
+			membership: { status: status === "active" ? "active" : "removed" },
+		};
+	}
+	function swarmListPage(url: URL, entries: ReturnType<typeof entry>[], paginated: boolean, page: number) {
+		const visible =
+			url.searchParams.get("status") === "active"
+				? entries.filter((item) => item.swarm.status === "active")
+				: entries;
+		return json({
+			data: paginated ? visible.slice(page - 1, page) : visible,
+			pagination: { page, pageSize: 100, hasMore: paginated && page < visible.length },
+		});
+	}
+
+	async function inspect(args: string[], entries: ReturnType<typeof entry>[], paginated = false) {
+		const requests: RecordedRequest[] = [];
+		const serverUrl = await fixtureServer((request) => {
+			const url = new URL(request.url);
+			if (!url.pathname.startsWith("/api/swarms")) return handleCommandFixture(request, requests);
+			requests.push({ method: request.method, path: url.pathname, query: url.search, body: null });
+			const page = Number(url.searchParams.get("page") ?? "1");
+			if (url.pathname === "/api/swarms") return swarmListPage(url, entries, paginated, page);
+			const selected = entries.find((item) => url.pathname.endsWith(item.swarm.id));
+			if (!selected) return json({ error: "swarm_not_found", message: "Swarm not found" }, 404);
+			return json({
+				...selected,
+				members: [{ handle: `alice/member-${page}`, status: "removed" }],
+				canManage: false,
+				pagination: { page, pageSize: 100, hasMore: paginated && page === 1 },
+			});
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+		const result = await runCli(["swarm", "show", ...args], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+		return { ...result, requests: requests.filter((request) => request.path.startsWith("/api/swarms")) };
+	}
+
+	test("fetches an exact ended UUID directly and each member page once", async () => {
+		const result = await inspect([firstId], [entry(firstId)], true);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.requests.map((request) => request.path)).toEqual([
+			`/api/swarms/${firstId}`,
+			`/api/swarms/${firstId}`,
+		]);
+		expect(result.requests.map((request) => request.query)).toEqual(["?page=1&pageSize=100", "?page=2&pageSize=100"]);
+		expect(JSON.parse(result.stdout).data.members).toHaveLength(2);
+	});
+
+	test("resolves a unique ended name", async () => {
+		const result = await inspect(["checkout-fix"], [entry(firstId)]);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.requests[0]?.query).toContain("status=all");
+		expect(JSON.parse(result.stdout).data.swarm.id).toBe(firstId);
+	});
+
+	test("prefers the active swarm when names are reused across pages", async () => {
+		const result = await inspect(["checkout-fix"], [entry(firstId), entry(secondId, "active")], true);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data.swarm.id).toBe(secondId);
+	});
+
+	test("reports IDs when several ended swarms share a name", async () => {
+		const result = await inspect(["checkout-fix"], [entry(firstId), entry(secondId)], true);
+		expect(result.exitCode).toBe(1);
+		const error = JSON.parse(result.stderr).error;
+		expect(error.code).toBe("swarm_ambiguous");
+		expect(error.message).toContain(firstId);
+		expect(error.message).toContain(secondId);
+	});
+
+	test("omitted names still select active swarms only", async () => {
+		const result = await inspect([], [entry(firstId), entry(secondId, "active")]);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.requests[0]?.query).toContain("status=active");
+		expect(JSON.parse(result.stdout).data.swarm.id).toBe(secondId);
+	});
+
+	test("preserves detail authorization errors for exact IDs", async () => {
+		const result = await inspect([firstId], []);
+		expect(result.exitCode).toBe(1);
+		expect(result.requests).toHaveLength(1);
+		expect(JSON.parse(result.stderr).error.code).toBe("swarm_not_found");
+	});
+});
 
 type HumanAuthFixtureState = {
 	serverUrl: string;
@@ -299,6 +394,7 @@ function handleSuccessfulLoginFixture(
 	serverUrl: string,
 	capabilityCursors: Array<string | null>,
 	profileUsername = "test-agent",
+	verificationUriComplete = `${serverUrl}/device/approve?code=ABCD`,
 ) {
 	const url = new URL(request.url);
 	switch (url.pathname) {
@@ -326,7 +422,7 @@ function handleSuccessfulLoginFixture(
 				approval: {
 					method: "device_authorization",
 					verification_uri: `${serverUrl}/device/approve`,
-					verification_uri_complete: `${serverUrl}/device/approve?code=ABCD`,
+					verification_uri_complete: verificationUriComplete,
 					user_code: "ABCD",
 					expires_in: 60,
 					interval: 0,
@@ -342,7 +438,13 @@ function handleSuccessfulLoginFixture(
 				agent_capability_grants: grants(),
 			});
 		case "/api/agents/self":
-			return json({ ...profile("profile-new"), username: profileUsername, agentAuthId: "auth-new" });
+			return json({
+				...profile("profile-new"),
+				kind: profileUsername === "test-agent" ? "ephemeral" : "persistent",
+				username: profileUsername,
+				handle: `alice/${profileUsername}`,
+				agentAuthId: "auth-new",
+			});
 		default:
 			return json({ error: "not found" }, 404);
 	}
@@ -445,10 +547,20 @@ describe("CLI 0.2 process contract", () => {
 	test("root help exposes the current human and agent workflow surface", async () => {
 		const help = await runCli(["--help"]);
 		expect(help.exitCode).toBe(0);
-		for (const command of ["login", "logout", "whoami", "profile", "connections", "chats", "skill"]) {
+		for (const command of [
+			"login",
+			"logout",
+			"whoami",
+			"agent",
+			"profile",
+			"connections",
+			"chats",
+			"swarm",
+			"skill",
+		]) {
 			expect(help.stdout).toContain(command);
 		}
-		for (const removed of ["orgs", "agents", "gateway", "connection-requests", "--llms"]) {
+		for (const removed of ["orgs", "gateway", "connection-requests", "--llms"]) {
 			expect(help.stdout).not.toContain(removed);
 		}
 		const loginHelp = await runCli(["login", "--help"]);
@@ -548,6 +660,50 @@ describe("CLI 0.2 process contract", () => {
 		expect(JSON.parse(result.stdout)).toMatchObject({
 			command: "whoami",
 			data: { identity: "agent", agent: { username: "test-agent" } },
+		});
+	});
+
+	test("--as selects saved credentials for swarm commands", async () => {
+		const requests: RecordedRequest[] = [];
+		const serverUrl = await fixtureServer(async (request) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/swarms") {
+				requests.push({ method: request.method, path: url.pathname, query: url.search, body: null });
+				return json({
+					data: [
+						{
+							swarm: { id: "swarm-1", name: "checkout-fix", status: "active", visibility: "private" },
+							membership: { status: "active" },
+						},
+					],
+					pagination: { page: 1, pageSize: 100, hasMore: false },
+				});
+			}
+			return handleCommandFixture(request, requests);
+		});
+		const configDir = fixtureDir();
+		const storage = await seedAgent(configDir, serverUrl);
+		storage.setIdentity("alice/test-agent", "auth-self", serverUrl, {
+			name: "Test agent",
+			kind: "ephemeral",
+		});
+
+		const result = await runCli(["--as", "alice/test-agent", "swarm", "list"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "swarm.list",
+			data: { swarms: [{ swarm: { name: "checkout-fix" } }] },
+			meta: { handle: "alice/test-agent" },
+		});
+		expect(requests).toContainEqual({
+			method: "GET",
+			path: "/api/swarms",
+			query: "?status=active&page=1&pageSize=100",
+			body: null,
 		});
 	});
 
@@ -1140,6 +1296,9 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(storage.getSession("explicit:worker-1", serverUrl)).toMatchObject({ agentId: "auth-new" });
 		expect(storage.getSession("explicit:worker-1", serverUrl)?.approvalExpiresAt).toBeUndefined();
+		expect(existsSync(join(configDir, "credentials.json"))).toBe(false);
+		expect(await storage.getHostIdentity()).not.toBeNull();
+		expect(await storage.getAgentConnection("auth-new")).not.toBeNull();
 	});
 
 	test("login waits for agent authentication to become ready after approval", async () => {
@@ -1188,7 +1347,7 @@ describe("CLI 0.2 process contract", () => {
 		serverUrl = `http://127.0.0.1:${server.port}`;
 		cleanup.push(() => server.stop(true));
 		const profile = "research-agent";
-		const result = await runCli(["login", "--agent", "--profile", "  Research-Agent  "], {
+		const result = await runCli(["--as", " Alice/Research-Agent ", "login"], {
 			YELLO_CONFIG_DIR: fixtureDir(),
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -1204,12 +1363,69 @@ describe("CLI 0.2 process contract", () => {
 		});
 	});
 
+	test("profile-targeted login rejects a cross-origin approval URL before appending the profile", async () => {
+		let serverUrl = "";
+		const capabilityCursors: Array<string | null> = [];
+		const server = Bun.serve({
+			port: 0,
+			fetch(request) {
+				return handleSuccessfulLoginFixture(
+					request,
+					serverUrl,
+					capabilityCursors,
+					"research-agent",
+					"https://attacker.example/collect?code=ABCD",
+				);
+			},
+		});
+		serverUrl = `http://127.0.0.1:${server.port}`;
+		cleanup.push(() => server.stop(true));
+
+		const result = await runCli(["--as", "alice/research-agent", "login"], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode).toBe(1);
+		expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "invalid_approval_url" } });
+		expect(result.stdout).not.toContain("attacker.example");
+		expect(result.stdout).not.toContain("profile=research-agent");
+	});
+
+	test("profile-targeted login rejects a same-origin URL for a different route", async () => {
+		let serverUrl = "";
+		const capabilityCursors: Array<string | null> = [];
+		const server = Bun.serve({
+			port: 0,
+			fetch(request) {
+				return handleSuccessfulLoginFixture(
+					request,
+					serverUrl,
+					capabilityCursors,
+					"research-agent",
+					`${serverUrl}/collect?code=ABCD`,
+				);
+			},
+		});
+		serverUrl = `http://127.0.0.1:${server.port}`;
+		cleanup.push(() => server.stop(true));
+
+		const result = await runCli(["--as", "alice/research-agent", "login"], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode).toBe(1);
+		expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "invalid_approval_url" } });
+		expect(result.stdout).not.toContain("profile=research-agent");
+	});
+
 	test("profile-targeted login rejects the shared username contract before connecting", async () => {
-		const invalid = await runCli(["login", "--agent", "--profile", "-not-valid"], {
+		const invalid = await runCli(["--as", "alice/-not-valid", "login"], {
 			YELLO_CONFIG_DIR: fixtureDir(),
 			YELLO_SERVER_URL: "http://127.0.0.1:1",
 		});
-		expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
+		expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: "invalid_agent_handle" } });
 	});
 
 	test("profile-targeted login replaces an active runtime that is no longer bound", async () => {
@@ -1237,7 +1453,7 @@ describe("CLI 0.2 process contract", () => {
 				}
 				if (url.pathname === "/api/auth/agent/register") {
 					retainedDuringRegistration =
-						storage.getSession("default", serverUrl)?.agentId === "auth-self" &&
+						storage.getIdentity("alice/research-agent", serverUrl)?.agentId === "auth-self" &&
 						(await storage.getAgentConnection("auth-self")) !== null;
 				}
 				return handleSuccessfulLoginFixture(request, serverUrl, capabilityCursors, "research-agent");
@@ -1247,19 +1463,20 @@ describe("CLI 0.2 process contract", () => {
 		cleanup.push(() => server.stop(true));
 		const configDir = fixtureDir();
 		storage = await seedAgent(configDir, serverUrl);
+		storage.setIdentity("alice/research-agent", "auth-self", serverUrl, { kind: "persistent" });
 
-		const result = await runCli(["login", "--agent", "--profile", "research-agent"], {
+		const result = await runCli(["--as", "alice/research-agent", "login"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
 
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(retainedDuringRegistration).toBe(true);
-		expect(storage.getSession("default", serverUrl)?.agentId).toBe("auth-new");
+		expect(storage.getIdentity("alice/research-agent", serverUrl)?.agentId).toBe("auth-new");
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
 	});
 
-	test("agent login uses an existing human session to create a private default agent without approval", async () => {
+	test("agent create mints a named identity and preserves its assigned session without approval", async () => {
 		let serverUrl = "";
 		const requests: Array<{ path: string; body: Record<string, unknown> | null }> = [];
 		const server = Bun.serve({
@@ -1299,10 +1516,32 @@ describe("CLI 0.2 process contract", () => {
 							status: "active",
 							agent_capability_grants: grants(),
 						});
+					case "/api/auth/agent/status":
+						return json({
+							agent_id: "00000000-0000-4000-8000-000000000003",
+							host_id: "host-new",
+							name: "Worker",
+							mode: "delegated",
+							status: "active",
+							agent_capability_grants: grants(),
+						});
 					case "/api/agents/ephemeral/bootstrap":
-						return json({ ...profile("profile-new"), agentAuthId: body?.agentId }, 201);
+						return json(
+							{
+								...profile("profile-new"),
+								username: body?.username,
+								handle: `alice/${body?.username}`,
+								agentAuthId: body?.agentId,
+							},
+							201,
+						);
 					case "/api/agents/self":
-						return json({ ...profile("profile-new"), agentAuthId: "00000000-0000-4000-8000-000000000003" });
+						return json({
+							...profile("profile-new"),
+							username: "cli-worker",
+							handle: "alice/cli-worker",
+							agentAuthId: "00000000-0000-4000-8000-000000000003",
+						});
 					default:
 						return json({ error: "not found" }, 404);
 				}
@@ -1317,13 +1556,28 @@ describe("CLI 0.2 process contract", () => {
 			expiresAt: "2026-09-07T12:00:00.000Z",
 		});
 
-		const result = await runCli(["login", "--agent", "--name", "Worker"], {
+		const result = await runCli(["agent", "create", "--name", "Worker", "--username", "cli-worker"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
 
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(result.stdout).not.toContain("approval_required");
+		const created = JSON.parse(result.stdout);
+		const session = created.data.session.requiredEnvironment.YELLO_AGENT_SESSION as string;
+		expect(created).toMatchObject({
+			command: "agent.create",
+			data: {
+				agent: { username: "cli-worker", handle: "alice/cli-worker" },
+				session: { requiredEnvironment: { YELLO_AGENT_SESSION: expect.any(String) } },
+			},
+		});
+		expect(
+			new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json")).getSession(
+				`explicit:${session}`,
+				serverUrl,
+			)?.agentId,
+		).toBe("00000000-0000-4000-8000-000000000003");
 		expect(requests.find(({ path }) => path === "/api/auth/host/create")?.body).toMatchObject({
 			default_capabilities: activeCapabilities,
 		});
@@ -1332,6 +1586,17 @@ describe("CLI 0.2 process contract", () => {
 		);
 		expect(requests.find(({ path }) => path === "/api/agents/ephemeral/bootstrap")?.body).toEqual({
 			agentId: "00000000-0000-4000-8000-000000000003",
+			username: "cli-worker",
+		});
+
+		const assigned = await runCli(["whoami", "--agent"], {
+			YELLO_AGENT_SESSION: session,
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+		expect(assigned.exitCode, assigned.stderr).toBe(0);
+		expect(JSON.parse(assigned.stdout)).toMatchObject({
+			data: { agent: { handle: "alice/cli-worker" } },
 		});
 	});
 
@@ -1915,3 +2180,317 @@ async function readOneLineAndClose(stream: ReadableStream<Uint8Array>, timeoutMs
 		reader.releaseLock();
 	}
 }
+
+async function namedIdentityFixture(options: { human?: boolean; expired?: boolean; mismatch?: boolean } = {}) {
+	const requests: string[] = [];
+	const workerUsername = options.mismatch ? "another-worker" : "worker";
+	const workerStatus = options.expired ? "expired" : "active";
+	const serverUrl = await fixtureServer(async (request) => {
+		const url = new URL(request.url);
+		requests.push(url.pathname);
+		if (url.pathname === "/api/auth/agent/status")
+			return json({
+				agent_id: url.searchParams.get("agent_id"),
+				host_id: "host-self",
+				name: "Worker",
+				mode: "delegated",
+				status: workerStatus,
+				agent_capability_grants: [{ capability: "profile:read", status: "active" }],
+			});
+		if (url.pathname === "/api/agents/self")
+			return json({
+				...profile("profile-worker"),
+				username: workerUsername,
+				handle: `alice/${workerUsername}`,
+				agentAuthId: "auth-worker",
+			});
+		if (url.pathname === "/api/auth/agent/revoke" || url.pathname === "/api/auth/sign-out")
+			return json({ success: true });
+		if (url.pathname === "/api/auth/get-session") return json(humanSession());
+		return json({ error: "unexpected_request" }, 500);
+	});
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	const coordinator = await storage.getAgentConnection("auth-self");
+	if (!coordinator) throw new Error("Missing fixture coordinator");
+	await storage.setAgentConnection("auth-worker", {
+		...coordinator,
+		agentId: "auth-worker",
+		capabilityGrants: [{ capability: "profile:read", status: "active" }],
+	});
+	storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { kind: "ephemeral" });
+	storage.setIdentity("alice/worker", "auth-worker", serverUrl, { kind: "ephemeral" });
+	storage.setSession("explicit:worker-session", "auth-worker", serverUrl);
+	const human = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+	if (options.human)
+		human.set(serverUrl, {
+			accessToken: "human-token",
+			tokenType: "Bearer",
+			expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+		});
+	return { storage, human, serverUrl, requests, env: { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl } };
+}
+
+describe("identity selection contract", () => {
+	test("named login reuses limited worker grants and preserves human and coordinator bindings", async () => {
+		const f = await namedIdentityFixture({ human: true });
+		const human = f.human.get(f.serverUrl);
+		const coordinator = f.storage.getSession("default", f.serverUrl);
+		const workerSession = f.storage.getSession("explicit:worker-session", f.serverUrl);
+		const result = await runCli(["--as", "alice/worker", "login", "--session", "ignored"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data).toMatchObject({
+			alreadyAuthorized: true,
+			handle: "alice/worker",
+			session: { source: "identity" },
+		});
+		expect(JSON.parse(result.stdout).data.session.requiredEnvironment).toBeUndefined();
+		expect(f.storage.getSession("default", f.serverUrl)).toEqual(coordinator);
+		expect(f.storage.getSession("explicit:worker-session", f.serverUrl)).toEqual(workerSession);
+		expect(f.storage.getSession("explicit:ignored", f.serverUrl)).toBeNull();
+		expect(f.human.get(f.serverUrl)).toEqual(human);
+		expect(f.requests).toEqual(["/api/auth/agent/status", "/api/agents/self"]);
+	});
+
+	for (const human of [false, true])
+		test(`named whoami selects worker with human login ${human}`, async () => {
+			const f = await namedIdentityFixture({ human });
+			const result = await runCli(["--as", "alice/worker", "whoami"], f.env);
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(JSON.parse(result.stdout).data).toMatchObject({ identity: "agent", agent: { handle: "alice/worker" } });
+			expect(f.requests).not.toContain("/api/auth/get-session");
+		});
+
+	for (const scenario of ["expired", "mismatch"] as const)
+		test(`named login preserves credentials on ${scenario}`, async () => {
+			const f = await namedIdentityFixture({ human: true, [scenario]: true });
+			const before = readFileSync(f.storage.file, "utf8");
+			const human = f.human.get(f.serverUrl);
+			const result = await runCli(["--as", "alice/worker", "login"], f.env);
+			expect(result.exitCode).toBe(1);
+			expect(JSON.parse(result.stderr).error.code).toBe(
+				scenario === "expired" ? "agent_authorization_required" : "identity_mismatch",
+			);
+			expect({ ...JSON.parse(readFileSync(f.storage.file, "utf8")), updatedAt: null }).toEqual({
+				...JSON.parse(before),
+				updatedAt: null,
+			});
+			expect(f.human.get(f.serverUrl)).toEqual(human);
+			expect(f.requests).not.toContain("/api/auth/agent/register");
+		});
+
+	test("named logout revokes only the worker and preserves human credentials", async () => {
+		const f = await namedIdentityFixture({ human: true });
+		const human = f.human.get(f.serverUrl);
+		const result = await runCli(["--as", "alice/worker", "logout"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data).toMatchObject({
+			identity: "agent",
+			handle: "alice/worker",
+			loggedOut: true,
+		});
+		expect(await f.storage.getAgentConnection("auth-worker")).toBeNull();
+		expect(f.storage.getSession("explicit:worker-session", f.serverUrl)).toBeNull();
+		expect(await f.storage.getAgentConnection("auth-self")).not.toBeNull();
+		expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-self");
+		expect(f.human.get(f.serverUrl)).toEqual(human);
+		expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
+	});
+
+	test("human logout preserves all agent credentials", async () => {
+		const f = await namedIdentityFixture({ human: true });
+		const before = readFileSync(f.storage.file, "utf8");
+		const result = await runCli(["logout"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(f.human.get(f.serverUrl)).toBeNull();
+		expect({ ...JSON.parse(readFileSync(f.storage.file, "utf8")), updatedAt: null }).toEqual({
+			...JSON.parse(before),
+			updatedAt: null,
+		});
+	});
+
+	for (const approved of [true, false])
+		test(`explicit named profile authorization preserves coordinator (approved: ${approved})`, async () => {
+			let serverUrl = "";
+			const server = Bun.serve({
+				port: 0,
+				fetch(request) {
+					if (!approved && new URL(request.url).pathname === "/api/auth/agent/register")
+						return json({ code: "registration_denied", message: "Denied" }, 403);
+					return handleSuccessfulLoginFixture(request, serverUrl, [], "research-agent");
+				},
+			});
+			serverUrl = `http://127.0.0.1:${server.port}`;
+			cleanup.push(() => server.stop(true));
+			const configDir = fixtureDir();
+			const storage = await seedAgent(configDir, serverUrl);
+			const before = storage.getSession("default", serverUrl);
+			const result = await runCli(["--as", "alice/research-agent", "login"], {
+				YELLO_CONFIG_DIR: configDir,
+				YELLO_SERVER_URL: serverUrl,
+			});
+			expect(result.exitCode, result.stderr).toBe(approved ? 0 : 1);
+			expect(storage.getSession("default", serverUrl)).toEqual(before);
+			expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
+			expect(storage.getIdentity("alice/research-agent", serverUrl)?.agentId ?? null).toBe(
+				approved ? "auth-new" : null,
+			);
+		});
+});
+
+test("named persistent login rejects mismatched saved credentials without attempting replacement", async () => {
+	const f = await namedIdentityFixture({ mismatch: true, human: true });
+	f.storage.setIdentity("alice/worker", "auth-worker", f.serverUrl, { kind: "persistent" });
+	const result = await runCli(["--as", "alice/worker", "login"], f.env);
+	expect(result.exitCode).toBe(1);
+	expect(JSON.parse(result.stderr).error.code).toBe("identity_mismatch");
+	expect(f.requests).not.toContain("/api/auth/agent/register");
+	expect(await f.storage.getAgentConnection("auth-worker")).not.toBeNull();
+	expect(await f.storage.getAgentConnection("auth-self")).not.toBeNull();
+});
+
+test("persistent --as login requests device approval with saved agent and human credentials", async () => {
+	let serverUrl = "";
+	let registration: Record<string, unknown> | undefined;
+	const paths: string[] = [];
+	let selfCalls = 0;
+	const server = Bun.serve({
+		port: 0,
+		async fetch(request) {
+			const path = new URL(request.url).pathname;
+			paths.push(path);
+			if (path === "/api/auth/agent/status" && selfCalls === 0)
+				return json({
+					status: "active",
+					agent_capability_grants: [{ capability: "profile:read", status: "active" }],
+				});
+			if (path === "/api/auth/agent/register") registration = await request.clone().json();
+			if (path === "/api/agents/self" && selfCalls++ === 0)
+				return json({
+					...profile(),
+					kind: "persistent",
+					username: "research-agent",
+					handle: "alice/research-agent",
+				});
+			return handleSuccessfulLoginFixture(request, serverUrl, [], "research-agent");
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	serverUrl = `http://127.0.0.1:${server.port}`;
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	storage.setIdentity("alice/research-agent", "auth-self", serverUrl, { kind: "persistent" });
+	const human = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+	human.set(serverUrl, {
+		accessToken: "human-token",
+		tokenType: "Bearer",
+		expiresAt: new Date(Date.now() + 3600000).toISOString(),
+	});
+	const originalHuman = human.get(serverUrl);
+	const result = await runCli(["--as", "alice/research-agent", "login"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(registration).toMatchObject({
+		force_approval: true,
+		binding_message: 'Bind this runtime to persistent profile "research-agent".',
+	});
+	expect(result.stdout).toContain("approval_required");
+	expect(paths).not.toContain("/api/auth/host/create");
+	expect(paths).not.toContain("/api/agents/ephemeral/bootstrap");
+	expect(human.get(serverUrl)).toEqual(originalHuman);
+	expect(storage.getIdentity("alice/research-agent", serverUrl)?.agentId).toBe("auth-new");
+});
+
+test("login rejects the removed profile flag", async () => {
+	const result = await runCli(["login", "--agent", "--profile", "research-agent"], {
+		YELLO_CONFIG_DIR: fixtureDir(),
+		YELLO_SERVER_URL: "http://127.0.0.1:1",
+	});
+	expect(result.exitCode).toBe(1);
+	expect(result.stderr).toContain("profile");
+});
+
+for (const field of ["owner", "agent"] as const) {
+	test(`named-only credentials follow a verified ${field} rename`, async () => {
+		const f = await namedIdentityFixture();
+		f.storage.deleteIdentity("alice/worker", f.serverUrl);
+		f.storage.deleteSession("explicit:worker-session", f.serverUrl);
+		const oldHandle = field === "owner" ? "old-owner/worker" : "alice/old-worker";
+		f.storage.setIdentity(oldHandle, "auth-worker", f.serverUrl, { kind: "persistent", profileId: "profile-worker" });
+		const result = await runCli(["--as", oldHandle, "whoami"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data.agent.handle).toBe("alice/worker");
+		expect(f.storage.getIdentity(oldHandle, f.serverUrl)).toBeNull();
+		expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.profileId).toBe("profile-worker");
+		const next = await runCli(["--as", "alice/worker", "whoami"], f.env);
+		expect(next.exitCode, next.stderr).toBe(0);
+	});
+}
+
+test("a matching handle cannot conceal a different saved profile ID", async () => {
+	const f = await namedIdentityFixture();
+	f.storage.setIdentity("alice/worker", "auth-worker", f.serverUrl, { profileId: "different-profile" });
+	const result = await runCli(["--as", "alice/worker", "whoami"], f.env);
+	expect(JSON.parse(result.stderr).error.code).toBe("identity_mismatch");
+	expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.profileId).toBe("different-profile");
+});
+
+test("login migrates a verified renamed profile before requesting the new selector", async () => {
+	const f = await namedIdentityFixture();
+	f.storage.deleteIdentity("alice/worker", f.serverUrl);
+	f.storage.deleteSession("explicit:worker-session", f.serverUrl);
+	f.storage.setIdentity("old-owner/worker", "auth-worker", f.serverUrl, {
+		kind: "persistent",
+		profileId: "profile-worker",
+	});
+	const result = await runCli(["--as", "old-owner/worker", "login"], f.env);
+	expect(JSON.parse(result.stderr).error.code).toBe("identity_renamed");
+	expect(result.stderr).toContain("--as alice/worker login");
+	expect(f.storage.getIdentity("old-owner/worker", f.serverUrl)).toBeNull();
+	expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.agentId).toBe("auth-worker");
+	expect(f.requests).not.toContain("/api/auth/agent/register");
+	expect(f.requests).not.toContain("/api/auth/agent/revoke");
+});
+
+test("named logout cannot revoke a newly committed binding while login still holds its lease", async () => {
+	const f = await namedIdentityFixture();
+	const { acquireLoginLease } = await import("@/lib/agent-storage");
+	const previous = process.env.YELLO_CONFIG_DIR;
+	process.env.YELLO_CONFIG_DIR = f.env.YELLO_CONFIG_DIR;
+	const release = acquireLoginLease("identity:alice/worker", f.serverUrl);
+	if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
+	else process.env.YELLO_CONFIG_DIR = previous;
+	try {
+		const result = await runCli(["--as", "alice/worker", "logout"], f.env);
+		expect(JSON.parse(result.stderr).error.code).toBe("login_in_progress");
+		expect(f.requests).toEqual([]);
+		expect(await f.storage.getAgentConnection("auth-worker")).not.toBeNull();
+	} finally {
+		release();
+	}
+	const result = await runCli(["--as", "alice/worker", "logout"], f.env);
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
+});
+
+test("manage-only CLI authorization requests swarm reads through device approval", async () => {
+	let serverUrl = "";
+	let registration: Record<string, unknown> | undefined;
+	const server = Bun.serve({
+		port: 0,
+		async fetch(request) {
+			if (new URL(request.url).pathname === "/api/auth/agent/register") registration = await request.clone().json();
+			return handleSuccessfulLoginFixture(request, serverUrl, []);
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	serverUrl = `http://127.0.0.1:${server.port}`;
+	const result = await runCli(["login", "--agent", "--capability", "swarms:manage"], {
+		YELLO_CONFIG_DIR: fixtureDir(),
+		YELLO_SERVER_URL: serverUrl,
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(registration).toMatchObject({ capabilities: ["profile:read", "swarms:manage", "swarms:read"] });
+});

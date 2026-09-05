@@ -2,6 +2,7 @@ import { define } from "gunshi";
 import { bold, dim, printTable } from "@/lib/format";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { resolveCommandIdentity } from "@/lib/identity";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
 import { getServerUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
@@ -75,7 +76,8 @@ const whoamiCommand = define({
 		agent: { type: "boolean", description: "Show the current agent profile and capabilities", default: false },
 		pretty: prettyArg,
 	},
-	run: async ({ values: flags }) => (flags.agent ? runAgentWhoami(flags.pretty) : runHumanWhoami(flags.pretty)),
+	run: async ({ values: flags }) =>
+		resolveCommandIdentity(flags.agent) === "agent" ? runAgentWhoami(flags.pretty) : runHumanWhoami(flags.pretty),
 });
 
 export default whoamiCommand;

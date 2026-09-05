@@ -45,7 +45,7 @@ describe("Agent Auth request timeout", () => {
 		const observed: AbortSignal[] = [];
 		const fetchWithTimeout = withAgentAuthRequestTimeout(abortAwareFetch(observed), 10);
 
-		await expect(fetchWithTimeout("https://example.test")).rejects.toMatchObject({ name: "TimeoutError" });
+		await expect(fetchWithTimeout("https://example.test")).rejects.toMatchObject({ code: "request_timeout" });
 		expect(observed).toHaveLength(1);
 		expect(observed[0]?.aborted).toBe(true);
 	});

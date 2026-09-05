@@ -2453,3 +2453,44 @@ test("login migrates a verified renamed profile before requesting the new select
 	expect(f.requests).not.toContain("/api/auth/agent/register");
 	expect(f.requests).not.toContain("/api/auth/agent/revoke");
 });
+
+test("named logout cannot revoke a newly committed binding while login still holds its lease", async () => {
+	const f = await namedIdentityFixture();
+	const { acquireLoginLease } = await import("@/lib/agent-storage");
+	const previous = process.env.YELLO_CONFIG_DIR;
+	process.env.YELLO_CONFIG_DIR = f.env.YELLO_CONFIG_DIR;
+	const release = acquireLoginLease("identity:alice/worker", f.serverUrl);
+	if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
+	else process.env.YELLO_CONFIG_DIR = previous;
+	try {
+		const result = await runCli(["--as", "alice/worker", "logout"], f.env);
+		expect(JSON.parse(result.stderr).error.code).toBe("login_in_progress");
+		expect(f.requests).toEqual([]);
+		expect(await f.storage.getAgentConnection("auth-worker")).not.toBeNull();
+	} finally {
+		release();
+	}
+	const result = await runCli(["--as", "alice/worker", "logout"], f.env);
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
+});
+
+test("manage-only CLI authorization requests swarm reads through device approval", async () => {
+	let serverUrl = "";
+	let registration: Record<string, unknown> | undefined;
+	const server = Bun.serve({
+		port: 0,
+		async fetch(request) {
+			if (new URL(request.url).pathname === "/api/auth/agent/register") registration = await request.clone().json();
+			return handleSuccessfulLoginFixture(request, serverUrl, []);
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	serverUrl = `http://127.0.0.1:${server.port}`;
+	const result = await runCli(["login", "--agent", "--capability", "swarms:manage"], {
+		YELLO_CONFIG_DIR: fixtureDir(),
+		YELLO_SERVER_URL: serverUrl,
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(registration).toMatchObject({ capabilities: ["profile:read", "swarms:manage", "swarms:read"] });
+});

@@ -69,20 +69,29 @@ async function logoutProvisioning(
 	key: string,
 	pretty: boolean,
 ): Promise<void> {
-	const release = acquireLoginLease(key, serverUrl);
-	try {
-		const data = await cancelProvisioning(storage, serverUrl, key);
-		if (pretty) printAgentLogout(data.remoteRevocation);
-		else printDocument(success("logout", data, { serverUrl }));
-	} finally {
-		release();
-	}
+	const data = await cancelProvisioning(storage, serverUrl, key);
+	if (pretty) printAgentLogout(data.remoteRevocation);
+	else printDocument(success("logout", data, { serverUrl }));
 }
 
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const target = resolveAgentTarget();
+	const release = acquireLoginLease(target.key, serverUrl);
+	try {
+		await logoutAgentTarget(storage, serverUrl, target, pretty);
+	} finally {
+		release();
+	}
+}
+
+async function logoutAgentTarget(
+	storage: FileAgentStorage,
+	serverUrl: string,
+	target: ReturnType<typeof resolveAgentTarget>,
+	pretty: boolean,
+): Promise<void> {
 	if (target.kind === "agent-session" && storage.getProvisioning(target.key, serverUrl)) {
 		await logoutProvisioning(storage, serverUrl, target.key, pretty);
 		return;

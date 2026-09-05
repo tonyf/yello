@@ -126,6 +126,8 @@ The working directory never selects an identity. A missing, expired, or invalid 
 | `--as alice/worker logout` | Revoke and clear only the selected worker runtime and references to it |
 | `--as alice/worker whoami` | Report the selected agent, regardless of whether a human session is saved |
 
+CLI capability requests include workflow dependencies: requesting `swarms:manage` also requests `swarms:read`, which management commands need to resolve swarm names and IDs. Both grants are included in device approval.
+
 Named login uses `--as owner/agent` as its only identity selector. An explicit login for a persistent agent requests device authorization, even when human authorization or an older runtime is saved. Unknown handles enter the same browser flow, where the server validates the persistent profile. The CLI verifies the approved handle and profile kind before committing credentials. Existing credentials remain available until approval and commit succeed. A saved ephemeral identity reuses its runtime; missing or nonrenewable credentials produce guidance instead of creating an unrelated identity.
 
 Reusing a named identity preserves its approved capability set unless the command explicitly requests capabilities. It does not require an agent with intentionally limited grants to acquire every default workflow capability.
@@ -138,7 +140,7 @@ Human logout does not locally delete agent credentials. Agent logout does not de
 
 ## Concurrency and recovery
 
-Atomic writes and short mutation locks prevent lost updates between CLI processes. Registration leases cover the actual login target. Concurrent provisioning also needs coordination for shared host bootstrap state. Network requests must not hold the general credential-store lock.
+Atomic writes and short mutation locks prevent lost updates between CLI processes. Login and agent logout hold the same target lease through completion, including credential lookup and remote revocation. Concurrent provisioning also needs coordination for shared host bootstrap state. Network requests must not hold the general credential-store lock.
 
 A replacement commit checks the expected prior runtime and assignment revision. Metadata refresh preserves that revision, so ordinary commands do not invalidate device approval. Legacy bindings use their saved timestamp until an assignment revision is recorded. Concurrent changes cause a conflict rather than overwriting another process's assignment. Failed authorization preserves active credentials and enough pending metadata for targeted cleanup or retry.
 

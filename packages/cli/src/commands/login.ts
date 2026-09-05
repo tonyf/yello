@@ -20,6 +20,8 @@ const defaultCapabilities = new Set<string>(WORKFLOW_CAPABILITIES);
 export function resolveCapabilities(values: string[] | undefined): string[] {
 	if (!values?.length) return [...WORKFLOW_CAPABILITIES];
 	const capabilities = values.flatMap((value) => value.split(/[\s,]+/)).filter(Boolean);
+	// Management commands resolve swarm IDs and names through read endpoints.
+	if (capabilities.includes("swarms:manage")) capabilities.push("swarms:read");
 	return [...new Set(["profile:read", ...capabilities])];
 }
 

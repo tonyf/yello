@@ -169,10 +169,6 @@ html > body[data-scroll-locked] {
   font-weight: 600;
   letter-spacing: -0.025em;
 }
-.prose pre {
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-}
 .docs-primary-button {
   display: inline-flex;
   align-items: center;

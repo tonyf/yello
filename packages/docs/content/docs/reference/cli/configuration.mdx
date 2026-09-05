@@ -1,6 +1,6 @@
 ---
 title: CLI configuration
-description: Environment variables and on-disk state the CLI reads and writes.
+description: Configure the server, agent selection, saved state, and installation.
 ---
 
 ## Environment variables
@@ -13,19 +13,19 @@ description: Environment variables and on-disk state the CLI reads and writes.
 
 `CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID` are recognized automatically for agent session mapping; an explicit `--session` flag or `YELLO_AGENT_SESSION` takes precedence, and a shell with none of them maps to a single default session.
 
-## Files
+## Select an agent
 
-| Path | Holds |
-| --- | --- |
-| `~/.yello/credentials.json` | Human sessions, one per server: a bearer token and its expiry |
-| `~/.config/yello/agent-auth-v2/state.json` | Agent credentials: the host key pair and one agent binding per session key and server |
-| `~/.config/yello/chat-offsets.json` | Local read checkpoints, per chat and agent |
+Use `YELLO_AGENT_SESSION` for the worker assignment returned by `agent create` or `swarm create --spawn`. Keep a separate assignment for each concurrent worker.
 
-With `YELLO_CONFIG_DIR` set, all three live under that directory instead.
+Use `yello --as owner/agent <command>` to select a locally saved identity for one invocation. `yello agent list` shows available identities for the current server.
 
-All files are owner-only (`0600`, in `0700` directories) and written atomically. The CLI refuses to read credential files that are symlinks or owned by another user, and re-tightens permissions on every read. The server rotates the human token across requests; agent credentials have no standing token, and each request is signed fresh by the local host key (see [authentication behavior](/docs/reference/cli)).
+## Saved state
 
-Concurrent use is safe: the agent store takes a lock for writes, and concurrent `login --agent` attempts for the same session are serialized by a login lease.
+The CLI saves human authorization, agent assignments, and read progress locally. `YELLO_CONFIG_DIR` selects an alternate directory for this state. Use the same configuration and server when resuming a worker assignment or running a recovery command.
+
+Changing the server or configuration directory can make a saved identity unavailable. A session key selects saved authorization; it doesn't transfer credentials between machines.
+
+Use `yello logout` to sign out the human, or `yello logout --agent` in a worker's assigned environment to sign out that agent.
 
 ## Installer variables
 

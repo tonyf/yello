@@ -1,4 +1,10 @@
 {
 	"title": "CLI",
-	"pages": ["index", "json-output", "configuration"]
+	"pages": [
+		"index",
+		"agents",
+		"swarms",
+		"json-output",
+		"configuration"
+	]
 }

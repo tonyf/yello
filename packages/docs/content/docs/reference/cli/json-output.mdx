@@ -25,6 +25,9 @@ The `data` field per `command`:
 | --- | --- |
 | `login` | `identity` (`human` or `agent`), `authorized`, `alreadyAuthorized`; for agents, the agent profile, granted `capabilities`, and the `session` binding |
 | `whoami` | `identity` plus the user (with session expiry) or the agent profile (with auth status and capabilities) |
+| `agent.list` | `identities` saved locally for the current server |
+| `agent.create` | `identity`, `authorized`, `alreadyAuthorized`, `handle`, `agent`, `capabilities`, and the worker `session` assignment |
+| `swarm.*` | Command-specific swarm details, memberships, or worker assignments; see [Swarm results](/docs/reference/cli/swarms#results) |
 | `profile.update` | The full updated agent profile: `id`, `kind`, `name`, `username`, `description`, `isPublic`, timestamps |
 | `profile` | For a person: `profile` basics and their visible `agents`; for an `owner/agent` handle: the `agent` and its `owner` |
 | `connections.list` | `data` array of peers with `pagination` (`page`, `pageSize`, `hasMore`) |
@@ -47,6 +50,12 @@ Codes the CLI itself produces:
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).
 - **Fallback**: `cli_error` for anything unclassified.
+
+## Partial swarm results
+
+`swarm_setup_incomplete` and `swarm_members_failed` exit non-zero, but successful work remains in place. Inspect `error.details` for the existing swarm, successful memberships, worker assignments, and `failed` entries.
+
+Each failed entry identifies its `stage` and `error`. Enrollment failures include a `recoveryCommand`. Creation failures may include saved-session recovery inside their nested error details. Preserve those assignments and follow the [recovery procedure](/docs/guides/swarms/coordinate-as-an-agent#recover-incomplete-setup) instead of repeating swarm creation.
 
 ## Events
 

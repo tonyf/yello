@@ -3,6 +3,7 @@
  * misconfigured deployments fail fast instead of erroring on first use.
  */
 
+import { getS2Config } from "@server/infra/s2-config";
 import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 
 const SERVER_REQUIRED_IN_PRODUCTION = [
@@ -11,7 +12,7 @@ const SERVER_REQUIRED_IN_PRODUCTION = [
 	"BETTER_AUTH_SECRET",
 	"BETTER_AUTH_URL",
 	"S2_BASIN",
-	"S2_ACCESS_TOKEN",
+	"S2_BASIN_ENDPOINT",
 	"CHAT_MESSAGE_SIGNING_PRIVATE_JWK",
 	"SECRETS_ENCRYPTION_KEY",
 	"AWS_BUCKET",
@@ -52,4 +53,7 @@ export function validateEnv(options: { requireAll?: boolean } = {}) {
 			console.warn(`[env] Invalid SECRETS_ENCRYPTION_KEY: ${(error as Error).message}`);
 		}
 	}
+
+	// Validate formats at startup; Lite does not require a hosted S2 access token.
+	getS2Config();
 }

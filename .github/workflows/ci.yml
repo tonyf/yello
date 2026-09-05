@@ -22,6 +22,7 @@ jobs:
       pull-requests: read
     outputs:
       cli_e2e: ${{ steps.filter.outputs.cli_e2e }}
+      s2_storage: ${{ steps.filter.outputs.s2_storage }}
     steps:
       - name: Check out push history
         if: github.event_name == 'push'
@@ -44,6 +45,16 @@ jobs:
               - "packages/postgres/**"
               - "packages/redis/**"
               - "packages/server/**"
+              - "packages/s2-lite/**"
+              - "docker-compose.yml"
+            s2_storage:
+              - ".github/actions/setup-bun/**"
+              - ".github/workflows/ci.yml"
+              - "docker-compose.yml"
+              - "packages/s2-lite/**"
+              - "packages/server/src/infra/s2*"
+              - "bun.lock"
+              - "package.json"
 
   quality-build:
     name: Quality and build
@@ -84,6 +95,18 @@ jobs:
 
       - name: Test
         run: bun run test
+
+  s2-storage:
+    name: S2 Lite object storage
+    needs: changes
+    if: needs.changes.outputs.s2_storage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-bun
+      - name: Test persistence and S3 addressing
+        run: bun run test:s2-lite
 
   cli-live-server-e2e:
     name: CLI live-server E2E

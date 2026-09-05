@@ -1,0 +1,17 @@
+{
+	"$schema": "https://raw.githubusercontent.com/s2-streamstore/s2/s2-cli-v0.42.7/cli/schema.json",
+	"basins": [
+		{
+			"name": "yello-chats",
+			"config": {
+				"create_stream_on_append": true,
+				"create_stream_on_read": true,
+				"default_stream_config": {
+					"retention_policy": "infinite",
+					"timestamping": { "mode": "client-require", "uncapped": true },
+					"delete_on_empty": { "min_age": "0s" }
+				}
+			}
+		}
+	]
+}

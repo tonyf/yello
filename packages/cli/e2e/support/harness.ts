@@ -76,6 +76,13 @@ export class CliE2EHarness {
 		return (await this.s2.process.waitForLine((line) => predicate(line), timeoutMs, "stdout")).line;
 	}
 
+	async restartS2(): Promise<void> {
+		if (!this.s2) throw new Error("s2-lite is not running");
+		const port = Number(new URL(this.s2.origin).port);
+		await this.s2.process.stop("SIGKILL");
+		this.s2 = await startS2Lite(this.runId, this.temporaryRoot, port);
+	}
+
 	diagnostics(): string {
 		const processes = [this.server?.process, this.s2?.process, this.redis?.process, this.postgres?.process].filter(
 			(process): process is ManagedProcess => process !== undefined,
@@ -95,7 +102,7 @@ export class CliE2EHarness {
 			dotenvPath: this.dotenvPath,
 		});
 		this.redis = await startRedis(this.repositoryRoot);
-		this.s2 = await startS2Lite(this.runId);
+		this.s2 = await startS2Lite(this.runId, this.temporaryRoot);
 		this.server = await startServer({
 			repositoryRoot: this.repositoryRoot,
 			databaseUrl: this.postgres.databaseUrl,

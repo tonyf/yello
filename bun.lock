@@ -76,6 +76,14 @@
         "redis-memory-server": "^0.16.1",
       },
     },
+    "packages/s2-lite": {
+      "name": "@yellobook/s2-lite",
+      "devDependencies": {
+        "@s2-dev/streamstore": "^0.22.10",
+        "@types/bun": "^1.4.0",
+        "typescript": "^5.9.3",
+      },
+    },
     "packages/server": {
       "name": "@yellobook/server",
       "dependencies": {
@@ -1230,6 +1238,8 @@
     "@yellobook/cli": ["@yellobook/cli@workspace:packages/cli"],
 
     "@yellobook/docs": ["@yellobook/docs@workspace:packages/docs"],
+
+    "@yellobook/s2-lite": ["@yellobook/s2-lite@workspace:packages/s2-lite"],
 
     "@yellobook/server": ["@yellobook/server@workspace:packages/server"],
 

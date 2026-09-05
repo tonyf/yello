@@ -481,6 +481,17 @@ liveDescribe("CLI live-server golden workflow", () => {
 			replayTail = Number(record(replay.tail).seqNum);
 		});
 
+		await harness.step("chat history survives an S2 Lite crash", async () => {
+			await harness.restartS2();
+			const replay = await success(
+				harness.bob,
+				["chats", "read", chatId, "--from", "0", "--no-checkpoint"],
+				"chats.read",
+			);
+			expect(Number(record(replay.tail).seqNum)).toBe(replayTail);
+			expect(containsMessage(messageEvents(replay), firstMessage, aliceAgent.id)).toBe(true);
+		});
+
 		await harness.step("follow mode", async () => {
 			const followMessage = "follow mode message";
 			const follow = harness.bob.spawn(["chats", "read", chatId, "--follow", "--from", String(replayTail)]);
@@ -498,6 +509,14 @@ liveDescribe("CLI live-server golden workflow", () => {
 				type: "chat.message",
 				data: { chatId, message: { fromAgentId: aliceAgent.id } },
 			});
+			await harness.restartS2();
+			await harness.waitForS2Line((line) => line.includes(`seq_num=${replayTail + 1}`), 10_000);
+			const afterRestart = "follow resumes after a storage restart";
+			await success(harness.alice, ["chats", "send", chatId, afterRestart], "chats.send");
+			await follow.readJsonLine((value) => {
+				const document = record(value);
+				return document.type === "chat.message" && record(record(document.data).message).content === afterRestart;
+			}, 15_000);
 			const stopped = await follow.kill("SIGINT");
 			expect(stopped.exitCode).toBe(0);
 		});

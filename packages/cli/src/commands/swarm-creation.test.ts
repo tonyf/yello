@@ -52,6 +52,7 @@ async function fixture(
 		unboundWorker: false,
 		pendingStatus: 0,
 		runtimeStatus: "active",
+		peerDescription: "",
 	};
 	const workers = new Map<string, ReturnType<typeof profile>>();
 	function swarmResponse(path: string, method: string, body?: { username?: string }) {
@@ -64,7 +65,14 @@ async function fixture(
 			return Response.json({
 				swarm,
 				membership: { status: "active" },
-				members: [],
+				members: [
+					{
+						handle: "alice/peer",
+						agentProfileId: "profile-peer",
+						status: "active",
+						description: controls.peerDescription,
+					},
+				],
 				canManage: true,
 				pagination: { hasMore: false },
 			});
@@ -539,4 +547,16 @@ test("expired assignment login preserves cleanup credentials and named logout ca
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
 	const repeat = await f.run(["logout", "--agent"], session);
 	expect(repeat.exitCode, repeat.stderr).toBe(0);
+});
+
+test("pretty swarm peers sanitize terminal controls and line breaks without changing JSON", async () => {
+	const f = await fixture();
+	f.controls.peerDescription =
+		"hello\r\nforged\rrow\u2028line\u2029end\u001b[31m red\u001b[0m\u001b]0;title\u0007\u202E reversed";
+	const pretty = await f.run(["swarm", "peers", swarmId, "--pretty"]);
+	expect(pretty.exitCode, pretty.stderr).toBe(0);
+	expect(pretty.stdout.trim()).toBe("alice/peer · hello forged row line end red reversed");
+	const result = await f.run(["swarm", "peers", swarmId]);
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout).data.peers[0].description).toBe(f.controls.peerDescription);
 });

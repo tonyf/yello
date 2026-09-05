@@ -297,6 +297,30 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.transaction).toHaveBeenCalledOnce();
 	});
 
+	for (const sameRuntime of [true, false]) {
+		it(`handles a concurrent bootstrap unique conflict (same runtime: ${sameRuntime})`, async () => {
+			mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+			mocks.grantFindMany.mockResolvedValue(
+				DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+			);
+			const winner = { ...profile, kind: "ephemeral", username: "cli-worker" };
+			mocks.profileFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(sameRuntime ? winner : null);
+			mocks.transaction.mockRejectedValue({ code: "23505" });
+			const response = await app.request("/ephemeral/bootstrap", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ agentId: newAgentAuthId, username: "cli-worker" }),
+			});
+			expect(response.status).toBe(sameRuntime ? 200 : 409);
+			expect(await response.json()).toMatchObject(
+				sameRuntime ? { id: profileId, agentAuthId: newAgentAuthId } : { error: "username_taken" },
+			);
+			expect(mocks.profileFindFirst).toHaveBeenLastCalledWith({
+				where: { agentAuthId: { eq: newAgentAuthId }, userId: { eq: mocks.userId } },
+			});
+		});
+	}
+
 	it("rejects silent bootstrap when a runtime has any non-default grant", async () => {
 		mocks.agentAuthFindFirst.mockResolvedValue({
 			id: newAgentAuthId,

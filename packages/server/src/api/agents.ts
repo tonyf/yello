@@ -239,6 +239,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json(created, 201);
 			} catch (error) {
 				if (!isUniqueViolation(error)) throw error;
+				// A concurrent retry may have committed this runtime while our
+				// transaction waited on its unique constraint.
+				const recovered = await db.query.agentProfile.findFirst({
+					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
+				});
+				if (recovered) return c.json(recovered, 200);
 				return c.json({ error: "username_taken", message: "Username is already taken" }, 409);
 			}
 		},

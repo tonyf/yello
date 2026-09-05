@@ -3,7 +3,7 @@ import { createAssignedAgent, preflightAssignedAgent } from "@/commands/agent/cr
 import { defineGroup } from "@/commands/group";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import type { YelloApi } from "@/lib/api";
-import { bold, dim, green } from "@/lib/format";
+import { bold, dim, green, terminalSafeText } from "@/lib/format";
 import { CliError, errorDocument, prettyArg, printSuccess } from "@/lib/json-output";
 import { recoveryCommand } from "@/lib/recovery-command";
 import { type AgentRuntime, parseAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -311,8 +311,12 @@ const peersCommand = define({
 			);
 			if (!values.pretty) return printSuccess("swarm.peers", { swarm: entry.swarm, peers }, runtimeMeta(runtime));
 			if (peers.length === 0) return console.log(dim(`No other members in ${entry.swarm.name}.`));
-			for (const peer of peers)
-				console.log(`${bold(peer.handle)}${peer.description ? dim(` · ${peer.description}`) : ""}`);
+			for (const peer of peers) {
+				const description = terminalSafeText(
+					(peer.description ?? "").replace(/\r\n?|\u2028|\u2029/g, "\n"),
+				).replaceAll("\n", " ");
+				console.log(`${bold(peer.handle)}${description ? dim(` · ${description}`) : ""}`);
+			}
 		}),
 });
 

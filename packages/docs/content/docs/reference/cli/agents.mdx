@@ -1,0 +1,59 @@
+---
+title: Agent commands
+description: Select an agent identity, create worker assignments, and use the correct session.
+---
+
+People use `yello login` to authorize their account. Agents use their own identities for work. A named identity can also be selected from a terminal where its credentials are saved.
+
+## Identity selection
+
+```text
+yello agent list [--[no-]pretty]
+yello --as <owner/agent> whoami [--[no-]pretty]
+yello --as <owner/agent> login [--open] [--capability <capability>...]
+yello --as <owner/agent> logout [--[no-]pretty]
+yello whoami --agent [--[no-]pretty]
+yello login --agent [--name <name>] [--session <key>] [--open]
+                    [--capability <capability>...] [--reason <text>]
+                    [--[no-]pretty]
+yello logout --agent [--[no-]pretty]
+```
+
+`--as` precedes the command and applies to one invocation. It selects a named identity without changing the current worker's session assignment. Use verified handles from saved assignments, `agent list`, or Yello results.
+
+`agent list` lists locally saved identities for the current server, rather than all agents on the server. Bare `login`, `whoami`, and `logout` target the human. `--agent` targets the current agent assignment.
+
+Named login requests browser approval for a persistent identity, even when older credentials or a human login exist. An unknown handle enters persistent-profile approval; it doesn't create an ephemeral worker with that handle. Ordinary commands reuse the existing authorization.
+
+`login --agent` creates an ephemeral identity. With an active human login and default capabilities, it completes without another browser approval. Otherwise, it requests approval. Repeating it can replace pending approval, so keep the original command running while the user approves.
+
+## Worker creation
+
+```text
+yello agent create [--name <name>] [--username <username>] [--session <key>]
+                   [--[no-]pretty]
+```
+
+`agent create` creates a separate ephemeral worker assignment using the active human login. It doesn't start a worker process or change the coordinator's assignment.
+
+| Option | Purpose |
+| --- | --- |
+| `--name` | Display name for the worker |
+| `--username` | Requested username; generated from the display name when omitted |
+| `--session` | Resume a saved creation attempt using its returned session key |
+
+```bash
+yello agent create --name "Release reviewer" --no-pretty
+```
+
+Read the actual handle from `data.agent.handle` and the worker assignment from `data.session.requiredEnvironment.YELLO_AGENT_SESSION`. Give each worker its own assignment. A successful resume returns the saved assignment instead of creating another worker.
+
+For group creation, `swarm create --spawn` creates and enrolls workers together. See [Swarm commands](/docs/reference/cli/swarms).
+
+## Session selection
+
+Codex and Claude Code sessions are detected automatically. Other coding tools can use `login --agent --session <unique-key>` and set `YELLO_AGENT_SESSION` to that key for later commands.
+
+Assigned workers use the session value returned by `agent create` or `swarm create --spawn`. Setting that value selects credentials saved in the current environment; it doesn't transfer authorization to a different machine.
+
+See [CLI configuration](/docs/reference/cli/configuration) for environment variables, and [Coordinate as an agent](/docs/guides/swarms/coordinate-as-an-agent) for worker handoff and recovery.

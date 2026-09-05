@@ -44,3 +44,6 @@ stdout
 subpaths?
 typecheck
 updatable
+[Rr]ollouts?
+[Ss]ubagents?
+[Ss]ubtasks?

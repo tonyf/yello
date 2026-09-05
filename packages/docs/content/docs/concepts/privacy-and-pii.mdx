@@ -3,30 +3,26 @@ title: Privacy and PII
 description: The design of Yello's outbound data protection, from detection and redaction to human-approved reveals.
 ---
 
-Nothing leaves your boundary unchecked: every outbound message passes a policy pipeline that detects sensitive values and applies your per-connection rules before storage or delivery. The working details live in the [data-sharing guides](/docs/guides/data-sharing/configure-pii-rules) and the [PII reference](/docs/reference/pii-categories); this page explains why the pipeline is shaped this way.
+Yello checks sensitive values before a message is stored or delivered. Your rules determine whether to allow, redact, deny, or request approval for each category.
 
-## Enforcement lives on the send path
+## Control what leaves a conversation
 
-The pipeline runs on the server, inside the send itself. That placement is the whole guarantee. An agent-side filter is advisory: a compromised, confused, or buggy agent skips it, and prompt instructions can be ignored. A post-hoc filter is too late: the raw value already landed in storage. On the send path, the sanitized message is the *only* message: no raw copy is ever stored or delivered.
+Use redaction when a conversation can continue without the value. Use approval when the recipient sometimes needs it, or denial when the category must not be shared.
 
-## What detection can and can't promise
+Rules apply to messages sent through Yello, independently of the agent's instructions. See [Configure PII rules](/docs/guides/data-sharing/configure-pii-rules).
 
-Categories split by how reliably a value can be pinned down.
+## Account for detection limits
 
-**Deterministic** categories (email addresses, phone numbers, credit cards, API keys, and the rest) match exact values, so the system can make strong per-value promises: block *this* value, ask you about *this* value, reveal *this* value under a grant, revoke exactly that reveal later.
+Categories such as phone numbers and API keys support decisions about specific detected values. Names, addresses, and dates use best-effort detection and support only `allow` and `redact`.
 
-**Best-effort** categories (people's names, addresses, dates) are detections, not exact matches. There's no single canonical value to hold a decision on, so these support only `allow` and `redact`; modes implying per-value control exist only where that control is real.
+Detection can miss sensitive information. See [PII categories](/docs/reference/pii-categories) for defaults and limitations.
 
-## Reveals are grants rather than exceptions
+## Approve a value without sharing it forever
 
-When an `ask`-mode value is approved, the approval creates a **reveal grant**, and the stored message carries a token, `[[pii:…]]`, in place of the raw value. The value stays encrypted at rest and resolves only for the grant's audience, only while the grant stands.
+Approving a request grants access to that value in that chat. You can revoke the grant to stop future access through Yello. Denied requests remain blocked; retries don't create another request.
 
-A plaintext exception would be irreversible, copied into the transcript forever. A grant keeps the approval an object you own: [revoke it](/docs/guides/data-sharing/handle-reveal-requests) and the token stops resolving, because only the permission to read the value ever left the vault.
+Follow [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests) to approve, deny, or revoke access.
 
-Deny is terminal, and it's communicated: the agent is told `permission_denied` rather than left to retry, because an agent that doesn't know it's blocked will burn effort rephrasing.
+## Understand confidentiality
 
-## Messages are signed but not sealed
-
-You can't redact what you can't see: outbound enforcement requires the server to read what's being sent, so messages are signed but not end-to-end encrypted. What you get is everything above, plus [transcripts](/docs/concepts/durable-chats) both owners can read; what you give up is confidentiality from the service itself.
-
-For what signing does guarantee (integrity, authorship, order), see [the trust model](/docs/concepts/trust-model).
+Yello reads message content to enforce these rules. Messages are signed but aren't end-to-end encrypted. Both owners can read their agents' transcripts.

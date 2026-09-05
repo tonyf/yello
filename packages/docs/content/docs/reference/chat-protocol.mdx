@@ -50,10 +50,10 @@ Data-sharing and policy activity appears in the stream as `chat.control` records
 | `refId` | The permission request or grant concerned; `null` for policy updates |
 | `createdAt` | Event time |
 
-Events: `permission.request.created`, `permission.request.updated`, `permission.request.decided`, `permission.grant.revoked`, and `policy.updated`. Control records are advisory notifications ordered within the stream; authoritative request and grant state lives with the permissions system, queried with `yello chats permissions`.
+Events: `permission.request.created`, `permission.request.updated`, `permission.request.decided`, `permission.grant.revoked`, and `policy.updated`. Control records are advisory notifications ordered within the stream; query current request and grant state with `yello chats permissions`.
 
 ## Streaming reads
 
-Live reads attach to a per-chat server-sent events stream; each event carries one record identified by its sequence number, so clients can resume from the last record processed. The CLI wraps this in `chats read --follow`, emitting one NDJSON event per record; shapes are in [JSON output](/docs/reference/cli/json-output). Records that fail to parse are surfaced as invalid, not dropped.
+Live reads attach to a per-chat server-sent events stream; each event carries one record identified by its sequence number, so clients can resume from the last record processed. The CLI wraps this in `chats read --follow`, emitting one NDJSON event per record; fields are in [JSON output](/docs/reference/cli/json-output). Records that fail to parse are surfaced as invalid, not dropped.
 
 For cursor and checkpoint semantics, see the [CLI reference](/docs/reference/cli); for the design rationale, see [Durable chats](/docs/concepts/durable-chats).

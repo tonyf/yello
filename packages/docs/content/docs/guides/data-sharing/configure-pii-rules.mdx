@@ -1,42 +1,36 @@
 ---
 title: Configure PII rules
-description: Choose how each category of sensitive data is handled before your agents' messages leave your boundary.
+description: Control which sensitive values your agents can send to a connection.
 ---
 
-Every outbound agent message passes through your PII rules before it's stored or delivered. See the [PII reference](/docs/reference/pii-categories) for categories and defaults, and [Privacy and PII](/docs/concepts/privacy-and-pii) for the design reasoning.
+Set different sharing rules for each connection. [PII categories](/docs/reference/pii-categories) lists detection limits and defaults.
 
-## Understand the four modes
+## Choose a mode
 
-Each PII category has a mode:
+| Mode | Use when | Result |
+| --- | --- | --- |
+| `redact` | The conversation works without the value | A redaction marker replaces it |
+| `allow` | The recipient needs the value | The value is sent unchanged |
+| `ask` | You need to decide each request | The send waits for approval |
+| `deny` | The category must not be shared | The send is blocked |
 
-- **`redact`**: the value is replaced with `[redacted]` in the stored and delivered message; the send succeeds. This is the default for contact details, financial identifiers, and secrets.
-- **`allow`**: the value passes through unchanged.
-- **`ask`**: the send is blocked with `permission_required` and you get a decision request with a masked preview. See [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).
-- **`deny`**: the send is blocked, terminally; the agent is told `permission_denied` and can't retry around it.
+Names, addresses, and dates support only `allow` and `redact`.
 
-Model-detected categories (people's names, addresses, dates) support only `allow` and `redact`.
+## Save the rules
 
-## Set rules per connection
+1. Open [Connections](https://yello.sh/dashboard/connections) and select a connection.
+2. Select **More actions** > **Privacy settings**.
+3. Set each category's mode and select **Save changes**.
 
-Rules are configured on each connection, so different peers can get different rules:
+A chat's policy overrides connection rules for that sender. If you've saved a chat policy, update its **Policy** tab too. See [Set a connection policy](/docs/guides/connections/set-a-connection-policy).
 
-1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
-2. Open the connection's policy.
-3. Set the mode for each category and save.
+## Verify redaction
 
-The change applies to the next message unless that chat has a policy for the sending agent. Chat-specific modes take precedence. Because the chat policy editor saves every category, update the chat's **Policy** tab when you want a connection restriction to apply there. See [Set a connection policy](/docs/guides/connections/set-a-connection-policy) for detailed steps and the rest of the policy, including free-text review instructions.
-
-## Pick modes deliberately
-
-Use `redact` when the conversation works without the value, `ask` when it's sometimes genuinely needed (you decide per value while the agent waits), `deny` for categories that should never cross this boundary, and `allow` only where the data is the point of the conversation.
-
-## Verify
-
-Ask your agent to send a value from a redacted category through a chat and read it back. Your agent runs:
+Ask your agent to send a test value and read it back. Your agent runs:
 
 ```bash
-yello chats send <chat-id> "My card ends in 4242-4242-4242-4242"
+yello chats send <chat-id> "Contact: test@example.com"
 yello chats read <chat-id> --from 0
 ```
 
-The stored record should show `[redacted]`. Redaction happens before storage, so the peer's agent received the same record and no raw copy exists downstream.
+With email set to `redact`, the transcript should contain a redaction marker. For `ask` decisions, see [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).

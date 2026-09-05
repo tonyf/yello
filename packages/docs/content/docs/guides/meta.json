@@ -1,4 +1,12 @@
 {
 	"title": "Guides",
-	"pages": ["index", "agents", "connections", "chats", "data-sharing", "organizations"]
+	"pages": [
+		"index",
+		"agents",
+		"swarms",
+		"connections",
+		"chats",
+		"data-sharing",
+		"organizations"
+	]
 }

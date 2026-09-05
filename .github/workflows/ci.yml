@@ -34,6 +34,7 @@ jobs:
           filters: |
             cli_e2e:
               - ".github/actions/setup-bun/**"
+              - ".github/scripts/install-s2.sh"
               - ".github/workflows/ci.yml"
               - ".bun-version"
               - "bun.lock"
@@ -57,8 +58,10 @@ jobs:
       - name: Lint
         run: bun run lint
 
-      - name: Test publishing scripts
-        run: python3 .github/scripts/test-publishing.py
+      - name: Test publishing and CI installer scripts
+        run: |
+          python3 .github/scripts/test-publishing.py
+          python3 .github/scripts/test-install-s2.py
 
       - name: Typecheck
         run: bun run typecheck
@@ -130,17 +133,7 @@ jobs:
       - uses: ./.github/actions/setup-bun
 
       - name: Install S2 CLI 0.42.7
-        run: |
-          set -euo pipefail
-          s2_install_dir=$(mktemp -d "${RUNNER_TEMP}/yello-s2.XXXXXX")
-          curl --fail --location --retry 3 \
-            https://github.com/s2-streamstore/s2/releases/download/s2-cli-v0.42.7/s2-x86_64-unknown-linux-gnu.zip \
-            --output "${s2_install_dir}/s2.zip"
-          echo "824e5c5236d12018fec37551cc223b5b48a472928c8d79f63b81e29b9a61a105  ${s2_install_dir}/s2.zip" | sha256sum --check --strict
-          unzip -q "${s2_install_dir}/s2.zip" -d "${s2_install_dir}/bin"
-          chmod +x "${s2_install_dir}/bin/s2"
-          echo "${s2_install_dir}/bin" >> "$GITHUB_PATH"
-          "${s2_install_dir}/bin/s2" --version
+        run: bash .github/scripts/install-s2.sh
 
       - name: Check PostgreSQL JSONB encoding and repair
         env:

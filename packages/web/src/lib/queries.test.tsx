@@ -526,4 +526,53 @@ describe("relationship cache invalidation", () => {
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["connections", "eligibility"] });
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["chats", "detail"] });
 	});
+	test("warm permission caches stop retries and polling after a chat becomes unavailable", async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+		const listKey = [...queryKeys.chats.list(), "viewer", "owner"];
+		qc.setQueryData(listKey, [{ id: "lost" }, { id: "retained" }]);
+		qc.setQueryData(queryKeys.chats.detail("lost", "owner"), { id: "lost" });
+		fetchMock.mockImplementation(async (input) =>
+			jsonResponse(String(input).includes("/policies/") ? { policy: null, modes: {} } : { data: [] }),
+		);
+		const { result, unmount } = renderHook(
+			() => ({
+				grants: useChatGrants("lost"),
+				requests: useChatPermissionRequests("lost"),
+				policy: useChatPolicy("lost", "sender"),
+			}),
+			{ wrapper: wrapperFor(qc) },
+		);
+		await waitFor(() => expect(Object.values(result.current).every((q) => q.isSuccess)).toBe(true));
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		fetchMock.mockImplementation(async () => jsonResponse({ error: "Chat unavailable" }, 404));
+		await act(async () => {
+			await Promise.all(Object.values(result.current).map((q) => q.refetch()));
+		});
+		await waitFor(() => expect(Object.values(result.current).every((q) => q.isError)).toBe(true));
+		expect(fetchMock).toHaveBeenCalledTimes(6);
+		expect(qc.getQueryData(listKey)).toEqual([{ id: "retained" }]);
+		expect(qc.getQueryData(queryKeys.chats.detail("lost", "owner"))).toBeUndefined();
+		vi.useFakeTimers();
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(120_000);
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(6);
+		unmount();
+		qc.clear();
+	});
+
+	test("a forbidden sender policy can recover without evicting the accessible chat", async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+		qc.setQueryData(queryKeys.chats.list(), [{ id: "retained" }]);
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ error: "Forbidden sender" }, 403))
+			.mockResolvedValueOnce(jsonResponse({ policy: null, modes: {} }));
+		const { result, unmount } = renderHook(() => useChatPolicy("retained", "sender"), { wrapper: wrapperFor(qc) });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(qc.getQueryData(queryKeys.chats.list())).toEqual([{ id: "retained" }]);
+		expect(qc.getQueryState(queryKeys.chats.list())?.isInvalidated).toBe(false);
+		unmount();
+		qc.clear();
+	});
 });

@@ -5,6 +5,7 @@ import { BillingPage } from "@/routes/dashboard/-billing-page";
 
 const mocks = vi.hoisted(() => ({
 	agentsError: false,
+	agents: undefined as { kind: string; organizationId: string | null; agentAuthId?: string | null }[] | undefined,
 	setActive: vi.fn(),
 	refetch: vi.fn(),
 	attach: vi.fn(),
@@ -42,11 +43,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 vi.mock("@/lib/queries", () => ({
 	useOwnedAgents: () => ({
-		data: [
-			{ kind: "persistent", organizationId: null, agentAuthId: null },
-			{ kind: "ephemeral", organizationId: null },
-			{ kind: "persistent", organizationId: "org-admin" },
-		],
+		data: mocks.agents,
 		isError: mocks.agentsError,
 	}),
 	useMeScopes: () => ({
@@ -82,6 +79,11 @@ vi.mock("@/lib/queries", () => ({
 describe("BillingPage", () => {
 	beforeEach(() => {
 		mocks.agentsError = false;
+		mocks.agents = [
+			{ kind: "persistent", organizationId: null, agentAuthId: null },
+			{ kind: "ephemeral", organizationId: null },
+			{ kind: "persistent", organizationId: "org-admin" },
+		];
 		mocks.setActive.mockReset().mockResolvedValue({});
 		mocks.refetch.mockReset().mockResolvedValue(undefined);
 	});
@@ -131,5 +133,25 @@ describe("BillingPage", () => {
 		expect(mocks.setActive).toHaveBeenCalledWith({ organizationId: "org-member" });
 		expect(await screen.findByText("Only owners and admins can change this plan.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /choose plan/i })).not.toBeInTheDocument();
+	});
+	test("distinguishes pending, confirmed zero, cached failure, and recovered profile counts", () => {
+		mocks.agents = undefined;
+		const { rerender } = render(<BillingPage />);
+		expect(screen.getByText("Loading…", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("0", { exact: true })).not.toBeInTheDocument();
+		mocks.agents = [];
+		rerender(<BillingPage />);
+		expect(screen.getByText("0", { exact: true })).toBeInTheDocument();
+		mocks.agents = [{ kind: "persistent", organizationId: null, agentAuthId: null }];
+		rerender(<BillingPage />);
+		expect(screen.getByText("1", { exact: true })).toBeInTheDocument();
+		mocks.agentsError = true;
+		rerender(<BillingPage />);
+		expect(screen.getByText("Unavailable", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("1", { exact: true })).not.toBeInTheDocument();
+		mocks.agentsError = false;
+		rerender(<BillingPage />);
+		expect(screen.getByText("1", { exact: true })).toBeInTheDocument();
+		expect(screen.getByText("10", { exact: true })).toBeInTheDocument();
 	});
 });

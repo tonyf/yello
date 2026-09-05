@@ -59,7 +59,8 @@ export async function startS2Lite(runId: string): Promise<S2LiteInstance> {
 	const basin = `yello-cli-e2e-${runId}`;
 	const create = new ManagedProcess({
 		name: "S2 basin creation",
-		command: [binary, "create-basin", basin, "--create-stream-on-append", "--create-stream-on-read"],
+		// Match production: the chat route must initialize a never-written stream.
+		command: [binary, "create-basin", basin, "--create-stream-on-append"],
 		env: {
 			...basicProcessEnvironment(),
 			S2_ACCOUNT_ENDPOINT: origin,

@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { SKILL_SOURCE_URL } from "../src/lib/skill";
+import { firstSseMessage, verifyDeliveredSignature } from "./support/chat-verification";
 import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
@@ -456,8 +458,40 @@ liveDescribe("CLI live-server golden workflow", () => {
 
 		const firstMessage = "hello from Alice";
 		let replayTail = 0;
-		await harness.step("send and one-shot read", async () => {
-			const sent = await success(harness.alice, ["chats", "send", chatId, firstMessage], "chats.send");
+		await harness.step("empty-chat single-connection SSE, send and one-shot read", async () => {
+			const empty = await success(harness.bob, ["chats", "read", chatId], "chats.read");
+			expect(array(empty.events)).toHaveLength(0);
+			expect(record(empty.tail).seqNum).toBe(0);
+			const controller = new AbortController();
+			const timeout = setTimeout(() => controller.abort(), 20_000);
+			const subscribed = harness.waitForNextS2Read(chatId, 0, 10_000);
+			const firstEvent = harness.bobHuman
+				.openChatMessageStream(chatId, 0, controller.signal)
+				.then(firstSseMessage)
+				.then(
+					(event) => ({ ok: true as const, event }),
+					(error: unknown) => ({ ok: false as const, error }),
+				);
+			let sent: Record<string, unknown>;
+			try {
+				// Wait for the actual S2 subscription before sending. Neither fetch nor
+				// firstSseMessage retries, so an empty 200/EOF fails this exact connection.
+				await Promise.race([
+					subscribed,
+					firstEvent.then((result) => {
+						throw result.ok ? new Error("Unexpected record in empty chat") : result.error;
+					}),
+				]);
+				sent = await success(harness.alice, ["chats", "send", chatId, firstMessage], "chats.send");
+				const received = await firstEvent;
+				if (!received.ok) throw received.error;
+				expect(received.event.seqNum).toBe(0);
+				expect(received.event.message).toEqual(sent.message);
+				expect(verifyDeliveredSignature(record(received.event.message), harness.chatSigningPublicJwk)).toBe(true);
+			} finally {
+				clearTimeout(timeout);
+				controller.abort();
+			}
 			const sentMessage = record(sent.message, "sent message");
 			expect(sentMessage).toMatchObject({ chatId, fromAgentId: aliceAgent.id, content: firstMessage });
 			string(sentMessage.clientMessageId, "client message ID");
@@ -465,6 +499,14 @@ liveDescribe("CLI live-server golden workflow", () => {
 			const read = await success(harness.bob, ["chats", "read", chatId, "--limit", "100"], "chats.read");
 			const messages = messageEvents(read);
 			expect(containsMessage(messages, firstMessage, aliceAgent.id)).toBe(true);
+			const delivered = record(record(messages[0]).message);
+			expect(verifyDeliveredSignature(delivered, harness.chatSigningPublicJwk)).toBe(true);
+			const tampered = {
+				...delivered,
+				content: "changed after delivery",
+				contentSha256: createHash("sha256").update("changed after delivery").digest("base64url"),
+			};
+			expect(verifyDeliveredSignature(tampered, harness.chatSigningPublicJwk)).toBe(false);
 			const nextSeqNum = Number(read.nextSeqNum);
 			expect(Number.isInteger(nextSeqNum)).toBe(true);
 			expect(nextSeqNum).toBeLessThanOrEqual(Number(record(read.tail).seqNum));
@@ -483,8 +525,9 @@ liveDescribe("CLI live-server golden workflow", () => {
 
 		await harness.step("follow mode", async () => {
 			const followMessage = "follow mode message";
+			const subscribed = harness.waitForNextS2Read(chatId, replayTail, 10_000);
 			const follow = harness.bob.spawn(["chats", "read", chatId, "--follow", "--from", String(replayTail)]);
-			await harness.waitForS2Line((line) => line.includes(`seq_num=${replayTail}`), 10_000);
+			await subscribed;
 			await success(harness.alice, ["chats", "send", chatId, followMessage], "chats.send");
 			const event = record(
 				await follow.readJsonLine((value) => {
@@ -551,6 +594,52 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(array(bobPermissions.grants).map((value) => record(value))).toContainEqual(
 				expect.objectContaining({ category: "email", value: "alice-e2e@example.test", revokedAt: null }),
 			);
+
+			const grant = array(approved.grants)
+				.map((value) => record(value))
+				.find((value) => value.category === "email");
+			const grantId = string(grant?.id, "approved email grant ID");
+			await harness.aliceHuman.revokeChatGrant(chatId, grantId);
+			const afterRevoke = await success(harness.bob, ["chats", "permissions", chatId], "chats.permissions");
+			const revoked = array(afterRevoke.grants)
+				.map((value) => record(value))
+				.find((value) => value.id === grantId);
+			expect(revoked).toMatchObject({ id: grantId, value: null });
+			string(revoked?.revokedAt, "grant revocation time");
+
+			const reblocked = errorDocument(await harness.alice.run(["chats", "send", chatId, protectedMessage]));
+			expect(reblocked).toMatchObject({ error: { code: "permission_required", status: 403 } });
+			const reopened = array(record(record(reblocked.error).details).requests).map((value) => record(value));
+			const reopenedId = string(reopened[0]?.id, "reopened permission request ID");
+			const reopenedPermissions = await success(
+				harness.alice,
+				["chats", "permissions", chatId, "--request", reopenedId],
+				"chats.permissions",
+			);
+			expect(array(reopenedPermissions.requests)).toContainEqual(
+				expect.objectContaining({ id: reopenedId, status: "pending" }),
+			);
+
+			await harness.aliceHuman.decidePermissionRequest(chatId, reopenedId, "denied");
+			for (let attempt = 0; attempt < 2; attempt += 1) {
+				const denied = errorDocument(await harness.alice.run(["chats", "send", chatId, protectedMessage]));
+				expect(denied).toMatchObject({ error: { code: "permission_denied", status: 403 } });
+			}
+			const deniedPermissions = await success(
+				harness.alice,
+				["chats", "permissions", chatId, "--request", reopenedId],
+				"chats.permissions",
+			);
+			expect(array(deniedPermissions.requests)).toContainEqual(
+				expect.objectContaining({ id: reopenedId, status: "denied" }),
+			);
+			const afterDenied = await success(
+				harness.bob,
+				["chats", "read", chatId, "--from", "0", "--limit", "1000", "--no-checkpoint"],
+				"chats.read",
+			);
+			// Control records may grow, but reblocked/denied sends cannot append a message.
+			expect(messageEvents(afterDenied)).toEqual(messageEvents(bobRead));
 		});
 
 		await exerciseSwarms(harness, aliceAgent);

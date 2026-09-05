@@ -63,6 +63,20 @@ export class HumanClient {
 		);
 	}
 
+	revokeChatGrant(chatId: string, grantId: string): Promise<unknown> {
+		return this.request(`/api/chats/${encodeURIComponent(chatId)}/grants/${encodeURIComponent(grantId)}`, {
+			method: "DELETE",
+		});
+	}
+
+	/** A single raw SSE request: no EventSource or CLI retry can conceal premature closure. */
+	openChatMessageStream(chatId: string, startIdx: number, signal: AbortSignal): Promise<Response> {
+		return fetch(`${this.origin}/api/chats/${encodeURIComponent(chatId)}/messages/stream?startIdx=${startIdx}`, {
+			headers: { cookie: this.cookie, accept: "text/event-stream" },
+			signal,
+		});
+	}
+
 	private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
 		const headers = new Headers(init.headers);
 		headers.set("cookie", this.cookie);

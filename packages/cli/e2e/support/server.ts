@@ -1,11 +1,13 @@
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import type { ChatSigningPublicJwk } from "./chat-verification";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import { allocateLoopbackPort } from "./ports";
 
 export type ServerInstance = {
 	origin: string;
 	betterAuthSecret: string;
+	chatSigningPublicJwk: ChatSigningPublicJwk;
 	process: ManagedProcess;
 };
 
@@ -38,6 +40,10 @@ export async function startServer(input: {
 	const port = allocateLoopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
 	const betterAuthSecret = randomBytes(32).toString("base64url");
+	const signingKeys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+	const kid = "cli-e2e-configured-signing-key";
+	const chatSigningPublicJwk = { ...signingKeys.publicKey.export({ format: "jwk" }), kid };
+	const chatSigningPrivateJwk = { ...signingKeys.privateKey.export({ format: "jwk" }), kid };
 	const child = new ManagedProcess({
 		name: "Yello server",
 		command: [process.execPath, "run", "src/server.ts"],
@@ -54,11 +60,12 @@ export async function startServer(input: {
 			S2_BASIN: input.s2Basin,
 			S2_BASIN_ENDPOINT: input.s2Origin,
 			S2_ACCESS_TOKEN: "ignored",
-			YELLO_E2E_LOCAL_S2: "1",
+			// Exercise the configured production signing path with a verifiable fixture key.
+			CHAT_MESSAGE_SIGNING_PRIVATE_JWK: JSON.stringify(chatSigningPrivateJwk),
 			SECRETS_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
 			DOTENV_CONFIG_PATH: input.dotenvPath,
 		},
 	});
 	await waitForServer(origin, child, 30_000);
-	return { origin, betterAuthSecret, process: child };
+	return { origin, betterAuthSecret, chatSigningPublicJwk, process: child };
 }

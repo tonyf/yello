@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-	session: { user: { name: "Alice", username: "alice" } },
+	session: { user: { name: "Alice", username: "alice" } } as { user: { name: string; username?: string } } | undefined,
 	invalidateQueries: vi.fn(),
 	toastSuccess: vi.fn(),
 	updateUser: vi.fn(),
@@ -39,49 +40,23 @@ vi.mock("@better-auth-ui/react", () => ({
 		},
 	}),
 	useSession: () => ({ data: { user: { name: "Alice" } } }),
-	useUpdateUser: (_authClient: unknown, options: { onSuccess: () => void }) => ({
-		isPending: false,
-		mutate: (values: unknown) => {
-			mocks.updateUser(values);
-			options.onSuccess();
-		},
-	}),
+	useUpdateUser: (_authClient: unknown, options: { onSuccess: () => void }) => {
+		const [isPending, setPending] = useState(false);
+		return {
+			isPending,
+			mutate: (values: unknown) => {
+				setPending(true);
+				void mocks
+					.updateUser(values)
+					.then(options.onSuccess)
+					.catch(() => {})
+					.finally(() => setPending(false));
+			},
+		};
+	},
 }));
 
-vi.mock("@/components/ui/button", () => ({
-	Button: ({ children, ...props }: React.ComponentProps<"button">) => <button {...props}>{children}</button>,
-}));
-
-vi.mock("@/components/ui/card", () => ({
-	Card: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-	CardContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-	CardFooter: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-}));
-
-vi.mock("@/components/ui/field", () => ({
-	Field: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-	FieldError: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-	FieldLabel: ({ children, htmlFor }: React.ComponentProps<"label">) => <label htmlFor={htmlFor}>{children}</label>,
-}));
-
-vi.mock("@/components/ui/input", () => ({
-	Input: (props: React.ComponentProps<"input">) => <input {...props} />,
-}));
-
-vi.mock("@/components/ui/skeleton", () => ({
-	Skeleton: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-}));
-
-vi.mock("@/components/ui/spinner", () => ({ Spinner: () => <span>Loading</span> }));
 vi.mock("./change-avatar", () => ({ ChangeAvatar: () => null }));
-vi.mock("../../additional-field", () => ({
-	AdditionalField: ({ name, field }: { name: string; field: { label: string; defaultValue?: string } }) => (
-		<label>
-			{field.label}
-			<input name={name} defaultValue={field.defaultValue} />
-		</label>
-	),
-}));
 
 const { UserProfile } = await import("./user-profile");
 
@@ -89,6 +64,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.session = { user: { name: "Alice", username: "alice" } };
 	mocks.invalidateQueries.mockResolvedValue(undefined);
+	mocks.updateUser.mockReset().mockResolvedValue(undefined);
 });
 
 describe("UserProfile", () => {
@@ -115,5 +91,50 @@ describe("UserProfile", () => {
 		mocks.session = { user: { name: "Alice", username: "alice-updated" } };
 		rerender(<UserProfile />);
 		expect(screen.getByLabelText("Username")).toHaveValue("alice-updated");
+	});
+	test("loads a delayed username and preserves edits during an unchanged session refresh", async () => {
+		const user = userEvent.setup();
+		mocks.session = undefined;
+		const { rerender } = render(<UserProfile />);
+		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+		mocks.session = { user: { name: "Alice" } };
+		rerender(<UserProfile />);
+		expect(screen.getByLabelText("Username")).toHaveValue("");
+		mocks.session = { user: { name: "Alice", username: "alice" } };
+		rerender(<UserProfile />);
+		expect(screen.getByLabelText("Username")).toHaveValue("alice");
+		await user.clear(screen.getByLabelText("Username"));
+		await user.type(screen.getByLabelText("Username"), "alice-draft");
+		mocks.session = { user: { name: "Alice", username: "alice" } };
+		rerender(<UserProfile />);
+		expect(screen.getByLabelText("Username")).toHaveValue("alice-draft");
+		await user.click(screen.getByRole("button", { name: "Save changes" }));
+		expect(mocks.updateUser).toHaveBeenCalledWith({ name: "Alice", username: "alice-draft" });
+	});
+
+	test("preserves unsaved fields and avoids success effects after a rejected save", async () => {
+		const user = userEvent.setup();
+		let reject!: (error: Error) => void;
+		mocks.updateUser.mockReturnValueOnce(
+			new Promise((_done, fail) => {
+				reject = fail;
+			}),
+		);
+		render(<UserProfile />);
+		await user.clear(screen.getByLabelText("Name"));
+		await user.type(screen.getByLabelText("Name"), "Alice Draft");
+		await user.clear(screen.getByLabelText("Username"));
+		await user.type(screen.getByLabelText("Username"), "alice-draft");
+		await user.click(screen.getByRole("button", { name: "Save changes" }));
+		expect(screen.getByRole("button", { name: /Save changes/ })).toBeDisabled();
+		await act(async () => reject(new Error("Username already taken")));
+		expect(screen.getByLabelText("Name")).toHaveValue("Alice Draft");
+		expect(screen.getByLabelText("Username")).toHaveValue("alice-draft");
+		expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+		expect(mocks.toastSuccess).not.toHaveBeenCalled();
+		expect(mocks.invalidateQueries).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Save changes" }));
+		expect(mocks.updateUser).toHaveBeenLastCalledWith({ name: "Alice Draft", username: "alice-draft" });
+		await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledOnce());
 	});
 });

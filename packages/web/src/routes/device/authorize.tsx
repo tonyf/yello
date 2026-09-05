@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CheckCircle2, Monitor, TriangleAlert, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,7 @@ export function DeviceAuthorizePage() {
 	const [state, setState] = useState<AuthState>("idle");
 	const [loadingOptions, setLoadingOptions] = useState(false);
 	const [errorMsg, setErrorMsg] = useState("");
+	const verificationVersion = useRef(0);
 
 	// GET /device validates the code and claims it for the signed-in user —
 	// the plugin's approve endpoint requires that claim to have happened.
@@ -58,11 +59,14 @@ export function DeviceAuthorizePage() {
 		const normalizedCode = cleanUserCode(nextCode);
 		if (!normalizedCode) return;
 
+		const version = ++verificationVersion.current;
+		setRequest(null);
 		setLoadingOptions(true);
 		setState("idle");
 		setErrorMsg("");
 
 		const result = await authClient.device({ query: { user_code: normalizedCode } });
+		if (version !== verificationVersion.current) return;
 		setLoadingOptions(false);
 		if (result.error || !result.data || result.data.status !== "pending") {
 			setRequest(null);
@@ -80,6 +84,9 @@ export function DeviceAuthorizePage() {
 
 	useEffect(() => {
 		if (user_code) void verifyCode(user_code);
+		return () => {
+			verificationVersion.current += 1;
+		};
 	}, [user_code, verifyCode]);
 
 	async function handleApprove(e: React.FormEvent) {
@@ -190,6 +197,8 @@ export function DeviceAuthorizePage() {
 										placeholder="ABCD-1234"
 										value={code}
 										onChange={(e) => {
+											verificationVersion.current += 1;
+											setLoadingOptions(false);
 											setCode(e.target.value);
 											setRequest(null);
 										}}

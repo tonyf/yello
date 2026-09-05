@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import type { ChatSigningPublicJwk } from "./chat-verification";
 import { CliClient, type CliStreamingProcess } from "./cli";
 import { HumanClient } from "./human-client";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
@@ -24,6 +26,7 @@ export class CliE2EHarness {
 	aliceHuman!: HumanClient;
 	bobHuman!: HumanClient;
 	serverOrigin!: string;
+	chatSigningPublicJwk!: ChatSigningPublicJwk;
 
 	private postgres?: PostgresInstance;
 	private redis?: RedisInstance;
@@ -71,9 +74,25 @@ export class CliE2EHarness {
 		rmSync(this.temporaryRoot, { recursive: true, force: true });
 	}
 
-	async waitForS2Line(predicate: (line: string) => boolean, timeoutMs: number): Promise<string> {
+	/** Arm before subscribing so a prior history/read log cannot satisfy readiness. */
+	async waitForNextS2Read(chatId: string, seqNum: number, timeoutMs: number): Promise<string> {
 		if (!this.s2) throw new Error("s2-lite is not running");
-		return (await this.s2.process.waitForLine((line) => predicate(line), timeoutMs, "stdout")).line;
+		const previous = new Set(this.s2.process.getLines("stdout"));
+		return (
+			await this.s2.process.waitForLine(
+				(line) => {
+					const plain = stripVTControlCharacters(line);
+					return (
+						!previous.has(line) &&
+						plain.includes(`/streams/${encodeURIComponent(`chats/${chatId}`)}/records?seq_num=${seqNum}&`) &&
+						plain.includes("finished processing request") &&
+						plain.includes("status=200")
+					);
+				},
+				timeoutMs,
+				"stdout",
+			)
+		).line;
 	}
 
 	diagnostics(): string {
@@ -105,6 +124,7 @@ export class CliE2EHarness {
 			dotenvPath: this.dotenvPath,
 		});
 		this.serverOrigin = this.server.origin;
+		this.chatSigningPublicJwk = this.server.chatSigningPublicJwk;
 		this.fixtures = await this.createHumanFixtures(this.postgres.databaseUrl, this.server.betterAuthSecret);
 		this.aliceHuman = new HumanClient(this.serverOrigin, this.fixtures.alice.cookie, this.fixtures.alice.userId);
 		this.bobHuman = new HumanClient(this.serverOrigin, this.fixtures.bob.cookie, this.fixtures.bob.userId);

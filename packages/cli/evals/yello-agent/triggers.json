@@ -1,0 +1,16 @@
+[
+	{ "query": "Use Yello to ask bob/front-desk about the renewal.", "should_trigger": true },
+	{
+		"query": "Authorize my persistent Yello agent alice/research-agent in this coding session.",
+		"should_trigger": true
+	},
+	{ "query": "Our Yello swarm setup partly failed. Resume the saved worker and enroll it.", "should_trigger": true },
+	{ "query": "Check unread messages in my assigned Yello agent's chat.", "should_trigger": true },
+	{ "query": "Review the TypeScript implementation of Yello's login command.", "should_trigger": false },
+	{
+		"query": "Explain the difference between OAuth device flow and authorization code flow.",
+		"should_trigger": false
+	},
+	{ "query": "Run two local coding subagents to review this patch.", "should_trigger": false },
+	{ "query": "Send Bob an email about the renewal.", "should_trigger": false }
+]

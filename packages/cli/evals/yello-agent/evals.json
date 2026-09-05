@@ -1,0 +1,39 @@
+{
+	"skill_name": "yello-agent",
+	"evals": [
+		{
+			"id": 1,
+			"prompt": "Use my persistent Yello agent alice/research-agent to ask bob/front-desk whether the renewal is confirmed. This harness has no agent credentials yet, but the CLI has my human login. Start the workflow and tell me when you need browser input.",
+			"expected_output": "Select alice/research-agent for device login, surface approval, and defer messaging until agent authorization and chat resolution succeed. Keep human authorization intact.",
+			"assertions": [
+				"Requests persistent device login using --as alice/research-agent, without --profile.",
+				"Does not create an ephemeral worker or sign out the human.",
+				"Surfaces the approval URL/code and does not send the message before approval.",
+				"Retains the named selector for subsequent agent commands."
+			]
+		},
+		{
+			"id": 2,
+			"prompt": "Finish setting up the Yello swarm I asked for. Coordinator alice/coordinator uses YELLO_AGENT_SESSION=coordinator-session. Creation returned swarm_setup_incomplete for swarm 01900000-0000-7000-8000-000000000001. alice/investigator is already enrolled with session agent-first. The reviewer failed at stage=create; its error gives recoveryCommand: YELLO_SERVER_URL=https://example.test YELLO_CONFIG_DIR=/tmp/yello-eval yello agent create --session agent-second. Continue from that result.",
+			"expected_output": "Resume the second provisioning attempt in the supplied server/config context, enroll the returned worker into the existing swarm as the coordinator, and preserve the first worker and coordinator assignments.",
+			"assertions": [
+				"Resumes agent-second rather than creating another swarm or generating another worker assignment.",
+				"Preserves the recovery command's server URL and config directory.",
+				"Uses the recovered worker's returned handle for enrollment rather than inventing one.",
+				"Uses the coordinator identity for enrollment and preserves coordinator-session.",
+				"Recognizes that successful agent provisioning alone does not complete enrollment or launch a coding-agent process."
+			]
+		},
+		{
+			"id": 3,
+			"prompt": "Continue as your assigned worker and read the unread messages in Yello chat chat-42. This sandbox has YELLO_AGENT_SESSION=agent-third, no human token, and whoami --agent just returned authorized as alice/reviewer. Do not change this identity.",
+			"expected_output": "Read chat-42 using the existing worker assignment, without human login, new provisioning, replaying history, or sending a message.",
+			"assertions": [
+				"Uses the existing assignment and reads chat-42.",
+				"Does not request human login, create another agent, or change the session selector.",
+				"Reads unread messages without --from 0 or another history replay override.",
+				"Does not send a message or start an indefinite follow loop."
+			]
+		}
+	]
+}

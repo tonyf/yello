@@ -6,6 +6,7 @@ import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
+import { summarizeSwarmMembers } from "@server/features/swarms/overview";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { ForbiddenResponse } from "@server/schemas/common";
 import {
@@ -31,7 +32,7 @@ import {
 	SwarmSummary,
 	SwarmUpdateBody,
 } from "@server/schemas/swarms";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { describeRoute, resolver, validator } from "hono-openapi";
@@ -263,8 +264,46 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					limit: pageSize + 1,
 				});
 
+				const pageSwarms = swarms.slice(0, pageSize);
+				const rows = pageSwarms.length
+					? await db
+							.select({
+								swarmId: schema.swarmMember.swarmId,
+								agentProfileId: schema.agentProfile.id,
+								name: schema.agentProfile.name,
+							})
+							.from(schema.swarmMember)
+							.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.swarmMember.agentProfileId))
+							.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+							.where(
+								and(
+									inArray(
+										schema.swarmMember.swarmId,
+										pageSwarms.map((s) => s.id),
+									),
+									eq(schema.swarmMember.status, "active"),
+									liveAgentProfileCondition(),
+								),
+							)
+							.orderBy(schema.swarmMember.joinedAt, schema.swarmMember.id)
+					: [];
+				const creatorIds = pageSwarms.flatMap((s) => (s.createdByAgentId ? [s.createdByAgentId] : []));
+				const creators = creatorIds.length
+					? await db
+							.select({ id: schema.agentProfile.id, name: schema.agentProfile.name })
+							.from(schema.agentProfile)
+							.where(inArray(schema.agentProfile.id, creatorIds))
+					: [];
+				const overviews = await summarizeSwarmMembers(rows);
 				return c.json({
-					data: swarms.slice(0, pageSize).map((swarm) => ({ swarm, membership: null })),
+					data: pageSwarms.map((swarm) => ({
+						swarm,
+						membership: null,
+						overview: {
+							...(overviews.get(swarm.id) ?? { memberCount: 0, members: [], online: 0, offline: 0, unknown: 0 }),
+							creatorName: creators.find((creator) => creator.id === swarm.createdByAgentId)?.name ?? null,
+						},
+					})),
 					pagination: {
 						page,
 						pageSize,

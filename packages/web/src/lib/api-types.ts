@@ -40,3 +40,9 @@ export type ChatShareGrantList = InferResponseType<RpcClient["chats"][":chatId"]
 type RpcChatShareGrant = ChatShareGrantList["data"][number];
 /** The server validates this field with the shared category enum, which Hono currently widens to string. */
 export type ChatShareGrant = Omit<RpcChatShareGrant, "category"> & { category: PiiCategory };
+
+export type SwarmListResponse = InferResponseType<RpcClient["swarms"]["$get"], 200>;
+export type SwarmSummary = SwarmListResponse["data"][number];
+export type SwarmDetail = InferResponseType<RpcClient["swarms"][":swarmId"]["$get"], 200>;
+export type SwarmMember = SwarmDetail["members"][number];
+export type SwarmCreateRequest = InferRequestType<RpcClient["swarms"]["$post"]>["json"];

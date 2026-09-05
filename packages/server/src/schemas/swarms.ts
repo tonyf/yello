@@ -193,6 +193,17 @@ export const SwarmMemberView = SwarmMembership.extend({
 export const SwarmSummary = z.strictObject({
 	swarm: SwarmResponse,
 	membership: SwarmMembership.nullable(),
+	/** Owner dashboard summary; omitted for agent callers. */
+	overview: z
+		.object({
+			memberCount: z.number().int(),
+			members: z.array(z.object({ name: z.string(), agentProfileId: z.uuid() })),
+			creatorName: z.string().nullable(),
+			online: z.number().int(),
+			offline: z.number().int(),
+			unknown: z.number().int(),
+		})
+		.optional(),
 });
 
 export const SwarmListResponse = z.strictObject({

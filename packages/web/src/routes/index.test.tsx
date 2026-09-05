@@ -1,22 +1,21 @@
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
-import { ThemeProvider } from "@/components/ui/theme-provider";
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: unknown) => options,
 	Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
+vi.mock("@/components/ui/theme-provider", () => ({
+	useTheme: () => ({ theme: "light", setTheme: vi.fn() }),
+}));
+
 const { LandingPage } = await import("@/routes/index");
 
 describe("landing relationship copy", () => {
 	test("describes people connections without promising a world-wide agent directory", () => {
-		render(
-			<ThemeProvider defaultTheme="light">
-				<LandingPage />
-			</ThemeProvider>,
-		);
+		render(<LandingPage />);
 
 		expect(screen.getByText(/Connections are between people/i)).toBeInTheDocument();
 		expect(screen.getByText(/both sides must approve/i)).toBeInTheDocument();

@@ -19,12 +19,14 @@ import {
 	type ProviderConfig,
 	type Storage,
 } from "@auth/agent";
+import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 
 type SessionBinding = {
 	agentId: string;
 	serverUrl: string;
 	handle?: string;
+	profileId?: string;
 	name?: string;
 	kind?: "persistent" | "ephemeral";
 	approvalExpiresAt?: string;
@@ -32,7 +34,7 @@ type SessionBinding = {
 };
 
 export type IdentityRecord = Required<Pick<SessionBinding, "agentId" | "serverUrl" | "handle" | "updatedAt">> &
-	Pick<SessionBinding, "name" | "kind">;
+	Pick<SessionBinding, "name" | "kind" | "profileId">;
 
 type SessionOptions = {
 	approvalExpiresAt?: string;
@@ -311,11 +313,67 @@ export class FileAgentStorage implements Storage {
 		return binding?.handle === handle ? (binding as IdentityRecord) : null;
 	}
 
+	getBinding(target: AgentTarget, serverUrl: string): SessionBinding | null {
+		return target.kind === "named-agent"
+			? this.getIdentity(target.selected.handle, serverUrl)
+			: this.getSession(target.key, serverUrl);
+	}
+
+	/** Do not erase a replacement saved while a network operation was in flight. */
+	deleteBinding(target: AgentTarget, serverUrl: string, expectedAgentId: string): void {
+		const key = sessionBindingKey(target.key, serverUrl);
+		this.update((state) => {
+			if (state.sessions[key]?.agentId !== expectedAgentId) return state;
+			const sessions = { ...state.sessions };
+			delete sessions[key];
+			return { ...state, sessions };
+		});
+	}
+
+	/** A completed lookup must not restore credentials cleared or replaced during the request. */
+	refreshIdentity(
+		target: AgentTarget,
+		serverUrl: string,
+		expected: SessionBinding,
+		identity: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">,
+	): void {
+		const key = sessionBindingKey(target.key, serverUrl);
+		this.update((state) => {
+			const current = state.sessions[key];
+			if (current?.agentId !== expected.agentId || !state.connections[expected.agentId]) {
+				throw new CliError(
+					"The selected credentials changed during the request. Retry the command.",
+					"identity_conflict",
+				);
+			}
+			const identityKey = sessionBindingKey(`identity:${identity.handle}`, serverUrl);
+			const indexed = state.sessions[identityKey];
+			if (indexed && indexed.agentId !== expected.agentId) {
+				throw new CliError(
+					"Another runtime is saved for this identity. Select its session explicitly.",
+					"identity_conflict",
+				);
+			}
+			const sessions = { ...state.sessions };
+			for (const [alias, binding] of Object.entries(sessions)) {
+				if (binding.serverUrl === serverUrl && binding.handle && binding.agentId === expected.agentId)
+					delete sessions[alias];
+			}
+			sessions[identityKey] = {
+				...identity,
+				agentId: expected.agentId,
+				serverUrl,
+				updatedAt: new Date().toISOString(),
+			};
+			return { ...state, sessions };
+		});
+	}
+
 	setIdentity(
 		handle: string,
 		agentId: string,
 		serverUrl: string,
-		details: Pick<IdentityRecord, "name" | "kind"> = {},
+		details: Pick<IdentityRecord, "name" | "kind" | "profileId"> = {},
 	): void {
 		const storageKey = sessionBindingKey(`identity:${handle}`, serverUrl);
 		this.update((state) => ({
@@ -365,15 +423,35 @@ export class FileAgentStorage implements Storage {
 		}));
 	}
 
-	commitRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
+	commitRegistration(
+		sessionKey: string,
+		agentId: string,
+		serverUrl: string,
+		expected: SessionBinding | null,
+		identity?: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">,
+	): void {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
+			const current = state.sessions[storageKey];
+			if (current?.agentId !== expected?.agentId || current?.updatedAt !== expected?.updatedAt) {
+				throw new CliError("The login target changed during authorization. Retry the login.", "login_conflict");
+			}
+			if (state.registrations[storageKey]?.agentId !== agentId || !state.connections[agentId]) {
+				throw new CliError(
+					"The pending registration changed during authorization. Retry the login.",
+					"login_conflict",
+				);
+			}
 			const registrations = { ...state.registrations };
 			delete registrations[storageKey];
 			const sessions = {
 				...state.sessions,
 				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
 			};
+			if (identity) {
+				const identityKey = sessionBindingKey(`identity:${identity.handle}`, serverUrl);
+				sessions[identityKey] = { ...identity, agentId, serverUrl, updatedAt: new Date().toISOString() };
+			}
 			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			return { ...state, registrations, sessions };
 		});

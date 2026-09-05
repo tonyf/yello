@@ -1,11 +1,12 @@
 import { define } from "gunshi";
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
-import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
+import { FileAgentStorage } from "@/lib/agent-storage";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
 import { prettyArg, printDocument, success } from "@/lib/json-output";
-import { getServerUrl, selectedAgentHandle } from "@/lib/runtime";
+import { getServerUrl } from "@/lib/runtime";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -61,69 +62,56 @@ async function runHumanLogout(pretty: boolean): Promise<void> {
 	}
 }
 
-function agentLogoutTarget(storage: FileAgentStorage, serverUrl: string, sessionKey: string) {
-	const selected = selectedAgentHandle();
-	if (selected) {
-		return {
-			binding: storage.getIdentity(selected.handle, serverUrl),
-			identity: { handle: selected.handle },
-			missingMessage: `No authorization is saved for ${selected.handle}.`,
-			clear: () => storage.deleteIdentity(selected.handle, serverUrl),
-		};
-	}
-	return {
-		binding: storage.getSession(sessionKey, serverUrl),
-		identity: {},
-		missingMessage: "No agent authorization is saved.",
-		clear: () => storage.deleteSession(sessionKey, serverUrl),
-	};
-}
-
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key } = resolveSessionKey();
-	const target = agentLogoutTarget(storage, serverUrl, key);
-	if (!target.binding) {
+	const target = resolveAgentTarget();
+	const binding = storage.getBinding(target, serverUrl);
+	const identity = target.kind === "named-agent" ? { handle: target.selected.handle } : {};
+	if (!binding) {
 		const data = {
 			identity: "agent" as const,
-			...target.identity,
+			...identity,
 			loggedOut: false,
 			reason: "not_authenticated",
 		};
-		if (pretty) console.log(target.missingMessage);
+		if (pretty)
+			console.log(
+				target.kind === "named-agent"
+					? `No authorization is saved for ${target.selected.handle}.`
+					: "No agent authorization is saved.",
+			);
 		else printDocument(success("logout", data, { serverUrl }));
 		return;
 	}
 
 	let remoteRevocation: RemoteRevocation;
 	try {
-		remoteRevocation = await revokeRemote(storage, target.binding.agentId);
+		remoteRevocation = await revokeRemote(storage, binding.agentId);
 	} finally {
 		try {
-			await storage.deleteAgentConnection(target.binding.agentId);
+			await storage.deleteAgentConnection(binding.agentId);
 		} finally {
-			target.clear();
+			storage.deleteBinding(target, serverUrl, binding.agentId);
 		}
 	}
 
 	const data = {
 		identity: "agent" as const,
-		...target.identity,
+		...identity,
 		loggedOut: true,
 		remoteRevocation,
 	};
-	if (pretty) {
-		console.log(`${green("✓")} Agent session cleared.`);
-		if (remoteRevocation.status === "confirmed") console.log(dim("Remote revocation confirmed."));
-		else if (remoteRevocation.status === "failed") {
-			console.log(dim(`Remote revocation failed: ${remoteRevocation.error?.message ?? "unknown error"}`));
-		} else {
-			console.log(dim("Remote revocation was unavailable because its saved credentials were incomplete."));
-		}
-	} else {
-		printDocument(success("logout", data, { serverUrl }));
-	}
+	if (pretty) printAgentLogout(remoteRevocation);
+	else printDocument(success("logout", data, { serverUrl }));
+}
+
+function printAgentLogout(remoteRevocation: RemoteRevocation): void {
+	console.log(`${green("✓")} Agent session cleared.`);
+	if (remoteRevocation.status === "confirmed") console.log(dim("Remote revocation confirmed."));
+	else if (remoteRevocation.status === "failed")
+		console.log(dim(`Remote revocation failed: ${remoteRevocation.error?.message ?? "unknown error"}`));
+	else console.log(dim("Remote revocation was unavailable because its saved credentials were incomplete."));
 }
 
 const logoutCommand = define({
@@ -134,7 +122,7 @@ const logoutCommand = define({
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) =>
-		flags.agent || selectedAgentHandle() ? runAgentLogout(flags.pretty) : runHumanLogout(flags.pretty),
+		resolveCommandIdentity(flags.agent) === "agent" ? runAgentLogout(flags.pretty) : runHumanLogout(flags.pretty),
 });
 
 export default logoutCommand;

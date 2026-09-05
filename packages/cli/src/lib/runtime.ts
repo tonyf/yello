@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { Username } from "@yellobook/server/username";
-import { FileAgentStorage, hasLegacyCredentials, resolveSessionKey } from "@/lib/agent-storage";
+import { FileAgentStorage, hasLegacyCredentials } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { type AgentTarget, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
@@ -18,31 +18,7 @@ export function getServerUrl(): string {
 
 export const WORKFLOW_CAPABILITIES: readonly Capability[] = DEFAULT_AGENT_CAPABILITIES;
 
-export type AgentHandle = { owner: string; username: string; handle: string };
-
-let selectedAgent: AgentHandle | undefined;
-
-export function parseAgentHandle(value: string): AgentHandle {
-	const [owner, username, ...rest] = value.trim().replace(/^@/, "").toLowerCase().split("/");
-	const parsedOwner = Username.safeParse(owner);
-	const parsedUsername = Username.safeParse(username);
-	if (rest.length > 0 || !parsedOwner.success || !parsedUsername.success) {
-		throw new CliError("Use an agent handle in the form owner/agent.", "invalid_agent_handle");
-	}
-	return {
-		owner: parsedOwner.data,
-		username: parsedUsername.data,
-		handle: `${parsedOwner.data}/${parsedUsername.data}`,
-	};
-}
-
-export function selectAgent(value: string | undefined): void {
-	selectedAgent = value ? parseAgentHandle(value) : undefined;
-}
-
-export function selectedAgentHandle(): AgentHandle | undefined {
-	return selectedAgent;
-}
+export { parseAgentHandle, selectAgent, selectedAgentHandle } from "@/lib/identity";
 
 /** Keep the deadline active for both fetch and subsequent response-body reads. */
 export function withAgentAuthRequestTimeout(
@@ -87,13 +63,12 @@ export function defaultRuntimeName(): string {
 function requireSavedBinding(
 	storage: FileAgentStorage,
 	serverUrl: string,
-	sessionKey: string,
+	target: AgentTarget,
 ): NonNullable<ReturnType<FileAgentStorage["getSession"]>> {
-	const binding = selectedAgent
-		? storage.getIdentity(selectedAgent.handle, serverUrl)
-		: storage.getSession(sessionKey, serverUrl);
+	const binding = storage.getBinding(target, serverUrl);
 	if (binding) return binding;
-	if (selectedAgent) {
+	if (target.kind === "named-agent") {
+		const selectedAgent = target.selected;
 		const available = storage.listIdentities(serverUrl).map(({ handle }) => handle);
 		throw new CliError(
 			`No credentials are saved for ${selectedAgent.handle}. Run \`yello --as ${selectedAgent.handle} login\`.`,
@@ -111,30 +86,25 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 }
 
-function forgetSavedBinding(storage: FileAgentStorage, serverUrl: string, sessionKey: string): void {
-	if (selectedAgent) storage.deleteIdentity(selectedAgent.handle, serverUrl);
-	else storage.deleteSession(sessionKey, serverUrl);
-}
-
-function assertSelectedIdentity(agent: AgentSelf): void {
-	if (!selectedAgent || agent.handle === selectedAgent.handle) return;
+function assertSelectedIdentity(agent: AgentSelf, target: AgentTarget): void {
+	if (target.kind !== "named-agent" || agent.handle === target.selected.handle) return;
 	throw new CliError(
-		`Saved credentials for ${selectedAgent.handle} resolve to ${agent.handle}.`,
+		`Saved credentials for ${target.selected.handle} resolve to ${agent.handle}.`,
 		"identity_mismatch",
 		undefined,
-		{ requested: selectedAgent.handle, actual: agent.handle },
+		{ requested: target.selected.handle, actual: agent.handle },
 	);
 }
 
 export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key: sessionKey } = resolveSessionKey();
-	const binding = requireSavedBinding(storage, serverUrl, sessionKey);
+	const target = resolveAgentTarget();
+	const binding = requireSavedBinding(storage, serverUrl, target);
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
-		forgetSavedBinding(storage, serverUrl, sessionKey);
+		storage.deleteBinding(target, serverUrl, binding.agentId);
 		throw new CliError(
 			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
 			"missing_credentials",
@@ -159,12 +129,17 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 	}
 
 	try {
-		assertSelectedIdentity(agent);
+		assertSelectedIdentity(agent, target);
+		storage.refreshIdentity(target, serverUrl, binding, {
+			handle: agent.handle,
+			name: agent.name,
+			kind: agent.kind,
+			profileId: agent.id,
+		});
 	} catch (error) {
 		auth.destroy();
 		throw error;
 	}
-	storage.setIdentity(agent.handle, binding.agentId, serverUrl, { name: agent.name, kind: agent.kind });
 
 	return {
 		serverUrl,

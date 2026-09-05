@@ -104,6 +104,7 @@ async function loginAgent(input: {
 	});
 	const result = await login.waitForExit(30_000);
 	expect(result.exitCode, result.stderr).toBe(0);
+	expect(existsSync(`${input.client.configDirectory}/credentials.json`)).toBe(false);
 	const final = jsonLines(result.stdout)
 		.map((value) => record(value))
 		.find((line) => line.command === "login");
@@ -193,11 +194,21 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		expect(new Set(workers.map((worker) => worker.handle)).size).toBe(2);
 		expect(new Set(workers.map((worker) => worker.session)).size).toBe(2);
 		for (const worker of workers) {
+			expect(await success(client, ["--as", worker.handle, "login"], "login")).toMatchObject({
+				alreadyAuthorized: true,
+				handle: worker.handle,
+				session: { source: "identity" },
+			});
+			expect(await success(client, ["--as", worker.handle, "whoami"], "whoami")).toMatchObject({
+				identity: "agent",
+				agent: { id: worker.id },
+			});
 			const identity = await success(client, ["whoami", "--agent"], "whoami", {
 				env: { YELLO_AGENT_SESSION: worker.session },
 			});
 			expect(identity).toMatchObject({ agent: { id: worker.id, handle: worker.handle } });
 		}
+		expect(await success(client, ["whoami"], "whoami")).toMatchObject({ identity: "human" });
 		expect(await success(client, ["whoami", "--agent"], "whoami")).toMatchObject({ agent: { id: coordinator.id } });
 		const identities = array((await success(client, ["agent", "list"], "agent.list")).identities).map(
 			(value) => record(value).handle,

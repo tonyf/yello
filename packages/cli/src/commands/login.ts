@@ -2,23 +2,17 @@ import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { persistentAgentBindingMessage, Username } from "@yellobook/server/username";
 import { define } from "gunshi";
 import { revokeRemote } from "@/lib/agent-revocation";
-import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
+import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
 import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { type AgentTarget, resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
-import {
-	createAgentAuthClient,
-	defaultRuntimeName,
-	getServerUrl,
-	openUrl,
-	selectedAgentHandle,
-	WORKFLOW_CAPABILITIES,
-} from "@/lib/runtime";
+import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
 const defaultCapabilities = new Set<string>(WORKFLOW_CAPABILITIES);
 
@@ -79,12 +73,10 @@ export type LoginFlags = {
 type LoginContext = {
 	command: string;
 	emit: boolean;
-	enforceSelectedAgent: boolean;
+	target: AgentTarget;
 	flags: LoginFlags;
 	serverUrl: string;
 	storage: FileAgentStorage;
-	sessionKey: string;
-	sessionSource: string;
 	capabilities: string[];
 	requireFrictionless: boolean;
 };
@@ -111,10 +103,7 @@ type PendingRegistration = {
 	agentId: string | null;
 };
 
-type SavedLogin = {
-	agentId: string;
-	approvalExpiresAt?: string;
-};
+type SavedLogin = NonNullable<ReturnType<FileAgentStorage["getSession"]>>;
 
 type PendingReplacementReason = "approval_expired" | "approval_pending" | "missing_expiry";
 
@@ -192,19 +181,20 @@ function assertRequestedCapabilities(
 	});
 }
 
-function matchesSelectedAgent(agent: AgentSelf): boolean {
-	const selected = selectedAgentHandle();
-	return !selected || agent.handle === selected.handle;
+function assertNamedIdentity(context: LoginContext, agent: AgentSelf): void {
+	if (context.target.kind !== "named-agent" || agent.handle === context.target.selected.handle) return;
+	throw new CliError(
+		`Saved or approved credentials resolve to ${agent.handle}, not ${context.target.selected.handle}.`,
+		"identity_mismatch",
+	);
 }
 
-function matchesLoginTarget(agent: AgentSelf, profile?: string): boolean {
-	return (!profile || agent.username === profile) && matchesSelectedAgent(agent);
-}
-
-function assertSelectedAgent(agent: AgentSelf): void {
-	const selected = selectedAgentHandle();
-	if (!selected || agent.handle === selected.handle) return;
-	throw new CliError(`The approved runtime was bound to ${agent.handle}, not ${selected.handle}.`, "profile_mismatch");
+function namedAuthorizationRequired(context: LoginContext): CliError {
+	const handle = context.target.kind === "named-agent" ? context.target.selected.handle : "this agent";
+	return new CliError(
+		`No usable credentials are saved for ${handle}. For an existing persistent profile, authorize it with --profile. For an ephemeral agent, create a new identity with yello agent create or yello login --agent in a new session.`,
+		"agent_authorization_required",
+	);
 }
 
 function printAuthorized(
@@ -213,15 +203,17 @@ function printAuthorized(
 	grantedCapabilities: string[],
 	alreadyAuthorized: boolean,
 ): AgentLoginResult {
-	const { flags, serverUrl, sessionSource } = context;
+	const { flags, serverUrl } = context;
 	const data: AgentLoginResult = {
 		identity: "agent" as const,
 		authorized: true,
 		alreadyAuthorized,
 		handle: agent.handle,
 		session: {
-			source: sessionSource,
-			...(flags.session ? { requiredEnvironment: { YELLO_AGENT_SESSION: flags.session } } : {}),
+			source: context.target.source,
+			...(flags.session && context.target.kind === "agent-session"
+				? { requiredEnvironment: { YELLO_AGENT_SESSION: flags.session } }
+				: {}),
 		},
 		agent,
 		capabilities: grantedCapabilities,
@@ -230,7 +222,8 @@ function printAuthorized(
 	if (flags.pretty) {
 		const status = alreadyAuthorized ? "Already authorized" : "Authorized";
 		console.log(`${green("✓")} ${status} as ${bold(agent.name)} (${agent.username})`);
-		if (flags.session) console.log(`For later commands: export YELLO_AGENT_SESSION=${flags.session}`);
+		if (flags.session && context.target.kind === "agent-session")
+			console.log(`For later commands: export YELLO_AGENT_SESSION=${flags.session}`);
 		return data;
 	}
 	printDocument(success(context.command, data, { serverUrl, agentId: agent.id }));
@@ -296,10 +289,63 @@ async function replacePendingLogin(
 		try {
 			await context.storage.deleteAgentConnection(agentId);
 		} finally {
-			context.storage.deleteSession(context.sessionKey, context.serverUrl);
+			context.storage.deleteBinding(context.target, context.serverUrl, agentId);
 		}
 	}
 	printPendingReplacement(context, agentId, reason, remoteRevocation);
+}
+
+async function savedAgentIsActive(
+	context: LoginContext,
+	agentId: string,
+	status: string,
+	binding: SavedLogin,
+): Promise<boolean> {
+	if (status === "pending") {
+		if (context.target.kind === "named-agent") throw namedAuthorizationRequired(context);
+		await replacePendingLogin(context, agentId, pendingReplacementReason(binding));
+		return false;
+	}
+	if (!TERMINAL_AGENT_STATUSES.has(status)) return true;
+	if (context.target.kind === "agent-session") await context.storage.deleteAgentConnection(agentId);
+	return false;
+}
+
+async function savedProfile(context: LoginContext, api: YelloApi): Promise<AgentSelf | null> {
+	try {
+		return await waitForProfile(api, false);
+	} catch (error) {
+		if (context.flags.profile && isUnauthorizedProfileLookup(error)) return null;
+		throw error;
+	}
+}
+
+async function reuseActiveAgent(
+	context: LoginContext,
+	binding: SavedLogin,
+	auth: ReturnType<typeof createAgentAuthClient>,
+	grantedCapabilities: string[],
+): Promise<AgentLoginResult | null> {
+	const api = new YelloApi(context.serverUrl, auth, binding.agentId);
+	const profileTarget = context.flags.profile ? await savedProfile(context, api) : undefined;
+	if (profileTarget === null) return null;
+	if (profileTarget) assertNamedIdentity(context, profileTarget);
+	if (profileTarget && profileTarget.username !== context.flags.profile) return null;
+	assertRequestedCapabilities(
+		context.target.kind === "named-agent" && !context.flags.capability?.length ? [] : context.capabilities,
+		grantedCapabilities,
+		binding.agentId,
+		"The saved agent does not have every requested capability. Log out the selected agent, then authorize the required capabilities.",
+	);
+	const agent = profileTarget ?? (await waitForProfile(api, false));
+	assertNamedIdentity(context, agent);
+	context.storage.refreshIdentity(context.target, context.serverUrl, binding, {
+		handle: agent.handle,
+		name: agent.name,
+		kind: agent.kind,
+		profileId: agent.id,
+	});
+	return printAuthorized(context, agent, grantedCapabilities, true);
 }
 
 async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Promise<AgentLoginResult | null> {
@@ -307,39 +353,11 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 	const auth = createAgentAuthClient(context.storage, {}, context.serverUrl);
 	try {
 		const status = await waitForReadiness(() => auth.agentStatus(agentId), isAgentAuthenticationRace);
-		if (status.status === "pending") {
-			await replacePendingLogin(context, agentId, pendingReplacementReason(binding));
-			return null;
-		}
-		if (TERMINAL_AGENT_STATUSES.has(status.status)) {
-			await context.storage.deleteAgentConnection(agentId);
-			return null;
-		}
-		const api = new YelloApi(context.serverUrl, auth, agentId);
-		let profileTarget: AgentSelf | null = null;
-		if (context.flags.profile) {
-			try {
-				profileTarget = await waitForProfile(api, false);
-			} catch (error) {
-				if (isUnauthorizedProfileLookup(error)) return null;
-				throw error;
-			}
-		}
-		const grantedCapabilities = activeCapabilities(status.agent_capability_grants);
-		assertRequestedCapabilities(
-			context.capabilities,
-			grantedCapabilities,
-			agentId,
-			"The saved agent does not have every requested capability. Run `yello logout --agent`, then log in again to request a different grant set.",
-		);
-		const agent = profileTarget ?? (await waitForProfile(api, false));
-		if (!matchesLoginTarget(agent, context.flags.profile)) return null;
-		context.storage.setSession(context.sessionKey, agentId, context.serverUrl);
-		context.storage.setIdentity(agent.handle, agentId, context.serverUrl, { name: agent.name, kind: agent.kind });
-		return printAuthorized(context, agent, grantedCapabilities, true);
+		if (!(await savedAgentIsActive(context, agentId, status.status, binding))) return null;
+		return await reuseActiveAgent(context, binding, auth, activeCapabilities(status.agent_capability_grants));
 	} catch (error) {
 		if (!isInvalidSavedAgent(error)) throw error;
-		await context.storage.deleteAgentConnection(agentId);
+		if (context.target.kind === "agent-session") await context.storage.deleteAgentConnection(agentId);
 		return null;
 	} finally {
 		auth.destroy();
@@ -347,21 +365,22 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 }
 
 async function reuseSavedLogin(context: LoginContext): Promise<AgentLoginResult | null> {
-	const existing = context.storage.getSession(context.sessionKey, context.serverUrl);
+	const existing = context.storage.getBinding(context.target, context.serverUrl);
 	if (!existing) return null;
 	const connection = await context.storage.getAgentConnection(existing.agentId);
 	const reused = connection ? await inspectSavedAgent(context, existing) : null;
-	if (!reused && !context.flags.profile) context.storage.deleteSession(context.sessionKey, context.serverUrl);
+	if (!reused && !context.flags.profile && context.target.kind === "agent-session")
+		context.storage.deleteBinding(context.target, context.serverUrl, existing.agentId);
 	return reused;
 }
 
 async function discardStagedRegistration(context: LoginContext): Promise<void> {
-	const staged = context.storage.getRegistration(context.sessionKey, context.serverUrl);
+	const staged = context.storage.getRegistration(context.target.key, context.serverUrl);
 	if (!staged) return;
 	try {
 		await revokeRemote(context.storage, staged.agentId);
 	} finally {
-		context.storage.abortRegistration(context.sessionKey, staged.agentId, context.serverUrl);
+		context.storage.abortRegistration(context.target.key, staged.agentId, context.serverUrl);
 	}
 }
 
@@ -369,7 +388,7 @@ function stagePendingApproval(context: LoginContext, pending: PendingRegistratio
 	const registeredAgentId = context.storage.lastSetAgentId;
 	if (!registeredAgentId) return;
 	pending.agentId = registeredAgentId;
-	context.storage.stageRegistration(context.sessionKey, registeredAgentId, context.serverUrl, {
+	context.storage.stageRegistration(context.target.key, registeredAgentId, context.serverUrl, {
 		approvalExpiresAt: approvalExpiration(info),
 	});
 }
@@ -421,14 +440,14 @@ async function cleanUpFailedRegistration(
 ): Promise<void> {
 	const failedAgentId = error instanceof AgentAuthSDKError ? (error.agentId ?? pending.agentId) : pending.agentId;
 	if (!failedAgentId || !isTerminalRegistrationError(error)) return;
-	context.storage.abortRegistration(context.sessionKey, failedAgentId, context.serverUrl);
+	context.storage.abortRegistration(context.target.key, failedAgentId, context.serverUrl);
 }
 
 async function prepareFrictionlessLogin(
 	context: LoginContext,
 	host: Awaited<ReturnType<FileAgentStorage["ensureHostIdentity"]>>,
 	runtimeName: string,
-): Promise<boolean> {
+): Promise<(() => void) | null> {
 	const frictionless =
 		!context.flags.profile && hasExactDefaultCapabilities(context.capabilities)
 			? await prepareAgentHost({
@@ -437,7 +456,7 @@ async function prepareFrictionlessLogin(
 					name: runtimeName,
 					capabilities: context.capabilities,
 				})
-			: false;
+			: null;
 	if (context.requireFrictionless && !frictionless) {
 		throw new CliError(
 			"Creating this agent requires an active human login and the default capability set.",
@@ -468,7 +487,7 @@ function assertConnectedProfile(context: LoginContext, agent: AgentSelf): void {
 	if (context.flags.profile && agent.username !== context.flags.profile) {
 		throw new CliError("The approved runtime was bound to a different persistent profile.", "profile_mismatch");
 	}
-	if (context.enforceSelectedAgent) assertSelectedAgent(agent);
+	assertNamedIdentity(context, agent);
 }
 
 async function revokeDisplacedAgent(
@@ -486,7 +505,8 @@ async function revokeDisplacedAgent(
 
 async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult> {
 	const pending: PendingRegistration = { agentId: null };
-	const displaced = context.storage.getSession(context.sessionKey, context.serverUrl);
+	let releaseBootstrap: (() => void) | null = null;
+	const displaced = context.storage.getBinding(context.target, context.serverUrl);
 	const auth = createAgentAuthClient(
 		context.storage,
 		{ onApprovalRequired: approvalRequiredHandler(context, pending) },
@@ -496,7 +516,8 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 		const { provider } = await preflightLoginCapabilities(auth, context.serverUrl, context.capabilities);
 		const host = await context.storage.ensureHostIdentity();
 		const runtimeName = context.flags.name?.trim() || defaultRuntimeName();
-		const frictionless = await prepareFrictionlessLogin(context, host, runtimeName);
+		releaseBootstrap = await prepareFrictionlessLogin(context, host, runtimeName);
+		const frictionless = releaseBootstrap !== null;
 		const connected = await auth.connectAgent({
 			provider,
 			mode: "delegated",
@@ -507,7 +528,7 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 			...(context.flags.reason?.trim() ? { reason: context.flags.reason.trim() } : {}),
 		});
 		pending.agentId = connected.agentId;
-		context.storage.stageRegistration(context.sessionKey, connected.agentId, context.serverUrl);
+		context.storage.stageRegistration(context.target.key, connected.agentId, context.serverUrl);
 		const grantedCapabilities = activeCapabilities(connected.capabilityGrants);
 		assertRequestedCapabilities(
 			context.capabilities,
@@ -516,10 +537,13 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 			"The approved agent does not have every requested capability.",
 		);
 		await bootstrapFrictionlessAgent(context, auth, connected.agentId, runtimeName, frictionless);
+		releaseBootstrap?.();
+		releaseBootstrap = null;
 		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId), true);
 		assertConnectedProfile(context, agent);
-		context.storage.commitRegistration(context.sessionKey, connected.agentId, context.serverUrl);
-		context.storage.setIdentity(agent.handle, connected.agentId, context.serverUrl, {
+		context.storage.commitRegistration(context.target.key, connected.agentId, context.serverUrl, displaced, {
+			handle: agent.handle,
+			profileId: agent.id,
 			name: agent.name,
 			kind: agent.kind,
 		});
@@ -529,6 +553,7 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 		await cleanUpFailedRegistration(context, pending, error);
 		throw error;
 	} finally {
+		releaseBootstrap?.();
 		auth.destroy();
 	}
 }
@@ -540,6 +565,24 @@ type AgentLoginOptions = {
 	requireFrictionless?: boolean;
 	sessionOverride?: string;
 };
+
+function namedLoginFlags(
+	flags: LoginFlags,
+	target: AgentTarget,
+	storage: FileAgentStorage,
+	serverUrl: string,
+): LoginFlags {
+	if (target.kind !== "named-agent") return flags;
+	if (flags.profile && flags.profile !== target.selected.username)
+		throw new CliError("--profile must match the agent selected by --as.", "invalid_arguments");
+	const saved = storage.getBinding(target, serverUrl);
+	if (saved?.kind === "ephemeral" && flags.profile)
+		throw new CliError(
+			"An ephemeral agent cannot be rebound as a persistent profile. Create a new agent identity.",
+			"invalid_arguments",
+		);
+	return saved?.kind === "persistent" ? { ...flags, profile: target.selected.username } : flags;
+}
 
 export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOptions = {}): Promise<AgentLoginResult> {
 	let normalizedFlags = flags;
@@ -558,26 +601,27 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	}
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key: sessionKey, source: sessionSource } = resolveSessionKey(
+	const target = resolveAgentTarget(
 		options.sessionOverride ?? normalizedFlags.session,
+		options.enforceSelectedAgent ?? true,
 	);
+	normalizedFlags = namedLoginFlags(normalizedFlags, target, storage, serverUrl);
 	const context: LoginContext = {
 		command: options.command ?? "login",
 		emit: options.emit ?? true,
-		enforceSelectedAgent: options.enforceSelectedAgent ?? true,
+		target,
 		flags: normalizedFlags,
 		serverUrl,
 		storage,
-		sessionKey,
-		sessionSource,
 		capabilities: resolveCapabilities(flags.capability),
 		requireFrictionless: options.requireFrictionless ?? false,
 	};
-	const releaseLoginLease = acquireLoginLease(sessionKey, serverUrl);
+	const releaseLoginLease = acquireLoginLease(target.key, serverUrl);
 	try {
 		await discardStagedRegistration(context);
 		const reused = await reuseSavedLogin(context);
 		if (reused) return reused;
+		if (target.kind === "named-agent" && !normalizedFlags.profile) throw namedAuthorizationRequired(context);
 		return await connectNewAgent(context);
 	} finally {
 		releaseLoginLease();
@@ -730,10 +774,10 @@ function assertLoginFlags(flags: LoginFlags): void {
 }
 
 async function runLogin(flags: LoginFlags): Promise<void> {
-	const selected = selectedAgentHandle();
-	const normalized = selected ? { ...flags, agent: true, profile: selected.username } : flags;
+	const agent = resolveCommandIdentity(flags.agent) === "agent";
+	const normalized = { ...flags, agent };
 	assertLoginFlags(normalized);
-	if (normalized.agent) {
+	if (agent) {
 		await runAgentLogin(normalized);
 		return;
 	}

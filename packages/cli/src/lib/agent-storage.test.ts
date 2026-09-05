@@ -131,7 +131,12 @@ describe("agent credential storage", () => {
 
 			await storage.setAgentConnection(candidate.agentId, candidate);
 			storage.stageRegistration("default", candidate.agentId, "https://example.test");
-			storage.commitRegistration("default", candidate.agentId, "https://example.test");
+			storage.commitRegistration(
+				"default",
+				candidate.agentId,
+				"https://example.test",
+				storage.getSession("default", "https://example.test"),
+			);
 			expect(storage.getRegistration("default", "https://example.test")).toBeNull();
 			expect(storage.getSession("default", "https://example.test")?.agentId).toBe(candidate.agentId);
 			expect(await storage.getAgentConnection(current.agentId)).not.toBeNull();
@@ -193,6 +198,75 @@ describe("agent credential storage", () => {
 			const [one, two] = await Promise.all([first.ensureHostIdentity(), second.ensureHostIdentity()]);
 			expect(one.keypair.publicKey.kid).toBe(two.keypair.publicKey.kid);
 			expect((await first.getHostIdentity())?.keypair.publicKey.kid).toBe(one.keypair.publicKey.kid);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("credential replacement conflicts", () => {
+	for (const change of ["replace", "logout"] as const)
+		test(`registration cannot overwrite a concurrent ${change}`, async () => {
+			const root = mkdtempSync(join(tmpdir(), "yello-commit-conflict-"));
+			try {
+				const storage = new FileAgentStorage(join(root, "state.json"));
+				const server = "https://example.test";
+				for (const id of ["old", "candidate", "other"])
+					await storage.setAgentConnection(id, await fixtureConnection(id));
+				storage.setSession("default", "old", server);
+				const expected = storage.getSession("default", server);
+				storage.stageRegistration("default", "candidate", server);
+				if (change === "replace") storage.setSession("default", "other", server);
+				else await storage.deleteAgentConnection("old");
+				expect(() => storage.commitRegistration("default", "candidate", server, expected)).toThrow(
+					"target changed",
+				);
+				expect(storage.getSession("default", server)?.agentId ?? null).toBe(change === "replace" ? "other" : null);
+				expect(storage.getRegistration("default", server)?.agentId).toBe("candidate");
+				expect(await storage.getAgentConnection("other")).not.toBeNull();
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
+
+	test("a delayed lookup cannot restore a logged-out identity", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-refresh-conflict-"));
+		try {
+			const storage = new FileAgentStorage(join(root, "state.json"));
+			const server = "https://example.test";
+			await storage.setAgentConnection("worker", await fixtureConnection("worker"));
+			storage.setSession("default", "worker", server);
+			const expected = storage.getSession("default", server);
+			if (!expected) throw new Error("Missing fixture binding");
+			await storage.deleteAgentConnection("worker");
+			expect(() =>
+				storage.refreshIdentity({ kind: "agent-session", key: "default", source: "default" }, server, expected, {
+					handle: "alice/worker",
+				}),
+			).toThrow("credentials changed");
+			expect(storage.getIdentity("alice/worker", server)).toBeNull();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("refreshing a renamed profile removes its old handle without changing session assignments", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-handle-refresh-"));
+		try {
+			const storage = new FileAgentStorage(join(root, "state.json"));
+			const server = "https://example.test";
+			await storage.setAgentConnection("worker", await fixtureConnection("worker"));
+			storage.setIdentity("alice/old-name", "worker", server, { profileId: "profile-worker" });
+			storage.setSession("default", "worker", server);
+			const expected = storage.getSession("default", server);
+			if (!expected) throw new Error("Missing fixture binding");
+			storage.refreshIdentity({ kind: "agent-session", key: "default", source: "default" }, server, expected, {
+				handle: "alice/new-name",
+				profileId: "profile-worker",
+			});
+			expect(storage.getIdentity("alice/old-name", server)).toBeNull();
+			expect(storage.getIdentity("alice/new-name", server)?.profileId).toBe("profile-worker");
+			expect(storage.getSession("default", server)).toEqual(expected);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

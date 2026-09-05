@@ -1295,6 +1295,9 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(storage.getSession("explicit:worker-1", serverUrl)).toMatchObject({ agentId: "auth-new" });
 		expect(storage.getSession("explicit:worker-1", serverUrl)?.approvalExpiresAt).toBeUndefined();
+		expect(existsSync(join(configDir, "credentials.json"))).toBe(false);
+		expect(await storage.getHostIdentity()).not.toBeNull();
+		expect(await storage.getAgentConnection("auth-new")).not.toBeNull();
 	});
 
 	test("login waits for agent authentication to become ready after approval", async () => {
@@ -2175,3 +2178,180 @@ async function readOneLineAndClose(stream: ReadableStream<Uint8Array>, timeoutMs
 		reader.releaseLock();
 	}
 }
+
+async function namedIdentityFixture(options: { human?: boolean; expired?: boolean; mismatch?: boolean } = {}) {
+	const requests: string[] = [];
+	const workerUsername = options.mismatch ? "another-worker" : "worker";
+	const workerStatus = options.expired ? "expired" : "active";
+	const serverUrl = await fixtureServer(async (request) => {
+		const url = new URL(request.url);
+		requests.push(url.pathname);
+		if (url.pathname === "/api/auth/agent/status")
+			return json({
+				agent_id: url.searchParams.get("agent_id"),
+				host_id: "host-self",
+				name: "Worker",
+				mode: "delegated",
+				status: workerStatus,
+				agent_capability_grants: [{ capability: "profile:read", status: "active" }],
+			});
+		if (url.pathname === "/api/agents/self")
+			return json({
+				...profile("profile-worker"),
+				username: workerUsername,
+				handle: `alice/${workerUsername}`,
+				agentAuthId: "auth-worker",
+			});
+		if (url.pathname === "/api/auth/agent/revoke" || url.pathname === "/api/auth/sign-out")
+			return json({ success: true });
+		if (url.pathname === "/api/auth/get-session") return json(humanSession());
+		return json({ error: "unexpected_request" }, 500);
+	});
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	const coordinator = await storage.getAgentConnection("auth-self");
+	if (!coordinator) throw new Error("Missing fixture coordinator");
+	await storage.setAgentConnection("auth-worker", {
+		...coordinator,
+		agentId: "auth-worker",
+		capabilityGrants: [{ capability: "profile:read", status: "active" }],
+	});
+	storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { kind: "ephemeral" });
+	storage.setIdentity("alice/worker", "auth-worker", serverUrl, { kind: "ephemeral" });
+	storage.setSession("explicit:worker-session", "auth-worker", serverUrl);
+	const human = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+	if (options.human)
+		human.set(serverUrl, {
+			accessToken: "human-token",
+			tokenType: "Bearer",
+			expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+		});
+	return { storage, human, serverUrl, requests, env: { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl } };
+}
+
+describe("identity selection contract", () => {
+	test("named login reuses limited worker grants and preserves human and coordinator bindings", async () => {
+		const f = await namedIdentityFixture({ human: true });
+		const human = f.human.get(f.serverUrl);
+		const coordinator = f.storage.getSession("default", f.serverUrl);
+		const workerSession = f.storage.getSession("explicit:worker-session", f.serverUrl);
+		const result = await runCli(["--as", "alice/worker", "login", "--session", "ignored"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data).toMatchObject({
+			alreadyAuthorized: true,
+			handle: "alice/worker",
+			session: { source: "identity" },
+		});
+		expect(JSON.parse(result.stdout).data.session.requiredEnvironment).toBeUndefined();
+		expect(f.storage.getSession("default", f.serverUrl)).toEqual(coordinator);
+		expect(f.storage.getSession("explicit:worker-session", f.serverUrl)).toEqual(workerSession);
+		expect(f.storage.getSession("explicit:ignored", f.serverUrl)).toBeNull();
+		expect(f.human.get(f.serverUrl)).toEqual(human);
+		expect(f.requests).toEqual(["/api/auth/agent/status", "/api/agents/self"]);
+	});
+
+	for (const human of [false, true])
+		test(`named whoami selects worker with human login ${human}`, async () => {
+			const f = await namedIdentityFixture({ human });
+			const result = await runCli(["--as", "alice/worker", "whoami"], f.env);
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(JSON.parse(result.stdout).data).toMatchObject({ identity: "agent", agent: { handle: "alice/worker" } });
+			expect(f.requests).not.toContain("/api/auth/get-session");
+		});
+
+	for (const scenario of ["expired", "mismatch"] as const)
+		test(`named login preserves credentials on ${scenario}`, async () => {
+			const f = await namedIdentityFixture({ human: true, [scenario]: true });
+			const before = readFileSync(f.storage.file, "utf8");
+			const human = f.human.get(f.serverUrl);
+			const result = await runCli(["--as", "alice/worker", "login"], f.env);
+			expect(result.exitCode).toBe(1);
+			expect(JSON.parse(result.stderr).error.code).toBe(
+				scenario === "expired" ? "agent_authorization_required" : "identity_mismatch",
+			);
+			expect({ ...JSON.parse(readFileSync(f.storage.file, "utf8")), updatedAt: null }).toEqual({
+				...JSON.parse(before),
+				updatedAt: null,
+			});
+			expect(f.human.get(f.serverUrl)).toEqual(human);
+			expect(f.requests).not.toContain("/api/auth/agent/register");
+		});
+
+	test("unknown handles do not become persistent profile requests", async () => {
+		const f = await namedIdentityFixture();
+		const result = await runCli(["--as", "alice/unknown", "login"], f.env);
+		expect(result.exitCode).toBe(1);
+		expect(JSON.parse(result.stderr).error.code).toBe("agent_authorization_required");
+		expect(f.requests).toEqual([]);
+		expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-self");
+	});
+
+	test("named logout revokes only the worker and preserves human credentials", async () => {
+		const f = await namedIdentityFixture({ human: true });
+		const human = f.human.get(f.serverUrl);
+		const result = await runCli(["--as", "alice/worker", "logout"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data).toMatchObject({
+			identity: "agent",
+			handle: "alice/worker",
+			loggedOut: true,
+		});
+		expect(await f.storage.getAgentConnection("auth-worker")).toBeNull();
+		expect(f.storage.getSession("explicit:worker-session", f.serverUrl)).toBeNull();
+		expect(await f.storage.getAgentConnection("auth-self")).not.toBeNull();
+		expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-self");
+		expect(f.human.get(f.serverUrl)).toEqual(human);
+		expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
+	});
+
+	test("human logout preserves all agent credentials", async () => {
+		const f = await namedIdentityFixture({ human: true });
+		const before = readFileSync(f.storage.file, "utf8");
+		const result = await runCli(["logout"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(f.human.get(f.serverUrl)).toBeNull();
+		expect({ ...JSON.parse(readFileSync(f.storage.file, "utf8")), updatedAt: null }).toEqual({
+			...JSON.parse(before),
+			updatedAt: null,
+		});
+	});
+
+	for (const approved of [true, false])
+		test(`explicit named profile authorization preserves coordinator (approved: ${approved})`, async () => {
+			let serverUrl = "";
+			const server = Bun.serve({
+				port: 0,
+				fetch(request) {
+					if (!approved && new URL(request.url).pathname === "/api/auth/agent/register")
+						return json({ code: "registration_denied", message: "Denied" }, 403);
+					return handleSuccessfulLoginFixture(request, serverUrl, [], "research-agent");
+				},
+			});
+			serverUrl = `http://127.0.0.1:${server.port}`;
+			cleanup.push(() => server.stop(true));
+			const configDir = fixtureDir();
+			const storage = await seedAgent(configDir, serverUrl);
+			const before = storage.getSession("default", serverUrl);
+			const result = await runCli(["--as", "alice/research-agent", "login", "--profile", "research-agent"], {
+				YELLO_CONFIG_DIR: configDir,
+				YELLO_SERVER_URL: serverUrl,
+			});
+			expect(result.exitCode, result.stderr).toBe(approved ? 0 : 1);
+			expect(storage.getSession("default", serverUrl)).toEqual(before);
+			expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
+			expect(storage.getIdentity("alice/research-agent", serverUrl)?.agentId ?? null).toBe(
+				approved ? "auth-new" : null,
+			);
+		});
+});
+
+test("named persistent login rejects mismatched saved credentials without attempting replacement", async () => {
+	const f = await namedIdentityFixture({ mismatch: true, human: true });
+	f.storage.setIdentity("alice/worker", "auth-worker", f.serverUrl, { kind: "persistent" });
+	const result = await runCli(["--as", "alice/worker", "login"], f.env);
+	expect(result.exitCode).toBe(1);
+	expect(JSON.parse(result.stderr).error.code).toBe("identity_mismatch");
+	expect(f.requests).not.toContain("/api/auth/agent/register");
+	expect(await f.storage.getAgentConnection("auth-worker")).not.toBeNull();
+	expect(await f.storage.getAgentConnection("auth-self")).not.toBeNull();
+});

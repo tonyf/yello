@@ -35,6 +35,7 @@ async function fixture(
 		expiredHuman?: boolean;
 		wrongOwner?: boolean;
 		expiredParent?: boolean;
+		delayRegistration?: boolean;
 	} = {},
 ) {
 	const configDir = mkdtempSync(join(tmpdir(), "yello-creation-"));
@@ -127,6 +128,7 @@ async function fixture(
 			const subject = token?.includes(".")
 				? JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub
 				: undefined;
+			if (options.delayRegistration && url.pathname === "/api/auth/agent/register") await Bun.sleep(100);
 			const authentication = authenticationResponse(url.pathname, subject, body ?? {});
 			if (authentication) return authentication;
 			if (url.pathname.startsWith("/api/profiles/alice/"))
@@ -290,4 +292,33 @@ describe("recoverable swarm creation", () => {
 		expect(JSON.parse(result.stderr).error.code).toBe("auth_expired");
 		expect(f.requests.every((request) => request.path === "/api/agents/self")).toBe(true);
 	});
+});
+
+test("concurrent worker provisioning serializes host defaults and preserves human and coordinator", async () => {
+	const f = await fixture({ delayRegistration: true });
+	const human = new FileHumanCredentialStorage(join(f.configDir, "credentials.json"));
+	const originalHuman = human.get(f.serverUrl);
+	const originalCoordinator = f.storage.getSession("default", f.serverUrl);
+	const results = await Promise.all([
+		f.run(["agent", "create", "--name", "Worker one", "--username", "worker-one"]),
+		f.run(["agent", "create", "--name", "Worker two", "--username", "worker-two"]),
+	]);
+	for (const result of results) {
+		expect(result.exitCode, result.stderr).toBe(0);
+		const data = JSON.parse(result.stdout).data;
+		expect(
+			f.storage.getSession(`explicit:${data.session.requiredEnvironment.YELLO_AGENT_SESSION}`, f.serverUrl)?.agentId,
+		).toBe(data.agent.agentAuthId);
+	}
+	const stages = f.requests
+		.map(({ path }) => path)
+		.filter((path) =>
+			["/api/auth/host/create", "/api/auth/agent/register", "/api/agents/ephemeral/bootstrap"].includes(path),
+		);
+	expect(stages).toEqual(
+		Array(2).fill(["/api/auth/host/create", "/api/auth/agent/register", "/api/agents/ephemeral/bootstrap"]).flat(),
+	);
+	expect(human.get(f.serverUrl)).toEqual(originalHuman);
+	expect(f.storage.getSession("default", f.serverUrl)).toEqual(originalCoordinator);
+	expect(f.workers.size).toBe(2);
 });

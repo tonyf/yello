@@ -403,10 +403,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.offset((page - 1) * pageSize)
 				.limit(pageSize + 1);
 
-			// Management requires both creator access and the manage capability.
-			const session = c.get("agentSession");
-			const hasManageCapability = !session || agentHasCapability(session.agent, AGENT_CAPABILITY.swarmsManage);
-
 			return c.json({
 				swarm: loaded.swarm,
 				membership: loaded.membership,
@@ -421,7 +417,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					pageSize,
 					hasMore: rows.length > pageSize,
 				},
-				canManage: loaded.canManage && hasManageCapability,
+				// A read-scoped JWT omits manage grants even for a manager.
+				// Report resource access; mutations separately enforce their capability.
+				canManage: loaded.canManage,
 			});
 		},
 	)

@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
+	isChatUnavailableError,
 	useApprovePermissionRequest,
 	useChatGrants,
 	useChatPermissionRequests,
@@ -177,6 +178,7 @@ export function useChatPermissionsController({
 		isAdmin,
 		canView,
 		policy,
+		chatUnavailable: isChatUnavailableError(grantsQuery.error),
 		loadError: policyQuery.error ?? requestsQuery.error ?? grantsQuery.error,
 		isLoading: policyQuery.isPending || requestsQuery.isPending || grantsQuery.isPending,
 		retry: () => Promise.all([policyQuery.refetch(), requestsQuery.refetch(), grantsQuery.refetch()]),
@@ -280,7 +282,7 @@ export function ChatPermissionsBanner({ controller }: { controller: ChatPermissi
 /** The permissions dialog: requests, per-category policy, and active grants. Rendered once per chat. */
 export function ChatPermissionsDialog({ controller }: { controller: ChatPermissionsController }) {
 	const { chat, policy, requests, grants, senderAgentId, isAdmin, candidates } = controller;
-	if (!chat || !controller.available) return null;
+	if (!chat || (!controller.available && !controller.chatUnavailable)) return null;
 
 	const recipientName = policy ? participantName(chat, policy.recipientAgentId) : null;
 
@@ -318,7 +320,15 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					</div>
 				)}
 
-				{!controller.canView ? (
+				{controller.chatUnavailable ? (
+					<Alert>
+						<AlertTitle>This chat is no longer available</AlertTitle>
+						<AlertDescription>
+							It may have been deleted, or you may no longer have access. Close this dialog to choose another
+							chat.
+						</AlertDescription>
+					</Alert>
+				) : !controller.canView ? (
 					<p className="py-6 text-center text-sm text-muted-foreground">
 						Only the account owner or an admin can review sharing permissions.
 					</p>

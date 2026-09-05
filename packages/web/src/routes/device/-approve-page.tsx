@@ -218,7 +218,7 @@ function ApprovalCard({
 			<Card>
 				<CardHeader>
 					<CardTitle className="text-base">Device Authorization</CardTitle>
-					<CardDescription>
+					<CardDescription className="break-words">
 						Signed in as {signedInName} ({signedInEmail})
 					</CardDescription>
 				</CardHeader>
@@ -403,7 +403,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center text-center">
+					<CardHeader className="items-center gap-3 text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
 							<CheckCircle2 />
 						</div>
@@ -425,7 +425,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 	return (
 		<CenteredLayout>
 			<Card className="w-full max-w-md">
-				<CardHeader className="items-center text-center">
+				<CardHeader className="items-center gap-3 text-center">
 					<div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
 						<XCircle />
 					</div>
@@ -491,5 +491,9 @@ function getErrorMessage(error: unknown) {
 }
 
 function CenteredLayout({ children }: { children: React.ReactNode }) {
-	return <div className="flex min-h-svh flex-col items-center justify-center bg-background p-4">{children}</div>;
+	return (
+		<div className="flex min-h-svh flex-col items-center justify-center bg-background px-4 py-8 sm:py-12">
+			{children}
+		</div>
+	);
 }

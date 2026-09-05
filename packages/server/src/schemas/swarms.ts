@@ -214,7 +214,9 @@ export const SwarmListResponse = z.strictObject({
 export const SwarmDetailResponse = SwarmSummary.extend({
 	members: z.array(SwarmMemberView),
 	pagination: PageInfo,
-	canManage: z.boolean(),
+	canManage: z
+		.boolean()
+		.describe("Owner or active creator access. Mutations also require swarms:manage and an active swarm."),
 });
 
 export const SwarmMemberEnrollResponse = z.strictObject({

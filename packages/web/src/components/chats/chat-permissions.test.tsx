@@ -19,23 +19,26 @@ import {
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ApiError } from "@/lib/api-client";
 
 // The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
 // approve/deny/revoke calls. useOwnedAgents and the three read hooks are only used by the controller hook,
 // which these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
-const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
+const { agentsState, grantsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
 	agentsState: { data: [] as Array<{ agentId: string }> },
+	grantsState: { error: null as Error | null },
 	approveMutate: vi.fn(),
 	denyMutate: vi.fn(),
 	setPolicyMutate: vi.fn(),
 	revokeMutate: vi.fn(),
 }));
 
-vi.mock("@/lib/queries", () => ({
+vi.mock("@/lib/queries", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/queries")>()),
 	useOwnedAgents: () => ({ data: agentsState.data }),
 	useChatPolicy: () => ({ data: undefined }),
 	useChatPermissionRequests: () => ({ data: undefined }),
-	useChatGrants: () => ({ data: undefined }),
+	useChatGrants: () => ({ data: undefined, error: grantsState.error }),
 	useApprovePermissionRequest: () => ({ mutateAsync: approveMutate, isPending: false, variables: undefined }),
 	useDenyPermissionRequest: () => ({ mutateAsync: denyMutate, isPending: false, variables: undefined }),
 	useSetChatPolicy: () => ({ mutateAsync: setPolicyMutate, isPending: false }),
@@ -132,6 +135,7 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		isAdmin: true,
 		canView: true,
 		policy: POLICY,
+		chatUnavailable: false,
 		loadError: null,
 		isLoading: false,
 		retry: vi.fn(),
@@ -146,6 +150,7 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 
 afterEach(() => {
 	agentsState.data = [];
+	grantsState.error = null;
 	approveMutate.mockReset();
 	denyMutate.mockReset();
 	setPolicyMutate.mockReset();
@@ -153,6 +158,12 @@ afterEach(() => {
 });
 
 describe("useChatPermissionsController", () => {
+	test("recognizes a deleted chat even after its revoked agents leave the inventory", () => {
+		grantsState.error = new ApiError("Chat not found", 404);
+		const { result } = renderHook(() => useChatPermissionsController({ chat: CHAT, currentUserId: "human-owner" }));
+		expect(result.current.chatUnavailable).toBe(true);
+		expect(result.current.canView).toBe(false);
+	});
 	test("requires an explicit sender when the owner manages both chat participants", () => {
 		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
 
@@ -337,6 +348,22 @@ describe("ChatPermissionsBanner", () => {
 });
 
 describe("ChatPermissionsDialog", () => {
+	test("shows an unavailable state without stale permissions or retries after revocation", () => {
+		render(
+			<ChatPermissionsDialog
+				controller={makeController({
+					chatUnavailable: true,
+					available: false,
+					canView: false,
+					loadError: new ApiError("Chat not found", 404),
+				})}
+			/>,
+		);
+		expect(screen.getByRole("alert")).toHaveTextContent("This chat is no longer available");
+		expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+		expect(screen.queryByText("t***@example.com")).not.toBeInTheDocument();
+	});
 	test("shows the pending request with masked preview and context", () => {
 		render(<ChatPermissionsDialog controller={makeController()} />);
 

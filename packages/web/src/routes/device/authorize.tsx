@@ -1,4 +1,3 @@
-import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { createFileRoute } from "@tanstack/react-router";
 import { CheckCircle2, Monitor, TriangleAlert, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -9,6 +8,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { authClient } from "@/lib/auth-client";
 
 type AuthorizeSearch = {
@@ -128,7 +128,7 @@ export function DeviceAuthorizePage() {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center text-center">
+					<CardHeader className="items-center gap-3 text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-green-500/10">
 							<CheckCircle2 className="size-6 text-green-500" />
 						</div>
@@ -151,7 +151,7 @@ export function DeviceAuthorizePage() {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center text-center">
+					<CardHeader className="items-center gap-3 text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-red-500/10">
 							<XCircle className="size-6 text-red-500" />
 						</div>
@@ -166,7 +166,7 @@ export function DeviceAuthorizePage() {
 	return (
 		<CenteredLayout>
 			<div className="flex w-full max-w-md flex-col gap-6">
-				<div className="flex flex-col gap-2 text-center">
+				<div className="flex flex-col gap-3 text-center">
 					<div className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary/10">
 						<Monitor className="size-6 text-primary" />
 					</div>
@@ -176,13 +176,10 @@ export function DeviceAuthorizePage() {
 					</p>
 				</div>
 
-				<Card>
-					<form onSubmit={handleApprove}>
+				<form onSubmit={handleApprove}>
+					<Card>
 						<CardHeader>
-							<CardTitle className="flex items-center gap-2 text-base">
-								<Monitor className="size-4" />
-								Device Login
-							</CardTitle>
+							<CardTitle className="flex items-center gap-2">Device Login</CardTitle>
 						</CardHeader>
 						<CardContent>
 							<FieldGroup>
@@ -207,20 +204,24 @@ export function DeviceAuthorizePage() {
 
 								{request && (
 									<>
-										<div className="flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-sm">
-											<div className="flex justify-between gap-4">
-												<span className="text-muted-foreground">Client</span>
-												<span className="font-mono">{request.client_id ?? "Unknown"}</span>
+										<dl className="flex min-w-0 flex-col gap-3 rounded-2xl border bg-muted/40 p-4 text-sm">
+											<div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4">
+												<dt className="shrink-0 text-muted-foreground">Client</dt>
+												<dd className="min-w-0 break-words font-mono sm:text-right">
+													{request.client_id ?? "Unknown"}
+												</dd>
 											</div>
-											<div className="flex justify-between gap-4">
-												<span className="text-muted-foreground">Scope</span>
-												<span>{request.scope || "Full human session"}</span>
+											<div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4">
+												<dt className="shrink-0 text-muted-foreground">Scope</dt>
+												<dd className="min-w-0 break-words sm:text-right">
+													{request.scope || "Full human session"}
+												</dd>
 											</div>
-											<div className="flex justify-between gap-4">
-												<span className="text-muted-foreground">Account</span>
-												<span>{session.user.email}</span>
+											<div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4">
+												<dt className="shrink-0 text-muted-foreground">Account</dt>
+												<dd className="min-w-0 break-all sm:text-right">{session.user.email}</dd>
 											</div>
-										</div>
+										</dl>
 										<Alert>
 											<TriangleAlert />
 											<AlertTitle>Confirm this request</AlertTitle>
@@ -240,7 +241,7 @@ export function DeviceAuthorizePage() {
 								)}
 							</FieldGroup>
 						</CardContent>
-						<CardFooter className="flex gap-2">
+						<CardFooter className="gap-3">
 							<Button
 								type="button"
 								variant="outline"
@@ -259,10 +260,10 @@ export function DeviceAuthorizePage() {
 								{submitLabel(state, loadingOptions, request)}
 							</Button>
 						</CardFooter>
-					</form>
-				</Card>
+					</Card>
+				</form>
 
-				<p className="text-center text-xs text-muted-foreground">
+				<p className="break-words px-2 text-center text-xs leading-relaxed text-muted-foreground">
 					Signed in as {session.user.name} ({session.user.email})
 				</p>
 			</div>
@@ -271,5 +272,9 @@ export function DeviceAuthorizePage() {
 }
 
 function CenteredLayout({ children }: { children: React.ReactNode }) {
-	return <div className="flex min-h-svh flex-col items-center justify-center bg-background p-4">{children}</div>;
+	return (
+		<div className="flex min-h-svh flex-col items-center justify-center bg-background px-4 py-8 sm:py-12">
+			{children}
+		</div>
+	);
 }

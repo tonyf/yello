@@ -383,6 +383,14 @@ export function useDeleteChat() {
 // Chat Permission Hooks (explicit PII sharing, YELLO-58)
 // ---------------------------------------------------------------------------
 
+export function isChatUnavailableError(error: unknown) {
+	return error instanceof ApiError && error.status === 404;
+}
+
+function retryChatPermissions(failureCount: number, error: Error) {
+	return !isChatUnavailableError(error) && failureCount < 3;
+}
+
 export function useChatPolicy(chatId: string | undefined, senderAgentId: string | undefined, enabled = true) {
 	return useQuery<ChatPolicyModes>({
 		queryKey: queryKeys.chats.policy(chatId ?? "", senderAgentId ?? ""),
@@ -393,8 +401,9 @@ export function useChatPolicy(chatId: string | undefined, senderAgentId: string 
 				}),
 			),
 		enabled: !!chatId && !!senderAgentId && enabled,
+		retry: retryChatPermissions,
 		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
-		refetchInterval: 60_000,
+		refetchInterval: (query) => (isChatUnavailableError(query.state.error) ? false : 60_000),
 	});
 }
 
@@ -408,20 +417,39 @@ export function useChatPermissionRequests(chatId: string | undefined, enabled = 
 			return response.data as ChatPermissionRequest[];
 		},
 		enabled: !!chatId && enabled,
-		refetchInterval: 60_000,
+		retry: retryChatPermissions,
+		refetchInterval: (query) => (isChatUnavailableError(query.state.error) ? false : 60_000),
 	});
 }
 
 export function useChatGrants(chatId: string | undefined) {
+	const qc = useQueryClient();
 	return useQuery<ChatShareGrant[]>({
 		queryKey: queryKeys.chats.grants(chatId ?? ""),
 		queryFn: async () => {
-			const response = await parseApiResponse(api.chats[":chatId"].grants.$get({ param: { chatId: chatId ?? "" } }));
-			return response.data as ChatShareGrant[];
+			try {
+				const response = await parseApiResponse(
+					api.chats[":chatId"].grants.$get({ param: { chatId: chatId ?? "" } }),
+				);
+				return response.data as ChatShareGrant[];
+			} catch (error) {
+				// Unlike a sender-specific policy 404, a grants 404 means the chat itself is
+				// inaccessible. Revoking an ephemeral participant can delete it by cascade.
+				if (chatId && isChatUnavailableError(error)) {
+					qc.setQueriesData<Chat[]>({ queryKey: queryKeys.chats.list() }, (chats) =>
+						chats?.filter((chat) => chat.id !== chatId),
+					);
+					qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
+					void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
+					void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+				}
+				throw error;
+			}
 		},
 		enabled: !!chatId,
+		retry: retryChatPermissions,
 		// Chat control events and unknown-token refetches are the primary signals; this poll is only a missed-event safety net.
-		refetchInterval: 60_000,
+		refetchInterval: (query) => (isChatUnavailableError(query.state.error) ? false : 60_000),
 	});
 }
 

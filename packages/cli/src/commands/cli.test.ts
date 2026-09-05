@@ -568,6 +568,9 @@ describe("CLI 0.2 process contract", () => {
 		expect(loginHelp.stdout).not.toContain("--restart");
 		expect(loginHelp.stdout).toContain("--agent");
 		expect(loginHelp.stdout).toContain("--headless");
+		expect(loginHelp.stdout).toContain("Human login only (no --agent or --as)");
+		expect(loginHelp.stdout).toContain("Agent login only (--agent or --as)");
+		expect(loginHelp.stdout).toContain("closed by default");
 
 		const removedRestart = await runCli(["login", "--restart"]);
 		expect(removedRestart.exitCode).toBe(1);
@@ -717,6 +720,24 @@ describe("CLI 0.2 process contract", () => {
 			expect(result.exitCode).toBe(1);
 			expect(result.stdout).toBe("");
 			expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
+		}
+	});
+
+	test("headless agent login explains both identity selectors and the browser default", async () => {
+		for (const args of [
+			["login", "--agent", "--headless"],
+			["--as", "alice/research-agent", "login", "--headless"],
+		]) {
+			const result = await runCli(args, { YELLO_CONFIG_DIR: fixtureDir() });
+			expect(result.exitCode).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(JSON.parse(result.stderr)).toMatchObject({
+				error: {
+					code: "invalid_arguments",
+					message:
+						"--headless is for human login only (without --agent or --as). Agent login does not open a browser unless --open is passed; omit --headless.",
+				},
+			});
 		}
 	});
 

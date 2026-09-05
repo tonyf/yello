@@ -7,6 +7,9 @@ import {
 	queryKeys,
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
+	useChatGrants,
+	useChatPermissionRequests,
+	useChatPolicy,
 	useChats,
 	useConnectionRequests,
 	useDenyAgentAuthRequest,
@@ -49,9 +52,81 @@ function jsonResponse(body: unknown, status = 200) {
 
 afterEach(() => {
 	fetchMock.mockReset();
+	vi.useRealTimers();
 });
 
 describe("current API queries", () => {
+	test("a grants 404 removes the stale chat and refreshes owner inventories without retries", async () => {
+		const qc = new QueryClient();
+		const listKey = [...queryKeys.chats.list(), "viewer", "owner"];
+		qc.setQueryData(listKey, [{ id: "deleted" }, { id: "retained" }]);
+		qc.setQueryData(queryKeys.chats.detail("deleted", "owner"), { id: "deleted" });
+		qc.setQueryData(queryKeys.agents.list(), []);
+		fetchMock.mockResolvedValue(jsonResponse({ error: "Chat not found" }, 404));
+		const { result } = renderHook(() => useChatGrants("deleted"), { wrapper: wrapperFor(qc) });
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(qc.getQueryData(listKey)).toEqual([{ id: "retained" }]);
+		expect(qc.getQueryState(listKey)?.isInvalidated).toBe(true);
+		expect(qc.getQueryData(queryKeys.chats.detail("deleted", "owner"))).toBeUndefined();
+		expect(qc.getQueryState(queryKeys.agents.list())?.isInvalidated).toBe(true);
+		vi.useFakeTimers();
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(120_000);
+		});
+		expect(fetchMock).toHaveBeenCalledOnce();
+		qc.clear();
+	});
+
+	test("a temporary grants failure retains the chat and retries successfully", async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+		qc.setQueryData(queryKeys.chats.list(), [{ id: "retained" }]);
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ error: "Temporary failure" }, 503))
+			.mockResolvedValueOnce(jsonResponse({ data: [] }));
+		const { result } = renderHook(() => useChatGrants("retained"), { wrapper: wrapperFor(qc) });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(qc.getQueryData(queryKeys.chats.list())).toEqual([{ id: "retained" }]);
+		expect(qc.getQueryState(queryKeys.chats.list())?.isInvalidated).toBe(false);
+		qc.clear();
+	});
+
+	test("a sender policy 404 does not evict an otherwise accessible chat", async () => {
+		const qc = new QueryClient();
+		qc.setQueryData(queryKeys.chats.list(), [{ id: "retained" }]);
+		fetchMock.mockResolvedValue(jsonResponse({ error: "Chat policy not found" }, 404));
+		const { result } = renderHook(() => useChatPolicy("retained", "other-sender"), { wrapper: wrapperFor(qc) });
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(qc.getQueryData(queryKeys.chats.list())).toEqual([{ id: "retained" }]);
+		qc.clear();
+	});
+
+	test("loads all three sharing resources through the expected authenticated endpoints", async () => {
+		fetchMock.mockImplementation(async (input) =>
+			jsonResponse(String(input).endsWith("/policies/sender") ? { policy: null, modes: {} } : { data: [] }),
+		);
+		const { result } = renderHook(
+			() => ({
+				policy: useChatPolicy("chat", "sender"),
+				requests: useChatPermissionRequests("chat"),
+				grants: useChatGrants("chat"),
+			}),
+			{ wrapper },
+		);
+		await waitFor(() => expect(Object.values(result.current).every((query) => query.isSuccess)).toBe(true));
+		for (const path of ["policies/sender", "permission-requests", "grants"]) {
+			expect(fetchMock).toHaveBeenCalledWith(
+				`/api/chats/chat/${path}`,
+				expect.objectContaining({
+					method: "GET",
+					credentials: "include",
+				}),
+			);
+		}
+	});
+
 	test("disabled owned-agent and chat queries make no request", async () => {
 		renderHook(
 			() => {

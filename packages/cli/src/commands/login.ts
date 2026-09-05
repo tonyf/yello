@@ -739,7 +739,7 @@ function assertLoginFlags(flags: LoginFlags): void {
 	if (flags.agent) {
 		if (flags.headless) {
 			throw new CliError(
-				"--headless is only available for human login; omit it or remove --agent.",
+				"--headless is for human login only (without --agent or --as). Agent login does not open a browser unless --open is passed; omit --headless.",
 				"invalid_arguments",
 			);
 		}
@@ -786,8 +786,16 @@ $ yello login --agent --session worker-1`,
 		},
 		reason: { type: "string", description: "Why this runtime needs access" },
 		session: { type: "string", description: "Stable identity key for an unsupported agent harness" },
-		headless: { type: "boolean", description: "Do not open the human authorization page", default: false },
-		open: { type: "boolean", description: "Open the approval page in the default browser", default: false },
+		headless: {
+			type: "boolean",
+			description: "Human login only (no --agent or --as): do not open the authorization page",
+			default: false,
+		},
+		open: {
+			type: "boolean",
+			description: "Agent login only (--agent or --as): open the approval page; closed by default",
+			default: false,
+		},
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => runLogin(flags),

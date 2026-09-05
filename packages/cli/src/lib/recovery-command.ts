@@ -10,6 +10,12 @@ function shellWord(value: string): string {
 }
 
 /** Recovery must target the original credential store and server, even in a new shell. */
-export function recoveryCommand(args: string[], serverUrl: string, configDir = credentialConfigDirectory()): string {
-	return `YELLO_SERVER_URL=${shellWord(serverUrl)} YELLO_CONFIG_DIR=${shellWord(configDir)} yello ${args.map(shellWord).join(" ")}`;
+export function recoveryCommand(
+	args: string[],
+	serverUrl: string,
+	configDir = credentialConfigDirectory(),
+	agentSession?: string,
+): string {
+	const session = agentSession === undefined ? "" : ` YELLO_AGENT_SESSION=${shellWord(agentSession)}`;
+	return `YELLO_SERVER_URL=${shellWord(serverUrl)} YELLO_CONFIG_DIR=${shellWord(configDir)}${session} yello ${args.map(shellWord).join(" ")}`;
 }

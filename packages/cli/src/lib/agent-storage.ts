@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
 	type AgentConnection,
+	type ApprovalInfo,
 	generateKeypair,
 	type HostIdentity,
 	type ProviderConfig,
@@ -42,6 +43,15 @@ type SessionOptions = {
 
 type PendingRegistrationBinding = SessionBinding;
 
+export type ProvisioningAttempt = {
+	name: string;
+	username: string;
+	phase: "ready" | "registering" | "complete" | "cancelled";
+	agentId?: string;
+	approval?: { info: ApprovalInfo; expiresAt: string };
+	identities: IdentityRecord[];
+};
+
 type AgentState = {
 	version: 2;
 	host: HostIdentity | null;
@@ -49,6 +59,7 @@ type AgentState = {
 	providers: Record<string, ProviderConfig>;
 	sessions: Record<string, SessionBinding>;
 	registrations: Record<string, PendingRegistrationBinding>;
+	provisioning: Record<string, ProvisioningAttempt>;
 	updatedAt: string;
 };
 
@@ -60,6 +71,7 @@ function emptyState(): AgentState {
 		providers: {},
 		sessions: {},
 		registrations: {},
+		provisioning: {},
 		updatedAt: new Date(0).toISOString(),
 	};
 }
@@ -195,6 +207,7 @@ export class FileAgentStorage implements Storage {
 	readonly file: string;
 	/** Exact connection most recently written through this adapter instance. */
 	lastSetAgentId: string | null = null;
+	private provisioningTarget?: { key: string; serverUrl: string };
 
 	constructor(file = agentStateFile()) {
 		this.file = file;
@@ -231,10 +244,55 @@ export class FileAgentStorage implements Storage {
 
 	async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
 		this.lastSetAgentId = agentId;
-		this.update((state) => ({
-			...state,
-			connections: { ...state.connections, [agentId]: connection },
-		}));
+		this.update((state) => {
+			const next = { ...state, connections: { ...state.connections, [agentId]: connection } };
+			const target = this.provisioningTarget;
+			const attempt = target ? state.provisioning[target.key] : undefined;
+			if (target && attempt?.phase === "registering" && (!attempt.agentId || attempt.agentId === agentId)) {
+				next.provisioning = { ...state.provisioning, [target.key]: { ...attempt, agentId } };
+				next.registrations = {
+					...state.registrations,
+					[target.key]: { agentId, serverUrl: target.serverUrl, updatedAt: new Date().toISOString() },
+				};
+			}
+			return next;
+		});
+	}
+
+	trackProvisioning(sessionKey: string, serverUrl: string): void {
+		this.provisioningTarget = { key: sessionBindingKey(sessionKey, serverUrl), serverUrl };
+	}
+
+	getProvisioning(sessionKey: string, serverUrl: string): ProvisioningAttempt | null {
+		return this.read().provisioning[sessionBindingKey(sessionKey, serverUrl)] ?? null;
+	}
+
+	setProvisioning(sessionKey: string, serverUrl: string, attempt: ProvisioningAttempt): void {
+		const key = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => ({ ...state, provisioning: { ...state.provisioning, [key]: attempt } }));
+	}
+
+	/** Atomically forget a revoked attempt without leaving an unrecoverable partial cleanup. */
+	cancelProvisioning(sessionKey: string, serverUrl: string): void {
+		const key = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => {
+			const attempt = state.provisioning[key];
+			if (!attempt) throw new CliError("No provisioning attempt is saved.", "unknown_provisioning_session");
+			const connections = { ...state.connections };
+			const registrations = { ...state.registrations };
+			if (attempt.agentId) delete connections[attempt.agentId];
+			delete registrations[key];
+			const sessions = Object.fromEntries(
+				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== attempt.agentId),
+			);
+			return {
+				...state,
+				connections,
+				registrations,
+				sessions,
+				provisioning: { ...state.provisioning, [key]: { ...attempt, phase: "cancelled" } },
+			};
+		});
 	}
 
 	async deleteAgentConnection(agentId: string): Promise<void> {
@@ -244,7 +302,12 @@ export class FileAgentStorage implements Storage {
 			const sessions = Object.fromEntries(
 				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== agentId),
 			);
-			return { ...state, connections, sessions };
+			const provisioning = { ...state.provisioning };
+			for (const [key, attempt] of Object.entries(provisioning)) {
+				if (attempt.agentId === agentId && attempt.phase === "complete")
+					provisioning[key] = { ...attempt, phase: "cancelled" };
+			}
+			return { ...state, connections, sessions, provisioning };
 		});
 	}
 
@@ -464,7 +527,10 @@ export class FileAgentStorage implements Storage {
 				sessions[identityKey] = { ...identity.value, agentId, serverUrl, updatedAt: new Date().toISOString() };
 			}
 			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			return { ...state, registrations, sessions };
+			const provisioning = { ...state.provisioning };
+			const attempt = provisioning[storageKey];
+			if (attempt?.agentId === agentId) provisioning[storageKey] = { ...attempt, phase: "complete" };
+			return { ...state, registrations, sessions, provisioning };
 		});
 	}
 
@@ -504,15 +570,7 @@ export class FileAgentStorage implements Storage {
 			chmodSync(this.file, 0o600);
 			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
 			if (parsed.version !== 2) throw new Error("unsupported version");
-			return {
-				version: 2,
-				host: parsed.host ?? null,
-				connections: parsed.connections ?? {},
-				providers: parsed.providers ?? {},
-				sessions: parsed.sessions ?? {},
-				registrations: parsed.registrations ?? {},
-				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
-			};
+			return normalizeState(parsed);
 		} catch (error) {
 			throw new CliError(`Agent credential store is invalid: ${this.file}`, "invalid_credential_store", undefined, {
 				cause: error instanceof Error ? error.message : String(error),
@@ -530,4 +588,17 @@ export class FileAgentStorage implements Storage {
 			rmdirSync(lock);
 		}
 	}
+}
+
+function normalizeState(parsed: Partial<AgentState>): AgentState {
+	return {
+		version: 2,
+		host: parsed.host ?? null,
+		connections: parsed.connections ?? {},
+		providers: parsed.providers ?? {},
+		sessions: parsed.sessions ?? {},
+		registrations: parsed.registrations ?? {},
+		provisioning: parsed.provisioning ?? {},
+		updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
+	};
 }

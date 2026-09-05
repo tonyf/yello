@@ -1,6 +1,7 @@
 import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { persistentAgentBindingMessage, Username } from "@yellobook/server/username";
 import { define } from "gunshi";
+import { isAgentAuthenticationRace, waitForProfile, waitForReadiness } from "@/lib/agent-readiness";
 import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
@@ -71,6 +72,7 @@ export type LoginFlags = {
 };
 
 type LoginContext = {
+	preserveAssignment?: boolean;
 	command: string;
 	emit: boolean;
 	target: AgentTarget;
@@ -121,46 +123,6 @@ const TERMINAL_REGISTRATION_CODES = new Set([
 	"invalid_registration",
 ]);
 const TERMINAL_AGENT_STATUSES = new Set(["rejected", "revoked", "expired", "claimed"]);
-const AGENT_READINESS_TIMEOUT_MS = 20_000;
-
-async function waitForReadiness<T>(
-	operation: () => Promise<T>,
-	shouldRetry: (error: unknown) => boolean,
-	timeoutMs = AGENT_READINESS_TIMEOUT_MS,
-): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	let attempt = 0;
-	for (;;) {
-		try {
-			return await operation();
-		} catch (error) {
-			const remaining = deadline - Date.now();
-			if (!shouldRetry(error) || remaining <= 0) throw error;
-			await Bun.sleep(Math.min(remaining, 1000, 100 + attempt * 100));
-			attempt += 1;
-		}
-	}
-}
-
-function isAgentAuthenticationRace(error: unknown): boolean {
-	return (
-		(error instanceof AgentAuthSDKError && (error.status === 401 || error.code === "not_authenticated")) ||
-		(error instanceof CliError &&
-			error.status === 401 &&
-			(error.code === "not_authenticated" || error.code === "http_401"))
-	);
-}
-
-async function waitForProfile(api: YelloApi, includeUnboundProfile: boolean): Promise<AgentSelf> {
-	return waitForReadiness(
-		() => api.self(),
-		(error) =>
-			isAgentAuthenticationRace(error) ||
-			(includeUnboundProfile &&
-				error instanceof CliError &&
-				(error.status === 401 || error.status === 403 || error.status === 404)),
-	);
-}
 
 function activeCapabilities(grants: readonly CapabilityGrant[]): string[] {
 	return grants.filter((grant) => grant.status === "active").map((grant) => grant.capability);
@@ -301,6 +263,11 @@ async function savedAgentIsActive(
 	status: string,
 	binding: SavedLogin,
 ): Promise<boolean> {
+	if (context.preserveAssignment && status !== "active")
+		throw new CliError(
+			"The assigned runtime is no longer active. Its credentials are preserved for inspection or cleanup.",
+			"provisioning_not_active",
+		);
 	if (status === "pending") {
 		if (context.target.kind === "named-agent") throw namedAuthorizationRequired(context);
 		await replacePendingLogin(context, agentId, pendingReplacementReason(binding));
@@ -356,7 +323,7 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 		if (!(await savedAgentIsActive(context, agentId, status.status, binding))) return null;
 		return await reuseActiveAgent(context, binding, auth, activeCapabilities(status.agent_capability_grants));
 	} catch (error) {
-		if (!isInvalidSavedAgent(error)) throw error;
+		if (context.preserveAssignment || !isInvalidSavedAgent(error)) throw error;
 		if (context.target.kind === "agent-session") await context.storage.deleteAgentConnection(agentId);
 		return null;
 	} finally {
@@ -583,6 +550,16 @@ function namedLoginFlags(
 	return saved?.kind === "persistent" ? { ...flags, profile: target.selected.username } : flags;
 }
 
+function requireCompletedProvisioning(context: LoginContext) {
+	const provisioning = context.storage.getProvisioning(context.target.key, context.serverUrl);
+	if (provisioning && provisioning.phase !== "complete")
+		throw new CliError(
+			"This session belongs to an assigned provisioning attempt. Resume it with yello agent create --session using its assigned session.",
+			"assigned_provisioning_session",
+		);
+	return provisioning;
+}
+
 export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOptions = {}): Promise<AgentLoginResult> {
 	let normalizedFlags = flags;
 	if (flags.profile) {
@@ -617,9 +594,16 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	};
 	const releaseLoginLease = acquireLoginLease(target.key, serverUrl);
 	try {
+		const provisioning = requireCompletedProvisioning(context);
+		context.preserveAssignment = provisioning !== null;
 		await discardStagedRegistration(context);
 		const reused = await reuseSavedLogin(context);
 		if (reused) return reused;
+		if (provisioning)
+			throw new CliError(
+				"The assigned runtime cannot be reused. Inspect it with agent create --session; it will not be replaced automatically.",
+				"assigned_provisioning_session",
+			);
 		if (target.kind === "named-agent" && !normalizedFlags.profile) throw namedAuthorizationRequired(context);
 		return await connectNewAgent(context);
 	} finally {

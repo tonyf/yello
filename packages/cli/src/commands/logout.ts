@@ -1,6 +1,7 @@
 import { define } from "gunshi";
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
-import { FileAgentStorage } from "@/lib/agent-storage";
+import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
+import { cancelProvisioning } from "@/lib/assigned-agent";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
@@ -62,10 +63,30 @@ async function runHumanLogout(pretty: boolean): Promise<void> {
 	}
 }
 
+async function logoutProvisioning(
+	storage: FileAgentStorage,
+	serverUrl: string,
+	key: string,
+	pretty: boolean,
+): Promise<void> {
+	const release = acquireLoginLease(key, serverUrl);
+	try {
+		const data = await cancelProvisioning(storage, serverUrl, key);
+		if (pretty) printAgentLogout(data.remoteRevocation);
+		else printDocument(success("logout", data, { serverUrl }));
+	} finally {
+		release();
+	}
+}
+
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const target = resolveAgentTarget();
+	if (target.kind === "agent-session" && storage.getProvisioning(target.key, serverUrl)) {
+		await logoutProvisioning(storage, serverUrl, target.key, pretty);
+		return;
+	}
 	const binding = storage.getBinding(target, serverUrl);
 	const identity = target.kind === "named-agent" ? { handle: target.selected.handle } : {};
 	if (!binding) {

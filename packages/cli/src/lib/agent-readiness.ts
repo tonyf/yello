@@ -1,0 +1,44 @@
+import { AgentAuthSDKError } from "@auth/agent";
+import type { AgentSelf, YelloApi } from "@/lib/api";
+import { CliError } from "@/lib/json-output";
+
+const AGENT_READINESS_TIMEOUT_MS = 20_000;
+
+export async function waitForReadiness<T>(
+	operation: () => Promise<T>,
+	shouldRetry: (error: unknown) => boolean,
+	timeoutMs = AGENT_READINESS_TIMEOUT_MS,
+): Promise<T> {
+	const deadline = Date.now() + timeoutMs;
+	let attempt = 0;
+	for (;;) {
+		try {
+			return await operation();
+		} catch (error) {
+			const remaining = deadline - Date.now();
+			if (!shouldRetry(error) || remaining <= 0) throw error;
+			await Bun.sleep(Math.min(remaining, 1000, 100 + attempt * 100));
+			attempt += 1;
+		}
+	}
+}
+
+export function isAgentAuthenticationRace(error: unknown): boolean {
+	return (
+		(error instanceof AgentAuthSDKError && (error.status === 401 || error.code === "not_authenticated")) ||
+		(error instanceof CliError &&
+			error.status === 401 &&
+			(error.code === "not_authenticated" || error.code === "http_401"))
+	);
+}
+
+export async function waitForProfile(api: YelloApi, includeUnboundProfile: boolean): Promise<AgentSelf> {
+	return waitForReadiness(
+		() => api.self(),
+		(error) =>
+			isAgentAuthenticationRace(error) ||
+			(includeUnboundProfile &&
+				error instanceof CliError &&
+				(error.status === 401 || error.status === 403 || error.status === 404)),
+	);
+}

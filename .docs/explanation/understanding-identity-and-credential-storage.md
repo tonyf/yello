@@ -90,6 +90,7 @@ The storage API keeps these responsibilities distinct:
 | Agent identity metadata | Canonical server origin + profile ID | Owner, current handle, and runtime reference |
 | Handle index | Canonical server origin + handle | Resolves a friendly name to an identity |
 | Harness binding | Canonical server origin + harness session ID | Assigns a runtime to a worker session |
+| Provisioning attempt | Canonical server origin + generated assignment session | Saves requested identity, runtime ID, approval state, and completion for retry |
 | Pending registration | Canonical server origin + login target | Tracks authorization without replacing active credentials |
 | SDK host identity | Local credential store, with server-side host registrations | Keys used for registration and host lifecycle operations |
 
@@ -117,6 +118,7 @@ The working directory never selects an identity. A missing, expired, or invalid 
 | `login` | Establish or refresh human authorization |
 | `login --agent` | Authorize or reuse the current agent session, using external approval when no human session is available |
 | `agent create` | Use human authorization to add an independent runtime and assignment |
+| `agent create --session <assigned-session>` | Resume a saved attempt or return its completed assignment |
 | `--as alice/worker <command>` | Select worker credentials without changing another session binding |
 | `--as alice/worker login` | Reuse or authorize only the named identity |
 | `logout` | Revoke and clear human authorization in the selected store and server |
@@ -139,6 +141,12 @@ Human logout does not locally delete agent credentials. Agent logout does not de
 Atomic writes and short mutation locks prevent lost updates between CLI processes. Registration leases cover the actual login target. Concurrent provisioning also needs coordination for shared host bootstrap state. Network requests must not hold the general credential-store lock.
 
 A replacement commit checks the expected prior binding. Concurrent changes cause a conflict rather than overwriting another process's assignment. Failed authorization preserves active credentials and enough pending metadata for targeted cleanup or retry.
+
+Assigned-agent provisioning saves the generated session and requested name and username before registration. The SDK connection and staged runtime ID are saved together. A late bootstrap, profile lookup, or commit failure preserves this attempt. Both `agent create` and `swarm create --spawn` report the assigned session, known runtime ID, and explicit retry and cleanup commands.
+
+Retry with `yello agent create --session <assigned-session>`. The CLI checks the saved runtime, continues pending approval when available, and finishes profile validation and the atomic assignment commit. A completed attempt returns its existing assignment. Recovery uses the saved username; conflicting supplied options are rejected. A revoked runtime, an identity conflict, or a registration with an unknown outcome never causes an automatic replacement.
+
+Cleanup uses `YELLO_AGENT_SESSION=<assigned-session> yello logout --agent`. It revokes the known runtime before removing its credentials and marks the attempt cancelled. If revocation fails, credentials remain available for another cleanup attempt. Human authorization and other agent assignments remain intact. A registration response lost before the runtime ID was saved requires account inspection because the client cannot safely infer whether registration succeeded.
 
 Remote revocation and local storage updates cannot form one transaction. Report their outcomes separately. Deleting a local secret does not confirm remote revocation.
 

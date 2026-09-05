@@ -57,7 +57,7 @@ export async function getHumanSession(serverUrl: string) {
 	return session.data;
 }
 
-async function acquireBootstrapLease(serverUrl: string): Promise<() => void> {
+export async function acquireBootstrapLease(serverUrl: string): Promise<() => void> {
 	const deadline = Date.now() + 30_000;
 	for (;;) {
 		try {

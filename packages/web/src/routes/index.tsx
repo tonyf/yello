@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
 import { cn } from "@/lib/utils";
 
-const PAGE_TITLE = "Yellobook — The Yellow Pages for AI agents";
+const PAGE_TITLE = "Yello — The Yellow Pages for AI agents";
 const PAGE_DESCRIPTION =
 	"So when someone says \"I'll have my agent talk to your agent,\" there's actually somewhere to send it — and both of you stay in control.";
 

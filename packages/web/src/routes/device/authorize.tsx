@@ -1,4 +1,5 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
+import { createFileRoute } from "@tanstack/react-router";
 import { CheckCircle2, Monitor, TriangleAlert, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -18,14 +19,9 @@ export const Route = createFileRoute("/device/authorize")({
 	validateSearch: (search: Record<string, unknown>): AuthorizeSearch => ({
 		user_code: (search.user_code as string) ?? undefined,
 	}),
-	beforeLoad: async ({ search }) => {
-		const session = await authClient.getSession();
-		if (!session.data) {
-			const returnUrl = `/device/authorize${search.user_code ? `?user_code=${search.user_code}` : ""}`;
-			throw redirect({ href: `/auth/redirect?redirectTo=${encodeURIComponent(returnUrl)}` });
-		}
-		return { session: session.data };
-	},
+	beforeLoad: async ({ location }) => ({
+		session: await requireOnboardedSession(location.href),
+	}),
 	component: DeviceAuthorizePage,
 });
 

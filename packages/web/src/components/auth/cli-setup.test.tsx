@@ -1,0 +1,74 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, test, vi } from "vitest";
+import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
+import { CLISetup } from "./cli-setup";
+
+const notifications = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: notifications }));
+const replace = vi.fn();
+beforeEach(() => {
+	vi.clearAllMocks();
+	vi.stubGlobal("location", { origin: "https://yello.test", replace });
+});
+test("copies the selected platform installer and login command", async () => {
+	const user = userEvent.setup();
+	const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+	render(<CLISetup destination="/dashboard/agents" />);
+	expect(screen.getByRole("button", { name: "Copy install the cli" })).toHaveTextContent(CLI_INSTALL_COMMAND);
+	await user.click(screen.getByRole("button", { name: "Copy install the cli" }));
+	expect(copy).toHaveBeenLastCalledWith(CLI_INSTALL_COMMAND);
+	await user.click(screen.getByRole("tab", { name: "Windows" }));
+	expect(screen.getByRole("button", { name: "Copy install with powershell" })).toHaveTextContent(
+		CLI_WINDOWS_INSTALL_COMMAND,
+	);
+	await user.click(screen.getByRole("button", { name: "Copy install with powershell" }));
+	expect(copy).toHaveBeenLastCalledWith(CLI_WINDOWS_INSTALL_COMMAND);
+	await user.click(screen.getByRole("button", { name: "Copy sign in" }));
+	expect(copy).toHaveBeenLastCalledWith(CLI_LOGIN_COMMAND);
+	expect(notifications.success).toHaveBeenCalledTimes(3);
+	expect(replace).not.toHaveBeenCalled();
+});
+test("keeps commands selectable when clipboard permission is denied", async () => {
+	const user = userEvent.setup();
+	vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Denied"));
+	render(<CLISetup destination="/dashboard/agents" />);
+	await user.click(screen.getByRole("button", { name: "Copy install the cli" }));
+	expect(notifications.error).toHaveBeenCalledWith("Couldn't copy. Select the command and copy it manually.");
+	expect(notifications.success).not.toHaveBeenCalled();
+	expect(screen.getByRole("button", { name: "Copy install the cli" })).toHaveTextContent(CLI_INSTALL_COMMAND);
+});
+test.each(["Continue", "Set up later"])("%s preserves the original destination", async (name) => {
+	const user = userEvent.setup();
+	render(<CLISetup destination="/invitations/invite-123" />);
+	await user.click(screen.getByRole("button", { name }));
+	expect(replace).toHaveBeenCalledWith("/invitations/invite-123");
+});
+
+test("copies commands with the keyboard", async () => {
+	const user = userEvent.setup();
+	const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+	render(<CLISetup destination="/dashboard/agents" />);
+	screen.getByRole("button", { name: "Copy sign in" }).focus();
+	await user.keyboard("{Enter}");
+	expect(copy).toHaveBeenCalledWith(CLI_LOGIN_COMMAND);
+	expect(notifications.success).toHaveBeenCalledWith("Command copied");
+});
+
+test("highlights shell and PowerShell commands with theme-aware tokens", async () => {
+	const user = userEvent.setup();
+	render(<CLISetup destination="/dashboard" />);
+	await waitFor(() =>
+		expect(
+			screen.getByRole("button", { name: "Copy install the cli" }).querySelector('span[style*="--shiki-dark"]'),
+		).not.toBeNull(),
+	);
+	await user.click(screen.getByRole("tab", { name: "Windows" }));
+	await waitFor(() =>
+		expect(
+			screen
+				.getByRole("button", { name: "Copy install with powershell" })
+				.querySelector('span[style*="--shiki-light"]'),
+		).not.toBeNull(),
+	);
+});

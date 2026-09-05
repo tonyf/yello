@@ -1,12 +1,9 @@
-"use client"
+"use client";
 
-import { useAuth } from "@better-auth-ui/react"
-import { useCallback } from "react"
-import {
-  isTwoFactorRedirect,
-  storeTwoFactorMethods,
-  TWO_FACTOR_PLUGIN_ID
-} from "./two-factor-methods"
+import { useAuth } from "@better-auth-ui/react";
+import { useCallback } from "react";
+import { needsProfile, onboardingURL } from "./profile-onboarding";
+import { isTwoFactorRedirect, storeTwoFactorMethods, TWO_FACTOR_PLUGIN_ID } from "./two-factor-methods";
 
 /**
  * Resolve what happens after a sign-in request succeeds.
@@ -28,25 +25,29 @@ import {
  * @returns A callback taking the resolved data of a sign-in mutation.
  */
 export function useSignInContinuation() {
-  const { basePaths, navigate, plugins, redirectTo } = useAuth()
+	const { basePaths, navigate, plugins, redirectTo } = useAuth();
 
-  const twoFactorPath = plugins.find(
-    (plugin) => plugin.id === TWO_FACTOR_PLUGIN_ID
-  )?.viewPaths?.auth?.twoFactor
+	const twoFactorPath = plugins.find((plugin) => plugin.id === TWO_FACTOR_PLUGIN_ID)?.viewPaths?.auth?.twoFactor;
 
-  return useCallback(
-    (data: unknown) => {
-      if (twoFactorPath && isTwoFactorRedirect(data)) {
-        storeTwoFactorMethods(data.twoFactorMethods)
+	return useCallback(
+		(data: unknown) => {
+			if (twoFactorPath && isTwoFactorRedirect(data)) {
+				storeTwoFactorMethods(data.twoFactorMethods);
 
-        navigate({
-          to: `${basePaths.auth}/${twoFactorPath}?redirectTo=${encodeURIComponent(redirectTo)}`
-        })
-        return
-      }
+				navigate({
+					to: `${basePaths.auth}/${twoFactorPath}?redirectTo=${encodeURIComponent(redirectTo)}`,
+				});
+				return;
+			}
 
-      navigate({ to: redirectTo })
-    },
-    [basePaths.auth, navigate, redirectTo, twoFactorPath]
-  )
+			const user = data && typeof data === "object" && "user" in data ? data.user : undefined;
+			const incomplete =
+				user &&
+				typeof user === "object" &&
+				"name" in user &&
+				needsProfile(user as { name: string; username?: string | null });
+			navigate({ to: incomplete ? onboardingURL(redirectTo) : redirectTo });
+		},
+		[basePaths.auth, navigate, redirectTo, twoFactorPath],
+	);
 }

@@ -7,7 +7,7 @@ import { autumn } from "@server/features/billing";
 import {
 	sendChangeEmailConfirmationEmail,
 	sendDeleteAccountVerificationEmail,
-	sendEmail,
+	sendExistingAccountEmail,
 	sendOrganizationInvitationEmail,
 	sendPasswordChangedEmail,
 	sendResetPasswordEmail,
@@ -17,7 +17,6 @@ import { getWebUrl } from "@server/infra/portless";
 import { usernamePluginOptions } from "@server/protocol/username";
 import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
@@ -118,18 +117,7 @@ export const auth = betterAuth({
 			afterDelete: cleanupDeletedUserAvatars,
 		},
 	},
-	databaseHooks: {
-		user: {
-			create: {
-				before: async (user) => {
-					if (typeof user.username !== "string" || user.username.trim() === "") {
-						throw new APIError("BAD_REQUEST", { message: "Username is required" });
-					}
-					return { data: user };
-				},
-			},
-		},
-	},
+	// Human profiles are completed during first-sign-in onboarding.
 	// Signup Methods
 	emailAndPassword: {
 		enabled: true,
@@ -141,18 +129,7 @@ export const auth = betterAuth({
 			await sendPasswordChangedEmail(user.email, `${getWebUrl()}/dashboard/settings/security`);
 		},
 		onExistingUserSignUp: async ({ user }, _request) => {
-			await sendEmail(
-				user.email,
-				"You already have a Yello account",
-				[
-					"Someone (probably you) tried to sign up for Yello with this email address, but it already has an account.",
-					"",
-					`Sign in instead: ${getWebUrl()}/sign-in`,
-					`Forgot your password? Use "Forgot your password?" on the sign-in page to reset it.`,
-					"",
-					"If this wasn't you, you can ignore this email — no account details were shared.",
-				].join("\n"),
-			);
+			await sendExistingAccountEmail(user.email, `${getWebUrl()}/auth/sign-in`);
 		},
 	},
 	emailVerification: {
@@ -160,7 +137,10 @@ export const auth = betterAuth({
 		sendVerificationEmail: async ({ user, url, token: _token }, _request) => {
 			const webUrl = getWebUrl();
 			const originalUrl = new URL(url);
-			const verifyUrl = `${webUrl}/verify-email?token=${originalUrl.searchParams.get("token")}&callbackURL=${encodeURIComponent(originalUrl.searchParams.get("callbackURL") || "/sign-in")}`;
+			const callback = originalUrl.searchParams.get("callbackURL");
+			const callbackURL = !callback || callback === "/" ? "/auth/sign-in" : callback;
+			const params = new URLSearchParams({ token: originalUrl.searchParams.get("token") ?? "", callbackURL });
+			const verifyUrl = `${webUrl}/verify-email?${params.toString()}`;
 			await sendVerificationEmail(user.email, verifyUrl);
 		},
 	},

@@ -1,5 +1,6 @@
+import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Loader2, MailX, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,14 +8,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { authClient } from "@/lib/auth-client";
 
 export const Route = createFileRoute("/invitations/$invitationId")({
-	beforeLoad: async ({ params }) => {
-		const session = await authClient.getSession();
-		if (!session.data) {
-			throw redirect({
-				href: `/auth/redirect?redirectTo=${encodeURIComponent(`/invitations/${params.invitationId}`)}`,
-			});
-		}
-	},
+	beforeLoad: async ({ location }) => ({
+		session: await requireOnboardedSession(location.href),
+	}),
 	component: InvitationPage,
 });
 

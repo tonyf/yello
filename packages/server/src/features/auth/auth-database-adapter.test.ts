@@ -17,6 +17,7 @@ vi.mock("@server/infra/email", () => ({
 	sendChangeEmailConfirmationEmail: vi.fn(),
 	sendDeleteAccountVerificationEmail: vi.fn(),
 	sendEmail: vi.fn(),
+	sendExistingAccountEmail: vi.fn(),
 	sendOrganizationInvitationEmail: vi.fn(),
 	sendPasswordChangedEmail: vi.fn(),
 	sendResetPasswordEmail: vi.fn(),
@@ -95,30 +96,30 @@ describe("Better Auth database adapter", () => {
 		expect(await options.validateClient?.("unknown-client")).toBe(false);
 	});
 
-	it("requires a username whenever Better Auth creates a user", async () => {
+	it("allows credential-only accounts before profile onboarding", async () => {
 		await import("./auth");
-
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
-			databaseHooks?: {
-				user?: {
-					create?: {
-						before?: (user: Record<string, unknown>) => Promise<{ data: Record<string, unknown> }>;
-					};
-				};
+			databaseHooks?: { user?: { create?: { before?: unknown } } };
+			emailAndPassword?: { requireEmailVerification?: boolean };
+		};
+		expect(options.databaseHooks?.user?.create?.before).toBeUndefined();
+		expect(options.emailAndPassword?.requireEmailVerification).toBe(true);
+	});
+	it("replaces the default verification callback with sign-in", async () => {
+		await import("./auth");
+		const { sendVerificationEmail } = await import("@server/infra/email");
+		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
+			emailVerification: {
+				sendVerificationEmail: (input: { user: { email: string }; url: string }) => Promise<void>;
 			};
 		};
-		const beforeCreate = options.databaseHooks?.user?.create?.before;
-		expect(beforeCreate).toBeTypeOf("function");
-		if (!beforeCreate) throw new TypeError("Better Auth user create hook must be a function");
-
-		for (const username of [undefined, null, ""]) {
-			await expect(beforeCreate({ username })).rejects.toMatchObject({
-				status: "BAD_REQUEST",
-				body: { message: "Username is required" },
-			});
-		}
-		await expect(beforeCreate({ username: "researcher" })).resolves.toEqual({
-			data: { username: "researcher" },
+		await options.emailVerification.sendVerificationEmail({
+			user: { email: "example@example.com" },
+			url: "http://localhost:3000/api/auth/verify-email?token=test-token&callbackURL=%2F",
 		});
+		const link = new URL(vi.mocked(sendVerificationEmail).mock.calls.at(-1)?.[1] ?? "");
+		expect(link.pathname).toBe("/verify-email");
+		expect(link.searchParams.get("token")).toBe("test-token");
+		expect(link.searchParams.get("callbackURL")).toBe("/auth/sign-in");
 	});
 });

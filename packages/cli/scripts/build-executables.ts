@@ -86,10 +86,10 @@ for (const target of selected) {
 			? {
 					windows: {
 						title: "Yello CLI",
-						publisher: "Yellobook",
+						publisher: "Yello",
 						version,
 						description: "Yello command-line interface for people and agents",
-						copyright: `Copyright ${new Date().getUTCFullYear()} Yellobook`,
+						copyright: `Copyright ${new Date().getUTCFullYear()} Yello`,
 					},
 				}
 			: {}),

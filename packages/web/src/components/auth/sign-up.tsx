@@ -1,14 +1,8 @@
-import {
-	authMutationKeys,
-	getAuthLinkURL,
-	isPasswordCompromisedError,
-	parseAdditionalFieldValue,
-} from "@better-auth-ui/core";
+import { authMutationKeys, getAuthLinkURL, isPasswordCompromisedError } from "@better-auth-ui/core";
 import { AuthPrompts, useAuth, useFetchOptions, useSignUpEmail } from "@better-auth-ui/react";
 import { useIsMutating } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
@@ -16,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { AdditionalField } from "./additional-field";
 import { PasswordStrengthMeter } from "./password-strength-meter";
 import { ProviderButtons, type SocialLayout } from "./provider-buttons";
 
@@ -32,24 +25,9 @@ export type SignUpProps = {
 	onSignUpSuccess?: () => void;
 };
 
-/**
- * Renders a sign-up form with name, email, and password fields, optional social provider buttons, and submission handling.
- *
- * Submits credentials to the configured auth client and handles the response:
- * - If email verification is required, shows a notification and navigates to sign-in
- * - On success, refreshes the session and navigates to the configured redirect path
- * - On failure, displays error toasts
- * - Manages a pending state while the request is in-flight
- *
- * @param className - Additional CSS classes applied to the outer container
- * @param socialLayout - Social layout to apply to the component
- * @param socialPosition - Social position to apply to the component
- * @param onSignUpSuccess - Replaces the post-sign-up redirect when the new account is immediately usable
- * @returns The sign-up form React element.
- */
+/** Create credentials; name and username are collected after the first sign-in. */
 export function SignUp({ className, socialLayout, socialPosition = "bottom", onSignUpSuccess }: SignUpProps) {
 	const {
-		additionalFields,
 		authClient,
 		basePaths,
 		emailAndPassword,
@@ -102,7 +80,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 	const signUpMutating = useIsMutating({
 		mutationKey: authMutationKeys.signUp.all,
 	});
-	const isPending = signInMutating + signUpMutating > 0;
+	const isPending = signUpEmailPending || signInMutating + signUpMutating > 0;
 
 	const Captcha = plugins.find((plugin) => plugin.captchaComponent)?.captchaComponent;
 
@@ -110,7 +88,6 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 	const [isConfirmPasswordVisible, setIsConfirmPasswordVisible] = useState(false);
 
 	const [fieldErrors, setFieldErrors] = useState<{
-		name?: string;
 		email?: string;
 		password?: string;
 		confirmPassword?: string;
@@ -118,44 +95,22 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 
 	const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		if (isPending) return;
 
 		const formData = new FormData(e.currentTarget);
-		// `emailAndPassword.name === false` hides the name field and submits "".
-		const name = (formData.get("name") as string | null) ?? "";
 		const email = formData.get("email") as string;
 
 		if (emailAndPassword?.confirmPassword && password !== confirmPassword) {
-			toast.error(localization.auth.passwordsDoNotMatch);
-			setPassword("");
-			setConfirmPassword("");
+			setFieldErrors((prev) => ({ ...prev, confirmPassword: localization.auth.passwordsDoNotMatch }));
+			e.currentTarget.querySelector<HTMLInputElement>("#confirmPassword")?.focus();
 			return;
 		}
 
-		const additionalFieldValues: Record<string, unknown> = {};
-
-		for (const field of additionalFields ?? []) {
-			if (!field.signUp || field.readOnly) continue;
-			const value = parseAdditionalFieldValue(field, formData.get(field.name) as string | null);
-
-			if (field.validate) {
-				try {
-					await field.validate(value);
-				} catch (error) {
-					toast.error(error instanceof Error ? error.message : String(error));
-					return;
-				}
-			}
-
-			if (value !== undefined) {
-				additionalFieldValues[field.name] = value;
-			}
-		}
-
 		signUpEmail({
-			name,
+			name: "",
+			callbackURL: redirectTo,
 			email,
 			password,
-			...additionalFieldValues,
 			fetchOptions,
 		});
 	};
@@ -178,7 +133,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 							)}
 
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card text-xs flex items-center">
+								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card flex items-center">
 									{localization.auth.or}
 								</FieldSeparator>
 							)}
@@ -188,39 +143,6 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 					{emailAndPassword?.enabled && (
 						<form onSubmit={handleSubmit}>
 							<FieldGroup>
-								{emailAndPassword.name !== false && (
-									<Field data-invalid={!!fieldErrors.name}>
-										<FieldLabel htmlFor="name">{localization.auth.name}</FieldLabel>
-
-										<Input
-											id="name"
-											name="name"
-											type="text"
-											autoComplete="name"
-											placeholder={localization.auth.namePlaceholder}
-											required
-											disabled={isPending}
-											onChange={() => {
-												setFieldErrors((prev) => ({
-													...prev,
-													name: undefined,
-												}));
-											}}
-											onInvalid={(e) => {
-												e.preventDefault();
-
-												setFieldErrors((prev) => ({
-													...prev,
-													name: localization.auth.fieldRequired,
-												}));
-											}}
-											aria-invalid={!!fieldErrors.name}
-										/>
-
-										<FieldError>{fieldErrors.name}</FieldError>
-									</Field>
-								)}
-
 								<Field data-invalid={!!fieldErrors.email}>
 									<FieldLabel htmlFor="email">{localization.auth.email}</FieldLabel>
 
@@ -240,6 +162,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 										}}
 										onInvalid={(e) => {
 											e.preventDefault();
+											if (isPending) return;
 											const el = e.target as HTMLInputElement;
 											const msg = el.validity.valueMissing
 												? localization.auth.fieldRequired
@@ -255,19 +178,6 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 
 									<FieldError>{fieldErrors.email}</FieldError>
 								</Field>
-
-								{additionalFields?.map(
-									(field) =>
-										field.signUp === "above" && (
-											<AdditionalField
-												key={field.name}
-												name={field.name}
-												field={field}
-												isPending={isPending}
-												optionalLabel={localization.auth.optional}
-											/>
-										),
-								)}
 
 								<Field data-invalid={!!fieldErrors.password}>
 									<FieldLabel htmlFor="password">{localization.auth.password}</FieldLabel>
@@ -293,6 +203,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 											disabled={isPending}
 											onInvalid={(e) => {
 												e.preventDefault();
+												if (isPending) return;
 												const el = e.target as HTMLInputElement;
 												const min = emailAndPassword?.minPasswordLength;
 												const max = emailAndPassword?.maxPasswordLength;
@@ -363,6 +274,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 												disabled={isPending}
 												onInvalid={(e) => {
 													e.preventDefault();
+													if (isPending) return;
 													const el = e.target as HTMLInputElement;
 													const min = emailAndPassword?.minPasswordLength;
 													const max = emailAndPassword?.maxPasswordLength;
@@ -404,20 +316,6 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 									</Field>
 								)}
 
-								{additionalFields?.map(
-									(field) =>
-										field.signUp &&
-										field.signUp !== "above" && (
-											<AdditionalField
-												key={field.name}
-												name={field.name}
-												field={field}
-												isPending={isPending}
-												optionalLabel={localization.auth.optional}
-											/>
-										),
-								)}
-
 								{Captcha && <div className="flex justify-center">{Captcha}</div>}
 
 								<div className="flex flex-col gap-3">
@@ -440,7 +338,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 					{socialPosition === "bottom" && (
 						<>
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card text-xs flex items-center">
+								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card flex items-center">
 									{localization.auth.or}
 								</FieldSeparator>
 							)}

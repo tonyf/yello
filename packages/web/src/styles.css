@@ -53,7 +53,7 @@
 }
 
 /*
- * Yellobook "Agent Pages" palette (docs/landing-page-v3c-mockup.html):
+ * Yello "Agent Pages" palette (docs/landing-page-v3c-mockup.html):
  * warm ink neutrals + directory yellow #F5E000. Dark is the flagship theme;
  * light is the same language on warm paper.
  */
@@ -141,7 +141,7 @@
   }
 }
 
-/* Yellobook directory typography (see docs/landing-page-v3c-mockup.html) */
+/* Yello directory typography (see docs/landing-page-v3c-mockup.html) */
 @layer components {
   /* Big "Archivo Black" headlines — pair with a text-size utility */
   .display {
@@ -328,6 +328,7 @@ html:has([data-app-theme="workspace"]) {
   .workspace-panel-title { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.03em; }
   .workspace-list { --sidebar-accent: var(--accent); --sidebar-accent-foreground: var(--accent-foreground); }
   .workspace-auth { display: flex; flex-direction: column; gap: 2rem; background: var(--background); }
+  .workspace-auth > .workspace-brand .yello-wordmark { font-size: 2.25rem; }
 
   @media (max-width: 767px) {
     .workspace-page { gap: 1rem; }

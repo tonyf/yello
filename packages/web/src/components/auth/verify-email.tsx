@@ -1,3 +1,4 @@
+import { getAuthLinkURL } from "@better-auth-ui/core";
 import { useAuth, useSendVerificationEmail } from "@better-auth-ui/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -67,7 +68,9 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 
 			<CardContent>
 				<div className="flex flex-col gap-4">
-					<FieldDescription>{localization.auth.checkYourEmail}</FieldDescription>
+					<FieldDescription>
+						Check your inbox for a verification link or instructions to sign in to your existing account.
+					</FieldDescription>
 
 					{email && (
 						<div className="flex flex-col gap-3">
@@ -97,7 +100,10 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 				<div className="flex flex-col gap-3 items-center w-full mt-4">
 					<FieldDescription className="text-center">
 						{localization.auth.alreadyVerifiedYourEmail}{" "}
-						<Link href={`${basePaths.auth}/${viewPaths.auth.signIn}`} className="underline underline-offset-4">
+						<Link
+							href={getAuthLinkURL(`${basePaths.auth}/${viewPaths.auth.signIn}`, redirectTo)}
+							className="underline underline-offset-4"
+						>
 							{localization.auth.signIn}
 						</Link>
 					</FieldDescription>

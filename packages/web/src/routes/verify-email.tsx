@@ -1,10 +1,11 @@
+import { verificationSignInURL } from "@/lib/auth/verification-redirect";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 export const Route = createFileRoute("/verify-email")({
 	validateSearch: (search: Record<string, unknown>) => ({
 		token: (search.token as string) || "",
-		callbackURL: (search.callbackURL as string) || "/",
+		callbackURL: typeof search.callbackURL === "string" ? search.callbackURL : "/auth/sign-in",
 	}),
 	component: VerifyEmailPage,
 });
@@ -12,6 +13,7 @@ export const Route = createFileRoute("/verify-email")({
 function VerifyEmailPage() {
 	const { token, callbackURL } = Route.useSearch();
 	const navigate = useNavigate();
+	const signInURL = verificationSignInURL(callbackURL, window.location.origin);
 	const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
 	const [errorMessage, setErrorMessage] = useState("");
 
@@ -30,7 +32,7 @@ function VerifyEmailPage() {
 
 				if (response.ok || response.status === 302 || response.type === "opaqueredirect") {
 					setStatus("success");
-					setTimeout(() => navigate({ to: callbackURL || "/" }), 2000);
+					setTimeout(() => navigate({ to: signInURL, replace: true }), 2000);
 				} else {
 					const data = await response.json().catch(() => null);
 					setStatus("error");
@@ -43,7 +45,7 @@ function VerifyEmailPage() {
 		};
 
 		verify();
-	}, [token, callbackURL, navigate]);
+	}, [token, signInURL, navigate]);
 
 	return (
 		<div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
@@ -78,7 +80,7 @@ function VerifyEmailPage() {
 						</div>
 						<h1 className="display text-2xl">Email verified</h1>
 						<p className="mt-2 text-muted-foreground">
-							Your email has been successfully verified. Redirecting&hellip;
+							Your email is verified. Taking you to sign in&hellip;
 						</p>
 					</>
 				)}
@@ -108,7 +110,7 @@ function VerifyEmailPage() {
 						<h1 className="display text-2xl">Verification failed</h1>
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
-							to="/sign-in"
+							to={signInURL}
 							className="mt-6 inline-block text-sm text-primary underline underline-offset-4 hover:no-underline"
 						>
 							Back to login

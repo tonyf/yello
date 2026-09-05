@@ -12,7 +12,7 @@ function getHighlighter(): Promise<HighlighterCore> {
 	if (!highlighterPromise) {
 		highlighterPromise = createHighlighter({
 			themes: ["github-light", "github-dark"],
-			langs: ["json", "python", "bash", "typescript", "javascript"],
+			langs: ["json", "python", "bash", "powershell", "typescript", "javascript"],
 		});
 	}
 	return highlighterPromise;
@@ -99,13 +99,13 @@ export function TokenSpan({
 	const style = useMemo(() => {
 		const s: Record<string, string> = {};
 		const variants = token.htmlStyle as unknown;
-		if (typeof variants === "string") {
-			const parts = variants.split(";").filter(Boolean);
-			for (const part of parts) {
-				const [prop, val] = part.split(":").map((x: string) => x.trim());
-				if (prop && val) {
-					s[prop.startsWith("--") ? prop : toCamelCase(prop)] = val;
-				}
+		const entries =
+			typeof variants === "string"
+				? variants.split(";").map((part) => part.trim().split(/:(.*)/s))
+				: Object.entries(variants && typeof variants === "object" ? variants : {});
+		for (const [prop, value] of entries) {
+			if (prop && typeof value === "string") {
+				s[prop.startsWith("--") ? prop : toCamelCase(prop)] = value.trim();
 			}
 		}
 		return s;

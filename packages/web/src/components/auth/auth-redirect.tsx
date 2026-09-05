@@ -1,3 +1,4 @@
+import { needsProfile, onboardingURL } from "@/lib/auth/profile-onboarding";
 import { getAuthRedirectAction } from "@better-auth-ui/core";
 import { useAuth, useSession } from "@better-auth-ui/react";
 import { useEffect, useRef } from "react";
@@ -33,7 +34,13 @@ export function AuthRedirect({ className }: AuthRedirectProps) {
 			`${basePaths.auth}/${viewPaths.auth.signIn}`,
 		);
 
-		window.location.replace(action.to);
+		const target =
+			session &&
+			needsProfile(session.user) &&
+			!new URL(action.to, window.location.origin).pathname.startsWith("/onboarding")
+				? onboardingURL(action.to)
+				: action.to;
+		window.location.replace(target);
 	}, [basePaths.auth, isPending, session, viewPaths.auth.signIn]);
 
 	return <Spinner className={cn("mx-auto my-auto", className)} />;

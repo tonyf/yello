@@ -117,7 +117,7 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 							)}
 
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card m-0 text-xs flex items-center">
+								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card m-0 flex items-center">
 									{localization.auth.or}
 								</FieldSeparator>
 							)}
@@ -265,7 +265,7 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 					{socialPosition === "bottom" && (
 						<>
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card text-xs flex items-center">
+								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card flex items-center">
 									{localization.auth.or}
 								</FieldSeparator>
 							)}

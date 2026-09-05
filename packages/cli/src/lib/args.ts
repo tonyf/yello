@@ -9,6 +9,45 @@ type CliCommandShape = {
 
 type ParsedToken = ReturnType<typeof parseArgs>[number];
 
+export const asArg = {
+	type: "string",
+	description: "Agent identity to act as, in the form owner/agent",
+} as const satisfies ArgSchema;
+
+function identityArgAt(argv: string[], index: number): { consumed: number; value: string } | null {
+	const arg = argv[index] ?? "";
+	const inline = arg.startsWith("--as=") ? arg.slice("--as=".length) : undefined;
+	if (arg !== "--as" && inline === undefined) return null;
+	const value = (inline ?? argv[index + 1])?.trim();
+	if (!value || value.startsWith("-")) {
+		throw new CliError("--as requires an agent handle in the form owner/agent.", "invalid_arguments");
+	}
+	return { consumed: inline === undefined ? 2 : 1, value };
+}
+
+/** Remove the process-wide identity option before command-specific parsing. */
+export function extractIdentityArg(argv: string[]): { argv: string[]; handle?: string } {
+	const end = argv.indexOf("--");
+	const options = argv.slice(0, end < 0 ? argv.length : end);
+	const tail = end < 0 ? [] : argv.slice(end);
+	const result: string[] = [];
+	let handle: string | undefined;
+
+	for (let index = 0; index < options.length; index += 1) {
+		const identity = identityArgAt(options, index);
+		if (!identity) {
+			result.push(options[index] ?? "");
+			continue;
+		}
+		if (handle !== undefined) throw new CliError("Provide --as at most once.", "invalid_arguments");
+		handle = identity.value;
+		index += identity.consumed - 1;
+	}
+
+	const stripped = [...result, ...tail];
+	return handle ? { argv: stripped, handle } : { argv: stripped };
+}
+
 export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {
 	const end = argv.indexOf("--");
 	return argv.slice(0, end < 0 ? argv.length : end).includes(`--${flag}`);

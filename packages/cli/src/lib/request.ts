@@ -1,0 +1,29 @@
+import { CliError } from "@/lib/json-output";
+
+export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+
+export function withRequestTimeout(
+	fetchFn: typeof globalThis.fetch,
+	timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+): typeof globalThis.fetch {
+	const fetchWithTimeout = async (input: RequestInfo | URL, init?: RequestInit) => {
+		const requestSignal = input instanceof Request ? input.signal : undefined;
+		const timeoutSignal = AbortSignal.timeout(timeoutMs);
+		const signals = [requestSignal, init?.signal, timeoutSignal].filter(
+			(signal): signal is AbortSignal => signal !== undefined,
+		);
+		try {
+			return await fetchFn(input, { ...init, signal: AbortSignal.any(signals) });
+		} catch (error) {
+			if (timeoutSignal.aborted && !requestSignal?.aborted && !init?.signal?.aborted) {
+				throw new CliError("The request timed out before the server responded.", "request_timeout");
+			}
+			throw error;
+		}
+	};
+	return Object.assign(fetchWithTimeout, { preconnect: fetchFn.preconnect });
+}
+
+export function requestWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+	return withRequestTimeout(globalThis.fetch)(input, init);
+}

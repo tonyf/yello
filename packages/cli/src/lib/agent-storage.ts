@@ -24,9 +24,15 @@ import { CliError } from "@/lib/json-output";
 type SessionBinding = {
 	agentId: string;
 	serverUrl: string;
+	handle?: string;
+	name?: string;
+	kind?: "persistent" | "ephemeral";
 	approvalExpiresAt?: string;
 	updatedAt: string;
 };
+
+export type IdentityRecord = Required<Pick<SessionBinding, "agentId" | "serverUrl" | "handle" | "updatedAt">> &
+	Pick<SessionBinding, "name" | "kind">;
 
 type SessionOptions = {
 	approvalExpiresAt?: string;
@@ -298,6 +304,45 @@ export class FileAgentStorage implements Storage {
 			};
 			return { ...state, sessions };
 		});
+	}
+
+	getIdentity(handle: string, serverUrl: string): IdentityRecord | null {
+		const binding = this.getSession(`identity:${handle}`, serverUrl);
+		return binding?.handle === handle ? (binding as IdentityRecord) : null;
+	}
+
+	setIdentity(
+		handle: string,
+		agentId: string,
+		serverUrl: string,
+		details: Pick<IdentityRecord, "name" | "kind"> = {},
+	): void {
+		const storageKey = sessionBindingKey(`identity:${handle}`, serverUrl);
+		this.update((state) => ({
+			...state,
+			sessions: {
+				...state.sessions,
+				[storageKey]: {
+					agentId,
+					serverUrl,
+					handle,
+					...details,
+					updatedAt: new Date().toISOString(),
+				},
+			},
+		}));
+	}
+
+	listIdentities(serverUrl: string): IdentityRecord[] {
+		return Object.values(this.read().sessions)
+			.filter(
+				(binding): binding is IdentityRecord => binding.serverUrl === serverUrl && binding.handle !== undefined,
+			)
+			.sort((a, b) => a.handle.localeCompare(b.handle));
+	}
+
+	deleteIdentity(handle: string, serverUrl: string): void {
+		this.deleteSession(`identity:${handle}`, serverUrl);
 	}
 
 	getRegistration(sessionKey: string, serverUrl: string): PendingRegistrationBinding | null {

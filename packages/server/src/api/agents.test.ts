@@ -39,7 +39,7 @@ vi.mock("@server/features/agents/agent-runtime-binding", () => ({
 
 vi.mock("@server/features/auth", () => ({
 	requireAuth: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
-		c.set("user", { id: mocks.userId });
+		c.set("user", { id: mocks.userId, username: "alice" });
 		c.set("agent", profile);
 		c.set("agentSession", { agent: { id: newAgentAuthId } });
 		c.set("activeOrganizationId", mocks.activeOrganizationId);
@@ -255,7 +255,7 @@ describe("agent lifecycle routes", () => {
 			...profile,
 			kind: "ephemeral" as const,
 			name: "CLI worker",
-			username: newAgentAuthId.replaceAll("-", ""),
+			username: "cli-worker",
 			agentAuthId: newAgentAuthId,
 		};
 		mocks.agentAuthFindFirst.mockResolvedValue({
@@ -284,12 +284,13 @@ describe("agent lifecycle routes", () => {
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId }),
+			body: JSON.stringify({ agentId: newAgentAuthId, username: "cli-worker" }),
 		});
 
 		expect(response.status).toBe(201);
 		expect(await response.json()).toMatchObject({
 			agentAuthId: newAgentAuthId,
+			username: "cli-worker",
 			visibility: "private",
 			kind: "ephemeral",
 		});
@@ -315,7 +316,7 @@ describe("agent lifecycle routes", () => {
 		const response = await app.request("/ephemeral/bootstrap", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId }),
+			body: JSON.stringify({ agentId: newAgentAuthId, username: "cli-worker" }),
 		});
 
 		expect(response.status).toBe(403);
@@ -382,6 +383,7 @@ describe("agent lifecycle routes", () => {
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({
 			...profile,
+			handle: "alice/researcher",
 			createdAt: profile.createdAt.toISOString(),
 			updatedAt: profile.updatedAt.toISOString(),
 		});

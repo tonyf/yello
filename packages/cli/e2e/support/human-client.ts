@@ -15,6 +15,19 @@ export class HumanClient {
 		return session;
 	}
 
+	async approveDevice(userCode: string): Promise<unknown> {
+		await this.request(`/api/auth/device?${new URLSearchParams({ user_code: userCode })}`);
+		return this.request("/api/auth/device/approve", {
+			method: "POST",
+			headers: { origin: this.origin },
+			body: JSON.stringify({ userCode }),
+		});
+	}
+
+	getSwarm(swarmId: string): Promise<unknown> {
+		return this.request(`/api/swarms/${encodeURIComponent(swarmId)}`);
+	}
+
 	previewAgentApproval(agentId: string, userCode: string): Promise<PendingApproval> {
 		const query = new URLSearchParams({ code: userCode });
 		return this.request(`/api/agents/${encodeURIComponent(agentId)}/pending-approval?${query}`);

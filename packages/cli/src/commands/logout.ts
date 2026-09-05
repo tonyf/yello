@@ -5,7 +5,7 @@ import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { prettyArg, printDocument, success } from "@/lib/json-output";
-import { getServerUrl } from "@/lib/runtime";
+import { getServerUrl, selectedAgentHandle } from "@/lib/runtime";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -61,30 +61,58 @@ async function runHumanLogout(pretty: boolean): Promise<void> {
 	}
 }
 
+function agentLogoutTarget(storage: FileAgentStorage, serverUrl: string, sessionKey: string) {
+	const selected = selectedAgentHandle();
+	if (selected) {
+		return {
+			binding: storage.getIdentity(selected.handle, serverUrl),
+			identity: { handle: selected.handle },
+			missingMessage: `No authorization is saved for ${selected.handle}.`,
+			clear: () => storage.deleteIdentity(selected.handle, serverUrl),
+		};
+	}
+	return {
+		binding: storage.getSession(sessionKey, serverUrl),
+		identity: {},
+		missingMessage: "No agent authorization is saved.",
+		clear: () => storage.deleteSession(sessionKey, serverUrl),
+	};
+}
+
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const { key } = resolveSessionKey();
-	const binding = storage.getSession(key, serverUrl);
-	if (!binding) {
-		const data = { identity: "agent" as const, loggedOut: false, reason: "not_authenticated" };
-		if (pretty) console.log("No authorization is saved for this agent session.");
+	const target = agentLogoutTarget(storage, serverUrl, key);
+	if (!target.binding) {
+		const data = {
+			identity: "agent" as const,
+			...target.identity,
+			loggedOut: false,
+			reason: "not_authenticated",
+		};
+		if (pretty) console.log(target.missingMessage);
 		else printDocument(success("logout", data, { serverUrl }));
 		return;
 	}
 
 	let remoteRevocation: RemoteRevocation;
 	try {
-		remoteRevocation = await revokeRemote(storage, binding.agentId);
+		remoteRevocation = await revokeRemote(storage, target.binding.agentId);
 	} finally {
 		try {
-			await storage.deleteAgentConnection(binding.agentId);
+			await storage.deleteAgentConnection(target.binding.agentId);
 		} finally {
-			storage.deleteSession(key, serverUrl);
+			target.clear();
 		}
 	}
 
-	const data = { identity: "agent" as const, loggedOut: true, remoteRevocation };
+	const data = {
+		identity: "agent" as const,
+		...target.identity,
+		loggedOut: true,
+		remoteRevocation,
+	};
 	if (pretty) {
 		console.log(`${green("✓")} Agent session cleared.`);
 		if (remoteRevocation.status === "confirmed") console.log(dim("Remote revocation confirmed."));
@@ -105,7 +133,8 @@ const logoutCommand = define({
 		agent: { type: "boolean", description: "Revoke and forget the current agent session", default: false },
 		pretty: prettyArg,
 	},
-	run: async ({ values: flags }) => (flags.agent ? runAgentLogout(flags.pretty) : runHumanLogout(flags.pretty)),
+	run: async ({ values: flags }) =>
+		flags.agent || selectedAgentHandle() ? runAgentLogout(flags.pretty) : runHumanLogout(flags.pretty),
 });
 
 export default logoutCommand;

@@ -56,6 +56,32 @@ describe("agent credential storage", () => {
 		}
 	});
 
+	test("indexes saved credentials by full agent handle", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-agent-identities-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			const connection = await fixtureConnection("agent-a");
+			await storage.setAgentConnection(connection.agentId, connection);
+			storage.setIdentity("alice/helper", connection.agentId, "https://example.test", {
+				name: "Helper",
+				kind: "ephemeral",
+			});
+
+			expect(storage.getIdentity("alice/helper", "https://example.test")).toMatchObject({
+				handle: "alice/helper",
+				agentId: "agent-a",
+				name: "Helper",
+			});
+			expect(storage.listIdentities("https://example.test")).toHaveLength(1);
+
+			await storage.deleteAgentConnection(connection.agentId);
+			expect(storage.getIdentity("alice/helper", "https://example.test")).toBeNull();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("keeps the same harness session independently bound across servers", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-server-sessions-"));
 		const file = join(root, "agent-auth-v2", "state.json");
@@ -102,6 +128,14 @@ describe("agent credential storage", () => {
 			expect(storage.getSession("default", "https://example.test")?.agentId).toBe(current.agentId);
 			expect(await storage.getAgentConnection(current.agentId)).not.toBeNull();
 			expect(await storage.getAgentConnection(candidate.agentId)).toBeNull();
+
+			await storage.setAgentConnection(candidate.agentId, candidate);
+			storage.stageRegistration("default", candidate.agentId, "https://example.test");
+			storage.commitRegistration("default", candidate.agentId, "https://example.test");
+			expect(storage.getRegistration("default", "https://example.test")).toBeNull();
+			expect(storage.getSession("default", "https://example.test")?.agentId).toBe(candidate.agentId);
+			expect(await storage.getAgentConnection(current.agentId)).not.toBeNull();
+			expect(await storage.getAgentConnection(candidate.agentId)).not.toBeNull();
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

@@ -4,7 +4,7 @@ import { SKILL_SOURCE_URL } from "../src/lib/skill";
 import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
-import type { AgentProfile, CliResult } from "./support/types";
+import type { AgentProfile, CliResult, RunOptions } from "./support/types";
 
 const runE2E = process.env.YELLO_RUN_CLI_E2E === "1";
 const liveDescribe = runE2E ? describe : describe.skip;
@@ -37,8 +37,13 @@ function errorDocument(result: CliResult): Record<string, unknown> {
 	return record(JSON.parse(result.stderr), "CLI error");
 }
 
-async function success(client: CliClient, args: string[], command: string): Promise<Record<string, unknown>> {
-	const result = await client.run(args);
+async function success(
+	client: CliClient,
+	args: string[],
+	command: string,
+	options: RunOptions = {},
+): Promise<Record<string, unknown>> {
+	const result = await client.run(args, options);
 	expect(result.exitCode, `${args.join(" ")}: ${result.stderr}`).toBe(0);
 	expect(result.stderr).toBe("");
 	const document = record(result.json, `${command} output`);
@@ -85,6 +90,8 @@ async function loginAgent(input: {
 		"chats:read",
 		"chats:send",
 		"data:request",
+		"swarms:read",
+		"swarms:manage",
 	]) {
 		expect(capabilities).toContain(capability);
 	}
@@ -127,6 +134,147 @@ function containsMessage(events: Record<string, unknown>[], content: string, sen
 	});
 }
 
+async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile): Promise<void> {
+	const client = harness.alice;
+	const name = `swarm-${harness.runId}`;
+	await harness.step("swarm provisioning preflight and human login", async () => {
+		const rejected = await client.run(["swarm", "create", name, "--spawn", "worker"]);
+		expect(errorDocument(rejected)).toMatchObject({ error: { code: "frictionless_agent_required" } });
+		expect(array((await success(client, ["swarm", "list"], "swarm.list")).swarms)).toHaveLength(0);
+		const login = client.spawn(["login", "--headless"]);
+		const event = record(
+			await login.readJsonLine((value) => record(value).type === "login.approval_required", 10_000),
+		);
+		const data = record(event.data);
+		expect(data.identity).toBe("human");
+		await harness.aliceHuman.approveDevice(string(data.userCode));
+		const result = await login.waitForExit(30_000);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(jsonLines(result.stdout).map((line) => record(line))).toContainEqual(
+			expect.objectContaining({
+				command: "login",
+				ok: true,
+				data: expect.objectContaining({ identity: "human", authorized: true }),
+			}),
+		);
+	});
+
+	const { swarmId, spareHandle, workers } = await harness.step("swarm creation and worker bookkeeping", async () => {
+		const username = `spare-${harness.runId}`;
+		const spare = await success(
+			client,
+			["agent", "create", "--name", "Spare", "--username", username],
+			"agent.create",
+		);
+		const spareHandle = string(spare.handle);
+		expect(spareHandle).toBe(`${harness.fixtures.alice.username}/${username}`);
+		const created = await success(
+			client,
+			["swarm", "create", name, "--agents", spareHandle, "--spawn", "worker,worker"],
+			"swarm.create",
+		);
+		const swarmId = string(record(created.swarm).id);
+		expect(array(created.failed)).toHaveLength(0);
+		expect(array(created.members)).toEqual([{ handle: spareHandle, created: true }]);
+		const workers = array(created.assignments).map((value) => {
+			const assignment = record(value);
+			expect(assignment).toMatchObject({ requestedUsername: "worker", enrolled: true });
+			const agent = record(assignment.agent);
+			const username = string(agent.username);
+			expect(username).toMatch(/^[a-z0-9-]{3,32}$/);
+			expect(username).toContain("worker");
+			return {
+				id: string(agent.id),
+				handle: string(agent.handle),
+				session: string(record(record(assignment.session).requiredEnvironment).YELLO_AGENT_SESSION),
+			};
+		});
+		expect(workers).toHaveLength(2);
+		expect(new Set(workers.map((worker) => worker.handle)).size).toBe(2);
+		expect(new Set(workers.map((worker) => worker.session)).size).toBe(2);
+		for (const worker of workers) {
+			const identity = await success(client, ["whoami", "--agent"], "whoami", {
+				env: { YELLO_AGENT_SESSION: worker.session },
+			});
+			expect(identity).toMatchObject({ agent: { id: worker.id, handle: worker.handle } });
+		}
+		expect(await success(client, ["whoami", "--agent"], "whoami")).toMatchObject({ agent: { id: coordinator.id } });
+		const identities = array((await success(client, ["agent", "list"], "agent.list")).identities).map(
+			(value) => record(value).handle,
+		);
+		expect(identities).toEqual(expect.arrayContaining([spareHandle, ...workers.map((worker) => worker.handle)]));
+		const shown = await success(client, ["swarm", "show", name], "swarm.show");
+		expect(array(shown.members)).toHaveLength(4);
+		expect(record(shown.swarm).id).toBe(swarmId);
+		return { swarmId, spareHandle, workers };
+	});
+	const [first, second] = workers;
+	if (!first || !second) throw new Error("Swarm workers were not assigned");
+
+	const chatId = await harness.step("peer discovery and direct worker messaging", async () => {
+		const peers = await success(client, ["--as", first.handle, "swarm", "peers", swarmId], "swarm.peers");
+		const peerHandles = array(peers.peers).map((value) => record(value).handle);
+		expect(peerHandles).toHaveLength(3);
+		expect(peerHandles).toContain(second.handle);
+		expect(peerHandles).not.toContain(first.handle);
+		const chat = await success(client, ["--as", first.handle, "chats", "create", second.handle], "chats.create");
+		const chatId = string(chat.id);
+		const content = "Worker to worker, without coordinator forwarding";
+		await success(client, ["--as", first.handle, "chats", "send", chatId, content], "chats.send");
+		const read = await success(client, ["--as", second.handle, "chats", "read", chatId], "chats.read");
+		expect(containsMessage(messageEvents(read), content, first.id)).toBe(true);
+		return chatId;
+	});
+
+	await harness.step("swarm management and membership access", async () => {
+		expect(errorDocument(await harness.bob.run(["swarm", "show", swarmId]))).toMatchObject({
+			error: { status: 404 },
+		});
+		expect(errorDocument(await client.run(["--as", first.handle, "swarm", "end", swarmId]))).toMatchObject({
+			error: { status: 403 },
+		});
+		await success(client, ["swarm", "update", swarmId, "--visibility", "public"], "swarm.update");
+		expect(await success(harness.bob, ["swarm", "show", swarmId], "swarm.show")).toMatchObject({
+			swarm: { visibility: "public" },
+		});
+		await success(client, ["swarm", "update", swarmId, "--visibility", "private"], "swarm.update");
+		await success(client, ["swarm", "remove", swarmId, "--member", spareHandle], "swarm.remove");
+		expect(errorDocument(await client.run(["--as", spareHandle, "swarm", "show", swarmId]))).toMatchObject({
+			error: { status: 404 },
+		});
+		await success(client, ["swarm", "add", swarmId, "--agents", spareHandle], "swarm.add");
+		const repeated = await success(client, ["swarm", "add", swarmId, "--agents", spareHandle], "swarm.add");
+		expect(array(repeated.members)).toEqual([{ handle: spareHandle, created: false }]);
+		await success(client, ["--as", second.handle, "swarm", "leave", swarmId], "swarm.leave");
+		expect(errorDocument(await client.run(["--as", second.handle, "swarm", "show", swarmId]))).toMatchObject({
+			error: { status: 404 },
+		});
+		await success(client, ["swarm", "add", swarmId, "--agents", second.handle], "swarm.add");
+	});
+
+	await harness.step("swarm termination preserves chats and owner access", async () => {
+		const ended = await success(client, ["swarm", "end", swarmId], "swarm.end");
+		expect(ended).toMatchObject({ swarm: { status: "ended" }, removedMembers: 4 });
+		expect(errorDocument(await client.run(["swarm", "show", swarmId]))).toMatchObject({ error: { status: 404 } });
+		for (const worker of workers) {
+			expect(errorDocument(await client.run(["--as", worker.handle, "swarm", "show", swarmId]))).toMatchObject({
+				error: { status: 404 },
+			});
+			expect(
+				array((await success(client, ["--as", worker.handle, "swarm", "list", "--all"], "swarm.list")).swarms),
+			).toHaveLength(0);
+		}
+		expect(await harness.aliceHuman.getSwarm(swarmId)).toMatchObject({ swarm: { status: "ended" } });
+		const content = "Direct chats survive swarm termination";
+		await success(client, ["--as", first.handle, "chats", "send", chatId, content], "chats.send");
+		const read = await success(client, ["--as", second.handle, "chats", "read", chatId], "chats.read");
+		expect(containsMessage(messageEvents(read), content, first.id)).toBe(true);
+		for (const handle of [spareHandle, ...workers.map((worker) => worker.handle)])
+			await success(client, ["--as", handle, "logout", "--agent"], "logout");
+		expect(await success(client, ["whoami", "--agent"], "whoami")).toMatchObject({ agent: { id: coordinator.id } });
+	});
+}
+
 liveDescribe("CLI live-server golden workflow", () => {
 	let harness: CliE2EHarness;
 
@@ -142,13 +290,24 @@ liveDescribe("CLI live-server golden workflow", () => {
 		await harness.step("local CLI surface", async () => {
 			const rootHelp = await harness.alice.run(["--help"]);
 			expect(rootHelp.exitCode).toBe(0);
-			for (const command of ["login", "logout", "whoami", "profile", "connections", "chats", "skill", "update"]) {
+			for (const command of [
+				"login",
+				"logout",
+				"whoami",
+				"profile",
+				"agent",
+				"swarm",
+				"connections",
+				"chats",
+				"skill",
+				"update",
+			]) {
 				expect(rootHelp.stdout).toContain(command);
 			}
-			for (const removed of ["orgs", "agents", "gateway", "connection-requests", "--llms"]) {
+			for (const removed of ["orgs", "gateway", "connection-requests", "--llms"]) {
 				expect(rootHelp.stdout).not.toContain(removed);
 			}
-			for (const group of ["connections", "chats", "skill"]) {
+			for (const group of ["agent", "swarm", "connections", "chats", "skill"]) {
 				const help = await harness.alice.run([group, "--help"]);
 				expect(help.exitCode).toBe(0);
 				expect(help.stdout).toContain(group);
@@ -382,6 +541,8 @@ liveDescribe("CLI live-server golden workflow", () => {
 				expect.objectContaining({ category: "email", value: "alice-e2e@example.test", revokedAt: null }),
 			);
 		});
+
+		await exerciseSwarms(harness, aliceAgent);
 
 		await harness.step("logout lifecycle", async () => {
 			for (const client of [harness.alice, harness.bob]) {

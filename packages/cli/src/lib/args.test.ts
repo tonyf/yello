@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "@/lib/args";
+import {
+	assertNoBooleanInlineValues,
+	extractIdentityArg,
+	hasFlagBeforeTerminator,
+	normalizeUpdateVersionArg,
+} from "@/lib/args";
 
 const tree = {
 	subCommands: {
@@ -59,6 +64,24 @@ describe("hasFlagBeforeTerminator", () => {
 	test("does not treat positional message text as an output flag", () => {
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--", "--pretty"], "pretty")).toBe(false);
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--pretty", "--", "text"], "pretty")).toBe(true);
+	});
+});
+
+describe("extractIdentityArg", () => {
+	test("accepts --as before or after a command and leaves terminated arguments alone", () => {
+		expect(extractIdentityArg(["--as", "alice/helper", "swarm", "list"])).toEqual({
+			argv: ["swarm", "list"],
+			handle: "alice/helper",
+		});
+		expect(extractIdentityArg(["swarm", "list", "--as=alice/helper", "--", "--as", "text"])).toEqual({
+			argv: ["swarm", "list", "--", "--as", "text"],
+			handle: "alice/helper",
+		});
+	});
+
+	test("rejects missing and repeated values", () => {
+		expect(() => extractIdentityArg(["--as", "swarm", "--as=alice/helper"])).toThrow("at most once");
+		expect(() => extractIdentityArg(["--as", "--pretty"])).toThrow("requires an agent handle");
 	});
 });
 

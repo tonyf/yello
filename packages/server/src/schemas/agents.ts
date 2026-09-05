@@ -55,6 +55,7 @@ export const EphemeralAgentCreateBody = z.strictObject({
 
 export const EphemeralAgentBootstrapBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
+	username: Username.optional(),
 });
 
 export const EphemeralAgentDenyBody = z.strictObject({
@@ -98,6 +99,10 @@ export const AgentLifecycleResponse = z.strictObject({
 	agentAuthId: z.uuid().nullable(),
 	createdAt: z.iso.datetime({ offset: true }),
 	updatedAt: z.iso.datetime({ offset: true }),
+});
+
+export const AgentSelfResponse = AgentLifecycleResponse.extend({
+	handle: z.string(),
 });
 
 export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;

@@ -2411,3 +2411,45 @@ test("login rejects the removed profile flag", async () => {
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr).toContain("profile");
 });
+
+for (const field of ["owner", "agent"] as const) {
+	test(`named-only credentials follow a verified ${field} rename`, async () => {
+		const f = await namedIdentityFixture();
+		f.storage.deleteIdentity("alice/worker", f.serverUrl);
+		f.storage.deleteSession("explicit:worker-session", f.serverUrl);
+		const oldHandle = field === "owner" ? "old-owner/worker" : "alice/old-worker";
+		f.storage.setIdentity(oldHandle, "auth-worker", f.serverUrl, { kind: "persistent", profileId: "profile-worker" });
+		const result = await runCli(["--as", oldHandle, "whoami"], f.env);
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout).data.agent.handle).toBe("alice/worker");
+		expect(f.storage.getIdentity(oldHandle, f.serverUrl)).toBeNull();
+		expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.profileId).toBe("profile-worker");
+		const next = await runCli(["--as", "alice/worker", "whoami"], f.env);
+		expect(next.exitCode, next.stderr).toBe(0);
+	});
+}
+
+test("a matching handle cannot conceal a different saved profile ID", async () => {
+	const f = await namedIdentityFixture();
+	f.storage.setIdentity("alice/worker", "auth-worker", f.serverUrl, { profileId: "different-profile" });
+	const result = await runCli(["--as", "alice/worker", "whoami"], f.env);
+	expect(JSON.parse(result.stderr).error.code).toBe("identity_mismatch");
+	expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.profileId).toBe("different-profile");
+});
+
+test("login migrates a verified renamed profile before requesting the new selector", async () => {
+	const f = await namedIdentityFixture();
+	f.storage.deleteIdentity("alice/worker", f.serverUrl);
+	f.storage.deleteSession("explicit:worker-session", f.serverUrl);
+	f.storage.setIdentity("old-owner/worker", "auth-worker", f.serverUrl, {
+		kind: "persistent",
+		profileId: "profile-worker",
+	});
+	const result = await runCli(["--as", "old-owner/worker", "login"], f.env);
+	expect(JSON.parse(result.stderr).error.code).toBe("identity_renamed");
+	expect(result.stderr).toContain("--as alice/worker login");
+	expect(f.storage.getIdentity("old-owner/worker", f.serverUrl)).toBeNull();
+	expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.agentId).toBe("auth-worker");
+	expect(f.requests).not.toContain("/api/auth/agent/register");
+	expect(f.requests).not.toContain("/api/auth/agent/revoke");
+});

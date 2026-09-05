@@ -4,7 +4,7 @@ import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, d
 import { FileAgentStorage, hasLegacyCredentials } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
-import { type AgentTarget, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
+import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
@@ -86,16 +86,6 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 }
 
-function assertSelectedIdentity(agent: AgentSelf, target: AgentTarget): void {
-	if (target.kind !== "named-agent" || agent.handle === target.selected.handle) return;
-	throw new CliError(
-		`Saved credentials for ${target.selected.handle} resolve to ${agent.handle}.`,
-		"identity_mismatch",
-		undefined,
-		{ requested: target.selected.handle, actual: agent.handle },
-	);
-}
-
 export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
@@ -129,7 +119,7 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 	}
 
 	try {
-		assertSelectedIdentity(agent, target);
+		assertSavedAgentIdentity(target, binding, agent);
 		storage.refreshIdentity(target, serverUrl, binding, {
 			handle: agent.handle,
 			name: agent.name,

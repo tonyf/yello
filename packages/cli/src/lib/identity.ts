@@ -41,3 +41,18 @@ export function resolveAgentTarget(explicitSession?: string, useSelection = true
 export function resolveCommandIdentity(agent: boolean): "human" | "agent" {
 	return agent || selectedAgentHandle() ? "agent" : "human";
 }
+
+/** Handles can change; a saved profile ID and runtime must still identify the same agent. */
+export function assertSavedAgentIdentity(
+	target: AgentTarget,
+	saved: { agentId: string; profileId?: string },
+	agent: { id: string; agentAuthId: string | null; handle: string },
+): void {
+	if (
+		agent.agentAuthId !== saved.agentId ||
+		(saved.profileId
+			? agent.id !== saved.profileId
+			: target.kind === "named-agent" && agent.handle !== target.selected.handle)
+	)
+		throw new CliError("Saved credentials resolve to a different agent identity.", "identity_mismatch");
+}

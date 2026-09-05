@@ -24,6 +24,7 @@ import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 
 type SessionBinding = {
+	assignmentRevision?: string;
 	agentId: string;
 	serverUrl: string;
 	handle?: string;
@@ -35,7 +36,7 @@ type SessionBinding = {
 };
 
 export type IdentityRecord = Required<Pick<SessionBinding, "agentId" | "serverUrl" | "handle" | "updatedAt">> &
-	Pick<SessionBinding, "name" | "kind" | "profileId">;
+	Pick<SessionBinding, "name" | "kind" | "profileId" | "assignmentRevision">;
 
 type SessionOptions = {
 	approvalExpiresAt?: string;
@@ -365,6 +366,7 @@ export class FileAgentStorage implements Storage {
 				agentId,
 				serverUrl,
 				...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
+				assignmentRevision: crypto.randomUUID(),
 				updatedAt: new Date().toISOString(),
 			};
 			return { ...state, sessions };
@@ -426,6 +428,7 @@ export class FileAgentStorage implements Storage {
 				...identity,
 				agentId: expected.agentId,
 				serverUrl,
+				assignmentRevision: assignmentRevision(indexed) ?? assignmentRevision(current),
 				updatedAt: new Date().toISOString(),
 			};
 			return { ...state, sessions };
@@ -448,6 +451,7 @@ export class FileAgentStorage implements Storage {
 					serverUrl,
 					handle,
 					...details,
+					assignmentRevision: crypto.randomUUID(),
 					updatedAt: new Date().toISOString(),
 				},
 			},
@@ -480,6 +484,7 @@ export class FileAgentStorage implements Storage {
 					agentId,
 					serverUrl,
 					...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
+					assignmentRevision: crypto.randomUUID(),
 					updatedAt: new Date().toISOString(),
 				},
 			},
@@ -499,7 +504,7 @@ export class FileAgentStorage implements Storage {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
 			const current = state.sessions[storageKey];
-			if (current?.agentId !== expected?.agentId || current?.updatedAt !== expected?.updatedAt) {
+			if (!sameAssignment(current, expected)) {
 				throw new CliError("The login target changed during authorization. Retry the login.", "login_conflict");
 			}
 			if (state.registrations[storageKey]?.agentId !== agentId || !state.connections[agentId]) {
@@ -512,19 +517,30 @@ export class FileAgentStorage implements Storage {
 			delete registrations[storageKey];
 			const sessions = {
 				...state.sessions,
-				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
+				[storageKey]: {
+					agentId,
+					serverUrl,
+					assignmentRevision: crypto.randomUUID(),
+					updatedAt: new Date().toISOString(),
+				},
 			};
 			if (identity) {
 				const identityKey = sessionBindingKey(`identity:${identity.value.handle}`, serverUrl);
 				// Different harness targets still share this index. Compare against the
 				// snapshot taken before registration, not a fresh post-network lookup.
-				if (state.sessions[identityKey]?.agentId !== identity.expected?.agentId) {
+				if (!sameAssignment(state.sessions[identityKey], identity.expected)) {
 					throw new CliError(
 						"The named identity changed during authorization. Retry the login.",
 						"login_conflict",
 					);
 				}
-				sessions[identityKey] = { ...identity.value, agentId, serverUrl, updatedAt: new Date().toISOString() };
+				sessions[identityKey] = {
+					...identity.value,
+					agentId,
+					serverUrl,
+					assignmentRevision: crypto.randomUUID(),
+					updatedAt: new Date().toISOString(),
+				};
 			}
 			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			const provisioning = { ...state.provisioning };
@@ -601,4 +617,12 @@ function normalizeState(parsed: Partial<AgentState>): AgentState {
 		provisioning: parsed.provisioning ?? {},
 		updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
 	};
+}
+
+function assignmentRevision(binding: SessionBinding | null | undefined): string | undefined {
+	return binding?.assignmentRevision ?? binding?.updatedAt;
+}
+
+function sameAssignment(a: SessionBinding | null | undefined, b: SessionBinding | null | undefined): boolean {
+	return a?.agentId === b?.agentId && assignmentRevision(a) === assignmentRevision(b);
 }

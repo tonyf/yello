@@ -10,7 +10,7 @@ import { bold, cyan, dim, green } from "@/lib/format";
 import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
-import { type AgentTarget, resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
+import { type AgentTarget, assertSavedAgentIdentity, resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
@@ -286,6 +286,21 @@ async function savedProfile(context: LoginContext, api: YelloApi): Promise<Agent
 	}
 }
 
+function reconcileSavedIdentity(context: LoginContext, binding: SavedLogin, agent: AgentSelf): void {
+	assertSavedAgentIdentity(context.target, binding, agent);
+	if (context.target.kind !== "named-agent" || context.target.selected.handle === agent.handle) return;
+	context.storage.refreshIdentity(context.target, context.serverUrl, binding, {
+		handle: agent.handle,
+		name: agent.name,
+		kind: agent.kind,
+		profileId: agent.id,
+	});
+	throw new CliError(
+		`This agent is now ${agent.handle}. Run yello --as ${agent.handle} login to authorize it.`,
+		"identity_renamed",
+	);
+}
+
 async function reuseActiveAgent(
 	context: LoginContext,
 	binding: SavedLogin,
@@ -295,7 +310,7 @@ async function reuseActiveAgent(
 	const api = new YelloApi(context.serverUrl, auth, binding.agentId);
 	const profileTarget = context.flags.profile ? await savedProfile(context, api) : undefined;
 	if (profileTarget === null) return null;
-	if (profileTarget) assertNamedIdentity(context, profileTarget);
+	if (profileTarget) reconcileSavedIdentity(context, binding, profileTarget);
 	if (profileTarget && profileTarget.username !== context.flags.profile) return null;
 	// Explicit persistent login requests fresh device authorization, including new capabilities.
 	if (context.flags.profile) return null;
@@ -306,7 +321,7 @@ async function reuseActiveAgent(
 		"The saved agent does not have every requested capability. Log out the selected agent, then authorize the required capabilities.",
 	);
 	const agent = profileTarget ?? (await waitForProfile(api, false));
-	assertNamedIdentity(context, agent);
+	reconcileSavedIdentity(context, binding, agent);
 	context.storage.refreshIdentity(context.target, context.serverUrl, binding, {
 		handle: agent.handle,
 		name: agent.name,

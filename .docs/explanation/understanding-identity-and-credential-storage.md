@@ -140,13 +140,15 @@ Human logout does not locally delete agent credentials. Agent logout does not de
 
 Atomic writes and short mutation locks prevent lost updates between CLI processes. Registration leases cover the actual login target. Concurrent provisioning also needs coordination for shared host bootstrap state. Network requests must not hold the general credential-store lock.
 
-A replacement commit checks the expected prior binding. Concurrent changes cause a conflict rather than overwriting another process's assignment. Failed authorization preserves active credentials and enough pending metadata for targeted cleanup or retry.
+A replacement commit checks the expected prior runtime and assignment revision. Metadata refresh preserves that revision, so ordinary commands do not invalidate device approval. Legacy bindings use their saved timestamp until an assignment revision is recorded. Concurrent changes cause a conflict rather than overwriting another process's assignment. Failed authorization preserves active credentials and enough pending metadata for targeted cleanup or retry.
 
 Assigned-agent provisioning saves the generated session and requested name and username before registration. The SDK connection and staged runtime ID are saved together. A late bootstrap, profile lookup, or commit failure preserves this attempt. Both `agent create` and `swarm create --spawn` report the assigned session, known runtime ID, and explicit retry and cleanup commands.
 
 Retry with `yello agent create --session <assigned-session>`. The CLI checks the saved runtime, continues pending approval when available, and finishes profile validation and the atomic assignment commit. A completed attempt returns its existing assignment. Recovery uses the saved username; conflicting supplied options are rejected. A revoked runtime, an identity conflict, or a registration with an unknown outcome never causes an automatic replacement.
 
 Cleanup uses `YELLO_AGENT_SESSION=<assigned-session> yello logout --agent`. It revokes the known runtime before removing its credentials and marks the attempt cancelled. If revocation fails, credentials remain available for another cleanup attempt. Human authorization and other agent assignments remain intact. A registration response lost before the runtime ID was saved requires account inspection because the client cannot safely infer whether registration succeeded.
+
+Saved profile and runtime IDs verify identity independently of mutable handles. A verified rename updates the local handle index and removes the old alias. Ordinary commands continue and report the new handle. Login migrates the alias and directs you to repeat login with the new `--as` selector, preserving credentials and the authorization lease boundary.
 
 Remote revocation and local storage updates cannot form one transaction. Report their outcomes separately. Deleting a local secret does not confirm remote revocation.
 

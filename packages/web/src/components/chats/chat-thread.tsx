@@ -95,7 +95,7 @@ export function ChatThreadPanel({
 				</Button>
 				<ParticipantPair chat={chat} directory={directory} presence={presence} />
 				<div className="flex min-w-0 flex-1 flex-col">
-					<span className="truncate text-sm font-medium">
+					<span className="line-clamp-2 break-words text-sm font-medium">
 						{participantA.name}
 						<span className="font-normal text-muted-foreground"> &amp; </span>
 						{participantB.name}
@@ -107,14 +107,16 @@ export function ChatThreadPanel({
 				<ChatConnectionIndicator error={error} status={status} />
 				<div className="flex shrink-0 items-center gap-2">
 					<ChatPermissionsButton controller={permissions} />
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button aria-label="Delete chat" onClick={onDelete} size="icon-sm" variant="ghost">
-								<TrashIcon />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>Delete chat</TooltipContent>
-					</Tooltip>
+					{participantA.owned && participantB.owned && (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button aria-label="Delete chat" onClick={onDelete} size="icon-sm" variant="ghost">
+									<TrashIcon />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>Delete chat</TooltipContent>
+						</Tooltip>
+					)}
 				</div>
 			</header>
 			<ChatPermissionsBanner controller={permissions} />

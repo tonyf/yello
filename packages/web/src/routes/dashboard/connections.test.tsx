@@ -806,9 +806,8 @@ describe("owned agent chats", () => {
 });
 
 describe("people list", () => {
-	test("keeps owned-agent private chats reachable from the redesigned list", async () => {
+	test("keeps private chat creation out of the connections list", async () => {
 		const onSelect = vi.fn();
-		const user = userEvent.setup();
 		render(
 			<PeopleList
 				connectionError={null}
@@ -830,10 +829,9 @@ describe("people list", () => {
 				selected={null}
 			/>,
 		);
-		await user.click(screen.getByRole("button", { name: /Your agents/ }));
-		expect(onSelect).toHaveBeenCalledWith({ kind: "agents" });
+		expect(screen.queryByRole("button", { name: /Your agents/ })).not.toBeInTheDocument();
 	});
-	test("pins pending requests above people and reports the selection", async () => {
+	test("shows a pending-request badge and keeps person selection available", async () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		const onSelect = vi.fn();
 		render(
@@ -858,19 +856,15 @@ describe("people list", () => {
 			/>,
 		);
 
-		const requestsGroup = screen.getByRole("region", { name: "Connection requests" });
-		expect(requestsGroup).toHaveTextContent("Alice");
-		expect(requestsGroup).toHaveTextContent("Wants to connect with you");
-
-		await user.click(screen.getByRole("button", { name: /Alice/ }));
-		expect(onSelect).toHaveBeenCalledWith({ kind: "request", id: "request-1" });
+		expect(screen.getByRole("button", { name: "Request history" })).toHaveTextContent("1");
+		expect(screen.queryByRole("region", { name: "Connection requests" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /Bob/ }));
 		expect(onSelect).toHaveBeenCalledWith({ kind: "person", id: "00000000-0000-4000-8000-000000000001" });
 		expect(screen.getByRole("button", { name: /Bob/ })).toHaveTextContent("Via Acme");
 	});
 
-	test("hides the requests group while searching", () => {
+	test("keeps requests visible while filtering people", () => {
 		render(
 			<PeopleList
 				connectionError={null}
@@ -893,7 +887,7 @@ describe("people list", () => {
 			/>,
 		);
 
-		expect(screen.queryByRole("region", { name: "Connection requests" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Request history" })).toHaveTextContent("1");
 		expect(screen.getByText("No matching connections")).toBeInTheDocument();
 	});
 
@@ -933,6 +927,32 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("keeps the same list shell as loading, requests, and connections change", () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = {};
+		mocks.isMobile = true;
+		mocks.isConnectionsPending = true;
+		const view = render(<ConnectionsPage />);
+		const heading = screen.getByRole("heading", { name: "Connections" });
+		const search = screen.getByRole("textbox", { name: "Search connections" });
+		const add = screen.getByRole("button", { name: "Add contact" });
+		const history = screen.getByRole("button", { name: "Request history" });
+		mocks.isConnectionsPending = false;
+		view.rerender(<ConnectionsPage />);
+		expect(screen.getByText("Nobody here yet")).toBeInTheDocument();
+		expect(history).toHaveTextContent("Requests");
+		expect(history).not.toHaveTextContent("0");
+		mocks.hasRequest = true;
+		view.rerender(<ConnectionsPage />);
+		mocks.connections = [connection()];
+		view.rerender(<ConnectionsPage />);
+		expect(screen.getByRole("heading", { name: "Connections" })).toBe(heading);
+		expect(screen.getByRole("textbox", { name: "Search connections" })).toBe(search);
+		expect(screen.getByRole("button", { name: "Add contact" })).toBe(add);
+		expect(screen.getByRole("button", { name: "Request history" })).toBe(history);
+	});
+
 	test("keeps owned-agent error recovery reachable when there are no relationships", async () => {
 		mocks.routePage = true;
 		mocks.hasRequest = false;
@@ -942,7 +962,6 @@ describe("connections route", () => {
 		const view = render(<ConnectionsPage />);
 
 		expect(screen.queryByText("Connect with someone you know")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /Your agents/ }));
 
 		mocks.routeSearch = { view: "agents" };
 		view.rerender(<ConnectionsPage />);
@@ -1185,7 +1204,7 @@ describe("connections route", () => {
 
 		render(<ConnectionsPage />);
 
-		expect(screen.getByRole("region", { name: "Connection requests" })).toHaveTextContent("Alice");
+		expect(screen.getByRole("button", { name: "Request history" })).toHaveTextContent("1");
 		expect(screen.getByRole("region", { name: "Selected connection request" })).toHaveTextContent("Alice");
 	});
 
@@ -1362,7 +1381,7 @@ describe("connections route", () => {
 
 		render(<ConnectionsPage />);
 
-		expect(screen.getByRole("region", { name: "Connection requests" })).toHaveTextContent("Alice");
+		expect(screen.getByRole("button", { name: "Request history" })).toHaveTextContent("1");
 		expect(screen.getByRole("region", { name: "Selected connection request" })).toHaveTextContent("Alice");
 		expect(screen.getByText("Connections could not be loaded")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Try again" }));

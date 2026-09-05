@@ -3,6 +3,7 @@ import { LoaderIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import type { Scope } from "@/components/agents/types";
 import { CreateOrganizationDialog } from "@/components/organizations/create-organization-dialog";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,7 +12,8 @@ import { useMeScopes } from "@/lib/queries";
 
 export function OrganizationSettings() {
 	const { data: session } = authClient.useSession();
-	const { data, isPending, error } = useMeScopes(session?.user.id);
+	const scopesQuery = useMeScopes(session?.user.id);
+	const { data, isPending, error } = scopesQuery;
 	const [createOpen, setCreateOpen] = useState(false);
 	const organizations = (data?.scopes ?? []).filter(
 		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",
@@ -19,7 +21,7 @@ export function OrganizationSettings() {
 
 	return (
 		<Card>
-			<CardHeader className="flex-row items-start justify-between gap-4">
+			<CardHeader className="flex-col items-start justify-between gap-4 sm:flex-row">
 				<div>
 					<CardTitle>Your organizations</CardTitle>
 					<CardDescription>Open an organization to manage its members, teams, and billing.</CardDescription>
@@ -33,11 +35,19 @@ export function OrganizationSettings() {
 			</CardHeader>
 			<CardContent>
 				{isPending ? (
-					<div className="flex justify-center py-8">
+					<div className="flex justify-center py-8" role="status" aria-label="Loading organizations">
 						<LoaderIcon className="animate-spin text-muted-foreground" />
 					</div>
 				) : error ? (
-					<p className="text-sm text-destructive">{error.message}</p>
+					<Alert variant="destructive">
+						<AlertTitle>Organizations could not be loaded</AlertTitle>
+						<AlertDescription className="flex flex-col items-start gap-3">
+							<span>{error.message}</span>
+							<Button variant="outline" onClick={() => void scopesQuery.refetch()}>
+								Try again
+							</Button>
+						</AlertDescription>
+					</Alert>
 				) : organizations.length === 0 ? (
 					<p className="text-sm text-muted-foreground">You do not belong to any organizations yet.</p>
 				) : (

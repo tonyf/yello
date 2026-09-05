@@ -345,6 +345,7 @@ function showRequestActionError(error: unknown, fallback: string) {
 
 export function ConnectionRequestCard({
 	request,
+	compact = false,
 	visibleAgents = [],
 	profileBio,
 	profileError = false,
@@ -356,6 +357,7 @@ export function ConnectionRequestCard({
 	onCompleted,
 }: {
 	request: ConnectionRequest;
+	compact?: boolean;
 	visibleAgents?: OwnerProfile["agents"];
 	profileBio?: OwnerProfile["profile"]["bio"];
 	profileError?: boolean;
@@ -420,59 +422,86 @@ export function ConnectionRequestCard({
 	);
 
 	return (
-		<div className="flex min-h-full flex-col bg-background">
-			<aside aria-label="Connection request" className="bg-muted/40">
-				<div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 lg:px-8">
-					<div className="mx-auto max-w-2xl">
-						<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-							<div className="min-w-0">
-								<p className="truncate text-base font-semibold sm:text-sm">{requestState(request)}</p>
-								<time className="mt-0.5 block text-sm text-muted-foreground sm:text-xs">
-									{requestTimestamp(request)}
-								</time>
-							</div>
-							<div className="w-full sm:w-auto sm:shrink-0">{actions}</div>
-						</div>
-						<RequestContext request={request} />
-					</div>
-				</div>
-			</aside>
-
-			<section className="border-b">
-				<div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
-					<div className="flex min-w-0 items-center gap-4">
-						<Avatar className="size-14">
+		<div className={compact ? "min-w-0" : "flex min-h-full flex-col bg-background"}>
+			{compact ? (
+				<section aria-label="Connection request" className="rounded-xl border bg-card p-4">
+					<div className="flex items-start gap-3">
+						<Avatar size="lg">
 							{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
-							<AvatarFallback className="text-base">{initials(peer.name)}</AvatarFallback>
+							<AvatarFallback>{initials(peer.name)}</AvatarFallback>
 						</Avatar>
 						<div className="min-w-0 flex-1">
-							<h1 className="truncate text-2xl font-semibold tracking-tight">{peer.name}</h1>
-							<p className="mt-1 truncate font-mono text-sm text-muted-foreground">
+							<h3 className="break-words font-medium">{peer.name}</h3>
+							<p className="break-all text-xs text-muted-foreground">
 								{peer.username ? `@${peer.username}` : "Yello member"}
 							</p>
-							{bio ? (
-								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
-									{bio}
-								</p>
-							) : null}
 						</div>
 					</div>
-				</div>
-			</section>
+					<RequestContext request={request} />
+					<div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+						<div>
+							<p className="text-sm">{requestState(request)}</p>
+							<time className="text-xs text-muted-foreground">{requestTimestamp(request)}</time>
+						</div>
+						{actions}
+					</div>
+				</section>
+			) : (
+				<>
+					<aside aria-label="Connection request" className="bg-muted/40">
+						<div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 lg:px-8">
+							<div className="mx-auto max-w-2xl">
+								<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+									<div className="min-w-0">
+										<p className="truncate text-base font-semibold sm:text-sm">{requestState(request)}</p>
+										<time className="mt-0.5 block text-sm text-muted-foreground sm:text-xs">
+											{requestTimestamp(request)}
+										</time>
+									</div>
+									<div className="w-full sm:w-auto sm:shrink-0">{actions}</div>
+								</div>
+								<RequestContext request={request} />
+							</div>
+						</div>
+					</aside>
 
-			<section className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
-				<div className="mb-3">
-					<h2 className="text-base font-semibold">Agents</h2>
-				</div>
-				<AgentsPreview
-					agents={visibleAgents}
-					isError={profileError}
-					isPending={profilePending}
-					onRetry={onRetryProfile}
-					peerHandle={peer.username}
-					requestStatus={request.status}
-				/>
-			</section>
+					<section className="border-b">
+						<div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
+							<div className="flex min-w-0 items-center gap-4">
+								<Avatar className="size-14">
+									{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
+									<AvatarFallback className="text-base">{initials(peer.name)}</AvatarFallback>
+								</Avatar>
+								<div className="min-w-0 flex-1">
+									<h1 className="truncate text-2xl font-semibold tracking-tight">{peer.name}</h1>
+									<p className="mt-1 truncate font-mono text-sm text-muted-foreground">
+										{peer.username ? `@${peer.username}` : "Yello member"}
+									</p>
+									{bio ? (
+										<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+											{bio}
+										</p>
+									) : null}
+								</div>
+							</div>
+						</div>
+					</section>
+
+					<section className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
+						<div className="mb-3">
+							<h2 className="text-base font-semibold">Agents</h2>
+						</div>
+						<AgentsPreview
+							agents={visibleAgents}
+							isError={profileError}
+							isPending={profilePending}
+							onRetry={onRetryProfile}
+							peerHandle={peer.username}
+							requestStatus={request.status}
+						/>
+					</section>
+				</>
+			)}
 
 			{policyAction && (
 				<ConnectionPolicyDialog

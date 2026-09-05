@@ -10,7 +10,7 @@ export function AgentVisibilityBadge({ visibility }: AgentVisibilityBadgeProps) 
 		return (
 			<Badge variant="default" className="gap-1">
 				<GlobeIcon className="size-3" />
-				Public
+				Contacts
 			</Badge>
 		);
 	}

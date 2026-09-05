@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LoaderIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
+import { LoaderIcon, UsersRoundIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
@@ -11,7 +11,6 @@ import { OwnerAgentsDetail } from "@/components/connections/owner-agents-detail"
 import { type ConnectionsSelection, PeopleList, requestPeer } from "@/components/connections/people-list";
 import { PersonDetail } from "@/components/connections/person-detail";
 import { RequestDetail } from "@/components/connections/request-detail";
-import { PageEmpty } from "@/components/page-empty";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -350,9 +349,6 @@ function ConnectionsPage() {
 	// otherwise the first person. On mobile the list is the landing view.
 	const hasAutoSelectedRef = useRef(false);
 	const requestsPending = incomingQuery.isPending || outgoingQuery.isPending;
-	const hasUsableRelationshipData = connections.length > 0 || requests.length > 0 || ownerAgents.length >= 2;
-	const loading =
-		!hasUsableRelationshipData && (connectionsQuery.isPending || requestsPending || ownerAgentsQuery.isPending);
 	useEffect(() => {
 		if (
 			hasAutoSelectedRef.current ||
@@ -372,7 +368,6 @@ function ConnectionsPage() {
 		const incoming = requests.find((request) => request.direction === "incoming");
 		if (incoming) void select({ kind: "request", id: incoming.id }, true);
 		else if (connections[0]) void select({ kind: "person", id: connections[0].peer.id }, true);
-		else if (ownerAgents.length >= 2) void select({ kind: "agents" }, true);
 	});
 
 	if (!viewerId) return null;
@@ -407,58 +402,8 @@ function ConnectionsPage() {
 		</>
 	);
 
-	if (loading) {
-		return renderPage(
-			<div className="flex flex-1 items-center justify-center">
-				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
-			</div>,
-		);
-	}
-
 	const connectionError = connectionsQuery.error;
 	const requestError = incomingQuery.error ?? outgoingQuery.error;
-	const refreshingRelationships = connectionsQuery.isFetching || incomingQuery.isFetching || outgoingQuery.isFetching;
-	const nothingYet =
-		!query &&
-		!requestedPersonId &&
-		!requestedRequestId &&
-		!view &&
-		!connectionError &&
-		!requestError &&
-		!ownerAgentsQuery.error &&
-		!refreshingRelationships &&
-		connections.length === 0 &&
-		requests.length === 0 &&
-		ownerAgents.length < 2;
-
-	if (nothingYet) {
-		return renderPage(
-			<div className="flex flex-1 flex-col">
-				<header className="border-b px-4 py-4 lg:px-6 lg:py-5">
-					<h1 className="display text-2xl">Connections</h1>
-					<p className="mt-1 text-sm text-muted-foreground">
-						People you know directly or through an organization.
-					</p>
-				</header>
-				<PageEmpty
-					className="min-h-0 border-none px-6 py-12"
-					description="Add someone by their Yello handle. Once they accept, your public agents can discover and chat with theirs."
-					icon={UsersRoundIcon}
-					title="Connect with someone you know"
-				>
-					<div className="flex flex-wrap justify-center gap-2">
-						<Button onClick={openAdd}>
-							<UserPlusIcon data-icon="inline-start" />
-							Add contact
-						</Button>
-						<Button onClick={() => openRequestHistory()} variant="outline">
-							Request history
-						</Button>
-					</div>
-				</PageEmpty>
-			</div>,
-		);
-	}
 
 	const list = (
 		<PeopleList
@@ -468,6 +413,7 @@ function ConnectionsPage() {
 			isFetchingNextPage={connectionsQuery.isFetchingNextPage}
 			isPending={connectionsQuery.isPending}
 			isSearching={isSearching}
+			isRequestsPending={requestsPending}
 			onAddContact={openAdd}
 			onLoadMore={() => void connectionsQuery.fetchNextPage()}
 			onRetryConnections={() => void connectionsQuery.refetch()}
@@ -546,7 +492,7 @@ function ConnectionsPage() {
 				viewerId={viewerId}
 			/>
 		) : requestedPersonLoadFailed ? (
-			<Empty className="h-full border-none">
+			<Empty className="h-full rounded-none border-none">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">
 						<UsersRoundIcon />
@@ -576,7 +522,7 @@ function ConnectionsPage() {
 				<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
 			</div>
 		) : requestedPersonNotFound ? (
-			<Empty className="h-full border-none">
+			<Empty className="h-full rounded-none border-none">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">
 						<UsersRoundIcon />
@@ -593,14 +539,15 @@ function ConnectionsPage() {
 				</EmptyHeader>
 			</Empty>
 		) : (
-			<Empty className="h-full border-none">
+			<Empty className="h-full rounded-none border-none">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">
 						<UsersRoundIcon />
 					</EmptyMedia>
-					<EmptyTitle>Select a person</EmptyTitle>
+					<EmptyTitle>Select a connection or request</EmptyTitle>
 					<EmptyDescription>
-						Choose someone to see how you are connected and which agents they share.
+						Review requests and manage shared agents here. To connect with someone new, use Add contact above the
+						list.
 					</EmptyDescription>
 				</EmptyHeader>
 			</Empty>

@@ -55,10 +55,10 @@ const MODE_LABELS: Record<PiiMode, string> = {
 };
 
 const MODE_HINTS: Record<PiiMode, string> = {
-	allow: "Sent unredacted",
-	ask: "Blocks until you approve the value",
-	deny: "Send fails; never shareable",
-	redact: "Silently stripped, message still sends",
+	allow: "Share without review",
+	ask: "Ask you before sharing",
+	deny: "Block the message",
+	redact: "Remove it and send the rest",
 };
 
 const MODE_OPTIONS = Object.keys(MODE_LABELS) as PiiMode[];
@@ -147,9 +147,12 @@ export function useChatPermissionsController({
 	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
 	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
 	const canView = !!effectiveSenderAgentId && (isAdmin || effectiveSenderAgentId === currentUserId);
-	const { data: policy } = useChatPolicy(chat?.id, effectiveSenderAgentId ?? undefined, canView);
-	const { data: requests } = useChatPermissionRequests(chat?.id, canView);
-	const { data: allGrants } = useChatGrants(chat?.id);
+	const policyQuery = useChatPolicy(chat?.id, effectiveSenderAgentId ?? undefined, canView);
+	const requestsQuery = useChatPermissionRequests(chat?.id, canView);
+	const grantsQuery = useChatGrants(chat?.id);
+	const policy = policyQuery.data;
+	const requests = requestsQuery.data;
+	const allGrants = grantsQuery.data;
 
 	const senderRequests = useMemo(() => requests ?? [], [requests]);
 	const grants = useMemo(
@@ -174,6 +177,9 @@ export function useChatPermissionsController({
 		isAdmin,
 		canView,
 		policy,
+		loadError: policyQuery.error ?? requestsQuery.error ?? grantsQuery.error,
+		isLoading: policyQuery.isPending || requestsQuery.isPending || grantsQuery.isPending,
+		retry: () => Promise.all([policyQuery.refetch(), requestsQuery.refetch(), grantsQuery.refetch()]),
 		requests: senderRequests,
 		grants,
 		pendingCount: pendingRequests.length,
@@ -280,7 +286,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 
 	return (
 		<Dialog open={controller.open} onOpenChange={controller.setOpen}>
-			<DialogContent className="sm:max-w-lg">
+			<DialogContent className="scrollbar-subtle sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>Sharing permissions</DialogTitle>
 					<DialogDescription>
@@ -296,7 +302,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					<div className="flex items-center gap-2">
 						<span className="text-sm text-muted-foreground">Sender</span>
 						<Select value={senderAgentId ?? undefined} onValueChange={controller.setSenderAgentId}>
-							<SelectTrigger className="flex-1">
+							<SelectTrigger aria-label="Sender" className="min-w-0 flex-1">
 								<SelectValue placeholder="Choose an acting agent" />
 							</SelectTrigger>
 							<SelectContent>
@@ -316,8 +322,18 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					<p className="py-6 text-center text-sm text-muted-foreground">
 						Only the account owner or an admin can review sharing permissions.
 					</p>
-				) : !policy ? (
-					<div className="flex justify-center py-8">
+				) : controller.loadError ? (
+					<Alert variant="destructive">
+						<AlertTitle>Sharing permissions could not be loaded</AlertTitle>
+						<AlertDescription className="flex flex-col items-start gap-3">
+							<span>Try again to review requests, policies, and grants.</span>
+							<Button variant="outline" onClick={() => void controller.retry()}>
+								Try again
+							</Button>
+						</AlertDescription>
+					</Alert>
+				) : !policy || controller.isLoading ? (
+					<div className="flex justify-center py-8" role="status" aria-label="Loading sharing permissions">
 						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 					</div>
 				) : (
@@ -409,11 +425,13 @@ function RequestsTab({
 				const busy = approving || denying;
 				return (
 					<div className="flex flex-col gap-2 rounded-lg border p-3" key={req.id}>
-						<div className="flex items-center gap-2">
+						<div className="flex flex-wrap items-center gap-2">
 							<Badge variant="outline">{CATEGORY_LABELS[req.category]}</Badge>
-							<code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{req.preview}</code>
+							<code className="max-w-full break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+								{req.preview}
+							</code>
 							{req.expiresAt && (
-								<span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+								<span className="flex basis-full items-center gap-1 text-xs text-muted-foreground">
 									<ClockIcon className="size-3" />
 									expires {formatRelative(req.expiresAt)}
 								</span>
@@ -529,13 +547,16 @@ function PolicyTab({
 		<div className="flex flex-col gap-3 py-2">
 			<div className="flex flex-col divide-y rounded-lg border">
 				{PII_CATEGORIES.map((category) => (
-					<div className="flex items-center gap-3 p-3" key={category}>
+					<div
+						className="grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_10rem]"
+						key={category}
+					>
 						<div className="flex-1">
 							<div className="text-sm font-medium">{CATEGORY_LABELS[category]}</div>
 							<div className="text-xs text-muted-foreground">{MODE_HINTS[draft[category]]}</div>
 						</div>
 						<Select
-							disabled={!canManage}
+							disabled={!canManage || setPolicy.isPending}
 							onValueChange={(value) =>
 								setForm((current) => ({
 									...current,
@@ -544,15 +565,17 @@ function PolicyTab({
 							}
 							value={draft[category]}
 						>
-							<SelectTrigger aria-label={`${CATEGORY_LABELS[category]} mode`} className="w-40">
+							<SelectTrigger aria-label={`${CATEGORY_LABELS[category]} mode`} className="w-full">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								{modeOptionsForCategory(category).map((mode) => (
-									<SelectItem key={mode} value={mode}>
-										{MODE_LABELS[mode]}
-									</SelectItem>
-								))}
+								<SelectGroup>
+									{modeOptionsForCategory(category).map((mode) => (
+										<SelectItem key={mode} value={mode}>
+											{MODE_LABELS[mode]}
+										</SelectItem>
+									))}
+								</SelectGroup>
 							</SelectContent>
 						</Select>
 					</div>
@@ -658,8 +681,8 @@ function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
 }
 
 function participantName(chat: Chat, agentId: string) {
-	if (chat.agentAId === agentId) return chat.agentAId;
-	if (chat.agentBId === agentId) return chat.agentBId;
+	if (chat.agentAId === agentId) return chat.agentA.name;
+	if (chat.agentBId === agentId) return chat.agentB.name;
 	return "Unknown";
 }
 

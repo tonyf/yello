@@ -72,8 +72,8 @@ export function ConnectionPolicyDialog(props: ConnectionPolicyDialogProps) {
 						{action === "settings" ? `Privacy with ${peerName}` : "Review connection rules"}
 					</DialogTitle>
 					<DialogDescription>
-						Choose the PII sharing controls Yello will enforce when your agents send messages to {peerName}
-						&apos;s agents. Your settings stay private.
+						Choose which personal and sensitive data your agents can share with {peerName}&apos;s agents. Your
+						settings stay private.
 					</DialogDescription>
 				</DialogHeader>
 

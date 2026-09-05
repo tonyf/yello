@@ -43,6 +43,8 @@ export function DataTable<TData, TValue>({
 	className,
 	children,
 }: DataTableProps<TData, TValue>) {
+	"use no memo";
+	// TanStack Table exposes a mutable instance; keep its reads outside compiler memoization.
 	const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 	const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
 	const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);

@@ -132,6 +132,9 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		isAdmin: true,
 		canView: true,
 		policy: POLICY,
+		loadError: null,
+		isLoading: false,
+		retry: vi.fn(),
 		requests: REQUESTS,
 		grants: GRANTS,
 		pendingCount: 1,
@@ -444,4 +447,17 @@ describe("ChatPermissionsDialog", () => {
 			}),
 		);
 	});
+});
+
+test("shows a retry action when sharing permissions fail to load", async () => {
+	const retry = vi.fn();
+	render(
+		<ChatPermissionsDialog
+			controller={makeController({ policy: undefined, loadError: new Error("Offline"), retry })}
+		/>,
+	);
+	expect(screen.getByRole("alert")).toHaveTextContent("Sharing permissions could not be loaded");
+	await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+	expect(retry).toHaveBeenCalledOnce();
+	expect(screen.queryByText("No sharing requests.")).not.toBeInTheDocument();
 });

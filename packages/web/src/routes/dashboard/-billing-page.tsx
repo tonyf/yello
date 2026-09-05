@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import type { Scope } from "@/components/agents/types";
 import { BillingCard, hasBillingRole } from "@/components/billing/billing-scope-card";
+import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -45,11 +46,8 @@ export function BillingPage() {
 	}
 
 	return (
-		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
-			<div>
-				<h1 className="text-2xl font-semibold tracking-tight">Billing</h1>
-				<p className="text-sm text-muted-foreground">Manage the plan and usage for your active scope</p>
-			</div>
+		<div className="workspace-page flex flex-1 flex-col gap-6">
+			<PageHeader title="Billing" description="Review your plan, usage, and payment details." />
 
 			{isPending ? (
 				<Card>
@@ -58,7 +56,7 @@ export function BillingPage() {
 					</CardContent>
 				</Card>
 			) : (
-				<div className="grid gap-6">
+				<div className="grid max-w-4xl gap-6">
 					{orgScopes.length > 0 && (
 						<div className="flex max-w-xs flex-col gap-2">
 							<Label htmlFor="billing-scope">Billing scope</Label>
@@ -77,6 +75,7 @@ export function BillingPage() {
 									</SelectGroup>
 								</SelectContent>
 							</Select>
+							<p className="text-xs text-muted-foreground">Changing this also switches your active workspace.</p>
 						</div>
 					)}
 					{switching ? (

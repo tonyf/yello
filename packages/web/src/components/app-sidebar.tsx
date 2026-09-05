@@ -20,10 +20,10 @@ import {
 import { authClient } from "@/lib/auth-client";
 
 const navItems = [
-	{ title: "Swarms", to: "/dashboard/swarms" as const, icon: WorkflowIcon },
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
-	{ title: "Connections", to: "/dashboard/connections" as const, icon: UsersRoundIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
+	{ title: "Connections", to: "/dashboard/connections" as const, icon: UsersRoundIcon },
+	{ title: "Swarms", to: "/dashboard/swarms" as const, icon: WorkflowIcon },
 ];
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
@@ -40,21 +40,20 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 
 	return (
 		<Sidebar collapsible="icon" {...props}>
-			<SidebarHeader>
+			<SidebarHeader className="pt-4 pb-0 group-data-[collapsible=icon]:pb-3">
 				<OrgSwitcher />
 			</SidebarHeader>
 
 			<SidebarContent>
-				<SidebarGroup>
-					<SidebarGroupLabel>Navigation</SidebarGroupLabel>
+				<SidebarGroup className="pt-0">
+					<SidebarGroupLabel>Workspace</SidebarGroupLabel>
 					<SidebarGroupContent>
 						<SidebarMenu>
 							{navItems.map((item) => (
 								<SidebarMenuItem key={item.title}>
 									<SidebarMenuButton
 										asChild
-										className="font-mono text-xs uppercase tracking-wider"
-										isActive={!!matchRoute({ to: item.to })}
+										isActive={!!matchRoute({ to: item.to, fuzzy: true })}
 										tooltip={item.title}
 									>
 										<Link onClick={closeMobileSidebar} to={item.to}>

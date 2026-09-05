@@ -1,7 +1,8 @@
-import { ThemePreviewDark, ThemePreviewLight, ThemePreviewSystem, useAuthPlugin } from "@better-auth-ui/react";
+import { useAuthPlugin } from "@better-auth-ui/react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { ThemePreview } from "@/components/auth/theme/theme-preview";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -57,7 +58,7 @@ export function Appearance({ className }: AppearanceProps) {
 												<RadioGroupItem value="system" id="system" />
 											</div>
 
-											<ThemePreviewSystem className="w-full" />
+											<ThemePreview theme="system" />
 										</FieldContent>
 									</Field>
 								</FieldLabel>
@@ -77,7 +78,7 @@ export function Appearance({ className }: AppearanceProps) {
 												<RadioGroupItem value="light" id="light" />
 											</div>
 
-											<ThemePreviewLight className="w-full" />
+											<ThemePreview theme="light" />
 										</FieldContent>
 									</Field>
 								</FieldLabel>
@@ -97,7 +98,7 @@ export function Appearance({ className }: AppearanceProps) {
 												<RadioGroupItem value="dark" id="dark" />
 											</div>
 
-											<ThemePreviewDark className="w-full" />
+											<ThemePreview theme="dark" />
 										</FieldContent>
 									</Field>
 								</FieldLabel>

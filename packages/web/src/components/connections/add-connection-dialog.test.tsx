@@ -28,7 +28,10 @@ vi.mock("@/lib/discovery-queries", () => ({
 								name: username === "alice" ? "Alice Example" : "Blank Bio",
 								username,
 								image: null,
-								bio: username === "alice" ? "  Builds dependable tools.\nWith extraordinarilylongidentifiers.  " : " \n\t ",
+								bio:
+									username === "alice"
+										? "  Builds dependable tools.\nWith extraordinarilylongidentifiers.  "
+										: " \n\t ",
 							},
 						}
 					: undefined,
@@ -63,7 +66,7 @@ describe("AddConnectionDialog", () => {
 
 		expect(screen.getByText("@")).toBeInTheDocument();
 		const input = screen.getByLabelText(/Yello handle/);
-		expect(input).toHaveAttribute("placeholder", "person");
+		expect(input).toHaveAttribute("placeholder", "e.g. jordan");
 
 		await user.type(input, "alice");
 		await user.click(screen.getByRole("button", { name: "Look up" }));

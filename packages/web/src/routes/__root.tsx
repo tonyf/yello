@@ -2,12 +2,13 @@ import { usernamePlugin } from "@better-auth-ui/core/plugins/username";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { createRootRoute, HeadContent, Link, Outlet, useNavigate } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { AutumnProvider } from "autumn-js/react";
 import type { ReactNode } from "react";
 import { Toaster } from "#/components/ui/sonner";
 import { SERVER } from "@/components/agents/types";
+import { NotFoundPage } from "@/components/not-found";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { ThemeProvider, useTheme } from "@/components/ui/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -18,9 +19,12 @@ import { queryClient } from "@/lib/query-client";
 
 export const Route = createRootRoute({
 	component: RootComponent,
+	notFoundComponent: NotFoundPage,
 });
 
 function RootComponent() {
+	const pathname = useRouterState({ select: (state) => state.location.pathname });
+	const isMarketingPage = pathname === "/" || pathname === "/about";
 	return (
 		<QueryClientProvider client={queryClient}>
 			<HeadContent />
@@ -31,7 +35,9 @@ function RootComponent() {
 				<ThemeProvider>
 					<YelloAuthProvider>
 						<TooltipProvider>
-							<Outlet />
+							<div className="contents" data-app-theme={isMarketingPage ? undefined : "workspace"}>
+								<Outlet />
+							</div>
 						</TooltipProvider>
 					</YelloAuthProvider>
 					<Toaster />

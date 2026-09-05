@@ -6,6 +6,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { reactCompilerOptions } from "./react-compiler.config.ts";
 
 // Resolve the API target from Portless so the proxy works on any proxy port
 // (sudo :443 or unprivileged :1355). Falls back to the standard URL.
@@ -36,11 +37,13 @@ const config = defineConfig({
 			autoCodeSplitting: true,
 			routeFileIgnorePattern: "\\.test\\.[tj]sx?$",
 		}),
-		viteReact(),
+		viteReact({ compiler: reactCompilerOptions }),
 	],
+	// Preserve Vite 7 browser support while migrating the build toolchain.
+	build: { target: ["chrome107", "edge107", "firefox104", "safari16"] },
 	resolve: {
 		alias: {
-			"@": path.resolve(__dirname, "./src"),
+			"@": path.resolve(import.meta.dirname, "./src"),
 		},
 	},
 	server: {

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { AgentsTable } from "@/components/agents/agents-table";
 import type { Agent } from "@/components/agents/types";
@@ -32,8 +32,10 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useOwnedAgents: () => ({ data: [], isPending: false }),
+	useOwnedAgents: () => inventory.value,
 }));
+
+const inventory = vi.hoisted(() => ({ value: { data: [] as Agent[], isPending: false } }));
 
 const agents: Agent[] = [
 	{
@@ -68,7 +70,7 @@ describe("agents table", () => {
 		expect(screen.getByText("Personal scout")).toBeInTheDocument();
 		expect(screen.getByText("persistent")).toBeInTheDocument();
 		expect(screen.getByText("ephemeral")).toBeInTheDocument();
-		expect(screen.getByText("Public")).toBeInTheDocument();
+		expect(screen.getByText("Contacts")).toBeInTheDocument();
 		expect(screen.getByText("Private")).toBeInTheDocument();
 		expect(screen.getByText("Never")).toBeInTheDocument();
 		expect(screen.getByText("persistent").closest("tr")?.querySelector("time")).toHaveAttribute(
@@ -79,7 +81,7 @@ describe("agents table", () => {
 
 	test("renders the empty state for an empty response", () => {
 		render(<AgentsTable agents={[]} ownerHandle="tony" />);
-		expect(screen.getByRole("heading", { name: "No agents yet" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Give your first agent an identity" })).toBeInTheDocument();
 	});
 });
 
@@ -87,6 +89,21 @@ describe("agents page", () => {
 	test("renders an empty response from the live session", () => {
 		render(<AgentsPage />);
 		expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "No agents yet" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Give your first agent an identity" })).toBeInTheDocument();
 	});
+});
+
+test("filters inventory by lifecycle and full handle, then recovers from no results", () => {
+	inventory.value = { data: agents, isPending: false };
+	render(<AgentsPage />);
+	fireEvent.click(screen.getByRole("button", { name: /Ephemeral/ }));
+	expect(screen.queryByText("Scout")).not.toBeInTheDocument();
+	expect(screen.getByText("Ops Bot")).toBeInTheDocument();
+	fireEvent.change(screen.getByRole("textbox", { name: "Search agents" }), { target: { value: "tony/scout" } });
+	expect(screen.getByRole("heading", { name: "No matching agents" })).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+	fireEvent.change(screen.getByRole("textbox", { name: "Search agents" }), { target: { value: "TONY/SCOUT" } });
+	expect(screen.getByText("Scout")).toBeInTheDocument();
+	expect(screen.queryByText("Ops Bot")).not.toBeInTheDocument();
+	inventory.value = { data: [], isPending: false };
 });

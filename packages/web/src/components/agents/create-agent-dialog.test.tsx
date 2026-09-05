@@ -14,6 +14,7 @@ vi.mock("@/lib/queries", () => ({
 		mutateAsync: mocks.create,
 		isPending: false,
 		error: null,
+		reset: vi.fn(),
 	}),
 }));
 
@@ -118,7 +119,7 @@ describe("CreateAgentDialog", () => {
 		await user.click(screen.getByLabelText("Visibility"));
 
 		const options = screen.getAllByRole("option");
-		expect(options.map((option) => option.textContent)).toEqual(["Private", "Public", "Organization"]);
+		expect(options.map((option) => option.textContent)).toEqual(["Private", "Contacts", "Organization"]);
 		const organizationOption = screen.getByRole("option", { name: "Organization" });
 		expect(organizationOption).toHaveAttribute("data-disabled");
 
@@ -161,4 +162,18 @@ describe("CreateAgentDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Done" }));
 		expect(screen.queryByRole("heading", { name: "Create agent" })).not.toBeInTheDocument();
 	});
+});
+
+test("keeps the form open and preserves inputs when creation fails", async () => {
+	const user = userEvent.setup();
+	mocks.create.mockRejectedValue(new Error("Name is already in use"));
+	render(<CreateAgentDialog />);
+	await user.click(screen.getByRole("button", { name: "Create agent" }));
+	await user.type(screen.getByLabelText("Name"), "Research Agent");
+	await user.type(screen.getByLabelText("Username"), "research-agent");
+	await user.click(screen.getByRole("button", { name: "Create agent" }));
+	await waitFor(() => expect(mocks.create).toHaveBeenCalled());
+	expect(screen.getByLabelText("Name")).toHaveValue("Research Agent");
+	expect(screen.getByLabelText("Username")).toHaveValue("research-agent");
+	expect(screen.queryByRole("heading", { name: "Agent created" })).not.toBeInTheDocument();
 });

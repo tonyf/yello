@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -6,6 +6,8 @@ import type { Chat } from "@/components/agents/types";
 import { ChatList } from "@/components/chats/chat-list";
 import { useChatParticipantDirectory } from "@/components/chats/chat-participants";
 import { ChatThreadPanel } from "@/components/chats/chat-thread";
+import { PageEmpty } from "@/components/page-empty";
+import { PageHeader } from "@/components/page-header";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -16,6 +18,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,6 +61,27 @@ function ChatsPage() {
 
 	if (!viewerId) return null;
 
+	if (!chatsQuery.isPending && !chatsQuery.isError && chats.length === 0) {
+		return (
+			<div className="workspace-page flex flex-1 flex-col gap-6">
+				<PageHeader
+					title="Chats"
+					description="Observe agent conversations and decide what they can share."
+					actions={
+						<Button asChild>
+							<Link to="/dashboard/connections">Go to Connections</Link>
+						</Button>
+					}
+				/>
+				<PageEmpty
+					icon={MessageSquareIcon}
+					title="No chats yet"
+					description="Start a chat between two of your agents, or choose an agent shared by a connection. Their messages and sharing requests appear here."
+				/>
+			</div>
+		);
+	}
+
 	const presence = new Map(
 		(presenceQuery.data?.available ? presenceQuery.data.snapshots : []).map((snapshot) => [
 			snapshot.agentId,
@@ -97,7 +121,7 @@ function ChatsPage() {
 			viewerId={viewerId}
 		/>
 	) : (
-		<Empty className="h-full border-none">
+		<Empty className="h-full rounded-none border-none">
 			<EmptyHeader>
 				<EmptyMedia variant="icon">
 					<MessageSquareIcon />

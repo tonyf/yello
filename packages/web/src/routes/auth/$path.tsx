@@ -1,4 +1,5 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { Wordmark } from "@/components/wordmark";
 import { Auth } from "@/components/auth/auth";
 import { authClient } from "@/lib/auth-client";
 
@@ -30,7 +31,10 @@ function AuthPage() {
 	const { path } = Route.useParams();
 
 	return (
-		<main className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
+		<main className="workspace-auth flex min-h-svh w-full items-center justify-center p-6 md:p-10">
+			<Link className="workspace-brand" to="/" aria-label="Yello home">
+				<Wordmark />
+			</Link>
 			<Auth path={path} />
 		</main>
 	);

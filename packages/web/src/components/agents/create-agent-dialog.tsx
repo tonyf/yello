@@ -1,5 +1,6 @@
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
 import {
@@ -14,6 +15,7 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -84,13 +86,17 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
-		await createAgent.mutateAsync({
-			name: name.trim(),
-			username: username.trim(),
-			description: description.trim() || undefined,
-			visibility,
-		});
-		setCreatedAgentUsername(username.trim());
+		try {
+			await createAgent.mutateAsync({
+				name: name.trim(),
+				username: username.trim(),
+				description: description.trim() || undefined,
+				visibility,
+			});
+			setCreatedAgentUsername(username.trim());
+		} catch {
+			// Keep the entered values so the owner can correct the error and retry.
+		}
 	}
 
 	function reset() {
@@ -103,7 +109,11 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 	}
 
 	function handleOpenChange(nextOpen: boolean) {
-		if (nextOpen) reset();
+		if (createAgent.isPending) return;
+		if (nextOpen) {
+			reset();
+			createAgent.reset();
+		}
 		setOpen(nextOpen);
 	}
 
@@ -124,13 +134,14 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
-			<DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto [scrollbar-width:thin]">
+			<DialogContent showCloseButton={!createAgent.isPending} className="scrollbar-subtle sm:max-w-lg">
 				{createdAgentUsername ? (
 					<>
 						<DialogHeader>
 							<DialogTitle>Agent created</DialogTitle>
 							<DialogDescription>
-								Run this command in the agent runtime to bind it to the persistent profile.
+								Your profile is ready. Run this command in your agent’s runtime, then approve its request to use
+								this identity.
 							</DialogDescription>
 						</DialogHeader>
 						<CopyableCodeBlock
@@ -149,22 +160,29 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 					<>
 						<DialogHeader>
 							<DialogTitle>Create agent</DialogTitle>
+							<DialogDescription>Choose a continuing identity or connect a temporary worker.</DialogDescription>
 						</DialogHeader>
 						<Tabs defaultValue="persistent" className="min-w-0">
 							<TabsList className="grid w-full grid-cols-2">
-								<TabsTrigger value="persistent">Persistent</TabsTrigger>
-								<TabsTrigger value="ephemeral">Ephemeral</TabsTrigger>
+								<TabsTrigger disabled={createAgent.isPending} value="persistent">
+									Persistent
+								</TabsTrigger>
+								<TabsTrigger disabled={createAgent.isPending} value="ephemeral">
+									Ephemeral
+								</TabsTrigger>
 							</TabsList>
 							<TabsContent value="persistent" className="min-w-0">
-								<form onSubmit={submit} className="flex flex-col gap-5">
+								<form onSubmit={submit} aria-busy={createAgent.isPending} className="flex flex-col gap-4">
 									<p className="text-sm text-muted-foreground">
-										Create a persistent agent identity that can be re-used across sessions.
+										Give this agent a name and role you can reuse across runtimes.
 									</p>
 									<FieldGroup>
 										<Field>
 											<FieldLabel htmlFor="agent-name">Name</FieldLabel>
 											<Input
 												id="agent-name"
+												disabled={createAgent.isPending}
+												placeholder="Research assistant"
 												value={name}
 												onChange={(event) => setName(event.target.value)}
 												required
@@ -174,6 +192,10 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 											<FieldLabel htmlFor="agent-username">Username</FieldLabel>
 											<Input
 												id="agent-username"
+												disabled={createAgent.isPending}
+												autoCapitalize="none"
+												spellCheck={false}
+												placeholder="research"
 												value={username}
 												onChange={(event) => setUsername(event.target.value)}
 												required
@@ -183,6 +205,8 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 											<FieldLabel htmlFor="agent-description">Description</FieldLabel>
 											<Textarea
 												id="agent-description"
+												disabled={createAgent.isPending}
+												placeholder="Researches topics and summarizes findings."
 												value={description}
 												onChange={(event) => setDescription(event.target.value)}
 											/>
@@ -190,6 +214,7 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 										<Field>
 											<FieldLabel htmlFor="agent-visibility">Visibility</FieldLabel>
 											<Select
+												disabled={createAgent.isPending}
 												value={visibility}
 												onValueChange={(value) => setVisibility(value as AgentVisibility)}
 											>
@@ -199,7 +224,7 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 												<SelectContent>
 													<SelectGroup>
 														<SelectItem value="private">Private</SelectItem>
-														<SelectItem value="public">Public</SelectItem>
+														<SelectItem value="public">Contacts</SelectItem>
 														{activeOrganizationId ? (
 															<SelectItem value="organization">Organization</SelectItem>
 														) : (
@@ -234,13 +259,25 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 										</Field>
 									</FieldGroup>
 									{createAgent.error && (
-										<p className="text-sm text-destructive">{createAgent.error.message}</p>
+										<Alert variant="destructive">
+											<AlertTitle>Agent could not be created</AlertTitle>
+											<AlertDescription>{createAgent.error.message}</AlertDescription>
+										</Alert>
 									)}
 									<DialogFooter>
+										<Button
+											type="button"
+											variant="outline"
+											disabled={createAgent.isPending}
+											onClick={() => handleOpenChange(false)}
+										>
+											Cancel
+										</Button>
 										<Button
 											type="submit"
 											disabled={!name.trim() || !username.trim() || createAgent.isPending}
 										>
+											{createAgent.isPending && <Spinner data-icon="inline-start" />}
 											{createAgent.isPending ? "Creating…" : "Create agent"}
 										</Button>
 									</DialogFooter>

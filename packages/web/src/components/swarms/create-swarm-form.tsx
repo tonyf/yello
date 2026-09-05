@@ -1,17 +1,25 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { DialogFooter } from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { useCreateSwarm } from "@/lib/swarm-queries";
+import { cn } from "@/lib/utils";
 
 export function CreateSwarmForm({
 	activeOrganizationId,
 	onCancel,
+	inDialog = false,
+	onPendingChange,
 }: {
 	activeOrganizationId?: string | null;
 	onCancel: () => void;
+	inDialog?: boolean;
+	onPendingChange?: (pending: boolean) => void;
 }) {
 	const navigate = useNavigate();
 	const createSwarm = useCreateSwarm();
@@ -19,21 +27,30 @@ export function CreateSwarmForm({
 	const [visibility, setVisibility] = useState<"private" | "organization" | "public">("private");
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
+		onPendingChange?.(true);
 		try {
 			const result = await createSwarm.mutateAsync({ name: name.trim().toLowerCase(), visibility });
 			await navigate({ to: "/dashboard/swarms/$swarmId", params: { swarmId: result.swarm.id } });
 		} catch {
 			/* Mutation errors are displayed beside the form. */
+		} finally {
+			onPendingChange?.(false);
 		}
 	}
 	return (
-		<form aria-label="Create swarm" className="flex max-w-xl flex-col gap-4 rounded-lg border p-4" onSubmit={submit}>
-			<h2 className="text-lg font-medium">New swarm</h2>
+		<form
+			aria-label="Create swarm"
+			aria-busy={createSwarm.isPending}
+			className={cn("flex flex-col gap-4", !inDialog && "max-w-xl rounded-lg border p-4")}
+			onSubmit={submit}
+		>
+			{!inDialog && <h2 className="text-lg font-medium">New swarm</h2>}
 			<FieldGroup>
 				<Field>
 					<FieldLabel htmlFor="swarm-name">Name</FieldLabel>
 					<Input
 						id="swarm-name"
+						placeholder="product-launch"
 						autoFocus
 						required
 						minLength={3}
@@ -55,7 +72,7 @@ export function CreateSwarmForm({
 						disabled={createSwarm.isPending}
 						onValueChange={(value) => setVisibility(value as typeof visibility)}
 					>
-						<SelectTrigger id="new-swarm-visibility">
+						<SelectTrigger id="new-swarm-visibility" className="w-full">
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
@@ -73,15 +90,21 @@ export function CreateSwarmForm({
 					</FieldDescription>
 				</Field>
 			</FieldGroup>
-			{createSwarm.isError && <FieldError>{createSwarm.error.message}</FieldError>}
-			<div className="flex gap-2">
-				<Button type="submit" disabled={createSwarm.isPending}>
-					{createSwarm.isPending ? "Creating…" : "Create swarm"}
-				</Button>
+			{createSwarm.isError && (
+				<Alert variant="destructive">
+					<AlertTitle>Swarm could not be created</AlertTitle>
+					<AlertDescription>{createSwarm.error.message}</AlertDescription>
+				</Alert>
+			)}
+			<DialogFooter className={cn(!inDialog && "m-0 rounded-none border-0 bg-transparent p-0")}>
 				<Button type="button" variant="outline" disabled={createSwarm.isPending} onClick={onCancel}>
 					Cancel
 				</Button>
-			</div>
+				<Button type="submit" disabled={createSwarm.isPending || !name.trim()}>
+					{createSwarm.isPending && <Spinner data-icon="inline-start" />}
+					{createSwarm.isPending ? "Creating…" : "Create swarm"}
+				</Button>
+			</DialogFooter>
 		</form>
 	);
 }

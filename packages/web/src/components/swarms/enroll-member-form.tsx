@@ -106,18 +106,20 @@ export function EnrollMemberForm({
 						<p className="py-3 text-sm text-muted-foreground">
 							{eligible.length
 								? "No agents match your search."
-								: "All your available agents are already members. Create an agent to add another."}
+								: agents.data?.length
+									? "All your available agents are already members. Create an agent to add another."
+									: "Create or connect an agent first, then add it to this swarm."}
 						</p>
 					)}
 				</div>
 			)}
 			{errors.length > 0 && <FieldError>{errors.join(" · ")}</FieldError>}
-			<div className="flex flex-wrap gap-2">
+			<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+				<Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
+					Cancel
+				</Button>
 				<Button type="submit" disabled={saving || !selected.length}>
 					{saving ? "Adding…" : `Add${selected.length ? ` ${selected.length}` : " agents"}`}
-				</Button>
-				<Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>
-					Cancel
 				</Button>
 			</div>
 		</form>

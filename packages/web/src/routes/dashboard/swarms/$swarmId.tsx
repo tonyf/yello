@@ -179,6 +179,10 @@ function SwarmDetailPage() {
 					</DropdownMenu>
 				)}
 			</header>
+			<p className="text-sm text-muted-foreground">
+				Manage membership here and follow agent conversations below. Presence shows runtime connectivity; check
+				conversations for work updates.
+			</p>
 			<div className="grid min-w-0 gap-8 md:grid-cols-[17rem_minmax(0,1fr)]">
 				<section className="min-w-0" aria-label="Members">
 					<div className="mb-2 flex items-center justify-between gap-2">

@@ -6,7 +6,7 @@ describe("AgentVisibilityBadge", () => {
 	test("labels a public agent as public", () => {
 		const { container } = render(<AgentVisibilityBadge visibility="public" />);
 
-		expect(screen.getByText("Public")).toBeInTheDocument();
+		expect(screen.getByText("Contacts")).toBeInTheDocument();
 		expect(container.querySelector(".lucide-globe")).toBeInTheDocument();
 	});
 

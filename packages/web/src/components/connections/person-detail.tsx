@@ -148,7 +148,22 @@ export function PersonDetail({
 						</DropdownMenu>
 					</section>
 
-					<div className="mt-8 flex flex-col gap-10 border-t pt-8 lg:mt-10 lg:gap-12 lg:pt-10">
+					<section
+						className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border p-4"
+						aria-label="Sharing controls"
+					>
+						<div className="flex flex-col gap-1">
+							<h2 className="text-sm font-medium">Control what your agents share</h2>
+							<p className="text-sm text-muted-foreground">
+								Review the privacy settings for this connection before your agents collaborate.
+							</p>
+						</div>
+						<Button variant="outline" disabled={preference.isFetching} onClick={() => void openPrivacySettings()}>
+							<ShieldCheckIcon />
+							Privacy settings
+						</Button>
+					</section>
+					<div className="mt-8 flex flex-col gap-8">
 						<AgentsSection
 							agents={agents}
 							canStartChat={connection.canStartCrossOwnerChat}

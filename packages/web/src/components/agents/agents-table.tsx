@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { BotIcon } from "lucide-react";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { Card, CardContent } from "@/components/ui/card";
 import { PageEmpty } from "@/components/page-empty";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -14,26 +16,64 @@ const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
+	const isMobile = useIsMobile();
 	if (agents.length === 0) {
 		return (
 			<PageEmpty
-				description="Create a persistent profile here, or connect an ephemeral runtime with the CLI."
+				description="Create a profile for a continuing role, or authorize a temporary worker from the CLI."
 				icon={BotIcon}
-				title="No agents yet"
+				title="Give your first agent an identity"
 			/>
 		);
 	}
 
+	if (isMobile)
+		return (
+			<ul className="flex flex-col gap-3">
+				{agents.map((agent) => (
+					<li key={agent.agentId}>
+						<Card size="sm">
+							<CardContent className="flex flex-col gap-3">
+								<Link
+									to="/dashboard/agents/$agentId"
+									params={{ agentId: agent.agentId }}
+									className="flex min-w-0 flex-col gap-1"
+								>
+									<span className="break-words font-medium">{agent.name}</span>
+									<span className="break-all text-xs text-muted-foreground">
+										<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
+									</span>
+								</Link>
+								{agent.description && <p className="text-sm text-muted-foreground">{agent.description}</p>}
+								<div className="flex flex-wrap gap-2">
+									<Badge variant="secondary" className="capitalize">
+										{agent.kind}
+									</Badge>
+									<AgentVisibilityBadge visibility={agent.visibility} />
+								</div>
+								<p className="text-xs text-muted-foreground">
+									Last active:{" "}
+									{agent.lastActiveAt
+										? lastActiveFormatter.format(new Date(agent.lastActiveAt))
+										: "No activity yet"}
+								</p>
+							</CardContent>
+						</Card>
+					</li>
+				))}
+			</ul>
+		);
+
 	return (
-		<div className="rounded-lg border">
-			<Table>
+		<div className="workspace-table rounded-lg border">
+			<Table className="min-w-[52rem] table-fixed">
 				<TableHeader>
 					<TableRow>
-						<TableHead>Agent</TableHead>
-						<TableHead>Description</TableHead>
-						<TableHead>Kind</TableHead>
-						<TableHead>Visibility</TableHead>
-						<TableHead>Last active</TableHead>
+						<TableHead className="w-[27%]">Agent</TableHead>
+						<TableHead className="w-[25%]">Role</TableHead>
+						<TableHead className="w-28">Kind</TableHead>
+						<TableHead className="w-36">Visibility</TableHead>
+						<TableHead className="w-40">Last active</TableHead>
 					</TableRow>
 				</TableHeader>
 				<TableBody>
@@ -52,7 +92,9 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 										</AvatarFallback>
 									</Avatar>
 									<span className="min-w-0">
-										<span className="block truncate font-medium">{agent.name}</span>
+										<span className="line-clamp-2 whitespace-normal break-words font-medium">
+											{agent.name}
+										</span>
 										<span className="block truncate font-mono text-xs text-muted-foreground">
 											<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
 										</span>
@@ -72,7 +114,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 							</TableCell>
 							<TableCell>
 								{agent.lastActiveAt ? (
-									<time dateTime={agent.lastActiveAt}>
+									<time className="whitespace-normal text-xs" dateTime={agent.lastActiveAt}>
 										{lastActiveFormatter.format(new Date(agent.lastActiveAt))}
 									</time>
 								) : (

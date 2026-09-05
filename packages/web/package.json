@@ -84,14 +84,15 @@
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
-    "@vitejs/plugin-react": "^5.2.0",
+    "@vitejs/plugin-react": "^6.1.1",
     "@yellobook/server": "workspace:*",
     "jsdom": "^28.1.0",
+    "oxc-transform-react": "0.145.0",
     "shiki": "^4.4.3",
     "typescript": "^5.9.3",
-    "vite": "^7.3.6",
+    "vite": "^8.2.2",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.11"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

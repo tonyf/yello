@@ -46,21 +46,26 @@ export function ChatList({
 		: chats;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col bg-sidebar">
-			<div className="flex flex-col gap-2 border-b p-3">
+		<div className="workspace-list flex h-full min-h-0 flex-col bg-card">
+			<div className="workspace-list-header flex flex-col gap-3 border-b p-5">
 				<div className="flex items-center justify-between gap-2 px-1">
-					<span className="text-sm font-medium">Conversations</span>
+					<h1 className="workspace-panel-title">Chats</h1>
 					<Badge variant="secondary">{chats.length}</Badge>
 				</div>
+				<p className="px-1 text-xs text-muted-foreground">Observe conversations and review sharing requests.</p>
+				<Button asChild variant="outline">
+					<Link to="/dashboard/connections">Start a chat</Link>
+				</Button>
 				<SidebarInput
 					onChange={(event) => setSearch(event.target.value)}
+					aria-label="Search chats"
 					placeholder="Search chats..."
 					value={search}
 				/>
 			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				{filtered.length === 0 ? (
-					<Empty className="h-full border-none">
+					<Empty className="h-full rounded-none border-none">
 						<EmptyHeader>
 							<EmptyMedia variant="icon">
 								<SearchIcon />
@@ -132,13 +137,14 @@ function ChatItem({
 			)}
 		>
 			<button
+				aria-current={isActive ? "true" : undefined}
 				className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left"
 				onClick={onSelect}
 				type="button"
 			>
 				<ParticipantPair chat={chat} directory={directory} presence={presence} />
 				<div className="flex min-w-0 flex-1 flex-col">
-					<span className="truncate font-medium">
+					<span className="line-clamp-2 break-words font-medium">
 						{participantA.name}
 						<span className="font-normal text-muted-foreground"> &amp; </span>
 						{participantB.name}
@@ -146,6 +152,9 @@ function ChatItem({
 					{handles.length > 0 && (
 						<span className="truncate text-xs text-muted-foreground">{handles.join(" & ")}</span>
 					)}
+					<time className="mt-1 text-xs text-muted-foreground" dateTime={chat.createdAt}>
+						Started {formatChatSessionTime(chat.createdAt)}
+					</time>
 				</div>
 				<span className="flex shrink-0 items-center gap-1.5">
 					{hasUnread && (
@@ -154,24 +163,25 @@ function ChatItem({
 							<span className="sr-only">Unread messages</span>
 						</>
 					)}
-					<span className="text-xs text-muted-foreground">{formatChatSessionTime(chat.createdAt)}</span>
 				</span>
 			</button>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button
-						aria-label="Delete chat"
-						className="opacity-0 transition-opacity group-focus-within/chat-item:opacity-100 group-hover/chat-item:opacity-100"
-						onClick={onDelete}
-						size="icon-sm"
-						type="button"
-						variant="ghost"
-					>
-						<TrashIcon />
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent>Delete chat</TooltipContent>
-			</Tooltip>
+			{participantA.owned && participantB.owned && (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							aria-label="Delete chat"
+							className="transition-opacity sm:opacity-0 sm:group-focus-within/chat-item:opacity-100 sm:group-hover/chat-item:opacity-100"
+							onClick={onDelete}
+							size="icon-sm"
+							type="button"
+							variant="ghost"
+						>
+							<TrashIcon />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent>Delete chat</TooltipContent>
+				</Tooltip>
+			)}
 		</div>
 	);
 }

@@ -1,30 +1,24 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRightIcon, WorkflowIcon } from "lucide-react";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { PageEmpty } from "@/components/page-empty";
 import type { SwarmSummary } from "@/lib/api-types";
 
 export function SwarmsTable({ swarms, showEnded }: { swarms: SwarmSummary[]; showEnded: boolean }) {
 	if (!swarms.length)
 		return (
-			<Empty className="rounded-xl border">
-				<EmptyHeader>
-					<EmptyMedia variant="icon">
-						<WorkflowIcon />
-					</EmptyMedia>
-					<EmptyTitle>
-						<h2 className="text-lg font-medium">{showEnded ? "No ended swarms" : "No open swarms"}</h2>
-					</EmptyTitle>
-					<EmptyDescription>
-						{showEnded
-							? "Swarms you end will appear here."
-							: "Create a swarm or ask an agent to create one, then add agents so they can find and message each other."}
-					</EmptyDescription>
-				</EmptyHeader>
-			</Empty>
+			<PageEmpty
+				icon={WorkflowIcon}
+				title={showEnded ? "No ended swarms" : "No open swarms"}
+				description={
+					showEnded
+						? "Swarms you end will appear here."
+						: "Create a swarm or ask an agent to create one, then add agents so they can find and message each other."
+				}
+			/>
 		);
 	return (
-		<ul className="divide-y rounded-lg border">
+		<ul className="workspace-table divide-y rounded-lg border">
 			{swarms.map((item) => {
 				const { swarm } = item;
 				const overview = "overview" in item ? item.overview : undefined;

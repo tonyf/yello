@@ -48,9 +48,9 @@ import {
 	DialogTitle,
 	DialogTrigger,
 } from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -119,7 +119,7 @@ function OrgSettingsPage() {
 
 	if (!scope) {
 		return (
-			<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
+			<div className="workspace-page flex flex-1 flex-col gap-6">
 				<Card>
 					<CardHeader>
 						<CardTitle>Organization unavailable</CardTitle>
@@ -139,7 +139,7 @@ function OrgSettingsPage() {
 
 	if (organizationError || !organization) {
 		return (
-			<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
+			<div className="workspace-page flex flex-1 flex-col gap-6">
 				<Card>
 					<CardHeader>
 						<CardTitle>Failed to load organization</CardTitle>
@@ -155,7 +155,7 @@ function OrgSettingsPage() {
 	const teams = organization.teams ?? scope.teams;
 
 	return (
-		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
+		<div className="workspace-page flex flex-1 flex-col gap-6">
 			<Button asChild className="w-fit" size="sm" variant="ghost">
 				<Link to="/dashboard/settings/$view" params={{ view: "organizations" }}>
 					<ArrowLeftIcon data-icon="inline-start" />
@@ -544,68 +544,96 @@ function InviteMemberDialog({
 	const [email, setEmail] = useState("");
 	const [role, setRole] = useState<Role>("member");
 	const [inviting, setInviting] = useState(false);
+	const [formError, setFormError] = useState<string | null>(null);
 
 	async function handleInvite(e: React.FormEvent) {
 		e.preventDefault();
 		const trimmedEmail = email.trim();
 		if (!trimmedEmail) return;
 		setInviting(true);
-		const { error } = await authClient.organization.inviteMember({
-			email: trimmedEmail,
-			role,
-			organizationId,
-		});
-		setInviting(false);
-		if (error) {
-			toast.error(error.message ?? "Failed to send invitation");
-			return;
+		setFormError(null);
+		try {
+			const { error } = await authClient.organization.inviteMember({
+				email: trimmedEmail,
+				role,
+				organizationId,
+			});
+			setInviting(false);
+			if (error) {
+				setFormError(error.message ?? "Failed to send invitation");
+				return;
+			}
+			toast.success(`Invitation sent to ${trimmedEmail}`);
+			setEmail("");
+			setRole("member");
+			setOpen(false);
+			onInvited?.();
+		} catch (error) {
+			setFormError(error instanceof Error ? error.message : "Invitation could not be sent");
+		} finally {
+			setInviting(false);
 		}
-		toast.success(`Invitation sent to ${trimmedEmail}`);
-		setEmail("");
-		setRole("member");
-		setOpen(false);
-		onInvited?.();
 	}
 
 	return (
-		<Dialog open={open} onOpenChange={setOpen}>
+		<Dialog
+			open={open}
+			onOpenChange={(value) => {
+				if (!inviting) {
+					setOpen(value);
+					if (value) setFormError(null);
+				}
+			}}
+		>
 			<DialogTrigger asChild>
 				<Button size="sm">
 					<UserPlusIcon className="size-4" />
 					Invite
 				</Button>
 			</DialogTrigger>
-			<DialogContent>
+			<DialogContent showCloseButton={!inviting} className="sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>Invite member</DialogTitle>
 					<DialogDescription>Send an organization invitation by email.</DialogDescription>
 				</DialogHeader>
-				<form onSubmit={handleInvite} className="grid gap-4">
-					<div className="grid gap-2">
-						<Label htmlFor="invite-email">Email</Label>
-						<Input
-							id="invite-email"
-							type="email"
-							value={email}
-							onChange={(event) => setEmail(event.target.value)}
-							placeholder="colleague@example.com"
-						/>
-					</div>
-					<div className="grid gap-2">
-						<Label htmlFor="invite-role">Role</Label>
-						<Select value={role} onValueChange={(value) => setRole(value as Role)}>
-							<SelectTrigger id="invite-role" className="w-full">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{roles.map((item) => (
-									<SelectItem key={item} value={item}>
-										{ROLE_META[item].label}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
+				<form onSubmit={handleInvite} aria-busy={inviting} className="flex flex-col gap-4">
+					<FieldGroup>
+						<Field>
+							<FieldLabel htmlFor="invite-email">Email</FieldLabel>
+							<Input
+								id="invite-email"
+								disabled={inviting}
+								required
+								type="email"
+								value={email}
+								onChange={(event) => setEmail(event.target.value)}
+								placeholder="colleague@example.com"
+							/>
+						</Field>
+						<Field>
+							<FieldLabel htmlFor="invite-role">Role</FieldLabel>
+							<Select disabled={inviting} value={role} onValueChange={(value) => setRole(value as Role)}>
+								<SelectTrigger id="invite-role" className="w-full">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectGroup>
+										{roles.map((item) => (
+											<SelectItem key={item} value={item}>
+												{ROLE_META[item].label}
+											</SelectItem>
+										))}
+									</SelectGroup>
+								</SelectContent>
+							</Select>
+						</Field>
+					</FieldGroup>
+					{formError && (
+						<Alert variant="destructive">
+							<AlertTitle>Invitation could not be sent</AlertTitle>
+							<AlertDescription>{formError}</AlertDescription>
+						</Alert>
+					)}
 					<DialogFooter>
 						<Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={inviting}>
 							Cancel
@@ -666,7 +694,7 @@ export function OrgTeamsCard({
 				</CardHeader>
 				<CardContent className="grid gap-3">
 					{teams.length === 0 ? (
-						<div className="rounded-lg border border-dashed p-6 text-center">
+						<div className="rounded-lg border p-6 text-center">
 							<UsersIcon className="mx-auto size-6 text-muted-foreground" />
 							<p className="mt-2 text-sm text-muted-foreground">No teams yet.</p>
 						</div>
@@ -722,51 +750,77 @@ function CreateTeamDialog({ organizationId, onCreated }: { organizationId: strin
 	const [open, setOpen] = useState(false);
 	const [name, setName] = useState("");
 	const [creating, setCreating] = useState(false);
+	const [formError, setFormError] = useState<string | null>(null);
 
 	async function handleCreate(e: React.FormEvent) {
 		e.preventDefault();
 		const teamName = name.trim();
 		if (!teamName) return;
 		setCreating(true);
-		const { error } = await authClient.organization.createTeam({
-			name: teamName,
-			organizationId,
-		});
-		setCreating(false);
-		if (error) {
-			toast.error(error.message ?? "Failed to create team");
-			return;
+		setFormError(null);
+		try {
+			const { error } = await authClient.organization.createTeam({
+				name: teamName,
+				organizationId,
+			});
+			setCreating(false);
+			if (error) {
+				setFormError(error.message ?? "Failed to create team");
+				return;
+			}
+			toast.success("Team created");
+			setName("");
+			setOpen(false);
+			onCreated?.();
+			queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
+		} catch (error) {
+			setFormError(error instanceof Error ? error.message : "Team could not be created");
+		} finally {
+			setCreating(false);
 		}
-		toast.success("Team created");
-		setName("");
-		setOpen(false);
-		onCreated?.();
-		queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
 	}
 
 	return (
-		<Dialog open={open} onOpenChange={setOpen}>
+		<Dialog
+			open={open}
+			onOpenChange={(value) => {
+				if (!creating) {
+					setOpen(value);
+					if (value) setFormError(null);
+				}
+			}}
+		>
 			<DialogTrigger asChild>
 				<Button size="sm">
 					<PlusIcon className="size-4" />
 					Create team
 				</Button>
 			</DialogTrigger>
-			<DialogContent>
+			<DialogContent showCloseButton={!creating} className="sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>Create team</DialogTitle>
 					<DialogDescription>Add a display group for this organization.</DialogDescription>
 				</DialogHeader>
-				<form onSubmit={handleCreate} className="grid gap-4">
-					<div className="grid gap-2">
-						<Label htmlFor="team-name">Name</Label>
-						<Input
-							id="team-name"
-							value={name}
-							onChange={(event) => setName(event.target.value)}
-							placeholder="Platform"
-						/>
-					</div>
+				<form onSubmit={handleCreate} aria-busy={creating} className="flex flex-col gap-4">
+					<FieldGroup>
+						<Field>
+							<FieldLabel htmlFor="team-name">Name</FieldLabel>
+							<Input
+								id="team-name"
+								disabled={creating}
+								required
+								value={name}
+								onChange={(event) => setName(event.target.value)}
+								placeholder="Platform"
+							/>
+						</Field>
+					</FieldGroup>
+					{formError && (
+						<Alert variant="destructive">
+							<AlertTitle>Team could not be created</AlertTitle>
+							<AlertDescription>{formError}</AlertDescription>
+						</Alert>
+					)}
 					<DialogFooter>
 						<Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={creating}>
 							Cancel

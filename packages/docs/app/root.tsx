@@ -6,16 +6,18 @@ import {
   Scripts,
   ScrollRestoration,
 } from "react-router";
-import "@fontsource-variable/archivo/index.css";
 import "@fontsource-variable/geist-mono/index.css";
-import "@fontsource/archivo-black/index.css";
 import { RootProvider } from "fumadocs-ui/provider/react-router";
 import type { Route } from "./+types/root";
 import "./app.css";
 import SearchDialog from "@/components/search";
 import NotFound from "./routes/not-found";
 
-export const links: Route.LinksFunction = () => [];
+export const links: Route.LinksFunction = () => [
+  { rel: "icon", href: "/favicon.ico", sizes: "16x16 32x32 48x48 64x64" },
+  { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
+  { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (

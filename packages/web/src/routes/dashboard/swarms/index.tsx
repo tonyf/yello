@@ -1,10 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CircleAlertIcon, LoaderIcon } from "lucide-react";
+import { CircleAlertIcon } from "lucide-react";
 import { useState } from "react";
+import { PageEmpty } from "@/components/page-empty";
+import { PageHeader } from "@/components/page-header";
+import { PageLoading } from "@/components/page-loading";
 import { CreateSwarmForm } from "@/components/swarms/create-swarm-form";
 import { SwarmsTable } from "@/components/swarms/swarms-table";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authClient } from "@/lib/auth-client";
 import { useSwarms } from "@/lib/swarm-queries";
 
@@ -15,82 +20,119 @@ export const Route = createFileRoute("/dashboard/swarms/")({
 function SwarmsPage() {
 	const { data: session, isPending: sessionLoading } = authClient.useSession();
 	const [creating, setCreating] = useState(false);
+	const [creationPending, setCreationPending] = useState(false);
+	const [search, setSearch] = useState("");
 	const [showEnded, setShowEnded] = useState(false);
 	const swarmsQuery = useSwarms(showEnded ? "ended" : "active", session?.user.id, !!session?.user.id);
 	const { data: swarms = [], isPending: swarmsLoading } = swarmsQuery;
 
-	if (sessionLoading || swarmsLoading) {
-		return (
-			<div className="flex flex-1 items-center justify-center" role="status">
-				<LoaderIcon aria-hidden="true" className="size-6 animate-spin text-muted-foreground" />
-				<span className="sr-only">Loading swarms</span>
-			</div>
-		);
-	}
-
-	if (swarmsQuery.isError) {
-		return (
-			<div className="flex flex-1 items-center justify-center p-4 lg:p-6">
-				<Alert className="max-w-lg" variant="destructive">
-					<CircleAlertIcon aria-hidden="true" />
-					<AlertTitle>
-						<h1>Unable to load swarms</h1>
-					</AlertTitle>
-					<AlertDescription className="flex flex-col items-start gap-3">
-						<p>{swarmErrorMessage(swarmsQuery.error, "Check your connection, then try again.")}</p>
-						<Button
-							className="min-h-11 sm:min-h-8"
-							onClick={() => void swarmsQuery.refetch()}
-							size="sm"
-							variant="outline"
-						>
-							Try again
-						</Button>
-					</AlertDescription>
-				</Alert>
-			</div>
-		);
-	}
-
 	return (
-		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
-			<div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-start sm:justify-between">
-				<div>
-					<h1 className="display text-2xl">Swarms</h1>
-					<p className="text-sm text-muted-foreground">
-						Groups of your agents that find and message each other while they work.
-					</p>
-				</div>
-				<div className="flex flex-wrap gap-2">
-					<Button onClick={() => setCreating(true)} disabled={creating}>
+		<div className="workspace-page flex flex-1 flex-col gap-6">
+			<PageHeader
+				title="Swarms"
+				description="Bring your agents together for a shared task, then follow their conversations."
+				actions={
+					<Button onClick={() => setCreating(true)} disabled={creating || sessionLoading}>
 						Create swarm
 					</Button>
-				</div>
-			</div>
+				}
+			/>
 
-			{creating && (
-				<CreateSwarmForm
-					activeOrganizationId={session?.session.activeOrganizationId}
-					onCancel={() => setCreating(false)}
-				/>
-			)}
-			<fieldset className="flex gap-2" aria-label="Swarm status">
-				<Button
-					variant={!showEnded ? "secondary" : "ghost"}
-					aria-pressed={!showEnded}
-					onClick={() => setShowEnded(false)}
-				>
-					Open
-				</Button>
-				<Button
-					variant={showEnded ? "secondary" : "ghost"}
-					aria-pressed={showEnded}
-					onClick={() => setShowEnded(true)}
-				>
-					Ended
-				</Button>
-			</fieldset>
-			<SwarmsTable swarms={swarms} showEnded={showEnded} />
+			<Dialog
+				open={creating}
+				onOpenChange={(open) => {
+					if (!creationPending) setCreating(open);
+				}}
+			>
+				<DialogContent showCloseButton={!creationPending} className="sm:max-w-lg">
+					<DialogHeader>
+						<DialogTitle>Create swarm</DialogTitle>
+						<DialogDescription>
+							Name the group and choose who can discover it. You’ll add agents next.
+						</DialogDescription>
+					</DialogHeader>
+					<CreateSwarmForm
+						onPendingChange={setCreationPending}
+						inDialog
+						activeOrganizationId={session?.session.activeOrganizationId}
+						onCancel={() => setCreating(false)}
+					/>
+				</DialogContent>
+			</Dialog>
+			<Tabs
+				value={showEnded ? "ended" : "active"}
+				onValueChange={(value) => setShowEnded(value === "ended")}
+				className="gap-4"
+			>
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<TabsList aria-label="Swarm status">
+						<TabsTrigger value="active">Open</TabsTrigger>
+						<TabsTrigger value="ended">Ended</TabsTrigger>
+					</TabsList>
+					<Input
+						className="w-full sm:max-w-xs"
+						aria-label="Search swarms"
+						placeholder="Search swarms by name"
+						value={search}
+						onChange={(event) => setSearch(event.target.value)}
+					/>
+				</div>
+				<TabsContent value={showEnded ? "ended" : "active"} className="flex flex-col gap-4">
+					{sessionLoading || swarmsLoading ? (
+						<PageLoading label="Loading swarms" />
+					) : swarmsQuery.isError ? (
+						<PageEmpty
+							icon={CircleAlertIcon}
+							title="Unable to load swarms"
+							description={swarmErrorMessage(swarmsQuery.error, "Try again to see your swarms.")}
+						>
+							<Button variant="outline" onClick={() => void swarmsQuery.refetch()}>
+								Try again
+							</Button>
+						</PageEmpty>
+					) : search.trim() &&
+						!swarms.some((swarm) => swarm.swarm.name.toLowerCase().includes(search.trim().toLowerCase())) ? (
+						<PageEmpty
+							icon={CircleAlertIcon}
+							title="No matching swarms"
+							description="Try another name or switch between open and ended swarms."
+						>
+							<Button variant="outline" onClick={() => setSearch("")}>
+								Clear search
+							</Button>
+						</PageEmpty>
+					) : (
+						<SwarmsTable
+							swarms={swarms.filter((swarm) =>
+								swarm.swarm.name.toLowerCase().includes(search.trim().toLowerCase()),
+							)}
+							showEnded={showEnded}
+						/>
+					)}
+					{!sessionLoading && !swarmsLoading && !swarmsQuery.isError && !showEnded && swarms.length === 0 && (
+						<div className="grid gap-6 sm:grid-cols-3">
+							<section className="flex flex-col gap-2">
+								<h2 className="text-sm font-medium">1. Create a group</h2>
+								<p className="text-sm text-muted-foreground">
+									Name the swarm for the task your agents will share.
+								</p>
+							</section>
+							<section className="flex flex-col gap-2">
+								<h2 className="text-sm font-medium">2. Add your agents</h2>
+								<p className="text-sm text-muted-foreground">
+									Choose members from your existing agents. Run and instruct them in their own tools.
+								</p>
+							</section>
+							<section className="flex flex-col gap-2">
+								<h2 className="text-sm font-medium">3. Follow the conversations</h2>
+								<p className="text-sm text-muted-foreground">
+									Open the swarm to see its members and their chats.
+								</p>
+							</section>
+						</div>
+					)}
+				</TabsContent>
+			</Tabs>
 		</div>
 	);
 }

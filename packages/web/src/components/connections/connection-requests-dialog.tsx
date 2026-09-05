@@ -39,86 +39,87 @@ export function ConnectionRequestsDialog({
 	const pendingOutgoing = outgoing.filter(
 		(request) => request.status === "pending" || request.status === "pending_send_approval",
 	);
-	const loading = incomingQuery.isPending || outgoingQuery.isPending;
-	const error = incomingQuery.error ?? outgoingQuery.error;
+	const activeQuery = tab === "incoming" ? incomingQuery : outgoingQuery;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="grid max-h-[calc(100svh-2rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-3xl">
+			<DialogContent className="grid max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-6 overflow-hidden p-6 sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>Connection requests</DialogTitle>
 					<DialogDescription>Review incoming requests and track the requests you have sent.</DialogDescription>
 				</DialogHeader>
 
-				{loading ? (
-					<div className="flex min-h-72 items-center justify-center" role="status">
-						<Spinner className="size-6 text-muted-foreground" />
+				<Tabs
+					className="flex min-h-0 flex-col gap-0"
+					onValueChange={(value) => onTabChange(value === "outgoing" ? "outgoing" : "incoming")}
+					value={tab}
+				>
+					<div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
+						<TabsList>
+							<TabsTrigger value="incoming">
+								<ArrowDownLeftIcon />
+								Incoming
+								{pendingIncoming.length > 0 ? <Badge>{pendingIncoming.length}</Badge> : null}
+							</TabsTrigger>
+							<TabsTrigger value="outgoing">
+								<ArrowUpRightIcon />
+								Outgoing
+								{pendingOutgoing.length > 0 ? (
+									<Badge variant="secondary">{pendingOutgoing.length}</Badge>
+								) : null}
+							</TabsTrigger>
+						</TabsList>
+						<div className="flex items-center gap-2">
+							<Switch checked={showPast} id="requests-show-past" onCheckedChange={setShowPast} />
+							<Label className="cursor-pointer text-sm" htmlFor="requests-show-past">
+								Show past requests
+							</Label>
+						</div>
 					</div>
-				) : error ? (
-					<Alert variant="destructive">
-						<AlertTitle>Requests could not be loaded</AlertTitle>
-						<AlertDescription className="flex flex-col items-start gap-3">
-							<span>{error instanceof Error ? error.message : "Please try again."}</span>
-							<Button
-								onClick={() => void Promise.all([incomingQuery.refetch(), outgoingQuery.refetch()])}
-								size="sm"
-								variant="outline"
-							>
-								Try again
-							</Button>
-						</AlertDescription>
-					</Alert>
-				) : (
-					<Tabs
-						className="flex min-h-0 flex-col"
-						onValueChange={(value) => onTabChange(value === "outgoing" ? "outgoing" : "incoming")}
-						value={tab}
-					>
-						<div className="flex flex-col gap-3 border-b pb-3 sm:flex-row sm:items-center sm:justify-between">
-							<TabsList>
-								<TabsTrigger value="incoming">
-									<ArrowDownLeftIcon />
-									Incoming
-									{pendingIncoming.length > 0 ? <Badge>{pendingIncoming.length}</Badge> : null}
-								</TabsTrigger>
-								<TabsTrigger value="outgoing">
-									<ArrowUpRightIcon />
-									Outgoing
-									{pendingOutgoing.length > 0 ? (
-										<Badge variant="secondary">{pendingOutgoing.length}</Badge>
-									) : null}
-								</TabsTrigger>
-							</TabsList>
-							<div className="flex items-center gap-2">
-								<Switch checked={showPast} id="requests-show-past" onCheckedChange={setShowPast} />
-								<Label className="cursor-pointer text-sm" htmlFor="requests-show-past">
-									Show past requests
-								</Label>
-							</div>
-						</div>
 
-						<div className="min-h-0 overflow-y-auto pt-4">
-							<TabsContent value="incoming">
-								<RequestList
-									emptyDescription="When another person sends you a connection request, it will appear here."
-									emptyIcon={<ArrowDownLeftIcon />}
-									emptyTitle="No incoming requests"
-									requests={incoming}
-									showPast={showPast}
-								/>
-							</TabsContent>
-							<TabsContent value="outgoing">
-								<RequestList
-									emptyDescription="Connection requests you send to other people will appear here."
-									emptyIcon={<ArrowUpRightIcon />}
-									emptyTitle="No outgoing requests"
-									requests={outgoing}
-									showPast={showPast}
-								/>
-							</TabsContent>
-						</div>
-					</Tabs>
-				)}
+					<div className="scrollbar-subtle min-h-0 overflow-y-auto pt-5">
+						{activeQuery.isPending ? (
+							<div
+								className="flex min-h-52 items-center justify-center"
+								role="status"
+								aria-label="Loading connection requests"
+							>
+								<Spinner />
+							</div>
+						) : activeQuery.isError ? (
+							<Alert variant="destructive">
+								<AlertTitle>Requests could not be loaded</AlertTitle>
+								<AlertDescription className="flex flex-col items-start gap-3">
+									<span>{activeQuery.error.message}</span>
+									<Button variant="outline" onClick={() => void activeQuery.refetch()}>
+										Try again
+									</Button>
+								</AlertDescription>
+							</Alert>
+						) : (
+							<>
+								<TabsContent value="incoming">
+									<RequestList
+										emptyDescription="When another person sends you a connection request, it will appear here."
+										emptyIcon={<ArrowDownLeftIcon />}
+										emptyTitle="No incoming requests"
+										requests={incoming}
+										showPast={showPast}
+									/>
+								</TabsContent>
+								<TabsContent value="outgoing">
+									<RequestList
+										emptyDescription="Connection requests you send to other people will appear here."
+										emptyIcon={<ArrowUpRightIcon />}
+										emptyTitle="No outgoing requests"
+										requests={outgoing}
+										showPast={showPast}
+									/>
+								</TabsContent>
+							</>
+						)}
+					</div>
+				</Tabs>
 			</DialogContent>
 		</Dialog>
 	);
@@ -134,7 +135,7 @@ function RequestSection({ title, requests }: { title: string; requests: Connecti
 			</h2>
 			<div className="grid gap-3">
 				{requests.map((request) => (
-					<ConnectionRequestCard key={request.id} request={request} />
+					<ConnectionRequestCard compact key={request.id} request={request} />
 				))}
 			</div>
 		</section>
@@ -166,7 +167,7 @@ function RequestList({
 		const noPendingButHasPast = !showPast && active.length === 0 && past.length > 0;
 
 		return (
-			<Empty className="min-h-72 border">
+			<Empty className="min-h-52 px-4 py-8">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">{emptyIcon}</EmptyMedia>
 					<EmptyTitle>{noPendingButHasPast ? "No pending requests" : emptyTitle}</EmptyTitle>
@@ -183,8 +184,8 @@ function RequestList({
 	if (showPast) {
 		return (
 			<div className="flex flex-col gap-6">
+				<RequestSection title="Needs your decision" requests={awaitingSendApproval} />
 				<RequestSection title="Pending" requests={pending} />
-				<RequestSection title="Awaiting send approval" requests={awaitingSendApproval} />
 				<RequestSection title="Past" requests={past} />
 			</div>
 		);
@@ -193,7 +194,7 @@ function RequestList({
 	return (
 		<div className="grid gap-3">
 			{active.map((request) => (
-				<ConnectionRequestCard key={request.id} request={request} />
+				<ConnectionRequestCard compact key={request.id} request={request} />
 			))}
 		</div>
 	);

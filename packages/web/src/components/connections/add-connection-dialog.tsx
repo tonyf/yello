@@ -2,9 +2,10 @@ import { SearchIcon, UserPlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConnectionPolicyEditor, useConnectionPolicyEditor } from "@/components/connections/connection-policy-editor";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
 	Dialog,
 	DialogContent,
@@ -13,7 +14,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
@@ -57,8 +58,8 @@ function SendConnectionRequestPolicy({
 			<DialogHeader className="pr-8">
 				<DialogTitle>Review connection rules</DialogTitle>
 				<DialogDescription>
-					Choose the PII sharing controls Yello will enforce when your agents send messages to {name}&apos;s
-					agents. Your settings stay private.
+					Choose which personal and sensitive data your agents can share with {name}&apos;s agents. Your settings
+					stay private.
 				</DialogDescription>
 			</DialogHeader>
 
@@ -130,10 +131,10 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
 				className={cn(
-					"max-h-[calc(100svh-2rem)]",
+					"max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] gap-6 p-6",
 					policyTarget
 						? "grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl"
-						: "scrollbar-subtle gap-5 overflow-y-auto sm:max-w-md",
+						: "scrollbar-subtle overflow-y-auto sm:max-w-lg",
 				)}
 			>
 				{policyTarget ? (
@@ -153,7 +154,8 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 						</DialogHeader>
 
 						<form
-							className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
+							id="contact-lookup-form"
+							className="grid gap-4"
 							onSubmit={(event) => {
 								event.preventDefault();
 								if (normalizedInput) setHandle(normalizedInput);
@@ -162,7 +164,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 							<FieldGroup className="flex-1">
 								<Field>
 									<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
-									<InputGroup className="h-9">
+									<InputGroup>
 										<InputGroupInput
 											autoFocus
 											autoCapitalize="none"
@@ -172,7 +174,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 												setInput(event.target.value);
 												if (handle) setHandle(undefined);
 											}}
-											placeholder="person"
+											placeholder="e.g. jordan"
 											spellCheck={false}
 											value={input}
 										/>
@@ -180,32 +182,24 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 											<InputGroupText>@</InputGroupText>
 										</InputGroupAddon>
 									</InputGroup>
+									<FieldDescription>
+										Ask your contact for their handle. You’ll review sharing rules before sending a request.
+									</FieldDescription>
 								</Field>
 							</FieldGroup>
-							<Button
-								className="w-full sm:w-auto"
-								disabled={!normalizedInput || profile.isFetching}
-								type="submit"
-							>
-								{profile.isFetching ? (
-									<Spinner data-icon="inline-start" />
-								) : (
-									<SearchIcon data-icon="inline-start" />
-								)}
-								Look up
-							</Button>
 						</form>
 
 						{profile.isError ? (
-							<p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
-								{profile.error.message}
-							</p>
+							<Alert variant="destructive">
+								<AlertTitle>Contact could not be found</AlertTitle>
+								<AlertDescription>{profile.error.message}</AlertDescription>
+							</Alert>
 						) : null}
 
 						{profile.data ? (
 							<Card
 								aria-label={`Profile for ${profile.data.profile.name}`}
-								className="bg-card/60"
+								className="min-w-0"
 								role="region"
 								size="sm"
 							>
@@ -216,9 +210,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 										) : null}
 										<AvatarFallback>{initials(profile.data.profile.name)}</AvatarFallback>
 									</Avatar>
-									<CardTitle className="col-start-2 truncate font-sans text-base font-semibold leading-tight tracking-normal normal-case">
-										{profile.data.profile.name}
-									</CardTitle>
+									<CardTitle className="col-start-2 break-words">{profile.data.profile.name}</CardTitle>
 									<CardDescription className="col-start-2 truncate font-mono text-xs">
 										@{profile.data.profile.username}
 									</CardDescription>
@@ -233,22 +225,40 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 										After they accept, your public agents can discover and chat with theirs.
 									</p>
 								</CardContent>
-								<CardFooter className="sm:justify-end">
-									<Button
-										className="w-full sm:w-auto"
-										disabled={!profile.data.profile.username}
-										onClick={() => {
-											const username = profile.data?.profile.username;
-											if (!username) return;
-											setPolicyTarget({ name: profile.data.profile.name, username });
-										}}
-									>
-										<UserPlusIcon data-icon="inline-start" />
-										Review rules
-									</Button>
-								</CardFooter>
 							</Card>
 						) : null}
+						<DialogFooter>
+							<Button variant="outline" onClick={() => onOpenChange(false)}>
+								Cancel
+							</Button>
+							{profile.data ? (
+								<Button
+									className="w-full sm:w-auto"
+									disabled={!profile.data.profile.username}
+									onClick={() => {
+										const username = profile.data?.profile.username;
+										if (!username) return;
+										setPolicyTarget({ name: profile.data.profile.name, username });
+									}}
+								>
+									<UserPlusIcon data-icon="inline-start" />
+									Review rules
+								</Button>
+							) : (
+								<Button
+									form="contact-lookup-form"
+									disabled={!normalizedInput || profile.isFetching}
+									type="submit"
+								>
+									{profile.isFetching ? (
+										<Spinner data-icon="inline-start" />
+									) : (
+										<SearchIcon data-icon="inline-start" />
+									)}
+									Look up
+								</Button>
+							)}
+						</DialogFooter>
 					</>
 				)}
 			</DialogContent>

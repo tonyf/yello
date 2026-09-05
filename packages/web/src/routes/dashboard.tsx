@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { Wordmark } from "@/components/wordmark";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { sessionQueryOptions } from "@/lib/auth-client";
@@ -32,7 +33,7 @@ function DashboardLayout() {
 			<SidebarInset>
 				<header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-4 md:hidden">
 					<SidebarTrigger className="-ml-2 size-11" />
-					<span className="display text-sm">Yello</span>
+					<Wordmark />
 				</header>
 				<Outlet />
 			</SidebarInset>

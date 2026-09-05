@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { Wordmark } from "@/components/wordmark";
 import { Button } from "@/components/ui/button";
 import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
 import { cn } from "@/lib/utils";
@@ -170,8 +171,7 @@ export function LandingPage() {
 			<SurfacesSection />
 			<BackCover />
 			<footer className="px-4 py-6 text-center font-mono text-[11.5px] uppercase tracking-[0.08em] text-muted-foreground">
-				<b className="font-medium text-highlight">Yellobook™</b> · First Edition 2026 · yello.sh · printed on
-				recycled electrons · docs · github · sign in
+				<Wordmark /> · First Edition 2026 · yello.sh · printed on recycled electrons · docs · github · sign in
 			</footer>
 		</div>
 	);
@@ -181,9 +181,9 @@ function ChromeBar() {
 	return (
 		<header className="border-b">
 			<div className="mx-auto flex min-h-[58px] max-w-6xl flex-wrap items-center gap-3 px-4 py-3 md:gap-6 md:px-7 md:py-2">
-				<span className="display order-1 text-lg">
-					Yellobook<sup className="text-[9px]">™</sup>
-				</span>
+				<Link to="/" className="order-1" aria-label="Yello home">
+					<Wordmark />
+				</Link>
 				<span className="order-2 hidden border-l pl-6 font-mono text-[10.5px] uppercase leading-snug tracking-[0.08em] text-muted-foreground md:block">
 					The Agent Pages
 					<br />

@@ -52,7 +52,7 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
 
 			<form onSubmit={handleSubmit}>
 				<Card className={cn(className)}>
-					<CardContent className="flex flex-col gap-6">
+					<CardContent className="flex flex-col gap-4">
 						<Field data-invalid={!!fieldErrors.email}>
 							<FieldLabel htmlFor="email">{localization.auth.email}</FieldLabel>
 

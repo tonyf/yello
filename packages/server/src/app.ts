@@ -1,5 +1,6 @@
 import { sentry } from "@sentry/hono/bun";
 import api from "@server/api/index";
+import { brandRoutes } from "@server/http/brand";
 import { docsRoutes } from "@server/http/docs";
 import { apiBodyLimit, apiTimeout, appErrorHandler, securityHeaders } from "@server/http/middleware";
 import { systemRoutes } from "@server/http/system";
@@ -24,6 +25,7 @@ app.use("*", securityHeaders)
 	.use("/api/*", requestId({ headerName: "X-Request-Id" }))
 	.use("/api/*", apiTimeout)
 	.use("/api/*", apiBodyLimit)
+	.route("/", brandRoutes)
 	.route("/", systemRoutes)
 	.route("/", docsRoutes)
 	.route("/api", api)

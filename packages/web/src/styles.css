@@ -58,6 +58,7 @@
  * light is the same language on warm paper.
  */
 :root {
+  --wordmark-foreground: #131210;
   --radius: 0.875rem;
   --background: #faf8f2;
   --foreground: #131210;
@@ -95,6 +96,7 @@
 }
 
 .dark {
+  --wordmark-foreground: #f0eee8;
   --background: #131210;
   --foreground: #edeae2;
   --card: #1b1916;
@@ -227,3 +229,225 @@ html:not(.dark) .shiki span {
   color: var(--shiki-light) !important;
   background-color: var(--shiki-light-bg) !important;
 }
+
+/* Product theme: the route marker keeps marketing intact and lets portalled
+ * dialogs, menus and toasts inherit the same tokens as the workspace. */
+html:has([data-app-theme="workspace"]) {
+  color-scheme: light;
+  --radius: 0.5rem;
+  --surface-shadow: 0 2px 8px rgb(38 31 18 / 0.045);
+  --surface-inset: inset 0 1px 3px rgb(38 31 18 / 0.065);
+  --recessed-background: color-mix(in srgb, var(--background) 97%, var(--foreground));
+  --overlay-shadow: 0 12px 36px -10px rgb(38 31 18 / 0.2);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --background: #faf9f6;
+  --foreground: #24221e;
+  --card: #fffefb;
+  --card-foreground: #24221e;
+  --popover: #fffefb;
+  --popover-foreground: #24221e;
+  --primary: #f5e000;
+  --primary-foreground: #24221e;
+  --secondary: #eeece5;
+  --secondary-foreground: #454137;
+  --muted: #f1efe9;
+  --muted-foreground: #696358;
+  --accent: #eeece5;
+  --accent-foreground: #24221e;
+  --border: #e2ded5;
+  --input: #d5cfc3;
+  --ring: #918574;
+  --highlight: #746400;
+  --sidebar: #f2f0ea;
+  --sidebar-foreground: #454137;
+  --sidebar-primary: #f5e000;
+  --sidebar-primary-foreground: #24221e;
+  --sidebar-accent: #e8e4da;
+  --sidebar-accent-foreground: #24221e;
+  --sidebar-border: #e0dbd0;
+  --sidebar-ring: #918574;
+  --chart-1: #e2ce00;
+  --chart-2: #7fa35c;
+  --chart-3: #e03616;
+  --chart-4: #6f695e;
+  --chart-5: #131210;
+}
+
+html.dark:has([data-app-theme="workspace"]) {
+  color-scheme: dark;
+  --surface-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
+  --surface-inset: inset 0 1px 4px rgb(0 0 0 / 0.2);
+  --recessed-background: color-mix(in srgb, var(--background) 90%, black);
+  --overlay-shadow: 0 12px 36px -10px rgb(0 0 0 / 0.42);
+  --background: #151412;
+  --foreground: #f0eee8;
+  --card: #1d1c19;
+  --card-foreground: #f0eee8;
+  --popover: #24231f;
+  --popover-foreground: #f0eee8;
+  --primary: #f5e000;
+  --primary-foreground: #24221e;
+  --secondary: #302e28;
+  --secondary-foreground: #e6e2d9;
+  --muted: #25241f;
+  --muted-foreground: #aaa497;
+  --accent: #302e28;
+  --accent-foreground: #f0eee8;
+  --border: #36332c;
+  --input: #49443a;
+  --ring: #a69c88;
+  --highlight: #f5e000;
+  --sidebar: #11110f;
+  --sidebar-foreground: #c1bbae;
+  --sidebar-primary: #f5e000;
+  --sidebar-primary-foreground: #24221e;
+  --sidebar-accent: #2a2822;
+  --sidebar-accent-foreground: #f0eee8;
+  --sidebar-border: #302e27;
+  --sidebar-ring: #a69c88;
+  --chart-1: #f5e000;
+  --chart-2: #9ec97f;
+  --chart-3: #ff6a4d;
+  --chart-4: #ecb24f;
+  --chart-5: #9b958a;
+}
+
+/* App layout and identity. Component dimensions, radii, typography and states
+ * come from the Luma primitives above the application layer. */
+html:has([data-app-theme="workspace"]) {
+  body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  .display { font-family: var(--font-sans); font-weight: 650; text-transform: none; letter-spacing: -0.035em; line-height: 1.2; }
+  h1.display { font-size: clamp(1.5rem, 2vw, 1.75rem); }
+  h1 + p { margin-top: 0.375rem; line-height: 1.6; }
+  .kicker, .mono-note { letter-spacing: 0.1em; }
+  .workspace-brand { display: flex; align-items: center; gap: 0.625rem; min-height: 2rem; padding-inline: 0.5rem; margin-block: 0.75rem; width: fit-content; }
+  [data-collapsible="icon"] .workspace-brand { padding-inline: 0; }
+  .workspace-page { width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.25rem clamp(1.25rem, 3vw, 2.5rem); gap: 1rem; }
+  .workspace-table { background: var(--card); overflow: hidden; }
+  .workspace-empty { min-height: 20rem; background: var(--card); }
+  .workspace-panel-title { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.03em; }
+  .workspace-list { --sidebar-accent: var(--accent); --sidebar-accent-foreground: var(--accent-foreground); }
+  .workspace-auth { display: flex; flex-direction: column; gap: 2rem; background: var(--background); }
+
+  @media (max-width: 767px) {
+    .workspace-page { gap: 1rem; }
+    .workspace-empty { min-height: 18rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto; transition-duration: 0.01ms; animation-duration: 0.01ms; animation-iteration-count: 1; }
+  }
+}
+
+/* Luma materials: opaque reading surfaces, softly translucent chrome and overlays.
+ * Retain Tailwind's ring layers so keyboard focus stays visible. */
+html:has([data-app-theme="workspace"]) {
+  [data-slot="sidebar-inner"] {
+    background-color: color-mix(in srgb, var(--sidebar) 96%, transparent);
+  }
+  :is([data-slot="card"], .workspace-table) {
+    --tw-shadow: var(--surface-shadow);
+    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="sheet-content"]) {
+    background-color: color-mix(in srgb, var(--popover) 94%, transparent);
+    --tw-shadow: var(--overlay-shadow);
+    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+  }
+  :is([data-slot="empty"], .workspace-recessed) {
+    background-color: var(--recessed-background);
+    --tw-shadow: var(--surface-inset);
+    box-shadow: var(--tw-shadow);
+  }
+  @supports (backdrop-filter: blur(16px)) {
+    :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="sheet-content"]) {
+      backdrop-filter: blur(16px) saturate(115%);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    [data-slot="sidebar-inner"] { background-color: var(--sidebar); }
+    :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="sheet-content"]) {
+      background-color: var(--popover);
+      backdrop-filter: none;
+    }
+  }
+}
+
+/* Keep page tabs at Luma defaults; gently separate tracks from dark dialogs. */
+html.dark:has([data-app-theme="workspace"]) [data-slot="dialog-content"] [data-slot="tabs-list"][data-variant="default"] {
+  background-color: color-mix(in srgb, var(--popover) 70%, var(--background));
+}
+
+/* Preserve the existing landing-page buttons until its separate redesign. */
+html:not(:has([data-app-theme="workspace"])) [data-slot="button"] {
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+html:not(:has([data-app-theme="workspace"])) [data-slot="button"][data-variant="default"]:hover {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+html:not(:has([data-app-theme="workspace"])) [data-slot="button"][data-size="sm"] {
+  height: 1.75rem;
+  padding-inline: 0.625rem;
+  font-size: 0.8rem;
+}
+html:not(:has([data-app-theme="workspace"])) [data-slot="button"][data-size="lg"] {
+  height: 2.25rem;
+}
+
+/* A small scout for dead ends. Motion plays once on arrival. */
+.lost-page {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2rem 1.25rem 1.5rem;
+  background: var(--background);
+  color: var(--foreground);
+  text-align: center;
+}
+.lost-brand { align-self: flex-start; }
+.lost-content { width: min(100%, 40rem); margin-block: auto; padding-block: 2rem; }
+.lost-art { width: min(100%, 34rem); margin: 0 auto 1.75rem; }
+.lost-art svg { display: block; width: 100%; overflow: visible; }
+.lost-number { font-family: var(--font-sans); font-size: 220px; font-weight: 750; fill: var(--secondary); stroke: var(--border); stroke-width: 1px; }
+.lost-scout { transform-origin: 300px 135px; animation: scout-search 1.8s ease-in-out both; }
+.lost-eyes { animation: scout-look 1.8s ease-in-out both; }
+.lost-label { color: var(--muted-foreground); font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.16em; }
+.lost-content h1 { margin-top: 0.75rem; font-size: clamp(2rem, 5vw, 3rem); font-weight: 650; letter-spacing: -0.045em; line-height: 1.15; }
+.lost-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.625rem; margin-top: 1.75rem; }
+@keyframes scout-search {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  25% { transform: translate(-8px, -10px) rotate(-8deg); }
+  65% { transform: translate(8px, -6px) rotate(8deg); }
+}
+@keyframes scout-look {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-7px); }
+  65% { transform: translateX(7px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lost-scout, .lost-eyes { animation: none; }
+}
+@media (max-width: 480px) {
+  .lost-page { padding-top: 1.25rem; }
+  .lost-content { padding-block: 1.5rem; }
+  .lost-art { margin-bottom: 1rem; }
+}
+@media (min-width: 640px) and (max-height: 800px) {
+  .lost-content { padding-block: 1rem; }
+  .lost-art { width: 24rem; margin-bottom: 1rem; }
+}
+
+/* Shared product wordmark, including marketing and authentication. */
+.yello-wordmark { display: inline-block; color: var(--wordmark-foreground); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.06em; line-height: 1.2; text-transform: none; white-space: nowrap; }
+
+
+/* Local pressure at y/e and o/dot; the y and l stems stay native text. */
+.yello-wordmark-terminal { display: inline-block; width: 0.66em; height: 1em; vertical-align: -0.26em; }
+
+.yello-wordmark-e { display: inline-block; width: 0.5777em; height: 1em; margin-right: -0.06em; vertical-align: -0.26em; }

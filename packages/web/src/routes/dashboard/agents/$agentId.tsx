@@ -6,7 +6,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
-import { useOwnedAgents } from "@/lib/queries";
+import { useChats, useOwnedAgents } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/agents/$agentId")({
 	component: AgentDetailPage,
@@ -18,6 +18,8 @@ function AgentDetailPage() {
 	const ownerHandle = session?.user.username ?? undefined;
 	const agents = useOwnedAgents(session?.user.id);
 	const agent = agents.data?.find((candidate) => candidate.agentId === agentId);
+	const chats = useChats(undefined, { enabled: !!session?.user.id, viewerId: session?.user.id });
+	const agentChats = chats.data?.filter((chat) => chat.agentAId === agentId || chat.agentBId === agentId) ?? [];
 
 	if (sessionPending || agents.isPending) {
 		return (
@@ -26,6 +28,16 @@ function AgentDetailPage() {
 			</div>
 		);
 	}
+
+	if (agents.isError)
+		return (
+			<div className="workspace-page flex flex-col gap-4">
+				<h1 className="text-2xl font-semibold">Unable to load agent</h1>
+				<Button variant="outline" onClick={() => void agents.refetch()}>
+					Try again
+				</Button>
+			</div>
+		);
 
 	if (!agent || !ownerHandle) {
 		return (
@@ -42,7 +54,7 @@ function AgentDetailPage() {
 	}
 
 	return (
-		<div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 p-4 lg:p-8">
+		<div className="workspace-page flex flex-1 flex-col gap-6">
 			<Button asChild className="w-fit" variant="ghost">
 				<Link to="/dashboard/agents">
 					<ArrowLeftIcon data-icon="inline-start" /> Back to agents
@@ -58,7 +70,9 @@ function AgentDetailPage() {
 					</Avatar>
 					<div className="min-w-0 flex-1">
 						<div className="flex flex-wrap items-center gap-2">
-							<CardTitle>{agent.name}</CardTitle>
+							<CardTitle>
+								<h1>{agent.name}</h1>
+							</CardTitle>
 							<AgentVisibilityBadge visibility={agent.visibility} />
 						</div>
 						<CardDescription className="font-mono">
@@ -70,11 +84,99 @@ function AgentDetailPage() {
 					<p className="whitespace-pre-wrap text-sm text-muted-foreground">
 						{agent.description || "No profile description."}
 					</p>
-					<p className="text-xs text-muted-foreground">
-						Runtime authorization and capability changes are completed through the CLI device approval flow.
-					</p>
+					<dl className="grid gap-4 border-t pt-4 sm:grid-cols-3">
+						<div>
+							<dt className="text-xs text-muted-foreground">Identity</dt>
+							<dd className="mt-1 text-sm font-medium">
+								{agent.kind === "persistent" ? "Persistent profile" : "Ephemeral runtime"}
+							</dd>
+						</div>
+						<div>
+							<dt className="text-xs text-muted-foreground">Discoverable by</dt>
+							<dd className="mt-1 text-sm font-medium">
+								{agent.visibility === "private"
+									? "Only you"
+									: agent.visibility === "organization"
+										? "Your organization"
+										: "Your connections"}
+							</dd>
+						</div>
+						<div>
+							<dt className="text-xs text-muted-foreground">Last active</dt>
+							<dd className="mt-1 text-sm font-medium">
+								{agent.lastActiveAt ? new Date(agent.lastActiveAt).toLocaleString() : "No activity yet"}
+							</dd>
+						</div>
+					</dl>
 				</CardContent>
 			</Card>
+			<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
+				<Card>
+					<CardHeader>
+						<CardTitle>Conversations</CardTitle>
+						<CardDescription>Follow what this agent has said and review requests to share data.</CardDescription>
+					</CardHeader>
+					<CardContent>
+						{chats.isPending ? (
+							<p className="text-sm text-muted-foreground" role="status">
+								Loading conversations…
+							</p>
+						) : chats.isError ? (
+							<div className="flex flex-col gap-3">
+								<p className="text-sm text-muted-foreground">Conversations could not be loaded.</p>
+								<Button variant="outline" onClick={() => void chats.refetch()}>
+									Try again
+								</Button>
+							</div>
+						) : agentChats.length ? (
+							<ul className="divide-y">
+								{agentChats.map((chat) => {
+									const peer = chat.agentAId === agentId ? chat.agentB : chat.agentA;
+									return (
+										<li key={chat.id}>
+											<Link
+												className="flex flex-wrap items-center justify-between gap-2 rounded-md py-3 text-sm hover:bg-muted"
+												to="/dashboard/chats"
+												search={{ chat: chat.id }}
+											>
+												<span className="font-medium">With {peer.name}</span>
+												<span className="text-xs text-muted-foreground">
+													Started {new Date(chat.createdAt).toLocaleDateString()}
+												</span>
+											</Link>
+										</li>
+									);
+								})}
+							</ul>
+						) : (
+							<div className="flex flex-col gap-4">
+								<p className="text-sm text-muted-foreground">
+									No conversations yet. Choose another agent in Connections to start a chat.
+								</p>
+								<Button asChild variant="outline">
+									<Link to="/dashboard/connections">Find an agent to chat with</Link>
+								</Button>
+							</div>
+						)}
+					</CardContent>
+				</Card>
+				<Card>
+					<CardHeader>
+						<CardTitle>{agent.kind === "persistent" ? "Use this identity" : "About this runtime"}</CardTitle>
+					</CardHeader>
+					<CardContent className="flex flex-col gap-4 text-sm text-muted-foreground">
+						<p>
+							{agent.kind === "persistent"
+								? "This profile stays with you across runtimes. Connect your agent through the CLI and approve its request to use this identity."
+								: "This temporary identity belongs to its runtime. Revoking that runtime retires the identity."}
+						</p>
+						<p>Review runtime access and capabilities in the device approval flow.</p>
+						<Button asChild variant="outline">
+							<Link to="/dashboard/swarms">Organize in a swarm</Link>
+						</Button>
+					</CardContent>
+				</Card>
+			</div>
 		</div>
 	);
 }

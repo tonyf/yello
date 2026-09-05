@@ -193,7 +193,7 @@ function ChangePasswordForm({
 
 			<form onSubmit={handleSubmit}>
 				<Card className={cn(className)}>
-					<CardContent className="flex flex-col gap-6">
+					<CardContent className="flex flex-col gap-4">
 						<Field data-invalid={!!fieldErrors.currentPassword}>
 							<FieldLabel htmlFor="currentPassword">{localization.settings.currentPassword}</FieldLabel>
 

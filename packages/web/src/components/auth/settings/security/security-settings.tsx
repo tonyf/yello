@@ -23,10 +23,10 @@ export function SecuritySettings({ className }: SecuritySettingsProps) {
 	const { emailAndPassword, plugins, socialProviders } = useAuth();
 
 	return (
-		<div className={cn("flex w-full flex-col gap-4 md:gap-6", className)}>
+		<div className={cn("flex w-full flex-col gap-4 md:gap-5", className)}>
+			<ActiveSessions />
 			{emailAndPassword?.enabled && <ChangePassword />}
 			{!!socialProviders?.length && <LinkedAccounts />}
-			<ActiveSessions />
 			{plugins.flatMap(
 				(plugin) =>
 					plugin.securityCards?.map((Card, index) => <Card key={`${plugin.id}-${index.toString()}`} />) ?? [],

@@ -1,0 +1,222 @@
+{
+	"schemaVersion": 2,
+	"generatedAt": "2026-09-05T05:43:35.074614+00:00",
+	"title": "Design System: Yello swarms dashboard",
+	"extensions": {
+		"colorMeta": {
+			"primary": {
+				"displayName": "Directory yellow",
+				"role": "primary",
+				"tonalRamp": [
+					"oklch(15% 0.15 103)",
+					"oklch(26% 0.15 103)",
+					"oklch(38% 0.15 103)",
+					"oklch(49% 0.15 103)",
+					"oklch(61% 0.15 103)",
+					"oklch(72% 0.15 103)",
+					"oklch(84% 0.15 103)",
+					"oklch(95% 0.15 103)"
+				]
+			},
+			"background": {
+				"displayName": "Warm ink",
+				"role": "neutral",
+				"tonalRamp": [
+					"oklch(15% 0.005 80)",
+					"oklch(26% 0.005 80)",
+					"oklch(38% 0.005 80)",
+					"oklch(49% 0.005 80)",
+					"oklch(61% 0.005 80)",
+					"oklch(72% 0.005 80)",
+					"oklch(84% 0.005 80)",
+					"oklch(95% 0.005 80)"
+				]
+			},
+			"foreground": {
+				"displayName": "Warm paper text",
+				"role": "neutral",
+				"tonalRamp": [
+					"oklch(15% 0.012 85)",
+					"oklch(26% 0.012 85)",
+					"oklch(38% 0.012 85)",
+					"oklch(49% 0.012 85)",
+					"oklch(61% 0.012 85)",
+					"oklch(72% 0.012 85)",
+					"oklch(84% 0.012 85)",
+					"oklch(95% 0.012 85)"
+				]
+			},
+			"card": {
+				"displayName": "Raised ink",
+				"role": "neutral",
+				"tonalRamp": [
+					"oklch(15% 0.009 75)",
+					"oklch(26% 0.009 75)",
+					"oklch(38% 0.009 75)",
+					"oklch(49% 0.009 75)",
+					"oklch(61% 0.009 75)",
+					"oklch(72% 0.009 75)",
+					"oklch(84% 0.009 75)",
+					"oklch(95% 0.009 75)"
+				]
+			},
+			"muted-foreground": {
+				"displayName": "Quiet warm gray",
+				"role": "neutral",
+				"tonalRamp": [
+					"oklch(15% 0.018 80)",
+					"oklch(26% 0.018 80)",
+					"oklch(38% 0.018 80)",
+					"oklch(49% 0.018 80)",
+					"oklch(61% 0.018 80)",
+					"oklch(72% 0.018 80)",
+					"oklch(84% 0.018 80)",
+					"oklch(95% 0.018 80)"
+				]
+			},
+			"border": {
+				"displayName": "Warm divider",
+				"role": "neutral",
+				"tonalRamp": [
+					"oklch(15% 0.012 80)",
+					"oklch(26% 0.012 80)",
+					"oklch(38% 0.012 80)",
+					"oklch(49% 0.012 80)",
+					"oklch(61% 0.012 80)",
+					"oklch(72% 0.012 80)",
+					"oklch(84% 0.012 80)",
+					"oklch(95% 0.012 80)"
+				]
+			},
+			"destructive": {
+				"displayName": "Coral warning",
+				"role": "tertiary",
+				"tonalRamp": [
+					"oklch(15% 0.18 35)",
+					"oklch(26% 0.18 35)",
+					"oklch(38% 0.18 35)",
+					"oklch(49% 0.18 35)",
+					"oklch(61% 0.18 35)",
+					"oklch(72% 0.18 35)",
+					"oklch(84% 0.18 35)",
+					"oklch(95% 0.18 35)"
+				]
+			}
+		},
+		"shadows": [
+			{
+				"name": "card-ring",
+				"value": "0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent)",
+				"purpose": "Fine structural card edge."
+			}
+		],
+		"motion": [
+			{
+				"name": "button-press",
+				"value": "translateY(1px)",
+				"purpose": "Shared active button feedback."
+			}
+		],
+		"breakpoints": [
+			{
+				"name": "sm",
+				"value": "640px"
+			},
+			{
+				"name": "md",
+				"value": "768px"
+			},
+			{
+				"name": "lg",
+				"value": "1024px"
+			}
+		]
+	},
+	"components": [
+		{
+			"name": "Primary button",
+			"kind": "button",
+			"refersTo": "button-primary",
+			"description": "Shared dashboard primary action.",
+			"html": "<button class=\"ds-button-primary\">Create swarm</button>",
+			"css": ".ds-button-primary{font-family:var(--font-mono,monospace);font-size:.875rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:9999px;height:2rem;padding:0 .625rem;border:1px solid transparent;cursor:pointer;transition:all 150ms cubic-bezier(.4,0,.2,1);background:var(--primary);color:#131210;}.ds-button-primary:hover{background:var(--foreground);color:var(--background);}.ds-button-primary:focus-visible{outline:3px solid color-mix(in oklab,var(--ring) 50%,transparent);border-color:var(--ring);}.ds-button-primary:active{transform:translateY(1px);}.ds-button-primary:disabled{opacity:.5;pointer-events:none;}"
+		},
+		{
+			"name": "Outline button",
+			"kind": "button",
+			"description": "Shared dashboard outline action.",
+			"html": "<button class=\"ds-button-outline\">Cancel</button>",
+			"css": ".ds-button-outline{font-family:var(--font-mono,monospace);font-size:.875rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:9999px;height:2rem;padding:0 .625rem;border:1px solid transparent;cursor:pointer;transition:all 150ms cubic-bezier(.4,0,.2,1);background:transparent;color:var(--foreground);border-color:var(--border);}.ds-button-outline:hover{border-color:color-mix(in oklab,var(--foreground) 50%,transparent);}.ds-button-outline:focus-visible{outline:3px solid color-mix(in oklab,var(--ring) 50%,transparent);border-color:var(--ring);}.ds-button-outline:active{transform:translateY(1px);}.ds-button-outline:disabled{opacity:.5;pointer-events:none;}"
+		},
+		{
+			"name": "Ghost button",
+			"kind": "button",
+			"description": "Shared dashboard ghost action.",
+			"html": "<button class=\"ds-button-ghost\">Cancel</button>",
+			"css": ".ds-button-ghost{font-family:var(--font-mono,monospace);font-size:.875rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:9999px;height:2rem;padding:0 .625rem;border:1px solid transparent;cursor:pointer;transition:all 150ms cubic-bezier(.4,0,.2,1);background:transparent;color:var(--foreground);}.ds-button-ghost:hover{background:color-mix(in oklab,var(--muted) 50%,transparent);}.ds-button-ghost:focus-visible{outline:3px solid color-mix(in oklab,var(--ring) 50%,transparent);border-color:var(--ring);}.ds-button-ghost:active{transform:translateY(1px);}.ds-button-ghost:disabled{opacity:.5;pointer-events:none;}"
+		},
+		{
+			"name": "Destructive button",
+			"kind": "button",
+			"description": "Shared dashboard destructive action.",
+			"html": "<button class=\"ds-button-destructive\">End swarm</button>",
+			"css": ".ds-button-destructive{font-family:var(--font-mono,monospace);font-size:.875rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:9999px;height:2rem;padding:0 .625rem;border:1px solid transparent;cursor:pointer;transition:all 150ms cubic-bezier(.4,0,.2,1);background:color-mix(in oklab,var(--destructive) 20%,transparent);color:var(--destructive);}.ds-button-destructive:hover{background:color-mix(in oklab,var(--destructive) 30%,transparent);}.ds-button-destructive:focus-visible{outline:3px solid color-mix(in oklab,var(--ring) 50%,transparent);border-color:var(--ring);}.ds-button-destructive:active{transform:translateY(1px);}.ds-button-destructive:disabled{opacity:.5;pointer-events:none;}"
+		},
+		{
+			"name": "Name input",
+			"kind": "input",
+			"refersTo": "input",
+			"description": "Shared field with visible keyboard focus.",
+			"html": "<input class=\"ds-input\" aria-label=\"Swarm name\" placeholder=\"Swarm name\">",
+			"css": ".ds-input{font-family:var(--font-sans,sans-serif);height:2rem;min-width:0;border:1px solid var(--input);border-radius:var(--radius);background:color-mix(in oklab,var(--input) 30%,transparent);color:var(--foreground);padding:.25rem .625rem;font-size:1rem;transition:color 150ms,background-color 150ms,border-color 150ms}.ds-input::placeholder{color:var(--muted-foreground)}.ds-input:focus-visible{outline:3px solid color-mix(in oklab,var(--ring) 50%,transparent);border-color:var(--ring)}@media(min-width:768px){.ds-input{font-size:.875rem}}"
+		},
+		{
+			"name": "Active badge",
+			"kind": "chip",
+			"refersTo": "badge-active",
+			"description": "Text status on directory yellow.",
+			"html": "<span class=\"ds-badge\">Active</span>",
+			"css": ".ds-badge{display:inline-flex;align-items:center;height:1.25rem;padding:0 .5rem;border-radius:calc(var(--radius)*.6);background:var(--primary);color:var(--primary-foreground);font-family:var(--font-mono,monospace);font-size:.75rem;font-weight:600;letter-spacing:.025em}"
+		},
+		{
+			"name": "Detail card",
+			"kind": "card",
+			"refersTo": "card",
+			"description": "Single containing surface for swarm details.",
+			"html": "<section class=\"ds-card\"><h2 class=\"ds-card-title\">CHECKOUT-FIX</h2><p class=\"ds-card-description\">3 active members</p></section>",
+			"css": ".ds-card{padding:1rem;border-radius:calc(var(--radius)*1.4);background:var(--card);color:var(--card-foreground);box-shadow:0 0 0 1px color-mix(in oklab,var(--foreground) 10%,transparent);font-family:var(--font-sans,sans-serif);font-size:.875rem}.ds-card-title{margin:0;font-family:var(--font-mono,monospace);font-size:1rem;font-weight:400;line-height:1.375;letter-spacing:-.015em}.ds-card-description{margin:0;color:var(--muted-foreground)}"
+		},
+		{
+			"name": "Back navigation",
+			"kind": "nav",
+			"description": "Route-local navigation using the shared ghost button.",
+			"html": "<a class=\"ds-back\" href=\"#\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"m12 19-7-7 7-7M5 12h14\"/></svg>Back to swarms</a>",
+			"css": ".ds-back{font-family:var(--font-mono,monospace);font-size:.875rem;font-weight:600;letter-spacing:.05em;text-transform:uppercase;border-radius:9999px;height:2rem;padding:0 .625rem;border:1px solid transparent;cursor:pointer;transition:all 150ms cubic-bezier(.4,0,.2,1);display:inline-flex;align-items:center;gap:.375rem;min-height:2.75rem;color:var(--foreground);text-decoration:none}.ds-back:hover{background:color-mix(in oklab,var(--muted) 50%,transparent)}.ds-back:focus-visible{outline:3px solid color-mix(in oklab,var(--ring) 50%,transparent)}@media(min-width:640px){.ds-back{min-height:2.25rem}}"
+		}
+	],
+	"narrative": {
+		"northStar": "Yello Agent Pages",
+		"overview": "This route inherits Yello\u2019s Agent Pages dashboard: warm ink surfaces, directory yellow accents, and compact shadcn controls. This record describes the implemented swarm surface and its shared primitives; the global stylesheet remains the source for theme changes.",
+		"keyCharacteristics": [
+			"Warm dark surfaces with yellow actions and active badges.",
+			"Compact tables with identity and status preserved on small screens.",
+			"Archivo headings and body text paired with Geist Mono identifiers and controls."
+		],
+		"rules": [
+			{
+				"name": "The Dashboard Continuity Rule",
+				"body": "Swarms uses the shared dashboard palette and controls.",
+				"section": "colors"
+			}
+		],
+		"dos": [
+			"Do reuse dashboard theme variables and shared shadcn components.",
+			"Do wrap long identifiers and move status into the identity cell on narrow screens.",
+			"Do keep labels, error text, and keyboard focus visible."
+		],
+		"donts": [
+			"Don't introduce a separate swarm palette, display face, or navigation shell.",
+			"Don't replace the compact data tables with decorative cards for every row."
+		]
+	}
+}

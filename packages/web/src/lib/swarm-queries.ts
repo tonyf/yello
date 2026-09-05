@@ -21,6 +21,7 @@ export function useSwarms(status: "active" | "ended" | "all", viewerId: string |
 			}
 		},
 		enabled: enabled && !!viewerId,
+		refetchInterval: 60_000,
 	});
 }
 

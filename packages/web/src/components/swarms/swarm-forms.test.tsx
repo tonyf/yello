@@ -3,7 +3,13 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { CreateSwarmForm } from "./create-swarm-form";
 import { EnrollMemberForm } from "./enroll-member-form";
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), enroll: vi.fn(), navigate: vi.fn(), error: null as Error | null }));
+const mocks = vi.hoisted(() => ({
+	create: vi.fn(),
+	enroll: vi.fn(),
+	navigate: vi.fn(),
+	cancel: vi.fn(),
+	error: null as Error | null,
+}));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@/lib/swarm-queries", () => ({
 	useCreateSwarm: () => ({ mutateAsync: mocks.create, isPending: false, isError: !!mocks.error, error: mocks.error }),
@@ -12,6 +18,17 @@ vi.mock("@/lib/swarm-queries", () => ({
 		isPending: false,
 		isError: !!mocks.error,
 		error: mocks.error,
+	}),
+}));
+vi.mock("@/lib/queries", () => ({
+	useOwnedAgents: () => ({
+		data: [
+			{ agentId: "worker", username: "worker", name: "Worker" },
+			{ agentId: "reviewer", username: "reviewer", name: "Reviewer" },
+			{ agentId: "existing", username: "existing", name: "Existing" },
+		],
+		isPending: false,
+		isError: false,
 	}),
 }));
 beforeEach(() => {
@@ -37,21 +54,27 @@ test("retains input and shows a creation conflict without navigating", async () 
 	expect(screen.getByText(mocks.error.message)).toBeInTheDocument();
 	expect(mocks.navigate).not.toHaveBeenCalled();
 });
-test("enrolls by normalized username and clears the field on success", async () => {
-	mocks.enroll.mockResolvedValue({ member: { handle: "owner/worker" }, created: true });
-	render(<EnrollMemberForm swarmId="swarm" />);
-	fireEvent.change(screen.getByRole("textbox", { name: "Add a member" }), { target: { value: "Worker" } });
-	fireEvent.submit(screen.getByRole("form", { name: "Add swarm member" }));
+test("searches owned agents and excludes existing members", async () => {
+	mocks.enroll.mockResolvedValue({ created: true });
+	render(<EnrollMemberForm swarmId="swarm" viewerId="owner" memberIds={["existing"]} onCancel={mocks.cancel} />);
+	expect(screen.queryByRole("checkbox", { name: /Existing/ })).not.toBeInTheDocument();
+	fireEvent.change(screen.getByRole("textbox", { name: "Add your agents" }), { target: { value: "Worker" } });
+	expect(screen.queryByRole("checkbox", { name: /Reviewer/ })).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("checkbox", { name: /Worker/ }));
+	fireEvent.submit(screen.getByRole("form", { name: "Add swarm members" }));
 	await waitFor(() => expect(mocks.enroll).toHaveBeenCalledWith({ swarmId: "swarm", username: "worker" }));
-	await waitFor(() => expect(screen.getByRole("textbox", { name: "Add a member" })).toHaveValue(""));
+	await waitFor(() => expect(mocks.cancel).toHaveBeenCalled());
 });
-test("preserves a rejected enrollment for correction", async () => {
-	mocks.error = new Error("The swarm owner has no live agent with that username");
-	mocks.enroll.mockRejectedValue(mocks.error);
-	render(<EnrollMemberForm swarmId="swarm" />);
-	fireEvent.change(screen.getByRole("textbox", { name: "Add a member" }), { target: { value: "missing" } });
-	fireEvent.submit(screen.getByRole("form", { name: "Add swarm member" }));
-	await waitFor(() => expect(mocks.enroll).toHaveBeenCalled());
-	expect(screen.getByRole("textbox", { name: "Add a member" })).toHaveValue("missing");
-	expect(screen.getByText(mocks.error.message)).toBeInTheDocument();
+test("retains only failed selections after partial enrollment", async () => {
+	mocks.enroll.mockImplementation(({ username }) =>
+		username === "reviewer" ? Promise.reject(new Error("Agent expired")) : Promise.resolve({ created: true }),
+	);
+	render(<EnrollMemberForm swarmId="swarm" viewerId="owner" memberIds={[]} onCancel={mocks.cancel} />);
+	fireEvent.click(screen.getByRole("checkbox", { name: /Worker/ }));
+	fireEvent.click(screen.getByRole("checkbox", { name: /Reviewer/ }));
+	fireEvent.submit(screen.getByRole("form", { name: "Add swarm members" }));
+	await waitFor(() => expect(screen.getByText("reviewer: Agent expired")).toBeInTheDocument());
+	expect(screen.getByRole("checkbox", { name: /Reviewer/ })).toBeChecked();
+	expect(screen.getByRole("checkbox", { name: /Worker/ })).not.toBeChecked();
+	expect(mocks.cancel).not.toHaveBeenCalled();
 });

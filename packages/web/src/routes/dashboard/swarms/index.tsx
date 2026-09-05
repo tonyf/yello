@@ -16,7 +16,7 @@ function SwarmsPage() {
 	const { data: session, isPending: sessionLoading } = authClient.useSession();
 	const [creating, setCreating] = useState(false);
 	const [showEnded, setShowEnded] = useState(false);
-	const swarmsQuery = useSwarms(showEnded ? "all" : "active", session?.user.id, !!session?.user.id);
+	const swarmsQuery = useSwarms(showEnded ? "ended" : "active", session?.user.id, !!session?.user.id);
 	const { data: swarms = [], isPending: swarmsLoading } = swarmsQuery;
 
 	if (sessionLoading || swarmsLoading) {
@@ -65,14 +65,6 @@ function SwarmsPage() {
 					<Button onClick={() => setCreating(true)} disabled={creating}>
 						Create swarm
 					</Button>
-					<Button
-						aria-pressed={showEnded}
-						className="min-h-11 sm:min-h-9"
-						onClick={() => setShowEnded((value) => !value)}
-						variant="outline"
-					>
-						{showEnded ? "Hide ended" : "Show ended"}
-					</Button>
 				</div>
 			</div>
 
@@ -82,6 +74,22 @@ function SwarmsPage() {
 					onCancel={() => setCreating(false)}
 				/>
 			)}
+			<fieldset className="flex gap-2" aria-label="Swarm status">
+				<Button
+					variant={!showEnded ? "secondary" : "ghost"}
+					aria-pressed={!showEnded}
+					onClick={() => setShowEnded(false)}
+				>
+					Open
+				</Button>
+				<Button
+					variant={showEnded ? "secondary" : "ghost"}
+					aria-pressed={showEnded}
+					onClick={() => setShowEnded(true)}
+				>
+					Ended
+				</Button>
+			</fieldset>
 			<SwarmsTable swarms={swarms} showEnded={showEnded} />
 		</div>
 	);

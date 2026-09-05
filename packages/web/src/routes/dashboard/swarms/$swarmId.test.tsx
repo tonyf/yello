@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentType } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
@@ -92,11 +93,15 @@ vi.mock("@/lib/queries", () => ({
 	}),
 }));
 
+vi.mock("@/lib/presence", () => ({
+	usePresenceSnapshots: () => ({ data: { available: false, snapshots: [] }, isError: false }),
+}));
 const SwarmDetailPage = Route.options.component as ComponentType;
 
-function openRemovalConfirmation() {
+async function openRemovalConfirmation() {
 	const view = render(<SwarmDetailPage />);
-	fireEvent.click(screen.getByRole("button", { name: "Remove tony/parser-x9q2 from swarm" }));
+	await userEvent.click(screen.getByRole("button", { name: "Actions for tony/parser-x9q2" }));
+	await userEvent.click(screen.getByRole("menuitem", { name: "Remove Parser" }));
 	expect(screen.getByRole("alertdialog")).toBeInTheDocument();
 	return view;
 }
@@ -112,8 +117,8 @@ describe("swarm member removal", () => {
 		mocks.refetchChats.mockResolvedValue({});
 	});
 
-	test("explains removal and lets the user cancel", () => {
-		openRemovalConfirmation();
+	test("explains removal and lets the user cancel", async () => {
+		await openRemovalConfirmation();
 
 		expect(screen.getByText(/keeps its credentials/)).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -123,7 +128,7 @@ describe("swarm member removal", () => {
 	});
 
 	test("confirms removal and reports success", async () => {
-		openRemovalConfirmation();
+		await openRemovalConfirmation();
 		fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 
 		await waitFor(() =>
@@ -136,8 +141,8 @@ describe("swarm member removal", () => {
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 	});
 
-	test("disables confirmation while removal is pending", () => {
-		const view = openRemovalConfirmation();
+	test("disables confirmation while removal is pending", async () => {
+		const view = await openRemovalConfirmation();
 		mocks.removePending = true;
 		view.rerender(<SwarmDetailPage />);
 
@@ -146,23 +151,20 @@ describe("swarm member removal", () => {
 
 	test("reports a removal failure and closes the confirmation", async () => {
 		mocks.remove.mockRejectedValue(new Error("revocation failed"));
-		openRemovalConfirmation();
+		await openRemovalConfirmation();
 		fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 
 		await waitFor(() => expect(mocks.error).toHaveBeenCalledWith("revocation failed"));
 		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 	});
 
-	test("stacks full-width management controls with touch targets on narrow screens", () => {
+	test("keeps management in settings and shows unknown presence honestly", async () => {
 		render(<SwarmDetailPage />);
-
-		expect(screen.getByText("checkout-fix").closest('[data-slot="card-header"]')).toHaveClass(
-			"flex",
-			"flex-col",
-			"sm:flex-row",
-		);
-		expect(screen.getByRole("combobox", { name: "Swarm visibility" })).toHaveClass("min-h-11", "w-full", "sm:w-36");
-		expect(screen.getByRole("button", { name: "End swarm" })).toHaveClass("min-h-11");
+		expect(screen.getByText("Presence unknown")).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "End swarm" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Swarm settings" }));
+		expect(screen.getByRole("menuitemradio", { name: "Private" })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("menuitemradio", { name: "Organization" })).toHaveAttribute("aria-disabled", "true");
 	});
 });
 
@@ -224,7 +226,8 @@ test("ends a swarm only after confirmation", async () => {
 	mocks.status = "active";
 	mocks.end.mockResolvedValue({ removedMembers: 1 });
 	render(<SwarmDetailPage />);
-	fireEvent.click(screen.getByRole("button", { name: "End swarm" }));
+	await userEvent.click(screen.getByRole("button", { name: "Swarm settings" }));
+	await userEvent.click(screen.getByRole("menuitem", { name: "End swarm" }));
 	expect(mocks.end).not.toHaveBeenCalled();
 	const dialog = screen.getByRole("alertdialog");
 	expect(dialog).toHaveTextContent("Every member is removed");

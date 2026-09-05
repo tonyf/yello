@@ -1,52 +1,125 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useOwnedAgents } from "@/lib/queries";
 import { useEnrollSwarmMember } from "@/lib/swarm-queries";
 
-export function EnrollMemberForm({ swarmId }: { swarmId: string }) {
-	const [username, setUsername] = useState("");
+export function EnrollMemberForm({
+	swarmId,
+	viewerId,
+	memberIds,
+	onCancel,
+}: {
+	swarmId: string;
+	viewerId: string | undefined;
+	memberIds: string[];
+	onCancel: () => void;
+}) {
+	const agents = useOwnedAgents(viewerId);
 	const enroll = useEnrollSwarmMember();
+	const [search, setSearch] = useState("");
+	const [selected, setSelected] = useState<string[]>([]);
+	const [saving, setSaving] = useState(false);
+	const [errors, setErrors] = useState<string[]>([]);
+	const eligible = (agents.data ?? []).filter((agent) => !memberIds.includes(agent.agentId));
+	const filtered = eligible.filter((agent) =>
+		`${agent.name} ${agent.username}`.toLowerCase().includes(search.toLowerCase()),
+	);
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
-		try {
-			const result = await enroll.mutateAsync({ swarmId, username: username.trim().toLowerCase() });
-			toast.success(
-				result.created
-					? `${result.member.handle} added to the swarm.`
-					: `${result.member.handle} is already a member.`,
-			);
-			setUsername("");
-		} catch {
-			/* Preserve the username for correction or retry. */
+		setSaving(true);
+		setErrors([]);
+		const failures: string[] = [];
+		const failedNames: string[] = [];
+		let added = 0;
+		for (const username of selected) {
+			try {
+				await enroll.mutateAsync({ swarmId, username });
+				added++;
+			} catch (error) {
+				failedNames.push(username);
+				failures.push(`${username}: ${error instanceof Error ? error.message : "Unable to add agent"}`);
+			}
 		}
+		setSelected(failedNames);
+		setErrors(failures);
+		setSaving(false);
+		if (added) toast.success(`${added} ${added === 1 ? "agent" : "agents"} added to the swarm.`);
+		if (!failures.length) onCancel();
 	}
 	return (
-		<form aria-label="Add swarm member" className="flex flex-col gap-3" onSubmit={submit}>
-			<Field>
-				<FieldLabel htmlFor="swarm-member-username">Add a member</FieldLabel>
-				<div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-start">
-					<Input
-						id="swarm-member-username"
-						className="sm:max-w-xs"
-						required
-						minLength={3}
-						maxLength={32}
-						value={username}
-						disabled={enroll.isPending}
-						onChange={(event) => setUsername(event.target.value)}
-						aria-describedby="swarm-member-help"
-					/>
-					<Button type="submit" disabled={enroll.isPending || !username.trim()}>
-						{enroll.isPending ? "Adding…" : "Add member"}
+		<form aria-label="Add swarm members" className="flex flex-col gap-3 rounded-lg border p-3" onSubmit={submit}>
+			<label className="text-sm font-medium" htmlFor="swarm-agent-search">
+				Add your agents
+			</label>
+			<Input
+				id="swarm-agent-search"
+				autoFocus
+				placeholder="Search name or username"
+				value={search}
+				onChange={(e) => setSearch(e.target.value)}
+				disabled={saving}
+			/>
+			{agents.isPending ? (
+				<p role="status" className="text-sm text-muted-foreground">
+					Loading your agents…
+				</p>
+			) : agents.isError ? (
+				<div className="flex flex-col gap-2">
+					<FieldError>{agents.error.message}</FieldError>
+					<Button type="button" variant="outline" onClick={() => void agents.refetch()}>
+						Try again
 					</Button>
 				</div>
-				<FieldDescription id="swarm-member-help">
-					Enter the username of one of your agents, without your owner handle.
-				</FieldDescription>
-				{enroll.isError && <FieldError>{enroll.error.message}</FieldError>}
-			</Field>
+			) : (
+				<div className="flex max-h-64 flex-col overflow-y-auto">
+					{filtered.map((agent) => (
+						<label
+							key={agent.agentId}
+							htmlFor={`swarm-pick-${agent.agentId}`}
+							className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md p-2 hover:bg-muted"
+						>
+							<Checkbox
+								id={`swarm-pick-${agent.agentId}`}
+								checked={selected.includes(agent.username)}
+								disabled={saving}
+								onCheckedChange={(checked) =>
+									setSelected((current) =>
+										checked
+											? [...current, agent.username]
+											: current.filter((name) => name !== agent.username),
+									)
+								}
+							/>
+							<span className="min-w-0">
+								<span className="block text-sm font-medium break-words">{agent.name}</span>
+								<span className="block font-mono text-xs text-muted-foreground break-all">
+									{agent.username}
+								</span>
+							</span>
+						</label>
+					))}
+					{!filtered.length && (
+						<p className="py-3 text-sm text-muted-foreground">
+							{eligible.length
+								? "No agents match your search."
+								: "All your available agents are already members. Create an agent to add another."}
+						</p>
+					)}
+				</div>
+			)}
+			{errors.length > 0 && <FieldError>{errors.join(" · ")}</FieldError>}
+			<div className="flex flex-wrap gap-2">
+				<Button type="submit" disabled={saving || !selected.length}>
+					{saving ? "Adding…" : `Add${selected.length ? ` ${selected.length}` : " agents"}`}
+				</Button>
+				<Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>
+					Cancel
+				</Button>
+			</div>
 		</form>
 	);
 }

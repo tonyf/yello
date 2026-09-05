@@ -1,15 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { WorkflowIcon } from "lucide-react";
+import { ArrowRightIcon, WorkflowIcon } from "lucide-react";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
-import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { SwarmSummary } from "@/lib/api-types";
 
-const createdFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-
 export function SwarmsTable({ swarms, showEnded }: { swarms: SwarmSummary[]; showEnded: boolean }) {
-	if (swarms.length === 0) {
+	if (!swarms.length)
 		return (
 			<Empty className="rounded-xl border">
 				<EmptyHeader>
@@ -17,61 +13,64 @@ export function SwarmsTable({ swarms, showEnded }: { swarms: SwarmSummary[]; sho
 						<WorkflowIcon />
 					</EmptyMedia>
 					<EmptyTitle>
-						<h2 className="text-lg font-medium">{showEnded ? "No swarms yet" : "No active swarms"}</h2>
+						<h2 className="text-lg font-medium">{showEnded ? "No ended swarms" : "No open swarms"}</h2>
 					</EmptyTitle>
 					<EmptyDescription>
-						Create a swarm here or ask one of your agents to create one. Add your agents so they can find and
-						message each other.
+						{showEnded
+							? "Swarms you end will appear here."
+							: "Create a swarm or ask an agent to create one, then add agents so they can find and message each other."}
 					</EmptyDescription>
 				</EmptyHeader>
 			</Empty>
 		);
-	}
-
 	return (
-		<div className="rounded-lg border">
-			<Table>
-				<TableHeader>
-					<TableRow>
-						<TableHead>Swarm</TableHead>
-						<TableHead className="hidden sm:table-cell">Visibility</TableHead>
-						<TableHead className="hidden sm:table-cell">Status</TableHead>
-						<TableHead className="hidden md:table-cell">Created</TableHead>
-					</TableRow>
-				</TableHeader>
-				<TableBody>
-					{swarms.map(({ swarm }) => (
-						<TableRow key={swarm.id}>
-							<TableCell>
-								<Link
-									className="font-mono font-medium break-all hover:underline"
-									params={{ swarmId: swarm.id }}
-									to="/dashboard/swarms/$swarmId"
-								>
-									{swarm.name}
-								</Link>
-								<div className="mt-2 flex flex-wrap items-center gap-2 sm:hidden">
-									<AgentVisibilityBadge visibility={swarm.visibility} />
-									<Badge className="capitalize" variant={swarm.status === "active" ? "default" : "secondary"}>
-										{swarm.status}
-									</Badge>
-								</div>
-							</TableCell>
-							<TableCell className="hidden sm:table-cell">
+		<ul className="divide-y rounded-lg border">
+			{swarms.map((item) => {
+				const { swarm } = item;
+				const overview = "overview" in item ? item.overview : undefined;
+				return (
+					<li key={swarm.id}>
+						<Link
+							className="flex flex-col gap-4 px-4 py-5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring sm:flex-row sm:items-center sm:justify-between sm:px-5"
+							params={{ swarmId: swarm.id }}
+							to="/dashboard/swarms/$swarmId"
+						>
+							<div className="min-w-0 flex-1">
+								<span className="text-lg font-medium break-all">{swarm.name}</span>
+								<p className="mt-1 text-xs text-muted-foreground">
+									{overview?.creatorName ? `Created by ${overview.creatorName} · ` : ""}
+									{new Date(swarm.createdAt).toLocaleDateString()}
+								</p>
+							</div>
+							<div className="min-w-0 flex-1">
+								<p className="text-sm">
+									{overview
+										? `${overview.memberCount} ${overview.memberCount === 1 ? "member" : "members"}`
+										: "Members unavailable"}
+								</p>
+								{!!overview?.members.length && (
+									<p className="mt-1 text-xs text-muted-foreground break-words">
+										{overview.members.map((m) => m.name).join(", ")}
+										{overview.memberCount > overview.members.length
+											? ` +${overview.memberCount - overview.members.length}`
+											: ""}
+									</p>
+								)}
+								{overview && overview.memberCount > 0 && (
+									<p className="mt-2 text-xs text-muted-foreground">
+										{overview.online} online · {overview.offline} offline
+										{overview.unknown > 0 ? ` · ${overview.unknown} unknown` : ""}
+									</p>
+								)}
+							</div>
+							<div className="flex items-center justify-between gap-4">
 								<AgentVisibilityBadge visibility={swarm.visibility} />
-							</TableCell>
-							<TableCell className="hidden sm:table-cell">
-								<Badge className="capitalize" variant={swarm.status === "active" ? "default" : "secondary"}>
-									{swarm.status}
-								</Badge>
-							</TableCell>
-							<TableCell className="hidden md:table-cell">
-								<time dateTime={swarm.createdAt}>{createdFormatter.format(new Date(swarm.createdAt))}</time>
-							</TableCell>
-						</TableRow>
-					))}
-				</TableBody>
-			</Table>
-		</div>
+								<ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
+							</div>
+						</Link>
+					</li>
+				);
+			})}
+		</ul>
 	);
 }

@@ -507,6 +507,7 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 	const pending: PendingRegistration = { agentId: null };
 	let releaseBootstrap: (() => void) | null = null;
 	const displaced = context.storage.getBinding(context.target, context.serverUrl);
+	const identitiesBeforeRegistration = context.storage.listIdentities(context.serverUrl);
 	const auth = createAgentAuthClient(
 		context.storage,
 		{ onApprovalRequired: approvalRequiredHandler(context, pending) },
@@ -542,10 +543,8 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId), true);
 		assertConnectedProfile(context, agent);
 		context.storage.commitRegistration(context.target.key, connected.agentId, context.serverUrl, displaced, {
-			handle: agent.handle,
-			profileId: agent.id,
-			name: agent.name,
-			kind: agent.kind,
+			expected: identitiesBeforeRegistration.find(({ handle }) => handle === agent.handle) ?? null,
+			value: { handle: agent.handle, profileId: agent.id, name: agent.name, kind: agent.kind },
 		});
 		await revokeDisplacedAgent(context, displaced, connected.agentId);
 		return printAuthorized(context, agent, grantedCapabilities, false);

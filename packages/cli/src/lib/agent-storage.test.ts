@@ -272,3 +272,29 @@ describe("credential replacement conflicts", () => {
 		}
 	});
 });
+
+test("a delayed registration cannot overwrite an identity committed by another harness", async () => {
+	const root = mkdtempSync(join(tmpdir(), "yello-shared-identity-conflict-"));
+	try {
+		const storage = new FileAgentStorage(join(root, "state.json"));
+		const server = "https://example.test";
+		const identity = { handle: "alice/researcher", kind: "persistent" as const, profileId: "profile-researcher" };
+		for (const id of ["older", "newer"]) await storage.setAgentConnection(id, await fixtureConnection(id));
+		const expected = storage.getIdentity(identity.handle, server);
+		storage.stageRegistration("codex:first", "older", server);
+		storage.stageRegistration("codex:second", "newer", server);
+		storage.commitRegistration("codex:second", "newer", server, null, { expected, value: identity });
+		expect(() =>
+			storage.commitRegistration("codex:first", "older", server, null, { expected, value: identity }),
+		).toThrow("named identity changed");
+		expect(storage.getIdentity(identity.handle, server)?.agentId).toBe("newer");
+		expect(storage.getSession("codex:first", server)).toBeNull();
+		expect(storage.getRegistration("codex:first", server)?.agentId).toBe("older");
+		const newer = storage.getSession("codex:second", server);
+		if (!newer) throw new Error("Missing committed runtime");
+		storage.refreshIdentity({ kind: "agent-session", key: "codex:second", source: "codex" }, server, newer, identity);
+		expect(storage.getIdentity(identity.handle, server)?.agentId).toBe("newer");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

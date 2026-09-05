@@ -428,7 +428,10 @@ export class FileAgentStorage implements Storage {
 		agentId: string,
 		serverUrl: string,
 		expected: SessionBinding | null,
-		identity?: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">,
+		identity?: {
+			expected: IdentityRecord | null;
+			value: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">;
+		},
 	): void {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
@@ -449,8 +452,16 @@ export class FileAgentStorage implements Storage {
 				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
 			};
 			if (identity) {
-				const identityKey = sessionBindingKey(`identity:${identity.handle}`, serverUrl);
-				sessions[identityKey] = { ...identity, agentId, serverUrl, updatedAt: new Date().toISOString() };
+				const identityKey = sessionBindingKey(`identity:${identity.value.handle}`, serverUrl);
+				// Different harness targets still share this index. Compare against the
+				// snapshot taken before registration, not a fresh post-network lookup.
+				if (state.sessions[identityKey]?.agentId !== identity.expected?.agentId) {
+					throw new CliError(
+						"The named identity changed during authorization. Retry the login.",
+						"login_conflict",
+					);
+				}
+				sessions[identityKey] = { ...identity.value, agentId, serverUrl, updatedAt: new Date().toISOString() };
 			}
 			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			return { ...state, registrations, sessions };

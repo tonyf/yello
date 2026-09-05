@@ -95,8 +95,7 @@ jobs:
           archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
           smoke_dir="$(mktemp -d)"
           tar -xzf "$archive" -C "$smoke_dir"
-          docker run --rm -v "$smoke_dir:/work:ro" alpine:3.22 /work/yello --version
-          docker run --rm -v "$smoke_dir:/work:ro" alpine:3.22 /work/yello --help >/dev/null
+          docker run --rm -v "$smoke_dir:/work:ro" alpine:3.22 sh -c 'apk add --no-cache libstdc++ >/dev/null && /work/yello --version && /work/yello --help >/dev/null'
 
       - name: Smoke-test Windows executable
         if: matrix.smoke == 'windows'
@@ -125,10 +124,15 @@ jobs:
           cp "$archive" "$cdn/cli/releases/$version/"
           cp "$archive.sha256" "$cdn/cli/releases/$version/SHA256SUMS"
           printf '%s\n' "$version" > "$cdn/cli/latest"
-          python3 -m http.server 48731 --bind 127.0.0.1 --directory "$cdn" >/dev/null 2>&1 &
+          bun .github/scripts/serve-release-fixture.ts "$cdn" >"$RUNNER_TEMP/yello-cdn.log" 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          sleep 1
+          for attempt in $(seq 1 30); do
+            if curl --noproxy '*' -fsS --connect-timeout 1 http://127.0.0.1:48731/cli/latest >/dev/null; then break; fi
+            kill -0 "$server_pid" || { cat "$RUNNER_TEMP/yello-cdn.log"; exit 1; }
+            sleep 1
+          done
+          curl --noproxy '*' -fsS --connect-timeout 1 http://127.0.0.1:48731/cli/latest >/dev/null
           HOME="$installer_home" SHELL=/bin/sh YELLO_DOWNLOAD_BASE_URL=http://127.0.0.1:48731/cli \
             packages/web/public/install.sh --version "$version" --quiet --print-version
           "$installer_home/.local/bin/yello" --version
@@ -146,10 +150,15 @@ jobs:
           cp "$archive" "$cdn/cli/releases/$version/"
           cp "$archive.sha256" "$cdn/cli/releases/$version/SHA256SUMS"
           printf '%s\n' "$version" > "$cdn/cli/latest"
-          python3 -m http.server 48731 --bind 0.0.0.0 --directory "$cdn" >/dev/null 2>&1 &
+          bun .github/scripts/serve-release-fixture.ts "$cdn" 0.0.0.0 >"$RUNNER_TEMP/yello-cdn.log" 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          sleep 1
+          for attempt in $(seq 1 30); do
+            if curl --noproxy '*' -fsS --connect-timeout 1 http://127.0.0.1:48731/cli/latest >/dev/null; then break; fi
+            kill -0 "$server_pid" || { cat "$RUNNER_TEMP/yello-cdn.log"; exit 1; }
+            sleep 1
+          done
+          curl --noproxy '*' -fsS --connect-timeout 1 http://127.0.0.1:48731/cli/latest >/dev/null
           docker run --rm --network host \
             -e HOME=/tmp/yello-home \
             -e SHELL=/bin/sh \
@@ -157,6 +166,7 @@ jobs:
             -e YELLO_TEST_VERSION="$version" \
             -v "$GITHUB_WORKSPACE:/repo:ro" \
             alpine:3.22 sh -c '
+              apk add --no-cache libstdc++ >/dev/null &&
               /repo/packages/web/public/install.sh --version "$YELLO_TEST_VERSION" --quiet --print-version &&
               /tmp/yello-home/.local/bin/yello --version &&
               /repo/packages/web/public/install.sh --uninstall --quiet
@@ -174,10 +184,18 @@ jobs:
           Copy-Item $archive.FullName -Destination $releaseDir
           Copy-Item "$($archive.FullName).sha256" -Destination (Join-Path $releaseDir "SHA256SUMS")
           Set-Content -NoNewline -Path (Join-Path $cdn "cli\latest") -Value $version
-          $server = Start-Process python -ArgumentList @("-m", "http.server", "48731", "--bind", "127.0.0.1", "--directory", $cdn) -PassThru
+          $server = Start-Process (Get-Command bun).Source -ArgumentList @(".github/scripts/serve-release-fixture.ts", $cdn) -PassThru
           $oldLocalAppData = $env:LOCALAPPDATA
           try {
-            Start-Sleep -Seconds 1
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try {
+                Invoke-WebRequest -Uri "http://127.0.0.1:48731/cli/latest" -TimeoutSec 1 | Out-Null
+                $ready = $true
+                break
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ready) { throw "Release fixture server did not start" }
             $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "yello-local-app-data"
             $env:YELLO_DOWNLOAD_BASE_URL = "http://127.0.0.1:48731/cli"
             & packages/web/public/install.ps1 -Version $version -Quiet -PrintVersion

@@ -76,6 +76,10 @@ skill publishing, and CDN publishing use Ubuntu. The eight-target release matrix
 Linux, macOS, and Windows runners for x64 and ARM64. Each target runs executable and installer
 smoke tests; Linux musl tests run in Alpine containers on matching Linux hosts.
 
+Alpine Linux requires the C++ runtime package: `apk add libstdc++`. The installer reports this
+requirement if the downloaded musl binary cannot start. Installer smoke tests serve their local
+download fixture with Bun and wait for it to respond before starting the installer.
+
 ## Manual releases and retries
 
 1. Update the CLI and plugin manifests and the CLI workspace entry in `bun.lock` to the same version.

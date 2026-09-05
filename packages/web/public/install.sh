@@ -234,7 +234,15 @@ stage="$TMP_DIR/stage"
 mkdir -p "$stage"
 tar -xzf "$archive_path" -C "$stage"
 chmod 755 "$stage/yello"
-reported_version="$($stage/yello --version 2>/dev/null | awk '{ print $NF }' | sed 's/^v//')"
+if ! version_output="$("$stage/yello" --version 2>&1)"; then
+  echo "The downloaded Yello binary could not run:" >&2
+  printf '%s\n' "$version_output" >&2
+  case "$target" in
+    *-musl) echo "On Alpine Linux, install the C++ runtime with: apk add libstdc++" >&2 ;;
+  esac
+  exit 1
+fi
+reported_version="$(printf '%s\n' "$version_output" | awk '{ print $NF }' | sed 's/^v//')"
 [ "$reported_version" = "$VERSION" ] || { echo "Downloaded binary reported version $reported_version, expected $VERSION." >&2; exit 1; }
 
 if [ -e "$BIN_PATH" ] || [ -L "$BIN_PATH" ]; then

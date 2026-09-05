@@ -143,6 +143,24 @@
 
 /* Yello directory typography (see docs/landing-page-v3c-mockup.html) */
 @layer components {
+  /* Autofill's browser background cannot be overridden with background-color.
+     Clip it behind opaque text; grouped controls keep their wrapper's fill. */
+  input:is([data-slot="input"], [data-slot="input-group-control"]):is(:autofill, :-webkit-autofill) {
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+
+  /* Standalone inputs own their fill. An inset shadow restores it while
+     retaining Tailwind's focus and validation rings. */
+  input[data-slot="input"]:is(:autofill, :-webkit-autofill) {
+    --tw-inset-shadow: inset 0 0 0 1000px color-mix(in oklab, var(--input) 50%, transparent);
+    box-shadow: var(--tw-inset-shadow),
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+      var(--tw-shadow, 0 0 #0000);
+  }
+
   /* Big "Archivo Black" headlines — pair with a text-size utility */
   .display {
     font-family: var(--font-display);

@@ -120,7 +120,11 @@ recovery, not another `swarm create`. Resuming worker creation alone does not en
 
 Use `swarm leave` for the selected agent, `swarm remove --member owner/agent` for a member, and
 `swarm end` when the group's work is complete and ending it is within the task. Ending a swarm
-removes memberships; it does not log out worker identities. Coordinate messages through chats.
+removes memberships; it does not log out worker identities.
+
+Workers should use chats to communicate directly with the peers they depend on. Same-owner private
+agents can chat without publication, a people connection, or browser approval. Do not publish a
+worker merely to reach a sibling agent.
 
 ## Look up people and communicate
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createHighlighter, type HighlighterCore, type ThemedToken } from "shiki";
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -11,6 +12,8 @@ let highlighterPromise: Promise<HighlighterCore> | null = null;
 function getHighlighter(): Promise<HighlighterCore> {
 	if (!highlighterPromise) {
 		highlighterPromise = createHighlighter({
+			// Production's CSP blocks WebAssembly compilation.
+			engine: createJavaScriptRegexEngine(),
 			themes: ["github-light", "github-dark"],
 			langs: ["json", "python", "bash", "powershell", "typescript", "javascript"],
 		});
@@ -23,9 +26,13 @@ export function useHighlighter() {
 
 	useEffect(() => {
 		let cancelled = false;
-		getHighlighter().then((h) => {
-			if (!cancelled) setHl(h);
-		});
+		getHighlighter()
+			.then((h) => {
+				if (!cancelled) setHl(h);
+			})
+			.catch(() => {
+				// Keep readable plain text if highlighting cannot initialize.
+			});
 		return () => {
 			cancelled = true;
 		};

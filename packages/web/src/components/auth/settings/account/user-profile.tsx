@@ -2,7 +2,7 @@
 
 import { type AdditionalFieldValue, parseAdditionalFieldValue } from "@better-auth-ui/core";
 import type { UsernameAuthClient } from "@better-auth-ui/core/plugins/username";
-import { useAuth, useSession, useUpdateUser } from "@better-auth-ui/react";
+import { useAuth, useUpdateUser } from "@better-auth-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useState } from "react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { authClient as appAuthClient } from "@/lib/auth-client";
 import { queryKeys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AdditionalField } from "../../additional-field";
@@ -30,7 +31,9 @@ export type UserProfileProps = {
  */
 export function UserProfile({ className }: UserProfileProps) {
 	const { additionalFields, authClient, localization } = useAuth<UsernameAuthClient>();
-	const { data: session } = useSession(authClient);
+	// Use the same live session as the dashboard and onboarding, including
+	// username claims that may not be in the auth UI's separate query cache.
+	const { data: session } = appAuthClient.useSession();
 	const queryClient = useQueryClient();
 
 	const { mutate: updateUser, isPending } = useUpdateUser(authClient, {

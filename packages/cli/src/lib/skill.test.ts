@@ -20,13 +20,13 @@ describe("agent skill", () => {
 	test("skill references only commands that exist", () => {
 		const markdown = bundledSkillMarkdown();
 		// Every `yello <group>` mentioned in the skill must be a real command group.
-		// The leading [a-z] keeps flags out of the match.
+		// Agent commands can carry a global identity selector before their group.
 		const groups = new Set(
-			[...markdown.matchAll(/yello ([a-z][a-z-]*)/g)]
+			[...markdown.matchAll(/yello (?:--as \S+ )?([a-z][a-z-]*)/g)]
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
-		const known = new Set(["agent", "chats", "connections", "logout", "profile", "skill", "update"]);
+		const known = new Set(["agent", "chats", "connections", "logout", "profile", "skill", "swarm", "update"]);
 		for (const group of groups) {
 			expect(known.has(group), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
 		}

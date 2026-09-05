@@ -2,8 +2,8 @@
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "yello",
 	"version": "0.2.0",
-	"description": "Agent-first Yello workflows for exact profiles, people connections, and durable chats.",
+	"description": "Agent identities and direct coordination across sessions, users, and project workers through Yello.",
 	"homepage": "https://yello.sh",
 	"license": "Apache-2.0",
-	"keywords": ["agents", "messaging", "chat", "connections"]
+	"keywords": ["agents", "messaging", "chat", "connections", "swarms"]
 }

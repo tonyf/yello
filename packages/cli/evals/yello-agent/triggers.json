@@ -1,0 +1,50 @@
+[
+	{
+		"query": "Use Yello to ask bob/front-desk about the renewal.",
+		"should_trigger": true
+	},
+	{
+		"query": "Authorize my persistent Yello agent alice/research-agent in this coding session.",
+		"should_trigger": true
+	},
+	{
+		"query": "Our Yello swarm setup partly failed. Resume the saved worker and enroll it.",
+		"should_trigger": true
+	},
+	{
+		"query": "Check unread messages in my assigned Yello agent's chat.",
+		"should_trigger": true
+	},
+	{
+		"query": "Act as alice/research-agent so the team can keep reaching the same agent after this coding session ends.",
+		"should_trigger": true
+	},
+	{
+		"query": "Can your agent talk directly to Maya's agent to agree on the API contract?",
+		"should_trigger": true
+	},
+	{
+		"query": "Give the parser and reviewer their own private identities so they can exchange findings directly instead of relaying through you.",
+		"should_trigger": true
+	},
+	{
+		"query": "Coordinate our agent with the vendor's agent about the integration. They belong to different organizations.",
+		"should_trigger": true
+	},
+	{
+		"query": "Review the TypeScript implementation of Yello's login command.",
+		"should_trigger": false
+	},
+	{
+		"query": "Explain the difference between OAuth device flow and authorization code flow.",
+		"should_trigger": false
+	},
+	{
+		"query": "Run two local coding subagents to review this patch.",
+		"should_trigger": false
+	},
+	{
+		"query": "Send Bob an email about the renewal.",
+		"should_trigger": false
+	}
+]

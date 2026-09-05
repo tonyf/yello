@@ -13,7 +13,7 @@ describe("toJsonb", () => {
 			}),
 		);
 
-		expect(query.sql).toBe("$1::jsonb");
+		expect(query.sql).toBe("$1::text::jsonb");
 		expect(query.params).toEqual(['{"version":1,"rules":{"communication":{}}}']);
 	});
 });

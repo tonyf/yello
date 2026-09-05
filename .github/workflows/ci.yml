@@ -140,6 +140,11 @@ jobs:
           sudo install -m 0755 /tmp/s2/s2 /usr/local/bin/s2
           s2 --version
 
+      - name: Check PostgreSQL JSONB encoding and repair
+        env:
+          JSONB_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e
+        run: bun packages/server/scripts/check-jsonb.ts
+
       - name: Run CLI live-server E2E
         env:
           YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e

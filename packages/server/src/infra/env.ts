@@ -3,6 +3,7 @@
  * misconfigured deployments fail fast instead of erroring on first use.
  */
 
+import { parseChatSigningJwk } from "@server/infra/chat-signing-key";
 import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 
 const SERVER_REQUIRED_IN_PRODUCTION = [
@@ -46,5 +47,18 @@ export function validateEnv(options: { requireAll?: boolean } = {}) {
 			if (requireAll) throw error;
 			console.warn(`[env] Invalid SECRETS_ENCRYPTION_KEY: ${(error as Error).message}`);
 		}
+	}
+
+	validateChatSigningKey(requireAll);
+}
+
+function validateChatSigningKey(requireAll: boolean) {
+	const raw = process.env.CHAT_MESSAGE_SIGNING_PRIVATE_JWK;
+	if (!raw) return;
+	try {
+		parseChatSigningJwk(raw);
+	} catch (error) {
+		if (requireAll) throw error;
+		console.warn(`[env] ${(error as Error).message}`);
 	}
 }

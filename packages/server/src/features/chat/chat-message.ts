@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { parseChatSigningJwk } from "@server/infra/chat-signing-key";
 import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 import type { ChatMessage, ChatMessageSignature } from "@server/protocol/chat";
 
@@ -21,16 +22,6 @@ export type ChatAppendResult = {
 		end: ChatStreamPosition;
 		tail: ChatStreamPosition;
 	};
-};
-
-type SigningJwk = {
-	crv?: string;
-	d?: string;
-	kid?: string;
-	kty?: string;
-	x?: string;
-	y?: string;
-	[key: string]: unknown;
 };
 
 let clientMessageIdKey: Buffer | undefined;
@@ -149,10 +140,7 @@ async function getSigningKey() {
 		throw new Error("CHAT_MESSAGE_SIGNING_PRIVATE_JWK is not configured");
 	}
 
-	const jwk = JSON.parse(raw) as SigningJwk;
-	if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.d || !jwk.x || !jwk.y) {
-		throw new Error("CHAT_MESSAGE_SIGNING_PRIVATE_JWK must be a P-256 private JWK");
-	}
+	const jwk = parseChatSigningJwk(raw);
 
 	signingKey = {
 		kid: jwk.kid ?? "chat-message-signing",

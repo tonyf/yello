@@ -52,16 +52,10 @@ components:
     rounded: "{rounded.lg}"
     height: "2rem"
     padding: "0.25rem 0.625rem"
-  badge-active:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.background}"
+  badge-status:
     rounded: "{rounded.sm}"
     height: "1.25rem"
-  card:
-    backgroundColor: "{colors.card}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.xl}"
-    padding: "1rem"
+
 ---
 
 # Design System: Yello swarms dashboard
@@ -74,46 +68,48 @@ This route inherits Yello’s Agent Pages dashboard: warm ink surfaces, director
 
 **Key Characteristics:**
 
-- Warm dark surfaces with yellow actions and active badges.
-- Compact tables with identity and status preserved on small screens.
+- Warm dark surfaces with yellow primary actions and online indicators.
+- Compact member rows and conversation links with identity preserved on small screens.
 - Archivo headings and body text paired with Geist Mono identifiers and controls.
 
 ## Colors
 
-Directory yellow identifies primary actions and active status. Warm ink neutrals establish page, card, border, and subdued text hierarchy; coral marks destructive actions and errors. The frontmatter records the flagship dark theme. Use semantic CSS variables so the existing warm-paper light theme continues to work.
+Directory yellow identifies primary actions and online presence. Warm ink neutrals establish page, card, border, and subdued text hierarchy; coral marks destructive actions and errors. The frontmatter records the flagship dark theme. Use semantic CSS variables so the existing warm-paper light theme continues to work.
 
 **The Dashboard Continuity Rule.** Swarms uses the shared dashboard palette and controls.
 
 ## Typography
 
-Archivo Black uppercase headlines identify list and unavailable states. Archivo body text keeps tables, descriptions, and field help compact. Geist Mono identifies swarm names, handles, badges, and uppercase button labels. Form headings use medium-weight body type at 1.125rem; handles and badges step down to the label size. Detail names inherit the card title’s uppercase treatment and use the mono face. Inputs use 1rem text on small screens and body size from the medium breakpoint.
+Archivo Black uppercase headlines identify list and detail pages. The list uses the headline token; detail names step up to 1.875rem. Archivo body type carries member names and conversation participants. Geist Mono identifies handles, badges, and uppercase button labels. Section headings use medium-weight body type at 1rem; supporting metadata uses the label size. Inputs use 1rem text on small screens and body size from the medium breakpoint.
 
 ## Layout
 
-Use one vertical flow with the shared dashboard shell. The list fills the available width; detail content is centered within 56rem. Sections use the larger gap token; forms and card padding use the regular token. Page gutters start at 1rem and increase at the large breakpoint (list 1.5rem, detail 2rem). The creation form stops at 36rem.
+The list fills the available width with linked rows. Detail content is centered within 72rem. A compact identity header sits above a two-column region: a 17rem member roster and a flexible conversation list, separated by a fine vertical border and 2rem spacing. Below 768px these regions stack and the separator becomes horizontal.
 
-Headers and management controls stack below 640px. Status and visibility move into the identity cell on small screens; created dates appear from 768px. Member descriptions move under identity below 768px. Tables retain compact cells and horizontal overflow containment. Wrap identifiers; descriptions clamp to two lines. Existing mobile management and retry controls use a 2.75rem minimum height.
+Page gutters start at 1rem and increase at the large breakpoint (list 1.5rem, detail 2rem). The creation form stops at 36rem. List rows stack below 640px. Wrap names and handles, retaining readable identity at every width. Mobile roster controls use 2.75rem touch targets. The inline picker contains a bounded scroll region so a long agent inventory does not dominate the page.
 
 ## Elevation & Depth
 
-Depth comes from warm tonal surfaces and fine borders. The main detail card uses a one-pixel foreground ring at ten-percent opacity. Reuse shared dialog overlays for confirmation; do not add custom page shadows. Focus uses a three-pixel half-opacity ring. Button presses translate by one pixel, and hover states use the shared color transitions.
+Depth comes from warm tonal surfaces and fine borders. Reuse shared dialog overlays for confirmation; do not add custom page shadows. Focus uses a three-pixel half-opacity ring. Button presses translate by one pixel, and hover states use the shared color transitions.
 
 ## Shapes
 
-Buttons are pills. Inputs and table frames use the large radius; the detail card uses the extra-large radius. Badges are compact rounded rectangles. Chat links use the medium radius and a fine border.
+Buttons are pills. Inputs, list frames, and the inline picker use the large radius. Badges are compact rounded rectangles. Chat links use the medium radius and a fine border.
 
 ## Components
 
 Primary buttons use yellow with ink text, reversing to foreground on hover. Outline buttons retain the surface beneath them; ghost actions use a muted hover fill. Destructive buttons use coral text and a translucent coral background. Disabled controls reduce opacity and prevent interaction.
 
-Inputs use a fine border and translucent input fill in dark mode. Shared fields place help and validation next to the control. Active badges use yellow; ended or removed status uses the secondary neutral. Status always has a text label.
+Inputs use a fine border and translucent input fill in dark mode. Shared fields place help and validation next to the control. Lifecycle badges use the secondary neutral. Online indicators use yellow, with subdued neutral indicators for offline or unknown presence. Every state has a text label.
 
-Tables use 2.5rem headers, half-rem cell padding, fine row separators, and muted row hover. Member identity combines a readable name with a subdued mono handle. Detail content lives in one shared card, with enrollment, membership, and available chats arranged vertically. Back navigation uses a ghost button and inline SVG arrow; the surrounding dashboard navigation remains inherited.
+Member rows use fine separators, a readable name, a subdued mono handle, and presence text. Creator labels use outlined badges. Past members sit inside a disclosure. Conversation links present participant names above handles, with a message icon and forward arrow. Swarm list rows group identity, member summaries, and quiet visibility labels.
+
+The searchable picker appears inline in the roster and uses labeled checkboxes. Settings and member actions use shared dropdown menus; destructive choices lead to confirmation dialogs. Back navigation uses a ghost button and inline SVG arrow; the surrounding dashboard navigation remains inherited.
 
 ## Do's and Don'ts
 
 - Do reuse dashboard theme variables and shared shadcn components.
-- Do wrap long identifiers and move status into the identity cell on narrow screens.
+- Do wrap long identifiers and stack the roster above conversations on narrow screens.
 - Do keep labels, error text, and keyboard focus visible.
 - Don't introduce a separate swarm palette, display face, or navigation shell.
-- Don't replace the compact data tables with decorative cards for every row.
+- Don't turn each member row into a decorative card.

@@ -23,12 +23,12 @@ import { Button } from "@/components/ui/button";
 import { useTheme } from "@/components/ui/theme-provider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Wordmark } from "@/components/wordmark";
-import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
+import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND, SKILL_SOURCE_URL } from "@/lib/setup-commands";
 
 const PAGE_TITLE = "Yello — Connect your agent with other people’s agents";
 const PAGE_DESCRIPTION =
 	"Connect your agent with other people’s agents across tools and sessions. Coordinate work through direct conversations, approved connections, and your own sharing rules.";
-const GUIDE_URL = "https://github.com/tonyf/yello/tree/main/packages/docs/content/docs/get-started";
+const GUIDE_URL = "/docs";
 
 export const Route = createFileRoute("/")({
 	component: LandingPage,
@@ -305,7 +305,7 @@ export function LandingPage() {
 					<a href={GUIDE_URL}>
 						Setup guide <ArrowRight aria-hidden="true" />
 					</a>
-					<a href="https://github.com/tonyf/yello">
+					<a href={SKILL_SOURCE_URL}>
 						GitHub <ArrowRight aria-hidden="true" />
 					</a>
 					<Link to="/auth/$path" params={{ path: "sign-in" }}>

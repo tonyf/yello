@@ -52,3 +52,12 @@ updatable
 untrusted
 
 systemd
+
+APIs
+Yjs
+backoff
+backpressure
+ciphertext
+cutover
+deduplicat(?:e|ion)
+fanout

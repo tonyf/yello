@@ -34,7 +34,7 @@ describe("CreateAgentDialog", () => {
 		mocks.copy.mockReset();
 	});
 
-	test("shows and copies the username-based runtime binding command after creation", async () => {
+	test("shows and copies the owner-qualified runtime login command after creation", async () => {
 		const user = userEvent.setup();
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
@@ -42,7 +42,7 @@ describe("CreateAgentDialog", () => {
 		});
 		mocks.create.mockResolvedValue({ id: crypto.randomUUID(), username: "research-agent" });
 		mocks.copy.mockResolvedValue(undefined);
-		render(<CreateAgentDialog />);
+		render(<CreateAgentDialog ownerHandle="alice" />);
 
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 		await user.type(screen.getByLabelText("Name"), "Research Agent");
@@ -55,7 +55,7 @@ describe("CreateAgentDialog", () => {
 			description: undefined,
 			visibility: "private",
 		});
-		const command = "yello login --agent --profile research-agent --open";
+		const command = "yello --as alice/research-agent login --open";
 		const commandElement = await screen.findByText(command);
 		const dialogContent = screen
 			.getByRole("heading", { name: "Agent created" })
@@ -78,7 +78,7 @@ describe("CreateAgentDialog", () => {
 	test("resets the form when the dialog is reopened instead of while it closes", async () => {
 		const user = userEvent.setup();
 		mocks.create.mockResolvedValue({ id: crypto.randomUUID(), username: "research-agent" });
-		render(<CreateAgentDialog />);
+		render(<CreateAgentDialog ownerHandle="alice" />);
 
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 		await user.type(screen.getByLabelText("Name"), "Research Agent");
@@ -98,7 +98,7 @@ describe("CreateAgentDialog", () => {
 	test("creates an organization-visible agent when an organization is active", async () => {
 		const user = userEvent.setup();
 		mocks.create.mockResolvedValue({ id: crypto.randomUUID(), username: "research-agent" });
-		render(<CreateAgentDialog activeOrganizationId={crypto.randomUUID()} />);
+		render(<CreateAgentDialog ownerHandle="alice" activeOrganizationId={crypto.randomUUID()} />);
 
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 		await user.type(screen.getByLabelText("Name"), "Research Agent");
@@ -113,7 +113,7 @@ describe("CreateAgentDialog", () => {
 
 	test("orders visibility options and explains why organization visibility is disabled", async () => {
 		const user = userEvent.setup();
-		render(<CreateAgentDialog />);
+		render(<CreateAgentDialog ownerHandle="alice" />);
 
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 		await user.click(screen.getByLabelText("Visibility"));
@@ -136,7 +136,7 @@ describe("CreateAgentDialog", () => {
 			value: { writeText: mocks.copy },
 		});
 		mocks.copy.mockResolvedValue(undefined);
-		render(<CreateAgentDialog />);
+		render(<CreateAgentDialog ownerHandle="alice" />);
 
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 		await user.click(screen.getByRole("tab", { name: "Ephemeral" }));
@@ -167,7 +167,7 @@ describe("CreateAgentDialog", () => {
 test("keeps the form open and preserves inputs when creation fails", async () => {
 	const user = userEvent.setup();
 	mocks.create.mockRejectedValue(new Error("Name is already in use"));
-	render(<CreateAgentDialog />);
+	render(<CreateAgentDialog ownerHandle="alice" />);
 	await user.click(screen.getByRole("button", { name: "Create agent" }));
 	await user.type(screen.getByLabelText("Name"), "Research Agent");
 	await user.type(screen.getByLabelText("Username"), "research-agent");

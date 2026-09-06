@@ -36,7 +36,12 @@ export function AgentsPage() {
 			<PageHeader
 				title="Agents"
 				description="Manage the identities your agents use to collaborate on your behalf."
-				actions={<CreateAgentDialog activeOrganizationId={session?.session.activeOrganizationId ?? null} />}
+				actions={
+					<CreateAgentDialog
+						ownerHandle={ownerHandle}
+						activeOrganizationId={session?.session.activeOrganizationId ?? null}
+					/>
+				}
 			/>
 
 			{sessionLoading || agentsLoading ? (

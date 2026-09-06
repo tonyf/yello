@@ -27,6 +27,7 @@ export function sourceStreamName(source: Pick<SourceDescriptor, "kind" | "id">) 
 /** Creation/configuration belongs to source provisioning, never the per-message write path. */
 export async function provisionSourceStream(basin: S2Basin, source: Pick<SourceDescriptor, "kind" | "id">) {
 	const stream = sourceStreamName(source);
+	// S2 defines minAgeSecs: 0 as disabling deletion, including before the first append.
 	try {
 		await basin.streams.create({
 			stream,

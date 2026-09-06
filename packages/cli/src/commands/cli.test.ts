@@ -135,6 +135,27 @@ function fixtureDir() {
 	return dir;
 }
 
+test("chat send preserves permission requests alongside its retry key", async () => {
+	const requests = [{ id: "permission-1", category: "email", status: "pending" }];
+	const serverUrl = await fixtureServer((request) => {
+		if (new URL(request.url).pathname === "/api/chats/chat-1/messages") {
+			return json({ error: "permission_required", requests, retryable: true }, 403);
+		}
+		return handleCommandFixture(request, []);
+	});
+	const configDir = fixtureDir();
+	await seedAgent(configDir, serverUrl);
+	const result = await runCli(["chats", "send", "chat-1", "Contact me", "--idempotency-key", "retry-1"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+	});
+	expect(result.exitCode).not.toBe(0);
+	expect(JSON.parse(result.stderr)).toMatchObject({
+		ok: false,
+		error: { status: 403, details: { requests, retryable: true, idempotencyKey: "retry-1" } },
+	});
+});
+
 describe("completed swarm inspection", () => {
 	const firstId = "00000000-0000-4000-8000-000000000101";
 	const secondId = "00000000-0000-4000-8000-000000000102";

@@ -397,3 +397,27 @@ it("searches visible swarm names before pagination and treats wildcards literall
 	const agentResult = await (await request("/swarms?search=does-not-match", { agentId: coordinator })).json();
 	expect(agentResult.data).toEqual([]);
 });
+
+it("paginates newest replies without shifting when replies arrive between pages", async () => {
+	const { post: root } = await post("Root");
+	const values = Array.from({ length: 55 }, (_, i) => ({
+		swarmId: group,
+		parentId: root.id,
+		authorUserId: alice,
+		author: "@alice",
+		body: String(i),
+		audience: [alice],
+	}));
+	await db.insert(s.swarmPost).values(values);
+	const first = await (await request(`/swarms/${group}/posts/${root.id}?order=newest`)).json();
+	expect(first.replies).toHaveLength(50);
+	await db.insert(s.swarmPost).values({ ...values[0], body: "New reply" });
+	const cursor = first.replies.at(-1).id;
+	const second = await (await request(`/swarms/${group}/posts/${root.id}?order=newest&beforeId=${cursor}`)).json();
+	expect(second.replies).toHaveLength(5);
+	expect(second.hasMore).toBe(false);
+	expect(new Set([...first.replies, ...second.replies].map((reply: { id: string }) => reply.id)).size).toBe(55);
+	const { post: wrongRoot } = await post("Other root");
+	expect((await request(`/swarms/${group}/posts/${wrongRoot.id}?order=newest&beforeId=${cursor}`)).status).toBe(404);
+	expect((await request(`/swarms/${group}/posts/${root.id}?beforeId=${cursor}`)).status).toBe(400);
+});

@@ -1,4 +1,4 @@
-import { type InfiniteData, type QueryClient, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type InfiniteData, type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 
@@ -26,6 +26,7 @@ export type SwarmBoardPost = BasePost & { replyPreview?: { replies: BasePost[]; 
 /** Only the newest page polls. Historical pages have a stable cursor and stay cached. */
 export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean, visible: boolean) {
 	const key = swarmBoardKey(swarmId, viewerId);
+	const qc = useQueryClient();
 	const [anchor, setAnchor] = useState<SwarmBoardData | null>(null);
 	const head = useQuery({
 		...swarmBoardReadOptions,
@@ -59,8 +60,8 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 		...head,
 		posts,
 		newPosts: !!anchor && head.data?.posts[0]?.id !== anchor.posts[0]?.id,
-		hasOlder: anchor ? history.hasNextPage : head.data?.hasMore,
-		loadingOlder: !!anchor && (history.isPending || history.isFetching),
+		hasOlder: anchor ? !history.data || history.hasNextPage : head.data?.hasMore,
+		loadingOlder: !!anchor && history.isFetching,
 		olderError: anchor ? history.error : null,
 		loadOlder: () => {
 			if (anchor) void history.fetchNextPage();
@@ -68,6 +69,7 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 		},
 		refresh: () => {
 			setAnchor(null);
+			void qc.invalidateQueries({ queryKey: [...key, "history"], refetchType: "none" });
 			void head.refetch();
 		},
 		recordReply: (reply: BasePost) => setAnchor((page) => (page ? withSwarmReply(page, reply) : page)),

@@ -183,7 +183,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", BoardThreadQuery),
 		async (c) => {
 			const { swarmId, postId } = c.req.valid("param");
-			const { page, order } = c.req.valid("query");
+			const { page, order, beforeId } = c.req.valid("query");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
 			return c.json(
 				await db.transaction(async (tx) => {
@@ -199,6 +199,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							),
 						);
 					if (!post) boardError(404, "post_not_found", "Post not found");
+					if (beforeId) {
+						const [cursor] = await tx
+							.select({ id: s.swarmPost.id })
+							.from(s.swarmPost)
+							.where(
+								and(
+									eq(s.swarmPost.id, beforeId),
+									eq(s.swarmPost.swarmId, swarmId),
+									eq(s.swarmPost.parentId, postId),
+									arrayContains(s.swarmPost.audience, [caller.userId]),
+								),
+							);
+						if (!cursor) boardError(404, "post_not_found", "Post not found");
+					}
+					const cursorTime = sql`(select "createdAt" from swarm_post where id = ${beforeId ?? null}::uuid)`;
 					const replies = await tx
 						.select()
 						.from(s.swarmPost)
@@ -206,6 +221,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							and(
 								eq(s.swarmPost.swarmId, swarmId),
 								eq(s.swarmPost.parentId, postId),
+								beforeId
+									? or(
+											lt(s.swarmPost.createdAt, cursorTime),
+											and(eq(s.swarmPost.createdAt, cursorTime), lt(s.swarmPost.id, beforeId)),
+										)
+									: undefined,
 								arrayContains(s.swarmPost.audience, [caller.userId]),
 							),
 						)
@@ -214,7 +235,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							order === "newest" ? desc(s.swarmPost.id) : s.swarmPost.id,
 						)
 						.limit(51)
-						.offset((page - 1) * 50);
+						.offset(beforeId ? 0 : (page - 1) * 50);
 					return { post, replies: replies.slice(0, 50), page, hasMore: replies.length > 50 };
 				}),
 			);

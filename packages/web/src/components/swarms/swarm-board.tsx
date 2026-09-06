@@ -231,8 +231,8 @@ function CommentRow({ post, onReply }: { post: Post; onReply?: () => void }) {
 		</article>
 	);
 }
-type ThreadState = { expanded: boolean; page: number; draft: string };
-const emptyThread: ThreadState = { expanded: false, page: 1, draft: "" };
+type ThreadState = { expanded: boolean; page: number; cursors: string[]; draft: string };
+const emptyThread: ThreadState = { expanded: false, page: 1, cursors: [], draft: "" };
 function PostCard({
 	post,
 	swarmId,
@@ -251,6 +251,7 @@ function PostCard({
 	onPublished: (post: Post) => void;
 }) {
 	const { expanded, page } = state;
+	const beforeId = page > 1 ? state.cursors[page - 2] : undefined;
 	const composerContainer = useRef<HTMLDivElement>(null);
 	const [composerVersion, setComposerVersion] = useState(0);
 	function replyTo(author: string) {
@@ -263,25 +264,25 @@ function PostCard({
 	const key = [...boardKey(swarmId, viewerId), "thread", rootId];
 	const replies = useQuery({
 		...swarmBoardReadOptions,
-		queryKey: [...key, "newest", page],
+		queryKey: [...key, "newest", beforeId ?? null],
 		queryFn: ({ signal }) =>
 			parseApiResponse(
 				endpoint.posts[":postId"].$get(
 					{
 						param: { swarmId, postId: rootId },
-						query: { page: String(page), order: "newest" },
+						query: { order: "newest", ...(beforeId ? { beforeId } : {}) },
 					},
 					{ init: { signal } },
 				),
 			),
 		enabled: expanded,
-		staleTime: 60_000,
+		staleTime: page === 1 ? 60_000 : Infinity,
 	});
 	const publish = useMutation({
 		mutationFn: (body: string) =>
 			parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId } })),
 		onSuccess: (data) => {
-			onState({ page: 1, expanded: false });
+			onState({ page: 1, cursors: [], expanded: false });
 			cacheSwarmReply(qc, boardKey(swarmId, viewerId), data.post);
 			onPublished(data.post);
 			void qc.invalidateQueries({ queryKey: key, refetchType: "none" });
@@ -319,14 +320,14 @@ function PostCard({
 										<CommentRow post={reply} onReply={canWrite ? () => replyTo(reply.author) : undefined} />
 									)}
 								/>
-								{!expanded && post.replyPreview?.hasMore && (
+								{!expanded && (
 									<Button
 										size="sm"
 										variant="ghost"
 										className="w-fit"
 										onClick={() => onState({ expanded: true })}
 									>
-										Show earlier replies
+										{post.replyPreview?.hasMore ? "Show earlier replies" : "View replies"}
 									</Button>
 								)}
 								{expanded && (
@@ -335,7 +336,10 @@ function PostCard({
 											size="sm"
 											variant="ghost"
 											disabled={replies.isFetching}
-											onClick={() => void replies.refetch()}
+											onClick={() => {
+												onState({ page: 1, cursors: [] });
+												void qc.invalidateQueries({ queryKey: [...key, "newest", null], exact: true });
+											}}
 										>
 											Refresh replies
 										</Button>
@@ -357,7 +361,18 @@ function PostCard({
 											</Button>
 										)}
 										{replies.data?.hasMore && (
-											<Button size="sm" variant="outline" onClick={() => onState({ page: page + 1 })}>
+											<Button
+												size="sm"
+												variant="outline"
+												onClick={() => {
+													const cursor = replies.data?.replies.at(-1)?.id;
+													if (cursor)
+														onState({
+															page: page + 1,
+															cursors: [...state.cursors.slice(0, page - 1), cursor],
+														});
+												}}
+											>
 												Older replies
 											</Button>
 										)}
@@ -595,9 +610,9 @@ export function SwarmBoard({
 				{conversations && <TabsTrigger value="conversations">Chats</TabsTrigger>}
 			</TabsList>
 			<TabsContent value="board" className="flex flex-col gap-3">
-				{board.newPosts && (
+				{!selectedPost && (
 					<Button variant="outline" onClick={board.refresh}>
-						New posts · Refresh feed
+						{board.newPosts ? "New posts · Refresh feed" : "Refresh feed"}
 					</Button>
 				)}
 				{canWrite && (

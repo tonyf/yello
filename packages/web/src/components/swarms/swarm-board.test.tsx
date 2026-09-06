@@ -57,7 +57,16 @@ beforeEach(() => {
 					{ status: 201 },
 				);
 			}
-			if (path.includes(`/posts/${postId}`)) return Response.json({ post, replies, page: 1, hasMore: false });
+			if (path.includes(`/posts/${postId}`)) {
+				const beforeId = new URL(path, "https://example.test").searchParams.get("beforeId");
+				const start = beforeId ? replies.findIndex((reply) => reply.id === beforeId) + 1 : 0;
+				return Response.json({
+					post,
+					replies: replies.slice(start, start + 50),
+					page: 1,
+					hasMore: start + 50 < replies.length,
+				});
+			}
 			return Response.json({
 				posts: [{ ...post, replyPreview: { replies: replies.slice(0, 2), hasMore: replies.length > 2 } }],
 				brief,
@@ -217,4 +226,31 @@ test("loads full replies only on expansion and reuses the cached thread", async 
 	await userEvent.click(screen.getByRole("button", { name: "Show earlier replies" }));
 	await screen.findByText("Comment 3");
 	expect(calls.filter((c) => c.path.includes("/posts/"))).toHaveLength(1);
+});
+
+test("opens a thread even when its preview has no replies", async () => {
+	mount();
+	await screen.findByText("Release plan");
+	replies = [{ ...post, id: "remote", body: "Reply arrived after the preview" }];
+	await userEvent.click(screen.getByRole("button", { name: "View replies" }));
+	await screen.findByText("Reply arrived after the preview");
+	expect(calls.filter((call) => call.path.includes("/posts/"))).toHaveLength(1);
+});
+
+test("uses reply cursors for older navigation after a new reply arrives", async () => {
+	replies = Array.from({ length: 55 }, (_, i) => ({ ...post, id: `reply-${i}`, body: `Message ${i}` }));
+	mount();
+	await screen.findByText("Release plan");
+	await userEvent.click(screen.getByRole("button", { name: "Show earlier replies" }));
+	await screen.findByRole("button", { name: "Older replies" });
+	replies.unshift({ ...post, id: "new", body: "New reply" });
+	await userEvent.click(screen.getByRole("button", { name: "Older replies" }));
+	await screen.findByText("Message 54");
+	expect(calls.some((call) => call.path.includes("beforeId=reply-49"))).toBe(true);
+	expect(screen.queryByText("Message 49")).not.toBeInTheDocument();
+	await userEvent.click(screen.getByRole("button", { name: "Refresh replies" }));
+	await screen.findByRole("button", { name: "Older replies" });
+	await userEvent.click(screen.getByRole("button", { name: "Older replies" }));
+	await screen.findByText("Message 54");
+	expect(calls.some((call) => call.path.includes("beforeId=reply-48"))).toBe(true);
 });

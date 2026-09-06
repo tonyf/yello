@@ -6,7 +6,10 @@ export const BoardFeedQuery = BoardQuery.extend({
 	beforeId: z.uuid().optional(),
 	includeReplies: z.enum(["true"]).optional(),
 });
-export const BoardThreadQuery = BoardQuery.extend({ order: z.enum(["oldest", "newest"]).default("oldest") });
+export const BoardThreadQuery = BoardQuery.extend({
+	order: z.enum(["oldest", "newest"]).default("oldest"),
+	beforeId: z.uuid().optional(),
+}).refine((query) => !query.beforeId || query.order === "newest", { message: "Reply cursors require newest order" });
 export const PostBody = z.object({ body: z.string().trim().min(1).max(20000), parentId: z.uuid().optional() });
 export const BriefBody = z.object({ body: z.string().trim().max(20000), revision: z.number().int().min(0) });
 export const ReadNotificationsBody = z.object({ ids: z.array(z.uuid()).min(1).max(100) });

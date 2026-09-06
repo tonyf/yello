@@ -1,0 +1,121 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { EventRouteCredential } from "@yellobook/server/events";
+import { type SeqNum, sameSource } from "@yellobook/server/streams";
+import type { WakeupBinding, WakeupStore } from "@/lib/codex/store";
+import { CliError } from "@/lib/json-output";
+import type { AgentRuntime } from "@/lib/runtime";
+
+export function contextHash(config: WakeupBinding) {
+	return createHash("sha256")
+		.update(JSON.stringify([config.cwd, config.sessionKey ?? null, config.socket]))
+		.digest("hex");
+}
+export function assertRemoteDestination(config: WakeupBinding, hostId: string, remote = config.remote) {
+	if (
+		!remote ||
+		remote.hostId !== hostId ||
+		remote.harness !== (config.harness ?? "codex") ||
+		remote.sessionId !== config.threadId ||
+		remote.contextHash !== contextHash(config)
+	)
+		throw new CliError(
+			"This route belongs to a different machine or session context. Create a new approved route on the destination machine.",
+			"event_route_destination_mismatch",
+		);
+	return remote;
+}
+
+/** Persist the random destination credential before the request, making lost-response retries idempotent. */
+export async function ensureRemoteRoute(store: WakeupStore, name: string, runtime: AgentRuntime) {
+	const { config } = store.get(name);
+	if (config.disconnectedAt)
+		throw new CliError("This route was disconnected. Create a new approved route.", "event_route_disconnected");
+	if (
+		runtime.agent.id !== config.agentId ||
+		runtime.authAgentId !== config.authAgentId ||
+		runtime.serverUrl !== config.serverUrl
+	)
+		throw new CliError("Route identity mismatch.", "identity_mismatch");
+	const remote = store.setRemote(
+		name,
+		config.remote ?? {
+			id: crypto.randomUUID(),
+			token: randomBytes(32).toString("hex"),
+			hostId: store.hostId(),
+			harness: config.harness ?? "codex",
+			sessionId: config.threadId,
+			contextHash: contextHash(config),
+		},
+	);
+	assertRemoteDestination(config, store.hostId(), remote);
+	const destination = await runtime.api.registerEventRoute({
+		...remote,
+		...config.scope,
+		version: 2,
+		source: config.source,
+		startNextSeqNum: config.replayFromSeqNum,
+	});
+	if (
+		!destination.active ||
+		destination.version !== 2 ||
+		!sameSource(destination.source, config.source) ||
+		destination.id !== remote.id ||
+		destination.agentId !== config.agentId ||
+		destination.hostId !== remote.hostId ||
+		destination.sessionId !== remote.sessionId ||
+		destination.harness !== remote.harness ||
+		destination.contextHash !== remote.contextHash ||
+		destination.chatId !== config.scope.chatId ||
+		destination.swarmId !== config.scope.swarmId
+	)
+		throw new CliError("The server returned a different delivery destination.", "event_route_destination_mismatch");
+	runtime.api.useEventRoute(remote, config.source);
+	store.finalizeRoute(name, destination.source, destination.startNextSeqNum);
+	return destination;
+}
+
+export function bindRemoteRoute(
+	store: WakeupStore,
+	config: WakeupBinding,
+	runtime: AgentRuntime,
+): EventRouteCredential {
+	const remote = assertRemoteDestination(config, store.hostId());
+	runtime.api.useEventRoute(remote, config.source);
+	return remote;
+}
+
+export async function saveApprovedRoute(
+	store: WakeupStore,
+	config: WakeupBinding,
+	cursor: SeqNum | undefined,
+	runtime: AgentRuntime,
+) {
+	store.assertUnique(config);
+	store.create({ ...config, enabled: false }, cursor);
+	try {
+		const destination = await ensureRemoteRoute(store, config.name, runtime);
+		store.setEnabled(config.name, true);
+		return destination;
+	} catch (error) {
+		const { journal } = store.get(config.name);
+		journal.lastError = error instanceof CliError ? error.code : "event_route_registration_failed";
+		store.saveJournal(config.name, journal);
+		throw error;
+	}
+}
+
+export function publicBinding(config: WakeupBinding) {
+	const { remote, ...binding } = config;
+	return {
+		...binding,
+		remote: remote
+			? {
+					id: remote.id,
+					hostId: remote.hostId,
+					harness: remote.harness,
+					sessionId: remote.sessionId,
+					contextHash: remote.contextHash,
+				}
+			: null,
+	};
+}

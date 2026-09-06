@@ -1,0 +1,183 @@
+import { Database } from "bun:sqlite";
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EventRouteCredential, EventRouteDestination, EventRouteRegistration } from "@yellobook/server/events";
+import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
+import { CliError } from "@/lib/json-output";
+import type { AgentRuntime } from "@/lib/runtime";
+import { assertRemoteDestination, ensureRemoteRoute, publicBinding, saveApprovedRoute } from "./remote";
+
+const directories: string[] = [];
+afterEach(() => {
+	for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+function machine() {
+	const path = mkdtempSync(join(tmpdir(), "yello-route-"));
+	directories.push(path);
+	return new WakeupStore(path);
+}
+const config: WakeupBinding = {
+	version: 2,
+	source: {
+		kind: "chat",
+		id: "30000000-0000-4000-8000-000000000001",
+		generation: "40000000-0000-4000-8000-000000000001",
+	},
+	name: "route",
+	serverUrl: "https://example.test",
+	agentId: "agent",
+	authAgentId: "auth",
+	handle: "owner/agent",
+	agentName: "Agent",
+	threadId: "session",
+	taskTitle: "Task",
+	cwd: "/project",
+	socket: "/codex.sock",
+	scope: { chatId: "30000000-0000-4000-8000-000000000001" },
+	scopeTitle: "Chat",
+	enabled: true,
+	approvedAt: "now",
+};
+function runtime(register: (input: EventRouteRegistration) => Promise<EventRouteDestination>) {
+	let bound: EventRouteCredential | undefined;
+	return {
+		agent: { id: config.agentId },
+		authAgentId: config.authAgentId,
+		serverUrl: config.serverUrl,
+		api: {
+			registerEventRoute: register,
+			useEventRoute: (value: EventRouteCredential) => {
+				bound = value;
+			},
+		},
+		get bound() {
+			return bound;
+		},
+	} as unknown as AgentRuntime & { bound?: EventRouteCredential };
+}
+function response(input: EventRouteRegistration): EventRouteDestination {
+	const { token: _token, ...destination } = input;
+	return {
+		...destination,
+		startNextSeqNum: input.startNextSeqNum ?? "0",
+		agentId: config.agentId,
+		active: true,
+		createdAt: "now",
+		lastSeenAt: "now",
+	};
+}
+
+test("a failed registration preserves its destination credential for an idempotent retry", async () => {
+	const store = machine();
+	const attempts: EventRouteRegistration[] = [];
+	try {
+		const rt = runtime(async (input) => {
+			attempts.push(input);
+			if (attempts.length === 1) throw new TypeError("Lost response");
+			return response(input);
+		});
+		await expect(saveApprovedRoute(store, config, "3", rt)).rejects.toThrow("Lost response");
+		expect(store.get(config.name).config.enabled).toBe(false);
+		await ensureRemoteRoute(store, config.name, rt);
+		expect(attempts).toHaveLength(2);
+		expect(attempts[1]).toEqual(attempts[0]);
+		expect(rt.bound?.id).toBe(store.get(config.name).config.remote?.id);
+		expect(store.get(config.name).journal.nextSeqNum).toBe("3");
+	} finally {
+		store.close();
+	}
+});
+
+test("two machines cannot silently replace the same globally reserved destination", async () => {
+	const first = machine();
+	const second = machine();
+	let reserved: EventRouteRegistration | undefined;
+	const register = async (input: EventRouteRegistration) => {
+		if (reserved && reserved.id !== input.id) throw new CliError("Reserved", "event_route_conflict", 409);
+		reserved = input;
+		return response(input);
+	};
+	try {
+		await saveApprovedRoute(first, config, "0", runtime(register));
+		await expect(
+			saveApprovedRoute(second, { ...config, threadId: "another-session" }, "0", runtime(register)),
+		).rejects.toMatchObject({ code: "event_route_conflict" });
+		expect(first.hostId()).not.toBe(second.hostId());
+		expect(first.get(config.name).config.enabled).toBe(true);
+		expect(second.get(config.name).config.enabled).toBe(false);
+		expect(second.get(config.name).journal.lastError).toBe("event_route_conflict");
+	} finally {
+		first.close();
+		second.close();
+	}
+});
+
+test("copied destination credentials cannot select a new machine, harness, session, or directory", async () => {
+	const store = machine();
+	const other = machine();
+	try {
+		await saveApprovedRoute(
+			store,
+			config,
+			"0",
+			runtime(async (input) => response(input)),
+		);
+		const saved = store.get(config.name).config;
+		expect(() => assertRemoteDestination(saved, other.hostId())).toThrow("different machine");
+		for (const changed of [
+			{ ...saved, threadId: "fork" },
+			{ ...saved, cwd: "/other" },
+			{ ...saved, harness: "claude" as const },
+		])
+			expect(() => assertRemoteDestination(changed, store.hostId())).toThrow("different machine");
+		expect(JSON.stringify(publicBinding(saved))).not.toContain(saved.remote?.token ?? "missing");
+		store.markDisconnected(config.name);
+		expect(() => store.setEnabled(config.name, true)).toThrow("disconnected");
+	} finally {
+		store.close();
+		other.close();
+	}
+});
+
+test("preserves exact checkpoints and never initializes a route twice", async () => {
+	const store = machine();
+	try {
+		await saveApprovedRoute(
+			store,
+			config,
+			"9007199254740993",
+			runtime(async (input) => response(input)),
+		);
+		const { journal } = store.get(config.name);
+		journal.nextSeqNum = "9007199254740995";
+		store.saveJournal(config.name, journal);
+		await ensureRemoteRoute(
+			store,
+			config.name,
+			runtime(async (input) => response(input)),
+		);
+		expect(store.get(config.name).journal.nextSeqNum).toBe("9007199254740995");
+	} finally {
+		store.close();
+	}
+});
+test("quarantines legacy PostgreSQL journals without converting or deleting their cursor", () => {
+	const path = mkdtempSync(join(tmpdir(), "yello-legacy-route-"));
+	directories.push(path);
+	const store = new WakeupStore(path),
+		raw = new Database(join(path, "wakeups.sqlite"));
+	const legacyConfig = JSON.stringify({ ...config, version: 1, source: undefined });
+	const legacyJournal = JSON.stringify({ cursor: 42, pending: { batchId: "uncertain-batch", phase: "uncertain" } });
+	raw.query("INSERT INTO bindings VALUES (?, ?, ?)").run(config.name, legacyConfig, legacyJournal);
+	try {
+		expect(() => store.get(config.name)).toThrow("PostgreSQL event cursors");
+		expect(store.list()).toHaveLength(0);
+		expect(store.legacyBindings()).toHaveLength(1);
+		expect(raw.query<{ journal: string }, []>("SELECT journal FROM bindings").get()?.journal).toBe(legacyJournal);
+	} finally {
+		raw.close();
+		store.close();
+	}
+});

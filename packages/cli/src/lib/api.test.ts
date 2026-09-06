@@ -81,3 +81,41 @@ describe("agent API client", () => {
 		expect(isTransientError(new CliError("bad", "http_400", 400))).toBe(false);
 	});
 });
+
+test("destination credentials accompany event pages and streams but never appear in URLs or ordinary reads", async () => {
+	const source = {
+		kind: "chat" as const,
+		id: "70000000-0000-4000-8000-000000000001",
+		generation: "80000000-0000-4000-8000-000000000001",
+	};
+	const requests: Request[] = [];
+	const auth = { signJwt: async () => ({ token: "jwt" }) } as unknown as AgentAuthClient;
+	const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const request = new Request(input, init);
+		requests.push(request);
+		if (new URL(request.url).pathname.endsWith("/stream"))
+			return new Response("event: ping\ndata: {}\n\n", { headers: { "content-type": "text/event-stream" } });
+		return Response.json({ version: 2, source, fromSeqNum: "0", nextSeqNum: "0", events: [], hasMore: false });
+	}) as typeof globalThis.fetch;
+	const api = new YelloApi("https://example.test", auth, "agent", fetchFn);
+	const route = {
+		id: "50000000-0000-4000-8000-000000000001",
+		token: "a".repeat(64),
+		hostId: "60000000-0000-4000-8000-000000000001",
+		harness: "codex" as const,
+		sessionId: "task",
+		contextHash: "b".repeat(64),
+	};
+	api.useEventRoute(route, source);
+	await api.events({ chatId: source.id }, "0", source);
+	for await (const _page of api.eventStream({ chatId: source.id }, "0", new AbortController().signal, source)) {
+	}
+	api.useEventRoute(undefined);
+	await api.events({ chatId: source.id }, "0", source);
+	expect(new URL(requests[0]?.url ?? "").searchParams.get("routeId")).toBe(route.id);
+	expect(new URL(requests[1]?.url ?? "").searchParams.get("routeId")).toBe(route.id);
+	expect(requests[0]?.headers.get("x-yello-route-token")).toBe(route.token);
+	expect(requests[1]?.headers.get("x-yello-route-token")).toBe(route.token);
+	expect(requests[2]?.headers.has("x-yello-route-token")).toBe(false);
+	expect(requests.every((request) => !request.url.includes(route.token))).toBe(true);
+});

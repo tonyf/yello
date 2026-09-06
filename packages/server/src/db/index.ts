@@ -17,6 +17,9 @@ export const dbPool = new SQL({
 	url: resolvedDatabaseUrl,
 	tls: isProduction ? { rejectUnauthorized: false } : false,
 	prepare: isProduction,
+	// Local PGlite multiplexes clients over one backend. Concurrent unnamed
+	// statements can replace each other's portals, so serialize dev queries.
+	...(isProduction ? {} : { max: 1 }),
 });
 
 export const db = drizzle({

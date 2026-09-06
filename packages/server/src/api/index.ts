@@ -10,6 +10,8 @@ import media from "./media";
 import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
+import swarmBoard from "./swarm-board";
+import swarmInvitations from "./swarm-invitations";
 import swarms from "./swarms";
 
 const routes = new Hono<{ Variables: AuthType }>({ strict: false })
@@ -22,6 +24,8 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/connections", connections)
 	.route("/chats", chats)
 	.route("/swarms", swarms)
+	.route("/swarms", swarmBoard)
+	.route("/swarm-invitations", swarmInvitations)
 	.route("/presence", presence)
 	.route("/chats", permissions);
 

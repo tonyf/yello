@@ -16,12 +16,14 @@ export function SwarmMembersTable({
 	removing,
 	onRemove,
 	creatorId,
+	removableAgentIds = [],
 }: {
 	members: SwarmMember[];
 	canManage: boolean;
 	removing?: string | null;
 	onRemove?: (member: SwarmMember) => void;
 	creatorId?: string | null;
+	removableAgentIds?: string[];
 }) {
 	// Keep each presence subscription inside the API's 100-agent limit.
 	const chunks = Array.from({ length: Math.ceil(members.length / 100) }, (_, i) =>
@@ -37,12 +39,20 @@ export function SwarmMembersTable({
 					removing={removing}
 					onRemove={onRemove}
 					creatorId={creatorId}
+					removableAgentIds={removableAgentIds}
 				/>
 			))}
 		</ul>
 	);
 }
-function MemberChunk({ members, canManage, removing, onRemove, creatorId }: Parameters<typeof SwarmMembersTable>[0]) {
+function MemberChunk({
+	members,
+	canManage,
+	removing,
+	onRemove,
+	creatorId,
+	removableAgentIds = [],
+}: Parameters<typeof SwarmMembersTable>[0]) {
 	const presence = usePresenceSnapshots(members.filter((m) => m.status === "active").map((m) => m.agentProfileId));
 	return members.map((member) => {
 		const status =
@@ -77,7 +87,7 @@ function MemberChunk({ members, canManage, removing, onRemove, creatorId }: Para
 						)}
 					</span>
 				</div>
-				{canManage && member.status === "active" && (
+				{(canManage || removableAgentIds.includes(member.agentProfileId)) && member.status === "active" && (
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button

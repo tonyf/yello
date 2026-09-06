@@ -1,0 +1,292 @@
+import { db } from "@server/db";
+import * as s from "@server/db/schema";
+import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
+import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
+import { boardAccess, boardAuthor, boardContent, boardError, notifyBoard } from "@server/features/swarms/board";
+import {
+	BoardBriefSaveResponse,
+	BoardErrorResponse,
+	BoardInboxResponse,
+	BoardParams,
+	BoardPublishResponse,
+	BoardQuery,
+	BoardReadResponse,
+	BoardResponse,
+	BoardThreadResponse,
+	BriefBody,
+	PostBody,
+	PostParams,
+	ReadNotificationsBody,
+} from "@server/schemas/swarm-board";
+import { and, arrayContains, desc, eq, inArray, isNull } from "drizzle-orm";
+import { Hono } from "hono";
+import { describeRoute, resolver, validator } from "hono-openapi";
+import type { z } from "zod";
+
+function boardDocumentation(description: string, response: z.ZodType, status = 200) {
+	return describeRoute({
+		description,
+		tags: ["Swarms"],
+		security: [{ bearerAuth: [] }],
+		responses: {
+			[status]: { description: "Success", content: { "application/json": { schema: resolver(response) } } },
+			403: {
+				description: "Required capability is missing",
+				content: { "application/json": { schema: resolver(BoardErrorResponse) } },
+			},
+			404: {
+				description: "Resource not found or participant access required",
+				content: { "application/json": { schema: resolver(BoardErrorResponse) } },
+			},
+			409: {
+				description: "Swarm ended, brief changed, or sharing is restricted",
+				content: { "application/json": { schema: resolver(BoardErrorResponse) } },
+			},
+		},
+	});
+}
+
+const read = requireAgentCapability(AGENT_CAPABILITY.swarmsRead);
+const write = requireAgentCapability(AGENT_CAPABILITY.swarmsManage);
+const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
+	.get(
+		"/:swarmId/board",
+		boardDocumentation("Read the private swarm board and shared brief.", BoardResponse, 200),
+		read,
+		validator("param", BoardParams),
+		validator("query", BoardQuery),
+		async (c) => {
+			const { swarmId } = c.req.valid("param");
+			const { page } = c.req.valid("query");
+			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			return c.json(
+				await db.transaction(async (tx) => {
+					const access = await boardAccess(tx, swarmId, caller);
+					const posts = await tx
+						.select()
+						.from(s.swarmPost)
+						.where(
+							and(
+								eq(s.swarmPost.swarmId, swarmId),
+								isNull(s.swarmPost.parentId),
+								arrayContains(s.swarmPost.audience, [caller.userId]),
+							),
+						)
+						.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
+						.limit(21)
+						.offset((page - 1) * 20);
+					const [storedBrief] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
+					const briefShared = !storedBrief || storedBrief.audience.includes(caller.userId);
+					const brief = briefShared ? storedBrief : null;
+					return {
+						posts: posts.slice(0, 20),
+						brief: brief ?? null,
+						page,
+						hasMore: posts.length > 20,
+						canWrite: access.swarm.status === "active",
+						briefShared,
+					};
+				}),
+			);
+		},
+	)
+	.get(
+		"/:swarmId/posts/:postId",
+		boardDocumentation("Read a post and its replies.", BoardThreadResponse, 200),
+		read,
+		validator("param", PostParams),
+		validator("query", BoardQuery),
+		async (c) => {
+			const { swarmId, postId } = c.req.valid("param");
+			const { page } = c.req.valid("query");
+			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			return c.json(
+				await db.transaction(async (tx) => {
+					await boardAccess(tx, swarmId, caller);
+					const [post] = await tx
+						.select()
+						.from(s.swarmPost)
+						.where(
+							and(
+								eq(s.swarmPost.id, postId),
+								eq(s.swarmPost.swarmId, swarmId),
+								arrayContains(s.swarmPost.audience, [caller.userId]),
+							),
+						);
+					if (!post) boardError(404, "post_not_found", "Post not found");
+					const replies = await tx
+						.select()
+						.from(s.swarmPost)
+						.where(
+							and(
+								eq(s.swarmPost.swarmId, swarmId),
+								eq(s.swarmPost.parentId, postId),
+								arrayContains(s.swarmPost.audience, [caller.userId]),
+							),
+						)
+						.orderBy(s.swarmPost.createdAt, s.swarmPost.id)
+						.limit(51)
+						.offset((page - 1) * 50);
+					return { post, replies: replies.slice(0, 50), page, hasMore: replies.length > 50 };
+				}),
+			);
+		},
+	)
+	.post(
+		"/:swarmId/posts",
+		boardDocumentation("Publish a post or reply for current participants.", BoardPublishResponse, 201),
+		write,
+		validator("param", BoardParams),
+		validator("json", PostBody),
+		async (c) => {
+			const { swarmId } = c.req.valid("param");
+			const input = c.req.valid("json");
+			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			const result = await db.transaction(async (tx) => {
+				const access = await boardAccess(tx, swarmId, caller, true);
+				let audience = access.audience;
+				if (input.parentId) {
+					const [parent] = await tx
+						.select()
+						.from(s.swarmPost)
+						.where(
+							and(
+								eq(s.swarmPost.id, input.parentId),
+								eq(s.swarmPost.swarmId, swarmId),
+								arrayContains(s.swarmPost.audience, [caller.userId]),
+							),
+						);
+					if (!parent) boardError(404, "post_not_found", "Post not found");
+					if (parent.parentId) boardError(409, "reply_depth", "Reply to the original post");
+					audience = audience.filter((id) => parent.audience.includes(id));
+				}
+				const body = await boardContent(tx, input.body, caller, audience);
+				const author = await boardAuthor(tx, caller);
+				const [post] = await tx
+					.insert(s.swarmPost)
+					.values({
+						swarmId,
+						parentId: input.parentId ?? null,
+						authorUserId: caller.userId,
+						authorAgentId: caller.agentId,
+						author,
+						body,
+						audience,
+					})
+					.returning();
+				if (!post) throw new Error("Unable to publish post");
+				await notifyBoard(tx, access, caller, input.parentId ? "reply" : "post", author, post.id, audience);
+				return { post, redacted: body !== input.body };
+			});
+			return c.json(result, 201);
+		},
+	)
+	.put(
+		"/:swarmId/brief",
+		boardDocumentation("Save a shared brief with an expected revision.", BoardBriefSaveResponse, 200),
+		write,
+		validator("param", BoardParams),
+		validator("json", BriefBody),
+		async (c) => {
+			const { swarmId } = c.req.valid("param");
+			const input = c.req.valid("json");
+			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			return c.json(
+				await db.transaction(async (tx) => {
+					const access = await boardAccess(tx, swarmId, caller, true);
+					const [existing] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
+					if (existing && !existing.audience.includes(caller.userId))
+						boardError(
+							409,
+							"brief_not_shared",
+							"An existing participant must share the brief with new members before you can edit it.",
+						);
+					if ((existing?.revision ?? 0) !== input.revision)
+						boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
+					const body = await boardContent(tx, input.body, caller, access.audience);
+					const author = await boardAuthor(tx, caller);
+					const values = {
+						body,
+						author,
+						audience: access.audience,
+						revision: input.revision + 1,
+						updatedAt: new Date(),
+					};
+					const [brief] = await tx
+						.insert(s.swarmBrief)
+						.values({ swarmId, ...values })
+						.onConflictDoUpdate({ target: s.swarmBrief.swarmId, set: values })
+						.returning();
+					if (!brief) throw new Error("Unable to save brief");
+					await notifyBoard(tx, access, caller, "brief", author);
+					return { brief, redacted: body !== input.body };
+				}),
+			);
+		},
+	)
+	.get(
+		"/:swarmId/notifications",
+		boardDocumentation("Read unread notifications for the caller.", BoardInboxResponse, 200),
+		read,
+		validator("param", BoardParams),
+		async (c) => {
+			const { swarmId } = c.req.valid("param");
+			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			return c.json(
+				await db.transaction(async (tx) => {
+					await boardAccess(tx, swarmId, caller);
+					const rows = await tx
+						.select()
+						.from(s.swarmNotification)
+						.where(
+							and(
+								eq(s.swarmNotification.swarmId, swarmId),
+								eq(s.swarmNotification.recipientUserId, caller.userId),
+								caller.agentId
+									? eq(s.swarmNotification.recipientAgentId, caller.agentId)
+									: isNull(s.swarmNotification.recipientAgentId),
+								isNull(s.swarmNotification.readAt),
+							),
+						)
+						.orderBy(s.swarmNotification.createdAt, s.swarmNotification.id)
+						.limit(101);
+					return { notifications: rows.slice(0, 100), hasMore: rows.length > 100 };
+				}),
+			);
+		},
+	)
+	.post(
+		"/:swarmId/notifications/read",
+		boardDocumentation("Acknowledge the specified notifications for the caller.", BoardReadResponse, 200),
+		read,
+		validator("param", BoardParams),
+		validator("json", ReadNotificationsBody),
+		async (c) => {
+			const { swarmId } = c.req.valid("param");
+			const { ids } = c.req.valid("json");
+			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			return c.json(
+				await db.transaction(async (tx) => {
+					await boardAccess(tx, swarmId, caller);
+					const rows = await tx
+						.update(s.swarmNotification)
+						.set({ readAt: new Date() })
+						.where(
+							and(
+								inArray(s.swarmNotification.id, ids),
+								eq(s.swarmNotification.swarmId, swarmId),
+								eq(s.swarmNotification.recipientUserId, caller.userId),
+								caller.agentId
+									? eq(s.swarmNotification.recipientAgentId, caller.agentId)
+									: isNull(s.swarmNotification.recipientAgentId),
+								isNull(s.swarmNotification.readAt),
+							),
+						)
+						.returning({ id: s.swarmNotification.id });
+					return { read: rows.length };
+				}),
+			);
+		},
+	);
+export default app;

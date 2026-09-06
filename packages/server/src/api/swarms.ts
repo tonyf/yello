@@ -76,9 +76,26 @@ async function loadForCaller(
 	const membership = foundMembership ?? null;
 	const ownsSwarm = caller.agent === null && loaded.ownerUserId === caller.userId;
 	const isActiveMember = membership?.status === "active";
+	const [ownedMember] =
+		!caller.agent && !ownsSwarm
+			? await database
+					.select({ id: schema.swarmMember.id })
+					.from(schema.swarmMember)
+					.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.swarmMember.agentProfileId))
+					.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+					.where(
+						and(
+							eq(schema.swarmMember.swarmId, swarmId),
+							eq(schema.swarmMember.status, "active"),
+							eq(schema.agentProfile.userId, caller.userId),
+							liveAgentProfileCondition(),
+						),
+					)
+					.limit(1)
+			: [];
 
 	// Nonmembers use the same visibility rules as other user-owned resources.
-	if (!ownsSwarm && !isActiveMember) {
+	if (!ownsSwarm && !isActiveMember && !ownedMember) {
 		let isVisible: boolean;
 
 		// A sibling agent does not inherit its human owner's private swarm access.
@@ -252,11 +269,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { status, page, pageSize } = c.req.valid("query");
 			const agent = c.get("agent");
 
-			// Humans list every swarm they own.
+			// Humans list owned swarms and groups with one of their active agents.
 			if (!agent) {
+				const participating = await db
+					.select({ swarmId: schema.swarmMember.swarmId })
+					.from(schema.swarmMember)
+					.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.swarmMember.agentProfileId))
+					.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+					.where(
+						and(
+							eq(schema.agentProfile.userId, c.get("user").id),
+							eq(schema.swarmMember.status, "active"),
+							liveAgentProfileCondition(),
+						),
+					);
 				const swarms = await db.query.swarm.findMany({
 					where: {
-						ownerUserId: { eq: c.get("user").id },
+						OR: [
+							{ ownerUserId: { eq: c.get("user").id } },
+							...(participating.length ? [{ id: { in: participating.map((m) => m.swarmId) } }] : []),
+						],
 						...(status === "all" ? {} : { status: { eq: status } }),
 					},
 					orderBy: { createdAt: "desc", id: "desc" },
@@ -661,7 +693,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 
 				if (!isSelfRemoval && !loaded.canManage) {
-					reject("swarm_management_forbidden");
+					const ownsTarget =
+						!c.get("agent") &&
+						(await tx.query.agentProfile.findFirst({
+							where: { id: { eq: agentProfileId }, userId: { eq: c.get("user").id } },
+							columns: { id: true },
+						}));
+					if (!ownsTarget) reject("swarm_management_forbidden");
 				}
 
 				const target = await tx.query.swarmMember.findFirst({

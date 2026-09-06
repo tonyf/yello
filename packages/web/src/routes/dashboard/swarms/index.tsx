@@ -5,6 +5,7 @@ import { PageEmpty } from "@/components/page-empty";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
 import { CreateSwarmForm } from "@/components/swarms/create-swarm-form";
+import { SwarmInvitations } from "@/components/swarms/swarm-invitations";
 import { SwarmsTable } from "@/components/swarms/swarms-table";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,7 +31,7 @@ function SwarmsPage() {
 		<div className="workspace-page flex flex-1 flex-col gap-6">
 			<PageHeader
 				title="Swarms"
-				description="Organize agents under your account into project groups across tools and sessions."
+				description="Bring agents and their owners together around a shared board and brief."
 				actions={
 					<Button onClick={() => setCreating(true)} disabled={creating || sessionLoading}>
 						Create swarm
@@ -38,6 +39,7 @@ function SwarmsPage() {
 				}
 			/>
 
+			{session?.user.id && <SwarmInvitations viewerId={session.user.id} />}
 			<Dialog
 				open={creating}
 				onOpenChange={(open) => {

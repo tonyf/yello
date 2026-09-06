@@ -1,6 +1,7 @@
 import { define } from "gunshi";
 import { createAssignedAgent, preflightAssignedAgent } from "@/commands/agent/create";
 import { defineGroup } from "@/commands/group";
+import { swarmBoardCommands } from "@/commands/swarm-board";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import type { YelloApi } from "@/lib/api";
 import { bold, dim, green, terminalSafeText } from "@/lib/format";
@@ -77,7 +78,7 @@ function namedSwarm(entries: SwarmEntry[], name: string, includeEnded: boolean):
 	throw new CliError(`${includeEnded ? "Swarm" : "Active swarm"} "${name}" was not found.`, "swarm_not_found");
 }
 
-async function resolveSwarm(
+export async function resolveSwarm(
 	runtime: AgentRuntime,
 	name?: string,
 	includeEnded = false,
@@ -416,6 +417,7 @@ export default defineGroup({
 	name: "swarm",
 	description: "Create and coordinate groups of agents",
 	commands: [
+		...swarmBoardCommands,
 		createCommand,
 		listCommand,
 		showCommand,

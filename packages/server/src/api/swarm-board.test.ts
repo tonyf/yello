@@ -1,0 +1,317 @@
+import { readdir, readFile } from "node:fs/promises";
+import type { PGlite } from "@electric-sql/pglite";
+import type { AuthType } from "@server/features/auth/middleware";
+import { eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@server/db", async () => {
+	const { PGlite } = await import("@electric-sql/pglite");
+	const { drizzle } = await import("drizzle-orm/pglite");
+	const { relations } = await import("@server/db/relations");
+	const client = new PGlite();
+	return { db: drizzle({ client, relations }), dbPool: client };
+});
+vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
+vi.mock("@server/features/presence/presence", () => ({
+	queryPresenceSnapshots: async () => ({ available: false, snapshots: [] }),
+}));
+
+import { db, dbPool } from "@server/db";
+import * as s from "@server/db/schema";
+import boardRoutes from "./swarm-board";
+import invitationRoutes from "./swarm-invitations";
+import swarmRoutes from "./swarms";
+
+const client = dbPool as unknown as PGlite;
+const alice = "10000000-0000-4000-8000-000000000001";
+const bob = "10000000-0000-4000-8000-000000000002";
+const outsider = "10000000-0000-4000-8000-000000000003";
+const coordinator = "20000000-0000-4000-8000-000000000001";
+const reviewer = "20000000-0000-4000-8000-000000000002";
+const sibling = "20000000-0000-4000-8000-000000000003";
+const group = "30000000-0000-4000-8000-000000000001";
+const runtimeId = (agentId: string) => agentId.replace(/^2/, "4");
+
+function request(
+	path: string,
+	input: { userId?: string | null; agentId?: string; capability?: string; method?: string; body?: unknown } = {},
+) {
+	const userId = input.userId === undefined ? alice : input.userId;
+	return new Hono<{ Variables: AuthType }>()
+		.use("*", async (c, next) => {
+			const user = userId ? { id: userId, name: "Owner", email: "owner@example.test" } : null;
+			c.set("user", user);
+			c.set("agent", null);
+			c.set("activeOrganizationId", null);
+			c.set(
+				"agentSession",
+				input.agentId
+					? ({
+							user,
+							userId,
+							agent: {
+								id: runtimeId(input.agentId),
+								capabilityGrants: [
+									{ capability: input.capability ?? "swarms:manage", status: "active" },
+									{ capability: "swarms:read", status: "active" },
+								],
+							},
+						} as unknown as NonNullable<AuthType["agentSession"]>)
+					: null,
+			);
+			await next();
+		})
+		.route("/swarms", swarmRoutes)
+		.route("/swarms", boardRoutes)
+		.route("/invitations", invitationRoutes)
+		.request(path, {
+			method: input.method ?? "GET",
+			...(input.body === undefined
+				? {}
+				: { headers: { "content-type": "application/json" }, body: JSON.stringify(input.body) }),
+		});
+}
+async function post(body = "A project update", input: Parameters<typeof request>[1] = {}) {
+	const response = await request(`/swarms/${group}/posts`, { ...input, method: "POST", body: { body } });
+	expect(response.status).toBe(201);
+	return response.json();
+}
+async function enrollBob() {
+	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: reviewer });
+}
+
+beforeAll(async () => {
+	const directory = new URL("../../drizzle/", import.meta.url);
+	for (const folder of (await readdir(directory)).sort()) {
+		await client.exec(await readFile(new URL(`${folder}/migration.sql`, directory), "utf8"));
+	}
+}, 30000);
+afterAll(() => client.close());
+beforeEach(async () => {
+	await db.delete(s.user);
+	const now = new Date();
+	await db.insert(s.user).values(
+		[alice, bob, outsider].map((id, i) => ({
+			id,
+			name: ["Alice", "Bob", "Outsider"][i] ?? "Owner",
+			username: ["alice", "bob", "outsider"][i],
+			email: `${i}@example.test`,
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
+	await db.insert(s.agentHost).values({ id: "board-test-host", createdAt: now, updatedAt: now }).onConflictDoNothing();
+	const agents = [
+		{ id: coordinator, userId: alice, username: "coordinator" },
+		{ id: reviewer, userId: bob, username: "reviewer" },
+		{ id: sibling, userId: alice, username: "sibling" },
+	];
+	await db.insert(s.agentAuth).values(
+		agents.map((a) => ({
+			id: runtimeId(a.id),
+			userId: a.userId,
+			name: a.username,
+			hostId: "board-test-host",
+			publicKey: "test",
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
+	await db.insert(s.agentProfile).values(
+		agents.map((a) => ({
+			...a,
+			name: a.username,
+			visibility: "public" as const,
+			kind: "persistent" as const,
+			agentAuthId: runtimeId(a.id),
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
+	await db
+		.insert(s.swarm)
+		.values({ id: group, ownerUserId: alice, createdByAgentId: coordinator, name: "release", visibility: "public" });
+	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: coordinator });
+	await db.insert(s.connection).values({ userAId: alice, userBId: bob });
+});
+
+describe("swarm board with real PostgreSQL migrations", () => {
+	it("keeps the board private even when the roster is visible", async () => {
+		expect((await request(`/swarms/${group}/board`, { userId: null })).status).toBe(401);
+		expect((await request(`/swarms/${group}/board`, { userId: bob })).status).toBe(404);
+		expect((await request(`/swarms/${group}/board`, { agentId: sibling })).status).toBe(404);
+		expect((await request(`/swarms/${group}/board`, { agentId: coordinator })).status).toBe(200);
+		expect(
+			(
+				await request(`/swarms/${group}/posts`, {
+					agentId: coordinator,
+					capability: "swarms:read",
+					method: "POST",
+					body: { body: "not permitted" },
+				})
+			).status,
+		).toBe(403);
+	});
+	it("publishes a post and replies atomically, with independent owner and agent inboxes", async () => {
+		const { post: original } = await post("Shared plan", { agentId: coordinator });
+		const ownerInbox = await (await request(`/swarms/${group}/notifications`)).json();
+		expect(ownerInbox.notifications).toHaveLength(1);
+		expect(
+			(await (await request(`/swarms/${group}/notifications`, { agentId: coordinator })).json()).notifications,
+		).toHaveLength(0);
+		const response = await request(`/swarms/${group}/posts`, {
+			method: "POST",
+			body: { body: "Looks good", parentId: original.id },
+		});
+		expect(response.status).toBe(201);
+		const { post: reply } = await response.json();
+		expect((await (await request(`/swarms/${group}/posts/${original.id}`)).json()).replies).toMatchObject([
+			{ id: reply.id },
+		]);
+		expect(
+			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "Too deep", parentId: reply.id } }))
+				.status,
+		).toBe(409);
+		const ids = ownerInbox.notifications.map((n: { id: string }) => n.id);
+		expect(
+			(await request(`/swarms/${group}/notifications/read`, { method: "POST", agentId: coordinator, body: { ids } }))
+				.status,
+		).toBe(200);
+		expect((await (await request(`/swarms/${group}/notifications`)).json()).notifications).toHaveLength(1);
+		await request(`/swarms/${group}/notifications/read`, { method: "POST", body: { ids } });
+		expect((await (await request(`/swarms/${group}/notifications`)).json()).notifications).toHaveLength(0);
+	});
+	it("never adds a new owner to earlier posts or replies", async () => {
+		const { post: original } = await post("Earlier private discussion");
+		await enrollBob();
+		expect((await (await request(`/swarms/${group}/board`, { userId: bob })).json()).posts).toHaveLength(0);
+		expect((await request(`/swarms/${group}/posts/${original.id}`, { userId: bob })).status).toBe(404);
+		await request(`/swarms/${group}/posts`, {
+			method: "POST",
+			body: { parentId: original.id, body: "A later reply" },
+		});
+		expect(
+			(await (await request(`/swarms/${group}/notifications`, { userId: bob })).json()).notifications,
+		).toHaveLength(0);
+		await post("Welcome to the group");
+		expect((await (await request(`/swarms/${group}/board`, { userId: bob })).json()).posts).toHaveLength(1);
+	});
+	it("rejects stale brief saves and requires deliberate sharing with new owners", async () => {
+		const save = (body: string, revision: number, userId = alice) =>
+			request(`/swarms/${group}/brief`, { userId, method: "PUT", body: { body, revision } });
+		expect((await save("First brief", 0)).status).toBe(200);
+		expect((await save("Lost update", 0)).status).toBe(409);
+		await enrollBob();
+		expect(await (await request(`/swarms/${group}/board`, { userId: bob })).json()).toMatchObject({
+			brief: null,
+			briefShared: false,
+		});
+		expect((await save("Blind overwrite", 1, bob)).status).toBe(409);
+		expect((await save("Shared brief", 1)).status).toBe(200);
+		expect(await (await request(`/swarms/${group}/board`, { userId: bob })).json()).toMatchObject({
+			brief: { body: "Shared brief", revision: 2 },
+			briefShared: true,
+		});
+	});
+	it("applies recipient policies and rolls back restricted posts and notifications", async () => {
+		await enrollBob();
+		const result = await post("Contact alice@example.com");
+		expect(result.redacted).toBe(true);
+		expect(result.post.body).not.toContain("alice@example.com");
+		await db.insert(s.connectionPreference).values({
+			userId: alice,
+			peerUserId: bob,
+			policy: { version: 1, rules: { communication: { pii: { modes: { email: "deny" } } } } },
+		});
+		expect(
+			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "alice@example.com" } })).status,
+		).toBe(409);
+		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
+		await db.delete(s.connection);
+		expect(
+			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "An ordinary update" } })).status,
+		).toBe(409);
+	});
+	it("revokes board access immediately after removal and stops writes after ending", async () => {
+		await enrollBob();
+		await post();
+		await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, reviewer));
+		for (const path of ["board", "notifications"])
+			expect((await request(`/swarms/${group}/${path}`, { userId: bob })).status).toBe(404);
+		await db.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
+		expect((await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "Late" } })).status).toBe(409);
+		expect((await request(`/swarms/${group}/board`)).status).toBe(200);
+	});
+	it("paginates posts without truncating older history", async () => {
+		for (let i = 0; i < 22; i++) await post(`Update ${i}`);
+		const first = await (await request(`/swarms/${group}/board`)).json();
+		const second = await (await request(`/swarms/${group}/board?page=2`)).json();
+		expect(first.posts).toHaveLength(20);
+		expect(first.hasMore).toBe(true);
+		expect(second.posts).toHaveLength(2);
+		expect(second.hasMore).toBe(false);
+	});
+});
+
+describe("cross-owner swarm invitations", () => {
+	it("requires both owners, hides unreleased proposals, and gives accepted owners dashboard access", async () => {
+		const response = await request("/invitations", {
+			method: "POST",
+			agentId: coordinator,
+			body: { swarmId: group, handle: "bob/reviewer" },
+		});
+		expect(response.status).toBe(201);
+		const { invitation } = await response.json();
+		expect(invitation.status).toBe("pending_approval");
+		expect((await (await request("/invitations", { userId: bob })).json()).invitations).toHaveLength(0);
+		const decide = (decision: string, userId = alice, agentId?: string) =>
+			request(`/invitations/${invitation.id}/decision`, { method: "POST", userId, agentId, body: { decision } });
+		expect((await decide("accept", bob)).status).toBe(404);
+		expect((await decide("approve", alice, coordinator)).status).toBe(403);
+		expect((await decide("approve")).status).toBe(200);
+		expect((await decide("accept", alice)).status).toBe(403);
+		expect((await decide("accept", bob)).status).toBe(200);
+		expect((await decide("accept", bob)).status).toBe(200);
+		expect((await request(`/swarms/${group}`, { userId: bob })).status).toBe(200);
+		expect((await request(`/swarms/${group}/board`, { userId: bob, agentId: reviewer })).status).toBe(200);
+		const list = await (await request("/swarms", { userId: bob })).json();
+		expect(list.data).toMatchObject([{ swarm: { id: group } }]);
+	});
+	it("lets a participant's human owner withdraw their agent without managing the group", async () => {
+		await enrollBob();
+		expect((await request(`/swarms/${group}/members/${coordinator}`, { userId: bob, method: "DELETE" })).status).toBe(
+			403,
+		);
+		expect((await request(`/swarms/${group}/members/${reviewer}`, { userId: bob, method: "DELETE" })).status).toBe(
+			200,
+		);
+		expect((await request(`/swarms/${group}/board`, { userId: bob })).status).toBe(404);
+	});
+
+	it("rechecks the connection when accepting and prevents another agent inviting", async () => {
+		expect(
+			(
+				await request("/invitations", {
+					method: "POST",
+					agentId: sibling,
+					body: { swarmId: group, handle: "bob/reviewer" },
+				})
+			).status,
+		).toBe(404);
+		const { invitation } = await (
+			await request("/invitations", { method: "POST", body: { swarmId: group, handle: "bob/reviewer" } })
+		).json();
+		await db.delete(s.connection);
+		expect(
+			(
+				await request(`/invitations/${invitation.id}/decision`, {
+					method: "POST",
+					userId: bob,
+					body: { decision: "accept" },
+				})
+			).status,
+		).toBe(409);
+	});
+});

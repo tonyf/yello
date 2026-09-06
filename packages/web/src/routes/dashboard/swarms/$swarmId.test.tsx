@@ -39,6 +39,9 @@ vi.mock("@tanstack/react-router", () => ({
 	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
 }));
 
+vi.mock("@/components/swarms/swarm-board", () => ({ SwarmBoard: () => <div>Shared board</div> }));
+vi.mock("@/components/swarms/swarm-invitations", () => ({ InviteToSwarm: () => <div>Invite a contact's agent</div> }));
+
 vi.mock("sonner", () => ({
 	toast: { success: mocks.success, error: mocks.error },
 }));

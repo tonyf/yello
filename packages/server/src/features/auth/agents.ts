@@ -141,12 +141,13 @@ export const CAPABILITIES = defineCapabilities([
 	},
 	{
 		name: AGENT_CAPABILITY.swarmsRead,
-		description: "List swarms the linked Yello agent belongs to and their members.",
+		description: "Read swarm membership, boards, briefs, and notifications for the linked Yello agent.",
 		input: { type: "object", properties: { swarmId: { type: "string" } } },
 	},
 	{
 		name: AGENT_CAPABILITY.swarmsManage,
-		description: "Create swarms and manage swarms created by the linked Yello agent.",
+		description:
+			"Publish swarm posts and briefs, propose invitations, and manage swarms created by the linked Yello agent.",
 		approvalStrength: "session",
 		input: { type: "object", properties: { swarmId: { type: "string" } } },
 	},

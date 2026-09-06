@@ -240,6 +240,49 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		return chatId;
 	});
 
+	await harness.step("shared board, replies, brief conflicts, and notification acknowledgements", async () => {
+		const created = await success(
+			client,
+			["swarm", "post", swarmId, "--body", "## Release plan\n\nCheck rollback."],
+			"swarm.post",
+		);
+		const postId = string(record(created.post).id);
+		await success(
+			client,
+			["--as", first.handle, "swarm", "reply", swarmId, "--post", postId, "--body", "Rollback verified."],
+			"swarm.reply",
+		);
+		const thread = await success(client, ["swarm", "thread", swarmId, "--post", postId], "swarm.thread");
+		expect(array(thread.replies)).toHaveLength(1);
+		const markdown = await client.run(["swarm", "board", swarmId, "--markdown"]);
+		expect(markdown.exitCode).toBe(0);
+		expect(markdown.stdout).toContain("## Release plan");
+		await success(
+			client,
+			["swarm", "brief", swarmId, "--body", "Ship with rollback verified.", "--revision", "0"],
+			"swarm.brief",
+		);
+		expect(
+			errorDocument(await client.run(["swarm", "brief", swarmId, "--body", "Stale change", "--revision", "0"])),
+		).toMatchObject({ error: { code: "brief_conflict" } });
+		const inbox = await success(client, ["--as", second.handle, "swarm", "inbox", swarmId], "swarm.inbox");
+		expect(array(inbox.notifications)).toHaveLength(3);
+		await success(client, ["--as", second.handle, "swarm", "inbox", swarmId, "--read"], "swarm.inbox");
+		expect(
+			array(
+				(await success(client, ["--as", second.handle, "swarm", "inbox", swarmId], "swarm.inbox")).notifications,
+			),
+		).toHaveLength(0);
+	});
+
+	await harness.step("swarm follow delivers new posts and stops on interrupt", async () => {
+		const follow = client.spawn(["--as", second.handle, "swarm", "follow", swarmId]);
+		await success(client, ["swarm", "post", swarmId, "--body", "Follow receives this update."], "swarm.post");
+		const event = record(await follow.readJsonLine((value) => record(value).command === "swarm.update", 15000));
+		expect(record(record(record(event.data).update).post).body).toBe("Follow receives this update.");
+		expect((await follow.kill()).exitCode).toBe(0);
+	});
+
 	await harness.step("swarm management and membership access", async () => {
 		expect(errorDocument(await harness.bob.run(["swarm", "show", swarmId]))).toMatchObject({
 			error: { status: 404 },

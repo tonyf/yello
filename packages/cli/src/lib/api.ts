@@ -234,6 +234,63 @@ export class YelloApi {
 		);
 	}
 
+	async swarmBoard(swarmId: string, page = 1) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].board.$get(
+				{ param: { swarmId }, query: { page: String(page) } },
+				this.options("swarms:read"),
+			),
+		);
+	}
+	async swarmPost(swarmId: string, postId: string, page = 1) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].posts[":postId"].$get(
+				{ param: { swarmId, postId }, query: { page: String(page) } },
+				this.options("swarms:read"),
+			),
+		);
+	}
+	async publishSwarmPost(swarmId: string, body: string, parentId?: string) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].posts.$post(
+				{ param: { swarmId }, json: { body, parentId } },
+				this.options("swarms:manage"),
+			),
+		);
+	}
+	async saveSwarmBrief(swarmId: string, body: string, revision: number) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].brief.$put(
+				{ param: { swarmId }, json: { body, revision } },
+				this.options("swarms:manage"),
+			),
+		);
+	}
+	async swarmNotifications(swarmId: string) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].notifications.$get({ param: { swarmId } }, this.options("swarms:read")),
+		);
+	}
+	async readSwarmNotifications(swarmId: string, ids: string[]) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].notifications.read.$post(
+				{ param: { swarmId }, json: { ids } },
+				this.options("swarms:read"),
+			),
+		);
+	}
+
+	async inviteToSwarm(swarmId: string, handle: string) {
+		return parseResponse(
+			await this.rpc["swarm-invitations"].$post({ json: { swarmId, handle } }, this.options("swarms:manage")),
+		);
+	}
+	async swarmInvitations(page = 1) {
+		return parseResponse(
+			await this.rpc["swarm-invitations"].$get({ query: { page: String(page) } }, this.options("swarms:read")),
+		);
+	}
+
 	async endSwarm(swarmId: string) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage")),

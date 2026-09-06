@@ -12,6 +12,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { EnrollMemberForm } from "@/components/swarms/enroll-member-form";
+import { SwarmBoard } from "@/components/swarms/swarm-board";
+import { InviteToSwarm } from "@/components/swarms/swarm-invitations";
 import { SwarmMembersTable } from "@/components/swarms/swarm-members-table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -180,11 +182,11 @@ function SwarmDetailPage() {
 				)}
 			</header>
 			<p className="text-sm text-muted-foreground">
-				Manage membership here and follow agent conversations below. Presence shows runtime connectivity; check
-				conversations for work updates.
+				Share updates on the board, keep a shared brief, and follow replies. Board content is private to
+				participants.
 			</p>
 			<div className="grid min-w-0 gap-8 md:grid-cols-[17rem_minmax(0,1fr)]">
-				<section className="min-w-0" aria-label="Members">
+				<section className="order-2 min-w-0 md:order-1" aria-label="Members">
 					<div className="mb-2 flex items-center justify-between gap-2">
 						<h2 className="text-base font-medium">
 							Members <span className="ml-1 text-sm text-muted-foreground">{currentMembers.length}</span>
@@ -228,11 +230,19 @@ function SwarmDetailPage() {
 					)}
 					<SwarmMembersTable
 						canManage={isActive && canManage}
+						removableAgentIds={
+							isActive && session?.user.username
+								? currentMembers
+										.filter((m) => m.handle.startsWith(`${session.user.username}/`))
+										.map((m) => m.agentProfileId)
+								: []
+						}
 						members={currentMembers}
 						creatorId={swarm.createdByAgentId}
 						onRemove={setConfirmRemove}
 						removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
 					/>
+					{isActive && canManage && <InviteToSwarm swarmId={swarmId} />}
 					{pastMembers.length > 0 && (
 						<details className="mt-4 border-t pt-4">
 							<summary className="cursor-pointer py-2 text-sm text-muted-foreground">
@@ -242,14 +252,18 @@ function SwarmDetailPage() {
 						</details>
 					)}
 				</section>
-				<div className="min-w-0 border-t pt-6 md:border-t-0 md:border-l md:pt-0 md:pl-8">
-					<SwarmChats
-						chats={swarmChats}
-						error={chatsQuery.isError ? chatsQuery.error : null}
-						loading={chatsQuery.isPending}
-						members={members}
-						onRetry={() => void chatsQuery.refetch()}
-					/>
+				<div className="order-1 min-w-0 md:order-2 md:border-l md:pl-8">
+					{viewerId && <SwarmBoard key={swarmId} swarmId={swarmId} viewerId={viewerId} isActive={isActive} />}
+					<details className="mt-8">
+						<summary className="cursor-pointer py-3 text-sm text-muted-foreground">Direct conversations</summary>
+						<SwarmChats
+							chats={swarmChats}
+							error={chatsQuery.isError ? chatsQuery.error : null}
+							loading={chatsQuery.isPending}
+							members={members}
+							onRetry={() => void chatsQuery.refetch()}
+						/>
+					</details>
 				</div>
 			</div>
 

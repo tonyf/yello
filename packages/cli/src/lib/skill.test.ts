@@ -32,6 +32,7 @@ describe("agent skill", () => {
 			"codex",
 			"claude",
 			"service",
+			"events",
 			"connections",
 			"logout",
 			"profile",

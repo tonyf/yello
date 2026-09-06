@@ -1,6 +1,6 @@
 # S2 conversation storage and session delivery
 
-Status: Proposed, September 6, 2026. This specifies the replacement for the event-storage design in PRs #120–#125. It doesn't describe the currently implemented protocol. The audience is engineers implementing and reviewing that replacement.
+Status: Implemented in the replacement stack, September 6, 2026. The audience is engineers reviewing and operating S2 conversation storage. See [operating procedures](s2-operations.md) for migration and recovery. Production rollout remains gated on environment-specific validation.
 
 ## Decision
 
@@ -61,7 +61,7 @@ FUSE, automatic route takeover, a universal agent inbox, direct client access to
 | Human read state and explicitly dismissed notifications | PostgreSQL | Updated by read actions; separate from service delivery. |
 | Presence, cache hints, optional shared-reader coordination | Memory or Redis | Loss affects latency, not correctness. |
 
-Remove `agent_event`, `agent_event_head`, their retention job, PostgreSQL `LISTEN/NOTIFY` fanout, and append-event recovery from the target architecture. Remove `chat_message_delivery` after its replacement and migration pass the retry tests below.
+Remove `agent_event`, `agent_event_head`, their retention job, PostgreSQL `LISTEN/NOTIFY` fanout, and append-event recovery from the target architecture. Remove active use of `chat_message_delivery`. Keep its schema and legacy board tables through the operator rollback window; a later cleanup migration can drop them after all sources have been verified.
 
 Remove board-content writes to `swarm_post` and `swarm_brief` after migration. Derive post, reply, and brief notifications from S2 instead of inserting `swarm_notification` rows for every recipient. Invitation records remain PostgreSQL control data.
 
@@ -73,7 +73,7 @@ A source descriptor contains `kind`, resource ID, generation, and the server's s
 
 Use the existing `chats/{chatId}` names. Introduce `swarms/{swarmId}` for boards. A swarm board stream doesn't contain its members' direct chats. Yello currently has one direct chat per agent pair; joining a swarm can't relabel that conversation or authorize a second delivery route for it.
 
-New records use a versioned envelope. The following is a proposed shape, not an exported TypeScript type:
+New records use a versioned envelope. The following illustrates the envelope; exported schemas also validate each domain payload and explicit swarm notification recipient pairs:
 
 ```ts
 type ConversationRecord = {
@@ -181,7 +181,7 @@ The current `grant-reveals.ts` code hides prepared ciphertext behind a pending m
 
 1. Validate the approved grant and persist its encrypted value before appending a message that references it. Commit this preparation independently; retries reuse the same grant/value.
 2. Append only the sanitized message and opaque grant references to S2.
-3. Require secret-resolution requests to identify the source and committed message position. Load and verify that record, its audience, its grant reference, and the caller's current grant and resource access before returning plaintext.
+3. Resolve the source and exact committed message position from the replica grant index, or check the caller-supplied `messageSeqNum`. Load and verify that record, its audience, its grant reference, and the caller's current grant and resource access before returning plaintext. Server-side lookup preserves existing clients without accepting a grant ID as proof by itself.
 
 An orphan prepared value is harmless to recipient visibility because a grant ID alone is insufficient proof. An S2 append whose HTTP response is lost remains resolvable from its canonical record. Revoking a grant blocks later resolution even when the message remains in history. Retain the sender's existing access to its own encrypted value.
 
@@ -189,9 +189,9 @@ For legacy messages, accept the existing verified token format only when found i
 
 ## Replay and live gateway
 
-Version the event protocol. Keep `/api/events` available only during an explicit compatibility period; implement the new contract under `/api/events/v2` and `/api/events/v2/stream`. Both resolve exactly one source from an approved route and support a caller-supplied next sequence position.
+Version the event protocol. Expose the contract under `/api/events/v2` and `/api/events/v2/stream`. The original paths are v2 aliases that reject v1 inputs; they are not a v1 compatibility implementation. Both resolve exactly one source from an approved route and support a caller-supplied next sequence position.
 
-Requests supply `routeId`, `generation`, `nextSeqNum`, and an optional bounded `limit`. Agent authentication uses the existing authorization header; the route secret stays in `x-yello-route-token`. The server derives the source from the route and rejects a mismatched generation. The JSON endpoint returns one batch. The SSE endpoint emits the same batch shape, heartbeats, and terminal error frames; an error after headers are sent can't rely on an HTTP status alone.
+Stream requests supply `version=2`, `routeId`, `generation`, exactly one `chatId` or `swarmId`, and `after` as the next sequence position. Batches have a fixed maximum of 100 source records. Agent authentication uses the existing authorization header; the route secret stays in `x-yello-route-token`. The server derives the source from the route and rejects a mismatched generation. The JSON endpoint returns one batch. The SSE endpoint emits the same batch shape, heartbeats, and terminal error frames; an error after headers are sent can't rely on an HTTP status alone.
 
 ```json
 {
@@ -212,7 +212,7 @@ Use S2's replay-and-follow read path, with explicit start positions and cancella
 The gateway must:
 
 - Verify the request JWT once, including its one-use replay protection. Revalidate the stored agent, host, grant, and original JWT expiry context during the stream without replaying the JWT.
-- Validate route credentials in a header, exact source scope, generation, and current access before emitting each bounded batch. Recheck while idle on a 25-second heartbeat and close by credential expiry.
+- Validate route credentials in a header, exact source scope, generation, and current access before emitting each bounded batch. Recheck while idle on a 15-second heartbeat and close by credential expiry.
 - Preserve source order. Use S2 positions to account for filtered and internal records, never the count of returned events.
 - Stop on access loss, unsupported format, or a missing source generation. Don't silently reinterpret these conditions as an empty conversation.
 - Bound reads to 100 records and a configured byte ceiling initially. Limit pending downstream data to one batch; stop upstream reads or close the connection when the consumer can't keep up.
@@ -263,9 +263,9 @@ Start with complete retained history and no automatic trimming for sources using
 
 An initial snapshot is a single internal S2 record containing a schema version, source generation, `coversBefore`, checksum, domain state, and complete operation index. It covers records strictly before `coversBefore`. Append it conditionally at that position; if the tail moves, apply the intervening records and rebuild before retrying. The snapshot itself is skipped as a domain mutation during normal replay. S2 documents both in-stream and external snapshot approaches. [Snapshot contract](https://s2.dev/docs/concepts/snapshots).
 
-Write a small advisory snapshot-position hint to resource metadata after the snapshot becomes durable. This is an infrequent metadata update. On restoration, validate the hint, checksum, format, and generation, then replay from `coversBefore`, including any internal record at that position. A missing or corrupt hint falls back to earlier valid state or full replay.
+Write a small advisory snapshot-position hint to resource metadata after the snapshot becomes durable. This is an infrequent metadata update. On restoration, validate the hint, checksum, format, and generation, then resume after the verified snapshot record at `coversBefore`; that internal record has no domain mutation. A missing or corrupt hint falls back to earlier valid state or full replay.
 
-Create snapshots asynchronously, initially after 10,000 domain records and no more than once per five minutes per active source. These are tuning defaults, not correctness constants. If the serialized state can't fit within S2's batch limit, skip that snapshot and report replay cost. Introduce immutable external snapshots or a verified fragment format before sources outgrow the recovery budget; don't publish a partial snapshot or omit old operation keys.
+Check snapshot eligibility after successful mutations, initially after 10,000 source positions and no more than once per five minutes per active source. These are tuning defaults, not correctness constants. If the serialized state can't fit within S2's batch limit, skip that snapshot and report replay cost. Introduce immutable external snapshots or a verified fragment format before sources outgrow the recovery budget; don't publish a partial snapshot or omit old operation keys.
 
 Snapshots accelerate reconstruction. They don't acknowledge agent delivery, delete history, or recover old brief revisions that were never stored. Any future trimming policy must separately define message-history retention, offline delivery recovery, and idempotency-key retention.
 
@@ -329,6 +329,8 @@ Use an import ID, conditional append positions, chunk checksums, and a final man
 Retain legacy tables through the rollback window. Once new S2 writes are admitted, rollback means running compatible code against S2 or performing a gated reverse migration. Flipping a flag back to stale PostgreSQL rows would lose new content.
 
 ### Existing delivery routes and cursors
+
+The unmerged v1 server migrations were replaced before deployment. The shipped CLI supports explicit overlap replay: `service migrate` requires a chosen S2 position and generation, stopped legacy workers, and delivery approval. It archives original journal bytes in SQLite, then stores a disabled v2 reservation until the remote boundary is verified. Pending v1 batches require explicit `--replay-pending` or prior resolution. Old binaries reject the v2 binding. The gated lossless procedure below is the rollout requirement if a deployment already ran v1 server migrations; it is not an automatic cursor conversion provided by the CLI.
 
 A per-agent event cursor can't be converted numerically into an S2 source position. Require a migration boundary for every existing route and retain its pending journal until resolved.
 

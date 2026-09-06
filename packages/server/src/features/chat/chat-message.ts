@@ -1,10 +1,12 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { canonicalJson } from "@server/features/streams/canonical";
+
+export { canonicalJson } from "@server/features/streams/canonical";
+
+import { createHash } from "node:crypto";
 import { parseChatSigningJwk } from "@server/infra/chat-signing-key";
-import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 import type { ChatMessage, ChatMessageSignature } from "@server/protocol/chat";
 
 const SIGNING_VERSION = "yello.chat.message.v1";
-const CLIENT_MESSAGE_ID_VERSION = "yello.chat.client-message-id.v1";
 
 const encoder = new TextEncoder();
 
@@ -24,10 +26,10 @@ export type ChatAppendResult = {
 	};
 };
 
-let clientMessageIdKey: Buffer | undefined;
 let signingKey:
 	| {
 			privateKey: CryptoKey;
+			publicKey: CryptoKey;
 			kid: string;
 	  }
 	| undefined;
@@ -49,16 +51,8 @@ export function getChatMessageSigningPayload(input: {
 	].join("\n");
 }
 
-export function deriveClientMessageId(input: { chatId: string; fromAgentId: string; clientMessageId: string }) {
-	return keyedDigest([CLIENT_MESSAGE_ID_VERSION, input.chatId, input.fromAgentId, input.clientMessageId].join("\n"));
-}
-
-function keyedDigest(value: string) {
-	return createHmac("sha256", getClientMessageIdKey()).update(value).digest("base64url");
-}
-
 export function hashChatMessage(content: string) {
-	return Bun.CryptoHasher.hash("sha256", content, "base64url");
+	return createHash("sha256").update(content).digest("base64url");
 }
 
 export async function signChatMessage(input: {
@@ -92,26 +86,13 @@ export async function signChatMessage(input: {
 	} satisfies ChatMessageSignature;
 }
 
-function getClientMessageIdKey() {
-	if (clientMessageIdKey) {
-		return clientMessageIdKey;
-	}
-
-	if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1") {
-		clientMessageIdKey = randomBytes(32);
-		return clientMessageIdKey;
-	}
-
-	const raw = process.env.SECRETS_ENCRYPTION_KEY;
-	if (!raw) {
-		throw new Error("SECRETS_ENCRYPTION_KEY is required to derive client message ids");
-	}
-
-	clientMessageIdKey = decodeSecretEncryptionKey(raw);
-	return clientMessageIdKey;
+let signingPromise: Promise<NonNullable<typeof signingKey>> | undefined;
+function getSigningKey() {
+	signingPromise ??= loadSigningKey();
+	return signingPromise;
 }
 
-async function getSigningKey() {
+async function loadSigningKey() {
 	if (signingKey) {
 		return signingKey;
 	}
@@ -128,6 +109,7 @@ async function getSigningKey() {
 
 		signingKey = {
 			privateKey: keyPair.privateKey,
+			publicKey: keyPair.publicKey,
 			kid: "e2e-local-chat-signing",
 		};
 
@@ -144,6 +126,13 @@ async function getSigningKey() {
 
 	signingKey = {
 		kid: jwk.kid ?? "chat-message-signing",
+		publicKey: await crypto.subtle.importKey(
+			"jwk",
+			{ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+			{ name: "ECDSA", namedCurve: "P-256" },
+			false,
+			["verify"],
+		),
 		privateKey: await crypto.subtle.importKey(
 			"jwk",
 			{
@@ -162,4 +151,57 @@ async function getSigningKey() {
 	};
 
 	return signingKey;
+}
+
+export async function signConversationRecord(record: { createdAt: string }) {
+	const { privateKey, kid } = await getSigningKey();
+	const signature = await crypto.subtle.sign(
+		{ name: "ECDSA", hash: "SHA-256" },
+		privateKey,
+		encoder.encode(`yello.conversation.v2\n${canonicalJson(record)}`),
+	);
+	return {
+		kid,
+		alg: "ES256" as const,
+		value: Buffer.from(signature).toString("base64url"),
+		createdAt: record.createdAt,
+	};
+}
+async function verificationKey(kid: string) {
+	const current = await getSigningKey();
+	if (kid === current.kid) return current.publicKey;
+	let retired: { keys?: Array<JsonWebKey & { kid?: string }> };
+	try {
+		retired = JSON.parse(process.env.CHAT_MESSAGE_VERIFICATION_JWKS ?? "{}");
+	} catch {
+		throw new Error("Invalid retired chat verification keys");
+	}
+	const jwk = retired.keys?.find((key) => key.kid === kid);
+	if (!jwk || jwk.d) throw new Error("A retired chat verification key is required for this message");
+	return crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+}
+async function verifyPayload(signature: ChatMessageSignature, payload: string) {
+	if (signature.alg !== "ES256") return false;
+	return crypto.subtle.verify(
+		{ name: "ECDSA", hash: "SHA-256" },
+		await verificationKey(signature.kid),
+		Buffer.from(signature.value, "base64url"),
+		encoder.encode(payload),
+	);
+}
+export async function verifyConversationRecord(record: { signature: ChatMessageSignature; createdAt: string }) {
+	const { signature, ...body } = record;
+	return (
+		signature.createdAt === record.createdAt &&
+		verifyPayload(signature, `yello.conversation.v2\n${canonicalJson(body)}`)
+	);
+}
+export async function verifyChatMessage(message: ChatMessage) {
+	return (
+		message.contentSha256 === hashChatMessage(message.content) &&
+		verifyPayload(
+			message.signature,
+			getChatMessageSigningPayload({ ...message, createdAt: message.signature.createdAt }),
+		)
+	);
 }

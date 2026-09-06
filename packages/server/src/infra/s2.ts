@@ -15,10 +15,14 @@ function requireEnv(name: "S2_ACCESS_TOKEN" | "S2_BASIN") {
 	return value;
 }
 
+let cachedBasin: { key: string; value: S2Basin } | undefined;
+
 export function createS2Basin() {
 	const basinEndpoint = process.env.S2_BASIN_ENDPOINT;
 
-	return new S2({
+	const cacheKey = JSON.stringify([requireEnv("S2_ACCESS_TOKEN"), requireEnv("S2_BASIN"), basinEndpoint]);
+	if (cachedBasin?.key === cacheKey) return cachedBasin.value;
+	const value = new S2({
 		accessToken: requireEnv("S2_ACCESS_TOKEN"),
 		retry: {
 			appendRetryPolicy: "noSideEffects",
@@ -31,6 +35,8 @@ export function createS2Basin() {
 				}
 			: {}),
 	}).basin(requireEnv("S2_BASIN"));
+	cachedBasin = { key: cacheKey, value };
+	return value;
 }
 
 export function chatStreamName(chatId: string) {

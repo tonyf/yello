@@ -68,6 +68,8 @@ export function chatControlInvalidationKeys(
 	control: ChatControlRecordV1,
 ): readonly (readonly string[])[] {
 	switch (control.event) {
+		case "stream.checkpoint":
+			return [];
 		case "permission.request.created":
 		case "permission.request.updated":
 			return [queryKeys.chats.permissionRequests(control.chatId)];

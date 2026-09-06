@@ -1,4 +1,7 @@
-export class StreamError extends Error {
+import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+
+export class StreamError extends HTTPException {
 	constructor(
 		readonly code:
 			| "cursor_expired"
@@ -8,10 +11,10 @@ export class StreamError extends Error {
 			| "operation_conflict"
 			| "stream_migration_required",
 		message: string,
-		readonly status = 409,
+		status: ContentfulStatusCode = 409,
 		readonly details: Record<string, unknown> = {},
 	) {
-		super(message);
+		super(status, { message, res: Response.json({ error: code, message, ...details }, { status }) });
 	}
 }
 export class AppendPositionMismatch extends Error {}

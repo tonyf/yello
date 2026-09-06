@@ -1,7 +1,7 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { encryptSecret } from "@server/infra/secret-encryption";
-import { and, inArray, isNull, like, sql } from "drizzle-orm";
+import { and, inArray, isNull, sql } from "drizzle-orm";
 
 const PENDING_REVEAL_PREFIX = "pending:";
 
@@ -83,58 +83,6 @@ export async function persistGrantReveals(
 		.where(and(inArray(schema.chatShareGrant.id, unresolvedIds), isNull(schema.chatShareGrant.revokedAt)));
 
 	if (existing.length !== unresolvedIds.length || existing.some((grant) => !grant.encryptedValue)) {
-		throw new Error("Approved PII grant is no longer active");
-	}
-}
-
-export async function markGrantRevealsDelivered(grantIds: string[], transaction?: DbTransaction) {
-	const database = transaction ?? db;
-	const ids = [...new Set(grantIds)];
-
-	if (!ids.length) {
-		return;
-	}
-
-	const grants = await database
-		.select({
-			id: schema.chatShareGrant.id,
-			encryptedValue: schema.chatShareGrant.encryptedValue,
-		})
-		.from(schema.chatShareGrant)
-		.where(and(inArray(schema.chatShareGrant.id, ids), isNull(schema.chatShareGrant.revokedAt)));
-
-	if (grants.length !== ids.length || grants.some((grant) => !grant.encryptedValue)) {
-		throw new Error("Approved PII grant is no longer active");
-	}
-
-	const pendingIds = grants.filter((grant) => grantRevealIsPending(grant.encryptedValue)).map((grant) => grant.id);
-
-	if (!pendingIds.length) {
-		return;
-	}
-
-	const updated = await database
-		.update(schema.chatShareGrant)
-		.set({
-			encryptedValue: sql<string>`
-				substring(
-					${schema.chatShareGrant.encryptedValue}
-					from ${sql.raw(String(PENDING_REVEAL_PREFIX.length + 1))}
-				)
-			`,
-		})
-		.where(
-			and(
-				inArray(schema.chatShareGrant.id, pendingIds),
-				like(schema.chatShareGrant.encryptedValue, `${PENDING_REVEAL_PREFIX}%`),
-				isNull(schema.chatShareGrant.revokedAt),
-			),
-		)
-		.returning({
-			id: schema.chatShareGrant.id,
-		});
-
-	if (updated.length !== pendingIds.length) {
 		throw new Error("Approved PII grant is no longer active");
 	}
 }

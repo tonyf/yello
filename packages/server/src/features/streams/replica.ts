@@ -1,6 +1,8 @@
+import { S2Error } from "@s2-dev/streamstore";
 import { compareSeqNum, nextSeqNum, type SeqNum } from "@server/protocol/streams";
 import { STREAM_PAGE_RECORDS, type StoredRecord, type StreamBackend, type StreamReceipt } from "./backend";
 import { AppendPositionMismatch, expiredCursor, StreamError } from "./errors";
+import { streamMetric } from "./metrics";
 
 /** Reducers run synchronously and validate before modifying state. All state advances through replay. */
 export class StreamReplica<State> {
@@ -26,6 +28,9 @@ export class StreamReplica<State> {
 	}
 	catchUp(target: SeqNum, signal?: AbortSignal): Promise<void> {
 		const task = this.pending.then(async () => {
+			const started = performance.now(),
+				from = this.position;
+			streamMetric("replica.lag_records", (BigInt(target) - BigInt(this.position)).toString());
 			while (compareSeqNum(this.position, target) < 0) {
 				signal?.throwIfAborted();
 				const remaining = BigInt(target) - BigInt(this.position);
@@ -45,6 +50,8 @@ export class StreamReplica<State> {
 					this.position = nextSeqNum(row.seqNum);
 				}
 			}
+			streamMetric("replica.applied_records", (BigInt(this.position) - BigInt(from)).toString());
+			streamMetric("replica.catchup_ms", performance.now() - started);
 		});
 		this.pending = task.catch(() => {});
 		return task;
@@ -72,6 +79,7 @@ export async function appendOperation<State>(input: {
 	maxAttempts?: number;
 }): Promise<OperationResult> {
 	const { replica, signal } = input;
+	const started = performance.now();
 	let prepared: { body: string; expected: SeqNum } | undefined;
 	for (let attempt = 0; attempt < (input.maxAttempts ?? 12); attempt++) {
 		signal?.throwIfAborted();
@@ -80,6 +88,7 @@ export async function appendOperation<State>(input: {
 		if (existing) {
 			if (!input.matches(existing))
 				throw new StreamError("operation_conflict", "This operation key was already used for a different request.");
+			streamMetric("append.duration_ms", performance.now() - started);
 			return existing;
 		}
 		// Once replay passes an unresolved attempt's position, its conditional append cannot land there.
@@ -95,14 +104,18 @@ export async function appendOperation<State>(input: {
 			const committed = replica.inspect(input.lookup);
 			if (!committed || !input.matches(committed))
 				throw new StreamError("stream_format_error", "Committed operation is missing from replay.", 503);
+			streamMetric("append.duration_ms", performance.now() - started);
 			return committed;
 		} catch (error) {
-			if (error instanceof StreamError) throw error;
+			if (error instanceof StreamError || (error instanceof S2Error && error.status < 500 && error.status !== 429))
+				throw error;
 			if (error instanceof AppendPositionMismatch) {
+				streamMetric("append.cas_conflict", 1);
 				prepared = undefined;
 				continue;
 			}
 			signal?.throwIfAborted();
+			streamMetric("append.ambiguous_failure", 1);
 			// Preserve bytes and expected position for an ambiguous retry. Replay always happens first.
 			if (attempt + 1 >= (input.maxAttempts ?? 12)) throw error;
 			await new Promise<void>((resolve) => setTimeout(resolve, Math.min(50 * 2 ** attempt, 1000)));

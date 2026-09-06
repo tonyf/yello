@@ -11,6 +11,10 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 	args: {
 		chat: { type: "positional", required: true, description: "Chat ID" },
 		message: { type: "positional", required: false, multiple: true, description: "Message text" },
+		"idempotency-key": {
+			type: "string",
+			description: "Stable operation key to reuse when retrying the same message",
+		},
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags, rest }) => {
@@ -20,9 +24,29 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 		}
 
 		return withAgentRuntime(async (runtime) => {
-			const result = await runtime.api.sendMessage(flags.chat, content, crypto.randomUUID());
+			const key = flags["idempotency-key"] ?? crypto.randomUUID();
+			let result: Awaited<ReturnType<typeof runtime.api.sendMessage>>;
+			try {
+				result = await runtime.api.sendMessage(flags.chat, content, key);
+			} catch (error) {
+				if (error instanceof CliError)
+					throw new CliError(
+						`${error.message} Retry the same message with --idempotency-key ${key}.`,
+						error.code,
+						error.status,
+						{ cause: error.details, idempotencyKey: key },
+						error.requestId,
+						error.retryAfterSeconds,
+					);
+				throw new CliError(
+					`The send outcome is unavailable. Retry the same message with --idempotency-key ${key}.`,
+					"send_outcome_uncertain",
+					503,
+					{ idempotencyKey: key },
+				);
+			}
 			if (!flags.pretty) {
-				return printSuccess("chats.send", result, runtimeMeta(runtime));
+				return printSuccess("chats.send", { ...result, idempotencyKey: key }, runtimeMeta(runtime));
 			}
 			console.log(`${green("✓")} Sent message ${bold(result.message.clientMessageId)} to chat ${flags.chat}.`);
 		});

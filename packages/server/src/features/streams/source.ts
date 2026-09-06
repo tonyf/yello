@@ -29,7 +29,7 @@ export async function provisionConversationSource(row: SourceRow, basin: S2Basin
 	await db.update(conversationSource).set({ provisionedAt: new Date() }).where(eq(conversationSource.id, row.id));
 }
 export function assertSourceMode(row: SourceRow, mode: "legacy" | "s2") {
-	if (row.mode !== mode)
+	if (row.mode !== mode || (mode === "s2" && row.importId !== null && row.importManifestSeqNum === null))
 		throw new StreamError(
 			"stream_migration_required",
 			row.mode === "migrating"

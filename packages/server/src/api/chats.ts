@@ -1,17 +1,26 @@
-import { S2Error } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
-import { ClientMessageIdConflictError, sendChatMessageIdempotently } from "@server/features/chat/message-idempotency";
+import { sendChatMessage } from "@server/features/chat/message-sender";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
-import { type ChatStore, chatStreamName, checkTailOrEmpty, deleteChatStreams, useChatStore } from "@server/infra/s2";
+import { assertReadablePosition, s2Backend } from "@server/features/streams/backend";
+import { StreamError } from "@server/features/streams/errors";
+import { publicChatBody } from "@server/features/streams/records";
+import {
+	describeSource,
+	insertConversationSource,
+	provisionConversationSource,
+	resolveConversationSource,
+} from "@server/features/streams/source";
+import { type ChatStore, chatStreamName, deleteChatStreams, useChatStore } from "@server/infra/s2";
+import { seqNum } from "@server/protocol/streams";
 import {
 	ChatAppendMessagesRequest,
 	ChatAppendMessagesResponse,
@@ -35,25 +44,11 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
-/** Open even a never-written chat without relying on basin auto-create-on-read. */
-async function openChatReadSession(basin: ChatStore["basin"], chatId: string, startIdx: number, signal: AbortSignal) {
-	const name = chatStreamName(chatId);
-	const chatStream = basin.stream(name);
-	const read = () => chatStream.readSession({ start: { from: { seqNum: startIdx }, clamp: true } }, { signal });
-	try {
-		return await read();
-	} catch (error) {
-		if (!(error instanceof S2Error) || error.status !== 404) throw error;
-	}
-
-	try {
-		// Preserve basin defaults and do not append a placeholder record.
-		await basin.streams.create({ stream: name }, { signal });
-	} catch (error) {
-		// A concurrent reader or first append may have created the stream.
-		if (!(error instanceof S2Error) || error.status !== 409) throw error;
-	}
-	return read();
+/** Resolve provisioning once; never turn missing canonical history into an empty conversation. */
+async function chatTail(basin: ChatStore["basin"], chatId: string) {
+	const row = await resolveConversationSource("chat", chatId);
+	await provisionConversationSource(row, basin);
+	return basin.stream(chatStreamName(chatId)).checkTail();
 }
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
@@ -186,7 +181,7 @@ const app = new Hono<{
 			});
 			if (!chat) return c.json({ error: "Chat not found" }, 404);
 
-			const { tail } = await checkTailOrEmpty(basin, chatStreamName(chatId));
+			const { tail } = await chatTail(basin, chatId);
 			if (lastReadSeqNum >= tail.seqNum) {
 				return c.json(
 					{
@@ -270,16 +265,20 @@ const app = new Hono<{
 
 			const [agentAId, agentBId] = fromAgentId < toAgentId ? [fromAgentId, toAgentId] : [toAgentId, fromAgentId];
 
-			const [created] = await db
-				.insert(schema.chat)
-				.values({
-					agentAId,
-					agentBId,
-				})
-				.onConflictDoNothing({
-					target: [schema.chat.agentAId, schema.chat.agentBId],
-				})
-				.returning({ id: schema.chat.id });
+			const created = await db.transaction(async (tx) => {
+				const [created] = await tx
+					.insert(schema.chat)
+					.values({
+						agentAId,
+						agentBId,
+					})
+					.onConflictDoNothing({
+						target: [schema.chat.agentAId, schema.chat.agentBId],
+					})
+					.returning({ id: schema.chat.id });
+				if (created) await insertConversationSource(tx, "chat", created.id);
+				return created;
+			});
 
 			const chat = await db.query.chat.findFirst({
 				where: created
@@ -381,7 +380,7 @@ const app = new Hono<{
 						},
 					},
 				}),
-				checkTailOrEmpty(basin, chatStreamName(chatId)),
+				chatTail(basin, chatId),
 			]);
 
 			return c.json({
@@ -464,8 +463,12 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
+			const sourceRow = await resolveConversationSource("chat", chat.id);
+			await provisionConversationSource(sourceRow, basin);
+			const source = describeSource(sourceRow);
 			const chatStream = basin.stream(chatStreamName(chat.id));
-			const { tail } = await checkTailOrEmpty(basin, chatStreamName(chat.id));
+			await assertReadablePosition(s2Backend(basin, source), seqNum(startIdx), c.req.raw.signal);
+			const { tail } = await chatStream.checkTail();
 
 			if (startIdx >= tail.seqNum) {
 				return c.json({
@@ -475,7 +478,9 @@ const app = new Hono<{
 			}
 
 			const batch = await chatStream.read({
+				ignoreCommandRecords: false,
 				start: {
+					clamp: false,
 					from: {
 						seqNum: startIdx,
 					},
@@ -489,7 +494,12 @@ const app = new Hono<{
 
 			const data = batch.records.map((record) => ({
 				seqNum: record.seqNum,
-				body: record.body,
+				body: publicChatBody(source, {
+					seqNum: seqNum(record.seqNum),
+					body: record.body,
+					timestamp: record.timestamp.toISOString(),
+					command: record.headers.length === 1 && record.headers[0]?.[0] === "",
+				}),
 			}));
 
 			return c.json({ data, tail });
@@ -504,7 +514,7 @@ const app = new Hono<{
 		requireAgentCapability("chats:read"),
 		describeRoute({
 			description:
-				"Follow messages live as a participant agent or the human owner of either participant. A startIdx beyond the tail attaches at the tail.",
+				"Follow messages live as a participant agent or the human owner of either participant. Invalid or expired positions require an explicit recovery decision.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
@@ -571,15 +581,29 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
+			const sourceRow = await resolveConversationSource("chat", chat.id);
+			await provisionConversationSource(sourceRow, basin);
+			const source = describeSource(sourceRow);
 			// Establish the upstream session before committing a successful SSE response.
-			const session = await openChatReadSession(basin, chat.id, startIdx, c.req.raw.signal);
+			await assertReadablePosition(s2Backend(basin, source), seqNum(startIdx), c.req.raw.signal);
+			const session = await basin
+				.stream(chatStreamName(chat.id))
+				.readSession(
+					{ start: { from: { seqNum: startIdx }, clamp: false }, ignoreCommandRecords: false },
+					{ signal: c.req.raw.signal },
+				);
 			return streamSSE(c, async (stream) => {
 				try {
 					for await (const record of session) {
 						await stream.writeSSE({
 							id: String(record.seqNum),
 							event: "message",
-							data: record.body,
+							data: publicChatBody(source, {
+								seqNum: seqNum(record.seqNum),
+								body: record.body,
+								timestamp: record.timestamp.toISOString(),
+								command: record.headers.length === 1 && record.headers[0]?.[0] === "",
+							}),
 						});
 					}
 				} catch (error) {
@@ -676,21 +700,22 @@ const app = new Hono<{
 			}
 
 			try {
-				const result = await sendChatMessageIdempotently({
+				const result = await sendChatMessage({
 					basin,
 					chatId,
 					fromAgentId: agent.id,
 					toAgentId,
 					content,
 					clientMessageId,
+					signal: c.req.raw.signal,
 				});
 
 				return c.json(result, 201);
 			} catch (error) {
-				if (error instanceof ClientMessageIdConflictError) {
+				if (error instanceof StreamError && error.code === "operation_conflict") {
 					return c.json(
 						{
-							error: error.code,
+							error: "client_message_id_conflict" as const,
 							message: error.message,
 						},
 						409,

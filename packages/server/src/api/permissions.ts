@@ -4,6 +4,7 @@ import * as schema from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { committedGrantProof } from "@server/features/chat/grant-proof";
 import { appendDataSharingEvent } from "@server/features/data-sharing/events";
 import { getRecipientGrantCiphertext, getSenderGrantCiphertext } from "@server/features/data-sharing/grant-reveals";
 import { resolveCategoryModes } from "@server/features/data-sharing/pii";
@@ -12,6 +13,7 @@ import {
 	decidePermissionRequest,
 	permissionRequestSelection,
 } from "@server/features/data-sharing/requests";
+import { createS2Basin } from "@server/infra/s2";
 import { decryptSecret } from "@server/infra/secret-encryption";
 import { ChatIdParam } from "@server/schemas/chats";
 import {
@@ -930,11 +932,26 @@ const app = new Hono<{
 
 					const isRecipient = agent ? agent.id === grant.toAgentId : toUserId === user.id;
 
-					const ciphertext = isSender
-						? getSenderGrantCiphertext(grant.encryptedValue)
-						: isRecipient && grant.revokedAt === null
-							? getRecipientGrantCiphertext(grant.encryptedValue)
+					let ciphertext = isSender ? getSenderGrantCiphertext(grant.encryptedValue) : null;
+					if (!isSender && isRecipient && grant.revokedAt === null) {
+						const proof = await committedGrantProof(createS2Basin(), { ...grant, chatId });
+						// S2 I/O may take time: revocation is checked again immediately before decryption.
+						const current = proof
+							? await db.query.chatShareGrant.findFirst({ where: { id: { eq: grant.id } } })
 							: null;
+						if (
+							current &&
+							current.revokedAt === null &&
+							current.chatId === chatId &&
+							current.fromAgentId === grant.fromAgentId &&
+							current.toAgentId === grant.toAgentId
+						) {
+							ciphertext =
+								proof !== "legacy"
+									? getSenderGrantCiphertext(current.encryptedValue)
+									: getRecipientGrantCiphertext(current.encryptedValue);
+						}
+					}
 
 					const { encryptedValue: _, ...response } = grant;
 

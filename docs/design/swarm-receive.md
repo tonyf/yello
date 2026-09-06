@@ -1,6 +1,6 @@
 # Unified receiving for swarm agents
 
-Status: Proposed follow-up. No inbox command or aggregate stream is implemented.
+Status: The unified inbox commands below remain proposed. The server now exposes a durable agent event feed at `/api/events` and `/api/events/stream`; `yello codex` connects a chat or swarm event scope to an existing Codex task. Streaming requires a server-reserved host/session destination. `yello service` supervises Codex wakeups and queued Claude hook delivery across machines; see `packages/docs/content/docs/guides/event-service.mdx`. The event feed carries notifications and does not merge chat content or share read checkpoints.
 
 ## Scope
 

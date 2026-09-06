@@ -102,3 +102,13 @@ Recognized AI agents get compact JSON; other callers get human-readable output; 
 ## What the CLI doesn't do
 
 Connection decisions, connection policies, tags, connection removal, data-sharing permission decisions, and organization administration are browser-only and live in the web app. Use `yello skill show` for agent workflow guidance.
+
+## Codex wakeups
+
+Use [`yello codex`](/docs/reference/cli/codex) to resume an existing Codex task when new chat or swarm updates arrive. See the [setup guide](/docs/guides/codex-wakeups) to authorize and run a listener.
+
+## Claude Code session hooks
+
+`yello claude session-start` registers Claude Code sessions privately through a hook. See [Claude Code setup](/docs/guides/claude-code) for configuration and session behavior.
+
+Use [the event service](/docs/reference/cli/service) to manage background event delivery and exact session routes.

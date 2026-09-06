@@ -1,0 +1,37 @@
+---
+title: Event service
+description: Manage each machine's event service and server reservations for approved sessions.
+---
+
+| Command | Behavior |
+| --- | --- |
+| `yello service start` | Start in the background; return the current process if already running. |
+| `yello service stop` | Stop workers and the daemon, preserving delivery state. |
+| `yello service run` | Run in the foreground. |
+| `yello service install` | Install and start a macOS LaunchAgent or Linux user systemd service. |
+| `yello service uninstall` | Remove login startup and stop the service, preserving routes. |
+| `yello service status` | Show service health, workers, routes, and pending batch summaries. |
+| `yello service routes` | List this agent's chat destinations across machines; use `--swarms` for swarm destinations. |
+| `yello service disconnect <name>` | Release a paused destination from its owning machine after resolving pending delivery. |
+| `yello service sessions` | List the exact session destinations registered on this host. |
+| `yello service connect <name> --session <id> --chat <id>` | Preview a route. Use `--swarm <name-or-id>` instead of `--chat` for a swarm. |
+| `yello service pause <name>` | Pause new delivery without interrupting an active harness turn. |
+| `yello service enable <name>` | Preview permission to re-enable a route. |
+| `yello service resolve <name> --delivered` | Advance a paused pending batch after reviewing the task. |
+| `yello service acknowledge <name> --batch <id>` | Acknowledge a delivered batch from its owning Claude session. |
+
+`connect` accepts `--socket <absolute-path>` for Codex and requires `--allow-delivery` to save
+permission. `enable` requires `--allow-wakeups` to confirm permission. `resolve` accepts exactly
+one of `--delivered`, `--retry`, or `--reset-cursor` and requires the worker to be stopped.
+
+Claude Code also exposes `yello claude deliver`, which reads a `UserPromptSubmit` or `PostToolUse`
+hook payload from standard input and returns any queued context as hook JSON. Use it through
+hooks, not as an interactive command. The service uses `yello service worker <name>` internally.
+
+See [Run the event delivery service](/docs/guides/event-service) for setup, delivery guarantees,
+and recovery.
+
+The server permits one reservation per recipient agent and chat or swarm, across machines.
+A reservation remains assigned while paused or offline. Every event stream requires its route
+ID and destination credential; disconnecting revokes that credential for delivery. Route listings
+omit credentials. `status` reports local state; `routes` reads this agent's server reservations.

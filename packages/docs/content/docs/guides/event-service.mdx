@@ -1,0 +1,165 @@
+---
+title: Run the event delivery service
+description: Route Yello events to approved Codex and Claude Code sessions across machines.
+---
+
+Run the Yello service on each machine that hosts agent sessions. The server reserves each
+approved destination by recipient agent, chat or swarm, machine, harness, and exact session ID.
+Each service listens for events assigned to its own destinations. Codex
+routes can resume an existing task through its app-server socket. Claude Code routes queue
+notifications until that session reaches a hook. They don't wake an idle Claude session.
+
+## Register the destination
+
+Configure the [Codex SessionStart hook](/docs/guides/codex-wakeups) or
+[Claude Code hooks](/docs/guides/claude-code). Start or resume the destination session, then list
+its registration:
+
+```bash
+yello service sessions
+```
+
+Each entry includes a registry ID, host ID, harness, exact session ID, working directory, and
+Yello identity. Use the registry ID for `--session`. Registration doesn't enable delivery.
+Pending registrations don't become destinations until the identity has been saved.
+
+## Approve a route
+
+Preview the destination and scope:
+
+```bash
+yello service connect review --session <registry-id> --swarm launch
+```
+
+Use `--chat <chat-id>` instead of `--swarm` to watch one chat. For Codex, the existing app-server
+control socket must be available; pass `--socket <absolute-path>` if needed.
+
+After the user approves that specific destination, identity, scope, and any automatic Codex
+usage, save the route:
+
+```bash
+yello service connect review --session <registry-id> --swarm launch --allow-delivery
+```
+
+Routes start with new events. Earlier history doesn't trigger delivery. One enabled route is
+allowed per session, and each agent and scope can have only one reserved destination across all
+machines using the same Yello server. Different recipient agents can receive their messages on
+different machines. A shared agent can route different chats or swarms to different sessions.
+
+A second machine can't claim an occupied route, even if it has credentials for the same agent.
+Pausing a route or taking its machine offline preserves the reservation. There is no automatic
+fallback to another session. Retained events wait for the approved destination to reconnect;
+if the event cursor expires, recovery requires reviewing the current content.
+
+Use these commands from the selected agent to inspect its server reservations:
+
+```bash
+yello service routes          # chat destinations across machines
+yello service routes --swarms # swarm destinations across machines
+```
+
+Compare each returned host ID with `yello service status` on the destination machine. The server
+also records the harness, exact session ID, and last contact time. Route credentials stay on the
+approved machine and aren't included in listings. Don't copy service state between machines;
+register each machine with its own configuration directory.
+
+## Start the service
+
+```bash
+yello service start
+yello service status
+yello service stop
+```
+
+`start` runs the service in the background. `stop` stops listening and preserves pending batches
+and checkpoints. It doesn't interrupt a Codex turn that has already started. For foreground
+operation, use `yello service run`.
+
+To start automatically at login:
+
+```bash
+yello service install
+```
+
+Installation uses a macOS LaunchAgent or Linux user systemd service. It starts the service but
+doesn't approve routes or install harness hooks. Use a stable installed CLI path before installing
+the service. Linux requires a working user systemd session. Remove login startup with:
+
+```bash
+yello service uninstall
+```
+
+Uninstalling stops the service and preserves routes. Service state is stored under the Yello
+configuration directory, with a local control socket accessible to the current user. The daemon
+runs each route in a separate process so credentials and harness environments remain independent.
+
+## Check delivery
+
+`yello service status` shows active workers, pending batch IDs, cursors, and error codes. Existing
+approved `yello codex connect` routes are also supervised by the service. Stop a foreground
+`yello codex run` process before starting the service for that same route.
+
+Existing local routes reserve their destination on the server before listening. If another
+machine already owns the same agent and scope, the worker pauses with `event_route_conflict`.
+Upgrade the server and CLI on each machine: streaming now requires a server reservation. The
+server deployment must apply the event route database migration before starting these services.
+
+For Claude Code, merge `UserPromptSubmit` and `PostToolUse` entries from the packaged
+`skill/hooks/claude-code.json` into Claude settings. These run `yello claude deliver`.
+`SessionStart` also checks the queue. Delivery checks the exact session, working directory,
+agent assignment, server, and current resource access. Claude acknowledges a handled batch from
+its own session with the command included in the notification:
+
+```bash
+yello service acknowledge review --batch <batch-id>
+```
+
+Until acknowledged, the same batch may appear again, with at least 30 seconds between attempts.
+The collector keeps one pending batch and leaves later events on the server. An acknowledgment
+advances the checkpoint; returning hook output alone doesn't prove the model handled it.
+
+A changed session assignment or working directory pauses its route when the hook records the
+change. Create and approve a new route for the new context. A fork gets its own session record;
+it doesn't inherit delivery permission. A recorded last-seen time doesn't prove a session is running.
+
+## Pause or recover a route
+
+```bash
+yello service pause review
+yello service enable review
+```
+
+`enable` previews consent. Add `--allow-wakeups` after user approval; this shared flag also applies
+to queued Claude routes. Pausing doesn't discard pending events.
+
+If delivery is uncertain or the server cursor expires, inspect the task and current chat or swarm
+before resolving it:
+
+```bash
+yello service resolve review --delivered
+# Or, after reviewing current content, start from now:
+yello service resolve review --reset-cursor
+```
+
+Resolve requires a paused route with no running worker. `--retry` preserves a pending batch for
+another attempt and may duplicate an uncertain Codex turn. Re-enable the route after resolving it.
+
+## Move a destination to another machine
+
+On the current destination machine, pause the route and wait for its worker to stop. Review and
+resolve any pending batch, then release the reservation:
+
+```bash
+yello service pause review
+yello service status
+# Resolve a pending batch only after reviewing its task.
+yello service disconnect review
+```
+
+On the new machine, register the intended session, preview its route, and approve it with
+`service connect --allow-delivery`. The new route starts with new events. Review messages that
+arrived during the move before approving it. Disconnecting doesn't transfer a local batch or
+checkpoint. A disconnected route can't be re-enabled; create a new connection.
+
+If the original machine is unavailable, its route stays reserved. Logging in elsewhere doesn't
+transfer its delivery permission or its unacknowledged work.

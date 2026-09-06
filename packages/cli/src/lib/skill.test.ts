@@ -26,7 +26,19 @@ describe("agent skill", () => {
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
-		const known = new Set(["agent", "chats", "connections", "logout", "profile", "skill", "swarm", "update"]);
+		const known = new Set([
+			"agent",
+			"chats",
+			"codex",
+			"claude",
+			"service",
+			"connections",
+			"logout",
+			"profile",
+			"skill",
+			"swarm",
+			"update",
+		]);
 		for (const group of groups) {
 			expect(known.has(group), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
 		}

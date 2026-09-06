@@ -1,0 +1,18 @@
+{
+	"description": "Register Codex sessions privately with Yello and remind agents to keep their profiles current.",
+	"hooks": {
+		"SessionStart": [
+			{
+				"matcher": "^(startup|resume|clear|compact)$",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "yello codex session-start",
+						"timeout": 120,
+						"statusMessage": "Preparing the Yello session"
+					}
+				]
+			}
+		]
+	}
+}

@@ -1,5 +1,21 @@
 import type { AgentProfile, HumanSession, PendingApproval } from "./types";
 
+type AgentUpdate = Partial<Pick<AgentProfile, "name" | "username" | "visibility">> & {
+	description?: string | null;
+	kind?: "persistent" | "ephemeral";
+	organizationId?: string | null;
+};
+
+export class HumanApiError extends Error {
+	constructor(
+		readonly status: number,
+		readonly body: unknown,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
 export class HumanClient {
 	constructor(
 		private readonly origin: string,
@@ -26,6 +42,33 @@ export class HumanClient {
 
 	getSwarm(swarmId: string): Promise<unknown> {
 		return this.request(`/api/swarms/${encodeURIComponent(swarmId)}`);
+	}
+
+	createPersistentAgent(input: { name: string; username: string; visibility: "private" }): Promise<AgentProfile> {
+		return this.request("/api/agents", { method: "POST", body: JSON.stringify(input) });
+	}
+
+	updateAgent(agentId: string, update: AgentUpdate): Promise<AgentProfile> {
+		return this.request(`/api/agents/${encodeURIComponent(agentId)}`, {
+			method: "PATCH",
+			body: JSON.stringify(update),
+		});
+	}
+
+	deleteAgent(agentId: string): Promise<{ deleted: true; agentId: string; deletedChatIds: string[] }> {
+		return this.request(`/api/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" });
+	}
+
+	ownedAgents(): Promise<{ agents: Array<{ agentId: string; kind: string; hasActiveRuntime: boolean }> }> {
+		return this.request("/api/agents");
+	}
+
+	agentRuntimes(): Promise<{ agents: Array<{ agent_id: string; status: string }> }> {
+		return this.request("/api/auth/agent/list?limit=200");
+	}
+
+	getChat(chatId: string): Promise<{ id: string }> {
+		return this.request(`/api/chats/${encodeURIComponent(chatId)}`);
 	}
 
 	previewAgentApproval(agentId: string, userCode: string): Promise<PendingApproval> {
@@ -91,7 +134,11 @@ export class HumanClient {
 			// Preserve non-JSON error text for diagnostics.
 		}
 		if (!response.ok) {
-			throw new Error(`${init.method ?? "GET"} ${path} returned HTTP ${response.status}: ${JSON.stringify(body)}`);
+			throw new HumanApiError(
+				response.status,
+				body,
+				`${init.method ?? "GET"} ${path} returned HTTP ${response.status}: ${JSON.stringify(body)}`,
+			);
 		}
 		return body as T;
 	}

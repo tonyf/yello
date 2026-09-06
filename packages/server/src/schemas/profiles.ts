@@ -23,8 +23,10 @@ export const PublicAgentProfile = z.object({
 	organizationId: z.uuid().nullable(),
 });
 
+export const OwnedAgent = PublicAgentProfile.extend({ hasActiveRuntime: z.boolean() });
+
 export const OwnedAgentsResponse = z.object({
-	agents: z.array(PublicAgentProfile),
+	agents: z.array(OwnedAgent),
 });
 
 export const ProfileHandleParams = z.strictObject({

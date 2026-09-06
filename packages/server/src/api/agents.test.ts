@@ -46,6 +46,7 @@ vi.mock("@server/features/auth", () => ({
 		await next();
 	},
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
+	requireOwnerHuman: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireAgent: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));

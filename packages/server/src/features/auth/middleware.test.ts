@@ -74,6 +74,41 @@ describe("agent profile resolution", () => {
 		expect(await response.json()).toEqual({ agentId: profileId });
 	});
 
+	for (const method of ["PATCH", "DELETE"]) {
+		it.each([
+			"runtime",
+			"unbound runtime",
+			"host",
+		])(`rejects %s credentials with 403 for owner ${method}`, async (credential) => {
+			// Agent Auth's /agent/session returns null for a host JWT. Host
+			// credentials also do not create a Better Auth human session.
+			if (credential === "host") mocks.getAgentSession.mockResolvedValue(null);
+			if (credential === "runtime") mocks.agentProfileFindFirst.mockResolvedValue({ id: profileId });
+			const app = new Hono<{ Variables: AuthType }>().use("*", setupAuth).route("/agents", agentRoutes);
+			const response = await app.request(`/agents/${profileId}`, {
+				method,
+				headers: { authorization: `Bearer ${credential}-credential`, "content-type": "application/json" },
+				...(method === "PATCH" ? { body: JSON.stringify({ name: "Forbidden change" }) } : {}),
+			});
+			expect(response.status).toBe(403);
+			expect(await response.json()).toEqual({
+				error: "human_required",
+				message: "Only human owners can manage agents",
+			});
+			expect(mocks.agentProfileFindFirst).not.toHaveBeenCalled();
+		});
+		it(`keeps anonymous owner ${method} requests unauthorized`, async () => {
+			mocks.getAgentSession.mockResolvedValue(null);
+			const app = new Hono<{ Variables: AuthType }>().use("*", setupAuth).route("/agents", agentRoutes);
+			const response = await app.request(`/agents/${profileId}`, {
+				method,
+				headers: { "content-type": "application/json" },
+				...(method === "PATCH" ? { body: "{}" } : {}),
+			});
+			expect(response.status).toBe(401);
+		});
+	}
+
 	for (const path of ["", "/ephemeral", "/ephemeral/bootstrap", `/${profileId}/bind`]) {
 		it(`rejects agent credentials at the human-only provisioning route ${path}`, async () => {
 			mocks.agentProfileFindFirst.mockResolvedValue({ id: profileId });

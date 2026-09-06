@@ -5,6 +5,8 @@ import type { api } from "./api-client";
 type RpcClient = typeof api;
 
 export type AgentLifecycle = InferResponseType<RpcClient["agents"]["$post"], 201>;
+export type UpdateAgentRequest = InferRequestType<RpcClient["agents"][":agentId"]["$patch"]>["json"];
+export type DeleteAgentResponse = InferResponseType<RpcClient["agents"][":agentId"]["$delete"], 200>;
 export type OwnedAgentsResponse = InferResponseType<RpcClient["agents"]["$get"], 200>;
 export type UserProfileResponse = InferResponseType<RpcClient["profiles"][":handle"]["$get"], 200>;
 export type AgentProfileResponse = InferResponseType<RpcClient["profiles"][":handle"][":username"]["$get"], 200>;

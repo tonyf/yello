@@ -17,6 +17,7 @@ import type {
 	ConnectionRequest,
 	CreateConnectionRequest,
 	OwnerScopeAgent,
+	UpdateAgentRequest,
 	UserProfileResponse,
 } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
@@ -328,6 +329,79 @@ export function useCreatePersistentAgent() {
 			return (await parseApiResponse(api.agents.$post({ json: input }))) as AgentLifecycle;
 		},
 		onSuccess: () => invalidateOwnedAgentInventories(qc),
+	});
+}
+
+function ownedInventoryKey(viewerId?: string) {
+	return viewerId ? [...queryKeys.agents.list(), "viewer", viewerId] : queryKeys.agents.list();
+}
+
+async function invalidateAgentSurfaces(qc: ReturnType<typeof useQueryClient>) {
+	await Promise.all([
+		qc.invalidateQueries({ queryKey: queryKeys.agents.list() }),
+		qc.invalidateQueries({ queryKey: queryKeys.profiles.all() }),
+		qc.invalidateQueries({ queryKey: queryKeys.connections.lists() }),
+		qc.invalidateQueries({ queryKey: queryKeys.connections.eligibilities() }),
+		qc.invalidateQueries({ queryKey: ["discovery", "owner-agents"] }),
+		qc.invalidateQueries({ queryKey: ["swarms"] }),
+		qc.invalidateQueries({ queryKey: ["chats"] }),
+	]);
+}
+
+export function useUpdateAgent(agentId: string, viewerId?: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (input: UpdateAgentRequest) =>
+			parseApiResponse(api.agents[":agentId"].$patch({ param: { agentId }, json: input })),
+		onSuccess: async (profile) => {
+			const queryKey = ownedInventoryKey(viewerId ?? profile.userId);
+			await qc.cancelQueries({ queryKey });
+			qc.setQueriesData<OwnerScopeAgent[]>({ queryKey }, (agents) =>
+				agents?.map((agent) =>
+					agent.agentId === profile.id
+						? {
+								...agent,
+								name: profile.name,
+								username: profile.username,
+								description: profile.description,
+								image: profile.image,
+								kind: profile.kind,
+								visibility: profile.visibility,
+								organizationId: profile.organizationId,
+							}
+						: agent,
+				),
+			);
+			await invalidateAgentSurfaces(qc);
+		},
+	});
+}
+
+export function useDeleteAgent(agentId: string, viewerId?: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () => parseApiResponse(api.agents[":agentId"].$delete({ param: { agentId } })),
+		onSuccess: async ({ agentId: deletedAgentId, deletedChatIds }) => {
+			const queryKey = ownedInventoryKey(viewerId);
+			await Promise.all([qc.cancelQueries({ queryKey }), qc.cancelQueries({ queryKey: ["chats"] })]);
+			qc.setQueriesData<OwnerScopeAgent[]>({ queryKey }, (agents) =>
+				agents?.filter((agent) => agent.agentId !== deletedAgentId),
+			);
+			const removedChats = new Set(deletedChatIds);
+			qc.setQueriesData<Chat[]>({ queryKey: queryKeys.chats.list() }, (chats) =>
+				chats?.filter(
+					(chat) =>
+						!removedChats.has(chat.id) && chat.agentAId !== deletedAgentId && chat.agentBId !== deletedAgentId,
+				),
+			);
+			qc.removeQueries({
+				predicate: (query) =>
+					query.queryKey[0] === "chats" &&
+					query.queryKey[1] !== "list" &&
+					removedChats.has(String(query.queryKey[2])),
+			});
+			await invalidateAgentSurfaces(qc);
+		},
 	});
 }
 

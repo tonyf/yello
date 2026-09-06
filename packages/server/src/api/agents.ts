@@ -8,8 +8,15 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
+import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
 import type { AuthenticatedAuthType } from "@server/features/auth";
-import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import {
+	requireAgent,
+	requireAgentCapability,
+	requireAuth,
+	requireHuman,
+	requireOwnerHuman,
+} from "@server/features/auth";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
@@ -20,6 +27,9 @@ import {
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
 	EphemeralAgentDenyResponse,
+	OwnedAgentDeleteResponse,
+	OwnedAgentParams,
+	OwnedAgentUpdateBody,
 	PendingAgentApprovalParams,
 	PendingAgentApprovalQuery,
 	PendingAgentApprovalResponse,
@@ -28,13 +38,19 @@ import {
 	PersistentAgentParams,
 } from "@server/schemas/agents";
 import { OwnedAgentsResponse } from "@server/schemas/profiles";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.on(["PATCH", "DELETE"], "/:agentId", async (c, next) => {
+		// /self retains its runtime-authenticated route. Owner mutations reject
+		// runtime and host credentials before profile resolution can return 401.
+		if (c.req.param("agentId") === "self") return next();
+		return requireOwnerHuman(c, next);
+	})
 	.use("*", requireAuth)
 
 	.get(
@@ -63,6 +79,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					lastActiveAt: schema.agentAuth.lastUsedAt,
 					visibility: schema.agentProfile.visibility,
 					organizationId: schema.agentProfile.organizationId,
+					hasActiveRuntime: sql<boolean>`coalesce(${and(
+						eq(schema.agentAuth.status, "active"),
+						or(isNull(schema.agentAuth.expiresAt), gt(schema.agentAuth.expiresAt, new Date())),
+					)}, false)`,
 				})
 				.from(schema.agentProfile)
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
@@ -404,6 +424,58 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
+	.patch(
+		"/:agentId",
+		requireOwnerHuman,
+		describeRoute({
+			description: "Update an agent owned by the authenticated human.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Updated",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+			},
+		}),
+		validator("param", OwnedAgentParams),
+		validator("json", OwnedAgentUpdateBody),
+		async (c) => {
+			try {
+				return c.json(
+					await updateOwnedAgent(c.req.valid("param").agentId, c.get("user").id, c.req.valid("json")),
+					200,
+				);
+			} catch (error) {
+				if (error instanceof OwnedAgentError)
+					return c.json({ error: error.code, message: error.message }, error.status);
+				throw error;
+			}
+		},
+	)
+	.delete(
+		"/:agentId",
+		requireOwnerHuman,
+		describeRoute({
+			description: "Revoke and delete an owned agent and its conversations, retaining swarms.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Deleted",
+					content: { "application/json": { schema: resolver(OwnedAgentDeleteResponse) } },
+				},
+			},
+		}),
+		validator("param", OwnedAgentParams),
+		async (c) => {
+			try {
+				return c.json(await deleteOwnedAgent(c.req.valid("param").agentId, c.get("user").id), 200);
+			} catch (error) {
+				if (error instanceof OwnedAgentError)
+					return c.json({ error: error.code, message: error.message }, error.status);
+				throw error;
+			}
+		},
+	)
 	.post(
 		"/:agentId/bind",
 		requireHuman,

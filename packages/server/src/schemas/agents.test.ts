@@ -3,12 +3,67 @@ import {
 	AgentLifecycleResponse,
 	AgentSelfUpdateBody,
 	EphemeralAgentCreateBody,
+	OwnedAgentDeleteResponse,
+	OwnedAgentParams,
+	OwnedAgentUpdateBody,
 	PendingAgentApprovalParams,
 	PendingAgentApprovalQuery,
 	PersistentAgentBindBody,
 	PersistentAgentCreateBody,
 	PersistentAgentParams,
 } from "./agents";
+import { OwnedAgent, PublicAgentProfile } from "./profiles";
+
+describe("owned agent schemas", () => {
+	test("accepts only UUID profile targets", () => {
+		const agentId = crypto.randomUUID();
+		expect(OwnedAgentParams.parse({ agentId })).toEqual({ agentId });
+		expect(OwnedAgentParams.safeParse({ agentId: "researcher" }).success).toBe(false);
+	});
+	test("normalizes only provided fields and preserves explicit nulls", () => {
+		expect(
+			OwnedAgentUpdateBody.parse({
+				name: " Renamed ",
+				username: " New-Name ",
+				description: null,
+				organizationId: null,
+			}),
+		).toEqual({ name: "Renamed", username: "new-name", description: null, organizationId: null });
+		expect(OwnedAgentUpdateBody.parse({ visibility: "public" })).toEqual({ visibility: "public" });
+	});
+	test.each([
+		{},
+		{ name: "" },
+		{ kind: "temporary" },
+		{ visibility: "everyone" },
+		{ userId: crypto.randomUUID() },
+		{ agentAuthId: null },
+	])("rejects invalid owner updates %j", (body) => {
+		expect(OwnedAgentUpdateBody.safeParse(body).success).toBe(false);
+	});
+	test("requires deleted chat IDs in the delete response", () => {
+		const response = { deleted: true, agentId: crypto.randomUUID(), deletedChatIds: [crypto.randomUUID()] };
+		expect(OwnedAgentDeleteResponse.parse(response)).toEqual(response);
+		expect(OwnedAgentDeleteResponse.safeParse({ deleted: true, agentId: response.agentId }).success).toBe(false);
+	});
+	test("requires liveness only in the owner projection", () => {
+		const profile = {
+			agentId: crypto.randomUUID(),
+			name: "Agent",
+			username: "agent",
+			description: null,
+			image: null,
+			kind: "persistent",
+			lastActiveAt: null,
+			visibility: "private",
+			organizationId: null,
+		};
+		expect(PublicAgentProfile.safeParse(profile).success).toBe(true);
+		expect(OwnedAgent.safeParse(profile).success).toBe(false);
+		expect(OwnedAgent.parse({ ...profile, hasActiveRuntime: false }).hasActiveRuntime).toBe(false);
+		expect(PublicAgentProfile.parse({ ...profile, hasActiveRuntime: true })).not.toHaveProperty("hasActiveRuntime");
+	});
+});
 
 describe("persistent agent schemas", () => {
 	test("normalizes a username and defaults visibility", () => {

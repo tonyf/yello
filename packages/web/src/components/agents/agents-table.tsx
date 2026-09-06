@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { BotIcon } from "lucide-react";
-import { useIsMobile } from "@/hooks/use-mobile";
-import { Card, CardContent } from "@/components/ui/card";
 import { PageEmpty } from "@/components/page-empty";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { AgentActions } from "./agent-actions";
 import { AgentHandle } from "./agent-handle";
 import { AgentVisibilityBadge } from "./agent-visibility-badge";
 import type { Agent } from "./types";
@@ -34,16 +35,19 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 					<li key={agent.agentId}>
 						<Card size="sm">
 							<CardContent className="flex flex-col gap-3">
-								<Link
-									to="/dashboard/agents/$agentId"
-									params={{ agentId: agent.agentId }}
-									className="flex min-w-0 flex-col gap-1"
-								>
-									<span className="break-words font-medium">{agent.name}</span>
-									<span className="break-all text-xs text-muted-foreground">
-										<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
-									</span>
-								</Link>
+								<div className="flex items-start justify-between gap-2">
+									<Link
+										to="/dashboard/agents/$agentId"
+										params={{ agentId: agent.agentId }}
+										className="flex min-w-0 flex-col gap-1"
+									>
+										<span className="break-words font-medium">{agent.name}</span>
+										<span className="break-all text-xs text-muted-foreground">
+											<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
+										</span>
+									</Link>
+									<AgentActions agent={agent} />
+								</div>
 								{agent.description && <p className="text-sm text-muted-foreground">{agent.description}</p>}
 								<div className="flex flex-wrap gap-2">
 									<Badge variant="secondary" className="capitalize">
@@ -74,6 +78,9 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 						<TableHead className="w-28">Kind</TableHead>
 						<TableHead className="w-36">Visibility</TableHead>
 						<TableHead className="w-40">Last active</TableHead>
+						<TableHead className="w-14">
+							<span className="sr-only">Actions</span>
+						</TableHead>
 					</TableRow>
 				</TableHeader>
 				<TableBody>
@@ -120,6 +127,9 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 								) : (
 									<span className="text-muted-foreground">Never</span>
 								)}
+							</TableCell>
+							<TableCell>
+								<AgentActions agent={agent} />
 							</TableCell>
 						</TableRow>
 					))}

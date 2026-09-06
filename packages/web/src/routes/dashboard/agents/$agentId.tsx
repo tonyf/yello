@@ -1,5 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, BotIcon, LoaderIcon } from "lucide-react";
+import { AgentActions } from "@/components/agents/agent-actions";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -12,7 +13,8 @@ export const Route = createFileRoute("/dashboard/agents/$agentId")({
 	component: AgentDetailPage,
 });
 
-function AgentDetailPage() {
+export function AgentDetailPage() {
+	const navigate = useNavigate();
 	const { agentId } = Route.useParams();
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const ownerHandle = session?.user.username ?? undefined;
@@ -61,7 +63,7 @@ function AgentDetailPage() {
 				</Link>
 			</Button>
 			<Card>
-				<CardHeader className="flex-row items-start gap-4">
+				<CardHeader className="flex flex-row items-start gap-4">
 					<Avatar className="size-16">
 						{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
 						<AvatarFallback>
@@ -79,6 +81,12 @@ function AgentDetailPage() {
 							<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
 						</CardDescription>
 					</div>
+					<AgentActions
+						agent={agent}
+						onDeleted={() => {
+							void navigate({ to: "/dashboard/agents" });
+						}}
+					/>
 				</CardHeader>
 				<CardContent className="flex flex-col gap-4">
 					<p className="whitespace-pre-wrap text-sm text-muted-foreground">

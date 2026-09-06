@@ -77,6 +77,12 @@ export const requireAuth = createMiddleware<{
 	await next();
 });
 
+export const requireOwnerHuman = createMiddleware<{ Variables: AuthenticatedAuthType }>(async (c, next) => {
+	if (c.get("agentSession") || c.get("agent") || (!c.get("user") && c.req.header("authorization")))
+		return c.json({ error: "human_required", message: "Only human owners can manage agents" }, 403);
+	await next();
+});
+
 export const requireHuman = createMiddleware<{
 	Variables: HumanAuthType;
 }>(async (c, next) => {

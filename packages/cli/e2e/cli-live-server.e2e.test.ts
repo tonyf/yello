@@ -6,6 +6,7 @@ import { firstSseMessage, verifyDeliveredSignature } from "./support/chat-verifi
 import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
+import { exerciseOwnedAgentManagement } from "./support/owned-agent-management";
 import type { AgentProfile, CliResult, RunOptions } from "./support/types";
 
 const runE2E = process.env.YELLO_RUN_CLI_E2E === "1";
@@ -643,6 +644,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 		});
 
 		await exerciseSwarms(harness, aliceAgent);
+		await exerciseOwnedAgentManagement(harness, aliceAgent, bobAgent, chatId);
 
 		await harness.step("logout lifecycle", async () => {
 			for (const client of [harness.alice, harness.bob]) {

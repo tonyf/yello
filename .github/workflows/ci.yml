@@ -140,6 +140,16 @@ jobs:
           JSONB_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e
         run: bun packages/server/scripts/check-jsonb.ts
 
+      - name: Check owned agent transactions and concurrency
+        env:
+          PG_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_agent_bind_test
+          AGENT_BIND_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_agent_bind_test
+        run: |
+          bun -e 'const db = new Bun.SQL(process.env.PG_ADMIN_URL); await db`CREATE DATABASE yello_agent_bind_test`; await db.close();'
+          bun run --cwd packages/server db:migrate
+          bun run --cwd packages/server test:owned-agents:postgres
+
       - name: Run CLI live-server E2E
         env:
           YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e

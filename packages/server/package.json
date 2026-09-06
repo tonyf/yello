@@ -40,6 +40,7 @@
 		"lint": "bunx --bun @biomejs/biome lint src",
 		"test": "vitest run",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
+		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run src/features/agents/owned-agent-management.postgres.test.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},

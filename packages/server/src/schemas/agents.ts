@@ -25,6 +25,27 @@ export const AgentSelfUpdateBody = z
 		message: "At least one of name or description must be provided",
 	});
 
+export const OwnedAgentParams = z.strictObject({ agentId: AgentProfileId });
+
+export const OwnedAgentUpdateBody = z
+	.strictObject({
+		name: z.string().trim().min(1).max(100).optional(),
+		username: Username.optional(),
+		description: z.string().trim().max(1_000).nullable().optional(),
+		kind: z.enum(["persistent", "ephemeral"]).optional(),
+		visibility: AgentVisibility.optional(),
+		organizationId: z.uuid().nullable().optional(),
+	})
+	.refine((value) => Object.keys(value).length > 0, { message: "At least one field must be provided" });
+
+export type OwnedAgentUpdateBody = z.infer<typeof OwnedAgentUpdateBody>;
+
+export const OwnedAgentDeleteResponse = z.strictObject({
+	deleted: z.literal(true),
+	agentId: AgentProfileId,
+	deletedChatIds: z.array(z.uuid()),
+});
+
 export const PersistentAgentParams = z.strictObject({
 	agentId: z.union([AgentProfileId, Username]),
 });

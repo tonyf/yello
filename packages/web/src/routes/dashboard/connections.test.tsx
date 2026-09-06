@@ -297,6 +297,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 function ownedAgent(agentId = "owned-agent"): OwnerScopeAgent {
 	return {
 		agentId,
+		hasActiveRuntime: false,
 		name: "My agent",
 		username: "mine",
 		description: null,
@@ -663,6 +664,7 @@ describe("owned agent chats", () => {
 		const agents = [
 			{
 				agentId: "private-a",
+				hasActiveRuntime: false,
 				name: "Private A",
 				username: "private-a",
 				description: null,
@@ -674,6 +676,7 @@ describe("owned agent chats", () => {
 			},
 			{
 				agentId: "private-b",
+				hasActiveRuntime: false,
 				name: "Private B",
 				username: "private-b",
 				description: null,

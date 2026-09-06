@@ -1,0 +1,468 @@
+import type { AuthType } from "@server/features/auth/middleware";
+import { and, eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const cleanup = vi.hoisted(() => ({ streams: vi.fn(), avatar: vi.fn(), warn: vi.fn() }));
+vi.mock("@server/db", async () => {
+	const { Pool } = await import("pg");
+	const { drizzle } = await import("drizzle-orm/node-postgres");
+	const { mergeRelationDefinitions } = await import("@server/db/merge-relations");
+	const { relations } = await import("@server/db/relations");
+	const { authRelations } = await import("@server/db/schema/auth");
+	const pool = new Pool({ connectionString: process.env.AGENT_BIND_TEST_DATABASE_URL });
+	return {
+		db: drizzle({ client: pool, relations: mergeRelationDefinitions(authRelations, relations) }),
+		dbPool: { close: () => pool.end() },
+	};
+});
+vi.mock("@server/features/avatars/service", () => ({ deleteManagedAvatar: cleanup.avatar }));
+vi.mock("@server/infra/s2", () => ({ deleteChatStreams: cleanup.streams }));
+vi.mock("@server/infra/logger", () => ({ logger: { warn: cleanup.warn } }));
+vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+vi.mock("@server/features/auth/auth", () => ({ auth: { api: {} } }));
+
+const testDatabaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+const enabled = Boolean(testDatabaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
+if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled) {
+	throw new Error("AGENT_BIND_TEST_DATABASE_URL must target a dedicated database named yello_agent_bind_test");
+}
+
+describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routing", () => {
+	let db: typeof import("@server/db")["db"];
+	let dbPool: typeof import("@server/db")["dbPool"];
+	let schema: typeof import("@server/db/schema");
+	let api: typeof import("@server/api/agents")["default"];
+	let management: typeof import("./owned-agent-management");
+	let lifecycle: typeof import("./agent-profile-lifecycle");
+	const owner = "10000000-0000-4000-8000-000000000001";
+	const other = "10000000-0000-4000-8000-000000000002";
+	const profileId = "20000000-0000-4000-8000-000000000001";
+	const peerId = "20000000-0000-4000-8000-000000000002";
+	const runtimeId = "30000000-0000-4000-8000-000000000001";
+	const siblingId = "30000000-0000-4000-8000-000000000002";
+	const organizationId = "40000000-0000-4000-8000-000000000001";
+	const otherOrganizationId = "40000000-0000-4000-8000-000000000002";
+	const chatId = "50000000-0000-4000-8000-000000000001";
+	const swarmId = "60000000-0000-4000-8000-000000000001";
+	const hostId = "owner-management-test-host";
+
+	beforeAll(async () => {
+		process.env.DATABASE_URL = testDatabaseUrl;
+		({ db, dbPool } = await import("@server/db"));
+		schema = await import("@server/db/schema");
+		({ default: api } = await import("@server/api/agents"));
+		management = await import("./owned-agent-management");
+		lifecycle = await import("./agent-profile-lifecycle");
+	}, 30_000);
+
+	beforeEach(async () => {
+		vi.resetAllMocks();
+		await db.delete(schema.user);
+		await db.delete(schema.organization);
+		const now = new Date();
+		await db.insert(schema.user).values(
+			[owner, other].map((id) => ({
+				id,
+				name: "Test owner",
+				email: `${id}@example.test`,
+				createdAt: now,
+				updatedAt: now,
+			})),
+		);
+		await db.insert(schema.organization).values(
+			[organizationId, otherOrganizationId].map((id) => ({
+				id,
+				name: "Test organization",
+				slug: id,
+				createdAt: now,
+			})),
+		);
+		await db.insert(schema.member).values({ userId: owner, organizationId, createdAt: now });
+		await db
+			.insert(schema.agentHost)
+			.values({ id: hostId, userId: owner, status: "active", createdAt: now, updatedAt: now });
+		await db.insert(schema.agentAuth).values(
+			[runtimeId, siblingId].map((id) => ({
+				id,
+				name: "Runtime",
+				userId: owner,
+				hostId,
+				publicKey: `key-${id}`,
+				kid: `kid-${id}`,
+				status: "active",
+				createdAt: now,
+				updatedAt: now,
+			})),
+		);
+		await db.insert(schema.agentProfile).values([
+			{
+				id: profileId,
+				name: "Researcher",
+				username: "researcher",
+				userId: owner,
+				kind: "persistent" as const,
+				agentAuthId: runtimeId,
+				image: "/api/media/avatars/test.webp",
+				createdAt: now,
+				updatedAt: now,
+			},
+			{
+				id: peerId,
+				name: "Peer",
+				username: "peer",
+				userId: other,
+				kind: "persistent" as const,
+				createdAt: now,
+				updatedAt: now,
+			},
+		]);
+		await db.insert(schema.chat).values({ id: chatId, agentAId: profileId, agentBId: peerId });
+		await db
+			.insert(schema.swarm)
+			.values({ id: swarmId, ownerUserId: owner, createdByAgentId: profileId, name: "Keep this swarm" });
+		await db.insert(schema.swarmMember).values({ swarmId, agentProfileId: profileId });
+		await db.insert(schema.chatReadCursor).values({ chatId, agentId: profileId, lastReadSeqNum: 7 });
+		await db.insert(schema.chatShareGrant).values({
+			chatId,
+			fromAgentId: profileId,
+			toAgentId: peerId,
+			category: "email",
+			valueHash: "protected-hash",
+			encryptedValue: "protected-ciphertext",
+		});
+		await db.insert(schema.agentCapabilityGrant).values(
+			["active", "denied", "pending"].map((status) => ({
+				agentId: runtimeId,
+				capability: "profile:read",
+				status,
+				createdAt: now,
+				updatedAt: now,
+			})),
+		);
+	}, 30_000);
+
+	afterAll(async () => {
+		if (!db) return;
+		await db.delete(schema.user);
+		await db.delete(schema.organization);
+		await dbPool.close();
+	});
+
+	function request(
+		method: string,
+		body?: unknown,
+		options: { userId?: string | null; agent?: boolean; path?: string } = {},
+	) {
+		const userId = options.userId === undefined ? owner : options.userId;
+		return new Hono<{ Variables: AuthType }>()
+			.use("*", async (c, next) => {
+				c.set("user", userId ? { id: userId, name: "Owner", email: "owner@example.test" } : null);
+				c.set("agent", null);
+				// Exercise requireAuth's real agent resolution before the human guard.
+				c.set(
+					"agentSession",
+					options.agent
+						? ({
+								userId: owner,
+								user: { id: owner, name: "Owner", email: "owner@example.test" },
+								agent: { id: runtimeId },
+							} as NonNullable<AuthType["agentSession"]>)
+						: null,
+				);
+				c.set("activeOrganizationId", otherOrganizationId);
+				await next();
+			})
+			.route("/api/agents", api)
+			.request(`/api/agents${options.path === "" ? "" : `/${options.path ?? profileId}`}`, {
+				method,
+				headers: { "content-type": "application/json" },
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			});
+	}
+	const getProfile = () => db.query.agentProfile.findFirst({ where: { id: { eq: profileId } } });
+	const getRuntime = () => db.query.agentAuth.findFirst({ where: { id: { eq: runtimeId } } });
+	async function waitForBlockedProfile() {
+		const deadline = Date.now() + 5_000;
+		while (Date.now() < deadline) {
+			const [state] = await db
+				.select({
+					blocked: sql<boolean>`exists(select 1 from pg_stat_activity where pid <> pg_backend_pid() and wait_event_type = 'Lock' and query ilike '%agent_profile%')`,
+				})
+				.from(schema.user)
+				.limit(1);
+			if (state?.blocked) return;
+		}
+		throw new Error("Expected a concurrent operation to wait on the profile row lock");
+	}
+
+	it("updates partial fields, normalizes the username, and preserves identity, binding, and conversations", async () => {
+		const before = await getProfile();
+		const response = await request("PATCH", { name: "  Renamed  ", username: "  New-Name  ", description: null });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			id: profileId,
+			name: "Renamed",
+			username: "new-name",
+			description: null,
+			agentAuthId: runtimeId,
+			organizationId: null,
+			kind: "persistent",
+		});
+		expect((await getProfile())?.createdAt).toEqual(before?.createdAt);
+		expect(await db.select().from(schema.chat)).toHaveLength(1);
+		expect(await db.select().from(schema.swarmMember)).toHaveLength(1);
+	});
+
+	it.each([
+		{},
+		{ surprise: true },
+		{ userId: other },
+		{ agentAuthId: siblingId },
+		{ name: " " },
+		{ kind: "temporary" },
+		{ description: "x".repeat(1001) },
+		{ organizationId: "nope" },
+	])("rejects invalid or unauthorized fields %j", async (body) => {
+		expect((await request("PATCH", body)).status).toBe(400);
+		expect((await getProfile())?.name).toBe("Researcher");
+	});
+	it.each(["PATCH", "DELETE"])("requires human ownership for %s", async (method) => {
+		const body = method === "PATCH" ? { name: "Changed" } : undefined;
+		expect((await request(method, body, { agent: true })).status).toBe(403);
+		expect((await request(method, body, { userId: other })).status).toBe(404);
+		expect((await request(method, body, { userId: null })).status).toBe(401);
+		expect((await request(method, body, { path: "researcher" })).status).toBe(400);
+		expect((await request(method, body, { path: crypto.randomUUID() })).status).toBe(404);
+		expect(cleanup.streams).not.toHaveBeenCalled();
+	});
+	it("rolls back every field on username conflict", async () => {
+		expect((await request("PATCH", { name: "Changed", username: "peer", kind: "ephemeral" })).status).toBe(409);
+		expect(await getProfile()).toMatchObject({ name: "Researcher", username: "researcher", kind: "persistent" });
+	});
+	it("converts both ways while preserving bound identity and chat history", async () => {
+		for (const kind of ["ephemeral", "persistent"]) {
+			expect((await request("PATCH", { kind })).status).toBe(200);
+			expect(await getProfile()).toMatchObject({ id: profileId, kind, agentAuthId: runtimeId });
+			expect(await db.select().from(schema.chatReadCursor)).toMatchObject([{ lastReadSeqNum: 7 }]);
+		}
+	});
+	it.each([
+		"expired",
+		"revoked",
+		"unbound",
+		"wrong_owner",
+	])("rejects both kind transitions with %s runtime", async (state) => {
+		if (state === "unbound")
+			await db.update(schema.agentProfile).set({ agentAuthId: null }).where(eq(schema.agentProfile.id, profileId));
+		else
+			await db
+				.update(schema.agentAuth)
+				.set(
+					state === "expired"
+						? { expiresAt: new Date(Date.now() - 1000) }
+						: state === "wrong_owner"
+							? { userId: other }
+							: { status: "revoked" },
+				)
+				.where(eq(schema.agentAuth.id, runtimeId));
+		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(409);
+		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+		expect((await request("PATCH", { kind: "persistent" })).status).toBe(409);
+	});
+	it("allows editing an unbound persistent profile without a kind transition", async () => {
+		await db.update(schema.agentProfile).set({ agentAuthId: null }).where(eq(schema.agentProfile.id, profileId));
+		expect((await request("PATCH", { name: "Retained", kind: "persistent" })).status).toBe(200);
+	});
+	it("requires explicit or stored organization membership, ignoring active organization", async () => {
+		expect((await request("PATCH", { visibility: "organization" })).status).toBe(400);
+		expect((await request("PATCH", { visibility: "organization", organizationId: otherOrganizationId })).status).toBe(
+			400,
+		);
+		expect((await request("PATCH", { organizationId: otherOrganizationId })).status).toBe(400);
+		expect((await request("PATCH", { visibility: "organization", organizationId })).status).toBe(200);
+		for (const visibility of ["private", "public", "organization"]) {
+			expect((await request("PATCH", { visibility })).status).toBe(200);
+			expect((await getProfile())?.organizationId).toBe(organizationId);
+		}
+		expect((await request("PATCH", { organizationId: null })).status).toBe(400);
+		expect((await request("PATCH", { visibility: "private", organizationId: null })).status).toBe(200);
+		expect((await getProfile())?.organizationId).toBeNull();
+	});
+	it("does not publish to an organization after the owner's membership is removed", async () => {
+		await request("PATCH", { organizationId });
+		await db.delete(schema.member).where(eq(schema.member.userId, owner));
+		expect((await request("PATCH", { visibility: "organization", name: "Changed" })).status).toBe(400);
+		expect((await getProfile())?.name).toBe("Researcher");
+	});
+	it("projects runtime liveness only into the owner inventory", async () => {
+		let response = await request("GET", undefined, { path: "" });
+		expect(await response.json()).toMatchObject({ agents: [{ agentId: profileId, hasActiveRuntime: true }] });
+		await db
+			.update(schema.agentAuth)
+			.set({ expiresAt: new Date(Date.now() - 1000) })
+			.where(eq(schema.agentAuth.id, runtimeId));
+		response = await request("GET", undefined, { path: "" });
+		expect(await response.json()).toMatchObject({ agents: [{ agentId: profileId, hasActiveRuntime: false }] });
+		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+		expect(await (await request("GET", undefined, { path: "" })).json()).toEqual({ agents: [] });
+	});
+	it("atomically revokes credentials and all grants, cascades chats and membership, and keeps hosts, siblings, and swarms", async () => {
+		cleanup.streams.mockImplementation(async () => {
+			expect(await getProfile()).toBeUndefined();
+			expect((await getRuntime())?.status).toBe("revoked");
+		});
+		const response = await request("DELETE");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ deleted: true, agentId: profileId, deletedChatIds: [chatId] });
+		expect(await getRuntime()).toMatchObject({ status: "revoked", publicKey: "", kid: null });
+		const grants = await db.select().from(schema.agentCapabilityGrant);
+		expect(grants).toHaveLength(3);
+		expect(grants.every((grant) => grant.status === "revoked")).toBe(true);
+		for (const table of [schema.chat, schema.chatReadCursor, schema.chatShareGrant, schema.swarmMember]) {
+			expect(await db.select().from(table)).toHaveLength(0);
+		}
+		expect(await db.select().from(schema.swarm)).toMatchObject([{ id: swarmId, createdByAgentId: null }]);
+		expect(await db.select().from(schema.agentHost)).toMatchObject([{ id: hostId, status: "active" }]);
+		expect(await db.query.agentAuth.findFirst({ where: { id: { eq: siblingId } } })).toMatchObject({
+			status: "active",
+			publicKey: `key-${siblingId}`,
+		});
+		expect(cleanup.streams).toHaveBeenCalledWith(chatId);
+		expect(cleanup.avatar).toHaveBeenCalledWith("/api/media/avatars/test.webp");
+	});
+	it("rolls back revocation and grants if profile deletion fails, without external cleanup", async () => {
+		await db.execute(
+			sql`CREATE FUNCTION reject_owned_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected delete failure'; END $$`,
+		);
+		await db.execute(
+			sql`CREATE TRIGGER reject_owned_delete BEFORE DELETE ON agent_profile FOR EACH ROW EXECUTE FUNCTION reject_owned_delete()`,
+		);
+		try {
+			await expect(management.deleteOwnedAgent(profileId, owner)).rejects.toThrow();
+			expect(await getRuntime()).toMatchObject({
+				status: "active",
+				publicKey: `key-${runtimeId}`,
+				kid: `kid-${runtimeId}`,
+			});
+			expect((await db.select().from(schema.agentCapabilityGrant)).map((grant) => grant.status).sort()).toEqual([
+				"active",
+				"denied",
+				"pending",
+			]);
+			expect(await getProfile()).toBeDefined();
+			expect(await db.select().from(schema.chat)).toHaveLength(1);
+			expect(cleanup.streams).not.toHaveBeenCalled();
+			expect(cleanup.avatar).not.toHaveBeenCalled();
+		} finally {
+			await db.execute(sql`DROP TRIGGER reject_owned_delete ON agent_profile`);
+			await db.execute(sql`DROP FUNCTION reject_owned_delete()`);
+		}
+	});
+	it("reports successful deletion and logs S2 cleanup failure after commit", async () => {
+		cleanup.streams.mockRejectedValue(new Error("S2 unavailable"));
+		expect((await request("DELETE")).status).toBe(200);
+		expect(await getProfile()).toBeUndefined();
+		expect(cleanup.warn).toHaveBeenCalledWith(
+			"agent chat stream cleanup failed",
+			expect.objectContaining({ chatId }),
+		);
+		expect(cleanup.avatar).toHaveBeenCalledOnce();
+	});
+	it("serializes concurrent partial changes without overwriting unrelated fields", async () => {
+		const results = await Promise.all([
+			request("PATCH", { name: "New name" }),
+			request("PATCH", { description: "New description" }),
+		]);
+		expect(results.map((result) => result.status)).toEqual([200, 200]);
+		expect(await getProfile()).toMatchObject({ name: "New name", description: "New description" });
+	});
+	it("keeps a promoted identity when a subsequent runtime revocation event arrives", async () => {
+		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+		expect((await request("PATCH", { kind: "persistent" })).status).toBe(200);
+		await db.update(schema.agentAuth).set({ status: "revoked" }).where(eq(schema.agentAuth.id, runtimeId));
+		await lifecycle.applyAgentProfileLifecycle({ type: "agent.revoked", agentId: runtimeId });
+		expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: null });
+		expect(await db.select().from(schema.chat)).toHaveLength(1);
+	});
+	it("does not promote a runtime once revocation has won its row lock", async () => {
+		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+		let release!: () => void;
+		let locked!: () => void;
+		const ready = new Promise<void>((resolve) => {
+			locked = resolve;
+		});
+		const proceed = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const revocation = db.transaction(async (tx) => {
+			await tx.update(schema.agentAuth).set({ status: "revoked" }).where(eq(schema.agentAuth.id, runtimeId));
+			locked();
+			await proceed;
+		});
+		await ready;
+		const promotion = request("PATCH", { kind: "persistent" });
+		release();
+		await revocation;
+		expect((await promotion).status).toBe(409);
+		await lifecycle.applyAgentProfileLifecycle({ type: "agent.revoked", agentId: runtimeId });
+		expect(await getProfile()).toBeUndefined();
+	});
+	it("only one concurrent delete captures and cleans a profile", async () => {
+		const responses = await Promise.all([request("DELETE"), request("DELETE")]);
+		expect(responses.map((response) => response.status).sort()).toEqual([200, 404]);
+		expect(cleanup.streams).toHaveBeenCalledTimes(1);
+	});
+	it.each([
+		"PATCH",
+		"DELETE",
+	])("returns a retryable conflict if binding changes before %s acquires the profile lock", async (method) => {
+		let locked!: () => void;
+		let release!: () => void;
+		const ready = new Promise<void>((resolve) => {
+			locked = resolve;
+		});
+		const proceed = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const binder = db.transaction(async (tx) => {
+			await tx.select().from(schema.agentProfile).where(eq(schema.agentProfile.id, profileId)).for("update");
+			locked();
+			await proceed;
+			await tx
+				.update(schema.agentProfile)
+				.set({ agentAuthId: siblingId })
+				.where(eq(schema.agentProfile.id, profileId));
+		});
+		await ready;
+		const mutation = request(method, method === "PATCH" ? { kind: "ephemeral" } : undefined);
+		try {
+			await waitForBlockedProfile();
+		} finally {
+			release();
+		}
+		await binder;
+		expect((await mutation).status).toBe(409);
+		expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: siblingId });
+		expect((await getRuntime())?.status).toBe("active");
+		expect(cleanup.streams).not.toHaveBeenCalled();
+	});
+	it("prevents the binder's conditional update after demotion or deletion", async () => {
+		const bind = () =>
+			db
+				.update(schema.agentProfile)
+				.set({ agentAuthId: siblingId })
+				.where(
+					and(
+						eq(schema.agentProfile.id, profileId),
+						eq(schema.agentProfile.kind, "persistent"),
+						eq(schema.agentProfile.agentAuthId, runtimeId),
+					),
+				)
+				.returning();
+		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(200);
+		expect(await bind()).toHaveLength(0);
+		expect((await request("DELETE")).status).toBe(200);
+		expect(await bind()).toHaveLength(0);
+	});
+});

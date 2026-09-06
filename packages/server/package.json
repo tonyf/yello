@@ -18,6 +18,14 @@
 			"types": "./src/protocol/chat.ts",
 			"default": "./src/protocol/chat.ts"
 		},
+		"./streams": {
+			"types": "./src/protocol/streams.ts",
+			"default": "./src/protocol/streams.ts"
+		},
+		"./events": {
+			"types": "./src/protocol/events.ts",
+			"default": "./src/protocol/events.ts"
+		},
 		"./pii": {
 			"types": "./src/protocol/pii.ts",
 			"default": "./src/protocol/pii.ts"

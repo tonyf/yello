@@ -17,6 +17,7 @@ export {
 } from "./auth";
 export * from "./chat";
 export * from "./connection";
+export * from "./conversation-source";
 export * from "./swarm";
 export * from "./swarm-board";
 export * from "./username";

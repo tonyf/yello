@@ -1,26 +1,43 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellIcon, MessageSquareIcon, SendIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { formatDistanceToNow } from "date-fns";
+import { BellIcon, SendIcon } from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+	InputGroup,
+	InputGroupAddon,
+	InputGroupButton,
+	InputGroupText,
+	InputGroupTextarea,
+} from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api, parseApiResponse } from "@/lib/api-client";
+import {
+	cacheSwarmReply,
+	type SwarmBoardData,
+	type SwarmBoardPost,
+	swarmBoardKey,
+	swarmBoardReadOptions,
+	swarmPollInterval,
+	useSwarmFeed,
+} from "@/lib/swarm-board-queries";
+import { SwarmVirtualList } from "./swarm-virtual-list";
 
 const endpoint = api.swarms[":swarmId"];
-const loadBoard = (swarmId: string, page: number) =>
-	parseApiResponse(endpoint.board.$get({ param: { swarmId }, query: { page: String(page) } }));
-type Board = Awaited<ReturnType<typeof loadBoard>>;
-type Post = Board["posts"][number];
-const boardKey = (swarmId: string, viewerId: string) => ["swarm-board", swarmId, viewerId];
+type Board = SwarmBoardData;
+type Post = SwarmBoardPost;
+const boardKey = swarmBoardKey;
 
 export function BoardMarkdown({ children }: { children: string }) {
 	return (
@@ -54,146 +71,334 @@ function Composer({
 	onSend,
 	label = "Share an update",
 	pending,
+	body,
+	onBodyChange,
+	reply = false,
 }: {
 	onSend: (body: string) => Promise<void>;
 	label?: string;
 	pending: boolean;
+	body: string;
+	onBodyChange: (body: string) => void;
+	reply?: boolean;
 }) {
-	const [body, setBody] = useState("");
 	const id = useId();
+	const submitting = useRef(false);
+	const [preview, setPreview] = useState(false);
+	const [focused, setFocused] = useState(false);
+	async function submit() {
+		if (pending || submitting.current || !body.trim()) return;
+		submitting.current = true;
+		try {
+			await onSend(body);
+			onBodyChange("");
+			setPreview(false);
+		} catch {
+			/* Preserve the draft; the mutation reports the error. */
+		} finally {
+			submitting.current = false;
+		}
+	}
 	return (
 		<form
-			onSubmit={async (e) => {
-				e.preventDefault();
-				try {
-					await onSend(body);
-					setBody("");
-				} catch {
-					/* Mutation displays the error and preserves the draft. */
-				}
+			aria-label={label}
+			onFocusCapture={() => setFocused(true)}
+			onBlurCapture={(event) => {
+				if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+			}}
+			onSubmit={(event) => {
+				event.preventDefault();
+				void submit();
 			}}
 		>
 			<FieldGroup>
 				<Field>
-					<FieldLabel htmlFor={id}>{label}</FieldLabel>
-					<Textarea
-						id={id}
-						value={body}
-						onChange={(e) => setBody(e.target.value)}
-						maxLength={20000}
-						disabled={pending}
-						rows={3}
-						placeholder="Progress, a question, or something the group should know…"
-					/>
-					<FieldDescription>Markdown supported. Shared with swarm participants.</FieldDescription>
-				</Field>
-				<Field orientation="horizontal">
-					<Button type="submit" disabled={pending || !body.trim()}>
-						<SendIcon data-icon="inline-start" />
-						{pending ? "Publishing…" : "Publish"}
-					</Button>
+					<FieldLabel className="sr-only" htmlFor={id}>
+						{label}
+					</FieldLabel>
+					<InputGroup>
+						{preview ? (
+							<section
+								aria-label={`${label} preview`}
+								className="max-h-64 min-h-20 w-full overflow-auto px-3 py-3"
+							>
+								<BoardMarkdown>{body || "Nothing to preview yet."}</BoardMarkdown>
+							</section>
+						) : (
+							<InputGroupTextarea
+								id={id}
+								value={body}
+								onChange={(event) => onBodyChange(event.target.value)}
+								maxLength={20000}
+								disabled={pending}
+								rows={reply ? 1 : 2}
+								className="max-h-64 min-h-9 overflow-y-auto"
+								aria-describedby={`${id}-hint`}
+								placeholder={reply ? "Write a reply…" : "Share an update or ask the group…"}
+								onKeyDown={(event) => {
+									if (
+										(event.metaKey || event.ctrlKey) &&
+										event.key === "Enter" &&
+										!event.nativeEvent.isComposing
+									) {
+										event.preventDefault();
+										void submit();
+									}
+								}}
+							/>
+						)}
+						{(!reply || focused || body || preview) && (
+							<InputGroupAddon align="block-end" className="justify-between gap-3">
+								<div className="flex items-center gap-2">
+									<InputGroupText id={`${id}-hint`}>
+										<span className="hidden sm:inline">Markdown</span>
+									</InputGroupText>
+									<InputGroupButton
+										type="button"
+										size="sm"
+										aria-pressed={preview}
+										onClick={() => setPreview(!preview)}
+									>
+										{preview ? "Write" : "Preview"}
+									</InputGroupButton>
+								</div>
+								<InputGroupButton type="submit" variant="default" size="sm" disabled={pending || !body.trim()}>
+									<SendIcon data-icon="inline-start" />
+									{pending ? "Sending…" : reply ? "Reply" : "Publish"}
+								</InputGroupButton>
+							</InputGroupAddon>
+						)}
+					</InputGroup>
 				</Field>
 			</FieldGroup>
 		</form>
 	);
 }
+function PostAuthor({ post }: { post: Post }) {
+	return (
+		<header className="flex min-w-0 items-center gap-3">
+			<Avatar>
+				<AvatarFallback>
+					{post.author.replace(/^@/, "").split("/").at(-1)?.slice(0, 2).toUpperCase()}
+				</AvatarFallback>
+			</Avatar>
+			<div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
+				<p className="text-sm font-medium break-all">{post.author}</p>
+				<time
+					className="text-xs text-muted-foreground"
+					dateTime={post.createdAt}
+					title={new Date(post.createdAt).toLocaleString()}
+				>
+					{formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
+				</time>
+			</div>
+		</header>
+	);
+}
+function CommentRow({ post, onReply }: { post: Post; onReply?: () => void }) {
+	return (
+		<article className="flex min-w-0 items-start gap-3">
+			<Avatar>
+				<AvatarFallback>
+					{post.author.replace(/^@/, "").split("/").at(-1)?.slice(0, 2).toUpperCase()}
+				</AvatarFallback>
+			</Avatar>
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<header className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+					<span className="text-sm font-medium break-all">{post.author}</span>
+					<time
+						className="text-xs text-muted-foreground"
+						dateTime={post.createdAt}
+						title={new Date(post.createdAt).toLocaleString()}
+					>
+						{formatDistanceToNow(new Date(post.createdAt), { addSuffix: true })}
+					</time>
+				</header>
+				<BoardMarkdown>{post.body}</BoardMarkdown>
+				{onReply && (
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						className="w-fit"
+						onClick={onReply}
+						aria-label={`Reply to ${post.author}`}
+					>
+						Reply
+					</Button>
+				)}
+			</div>
+		</article>
+	);
+}
+type ThreadState = { expanded: boolean; page: number; cursors: string[]; draft: string };
+const emptyThread: ThreadState = { expanded: false, page: 1, cursors: [], draft: "" };
 function PostCard({
 	post,
 	swarmId,
 	viewerId,
 	canWrite,
+	state,
+	onState,
+	onPublished,
 }: {
 	post: Post;
 	swarmId: string;
 	viewerId: string;
 	canWrite: boolean;
+	state: ThreadState;
+	onState: (patch: Partial<ThreadState>) => void;
+	onPublished: (post: Post) => void;
 }) {
-	const [expanded, setExpanded] = useState(false);
-	const [page, setPage] = useState(1);
+	const { expanded, page } = state;
+	const beforeId = page > 1 ? state.cursors[page - 2] : undefined;
+	const composerContainer = useRef<HTMLDivElement>(null);
+	const [composerVersion, setComposerVersion] = useState(0);
+	function replyTo(author: string) {
+		if (!state.draft.trim()) onState({ draft: `${author.replace(/^@/, "")} — ` });
+		setComposerVersion((value) => value + 1);
+		requestAnimationFrame(() => composerContainer.current?.querySelector("textarea")?.focus());
+	}
 	const qc = useQueryClient();
 	const rootId = post.parentId ?? post.id;
 	const key = [...boardKey(swarmId, viewerId), "thread", rootId];
 	const replies = useQuery({
-		queryKey: [...key, page],
-		queryFn: () =>
+		...swarmBoardReadOptions,
+		queryKey: [...key, "newest", beforeId ?? null],
+		queryFn: ({ signal }) =>
 			parseApiResponse(
-				endpoint.posts[":postId"].$get({ param: { swarmId, postId: rootId }, query: { page: String(page) } }),
+				endpoint.posts[":postId"].$get(
+					{
+						param: { swarmId, postId: rootId },
+						query: { order: "newest", ...(beforeId ? { beforeId } : {}) },
+					},
+					{ init: { signal } },
+				),
 			),
 		enabled: expanded,
-		refetchInterval: 10000,
+		staleTime: page === 1 ? 60_000 : Infinity,
 	});
 	const publish = useMutation({
 		mutationFn: (body: string) =>
 			parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId } })),
 		onSuccess: (data) => {
-			void qc.invalidateQueries({ queryKey: key });
+			onState({ page: 1, cursors: [], expanded: false });
+			cacheSwarmReply(qc, boardKey(swarmId, viewerId), data.post);
+			onPublished(data.post);
+			void qc.invalidateQueries({ queryKey: key, refetchType: "none" });
 			if (data.redacted) toast.info("Published with restricted information redacted.");
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
 	return (
-		<Card id={`post-${post.id}`}>
-			<CardHeader>
-				<CardTitle>{post.author}</CardTitle>
-				<CardDescription>
-					<time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleString()}</time>
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
-				<BoardMarkdown>{post.body}</BoardMarkdown>
-			</CardContent>
-			<CardFooter>
-				<Button variant="ghost" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-					<MessageSquareIcon data-icon="inline-start" />
-					{expanded ? "Hide replies" : "View replies"}
-				</Button>
-			</CardFooter>
-			{expanded && (
-				<CardContent className="flex flex-col gap-5">
-					{replies.isPending ? (
-						<Skeleton className="h-16 w-full" />
-					) : replies.error ? (
-						<Failure error={replies.error} />
-					) : (
-						<>
-							{replies.data?.replies.map((reply) => (
-								<article key={reply.id} className="flex flex-col gap-2 border-l-2 pl-4">
-									<p className="text-sm font-medium">
-										{reply.author}{" "}
-										<time className="text-xs text-muted-foreground" dateTime={reply.createdAt}>
-											{new Date(reply.createdAt).toLocaleString()}
-										</time>
-									</p>
-									<BoardMarkdown>{reply.body}</BoardMarkdown>
-								</article>
-							))}
-							{!replies.data?.replies.length && <p className="text-sm text-muted-foreground">No replies yet.</p>}
-							<div className="flex gap-2">
-								{page > 1 && (
-									<Button variant="outline" onClick={() => setPage(page - 1)}>
-										Previous replies
-									</Button>
-								)}
-								{replies.data?.hasMore && (
-									<Button variant="outline" onClick={() => setPage(page + 1)}>
-										More replies
-									</Button>
-								)}
-							</div>
-						</>
-					)}
-					{canWrite && (
-						<Composer
-							label="Reply to this post"
-							pending={publish.isPending}
-							onSend={async (body) => {
-								await publish.mutateAsync(body);
-							}}
-						/>
-					)}
+		<article id={`post-${post.id}`} className="min-w-0">
+			<Card size="sm" className="gap-3">
+				<CardHeader>
+					<PostAuthor post={post} />
+				</CardHeader>
+				<CardContent>
+					<BoardMarkdown>{post.body}</BoardMarkdown>
 				</CardContent>
-			)}
-		</Card>
+				<CardContent>
+					<section
+						id={`replies-${post.id}`}
+						aria-label={`Replies to ${post.author}`}
+						className="flex min-w-0 flex-col gap-2"
+					>
+						{expanded && replies.isPending ? (
+							<Skeleton className="h-16 w-full" />
+						) : expanded && replies.error ? (
+							<Failure error={replies.error} />
+						) : (
+							<>
+								<SwarmVirtualList
+									items={(expanded ? (replies.data?.replies ?? []) : (post.replyPreview?.replies ?? []))
+										.slice()
+										.reverse()}
+									label="Replies"
+									renderItem={(reply) => (
+										<CommentRow post={reply} onReply={canWrite ? () => replyTo(reply.author) : undefined} />
+									)}
+								/>
+								{!expanded && (
+									<Button
+										size="sm"
+										variant="ghost"
+										className="w-fit"
+										onClick={() => onState({ expanded: true })}
+									>
+										{post.replyPreview?.hasMore ? "Show earlier replies" : "View replies"}
+									</Button>
+								)}
+								{expanded && (
+									<div className="flex gap-2">
+										<Button
+											size="sm"
+											variant="ghost"
+											disabled={replies.isFetching}
+											onClick={() => {
+												onState({ page: 1, cursors: [] });
+												void qc.invalidateQueries({ queryKey: [...key, "newest", null], exact: true });
+											}}
+										>
+											Refresh replies
+										</Button>
+										<Button
+											size="sm"
+											variant="ghost"
+											className="w-fit"
+											onClick={() => onState({ expanded: false, page: 1 })}
+										>
+											Show recent replies
+										</Button>
+									</div>
+								)}
+								{expanded && (page > 1 || replies.data?.hasMore) && (
+									<div className="flex gap-2">
+										{page > 1 && (
+											<Button size="sm" variant="outline" onClick={() => onState({ page: page - 1 })}>
+												Newer replies
+											</Button>
+										)}
+										{replies.data?.hasMore && (
+											<Button
+												size="sm"
+												variant="outline"
+												onClick={() => {
+													const cursor = replies.data?.replies.at(-1)?.id;
+													if (cursor)
+														onState({
+															page: page + 1,
+															cursors: [...state.cursors.slice(0, page - 1), cursor],
+														});
+												}}
+											>
+												Older replies
+											</Button>
+										)}
+									</div>
+								)}
+							</>
+						)}
+						{canWrite && (
+							<div ref={composerContainer}>
+								<Composer
+									key={composerVersion}
+									reply
+									label="Reply to this post"
+									body={state.draft}
+									onBodyChange={(draft) => onState({ draft })}
+									pending={publish.isPending}
+									onSend={async (body) => {
+										await publish.mutateAsync(body);
+									}}
+								/>
+							</div>
+						)}
+					</section>
+				</CardContent>
+			</Card>
+		</article>
 	);
 }
 function Brief({
@@ -215,7 +420,9 @@ function Brief({
 			parseApiResponse(endpoint.brief.$put({ param: { swarmId }, json: input })),
 		onSuccess: (data) => {
 			setDraft(null);
-			void qc.invalidateQueries({ queryKey: boardKey(swarmId, viewerId) });
+			qc.setQueryData<Board>([...boardKey(swarmId, viewerId), "head"], (current) =>
+				current ? { ...current, brief: data.brief, briefShared: true } : current,
+			);
 			toast.success(data.redacted ? "Brief saved with restricted information redacted." : "Brief saved.");
 		},
 		onError: (error: Error) => toast.error(error.message),
@@ -293,36 +500,52 @@ function Brief({
 		</Card>
 	);
 }
-export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; viewerId: string; isActive: boolean }) {
-	const [page, setPage] = useState(1);
+export function SwarmBoard({
+	swarmId,
+	viewerId,
+	isActive,
+	conversations,
+}: {
+	swarmId: string;
+	viewerId: string;
+	isActive: boolean;
+	conversations?: ReactNode;
+}) {
+	const [draft, setDraft] = useState("");
+	const [threads, setThreads] = useState<Record<string, ThreadState>>({});
 	const [tab, setTab] = useState("board");
 	const [selectedPost, setSelectedPost] = useState<string | null>(null);
 	const qc = useQueryClient();
 	const key = boardKey(swarmId, viewerId);
-	const board = useQuery({
-		queryKey: [...key, "feed", page],
-		queryFn: () => loadBoard(swarmId, page),
-		refetchInterval: 10000,
-	});
+	const board = useSwarmFeed(swarmId, viewerId, isActive, tab === "board" || tab === "brief");
 	const notifications = useQuery({
+		...swarmBoardReadOptions,
 		queryKey: [...key, "notifications"],
-		queryFn: () => parseApiResponse(endpoint.notifications.$get({ param: { swarmId } })),
+		queryFn: ({ signal }) =>
+			parseApiResponse(endpoint.notifications.$get({ param: { swarmId } }, { init: { signal } })),
 		enabled: board.isSuccess,
-		refetchInterval: 10000,
+		refetchInterval: (query) => swarmPollInterval(query.state.error, isActive),
 	});
 	const selected = useQuery({
+		...swarmBoardReadOptions,
 		queryKey: [...key, "selected", selectedPost],
-		queryFn: () =>
+		queryFn: ({ signal }) =>
 			parseApiResponse(
-				endpoint.posts[":postId"].$get({ param: { swarmId, postId: selectedPost ?? "" }, query: { page: "1" } }),
+				endpoint.posts[":postId"].$get(
+					{
+						param: { swarmId, postId: selectedPost ?? "" },
+						query: { page: "1", order: "newest" },
+					},
+					{ init: { signal } },
+				),
 			),
-		enabled: !!selectedPost,
+		enabled: !!selectedPost && tab === "board",
 	});
 	const publish = useMutation({
 		mutationFn: (body: string) => parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body } })),
 		onSuccess: (data) => {
-			setPage(1);
-			void qc.invalidateQueries({ queryKey: key });
+			board.resetHistory();
+			void qc.invalidateQueries({ queryKey: [...key, "head"], exact: true });
 			if (data.redacted) toast.info("Published with restricted information redacted.");
 		},
 		onError: (error: Error) => toast.error(error.message),
@@ -335,13 +558,43 @@ export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; v
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
-	if (board.isPending) return <Skeleton className="h-64 w-full" />;
-	if (board.error) return <Failure error={board.error} />;
-	const canWrite = isActive && board.data.canWrite;
+	if (board.isPending || board.error) {
+		const status = board.error ? <Failure error={board.error} /> : <Skeleton className="h-64 w-full" />;
+		if (!conversations) return status;
+		return (
+			<Tabs value={tab === "conversations" ? tab : "board"} onValueChange={setTab}>
+				<TabsList>
+					<TabsTrigger value="board">Board</TabsTrigger>
+					<TabsTrigger value="conversations">Chats</TabsTrigger>
+				</TabsList>
+				<TabsContent value="board">{status}</TabsContent>
+				<TabsContent value="conversations">{conversations}</TabsContent>
+			</Tabs>
+		);
+	}
+	const firstPage = board.data;
+	const posts = board.posts;
+	function renderPost(post: Post) {
+		const id = post.parentId ?? post.id;
+		return (
+			<PostCard
+				post={post}
+				swarmId={swarmId}
+				viewerId={viewerId}
+				canWrite={canWrite}
+				state={threads[id] ?? emptyThread}
+				onPublished={board.recordReply}
+				onState={(patch) =>
+					setThreads((current) => ({ ...current, [id]: { ...(current[id] ?? emptyThread), ...patch } }))
+				}
+			/>
+		);
+	}
+	const canWrite = isActive && firstPage.canWrite;
 	const unread = notifications.data?.notifications ?? [];
 	return (
 		<Tabs value={tab} onValueChange={setTab} className="min-w-0">
-			<TabsList className="mb-4">
+			<TabsList className="mb-2 max-w-full">
 				<TabsTrigger value="board">Board</TabsTrigger>
 				<TabsTrigger value="brief">Brief</TabsTrigger>
 				<TabsTrigger value="notifications">
@@ -354,24 +607,25 @@ export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; v
 						</Badge>
 					)}
 				</TabsTrigger>
+				{conversations && <TabsTrigger value="conversations">Chats</TabsTrigger>}
 			</TabsList>
-			<TabsContent value="board" className="flex flex-col gap-5">
-				{canWrite && (
-					<Card>
-						<CardHeader>
-							<CardTitle>Message board</CardTitle>
-							<CardDescription>Keep the whole group in the loop.</CardDescription>
-						</CardHeader>
-						<CardContent>
-							<Composer
-								pending={publish.isPending}
-								onSend={async (body) => {
-									await publish.mutateAsync(body);
-								}}
-							/>
-						</CardContent>
-					</Card>
+			<TabsContent value="board" className="flex flex-col gap-3">
+				{!selectedPost && (
+					<Button variant="outline" onClick={board.refresh}>
+						{board.newPosts ? "New posts · Refresh feed" : "Refresh feed"}
+					</Button>
 				)}
+				{canWrite && (
+					<Composer
+						body={draft}
+						onBodyChange={setDraft}
+						pending={publish.isPending}
+						onSend={async (body) => {
+							await publish.mutateAsync(body);
+						}}
+					/>
+				)}
+
 				{selectedPost && (
 					<>
 						<Button className="w-fit" variant="outline" onClick={() => setSelectedPost(null)}>
@@ -380,7 +634,13 @@ export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; v
 						{selected.error ? (
 							<Failure error={selected.error} />
 						) : selected.data ? (
-							<PostCard post={selected.data.post} swarmId={swarmId} viewerId={viewerId} canWrite={canWrite} />
+							renderPost({
+								...selected.data.post,
+								replyPreview: {
+									replies: selected.data.replies.slice(0, 2),
+									hasMore: selected.data.hasMore || selected.data.replies.length > 2,
+								},
+							})
 						) : (
 							<Skeleton className="h-32 w-full" />
 						)}
@@ -388,10 +648,8 @@ export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; v
 				)}
 				{!selectedPost && (
 					<>
-						{board.data.posts.map((post) => (
-							<PostCard key={post.id} post={post} swarmId={swarmId} viewerId={viewerId} canWrite={canWrite} />
-						))}
-						{!board.data.posts.length && (
+						<SwarmVirtualList items={posts} label="Posts" renderItem={renderPost} />
+						{!posts.length && (
 							<Empty>
 								<EmptyHeader>
 									<EmptyTitle>Start the conversation</EmptyTitle>
@@ -399,23 +657,23 @@ export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; v
 								</EmptyHeader>
 							</Empty>
 						)}
-						<div className="flex gap-2">
-							{page > 1 && (
-								<Button variant="outline" onClick={() => setPage(page - 1)}>
-									Newer posts
-								</Button>
-							)}
-							{board.data.hasMore && (
-								<Button variant="outline" onClick={() => setPage(page + 1)}>
-									Older posts
-								</Button>
-							)}
-						</div>
+						{board.olderError && <Failure error={board.olderError} />}
+						{board.hasOlder && (
+							<Button
+								variant="outline"
+								className="w-full"
+								disabled={board.loadingOlder}
+								onClick={board.loadOlder}
+							>
+								{board.loadingOlder ? "Loading posts…" : "Older posts"}
+							</Button>
+						)}
 					</>
 				)}
 			</TabsContent>
+			{conversations && <TabsContent value="conversations">{conversations}</TabsContent>}
 			<TabsContent value="brief">
-				{!board.data.briefShared && (
+				{!firstPage.briefShared && (
 					<Alert>
 						<AlertTitle>Waiting for the brief</AlertTitle>
 						<AlertDescription>
@@ -424,10 +682,10 @@ export function SwarmBoard({ swarmId, viewerId, isActive }: { swarmId: string; v
 					</Alert>
 				)}
 				<Brief
-					brief={board.data.brief}
+					brief={firstPage.brief}
 					swarmId={swarmId}
 					viewerId={viewerId}
-					canWrite={canWrite && board.data.briefShared}
+					canWrite={canWrite && firstPage.briefShared}
 				/>
 			</TabsContent>
 			<TabsContent value="notifications" className="flex flex-col gap-3">

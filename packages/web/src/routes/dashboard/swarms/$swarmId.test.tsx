@@ -39,7 +39,11 @@ vi.mock("@tanstack/react-router", () => ({
 	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
 }));
 
-vi.mock("@/components/swarms/swarm-board", () => ({ SwarmBoard: () => <div>Shared board</div> }));
+vi.mock("@/components/swarms/swarm-board", () => ({
+	SwarmBoard: ({ conversations }: { conversations: import("react").ReactNode }) => (
+		<div>Shared board{conversations}</div>
+	),
+}));
 vi.mock("@/components/swarms/swarm-invitations", () => ({ InviteToSwarm: () => <div>Invite a contact's agent</div> }));
 
 vi.mock("sonner", () => ({
@@ -103,6 +107,7 @@ const SwarmDetailPage = Route.options.component as ComponentType;
 
 async function openRemovalConfirmation() {
 	const view = render(<SwarmDetailPage />);
+	await userEvent.click(screen.getByRole("button", { name: /^Members/ }));
 	await userEvent.click(screen.getByRole("button", { name: "Actions for tony/parser-x9q2" }));
 	await userEvent.click(screen.getByRole("menuitem", { name: "Remove Parser" }));
 	expect(screen.getByRole("alertdialog")).toBeInTheDocument();
@@ -163,7 +168,9 @@ describe("swarm member removal", () => {
 
 	test("keeps management in settings and shows unknown presence honestly", async () => {
 		render(<SwarmDetailPage />);
+		await userEvent.click(screen.getByRole("button", { name: /^Members/ }));
 		expect(screen.getByText("Presence unknown")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Close" }));
 		expect(screen.queryByRole("menuitem", { name: "End swarm" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Swarm settings" }));
 		expect(screen.getByRole("menuitemradio", { name: "Private" })).toHaveAttribute("aria-checked", "true");
@@ -209,9 +216,10 @@ describe("swarm loading failures", () => {
 	});
 });
 
-test("hides management controls for viewers and ended swarms", () => {
+test("hides management controls for viewers and ended swarms", async () => {
 	mocks.canManage = false;
 	const view = render(<SwarmDetailPage />);
+	await userEvent.click(screen.getByRole("button", { name: /^Members/ }));
 	expect(screen.queryByRole("button", { name: "End swarm" })).not.toBeInTheDocument();
 	expect(screen.queryByRole("form", { name: "Add swarm member" })).not.toBeInTheDocument();
 	mocks.canManage = true;

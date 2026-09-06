@@ -32,7 +32,7 @@ import {
 	SwarmSummary,
 	SwarmUpdateBody,
 } from "@server/schemas/swarms";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, ilike, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { describeRoute, resolver, validator } from "hono-openapi";
@@ -266,8 +266,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		validator("query", SwarmListQuery),
 		async (c) => {
-			const { status, page, pageSize } = c.req.valid("query");
+			const { status, page, pageSize, search } = c.req.valid("query");
 			const agent = c.get("agent");
+			const searchPattern = search ? `%${search.replace(/[\\%_]/g, "\\$&")}%` : undefined;
 
 			// Humans list owned swarms and groups with one of their active agents.
 			if (!agent) {
@@ -290,6 +291,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							...(participating.length ? [{ id: { in: participating.map((m) => m.swarmId) } }] : []),
 						],
 						...(status === "all" ? {} : { status: { eq: status } }),
+						...(searchPattern ? { name: { ilike: searchPattern } } : {}),
 					},
 					orderBy: { createdAt: "desc", id: "desc" },
 					offset: (page - 1) * pageSize,
@@ -367,6 +369,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					and(
 						eq(schema.swarmMember.agentProfileId, agent.id),
 						status === "all" ? undefined : eq(schema.swarm.status, status),
+						searchPattern ? ilike(schema.swarm.name, searchPattern) : undefined,
 						or(eq(schema.swarmMember.status, "active"), historicalMembershipVisibility),
 					),
 				)

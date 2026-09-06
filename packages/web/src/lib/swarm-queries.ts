@@ -1,27 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
-import type { SwarmCreateRequest, SwarmDetail, SwarmSummary } from "@/lib/api-types";
+import type { SwarmCreateRequest, SwarmDetail } from "@/lib/api-types";
 
 export const swarmKeys = {
 	list: (status: string, viewerId?: string) => ["swarms", "list", status, viewerId ?? "anonymous"] as const,
 	detail: (swarmId: string, viewerId?: string) => ["swarms", "detail", swarmId, viewerId ?? "anonymous"] as const,
 };
 
-export function useSwarms(status: "active" | "ended" | "all", viewerId: string | undefined, enabled = true) {
+export function useSwarms(
+	status: "active" | "ended" | "all",
+	viewerId: string | undefined,
+	enabled = true,
+	page = 1,
+	search = "",
+) {
 	return useQuery({
-		queryKey: swarmKeys.list(status, viewerId),
-		queryFn: async () => {
-			const swarms: SwarmSummary[] = [];
-			for (let page = 1; ; page += 1) {
-				const response = await parseApiResponse(
-					api.swarms.$get({ query: { status, page: String(page), pageSize: "100" } }),
-				);
-				swarms.push(...response.data);
-				if (!response.pagination.hasMore) return swarms;
-			}
-		},
+		queryKey: [...swarmKeys.list(status, viewerId), { page, search }],
+		queryFn: ({ signal }) =>
+			parseApiResponse(
+				api.swarms.$get(
+					{ query: { status, page: String(page), pageSize: "25", ...(search ? { search } : {}) } },
+					{ init: { signal } },
+				),
+			),
 		enabled: enabled && !!viewerId,
+		staleTime: 60_000,
 		refetchInterval: 60_000,
+		refetchIntervalInBackground: false,
 	});
 }
 

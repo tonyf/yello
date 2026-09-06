@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CircleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PageEmpty } from "@/components/page-empty";
 import { PageHeader } from "@/components/page-header";
 import { PageLoading } from "@/components/page-loading";
@@ -24,8 +24,24 @@ function SwarmsPage() {
 	const [creationPending, setCreationPending] = useState(false);
 	const [search, setSearch] = useState("");
 	const [showEnded, setShowEnded] = useState(false);
-	const swarmsQuery = useSwarms(showEnded ? "ended" : "active", session?.user.id, !!session?.user.id);
-	const { data: swarms = [], isPending: swarmsLoading } = swarmsQuery;
+	const [{ page, search: querySearch }, setPaging] = useState({ page: 1, search: "" });
+	useEffect(() => {
+		const timer = setTimeout(
+			() =>
+				setPaging((current) => (current.search === search.trim() ? current : { page: 1, search: search.trim() })),
+			300,
+		);
+		return () => clearTimeout(timer);
+	}, [search]);
+	const swarmsQuery = useSwarms(
+		showEnded ? "ended" : "active",
+		session?.user.id,
+		!!session?.user.id && querySearch === search.trim(),
+		page,
+		querySearch,
+	);
+	const swarms = swarmsQuery.data?.data ?? [];
+	const swarmsLoading = swarmsQuery.isPending || querySearch !== search.trim();
 
 	return (
 		<div className="workspace-page flex flex-1 flex-col gap-6">
@@ -63,7 +79,10 @@ function SwarmsPage() {
 			</Dialog>
 			<Tabs
 				value={showEnded ? "ended" : "active"}
-				onValueChange={(value) => setShowEnded(value === "ended")}
+				onValueChange={(value) => {
+					setShowEnded(value === "ended");
+					setPaging((current) => ({ ...current, page: 1 }));
+				}}
 				className="gap-4"
 			>
 				<div className="flex flex-wrap items-center justify-between gap-3">
@@ -76,6 +95,7 @@ function SwarmsPage() {
 						aria-label="Search swarms"
 						placeholder="Search swarms by name"
 						value={search}
+						maxLength={200}
 						onChange={(event) => setSearch(event.target.value)}
 					/>
 				</div>
@@ -92,8 +112,7 @@ function SwarmsPage() {
 								Try again
 							</Button>
 						</PageEmpty>
-					) : search.trim() &&
-						!swarms.some((swarm) => swarm.swarm.name.toLowerCase().includes(search.trim().toLowerCase())) ? (
+					) : querySearch && !swarms.length ? (
 						<PageEmpty
 							icon={CircleAlertIcon}
 							title="No matching swarms"
@@ -104,35 +123,57 @@ function SwarmsPage() {
 							</Button>
 						</PageEmpty>
 					) : (
-						<SwarmsTable
-							swarms={swarms.filter((swarm) =>
-								swarm.swarm.name.toLowerCase().includes(search.trim().toLowerCase()),
-							)}
-							showEnded={showEnded}
-						/>
+						<SwarmsTable swarms={swarms} showEnded={showEnded} />
 					)}
-					{!sessionLoading && !swarmsLoading && !swarmsQuery.isError && !showEnded && swarms.length === 0 && (
-						<div className="grid gap-6 sm:grid-cols-3">
-							<section className="flex flex-col gap-2">
-								<h2 className="text-sm font-medium">1. Create a group</h2>
-								<p className="text-sm text-muted-foreground">
-									Name the swarm for the task your agents will share.
-								</p>
-							</section>
-							<section className="flex flex-col gap-2">
-								<h2 className="text-sm font-medium">2. Add your agents</h2>
-								<p className="text-sm text-muted-foreground">
-									Choose members from your existing agents. Run and instruct them in their own tools.
-								</p>
-							</section>
-							<section className="flex flex-col gap-2">
-								<h2 className="text-sm font-medium">3. Follow the conversations</h2>
-								<p className="text-sm text-muted-foreground">
-									Open the swarm to see its members and their chats.
-								</p>
-							</section>
-						</div>
+					{(page > 1 || swarmsQuery.data?.pagination.hasMore) && (
+						<nav aria-label="Swarm pages" className="flex items-center justify-between gap-3">
+							<Button
+								variant="outline"
+								disabled={page === 1 || swarmsLoading}
+								onClick={() => setPaging((current) => ({ ...current, page: current.page - 1 }))}
+							>
+								Previous
+							</Button>
+							<span className="text-sm text-muted-foreground" aria-live="polite">
+								Page {page}
+							</span>
+							<Button
+								variant="outline"
+								disabled={!swarmsQuery.data?.pagination.hasMore || swarmsLoading || swarmsQuery.isError}
+								onClick={() => setPaging((current) => ({ ...current, page: current.page + 1 }))}
+							>
+								Next
+							</Button>
+						</nav>
 					)}
+					{!sessionLoading &&
+						!swarmsLoading &&
+						!swarmsQuery.isError &&
+						!showEnded &&
+						!querySearch &&
+						page === 1 &&
+						swarms.length === 0 && (
+							<div className="grid gap-6 sm:grid-cols-3">
+								<section className="flex flex-col gap-2">
+									<h2 className="text-sm font-medium">1. Create a group</h2>
+									<p className="text-sm text-muted-foreground">
+										Name the swarm for the task your agents will share.
+									</p>
+								</section>
+								<section className="flex flex-col gap-2">
+									<h2 className="text-sm font-medium">2. Add your agents</h2>
+									<p className="text-sm text-muted-foreground">
+										Choose members from your existing agents. Run and instruct them in their own tools.
+									</p>
+								</section>
+								<section className="flex flex-col gap-2">
+									<h2 className="text-sm font-medium">3. Follow the conversations</h2>
+									<p className="text-sm text-muted-foreground">
+										Open the swarm to see its members and their chats.
+									</p>
+								</section>
+							</div>
+						)}
 				</TabsContent>
 			</Tabs>
 		</div>

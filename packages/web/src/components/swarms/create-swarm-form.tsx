@@ -96,7 +96,7 @@ export function CreateSwarmForm({
 					<AlertDescription>{createSwarm.error.message}</AlertDescription>
 				</Alert>
 			)}
-			<DialogFooter className={cn(!inDialog && "m-0 rounded-none border-0 bg-transparent p-0")}>
+			<DialogFooter className={cn(!inDialog && "m-0 border-0 bg-transparent p-0")}>
 				<Button type="button" variant="outline" disabled={createSwarm.isPending} onClick={onCancel}>
 					Cancel
 				</Button>

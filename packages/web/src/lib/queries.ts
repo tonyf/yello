@@ -444,7 +444,12 @@ export function useDeleteAgent(agentId: string, viewerId?: string) {
 
 export function useChats(
 	targetAgentId?: string,
-	{ enabled = true, peerUserId, viewerId }: { enabled?: boolean; peerUserId?: string; viewerId?: string } = {},
+	{
+		enabled = true,
+		peerUserId,
+		viewerId,
+		staleTime = 0,
+	}: { enabled?: boolean; peerUserId?: string; viewerId?: string; staleTime?: number } = {},
 ) {
 	return useQuery<Chat[]>({
 		queryKey: [
@@ -453,23 +458,27 @@ export function useChats(
 			...(peerUserId ? ["peer", peerUserId] : []),
 			...(viewerId ? ["viewer", viewerId] : []),
 		],
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			const chats: Chat[] = [];
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
-					api.chats.$get({
-						query: {
-							pageSize: "100",
-							page: String(page),
-							...(peerUserId ? { peerUserId } : {}),
+					api.chats.$get(
+						{
+							query: {
+								pageSize: "100",
+								page: String(page),
+								...(peerUserId ? { peerUserId } : {}),
+							},
 						},
-					}),
+						{ init: { signal } },
+					),
 				);
 				chats.push(...response.data);
 				if (!response.pagination.hasMore) return chats;
 			}
 		},
 		enabled,
+		staleTime,
 	});
 }
 

@@ -170,6 +170,16 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect((await (await request(`/swarms/${group}/posts/${original.id}`)).json()).replies).toMatchObject([
 			{ id: reply.id },
 		]);
+		await request(`/swarms/${group}/posts`, {
+			method: "POST",
+			body: { body: "Second reply", parentId: original.id },
+		});
+		const oldest = await (await request(`/swarms/${group}/posts/${original.id}`)).json();
+		const newest = await (await request(`/swarms/${group}/posts/${original.id}?order=newest`)).json();
+		expect(newest.replies.map((r: { id: string }) => r.id)).toEqual(
+			oldest.replies.map((r: { id: string }) => r.id).reverse(),
+		);
+
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "Too deep", parentId: reply.id } }))
 				.status,
@@ -244,6 +254,52 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect((await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "Late" } })).status).toBe(409);
 		expect((await request(`/swarms/${group}/board`)).status).toBe(200);
 	});
+	it("bundles bounded reply previews with the same audience restrictions as threads", async () => {
+		await enrollBob();
+		const { post: root } = await post("Shared root");
+		const { post: empty } = await post("No replies");
+		for (let i = 0; i < 4; i++) {
+			const response = await request(`/swarms/${group}/posts`, {
+				method: "POST",
+				body: { body: `Reply ${i}`, parentId: root.id },
+			});
+			const { post: reply } = await response.json();
+			if (i === 3)
+				await db
+					.update(s.swarmPost)
+					.set({ audience: [alice] })
+					.where(eq(s.swarmPost.id, reply.id));
+		}
+		const previewResponse = await request(`/swarms/${group}/board?includeReplies=true`, { userId: bob });
+		expect(previewResponse.status).toBe(200);
+		const feed = await previewResponse.json();
+		const thread = await (await request(`/swarms/${group}/posts/${root.id}?order=newest`, { userId: bob })).json();
+		expect(feed.posts.find((p: { id: string }) => p.id === root.id).replyPreview).toEqual({
+			replies: thread.replies.slice(0, 2),
+			hasMore: true,
+		});
+		expect(feed.posts.find((p: { id: string }) => p.id === empty.id).replyPreview).toEqual({
+			replies: [],
+			hasMore: false,
+		});
+		expect(JSON.stringify(feed)).not.toContain("Reply 3");
+		const legacy = await (await request(`/swarms/${group}/board`)).json();
+		expect(legacy.posts[0]).not.toHaveProperty("replyPreview");
+	});
+	it("uses stable cursor pagination when new posts arrive, and rejects invisible cursors", async () => {
+		const { post: privateRoot } = await post("Private cursor");
+		await enrollBob();
+		for (let i = 0; i < 24; i++) await post(`Cursor post ${i}`);
+		const first = await (await request(`/swarms/${group}/board?includeReplies=true`, { userId: bob })).json();
+		await post("New head after first page");
+		const second = await (
+			await request(`/swarms/${group}/board?beforeId=${first.posts.at(-1).id}&includeReplies=true`, { userId: bob })
+		).json();
+		expect(second.posts).toHaveLength(4);
+		expect(new Set([...first.posts, ...second.posts].map((p: { id: string }) => p.id)).size).toBe(24);
+		expect((await request(`/swarms/${group}/board?beforeId=${privateRoot.id}`, { userId: bob })).status).toBe(404);
+	});
+
 	it("paginates posts without truncating older history", async () => {
 		for (let i = 0; i < 22; i++) await post(`Update ${i}`);
 		const first = await (await request(`/swarms/${group}/board`)).json();
@@ -314,4 +370,54 @@ describe("cross-owner swarm invitations", () => {
 			).status,
 		).toBe(409);
 	});
+});
+
+it("searches visible swarm names before pagination and treats wildcards literally", async () => {
+	await db.insert(s.swarm).values([
+		{ ownerUserId: alice, createdByAgentId: coordinator, name: "GPU Alpha", visibility: "private" },
+		{ ownerUserId: alice, createdByAgentId: coordinator, name: "gpu Beta", visibility: "private" },
+		{ ownerUserId: alice, createdByAgentId: coordinator, name: "gpu 100%_done", visibility: "private" },
+		{ ownerUserId: bob, createdByAgentId: reviewer, name: "gpu secret", visibility: "private" },
+	]);
+	const first = await (await request("/swarms?search=GPU&pageSize=2")).json();
+	expect(first.data).toHaveLength(2);
+	expect(first.pagination.hasMore).toBe(true);
+	const second = await (await request("/swarms?search=GPU&pageSize=2&page=2")).json();
+	expect(second.data).toHaveLength(1);
+	expect(second.pagination.hasMore).toBe(false);
+	expect(
+		new Set([...first.data, ...second.data].map((row: { swarm: { id: string; name: string } }) => row.swarm.id)).size,
+	).toBe(3);
+	const literal = await (await request("/swarms?search=" + encodeURIComponent("%_"))).json();
+	expect(literal.data.map((row: { swarm: { id: string; name: string } }) => row.swarm.name)).toEqual([
+		"gpu 100%_done",
+	]);
+	const otherViewer = await (await request("/swarms?search=gpu", { userId: outsider })).json();
+	expect(otherViewer.data).toEqual([]);
+	const agentResult = await (await request("/swarms?search=does-not-match", { agentId: coordinator })).json();
+	expect(agentResult.data).toEqual([]);
+});
+
+it("paginates newest replies without shifting when replies arrive between pages", async () => {
+	const { post: root } = await post("Root");
+	const values = Array.from({ length: 55 }, (_, i) => ({
+		swarmId: group,
+		parentId: root.id,
+		authorUserId: alice,
+		author: "@alice",
+		body: String(i),
+		audience: [alice],
+	}));
+	await db.insert(s.swarmPost).values(values);
+	const first = await (await request(`/swarms/${group}/posts/${root.id}?order=newest`)).json();
+	expect(first.replies).toHaveLength(50);
+	await db.insert(s.swarmPost).values({ ...values[0], body: "New reply" });
+	const cursor = first.replies.at(-1).id;
+	const second = await (await request(`/swarms/${group}/posts/${root.id}?order=newest&beforeId=${cursor}`)).json();
+	expect(second.replies).toHaveLength(5);
+	expect(second.hasMore).toBe(false);
+	expect(new Set([...first.replies, ...second.replies].map((reply: { id: string }) => reply.id)).size).toBe(55);
+	const { post: wrongRoot } = await post("Other root");
+	expect((await request(`/swarms/${group}/posts/${wrongRoot.id}?order=newest&beforeId=${cursor}`)).status).toBe(404);
+	expect((await request(`/swarms/${group}/posts/${root.id}?beforeId=${cursor}`)).status).toBe(400);
 });

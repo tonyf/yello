@@ -150,6 +150,7 @@ export const SwarmUpdateBody = z.strictObject({
 });
 
 export const SwarmListQuery = z.strictObject({
+	search: z.string().trim().max(200).optional(),
 	status: z.enum(["active", "ended", "all"]).default("active"),
 	...PaginationQueryFields,
 });

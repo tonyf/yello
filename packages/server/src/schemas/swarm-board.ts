@@ -2,6 +2,14 @@ import { z } from "zod";
 export const BoardParams = z.object({ swarmId: z.uuid() });
 export const PostParams = BoardParams.extend({ postId: z.uuid() });
 export const BoardQuery = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1) });
+export const BoardFeedQuery = BoardQuery.extend({
+	beforeId: z.uuid().optional(),
+	includeReplies: z.enum(["true"]).optional(),
+});
+export const BoardThreadQuery = BoardQuery.extend({
+	order: z.enum(["oldest", "newest"]).default("oldest"),
+	beforeId: z.uuid().optional(),
+}).refine((query) => !query.beforeId || query.order === "newest", { message: "Reply cursors require newest order" });
 export const PostBody = z.object({ body: z.string().trim().min(1).max(20000), parentId: z.uuid().optional() });
 export const BriefBody = z.object({ body: z.string().trim().max(20000), revision: z.number().int().min(0) });
 export const ReadNotificationsBody = z.object({ ids: z.array(z.uuid()).min(1).max(100) });
@@ -27,7 +35,11 @@ export const BoardBriefResponse = z.strictObject({
 	updatedAt: Timestamp,
 });
 export const BoardResponse = z.strictObject({
-	posts: z.array(BoardPostResponse),
+	posts: z.array(
+		BoardPostResponse.extend({
+			replyPreview: z.object({ replies: z.array(BoardPostResponse), hasMore: z.boolean() }).optional(),
+		}),
+	),
 	brief: BoardBriefResponse.nullable(),
 	page: z.number().int(),
 	hasMore: z.boolean(),

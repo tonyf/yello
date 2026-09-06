@@ -2,7 +2,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 // import { inArray } from "drizzle-orm";
-import { autumn } from "@server/features/billing";
+import { organizationCreationAccess } from "@server/features/organization-billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import {
 	sendChangeEmailConfirmationEmail,
@@ -92,11 +92,7 @@ export const auth = betterAuth({
 				});
 			},
 			allowUserToCreateOrganization: async (user) => {
-				const agentQuota = await autumn.check({
-					customerId: user.id,
-					featureId: "organization",
-				});
-				return agentQuota.allowed;
+				return (await organizationCreationAccess(user)).allowed;
 			},
 		}),
 		autumnPlugin({ customerScope: "user_and_organization" }),

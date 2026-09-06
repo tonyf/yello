@@ -1,8 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
+import { useCustomer } from "autumn-js/react";
 import { CheckCircleIcon, LoaderIcon, XCircleIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -13,12 +15,11 @@ import {
 	DialogTitle,
 	DialogTrigger,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
-import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { authClient } from "@/lib/auth-client";
-import { queryKeys } from "@/lib/queries";
+import { queryKeys, useOrganizationCreationAccess } from "@/lib/queries";
 
 export function normalizeOrganizationSlug(value: string) {
 	return value
@@ -43,6 +44,11 @@ export function CreateOrganizationDialog({
 	children: ReactNode;
 }) {
 	const router = useRouter();
+	const { refetch: refetchCustomer } = useCustomer();
+	const { data: session } = authClient.useSession();
+	const access = useOrganizationCreationAccess(session?.user.id, open);
+	const canCreate = !access.isError && access.data?.available === true && access.data.allowed;
+	const [openingBilling, setOpeningBilling] = useState(false);
 	const queryClient = useQueryClient();
 	const [name, setName] = useState("");
 	const [slug, setSlug] = useState("");
@@ -104,7 +110,7 @@ export function CreateOrganizationDialog({
 	async function handleCreate(event: FormEvent) {
 		event.preventDefault();
 		const organizationName = name.trim();
-		if (!organizationName || !validSlug || slugAvailable !== true) return;
+		if (!canCreate || !organizationName || !validSlug || slugAvailable !== true) return;
 		setCreating(true);
 		setCreateError(null);
 		try {
@@ -135,7 +141,25 @@ export function CreateOrganizationDialog({
 		}
 	}
 
-	const disabled = creating || checkingSlug || !name.trim() || !validSlug || slugAvailable !== true;
+	async function openPersonalBilling() {
+		setOpeningBilling(true);
+		setCreateError(null);
+		try {
+			const { error } = await authClient.organization.setActive({ organizationId: null });
+			if (error) throw new Error(error.message ?? "Could not switch to personal billing");
+			await refetchCustomer({ throwOnError: true });
+			await queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() });
+			await router.navigate({ to: "/dashboard/billing" });
+			onOpenChange(false);
+		} catch (error) {
+			setCreateError(error instanceof Error ? error.message : "Could not open personal billing");
+		} finally {
+			setOpeningBilling(false);
+		}
+	}
+
+	const disabled =
+		!canCreate || openingBilling || creating || checkingSlug || !name.trim() || !validSlug || slugAvailable !== true;
 
 	return (
 		<Dialog
@@ -152,6 +176,40 @@ export function CreateOrganizationDialog({
 					<DialogTitle>Create organization</DialogTitle>
 					<DialogDescription>Create a workspace for your team, its agents, and shared billing.</DialogDescription>
 				</DialogHeader>
+				<p className="text-sm text-muted-foreground">
+					Your personal Org plan lets you create organizations. Each organization has a separate billing scope.
+				</p>
+				{!canCreate && (
+					<Alert>
+						<AlertTitle>
+							{access.isPending
+								? "Checking organization access"
+								: access.isError || !access.data?.available
+									? "Organization access unavailable"
+									: "Org plan required"}
+						</AlertTitle>
+						<AlertDescription>
+							{access.isPending ? (
+								"Checking your personal plan…"
+							) : access.isError || !access.data?.available ? (
+								<>
+									<p>Your personal plan could not be checked. Try again before creating an organization.</p>
+									<Button type="button" variant="outline" onClick={() => void access.refetch()}>
+										Try again
+									</Button>
+								</>
+							) : (
+								<>
+									<p>Upgrade your personal account to Org to create an organization.</p>
+									<Button type="button" onClick={() => void openPersonalBilling()} disabled={openingBilling}>
+										View personal plans
+									</Button>
+								</>
+							)}
+						</AlertDescription>
+					</Alert>
+				)}
+
 				<form onSubmit={handleCreate} aria-busy={creating} className="flex flex-col gap-4">
 					<FieldGroup>
 						<Field>

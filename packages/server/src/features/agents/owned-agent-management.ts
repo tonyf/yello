@@ -1,6 +1,13 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { deleteManagedAvatar } from "@server/features/avatars/service";
+import {
+	type AgentBillingScope,
+	billingCustomerId,
+	lockPublicAgentScope,
+	requirePublicAgentCapacity,
+	syncPublicAgentUsage,
+} from "@server/features/billing";
 import { logger } from "@server/infra/logger";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { deleteChatStreams } from "@server/infra/s2";
@@ -60,20 +67,39 @@ async function validateOrganization(
 	}
 }
 
+function validateKindRuntime(
+	profile: AgentProfile,
+	runtime: typeof schema.agentAuth.$inferSelect | undefined,
+	kind: AgentProfile["kind"],
+) {
+	if (kind === profile.kind) return;
+	if (!runtime || runtime.status !== "active" || (runtime.expiresAt && runtime.expiresAt <= new Date())) {
+		throw new OwnedAgentError(409, "active_runtime_required", "Changing agent kind requires an active runtime");
+	}
+}
+
 export async function updateOwnedAgent(agentId: string, userId: string, body: OwnedAgentUpdateBody) {
+	const syncScopes: AgentBillingScope[] = [];
 	try {
-		return await db.transaction(async (tx) => {
+		const result = await db.transaction(async (tx) => {
 			const { profile, runtime, owned } = await lockOwnedAgent(tx, agentId, userId);
 			await validateOrganization(tx, userId, profile, body);
-			if (body.kind !== undefined && body.kind !== profile.kind) {
-				if (!runtime || runtime.status !== "active" || (runtime.expiresAt && runtime.expiresAt <= new Date())) {
-					throw new OwnedAgentError(
-						409,
-						"active_runtime_required",
-						"Changing agent kind requires an active runtime",
-					);
-				}
+			const next = { ...profile, ...body };
+			// Serialize public kind changes with admissions before checking expiry:
+			// an ephemeral identity must not disappear from the count mid-conversion.
+			if (next.kind !== profile.kind && next.visibility === "public") await lockPublicAgentScope(tx, next);
+			validateKindRuntime(profile, runtime, next.kind);
+
+			if (
+				next.visibility === "public" &&
+				(profile.visibility !== "public" || billingCustomerId(profile) !== billingCustomerId(next))
+			) {
+				await requirePublicAgentCapacity(tx, next);
 			}
+			// Entitlement lookup can take time; recheck wall-clock expiry before committing a kind change.
+			validateKindRuntime(profile, runtime, next.kind);
+			if (profile.visibility === "public") syncScopes.push(profile);
+			if (next.visibility === "public") syncScopes.push(next);
 			const [updated] = await tx
 				.update(schema.agentProfile)
 				.set({ ...body, updatedAt: new Date() })
@@ -82,6 +108,9 @@ export async function updateOwnedAgent(agentId: string, userId: string, body: Ow
 			if (!updated) throw new OwnedAgentError(404, "agent_not_found", "Agent not found");
 			return updated;
 		});
+		for (const scope of new Map(syncScopes.map((scope) => [billingCustomerId(scope), scope])).values())
+			void syncPublicAgentUsage(scope);
+		return result;
 	} catch (error) {
 		if (isUniqueViolation(error)) throw new OwnedAgentError(409, "username_taken", "Username is already taken");
 		throw error;
@@ -112,9 +141,10 @@ export async function deleteOwnedAgent(agentId: string, userId: string) {
 				.where(eq(schema.agentCapabilityGrant.agentId, runtime.id));
 		}
 		await tx.delete(schema.agentProfile).where(owned);
-		return { image: profile.image, deletedChatIds: chats.map((chat) => chat.id) };
+		return { profile, image: profile.image, deletedChatIds: chats.map((chat) => chat.id) };
 	});
 
+	if (deleted.profile.visibility === "public") void syncPublicAgentUsage(deleted.profile);
 	await Promise.all([
 		...deleted.deletedChatIds.map(async (chatId) => {
 			try {

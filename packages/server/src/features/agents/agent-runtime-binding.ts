@@ -2,6 +2,11 @@ import { AGENT_AUTH_ERROR_CODES } from "@better-auth/agent-auth";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { auth } from "@server/features/auth/auth";
+import {
+	requireAgentScopeMembership,
+	requirePublicAgentCapacity,
+	syncPublicAgentUsage,
+} from "@server/features/billing";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
@@ -201,32 +206,63 @@ export async function activateEphemeralAgentRuntime(
 	});
 	if (!approved.ok) return approved;
 
-	const now = new Date();
-	const [created] = await db
-		.insert(schema.agentProfile)
-		.values({
-			name: approved.runtime.name,
-			username: input.username,
-			description: null,
-			image: null,
-			visibility: input.isPublic ? "public" : "private",
-			kind: "ephemeral",
-			userId: input.userId,
-			organizationId: input.organizationId,
-			agentAuthId: approved.runtime.id,
-			createdAt: now,
-			updatedAt: now,
-		})
-		.onConflictDoNothing()
-		.returning();
-	if (created) return { ok: true, created: true, profile: created };
-
-	const existing = await db.query.agentProfile.findFirst({
-		where: { agentAuthId: { eq: approved.runtime.id } },
+	const result = await db.transaction(async (tx) => {
+		// Serialize retries on this runtime before checking capacity; a repeat consumes no slot.
+		const [runtime] = await tx
+			.select({
+				id: schema.agentAuth.id,
+				status: schema.agentAuth.status,
+				userId: schema.agentAuth.userId,
+				expiresAt: schema.agentAuth.expiresAt,
+			})
+			.from(schema.agentAuth)
+			.where(eq(schema.agentAuth.id, approved.runtime.id))
+			.for("update");
+		if (
+			!runtime ||
+			runtime.status !== "active" ||
+			runtime.userId !== input.userId ||
+			(runtime.expiresAt && runtime.expiresAt <= new Date())
+		)
+			return { created: false, profile: undefined, inactive: true };
+		const existing = await tx.query.agentProfile.findFirst({ where: { agentAuthId: { eq: approved.runtime.id } } });
+		if (existing) return { created: false, profile: existing, inactive: false };
+		await requireAgentScopeMembership(tx, input);
+		if (input.isPublic) await requirePublicAgentCapacity(tx, input);
+		// Wall-clock expiry can pass while waiting for the provider, despite the row lock.
+		if (runtime.expiresAt && runtime.expiresAt <= new Date())
+			return { created: false, profile: undefined, inactive: true };
+		const now = new Date();
+		const [created] = await tx
+			.insert(schema.agentProfile)
+			.values({
+				name: approved.runtime.name,
+				username: input.username,
+				description: null,
+				image: null,
+				visibility: input.isPublic ? "public" : "private",
+				kind: "ephemeral",
+				userId: input.userId,
+				organizationId: input.organizationId,
+				agentAuthId: approved.runtime.id,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.onConflictDoNothing()
+			.returning();
+		return { created: Boolean(created), profile: created, inactive: false };
 	});
-	if (existing?.kind === "ephemeral" && existing.userId === input.userId) {
-		return { ok: true, created: false, profile: existing };
+	if (result.inactive)
+		return lifecycleFailure("runtime_not_active", "Approved runtime is not active for this user", 409);
+	if (result.created && result.profile) {
+		if (result.profile.visibility === "public") void syncPublicAgentUsage(result.profile);
+		return { ok: true, created: true, profile: result.profile };
 	}
+	const existing =
+		result.profile ??
+		(await db.query.agentProfile.findFirst({ where: { agentAuthId: { eq: approved.runtime.id } } }));
+	if (existing?.kind === "ephemeral" && existing.userId === input.userId)
+		return { ok: true, created: false, profile: existing };
 	if (existing) return lifecycleFailure("binding_conflict", "Runtime is already linked to another agent", 409);
 	return lifecycleFailure("username_taken", "Username is already taken", 409);
 }

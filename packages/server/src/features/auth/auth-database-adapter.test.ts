@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
 	db: { kind: "test-db" },
 	drizzleAdapter: vi.fn(() => ({ kind: "test-adapter" })),
 	betterAuth: vi.fn((options: unknown) => options),
+	organizationCreationAccess: vi.fn(),
 }));
 
 vi.mock("@better-auth/drizzle-adapter/relations-v2", () => ({
@@ -13,6 +14,9 @@ vi.mock("@better-auth/drizzle-adapter/relations-v2", () => ({
 vi.mock("@server/db", () => ({ db: mocks.db }));
 vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
 vi.mock("@server/features/billing", () => ({ autumn: { check: vi.fn() } }));
+vi.mock("@server/features/organization-billing", () => ({
+	organizationCreationAccess: mocks.organizationCreationAccess,
+}));
 vi.mock("@server/infra/email", () => ({
 	sendChangeEmailConfirmationEmail: vi.fn(),
 	sendDeleteAccountVerificationEmail: vi.fn(),
@@ -44,6 +48,22 @@ vi.mock("./avatar", () => ({
 }));
 
 describe("Better Auth database adapter", () => {
+	it.each([true, false])("uses shared personal organization access when allowed is %s", async (allowed) => {
+		const { organization } = await import("better-auth/plugins");
+		await import("./auth");
+		mocks.organizationCreationAccess.mockResolvedValue({
+			configured: true,
+			available: allowed,
+			allowed,
+			requiredPlanId: "org",
+		});
+		const options = vi.mocked(organization).mock.calls[0]?.[0] as {
+			allowUserToCreateOrganization: (user: { id: string; name: string; email: string }) => Promise<boolean>;
+		};
+		const user = { id: "personal-owner", name: "Owner", email: "owner@example.test" };
+		expect(await options.allowUserToCreateOrganization(user)).toBe(allowed);
+		expect(mocks.organizationCreationAccess).toHaveBeenLastCalledWith(user);
+	});
 	it("passes the complete server schema to the relations-v2 Drizzle adapter", async () => {
 		const schema = await import("@server/db/schema");
 

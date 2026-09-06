@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 	insert: vi.fn(),
 	revokeAgent: vi.fn(),
 	update: vi.fn(),
+	select: vi.fn(),
+	transaction: vi.fn(),
 }));
 
 vi.mock("@server/db", () => ({
@@ -21,6 +23,8 @@ vi.mock("@server/db", () => ({
 		},
 		insert: mocks.insert,
 		update: mocks.update,
+		select: mocks.select,
+		transaction: mocks.transaction,
 	},
 }));
 
@@ -133,6 +137,14 @@ function mockUpdate(result: unknown[] | Error) {
 describe("agent runtime lifecycle", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.select.mockReturnValue({ from: () => ({ where: () => ({ for: async () => [runtime] }) }) });
+		mocks.transaction.mockImplementation(async (operation) =>
+			operation({
+				select: mocks.select,
+				insert: mocks.insert,
+				query: { agentProfile: { findFirst: mocks.agentProfileFindFirst } },
+			}),
+		);
 		mocks.approvalRequestFindFirst.mockResolvedValue(approval);
 		mocks.agentAuthFindFirst.mockResolvedValue(runtime);
 		mocks.agentCapabilityGrantFindMany.mockResolvedValue([{ capability: "profile:read" }]);
@@ -295,7 +307,7 @@ describe("agent runtime lifecycle", () => {
 	it("returns an existing ephemeral profile after an insert conflict", async () => {
 		const ephemeral = { ...profile, kind: "ephemeral" as const, agentAuthId: newAgentAuthId };
 		mockInsert([]);
-		mocks.agentProfileFindFirst.mockResolvedValue(ephemeral);
+		mocks.agentProfileFindFirst.mockResolvedValueOnce(undefined).mockResolvedValueOnce(ephemeral);
 
 		await expect(activateEphemeralAgentRuntime(ephemeralInput())).resolves.toEqual({
 			ok: true,

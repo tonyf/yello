@@ -46,11 +46,14 @@ export async function startServer(input: {
 	const chatSigningPrivateJwk = { ...signingKeys.privateKey.export({ format: "jwk" }), kid };
 	const child = new ManagedProcess({
 		name: "Yello server",
-		command: [process.execPath, "run", "src/server.ts"],
+		command: [process.execPath, "--no-env-file", "run", "src/server.ts"],
 		cwd: join(input.repositoryRoot, "packages", "server"),
 		env: {
 			...basicProcessEnvironment(),
 			NODE_ENV: "e2e",
+			// Bun also autoloads repository .env files before dotenv/config runs.
+			// The golden harness must never contact a developer's billing account.
+			AUTUMN_SECRET_KEY: "",
 			PORT: String(port),
 			DATABASE_URL: input.databaseUrl,
 			REDIS_URL: input.redisUrl,

@@ -4,6 +4,9 @@ import type { api } from "./api-client";
 
 type RpcClient = typeof api;
 
+export type OrganizationCreationAccess = InferResponseType<RpcClient["billing"]["organization-creation"]["$get"], 200>;
+export type BillingStatusResponse = InferResponseType<RpcClient["billing"]["status"]["$get"], 200>;
+
 export type AgentLifecycle = InferResponseType<RpcClient["agents"]["$post"], 201>;
 export type UpdateAgentRequest = InferRequestType<RpcClient["agents"][":agentId"]["$patch"]>["json"];
 export type DeleteAgentResponse = InferResponseType<RpcClient["agents"][":agentId"]["$delete"], 200>;

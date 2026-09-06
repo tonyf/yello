@@ -7,12 +7,15 @@ import {
 	queryKeys,
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
+	useBillingStatus,
 	useChatGrants,
 	useChatPermissionRequests,
 	useChatPolicy,
 	useChats,
 	useConnectionRequests,
+	useCreatePersistentAgent,
 	useDenyAgentAuthRequest,
+	useOrganizationCreationAccess,
 	useOwnedAgents,
 	usePendingAgentAuth,
 	useRejectConnectionRequest,
@@ -56,6 +59,51 @@ afterEach(() => {
 });
 
 describe("current API queries", () => {
+	test("billing usage is isolated by viewer and scope, and rejects a response from the wrong customer", async () => {
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const body = {
+			configured: true,
+			available: true,
+			customerId: "viewer-1",
+			publicAgents: { used: 1, limit: 1, unlimited: false },
+		};
+		fetchMock.mockResolvedValue(jsonResponse(body));
+		const { result, rerender } = renderHook(({ organizationId }) => useBillingStatus("viewer-1", organizationId), {
+			wrapper: wrapperFor(qc),
+			initialProps: { organizationId: null as string | null },
+		});
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/billing/status");
+		expect(result.current.data?.publicAgents.used).toBe(1);
+		rerender({ organizationId: "org-1" });
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(result.current.data).toBeUndefined();
+		expect(qc.getQueryData(queryKeys.billing.status("viewer-1", null))).toEqual(body);
+		expect(qc.getQueryData(queryKeys.billing.status("viewer-2", null))).toBeUndefined();
+	});
+
+	test("organization creation access uses the personal endpoint and preserves unavailable status", async () => {
+		const body = { configured: true, available: false, allowed: false, requiredPlanId: "org" };
+		fetchMock.mockResolvedValue(jsonResponse(body));
+		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useOrganizationCreationAccess("viewer-1"), { wrapper: wrapperFor(qc) });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/billing/organization-creation");
+		expect(result.current.data).toEqual(body);
+		expect(qc.getQueryData(queryKeys.billing.organizationCreation("viewer-1"))).toEqual(body);
+	});
+
+	test("creating an agent invalidates billing usage", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ id: "new-agent" }, 201));
+		const qc = new QueryClient();
+		const invalidated = vi.spyOn(qc, "invalidateQueries");
+		const { result } = renderHook(() => useCreatePersistentAgent(), { wrapper: wrapperFor(qc) });
+		await act(async () => {
+			await result.current.mutateAsync({ name: "Agent", username: "agent", visibility: "public" });
+		});
+		expect(invalidated).toHaveBeenCalledWith({ queryKey: queryKeys.billing.all() });
+	});
+
 	test("a grants 404 removes the stale chat and refreshes owner inventories without retries", async () => {
 		const qc = new QueryClient();
 		const listKey = [...queryKeys.chats.list(), "viewer", "owner"];

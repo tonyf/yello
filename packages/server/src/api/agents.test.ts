@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	insert: vi.fn(),
 	transaction: vi.fn(),
 	update: vi.fn(),
+	updateOwnedAgent: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 	activeOrganizationId: null as string | null,
 }));
@@ -35,6 +36,11 @@ vi.mock("@server/features/agents/agent-runtime-binding", () => ({
 	bindPersistentAgentRuntime: mocks.bindPersistentAgentRuntime,
 	denyEphemeralAgentRuntime: mocks.denyEphemeralAgentRuntime,
 	getPendingAgentApproval: mocks.getPendingAgentApproval,
+}));
+
+vi.mock("@server/features/agents/owned-agent-management", async (original) => ({
+	...(await original<typeof import("@server/features/agents/owned-agent-management")>()),
+	updateOwnedAgent: mocks.updateOwnedAgent,
 }));
 
 vi.mock("@server/features/auth", () => ({
@@ -85,6 +91,10 @@ describe("agent lifecycle routes", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
 		mocks.activeOrganizationId = null;
+		mocks.transaction.mockImplementation(async (operation) =>
+			operation({ insert: mocks.insert, update: mocks.update, select: mocks.select }),
+		);
+		mocks.select.mockReturnValue({ from: () => ({ where: () => ({ for: async () => [{ id: "membership" }] }) }) });
 	});
 
 	it("creates an organization-visible persistent profile in the active organization", async () => {
@@ -442,14 +452,11 @@ describe("agent lifecycle routes", () => {
 	});
 
 	it("publishes only the authenticated agent profile selected by middleware", async () => {
-		mocks.update.mockReturnValue({
-			set: () => ({
-				where: () => ({ returning: async () => [{ ...profile, visibility: "public" }] }),
-			}),
-		});
+		mocks.updateOwnedAgent.mockResolvedValue({ ...profile, visibility: "public" });
 
 		const response = await app.request("/self/publication", { method: "PUT" });
 
+		expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profileId, mocks.userId, { visibility: "public" });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toMatchObject({ id: profileId, visibility: "public" });
 	});

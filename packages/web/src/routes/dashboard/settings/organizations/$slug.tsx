@@ -283,9 +283,9 @@ export function OrganizationActivationCallout({ scope, canManage }: { scope: Org
 		try {
 			await attach({ planId: ORG_PLAN_ID });
 			await refetch();
-			toast.success("Organization activated");
+			toast.success("Organization plan updated");
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : "Failed to activate organization");
+			toast.error(err instanceof Error ? err.message : "Failed to update organization plan");
 		} finally {
 			setActivating(false);
 		}
@@ -294,15 +294,12 @@ export function OrganizationActivationCallout({ scope, canManage }: { scope: Org
 	return (
 		<Alert>
 			<Building2Icon className="size-4" />
-			<AlertTitle>Activate this organization</AlertTitle>
-			<AlertDescription>
-				The Org plan is required before this organization can create org-owned agents, invite members, or create
-				teams.
-			</AlertDescription>
+			<AlertTitle>Organization billing</AlertTitle>
+			<AlertDescription>This organization has a separate billing scope from your personal account.</AlertDescription>
 			<AlertAction>
 				<Button size="sm" onClick={handleActivate} disabled={activating}>
 					{activating && <LoaderIcon className="animate-spin" />}
-					Activate
+					Choose Org plan
 				</Button>
 			</AlertAction>
 		</Alert>

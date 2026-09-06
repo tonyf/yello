@@ -1,3 +1,5 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { BILLING_PLAN_IDS, BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
 import { CheckIcon, CreditCardIcon, LoaderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -7,42 +9,37 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
-import { useOwnedAgents } from "@/lib/queries";
+import { queryKeys, useBillingStatus } from "@/lib/queries";
 
-export const ORG_PLAN_ID = "org";
-const BILLING_FEATURES = { agents: "agents" } as const;
+export const ORG_PLAN_ID = BILLING_PLAN_IDS.org;
+
+const ORG_PLAN = {
+	...BILLING_PLANS.org,
+	description: "Manage billing for this organization.",
+	features: ["Unlimited public agents", "Unlimited private agents", "Members and invitations", "Teams"],
+	highlighted: true,
+} as const;
 
 const PERSONAL_PLANS = [
 	{
-		id: "free",
-		name: "Free",
-		price: "$0",
-		period: "/mo",
-		description: "Get started with a single agent.",
-		features: ["1 agent", "Visibility to connections"],
+		...BILLING_PLANS.free,
+		description: "Start with public and private agents.",
+		features: [`${BILLING_PLANS.free.publicAgentLimit} public agent`, "Unlimited private agents"],
 	},
 	{
-		id: "standard",
-		name: "Standard",
-		price: "$1",
-		period: "/mo",
-		description: "Run a fleet of personal agents.",
-		features: ["Unlimited agents", "Visibility to connections"],
+		...BILLING_PLANS.standard,
+		description: "Run your agents and collaborate in organizations.",
+		features: ["Unlimited public agents", "Unlimited private agents", "Organization collaboration"],
 		highlighted: true,
+	},
+	{
+		...ORG_PLAN,
+		description: "Create organizations with your personal plan.",
+		features: ["Unlimited public agents", "Unlimited private agents", "Organization creation"],
 	},
 ] as const;
 
-const ORG_PLANS = [
-	{
-		id: ORG_PLAN_ID,
-		name: "Org",
-		price: "$99",
-		period: "/mo",
-		description: "Activate organization-owned agents, members, and teams.",
-		features: ["Unlimited org agents", "Members and invitations", "Teams"],
-		highlighted: true,
-	},
-] as const;
+const ORG_PLANS = [ORG_PLAN];
 
 export function hasBillingRole(scope: Scope) {
 	if (scope.type === "personal") return true;
@@ -89,11 +86,21 @@ export function useEnsureActiveOrganization(organizationId: string, enabled = tr
  * switching scope means switching the active organization first.
  */
 export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boolean }) {
+	const queryClient = useQueryClient();
 	const { data: session } = authClient.useSession();
-	const ownedAgents = useOwnedAgents(session?.user.id, { enabled: scope.type === "personal" });
-	const persistentProfiles = ownedAgents.data?.filter(
-		(agent) => agent.kind === "persistent" && !agent.organizationId,
-	).length;
+	const billingStatus = useBillingStatus(session?.user.id, scope.type === "organization" ? scope.id : null);
+	const status = billingStatus.data;
+	const publicAgentUsage = billingStatus.isError
+		? "Unavailable"
+		: !status
+			? "Loading…"
+			: `${status.publicAgents.used} / ${
+					!status.available
+						? "Unavailable"
+						: status.publicAgents.unlimited
+							? "Unlimited"
+							: (status.publicAgents.limit ?? "Unavailable")
+				}`;
 	const title = scope.type === "personal" ? "Personal" : scope.name;
 	const description =
 		scope.type === "personal" ? "Your personal billing scope" : `@${scope.slug} organization billing`;
@@ -101,21 +108,19 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 	const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 	const [openingPortal, setOpeningPortal] = useState(false);
 
-	// Plugin errors cover both "billing unconfigured" (dev/self-host) and outages;
-	// either way the gates fail open server-side, so show a calm unavailable state.
+	// A client billing error does not establish the server’s entitlement policy.
 	const billingUnavailable = !!error;
 	const subscription = customer
 		? (customer.subscriptions.find((sub) => !sub.addOn) ?? customer.subscriptions[0])
 		: null;
-	const currentPlanId = customer ? (subscription?.planId ?? "free") : null;
-	const agentBalance = customer?.balances?.[BILLING_FEATURES.agents] ?? null;
+	const currentPlanId = customer ? (subscription?.planId ?? BILLING_PLAN_IDS.free) : null;
 	const plans = scope.type === "organization" ? ORG_PLANS : PERSONAL_PLANS;
 
 	async function handleSelectPlan(planId: string) {
 		setPendingPlanId(planId);
 		try {
 			await attach({ planId });
-			await refetch();
+			await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() })]);
 			toast.success("Plan updated");
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to update plan");
@@ -152,7 +157,7 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 			<CardContent className="space-y-6">
 				{billingUnavailable ? (
 					<p className="text-sm text-muted-foreground">
-						Billing is unavailable for this environment. Plan limits are currently unlimited.
+						Billing details are unavailable. Your plan and limits could not be checked.
 					</p>
 				) : isLoading || !customer ? (
 					<div className="flex items-center justify-center py-6">
@@ -165,32 +170,29 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Plan</p>
 								<p className="text-lg font-semibold capitalize">{subscription?.plan?.name ?? currentPlanId}</p>
 							</div>
-							{scope.type === "personal" && (
-								<div>
-									<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-										Persistent profiles
-									</p>
-									<p className="text-lg font-semibold">
-										{ownedAgents.isError ? "Unavailable" : (persistentProfiles ?? "Loading…")}
-									</p>
-									<p className="text-xs text-muted-foreground">
-										Your personal profiles, including those without a connected runtime.
-									</p>
-								</div>
-							)}
 							<div>
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-									Plan agent allowance
+									Public agents
 								</p>
-								<p className="text-lg font-semibold">
-									{agentBalance ? (agentBalance.unlimited ? "Unlimited" : agentBalance.granted) : "-"}
+								<p className="text-lg font-semibold">{publicAgentUsage}</p>
+								<p className="text-xs text-muted-foreground">
+									Public agents used / allowance. Private agents are unlimited.
 								</p>
+								{(billingStatus.isError || status?.available === false) && (
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={billingStatus.isFetching}
+										onClick={() => void billingStatus.refetch()}
+									>
+										Refresh usage
+									</Button>
+								)}
 							</div>
 						</div>
-						<p className="text-sm text-muted-foreground">Plan agent limits are not currently enforced.</p>
 
 						{canManage && (
-							<div className={scope.type === "organization" ? "grid gap-4" : "grid gap-4 md:grid-cols-2"}>
+							<div className={scope.type === "organization" ? "grid gap-4" : "grid gap-4 md:grid-cols-3"}>
 								{plans.map((plan) => {
 									const isCurrent = currentPlanId === plan.id;
 									const isPending = pendingPlanId === plan.id;
@@ -205,8 +207,8 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 													{isCurrent && <Badge>Current</Badge>}
 												</div>
 												<div className="flex items-baseline gap-1">
-													<span className="text-2xl font-semibold">{plan.price}</span>
-													<span className="text-sm text-muted-foreground">{plan.period}</span>
+													<span className="text-2xl font-semibold">${plan.monthlyPrice}</span>
+													<span className="text-sm text-muted-foreground">/mo</span>
 												</div>
 												<CardDescription>{plan.description}</CardDescription>
 											</CardHeader>
@@ -219,12 +221,17 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 														</li>
 													))}
 												</ul>
+												{scope.type === "personal" && plan.id === ORG_PLAN_ID && (
+													<p className="mt-3 text-sm text-muted-foreground">
+														Organization billing is separate.
+													</p>
+												)}
 											</CardContent>
-											<CardFooter>
+											<CardFooter className="mt-auto">
 												<Button
 													className="w-full"
 													variant={"highlighted" in plan && plan.highlighted ? "default" : "outline"}
-													disabled={isCurrent || isPending}
+													disabled={isCurrent || pendingPlanId !== null}
 													onClick={() => handleSelectPlan(plan.id)}
 												>
 													{isPending && <LoaderIcon className="animate-spin" />}
@@ -239,7 +246,7 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 					</>
 				)}
 			</CardContent>
-			{canManage && !!customer && currentPlanId !== "free" && !billingUnavailable && (
+			{canManage && !!customer && currentPlanId !== BILLING_PLAN_IDS.free && !billingUnavailable && (
 				<CardFooter className="border-t px-6 py-4">
 					<Button variant="outline" size="sm" onClick={handleManageBilling} disabled={openingPortal}>
 						{openingPortal ? <LoaderIcon className="animate-spin" /> : <CreditCardIcon />}

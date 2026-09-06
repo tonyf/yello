@@ -1,11 +1,20 @@
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderUi, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BillingPage } from "@/routes/dashboard/-billing-page";
 
 const mocks = vi.hoisted(() => ({
-	agentsError: false,
-	agents: undefined as { kind: string; organizationId: string | null; agentAuthId?: string | null }[] | undefined,
+	billingError: false,
+	statusError: false,
+	status: undefined as
+		| {
+				configured: boolean;
+				available: boolean;
+				customerId: string;
+				publicAgents: { used: number; limit: number | null; unlimited: boolean };
+		  }
+		| undefined,
 	setActive: vi.fn(),
 	refetch: vi.fn(),
 	attach: vi.fn(),
@@ -24,7 +33,7 @@ vi.mock("autumn-js/react", () => ({
 	useCustomer: () => ({
 		data: mocks.customer,
 		isLoading: false,
-		error: null,
+		error: mocks.billingError ? new Error("Billing unavailable") : null,
 		attach: mocks.attach,
 		openCustomerPortal: mocks.openCustomerPortal,
 		refetch: mocks.refetch,
@@ -42,10 +51,8 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useOwnedAgents: () => ({
-		data: mocks.agents,
-		isError: mocks.agentsError,
-	}),
+	queryKeys: { billing: { all: () => ["billing"] } },
+	useBillingStatus: () => ({ data: mocks.status, isError: mocks.statusError, refetch: vi.fn() }),
 	useMeScopes: () => ({
 		data: {
 			scopes: [
@@ -76,14 +83,24 @@ vi.mock("@/lib/queries", () => ({
 	}),
 }));
 
+function render(ui: React.ReactNode) {
+	const client = new QueryClient();
+	return renderUi(ui, {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+}
+
 describe("BillingPage", () => {
 	beforeEach(() => {
-		mocks.agentsError = false;
-		mocks.agents = [
-			{ kind: "persistent", organizationId: null, agentAuthId: null },
-			{ kind: "ephemeral", organizationId: null },
-			{ kind: "persistent", organizationId: "org-admin" },
-		];
+		mocks.billingError = false;
+		mocks.attach.mockReset().mockResolvedValue(undefined);
+		mocks.statusError = false;
+		mocks.status = {
+			configured: true,
+			available: true,
+			customerId: "viewer-1",
+			publicAgents: { used: 3, limit: null, unlimited: true },
+		};
 		mocks.setActive.mockReset().mockResolvedValue({});
 		mocks.refetch.mockReset().mockResolvedValue(undefined);
 	});
@@ -93,17 +110,45 @@ describe("BillingPage", () => {
 
 		expect(screen.getByText("Your personal billing scope")).toBeInTheDocument();
 		expect(screen.getAllByText("Standard").length).toBeGreaterThan(0);
-		expect(screen.getByText("Persistent profiles")).toBeInTheDocument();
-		expect(screen.getByText("1", { exact: true })).toBeInTheDocument();
-		expect(screen.getByText("Plan agent allowance")).toBeInTheDocument();
-		expect(screen.getByText("10", { exact: true })).toBeInTheDocument();
+		expect(screen.getByText("Public agents")).toBeInTheDocument();
+		expect(screen.getByText("3 / Unlimited", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("10", { exact: true })).not.toBeInTheDocument();
 		expect(screen.queryByText("2 / 10")).not.toBeInTheDocument();
-		expect(screen.getByText("Plan agent limits are not currently enforced.")).toBeInTheDocument();
+		expect(screen.queryByText("Plan agent limits are not currently enforced.")).not.toBeInTheDocument();
 		expect(screen.queryByText("@acme organization billing")).not.toBeInTheDocument();
 	});
 
+	test("shows all personal plans and lets the user choose Org explicitly", async () => {
+		const user = userEvent.setup();
+		render(<BillingPage />);
+		const freeCard = screen.getByText("Free", { exact: true }).closest('[data-slot="card"]') as HTMLElement;
+		const orgCard = screen.getByText("Org", { exact: true }).closest('[data-slot="card"]') as HTMLElement;
+		expect(within(freeCard).getByText("$0")).toBeInTheDocument();
+		expect(within(freeCard).getByText("1 public agent")).toBeInTheDocument();
+		expect(within(freeCard).getByText("Unlimited private agents")).toBeInTheDocument();
+		expect(screen.getByText("$1")).toBeInTheDocument();
+		expect(screen.getByText("Organization collaboration")).toBeInTheDocument();
+		expect(within(orgCard).getByText("$99")).toBeInTheDocument();
+		expect(within(orgCard).getByText("Organization creation")).toBeInTheDocument();
+		expect(within(orgCard).getByText("Organization billing is separate.")).toBeInTheDocument();
+		await user.click(within(orgCard).getByRole("button", { name: "Choose plan" }));
+		expect(mocks.attach).toHaveBeenCalledWith({ planId: "org" });
+		await user.click(within(freeCard).getByRole("button", { name: "Choose plan" }));
+		expect(mocks.attach).toHaveBeenCalledWith({ planId: "free" });
+	});
+
+	test("does not claim unlimited entitlements when billing fails", () => {
+		mocks.billingError = true;
+		render(<BillingPage />);
+		expect(
+			screen.getByText("Billing details are unavailable. Your plan and limits could not be checked."),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/currently unlimited|not currently enforced/i)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /choose plan|manage billing/i })).not.toBeInTheDocument();
+	});
+
 	test("does not present failed inventory loading as zero profiles", () => {
-		mocks.agentsError = true;
+		mocks.statusError = true;
 		render(<BillingPage />);
 		expect(screen.getByText("Unavailable", { exact: true })).toBeInTheDocument();
 		expect(screen.queryByText("1", { exact: true })).not.toBeInTheDocument();
@@ -120,7 +165,9 @@ describe("BillingPage", () => {
 		expect(mocks.refetch).toHaveBeenCalled();
 		expect(await screen.findByText("@acme organization billing")).toBeInTheDocument();
 		expect(screen.queryByText("Persistent profiles")).not.toBeInTheDocument();
-		expect(screen.getAllByRole("button", { name: /choose plan/i }).length).toBeGreaterThan(0);
+		expect(screen.getAllByRole("button", { name: /choose plan/i })).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: /choose plan/i }));
+		expect(mocks.attach).toHaveBeenCalledWith({ planId: "org" });
 	});
 
 	test("non-managers get a read-only card for their organization", async () => {
@@ -134,24 +181,37 @@ describe("BillingPage", () => {
 		expect(await screen.findByText("Only owners and admins can change this plan.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /choose plan/i })).not.toBeInTheDocument();
 	});
-	test("distinguishes pending, confirmed zero, cached failure, and recovered profile counts", () => {
-		mocks.agents = undefined;
+	test("distinguishes pending, zero, cached errors, and recovered public usage", () => {
+		mocks.status = undefined;
 		const { rerender } = render(<BillingPage />);
 		expect(screen.getByText("Loading…", { exact: true })).toBeInTheDocument();
-		expect(screen.queryByText("0", { exact: true })).not.toBeInTheDocument();
-		mocks.agents = [];
+		mocks.status = {
+			configured: true,
+			available: true,
+			customerId: "viewer-1",
+			publicAgents: { used: 0, limit: 1, unlimited: false },
+		};
 		rerender(<BillingPage />);
-		expect(screen.getByText("0", { exact: true })).toBeInTheDocument();
-		mocks.agents = [{ kind: "persistent", organizationId: null, agentAuthId: null }];
-		rerender(<BillingPage />);
-		expect(screen.getByText("1", { exact: true })).toBeInTheDocument();
-		mocks.agentsError = true;
+		expect(screen.getByText("0 / 1")).toBeInTheDocument();
+		mocks.statusError = true;
 		rerender(<BillingPage />);
 		expect(screen.getByText("Unavailable", { exact: true })).toBeInTheDocument();
-		expect(screen.queryByText("1", { exact: true })).not.toBeInTheDocument();
-		mocks.agentsError = false;
+		expect(screen.queryByText("0 / 1")).not.toBeInTheDocument();
+		mocks.statusError = false;
+		mocks.status.publicAgents.used = 1;
 		rerender(<BillingPage />);
-		expect(screen.getByText("1", { exact: true })).toBeInTheDocument();
-		expect(screen.getByText("10", { exact: true })).toBeInTheDocument();
+		expect(screen.getByText("1 / 1")).toBeInTheDocument();
+	});
+
+	test("does not interpret an unavailable provider's null limit as unlimited", () => {
+		mocks.status = {
+			configured: true,
+			available: false,
+			customerId: "viewer-1",
+			publicAgents: { used: 3, limit: null, unlimited: false },
+		};
+		render(<BillingPage />);
+		expect(screen.getByText("3 / Unavailable")).toBeInTheDocument();
+		expect(screen.queryByText("3 / Unlimited")).not.toBeInTheDocument();
 	});
 });

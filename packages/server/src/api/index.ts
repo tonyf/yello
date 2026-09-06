@@ -3,6 +3,7 @@ import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
 import { openAPIRouteHandler } from "hono-openapi";
 import agents from "./agents";
+import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
 import media from "./media";
@@ -16,6 +17,7 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/agents", agents)
+	.route("/billing", billing)
 	.route("/profiles", profiles)
 	.route("/connections", connections)
 	.route("/chats", chats)

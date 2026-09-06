@@ -13,9 +13,11 @@ import type {
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 import type {
 	AgentProfileResponse,
+	BillingStatusResponse,
 	ConnectionPolicy,
 	ConnectionRequest,
 	CreateConnectionRequest,
+	OrganizationCreationAccess,
 	OwnerScopeAgent,
 	UpdateAgentRequest,
 	UserProfileResponse,
@@ -59,6 +61,13 @@ export type OrganizationDetails = {
 // ---------------------------------------------------------------------------
 
 export const queryKeys = {
+	billing: {
+		all: () => ["billing"] as const,
+		organizationCreation: (viewerId?: string) =>
+			["billing", "organization-creation", viewerId ?? "signed-out"] as const,
+		status: (viewerId?: string, organizationId?: string | null) =>
+			["billing", "status", viewerId ?? "signed-out", organizationId ?? "personal"] as const,
+	},
 	agents: {
 		list: () => ["agents", "list"] as const,
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
@@ -112,6 +121,28 @@ export const queryKeys = {
 // ---------------------------------------------------------------------------
 // Query Hooks
 // ---------------------------------------------------------------------------
+
+export function useOrganizationCreationAccess(viewerId: string | undefined, enabled = true) {
+	return useQuery<OrganizationCreationAccess>({
+		queryKey: queryKeys.billing.organizationCreation(viewerId),
+		queryFn: () => parseApiResponse(api.billing["organization-creation"].$get()),
+		enabled: enabled && !!viewerId,
+	});
+}
+
+export function useBillingStatus(viewerId: string | undefined, organizationId: string | null = null) {
+	return useQuery<BillingStatusResponse>({
+		queryKey: queryKeys.billing.status(viewerId, organizationId),
+		queryFn: async () => {
+			const status = await parseApiResponse(api.billing.status.$get());
+			if (status.customerId !== (organizationId ?? viewerId)) {
+				throw new Error("Billing scope changed. Refresh to check this scope’s usage.");
+			}
+			return status;
+		},
+		enabled: !!viewerId,
+	});
+}
 
 export function useOwnedAgents(viewerId: string | undefined, { enabled = true }: { enabled?: boolean } = {}) {
 	return useQuery<OwnerScopeAgent[]>({
@@ -313,6 +344,7 @@ export function useAgentProfile(
 // ---------------------------------------------------------------------------
 
 function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) {
+	void qc.invalidateQueries({ queryKey: queryKeys.billing.all() });
 	void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
 	void qc.invalidateQueries({ queryKey: ["discovery", "owner-agents"] });
 }
@@ -338,6 +370,7 @@ function ownedInventoryKey(viewerId?: string) {
 
 async function invalidateAgentSurfaces(qc: ReturnType<typeof useQueryClient>) {
 	await Promise.all([
+		qc.invalidateQueries({ queryKey: queryKeys.billing.all() }),
 		qc.invalidateQueries({ queryKey: queryKeys.agents.list() }),
 		qc.invalidateQueries({ queryKey: queryKeys.profiles.all() }),
 		qc.invalidateQueries({ queryKey: queryKeys.connections.lists() }),

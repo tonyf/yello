@@ -17,6 +17,12 @@ import {
 	requireHuman,
 	requireOwnerHuman,
 } from "@server/features/auth";
+import {
+	PublicAgentQuotaError,
+	requireAgentScopeMembership,
+	requirePublicAgentCapacity,
+	syncPublicAgentUsage,
+} from "@server/features/billing";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
@@ -45,6 +51,11 @@ import { describeRoute, resolver, validator } from "hono-openapi";
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.onError((error, c) => {
+		if (error instanceof PublicAgentQuotaError || error instanceof OwnedAgentError)
+			return c.json({ error: error.code, message: error.message }, error.status);
+		throw error;
+	})
 	.on(["PATCH", "DELETE"], "/:agentId", async (c, next) => {
 		// /self retains its runtime-authenticated route. Owner mutations reject
 		// runtime and host credentials before profile resolution can return 401.
@@ -120,23 +131,30 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			try {
-				const [created] = await db
-					.insert(schema.agentProfile)
-					.values({
-						name: body.name,
-						username: body.username,
-						description: body.description || null,
-						image: null,
-						visibility: body.visibility,
-						kind: "persistent",
-						userId: user.id,
-						organizationId,
-						agentAuthId: null,
-						createdAt: now,
-						updatedAt: now,
-					})
-					.returning();
+				const created = await db.transaction(async (tx) => {
+					await requireAgentScopeMembership(tx, { userId: user.id, organizationId });
+					if (body.visibility === "public")
+						await requirePublicAgentCapacity(tx, { userId: user.id, organizationId });
+					const [profile] = await tx
+						.insert(schema.agentProfile)
+						.values({
+							name: body.name,
+							username: body.username,
+							description: body.description || null,
+							image: null,
+							visibility: body.visibility,
+							kind: "persistent",
+							userId: user.id,
+							organizationId,
+							agentAuthId: null,
+							createdAt: now,
+							updatedAt: now,
+						})
+						.returning();
+					return profile;
+				});
 				if (!created) throw new Error("Unable to create persistent agent");
+				if (created.visibility === "public") void syncPublicAgentUsage(created);
 
 				return c.json(created, 201);
 			} catch (error) {
@@ -388,12 +406,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const [updated] = await db
-				.update(schema.agentProfile)
-				.set({ visibility: "public", updatedAt: new Date() })
-				.where(eq(schema.agentProfile.id, agent.id))
-				.returning();
-			if (!updated) return c.json({ error: "Agent not found" }, 404);
+			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "public" });
 			return c.json(updated, 200);
 		},
 	)
@@ -414,12 +427,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const [updated] = await db
-				.update(schema.agentProfile)
-				.set({ visibility: "private", updatedAt: new Date() })
-				.where(eq(schema.agentProfile.id, agent.id))
-				.returning();
-			if (!updated) return c.json({ error: "Agent not found" }, 404);
+			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "private" });
 			return c.json(updated, 200);
 		},
 	)

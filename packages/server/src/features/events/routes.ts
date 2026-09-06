@@ -56,6 +56,8 @@ function conflict() {
 
 /** Serialized reservation is global across API instances and every machine. Retries are idempotent. */
 export async function registerEventRoute(caller: EventCaller, input: EventRouteRegistration) {
+	if (!caller.authHostId) throw new HTTPException(403, { message: "An authenticated host is required." });
+	const authHostId = caller.authHostId;
 	const { source, backend } = await openEventSource(caller, sourceFilter(input.source));
 	if (!sameSource(source, input.source))
 		throw new StreamError("source_generation_mismatch", "Conversation generation changed.", 409);
@@ -109,6 +111,7 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 					userId: caller.userId,
 					agentId: caller.agentId,
 					hostId: input.hostId,
+					authHostId,
 					harness: input.harness,
 					sessionId: input.sessionId,
 					contextHash: input.contextHash,
@@ -142,6 +145,7 @@ function assertRegistration(route: Route, caller: EventCaller, input: EventRoute
 		!route.active ||
 		route.userId !== caller.userId ||
 		route.agentId !== caller.agentId ||
+		route.authHostId !== caller.authHostId ||
 		!tokenMatches(route, input.token) ||
 		route.hostId !== input.hostId ||
 		route.harness !== input.harness ||
@@ -171,7 +175,7 @@ export async function assertEventRoute(
 				eq(s.agentEventRoute.active, true),
 			),
 		);
-	if (!route || route.userId !== caller.userId || !tokenMatches(route, token))
+	if (!route || route.userId !== caller.userId || route.authHostId !== caller.authHostId || !tokenMatches(route, token))
 		throw new HTTPException(403, { message: "Event delivery destination is unavailable or not authorized." });
 	if (
 		route.scopeId !== (filter.chatId ?? filter.swarmId) ||
@@ -195,7 +199,10 @@ export async function assertEventRoute(
 	return destination(route);
 }
 export async function listEventRoutes(caller: EventCaller) {
-	const routes = await db.select().from(s.agentEventRoute).where(eq(s.agentEventRoute.agentId, caller.agentId));
+	const routes = await db
+		.select()
+		.from(s.agentEventRoute)
+		.where(and(eq(s.agentEventRoute.agentId, caller.agentId), eq(s.agentEventRoute.active, true)));
 	return routes
 		.filter((route) => route.startNextSeqNum !== null && (route.scopeKind === "chat" ? caller.chats : caller.swarms))
 		.map(destination);
@@ -206,7 +213,7 @@ export async function disconnectEventRoute(caller: EventCaller, id: string, toke
 		.from(s.agentEventRoute)
 		.where(and(eq(s.agentEventRoute.id, id), eq(s.agentEventRoute.agentId, caller.agentId)));
 	if (!route) return { id, active: false };
-	if (!tokenMatches(route, token))
+	if (route.userId !== caller.userId || route.authHostId !== caller.authHostId || !tokenMatches(route, token))
 		throw new HTTPException(403, { message: "Disconnect from the approved destination machine." });
 	await db.update(s.agentEventRoute).set({ active: false }).where(eq(s.agentEventRoute.id, id));
 	return { id, active: false };

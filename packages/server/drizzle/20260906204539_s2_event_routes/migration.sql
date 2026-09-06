@@ -3,6 +3,7 @@ CREATE TABLE "agent_event_route" (
 	"userId" uuid NOT NULL,
 	"agentId" uuid NOT NULL,
 	"hostId" uuid NOT NULL,
+	"authHostId" text NOT NULL,
 	"harness" text NOT NULL,
 	"sessionId" text NOT NULL,
 	"contextHash" text NOT NULL,

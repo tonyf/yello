@@ -15,6 +15,8 @@ export const agentEventRoute = pgTable(
 			.notNull()
 			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		hostId: uuid().notNull(),
+		// Authenticated host identity is distinct from the CLI's local installation UUID.
+		authHostId: text().notNull(),
 		harness: text().$type<"codex" | "claude">().notNull(),
 		sessionId: text().notNull(),
 		contextHash: text().notNull(),

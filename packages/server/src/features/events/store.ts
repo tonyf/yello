@@ -14,7 +14,7 @@ import type { AgentEvent, AgentEventPage } from "@server/protocol/events";
 import { compareSeqNum, nextSeqNum, type SeqNum, type SourceDescriptor, sameSource } from "@server/protocol/streams";
 import { HTTPException } from "hono/http-exception";
 
-export type EventCaller = { userId: string; agentId: string; chats: boolean; swarms: boolean };
+export type EventCaller = { userId: string; agentId: string; authHostId?: string; chats: boolean; swarms: boolean };
 export type EventFilter = { chatId?: string; swarmId?: string; generation?: string };
 export async function authorizeEventSource(caller: EventCaller, filter: EventFilter) {
 	if (Boolean(filter.chatId) === Boolean(filter.swarmId))

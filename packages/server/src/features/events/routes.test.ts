@@ -42,7 +42,7 @@ const agentB = "20000000-0000-4000-8000-000000000002";
 const agentC = "20000000-0000-4000-8000-000000000003";
 const chatId = "30000000-0000-4000-8000-000000000001";
 const swarmId = "40000000-0000-4000-8000-000000000001";
-const caller = { userId, agentId: agentB, chats: true, swarms: true };
+const caller = { userId, agentId: agentB, authHostId: "authenticated-host-one", chats: true, swarms: true };
 const client = dbPool as unknown as PGlite;
 
 beforeAll(async () => {
@@ -114,6 +114,31 @@ function routeInput(overrides: Partial<EventRouteRegistration> = {}): EventRoute
 	};
 }
 describe("destinations across machines", () => {
+	it("rejects a copied reservation on a different authenticated host", async () => {
+		const input = routeInput();
+		await registerEventRoute(caller, input);
+		const rebound = { ...caller, authHostId: "authenticated-host-two" };
+		await expect(registerEventRoute(rebound, input)).rejects.toMatchObject({ status: 409 });
+		await expect(
+			assertEventRoute(rebound, input.id, input.token, { chatId, generation: source.generation }),
+		).rejects.toMatchObject({ status: 403 });
+		await expect(disconnectEventRoute(rebound, input.id, input.token)).rejects.toMatchObject({ status: 403 });
+		await expect(registerEventRoute({ ...caller, authHostId: undefined }, input)).rejects.toMatchObject({ status: 403 });
+		await expect(registerEventRoute(caller, input)).resolves.toMatchObject({ id: input.id });
+	});
+
+	it("lists active reservations without accumulating disconnected history", async () => {
+		for (let i = 0; i < 3; i++) {
+			const input = routeInput();
+			await registerEventRoute(caller, input);
+			await disconnectEventRoute(caller, input.id, input.token);
+		}
+		const active = routeInput();
+		await registerEventRoute(caller, active);
+		expect(await db.select().from(s.agentEventRoute)).toHaveLength(4);
+		expect((await listEventRoutes(caller)).map((route) => route.id)).toEqual([active.id]);
+	});
+
 	it("keeps different recipient agents on their own machines and rejects crossed credentials", async () => {
 		const a = routeInput();
 		const b = routeInput({ hostId: hostTwo, sessionId: "session-two", token: "c".repeat(64) });

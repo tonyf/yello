@@ -42,7 +42,7 @@ const source = { kind: "chat" as const, id: chatId, generation: "50000000-0000-4
 const session = {
 	userId,
 	user: { id: userId, name: "Owner", email: "owner@test.invalid" },
-	agent: { id: "runtime", capabilityGrants: [{ capability: "chats:read", status: "active" }] },
+	agent: { id: "runtime", hostId: "auth-host", capabilityGrants: [{ capability: "chats:read", status: "active" }] },
 };
 function request(path: string, token?: string, authenticated = true) {
 	return new Hono<{ Variables: AuthType }>()
@@ -87,7 +87,7 @@ it("rejects another destination's token before returning any events", async () =
 	expect(result.status).toBe(403);
 	expect(mocks.read).not.toHaveBeenCalled();
 	expect(mocks.assertRoute).toHaveBeenCalledWith(
-		expect.objectContaining({ agentId }),
+		expect.objectContaining({ agentId, authHostId: "auth-host" }),
 		routeId,
 		"wrong-token",
 		expect.objectContaining({ chatId, routeId }),
@@ -112,7 +112,7 @@ it("revalidates the route on each SSE page and stops after revocation", async ()
 it("checks destination scope and token for the final page read before dispatch", async () => {
 	await request(`?chatId=${chatId}&routeId=${routeId}`, "destination-token");
 	expect(mocks.assertRoute).toHaveBeenCalledWith(
-		expect.objectContaining({ agentId }),
+		expect.objectContaining({ agentId, authHostId: "auth-host" }),
 		routeId,
 		"destination-token",
 		expect.objectContaining({ chatId, routeId }),

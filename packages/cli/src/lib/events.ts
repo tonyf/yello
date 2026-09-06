@@ -1,5 +1,11 @@
 import type { AgentEvent, AgentEventPage } from "@yellobook/server/events";
-import { compareSeqNum, SeqNumSchema, SourceDescriptorSchema } from "@yellobook/server/streams";
+import {
+	compareSeqNum,
+	SeqNumSchema,
+	SourceDescriptorSchema,
+	type SourcePosition,
+	sameSource,
+} from "@yellobook/server/streams";
 import { CliError } from "@/lib/json-output";
 
 export type { AgentEvent, AgentEventPage };
@@ -66,7 +72,11 @@ function invalid() {
 	return new CliError("Yello returned an invalid event page.", "invalid_event_stream");
 }
 
-export async function* parseEventStream(response: Response, signal: AbortSignal): AsyncGenerator<AgentEventPage> {
+export async function* parseEventStream(
+	response: Response,
+	signal: AbortSignal,
+	expected?: SourcePosition,
+): AsyncGenerator<AgentEventPage> {
 	const reader = response.body?.getReader();
 	if (!reader) throw invalid();
 	const decoder = new TextDecoder();
@@ -76,21 +86,31 @@ export async function* parseEventStream(response: Response, signal: AbortSignal)
 			const { done, value } = await reader.read();
 			buffer += decoder.decode(value, { stream: !done });
 			buffer = buffer.replace(/\r\n/g, "\n");
-			if (buffer.length > 256 * 1024) throw invalid();
 			let boundary = buffer.indexOf("\n\n");
 			while (boundary !== -1) {
+				if (boundary > 256 * 1024) throw invalid();
 				const block = buffer.slice(0, boundary);
 				buffer = buffer.slice(boundary + 2);
 				const page = parseEventBlock(block);
-				if (page) yield page;
+				if (page) {
+					assertEventPosition(page, expected);
+					expected = { source: page.source, nextSeqNum: page.nextSeqNum };
+					yield page;
+				}
 				boundary = buffer.indexOf("\n\n");
 			}
+			if (buffer.length > 256 * 1024) throw invalid();
 			if (done) return;
 		}
 	} finally {
 		await reader.cancel().catch(() => {});
 		reader.releaseLock();
 	}
+}
+
+function assertEventPosition(page: AgentEventPage, expected?: SourcePosition) {
+	if (expected && (!sameSource(page.source, expected.source) || page.fromSeqNum !== expected.nextSeqNum))
+		throw invalid();
 }
 
 function parseEventBlock(block: string) {

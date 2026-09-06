@@ -28,14 +28,7 @@ export function assertRemoteDestination(config: WakeupBinding, hostId: string, r
 /** Persist the random destination credential before the request, making lost-response retries idempotent. */
 export async function ensureRemoteRoute(store: WakeupStore, name: string, runtime: AgentRuntime) {
 	const { config } = store.get(name);
-	if (config.disconnectedAt)
-		throw new CliError("This route was disconnected. Create a new approved route.", "event_route_disconnected");
-	if (
-		runtime.agent.id !== config.agentId ||
-		runtime.authAgentId !== config.authAgentId ||
-		runtime.serverUrl !== config.serverUrl
-	)
-		throw new CliError("Route identity mismatch.", "identity_mismatch");
+	assertRuntimeIdentity(config, runtime);
 	const remote = store.setRemote(
 		name,
 		config.remote ?? {
@@ -69,9 +62,19 @@ export async function ensureRemoteRoute(store: WakeupStore, name: string, runtim
 		destination.swarmId !== config.scope.swarmId
 	)
 		throw new CliError("The server returned a different delivery destination.", "event_route_destination_mismatch");
-	runtime.api.useEventRoute(remote, config.source);
 	store.finalizeRoute(name, destination.source, destination.startNextSeqNum);
 	return destination;
+}
+
+function assertRuntimeIdentity(config: WakeupBinding, runtime: AgentRuntime) {
+	if (config.disconnectedAt)
+		throw new CliError("This route was disconnected. Create a new approved route.", "event_route_disconnected");
+	if (
+		runtime.agent.id !== config.agentId ||
+		runtime.authAgentId !== config.authAgentId ||
+		runtime.serverUrl !== config.serverUrl
+	)
+		throw new CliError("Route identity mismatch.", "identity_mismatch");
 }
 
 export function bindRemoteRoute(
@@ -79,8 +82,8 @@ export function bindRemoteRoute(
 	config: WakeupBinding,
 	runtime: AgentRuntime,
 ): EventRouteCredential {
+	assertRuntimeIdentity(config, runtime);
 	const remote = assertRemoteDestination(config, store.hostId());
-	runtime.api.useEventRoute(remote, config.source);
 	return remote;
 }
 

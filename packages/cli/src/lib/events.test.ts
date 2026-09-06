@@ -14,6 +14,47 @@ const page = {
 	events: [],
 	hasMore: false,
 };
+const frame = (value: typeof page) =>
+	`id: ${value.nextSeqNum}\nevent: yello.events\ndata: ${JSON.stringify(value)}\n\n`;
+
+test("drains coalesced complete frames before limiting the incomplete buffer", async () => {
+	const frames = Array.from({ length: 1500 }, (_, i) =>
+		frame({ ...page, fromSeqNum: String(i), nextSeqNum: String(i + 1) }),
+	);
+	expect(frames.join("").length).toBeGreaterThan(256 * 1024);
+	let count = 0;
+	for await (const _value of parseEventStream(new Response(frames.join("")), new AbortController().signal)) count++;
+	expect(count).toBe(1500);
+	await expect(
+		parseEventStream(new Response(`${"x".repeat(256 * 1024 + 1)}\n\n`), new AbortController().signal).next(),
+	).rejects.toMatchObject({ code: "invalid_event_stream" });
+});
+
+test("rejects forward jumps, replays, and source changes between valid pages", async () => {
+	for (const second of [
+		{ ...page, fromSeqNum: "9007199254740994" },
+		{ ...page, fromSeqNum: "0" },
+		{ ...page, fromSeqNum: page.nextSeqNum, source: { ...source, generation: crypto.randomUUID() } },
+	]) {
+		const stream = parseEventStream(
+			new Response(frame(page) + frame({ ...second, nextSeqNum: "9007199254740995" })),
+			new AbortController().signal,
+		);
+		expect((await stream.next()).value).toEqual(page);
+		await expect(stream.next()).rejects.toMatchObject({ code: "invalid_event_stream" });
+	}
+});
+
+test("validates the first page against the requested source and checkpoint", async () => {
+	for (const expected of [
+		{ source, nextSeqNum: "1" },
+		{ source: { ...source, generation: crypto.randomUUID() }, nextSeqNum: "0" },
+	]) {
+		await expect(
+			parseEventStream(new Response(frame(page)), new AbortController().signal, expected).next(),
+		).rejects.toMatchObject({ code: "invalid_event_stream" });
+	}
+});
 describe("Yello v2 event parsing", () => {
 	test("preserves exact sequence strings across split SSE frames", async () => {
 		const frame = `: keepalive\r\n\r\nid: ${page.nextSeqNum}\r\nevent: yello.events\r\ndata: ${JSON.stringify(page)}\r\n\r\n`;

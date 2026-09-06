@@ -19,8 +19,6 @@ export class YelloApi {
 	readonly serverUrl: string;
 	private readonly rpc: RpcClient;
 	private readonly fetchFn: typeof globalThis.fetch;
-	private eventRoute?: EventRouteCredential;
-	private deliverySource?: SourceDescriptor;
 	private readonly streamingFetchFn: typeof globalThis.fetch;
 
 	constructor(
@@ -314,10 +312,6 @@ export class YelloApi {
 		yield* parseChatStream(response, signal);
 	}
 
-	useEventRoute(route: EventRouteCredential | undefined, source?: SourceDescriptor) {
-		this.eventRoute = route;
-		this.deliverySource = source;
-	}
 	async registerEventRoute(input: EventRouteRegistration): Promise<EventRouteDestination> {
 		const response = await this.authorizedFetch(
 			`${this.serverUrl}/api/events/routes`,
@@ -344,28 +338,35 @@ export class YelloApi {
 			)
 		).json();
 	}
-	private routeHeaders(): Record<string, string> {
-		return this.eventRoute ? { "x-yello-route-token": this.eventRoute.token } : {};
+	private routeHeaders(route?: EventRouteCredential): Record<string, string> {
+		return route ? { "x-yello-route-token": route.token } : {};
 	}
 
-	async events(scope: EventScope, after?: SeqNum, source?: SourceDescriptor) {
-		const url = await this.eventUrl(scope, after, false, source);
+	async events(scope: EventScope, after?: SeqNum, source?: SourceDescriptor, route?: EventRouteCredential) {
+		const { url } = await this.eventUrl(scope, after, false, source, route);
 		const response = await this.authorizedFetch(
 			url,
-			{ headers: this.routeHeaders() },
+			{ headers: this.routeHeaders(route) },
 			scope.swarmId ? "swarms:read" : "chats:read",
 		);
 		return parseEventPage(await response.json());
 	}
 
-	async *eventStream(scope: EventScope, after: SeqNum, signal: AbortSignal, source?: SourceDescriptor) {
+	async *eventStream(
+		scope: EventScope,
+		after: SeqNum,
+		signal: AbortSignal,
+		source?: SourceDescriptor,
+		route?: EventRouteCredential,
+	) {
+		const request = await this.eventUrl(scope, after, true, source, route);
 		const response = await this.authorizedFetch(
-			await this.eventUrl(scope, after, true, source),
-			{ signal, headers: { accept: "text/event-stream", ...this.routeHeaders() } },
+			request.url,
+			{ signal, headers: { accept: "text/event-stream", ...this.routeHeaders(route) } },
 			scope.swarmId ? "swarms:read" : "chats:read",
 			true,
 		);
-		yield* parseEventStream(response, signal);
+		yield* parseEventStream(response, signal, { source: request.source, nextSeqNum: after });
 	}
 
 	async eventSource(scope: EventScope) {
@@ -390,27 +391,38 @@ export class YelloApi {
 		scope: EventScope,
 		position: SeqNum,
 		source?: SourceDescriptor,
+		route?: EventRouteCredential,
 	): Promise<InferResponseType<RpcClient["events"]["record"]["$get"], 200>> {
-		const url = await this.eventUrl(scope, undefined, false, source);
+		const { url } = await this.eventUrl(scope, undefined, false, source, route);
 		url.pathname += "/record";
 		url.searchParams.set("seqNum", position);
 		return (
-			await this.authorizedFetch(url, { headers: this.routeHeaders() }, scope.swarmId ? "swarms:read" : "chats:read")
+			await this.authorizedFetch(
+				url,
+				{ headers: this.routeHeaders(route) },
+				scope.swarmId ? "swarms:read" : "chats:read",
+			)
 		).json();
 	}
 
-	private async eventUrl(scope: EventScope, after?: SeqNum, stream = false, descriptor?: SourceDescriptor) {
+	private async eventUrl(
+		scope: EventScope,
+		after?: SeqNum,
+		stream = false,
+		descriptor?: SourceDescriptor,
+		route?: EventRouteCredential,
+	) {
 		const url = new URL(`${this.serverUrl}/api/events/v2${stream ? "/stream" : ""}`);
-		const source = descriptor ?? this.deliverySource ?? (await this.eventSource(scope)).source;
+		const source = descriptor ?? (await this.eventSource(scope)).source;
 		if (source.id !== (scope.chatId ?? scope.swarmId) || source.kind !== (scope.chatId ? "chat" : "swarm"))
 			throw new CliError("Event source does not match this scope.", "source_generation_mismatch");
 		url.searchParams.set("version", "2");
 		url.searchParams.set("generation", source.generation);
-		if (this.eventRoute) url.searchParams.set("routeId", this.eventRoute.id);
+		if (route) url.searchParams.set("routeId", route.id);
 		if (scope.chatId) url.searchParams.set("chatId", scope.chatId);
 		if (scope.swarmId) url.searchParams.set("swarmId", scope.swarmId);
 		if (after !== undefined) url.searchParams.set("after", String(after));
-		return url;
+		return { url, source };
 	}
 }
 

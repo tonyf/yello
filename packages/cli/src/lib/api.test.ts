@@ -106,11 +106,9 @@ test("destination credentials accompany event pages and streams but never appear
 		sessionId: "task",
 		contextHash: "b".repeat(64),
 	};
-	api.useEventRoute(route, source);
-	await api.events({ chatId: source.id }, "0", source);
-	for await (const _page of api.eventStream({ chatId: source.id }, "0", new AbortController().signal, source)) {
+	await api.events({ chatId: source.id }, "0", source, route);
+	for await (const _page of api.eventStream({ chatId: source.id }, "0", new AbortController().signal, source, route)) {
 	}
-	api.useEventRoute(undefined);
 	await api.events({ chatId: source.id }, "0", source);
 	expect(new URL(requests[0]?.url ?? "").searchParams.get("routeId")).toBe(route.id);
 	expect(new URL(requests[1]?.url ?? "").searchParams.get("routeId")).toBe(route.id);
@@ -118,4 +116,38 @@ test("destination credentials accompany event pages and streams but never appear
 	expect(requests[1]?.headers.get("x-yello-route-token")).toBe(route.token);
 	expect(requests[2]?.headers.has("x-yello-route-token")).toBe(false);
 	expect(requests.every((request) => !request.url.includes(route.token))).toBe(true);
+
+	const otherRoute = { ...route, id: crypto.randomUUID(), token: "c".repeat(64) };
+	const otherSource = { ...source, id: crypto.randomUUID(), generation: crypto.randomUUID() };
+	await Promise.all([
+		api.events({ chatId: source.id }, "0", source, route),
+		api.eventRecord({ chatId: otherSource.id }, "0", otherSource, otherRoute),
+		api.eventStream({ chatId: otherSource.id }, "0", new AbortController().signal, otherSource, otherRoute).next(),
+	]);
+	for (const request of requests.slice(3)) {
+		const url = new URL(request.url);
+		const expected = url.searchParams.get("chatId") === source.id ? route : otherRoute;
+		expect(url.searchParams.get("routeId")).toBe(expected.id);
+		expect(request.headers.get("x-yello-route-token")).toBe(expected.token);
+	}
+});
+
+test("event API rejects a first stream page that skips the requested checkpoint", async () => {
+	const source = { kind: "chat" as const, id: crypto.randomUUID(), generation: crypto.randomUUID() };
+	const auth = { signJwt: async () => ({ token: "jwt" }) } as unknown as AgentAuthClient;
+	const fetchFn = (async () =>
+		new Response(
+			`id: 2\nevent: yello.events\ndata: ${JSON.stringify({
+				version: 2,
+				source,
+				fromSeqNum: "1",
+				nextSeqNum: "2",
+				events: [],
+				hasMore: false,
+			})}\n\n`,
+		)) as unknown as typeof globalThis.fetch;
+	const api = new YelloApi("https://example.test", auth, "agent", fetchFn);
+	await expect(
+		api.eventStream({ chatId: source.id }, "0", new AbortController().signal, source).next(),
+	).rejects.toMatchObject({ code: "invalid_event_stream" });
 });

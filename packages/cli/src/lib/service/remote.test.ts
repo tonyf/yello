@@ -3,11 +3,17 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { EventRouteCredential, EventRouteDestination, EventRouteRegistration } from "@yellobook/server/events";
+import type { EventRouteDestination, EventRouteRegistration } from "@yellobook/server/events";
 import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
-import { assertRemoteDestination, ensureRemoteRoute, publicBinding, saveApprovedRoute } from "./remote";
+import {
+	assertRemoteDestination,
+	bindRemoteRoute,
+	ensureRemoteRoute,
+	publicBinding,
+	saveApprovedRoute,
+} from "./remote";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -41,21 +47,14 @@ const config: WakeupBinding = {
 	approvedAt: "now",
 };
 function runtime(register: (input: EventRouteRegistration) => Promise<EventRouteDestination>) {
-	let bound: EventRouteCredential | undefined;
 	return {
 		agent: { id: config.agentId },
 		authAgentId: config.authAgentId,
 		serverUrl: config.serverUrl,
 		api: {
 			registerEventRoute: register,
-			useEventRoute: (value: EventRouteCredential) => {
-				bound = value;
-			},
 		},
-		get bound() {
-			return bound;
-		},
-	} as unknown as AgentRuntime & { bound?: EventRouteCredential };
+	} as unknown as AgentRuntime;
 }
 function response(input: EventRouteRegistration): EventRouteDestination {
 	const { token: _token, ...destination } = input;
@@ -83,7 +82,7 @@ test("a failed registration preserves its destination credential for an idempote
 		await ensureRemoteRoute(store, config.name, rt);
 		expect(attempts).toHaveLength(2);
 		expect(attempts[1]).toEqual(attempts[0]);
-		expect(rt.bound?.id).toBe(store.get(config.name).config.remote?.id);
+		expect(bindRemoteRoute(store, store.get(config.name).config, rt).id).toBe(attempts[0]?.id);
 		expect(store.get(config.name).journal.nextSeqNum).toBe("3");
 	} finally {
 		store.close();
@@ -159,6 +158,25 @@ test("preserves exact checkpoints and never initializes a route twice", async ()
 			runtime(async (input) => response(input)),
 		);
 		expect(store.get(config.name).journal.nextSeqNum).toBe("9007199254740995");
+	} finally {
+		store.close();
+	}
+});
+
+test("rebinding rejects changed profile, auth identity, or server before using a saved credential", async () => {
+	const store = machine();
+	try {
+		const rt = runtime(async (input) => response(input));
+		await saveApprovedRoute(store, config, "0", rt);
+		const saved = store.get(config.name).config;
+		for (const changed of [
+			{ ...rt, agent: { ...rt.agent, id: "other" } },
+			{ ...rt, authAgentId: "other" },
+			{ ...rt, serverUrl: "https://other.test" },
+		]) {
+			expect(() => bindRemoteRoute(store, saved, changed)).toThrow("Route identity mismatch");
+		}
+		expect(saved.remote).toEqual(bindRemoteRoute(store, saved, rt));
 	} finally {
 		store.close();
 	}

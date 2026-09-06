@@ -234,6 +234,52 @@ export class WakeupStore {
 			.all()
 			.map((row) => ({ name: row.name, config: JSON.parse(row.config), journal: JSON.parse(row.journal) }));
 	}
+	migrateLegacy(name: string, source: SourceDescriptor, from: SeqNum, replayPending: boolean) {
+		SourceDescriptorSchema.parse(source);
+		SeqNumSchema.parse(from);
+		return this.transaction(() => {
+			const row = this.db
+				.query<{ config: string; journal: string }, [string]>("SELECT config, journal FROM bindings WHERE name = ?")
+				.get(bindingName(name));
+			if (!row || JSON.parse(row.config).version !== 1)
+				throw new CliError(
+					"No legacy route found. Use service enable to resume an already migrated reservation.",
+					"event_protocol_migration_required",
+				);
+			const old = JSON.parse(row.config),
+				oldJournal = JSON.parse(row.journal);
+			if (
+				source.id !== (old.scope.chatId ?? old.scope.swarmId) ||
+				source.kind !== (old.scope.chatId ? "chat" : "swarm")
+			)
+				throw new CliError("Migration source must match the original scope.", "source_generation_mismatch");
+			if (oldJournal.pending && !replayPending)
+				throw new CliError(
+					"Resolve the legacy pending batch first, or explicitly choose --replay-pending to allow repeated work.",
+					"legacy_batch_pending",
+				);
+			this.db.exec(
+				"CREATE TABLE IF NOT EXISTS legacy_bindings (name TEXT PRIMARY KEY, config TEXT NOT NULL, journal TEXT NOT NULL, archived_at TEXT NOT NULL)",
+			);
+			this.db
+				.query("INSERT INTO legacy_bindings VALUES (?, ?, ?, ?)")
+				.run(name, row.config, row.journal, new Date().toISOString());
+			const config: WakeupBinding = { ...old, version: 2, source, replayFromSeqNum: from, enabled: false };
+			const journal: WakeupJournal = {
+				nextSeqNum: from,
+				routeRegistered: false,
+				pending: null,
+				lastWakeAt: 0,
+				windowStartedAt: 0,
+				wakeCount: 0,
+			};
+			this.db
+				.query("UPDATE bindings SET config = ?, journal = ? WHERE name = ?")
+				.run(JSON.stringify(config), JSON.stringify(journal), name);
+			return config;
+		});
+	}
+
 	finalizeRoute(name: string, source: SourceDescriptor, start: SeqNum) {
 		this.transaction(() => {
 			const { config, journal } = this.get(name);

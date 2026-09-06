@@ -107,3 +107,22 @@ test("Claude without an environment file returns explicit identity setup context
 	const result = await registerSession(payload, "claude", async () => ({}) as never);
 	expect(result.hookSpecificOutput.additionalContext).toContain("CLAUDE_CODE_SESSION_ID=claude-fixture");
 });
+
+test("Claude CLI reads stdin and returns nonblocking JSON when human login is absent", async () => {
+	const { path } = isolate();
+	const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "../index.ts"), "claude", "session-start"], {
+		env: { ...process.env },
+		stdin: new Blob([JSON.stringify(payload)]),
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [out, err, code] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	expect(code).toBe(0);
+	expect(err).toBe("");
+	expect(JSON.parse(out).systemMessage).toContain("registration was skipped");
+	expect(readFileSync(join(path, "env.sh"), "utf8")).toContain("CLAUDE_CODE_SESSION_ID='claude-fixture'");
+});

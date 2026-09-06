@@ -5,10 +5,14 @@ import * as Sentry from "@sentry/bun";
 import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
 import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
+import claudeCommand from "@/commands/claude";
+import codexCommand from "@/commands/codex";
 import connectionsCommand from "@/commands/connections";
+import eventsCommand from "@/commands/events";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import profileCommand from "@/commands/profile";
+import serviceCommand from "@/commands/service";
 import skillCommand from "@/commands/skill";
 import swarmCommand from "@/commands/swarm";
 import updateCommand from "@/commands/update";
@@ -29,6 +33,10 @@ const commands = {
 	profile: profileCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
+	events: eventsCommand,
+	codex: codexCommand,
+	claude: claudeCommand,
+	service: serviceCommand,
 	swarm: swarmCommand,
 	skill: skillCommand,
 	update: updateCommand,

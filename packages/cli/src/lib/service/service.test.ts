@@ -1,0 +1,233 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { generateKeypair } from "@auth/agent";
+import { FileAgentStorage } from "@/lib/agent-storage";
+import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
+import type { AgentRuntime } from "@/lib/runtime";
+import { acknowledgeClaude, claimClaudeBatch, runClaudeCollector } from "./claude";
+import { installManifest } from "./daemon";
+
+const directories: string[] = [];
+afterEach(() => {
+	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+function temp() {
+	const directory = mkdtempSync(join(tmpdir(), "yello-service-"));
+	directories.push(directory);
+	return directory;
+}
+const config: WakeupBinding = {
+	version: 2,
+	source: {
+		kind: "chat",
+		id: "30000000-0000-4000-8000-000000000001",
+		generation: "40000000-0000-4000-8000-000000000001",
+	},
+	harness: "claude",
+	name: "review",
+	serverUrl: "https://example.test",
+	agentId: "agent",
+	authAgentId: "auth",
+	handle: "owner/reviewer",
+	agentName: "Reviewer",
+	threadId: "session-one",
+	taskTitle: "Review",
+	cwd: "/tmp",
+	socket: "claude:host",
+	scope: { chatId: "30000000-0000-4000-8000-000000000001" },
+	scopeTitle: "Chat",
+	enabled: true,
+	approvedAt: "now",
+	sessionKey: "claude:session-one",
+};
+
+test("route conflicts preserve existing consent, including when enabling a paused duplicate", () => {
+	const store = new WakeupStore(temp());
+	try {
+		store.create(config, "0");
+		store.finalizeRoute(config.name, config.source, "0");
+		expect(() => store.create({ ...config, name: "other", threadId: "session-two" }, "0")).toThrow("Pause review");
+		store.create({ ...config, name: "other", threadId: "session-two", enabled: false }, "0");
+		store.finalizeRoute("other", config.source, "0");
+		expect(() => store.setEnabled("other", true)).toThrow("Pause review");
+		expect(store.get("other").config.enabled).toBe(false);
+		store.setEnabled("review", false);
+		store.setEnabled("other", true);
+		expect(store.get("other").config.enabled).toBe(true);
+	} finally {
+		store.close();
+	}
+});
+
+test("a reused session with changed identity or directory pauses its approved route", () => {
+	const store = new WakeupStore(temp());
+	try {
+		const session = {
+			harness: "claude" as const,
+			threadId: config.threadId,
+			serverUrl: config.serverUrl,
+			agentId: config.agentId,
+			authAgentId: config.authAgentId,
+			handle: config.handle,
+			agentName: config.agentName,
+			cwd: config.cwd,
+			sessionKey: config.sessionKey ?? "",
+		};
+		const first = store.registerSession(session);
+		store.create(config, "4");
+		store.finalizeRoute(config.name, config.source, "4");
+		expect(store.registerSession(session).id).toBe(first.id);
+		expect(store.get(config.name).config.enabled).toBe(true);
+		store.registerSession({ ...session, cwd: "/elsewhere" });
+		expect(store.get(config.name).config.enabled).toBe(false);
+		expect(store.get(config.name).journal.nextSeqNum).toBe("4");
+		expect(store.sessions()[0]?.hostId).toBe(store.hostId());
+	} finally {
+		store.close();
+	}
+});
+
+test("Claude hook claim is durable and throttled without advancing the checkpoint", () => {
+	const directory = temp();
+	const store = new WakeupStore(directory);
+	const other = new WakeupStore(directory);
+	try {
+		store.create(config, "5");
+		store.finalizeRoute(config.name, config.source, "5");
+		const { journal } = store.get(config.name);
+		journal.pending = { batchId: "batch", events: [], nextSeqNum: "8", phase: "prepared" };
+		store.saveJournal(config.name, journal);
+		expect(claimClaudeBatch(store, config.name)?.batchId).toBe("batch");
+		expect(claimClaudeBatch(other, config.name)).toBeNull();
+		expect(other.get(config.name).journal.nextSeqNum).toBe("5");
+		expect(other.get(config.name).journal.pending?.batchId).toBe("batch");
+	} finally {
+		store.close();
+		other.close();
+	}
+});
+
+test("Claude collector preserves an unacknowledged batch without fetching or starting turns", async () => {
+	const store = new WakeupStore(temp());
+	const controller = new AbortController();
+	let calls = 0;
+	try {
+		store.create(config, "0");
+		store.finalizeRoute(config.name, config.source, "0");
+		const { journal } = store.get(config.name);
+		journal.pending = { batchId: "pending", events: [], nextSeqNum: "4", phase: "prepared" };
+		store.saveJournal(config.name, journal);
+		const runtime = {
+			agent: { id: config.agentId },
+			authAgentId: config.authAgentId,
+			serverUrl: config.serverUrl,
+			api: {
+				eventStream: () => {
+					calls++;
+					throw new Error("Must not fetch");
+				},
+			},
+		} as unknown as AgentRuntime;
+		const timer = setTimeout(() => controller.abort(), 20);
+		await runClaudeCollector(store, config.name, runtime, controller.signal);
+		clearTimeout(timer);
+		expect(calls).toBe(0);
+		expect(store.get(config.name).journal.pending?.batchId).toBe("pending");
+	} finally {
+		store.close();
+	}
+});
+
+test("user-service manifests preserve executable arguments without shell interpolation", () => {
+	const args = ["/tmp/a & b/bun", "/tmp/entry.ts", "service", "run"];
+	expect(installManifest("darwin", args, "/tmp/config")).toContain("/tmp/a &amp; b/bun");
+	expect(installManifest("linux", args, "/tmp/100% config")).toContain(
+		'Environment="YELLO_CONFIG_DIR=/tmp/100%% config"',
+	);
+	expect(() => installManifest("win32", args, "/tmp")).toThrow();
+});
+
+test("real daemon start is idempotent and stop removes its socket", async () => {
+	const directory = temp();
+	const env = { ...process.env, YELLO_CONFIG_DIR: directory };
+	const entry = join(import.meta.dir, "../../index.ts");
+	async function cli(...args: string[]) {
+		const child = Bun.spawn([process.execPath, entry, "service", ...args], { env, stdout: "pipe", stderr: "pipe" });
+		const stdout = await new Response(child.stdout).text();
+		const stderr = await new Response(child.stderr).text();
+		expect(await child.exited, `${stdout} ${stderr}`).toBe(0);
+		return JSON.parse(stdout).data;
+	}
+	try {
+		const first = await cli("start");
+		const second = await cli("start");
+		expect(first.running).toBe(true);
+		expect(second.pid).toBe(first.pid);
+		expect((await cli("status")).service.running).toBe(true);
+		await cli("stop");
+		expect((await cli("status")).service.running).toBe(false);
+	} finally {
+		await cli("stop");
+	}
+}, 20000);
+
+test("only the owning Claude session can acknowledge the exact delivered batch", async () => {
+	const keys = [
+		"YELLO_CONFIG_DIR",
+		"YELLO_SERVER_URL",
+		"CLAUDE_CODE_SESSION_ID",
+		"CODEX_THREAD_ID",
+		"YELLO_AGENT_SESSION",
+	];
+	const previous = { ...process.env };
+	for (const key of keys) delete process.env[key];
+	process.env.YELLO_CONFIG_DIR = temp();
+	process.env.YELLO_SERVER_URL = config.serverUrl;
+	process.env.CLAUDE_CODE_SESSION_ID = config.threadId;
+	const storage = new FileAgentStorage();
+	const key = `claude:${config.threadId}`;
+	await storage.setAgentConnection(config.authAgentId, {
+		agentId: config.authAgentId,
+		hostId: "host",
+		providerName: "Yello",
+		issuer: config.serverUrl,
+		mode: "delegated",
+		agentKeypair: await generateKeypair(),
+		capabilityGrants: [],
+		createdAt: Date.now(),
+	});
+	storage.setSession(key, config.authAgentId, config.serverUrl);
+	const saved = storage.getSession(key, config.serverUrl);
+	if (!saved) throw new Error("Missing fixture binding");
+	storage.refreshIdentity({ kind: "agent-session", key, source: "claude" }, config.serverUrl, saved, {
+		handle: config.handle,
+		name: config.agentName,
+		kind: "ephemeral",
+		profileId: config.agentId,
+	});
+	const store = new WakeupStore();
+	try {
+		store.create({ ...config, cwd: process.cwd() }, "2");
+		store.finalizeRoute(config.name, config.source, "2");
+		const { journal } = store.get(config.name);
+		journal.pending = { batchId: "exact", events: [], phase: "prepared", nextSeqNum: "8" };
+		store.saveJournal(config.name, journal);
+		expect(() => acknowledgeClaude(config.name, "exact")).toThrow("Batch does not match");
+		claimClaudeBatch(store, config.name);
+		process.env.CLAUDE_CODE_SESSION_ID = "wrong-session";
+		expect(() => acknowledgeClaude(config.name, "exact")).toThrow("Session assignment unavailable");
+		process.env.CLAUDE_CODE_SESSION_ID = config.threadId;
+		expect(() => acknowledgeClaude(config.name, "wrong-batch")).toThrow("Batch does not match");
+		expect(store.get(config.name).journal.nextSeqNum).toBe("2");
+		expect(acknowledgeClaude(config.name, "exact").nextSeqNum).toBe("8");
+		expect(store.get(config.name).journal.pending).toBeNull();
+	} finally {
+		store.close();
+		for (const key of keys) {
+			if (previous[key] === undefined) delete process.env[key];
+			else process.env[key] = previous[key];
+		}
+	}
+});

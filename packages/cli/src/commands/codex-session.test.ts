@@ -99,3 +99,21 @@ test("accepts large provider hook envelopes without discarding the session field
 		"Hook input too large",
 	);
 });
+
+test("the CLI consumes hook stdin and returns nonblocking JSON on setup failure", async () => {
+	isolate();
+	const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "../index.ts"), "codex", "session-start"], {
+		env: { ...process.env },
+		stdin: new Blob([JSON.stringify(payload)]),
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [out, err, code] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	expect(code).toBe(0);
+	expect(err).toBe("");
+	expect(JSON.parse(out).systemMessage).toContain("registration was skipped");
+});

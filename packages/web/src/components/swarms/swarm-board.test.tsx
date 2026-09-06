@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BoardMarkdown, SwarmBoard } from "./swarm-board";
@@ -44,10 +44,28 @@ beforeEach(() => {
 			if (path.endsWith("/posts") && method === "POST") {
 				if (rejectPost) return Response.json({ message: "Sharing requires review" }, { status: 409 });
 				if (body.parentId) replies = [{ ...post, id: "reply", body: body.body }];
-				return Response.json({ post: { ...post, body: body.body }, redacted: false }, { status: 201 });
+				return Response.json(
+					{
+						post: {
+							...post,
+							id: body.parentId ? "reply" : postId,
+							parentId: body.parentId ?? null,
+							body: body.body,
+						},
+						redacted: false,
+					},
+					{ status: 201 },
+				);
 			}
 			if (path.includes(`/posts/${postId}`)) return Response.json({ post, replies, page: 1, hasMore: false });
-			return Response.json({ posts: [post], brief, briefShared: true, page: 1, hasMore: false, canWrite: true });
+			return Response.json({
+				posts: [{ ...post, replyPreview: { replies: replies.slice(0, 2), hasMore: replies.length > 2 } }],
+				brief,
+				briefShared: true,
+				page: 1,
+				hasMore: false,
+				canWrite: true,
+			});
 		}),
 	);
 	qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -59,7 +77,7 @@ afterEach(() => {
 function mount() {
 	return render(
 		<QueryClientProvider client={qc}>
-			<SwarmBoard swarmId={swarmId} viewerId="alice" isActive />
+			<SwarmBoard swarmId={swarmId} viewerId="alice" isActive conversations={<p>Direct chat list</p>} />
 		</QueryClientProvider>,
 	);
 }
@@ -67,19 +85,22 @@ function mount() {
 test("retains a rejected draft and replies to the original post", async () => {
 	mount();
 	await screen.findByText("Release plan");
-	const composer = screen.getByLabelText("Share an update");
+	const composer = screen.getByRole("textbox", { name: "Share an update" });
 	fireEvent.change(composer, { target: { value: "Do not lose this draft" } });
 	rejectPost = true;
 	await userEvent.click(screen.getByRole("button", { name: "Publish" }));
 	await waitFor(() => expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled());
 	expect(composer).toHaveValue("Do not lose this draft");
 	rejectPost = false;
-	await userEvent.click(screen.getByRole("button", { name: "View replies" }));
-	fireEvent.change(await screen.findByLabelText("Reply to this post"), { target: { value: "Rollback verified" } });
-	const replyButton = screen.getAllByRole("button", { name: "Publish" })[1];
+	fireEvent.change(await screen.findByRole("textbox", { name: "Reply to this post" }), {
+		target: { value: "Rollback verified" },
+	});
+	const replyButton = screen.getByRole("button", { name: "Reply" });
 	if (!replyButton) throw new Error("Reply button not found");
 	await userEvent.click(replyButton);
 	await screen.findByText("Rollback verified");
+	expect(calls.filter((c) => c.method === "GET" && c.path.includes("/board?"))).toHaveLength(1);
+	expect(calls.filter((c) => c.path.includes("/posts/"))).toHaveLength(0);
 	expect(calls.some((c) => c.body?.parentId === postId && c.body?.body === "Rollback verified")).toBe(true);
 });
 test("opening updates does not acknowledge them; explicit acknowledgement uses displayed IDs", async () => {
@@ -113,4 +134,87 @@ test("does not execute HTML, load remote images, or render unsafe links", () => 
 	expect(container.querySelector("script")).toBeNull();
 	expect(container.querySelector("img")).toBeNull();
 	expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+});
+
+test("preserves reply and update drafts across switching tabs", async () => {
+	mount();
+	await screen.findByText("Release plan");
+	fireEvent.change(screen.getByRole("textbox", { name: "Share an update" }), {
+		target: { value: "Unfinished update" },
+	});
+	fireEvent.change(await screen.findByRole("textbox", { name: "Reply to this post" }), {
+		target: { value: "Unfinished reply" },
+	});
+	await userEvent.click(screen.getByRole("tab", { name: "Brief" }));
+	await userEvent.click(screen.getByRole("tab", { name: "Board" }));
+	expect(screen.getByRole("textbox", { name: "Share an update" })).toHaveValue("Unfinished update");
+	expect(screen.getByRole("textbox", { name: "Reply to this post" })).toHaveValue("Unfinished reply");
+});
+
+test("previews Markdown in both composers without losing their drafts", async () => {
+	mount();
+	await screen.findByText("Release plan");
+	for (const name of ["Share an update", "Reply to this post"]) {
+		const form = within(screen.getByRole("form", { name }));
+		fireEvent.change(form.getByRole("textbox"), { target: { value: "## Draft heading" } });
+		await userEvent.click(form.getByRole("button", { name: "Preview" }));
+		expect(form.getByRole("heading", { name: "Draft heading" })).toBeInTheDocument();
+		expect(form.queryByRole("textbox")).not.toBeInTheDocument();
+		await userEvent.click(form.getByRole("button", { name: "Write" }));
+		expect(form.getByRole("textbox")).toHaveValue("## Draft heading");
+	}
+});
+test("shows recent replies and a composer immediately, with earlier replies on demand", async () => {
+	replies = ["Newest", "Recent", "Earlier"].map((body, i) => ({ ...post, id: `reply-${i}`, body }));
+	mount();
+	await screen.findByText("Newest");
+	expect(screen.getByText("Recent")).toBeInTheDocument();
+	expect(screen.queryByText("Earlier")).not.toBeInTheDocument();
+	expect(screen.getByRole("textbox", { name: "Reply to this post" })).toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "View replies" })).not.toBeInTheDocument();
+	await userEvent.click(screen.getByRole("button", { name: "Show earlier replies" }));
+	expect(screen.getByText("Earlier")).toBeInTheDocument();
+});
+
+test("reply actions return to writing and preserve an existing draft", async () => {
+	replies = [{ ...post, id: "reply", author: "bob/reviewer", body: "Review complete" }];
+	mount();
+	await screen.findByText("Review complete");
+	const form = within(screen.getByRole("form", { name: "Reply to this post" }));
+	fireEvent.change(form.getByRole("textbox"), { target: { value: "My unfinished reply" } });
+	await userEvent.click(form.getByRole("button", { name: "Preview" }));
+	await userEvent.click(screen.getByRole("button", { name: "Reply to bob/reviewer" }));
+	const input = screen.getByRole("textbox", { name: "Reply to this post" });
+	expect(input).toHaveValue("My unfinished reply");
+	await waitFor(() => expect(input).toHaveFocus());
+});
+
+test("keeps direct conversations in their own tab", async () => {
+	mount();
+	await screen.findByText("Release plan");
+	expect(screen.queryByText("Direct chat list")).not.toBeInTheDocument();
+	await userEvent.click(screen.getByRole("tab", { name: "Chats" }));
+	expect(screen.getByText("Direct chat list")).toBeInTheDocument();
+	expect(screen.queryByRole("textbox", { name: "Share an update" })).not.toBeInTheDocument();
+});
+
+test("keeps chats accessible when the board cannot load", async () => {
+	vi.mocked(fetch).mockResolvedValueOnce(Response.json({ message: "Board unavailable" }, { status: 403 }));
+	mount();
+	await screen.findByText("Board unavailable");
+	await userEvent.click(screen.getByRole("tab", { name: "Chats" }));
+	expect(screen.getByText("Direct chat list")).toBeInTheDocument();
+});
+
+test("loads full replies only on expansion and reuses the cached thread", async () => {
+	replies = Array.from({ length: 4 }, (_, i) => ({ ...post, id: String(i), body: `Comment ${i}` }));
+	mount();
+	await screen.findByText("Release plan");
+	expect(calls.filter((c) => c.path.includes("/posts/"))).toHaveLength(0);
+	await userEvent.click(screen.getByRole("button", { name: "Show earlier replies" }));
+	await screen.findByText("Comment 3");
+	await userEvent.click(screen.getByRole("button", { name: "Show recent replies" }));
+	await userEvent.click(screen.getByRole("button", { name: "Show earlier replies" }));
+	await screen.findByText("Comment 3");
+	expect(calls.filter((c) => c.path.includes("/posts/"))).toHaveLength(1);
 });

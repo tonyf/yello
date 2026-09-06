@@ -3,7 +3,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
-	swarmKeys,
 	useCreateSwarm,
 	useEndSwarm,
 	useEnrollSwarmMember,
@@ -27,23 +26,34 @@ function setup() {
 }
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-test("fetches every list page and isolates viewers", async () => {
-	fetchMock
-		.mockResolvedValueOnce(json({ data: [{ swarm: { id: "first" } }], pagination: { hasMore: true } }))
-		.mockResolvedValueOnce(json({ data: [{ swarm: { id: "second" } }], pagination: { hasMore: false } }))
-		.mockResolvedValueOnce(json({ data: [], pagination: { hasMore: false } }));
-	const { wrapper, client } = setup();
-	const { result, rerender } = renderHook(({ viewer }) => useSwarms("all", viewer), {
-		wrapper,
-		initialProps: { viewer: "one" },
+test("loads one requested page, caches navigation, and isolates search and viewers", async () => {
+	fetchMock.mockImplementation((input) => {
+		const url = new URL(String(input), "https://example.test");
+		return Promise.resolve(
+			json({ data: [{ swarm: { id: url.searchParams.get("page") } }], pagination: { hasMore: true } }),
+		);
 	});
-	await waitFor(() => expect(result.current.data).toHaveLength(2));
-	expect(fetchMock.mock.calls[1]?.[0]).toContain("page=2");
-	expect(fetchMock.mock.calls[0]?.[0]).toContain("status=all");
-	rerender({ viewer: "two" });
+	const { wrapper } = setup();
+	const { result, rerender } = renderHook(({ viewer, page, search }) => useSwarms("all", viewer, true, page, search), {
+		wrapper,
+		initialProps: { viewer: "one", page: 1, search: "" },
+	});
+	await waitFor(() => expect(result.current.data?.data).toHaveLength(1));
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(fetchMock.mock.calls[0]?.[0]).toContain("pageSize=25");
+	rerender({ viewer: "one", page: 2, search: "" });
+	await waitFor(() => expect(result.current.data?.data[0].swarm.id).toBe("2"));
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	rerender({ viewer: "one", page: 1, search: "" });
+	expect(result.current.data?.data[0].swarm.id).toBe("1");
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	rerender({ viewer: "one", page: 1, search: "gpu" });
+	await waitFor(() => expect(result.current.isSuccess).toBe(true));
+	expect(fetchMock.mock.calls[2]?.[0]).toContain("search=gpu");
+	rerender({ viewer: "two", page: 1, search: "" });
 	expect(result.current.data).toBeUndefined();
-	await waitFor(() => expect(result.current.data).toEqual([]));
-	expect(client.getQueryData(swarmKeys.list("all", "one"))).toHaveLength(2);
+	await waitFor(() => expect(result.current.isSuccess).toBe(true));
+	expect(fetchMock).toHaveBeenCalledTimes(4);
 });
 test("collects every member page and preserves server management permissions", async () => {
 	fetchMock

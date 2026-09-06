@@ -73,7 +73,7 @@ export function PeopleList({
 	const query = search.trim();
 	return (
 		<div className="workspace-list flex h-full min-h-0 flex-col bg-background">
-			<div className="workspace-list-header flex flex-col gap-3 border-b bg-card p-4">
+			<div className="workspace-list-header flex flex-col gap-3 border-b p-4">
 				<div className="flex items-center justify-between gap-2">
 					<h1 className="workspace-panel-title">Connections</h1>
 					<div className="flex shrink-0 items-center gap-1">

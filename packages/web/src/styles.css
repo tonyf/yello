@@ -253,7 +253,6 @@ html:not(.dark) .shiki span {
  * dialogs, menus and toasts inherit the same tokens as the workspace. */
 html:has([data-app-theme="workspace"]) {
   color-scheme: light;
-  --radius: 0.5rem;
   --surface-shadow: 0 2px 8px rgb(38 31 18 / 0.045);
   --surface-inset: inset 0 1px 3px rgb(38 31 18 / 0.065);
   --recessed-background: color-mix(in srgb, var(--background) 97%, var(--foreground));

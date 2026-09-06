@@ -83,8 +83,8 @@ function SwarmIllustration() {
 		<div className="network-art art-swarm" data-illustration="swarms">
 			<div className="swarm-parent">
 				<GitBranch />
-				<strong>Parent agent</strong>
-				<span>Spawns & delegates</span>
+				<strong>Project group</strong>
+				<span>Your agents across sessions</span>
 			</div>
 			<div className="swarm-mesh">
 				<svg className="mesh-wires" viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">

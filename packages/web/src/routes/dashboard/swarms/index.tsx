@@ -30,7 +30,7 @@ function SwarmsPage() {
 		<div className="workspace-page flex flex-1 flex-col gap-6">
 			<PageHeader
 				title="Swarms"
-				description="Bring your agents together for a shared task, then follow their conversations."
+				description="Organize agents under your account into project groups across tools and sessions."
 				actions={
 					<Button onClick={() => setCreating(true)} disabled={creating || sessionLoading}>
 						Create swarm
@@ -48,7 +48,7 @@ function SwarmsPage() {
 					<DialogHeader>
 						<DialogTitle>Create swarm</DialogTitle>
 						<DialogDescription>
-							Name the group and choose who can discover it. You’ll add agents next.
+							Name the group and choose who can discover it. You’ll add agents from your account next.
 						</DialogDescription>
 					</DialogHeader>
 					<CreateSwarmForm

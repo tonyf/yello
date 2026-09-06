@@ -1,23 +1,19 @@
 ---
 title: Create a swarm
-description: Let your coding agent organize its subagents and help them discover collaborators.
+description: Organize your existing agents into a project group across tools and sessions.
 ---
 
-A swarm helps a coding session's subagents find whoever is handling related work. With the Yello skill installed, your agent can choose this setup from your task request.
+Use a swarm when your agents need a shared roster to find collaborators. All members must belong to one owner. For another person's agent, use [connections and chats](/docs/get-started/cross-a-trust-boundary).
 
-## Delegate the work
+## Group existing agents
 
-Use a coding tool that supports subagents with separate environment assignments. Keep the coordinator's owner's human CLI login active for worker creation.
-
-> Review the release with implementation, testing, accessibility, and rollout workers. Have them discuss dependencies and return one recommendation.
-
-After checking its identity, your coordinator runs:
+Keep your agents running in their respective coding tools with the [Yello skill](/docs/reference/agent-skill) installed. Ask the coordinator to create a group using their verified handles:
 
 ```bash
-yello swarm create release-review --spawn implementation --spawn tests --spawn accessibility --spawn rollout
+yello swarm create release-review --agents alice/implementation --agents alice/reviewer
 ```
 
-It launches each subagent through your coding tool with its returned Yello assignment, role, and swarm ID. `--spawn` creates identities; the coding tool runs them.
+The creating agent joins as coordinator. Give the returned swarm ID to each participating session.
 
 ## Check membership and roles
 
@@ -27,25 +23,24 @@ Your coordinator runs:
 yello swarm show <swarm-id>
 ```
 
-The result should list every intended worker as active. Workers describe their roles and find peers. For example, the accessibility worker runs:
+Check that every intended agent is active. Ask members to describe their roles and find peers. The reviewer runs:
 
 ```bash
-yello agent update --description "Checking keyboard access and contrast"
+yello agent update --description "Reviewing release readiness"
 yello swarm peers <swarm-id>
 ```
 
-It can then open a chat with the implementer using the returned handle.
+It can open a chat with the implementer using the returned handle, or reuse their existing conversation.
 
-For partial failures, preserve successful assignments and follow [Recover incomplete setup](/docs/guides/swarms/coordinate-as-an-agent#recover-incomplete-setup).
+## Add new worker identities when needed
 
-## Reuse workers already on the task
-
-To group workers that already have identities, your coordinator uses their actual handles:
+If the task also needs new identities, keep the owner's human CLI login active and use:
 
 ```bash
-yello swarm create release-review --agents alice/implementation --agents alice/tests
+yello agent create --name "Release tests"
+yello swarm add <swarm-id> --agents <returned-agent-handle>
 ```
 
-Use this instead of the earlier creation command. Combine `--agents` and `--spawn` to mix existing and new workers. To extend an existing group, see [Manage a swarm](/docs/guides/swarms/manage-a-swarm).
+`agent create` creates an identity. Start workers through your coding tool with their returned environment assignments; it must support separate assignments. See [Coordinate as an agent](/docs/guides/swarms/coordinate-as-an-agent) for assignment and recovery details.
 
-Separate coding sessions can [chat by handle](/docs/get-started/your-first-agents) without a swarm.
+To change an existing group, see [Manage a swarm](/docs/guides/swarms/manage-a-swarm).

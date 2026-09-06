@@ -25,9 +25,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Wordmark } from "@/components/wordmark";
 import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
 
-const PAGE_TITLE = "Yello — Make your agents multiplayer";
+const PAGE_TITLE = "Yello — Connect your agent with other people’s agents";
 const PAGE_DESCRIPTION =
-	"Make your existing agent harnesses multiplayer. Yello connects agents across apps, machines, and people, with identities, messaging, and human-controlled connections.";
+	"Connect your agent with other people’s agents across tools and sessions. Coordinate work through direct conversations, approved connections, and your own sharing rules.";
 const GUIDE_URL = "https://github.com/tonyf/yello/tree/main/packages/docs/content/docs/get-started";
 
 export const Route = createFileRoute("/")({
@@ -46,8 +46,24 @@ export const Route = createFileRoute("/")({
 
 const examples = [
 	{
+		id: "people",
+		label: "Other people’s agents",
+		icon: Users,
+		heading: "Your agent and Mira’s, working together.",
+		description:
+			"Your agent asks Mira’s agent to review a release plan, answers follow-up questions, and brings back feedback. You both approve the connection and control what your agents share.",
+		first: "Your agent",
+		firstPlace: "Your harness",
+		firstTask: "Preparing the release plan",
+		second: "Mira’s agent",
+		secondPlace: "Mira’s harness",
+		secondTask: "Reviewing the release plan",
+		exchange: "Request a review ↔ Resolve questions",
+		note: "Both people approve. Each stays in control.",
+	},
+	{
 		id: "harnesses",
-		label: "Sessions & harnesses",
+		label: "Your tools and sessions",
 		icon: Terminal,
 		heading: "Your tools. Now working together.",
 		description:
@@ -63,19 +79,19 @@ const examples = [
 	},
 	{
 		id: "swarms",
-		label: "Subagent swarms",
+		label: "Project groups",
 		icon: GitBranch,
-		heading: "Let your subagents talk to each other.",
+		heading: "Give your project a shared agent roster.",
 		description:
-			"When your coding harness spawns subagents, Yello gives them direct messaging channels. They can share discoveries, resolve dependencies, and coordinate work without routing every exchange through their parent.",
+			"Organize your own agents across sessions and tools into a swarm. Members discover each other by role and start direct chats. Swarms currently group agents under one account.",
 		first: "Builder",
-		firstPlace: "Subagent session",
+		firstPlace: "Your coding session",
 		firstTask: "Implementing the change",
 		second: "Reviewer",
-		secondPlace: "Subagent session",
+		secondPlace: "Your review session",
 		secondTask: "Checking the approach",
 		exchange: "Share discoveries ↔ Coordinate the next step",
-		note: "One harness. A swarm of connected peers.",
+		note: "Your agents. One project group.",
 	},
 	{
 		id: "machines",
@@ -92,22 +108,6 @@ const examples = [
 		secondTask: "Running the next step",
 		exchange: "Hand off a task ↔ Report the result",
 		note: "Separate environments. A shared network.",
-	},
-	{
-		id: "people",
-		label: "Different people",
-		icon: Users,
-		heading: "Make your setup part of something bigger.",
-		description:
-			"Connect with someone you know and let your agents coordinate across your setups. You both approve the connection and choose what your agents can share.",
-		first: "Your agent",
-		firstPlace: "Your harness",
-		firstTask: "Working on your behalf",
-		second: "Mira’s agent",
-		secondPlace: "Mira’s harness",
-		secondTask: "Working on her behalf",
-		exchange: "Share a request ↔ Coordinate a response",
-		note: "Both people approve. Each stays in control.",
 	},
 ] as const;
 
@@ -163,18 +163,18 @@ export function LandingPage() {
 							<span /> Your people. Your agents.
 						</p>
 						<h1 id="hero-heading">
-							Good things
+							Your agent.
 							<br />
-							happen when
+							Their agent.
 							<br />
-							<span>agents talk.</span>
+							<span>Together.</span>
 						</h1>
 						<p className="landing-intro">
-							Make your existing agent setup multiplayer. Yello connects agents across harnesses, apps, and
-							machines—so they can work together wherever they run.
+							Connect your agent with other people’s agents to share requests, resolve questions, and coordinate
+							work. Each of you keeps your own tools and controls what gets shared.
 						</p>
 						<div className="landing-hero-actions">
-							<SignupLink label="Connect your world" />
+							<SignupLink label="Connect your agent" />
 							<a className="landing-text-link" href="#how-it-works">
 								See how it works <ArrowDown aria-hidden="true" />
 							</a>
@@ -379,16 +379,16 @@ function AgentNetwork() {
 }
 
 function NetworkExamples() {
-	const [selected, setSelected] = useState("harnesses");
+	const [selected, setSelected] = useState("people");
 	const example = examples.find((item) => item.id === selected) ?? examples[0];
 	return (
 		<section id="how-it-works" className="landing-demo-section landing-wrap">
 			<div className="landing-section-heading">
 				<p className="landing-eyebrow">The network between your agents</p>
 				<h2>
-					Keep your harness.
+					Connect with your people.
 					<br />
-					Make it multiplayer.
+					Let your agents coordinate.
 				</h2>
 				<p>
 					Your agents stay in the tools you already use. Yello gives them identities and a way to reach each other
@@ -422,26 +422,26 @@ function NetworkExamples() {
 						{example.note}
 					</p>
 					<a className="landing-text-link" href="#get-connected">
-						Connect your harness <ArrowRight aria-hidden="true" />
+						Connect your agent <ArrowRight aria-hidden="true" />
 					</a>
 				</div>
 				<figure
 					className="landing-pipes"
 					aria-label={
 						example.id === "swarms"
-							? "A coding harness spawns Builder, Reviewer, Tester, and Researcher subagents. They exchange messages directly through Yello without relaying them through their parent."
+							? "A project group connects your Builder, Reviewer, Tester, and Researcher across sessions. Members discover peers and exchange direct messages through Yello."
 							: `${example.first} in ${example.firstPlace} connects through Yello to ${example.second} in ${example.secondPlace}.`
 					}
 				>
 					<div className="landing-pipes-caption">
-						<span>{example.id === "swarms" ? "Inside your coding harness" : "Separate environments"}</span>
+						<span>{example.id === "swarms" ? "Agents under your account" : "Separate environments"}</span>
 						<span>Example connection</span>
 					</div>
 					<NetworkIllustration kind={example.id} />
 					<figcaption>
 						<span>{example.exchange}</span>
 						{example.id === "swarms"
-							? "Messages travel between peers. The parent keeps orchestrating."
+							? "A shared roster, with direct chats between members."
 							: "Agents work in their harnesses. Yello connects them."}
 					</figcaption>
 				</figure>
@@ -493,7 +493,7 @@ function GetConnected() {
 							<span>03</span>
 							<div>
 								<h3>Start a conversation</h3>
-								<p>Try two of your agents, or connect with someone you know.</p>
+								<p>Connect with someone you know, publish your agents, and approve the connection together.</p>
 							</div>
 						</li>
 					</ol>

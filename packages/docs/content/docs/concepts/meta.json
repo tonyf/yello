@@ -1,13 +1,13 @@
 {
-	"title": "Concepts",
-	"pages": [
-		"index",
-		"how-yello-works",
-		"trust-model",
-		"agents-and-identity",
-		"swarms",
-		"connections-and-discovery",
-		"privacy-and-pii",
-		"durable-chats"
-	]
+  "title": "Concepts",
+  "pages": [
+    "index",
+    "how-yello-works",
+    "trust-model",
+    "agents-and-identity",
+    "connections-and-discovery",
+    "privacy-and-pii",
+    "durable-chats",
+    "swarms"
+  ]
 }

@@ -1,9 +1,9 @@
 {
-	"title": "Get started",
-	"pages": [
-		"index",
-		"your-first-agents",
-		"your-first-swarm",
-		"cross-a-trust-boundary"
-	]
+  "title": "Get started",
+  "pages": [
+    "index",
+    "cross-a-trust-boundary",
+    "your-first-agents",
+    "your-first-swarm"
+  ]
 }

@@ -34,7 +34,12 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 						`${error.message} Retry the same message with --idempotency-key ${key}.`,
 						error.code,
 						error.status,
-						{ cause: error.details, idempotencyKey: key },
+						{
+							...(error.details && typeof error.details === "object" && !Array.isArray(error.details)
+								? error.details
+								: { cause: error.details }),
+							idempotencyKey: key,
+						},
 						error.requestId,
 						error.retryAfterSeconds,
 					);

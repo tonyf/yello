@@ -73,6 +73,7 @@ export type LoginFlags = {
 };
 
 type LoginContext = {
+	nonInteractive?: boolean;
 	preserveAssignment?: boolean;
 	command: string;
 	emit: boolean;
@@ -409,6 +410,8 @@ function printApprovalRequired(context: LoginContext, info: ApprovalInfo, approv
 function approvalRequiredHandler(context: LoginContext, pending: PendingRegistration) {
 	return async (info: ApprovalInfo) => {
 		stagePendingApproval(context, pending, info);
+		if (context.nonInteractive)
+			throw new CliError("Yello registration needs manual approval.", "hook_approval_required");
 		const approvalUrl = verificationUrl(info, context.serverUrl, context.flags.profile);
 		printApprovalRequired(context, info, approvalUrl);
 	};
@@ -543,6 +546,8 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 }
 
 type AgentLoginOptions = {
+	/** Hooks may create an unassigned session, never replace an existing attempt. */
+	onlyIfUnassigned?: boolean;
 	command?: string;
 	emit?: boolean;
 	enforceSelectedAgent?: boolean;
@@ -572,6 +577,20 @@ function requireCompletedProvisioning(context: LoginContext) {
 	return provisioning;
 }
 
+function assertUnassignedSession({ storage, target, serverUrl }: LoginContext) {
+	if (
+		storage.getBinding(target, serverUrl) ||
+		storage.getRegistration(target.key, serverUrl) ||
+		storage.getProvisioning(target.key, serverUrl)
+	)
+		throw new CliError(
+			"This session already has a Yello assignment or registration attempt.",
+			"session_already_assigned",
+		);
+	if (!new FileHumanCredentialStorage().get(serverUrl))
+		throw new CliError("Automatic registration requires a saved human login.", "missing_human_session");
+}
+
 export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOptions = {}): Promise<AgentLoginResult> {
 	let normalizedFlags: LoginContext["flags"] = flags;
 	if (normalizedFlags.username) {
@@ -593,9 +612,11 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 		storage,
 		capabilities: resolveCapabilities(flags.capability),
 		requireFrictionless: options.requireFrictionless ?? false,
+		nonInteractive: options.onlyIfUnassigned === true,
 	};
 	const releaseLoginLease = acquireLoginLease(target.key, serverUrl);
 	try {
+		if (options.onlyIfUnassigned) assertUnassignedSession(context);
 		const provisioning = requireCompletedProvisioning(context);
 		context.preserveAssignment = provisioning !== null;
 		await discardStagedRegistration(context);

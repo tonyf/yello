@@ -1,0 +1,140 @@
+import { isTransientError } from "@/lib/api";
+import { prepareEventBatch, waitForWakeup, wakeupOutput } from "@/lib/codex/bridge";
+import { type WakeupBinding, type WakeupJournal, WakeupStore } from "@/lib/codex/store";
+import { CliError } from "@/lib/json-output";
+import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
+import { bindRemoteRoute } from "./remote";
+import { assertSessionRoute, recordSession } from "./sessions";
+
+export async function runClaudeCollector(store: WakeupStore, name: string, runtime: AgentRuntime, signal: AbortSignal) {
+	const { config } = store.get(name);
+	if (
+		config.agentId !== runtime.agent.id ||
+		config.authAgentId !== runtime.authAgentId ||
+		config.serverUrl !== runtime.serverUrl
+	)
+		throw new CliError("Route identity mismatch.", "identity_mismatch");
+	const release = store.lease(config);
+	try {
+		while (!signal.aborted && store.get(name).config.enabled) {
+			const { journal } = store.get(name);
+			if (journal.pending) {
+				await waitForWakeup(1000, signal);
+				continue;
+			}
+			await collectPage(store, config, journal, runtime, signal);
+			await waitForWakeup(1000, signal);
+		}
+	} finally {
+		release();
+	}
+}
+
+async function collectPage(
+	store: WakeupStore,
+	config: WakeupBinding,
+	journal: WakeupJournal,
+	runtime: AgentRuntime,
+	signal: AbortSignal,
+) {
+	try {
+		for await (const page of runtime.api.eventStream(
+			config.scope,
+			journal.nextSeqNum,
+			AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+			config.source,
+		)) {
+			if (signal.aborted || !store.get(config.name).config.enabled) break;
+			journal.pending = prepareEventBatch(journal, page, config.source);
+			if (!journal.pending) journal.nextSeqNum = page.nextSeqNum;
+			else journal.lastWakeAt = 0;
+			store.saveJournal(config.name, journal);
+			if (journal.pending) break;
+		}
+	} catch (error) {
+		if (
+			signal.aborted ||
+			isTransientError(error) ||
+			(error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
+		)
+			return;
+		journal.lastError = error instanceof CliError ? error.code : "event_collection_failed";
+		store.saveJournal(config.name, journal);
+		store.setEnabled(config.name, false);
+		throw error;
+	}
+}
+
+export function claimClaudeBatch(store: WakeupStore, name: string) {
+	return store.transaction(() => {
+		const current = store.get(name);
+		if (!current.config.enabled || !current.journal.pending || Date.now() - current.journal.lastWakeAt < 30_000)
+			return null;
+		current.journal.lastWakeAt = Date.now();
+		store.saveJournal(name, current.journal);
+		return current.journal.pending;
+	});
+}
+
+export async function drainClaude(sessionId: string, cwd: string) {
+	const session = recordSession("claude", sessionId, cwd);
+	if (!session) return "";
+	const store = new WakeupStore();
+	try {
+		const candidates = store
+			.list()
+			.filter(
+				({ config, journal }) =>
+					config.harness === "claude" &&
+					config.threadId === sessionId &&
+					config.serverUrl === session.serverUrl &&
+					config.enabled &&
+					journal.pending &&
+					Date.now() - journal.lastWakeAt >= 30_000,
+			);
+		if (!candidates.length) return "";
+		return await withAgentRuntime(async (runtime) => {
+			const outputs: string[] = [];
+			for (const { config } of candidates) {
+				assertSessionRoute(config, session);
+				if (runtime.agent.id !== config.agentId || runtime.authAgentId !== config.authAgentId)
+					throw new CliError("Route identity mismatch.", "identity_mismatch");
+				bindRemoteRoute(store, config, runtime);
+				await runtime.api.events(config.scope, undefined, config.source);
+				// Read again after network awaits; ack/pause may have changed the journal.
+				const batch = claimClaudeBatch(store, config.name);
+				if (!batch) continue;
+				outputs.push(
+					`${wakeupOutput(config, batch)}\nAfter reading and handling this batch, acknowledge it with yello service acknowledge ${config.name} --batch ${batch.batchId}. Acknowledgment only advances the delivery checkpoint. Until acknowledged, this batch can be delivered again.`,
+				);
+			}
+			return outputs.join("\n\n");
+		});
+	} finally {
+		store.close();
+	}
+}
+
+export function acknowledgeClaude(name: string, batchId: string) {
+	const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
+	if (!sessionId || process.env.CODEX_THREAD_ID)
+		throw new CliError("Acknowledge from the owning Claude Code session.", "session_required");
+	const session = recordSession("claude", sessionId);
+	if (!session) throw new CliError("Session assignment unavailable.", "session_required");
+	const store = new WakeupStore();
+	try {
+		return store.transaction(() => {
+			const { config, journal } = store.get(name);
+			assertSessionRoute(config, session);
+			if (!journal.pending || journal.pending.batchId !== batchId || !journal.lastWakeAt)
+				throw new CliError("Batch does not match a delivered pending batch.", "batch_mismatch");
+			journal.nextSeqNum = journal.pending.nextSeqNum;
+			journal.pending = null;
+			journal.lastError = undefined;
+			store.saveJournal(name, journal);
+			return { connection: name, nextSeqNum: journal.nextSeqNum };
+		});
+	} finally {
+		store.close();
+	}
+}

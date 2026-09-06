@@ -12,7 +12,7 @@ import {
 	SourceDescriptorSchema,
 	sameSource,
 } from "@yellobook/server/streams";
-import type { AgentEvent, EventScope } from "@/lib/events";
+import { type AgentEvent, type EventScope, parseEventPage } from "@/lib/events";
 import { CliError } from "@/lib/json-output";
 
 export type WakeupBinding = {
@@ -197,6 +197,28 @@ export class WakeupStore {
 				"The saved Yello connection is invalid. Its checkpoint was preserved.",
 				"codex_state_invalid",
 			);
+		if (
+			config.source.id !== (config.scope.chatId ?? config.scope.swarmId) ||
+			config.source.kind !== (config.scope.chatId ? "chat" : "swarm")
+		)
+			throw new CliError("The saved source does not match its approved scope.", "codex_state_invalid");
+		if (journal.pending) {
+			const batch = journal.pending;
+			if (
+				!journal.routeRegistered ||
+				!batch.batchId ||
+				!["prepared", "dispatching", "accepted", "uncertain"].includes(batch.phase)
+			)
+				throw new CliError("The saved batch is invalid. Its checkpoint was preserved.", "codex_state_invalid");
+			parseEventPage({
+				version: 2,
+				source: config.source,
+				fromSeqNum: journal.nextSeqNum,
+				nextSeqNum: batch.nextSeqNum,
+				events: batch.events,
+				hasMore: false,
+			});
+		}
 		return { config, journal };
 	}
 	list() {

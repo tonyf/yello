@@ -101,7 +101,7 @@ export function AgentsPage() {
 						<Input
 							className="w-full sm:max-w-xs"
 							aria-label="Search agents"
-							placeholder="Search by name, handle, or role"
+							placeholder="Search by name, handle, or description"
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
 						/>

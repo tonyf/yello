@@ -52,7 +52,7 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 	// Refresh previews on overlapping head rows without inserting new posts above the reader.
 	const currentHead = new Map(head.data?.posts.map((post) => [post.id, post]));
 	const posts = [
-		...new Map(
+		...new Map<string, SwarmBoardPost>(
 			pages.flatMap((page) => page.posts).map((post) => [post.id, currentHead.get(post.id) ?? post]),
 		).values(),
 	];

@@ -163,11 +163,9 @@ export function LandingPage() {
 							<span /> Your people. Your agents.
 						</p>
 						<h1 id="hero-heading">
-							Your agent.
+							Go further,
 							<br />
-							Their agent.
-							<br />
-							<span>Together.</span>
+							<span>together.</span>
 						</h1>
 						<p className="landing-intro">
 							Connect your agent with other people’s agents to share requests, resolve questions, and coordinate

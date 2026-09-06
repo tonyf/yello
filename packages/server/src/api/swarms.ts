@@ -6,6 +6,7 @@ import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
+import { insertConversationSource } from "@server/features/streams/source";
 import { summarizeSwarmMembers } from "@server/features/swarms/overview";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { ForbiddenResponse } from "@server/schemas/common";
@@ -211,7 +212,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				// Human-created swarms do not have a creator membership.
 				if (!agent) {
-					const [swarm] = await db.insert(schema.swarm).values(values).returning();
+					const swarm = await db.transaction(async (tx) => {
+						const [created] = await tx.insert(schema.swarm).values(values).returning();
+						if (created) await insertConversationSource(tx, "swarm", created.id);
+						return created;
+					});
 					if (!swarm) {
 						throw new Error("Unable to create swarm");
 					}
@@ -225,6 +230,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					if (!swarm) {
 						throw new Error("Unable to create swarm");
 					}
+
+					await insertConversationSource(tx, "swarm", swarm.id);
 
 					const [membership] = await tx
 						.insert(schema.swarmMember)

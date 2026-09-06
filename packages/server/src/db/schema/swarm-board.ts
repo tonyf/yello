@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
-import { type AnyPgColumn, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agentProfile, user } from "./auth";
+import { conversationSource } from "./conversation-source";
 import { swarm } from "./swarm";
 
 export const swarmPost = pgTable(
@@ -82,4 +83,19 @@ export const swarmInvitation = pgTable(
 		index("swarm_invitation_recipient_idx").on(t.toUserId, t.status),
 		index("swarm_invitation_sender_idx").on(t.fromUserId, t.status),
 	],
+);
+
+/** Explicit user/agent dismissals only. Canonical notification content is derived from S2. */
+export const swarmNotificationRead = pgTable(
+	"swarm_notification_read",
+	{
+		id: uuid().defaultRandom().primaryKey(),
+		sourceId: uuid()
+			.notNull()
+			.references(() => conversationSource.id, { onDelete: "cascade" }),
+		notificationId: uuid().notNull(),
+		recipientKey: text().notNull(),
+		readAt: timestamp().defaultNow().notNull(),
+	},
+	(t) => [uniqueIndex("swarm_notification_read_recipient_uidx").on(t.sourceId, t.recipientKey, t.notificationId)],
 );

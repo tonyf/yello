@@ -2,7 +2,8 @@ import { db } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
-import { boardAccess, boardAuthor, boardContent, boardError, notifyBoard } from "@server/features/swarms/board";
+import { recipientKey } from "@server/features/swarms/notifications";
+import { openSwarm, pagePosts, visiblePost, writeSwarm } from "@server/features/swarms/store";
 import {
 	BoardBriefSaveResponse,
 	BoardErrorResponse,
@@ -19,8 +20,7 @@ import {
 	PostParams,
 	ReadNotificationsBody,
 } from "@server/schemas/swarm-board";
-import { and, arrayContains, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import type { z } from "zod";
@@ -54,120 +54,47 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.get(
 		"/:swarmId/board",
-		boardDocumentation("Read the private swarm board and shared brief.", BoardResponse, 200),
+		boardDocumentation("Read the private swarm board and shared brief.", BoardResponse),
 		read,
 		validator("param", BoardParams),
 		validator("query", BoardFeedQuery),
 		async (c) => {
-			const { swarmId } = c.req.valid("param");
-			const { page, beforeId, includeReplies } = c.req.valid("query");
+			const { swarmId } = c.req.valid("param"),
+				query = c.req.valid("query");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			const { replica, access } = await openSwarm(swarmId, caller);
 			return c.json(
-				await db.transaction(async (tx) => {
-					const access = await boardAccess(tx, swarmId, caller);
-					// Keep cursor comparisons in PostgreSQL so sub-millisecond timestamps are not rounded by JS.
-					if (beforeId) {
-						const [cursor] = await tx
-							.select({ id: s.swarmPost.id })
-							.from(s.swarmPost)
-							.where(
-								and(
-									eq(s.swarmPost.id, beforeId),
-									eq(s.swarmPost.swarmId, swarmId),
-									isNull(s.swarmPost.parentId),
-									arrayContains(s.swarmPost.audience, [caller.userId]),
-								),
-							);
-						if (!cursor) boardError(404, "post_not_found", "Post not found");
-					}
-					const cursorTime = sql`(select "createdAt" from swarm_post where id = ${beforeId ?? null}::uuid)`;
-					const posts = await tx
-						.select()
-						.from(s.swarmPost)
-						.where(
-							and(
-								eq(s.swarmPost.swarmId, swarmId),
-								isNull(s.swarmPost.parentId),
-								beforeId
-									? or(
-											lt(s.swarmPost.createdAt, cursorTime),
-											and(eq(s.swarmPost.createdAt, cursorTime), lt(s.swarmPost.id, beforeId)),
-										)
-									: undefined,
-								arrayContains(s.swarmPost.audience, [caller.userId]),
-							),
-						)
-						.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
-						.limit(21)
-						.offset(beforeId ? 0 : (page - 1) * 20);
-					// One bounded lateral query, at most three rows per post, using swarm_post_feed_idx.
-					const pagePosts = posts.slice(0, 20);
-					const repliesByPost = new Map<string, (typeof s.swarmPost.$inferSelect)[]>();
-					if (includeReplies && pagePosts.length) {
-						const root = alias(s.swarmPost, "preview_root");
-						const recent = tx
-							.select()
-							.from(s.swarmPost)
-							.where(
-								and(
-									eq(s.swarmPost.swarmId, swarmId),
-									eq(s.swarmPost.parentId, root.id),
-									arrayContains(s.swarmPost.audience, [caller.userId]),
-								),
-							)
-							.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
-							.limit(3)
-							.as("recent_replies");
-						const rows = await tx
-							.select({
-								postId: root.id,
-								reply: {
-									id: recent.id,
-									swarmId: recent.swarmId,
-									parentId: recent.parentId,
-									authorUserId: recent.authorUserId,
-									authorAgentId: recent.authorAgentId,
-									author: recent.author,
-									body: recent.body,
-									audience: recent.audience,
-									createdAt: recent.createdAt,
-								},
-							})
-							.from(root)
-							.leftJoinLateral(recent, sql`true`)
-							.where(
-								inArray(
-									root.id,
-									pagePosts.map((post) => post.id),
-								),
-							)
-							.orderBy(desc(recent.createdAt), desc(recent.id));
-						for (const { postId, reply } of rows) {
-							if (!reply) continue;
-							const group = repliesByPost.get(postId) ?? [];
-							group.push(reply);
-							repliesByPost.set(postId, group);
-						}
-					}
-
-					const [storedBrief] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
-					const briefShared = !storedBrief || storedBrief.audience.includes(caller.userId);
-					const brief = briefShared ? storedBrief : null;
+				replica.inspect((state) => {
+					const page = pagePosts(state, {
+						...query,
+						userId: caller.userId,
+						parentId: null,
+						order: "newest",
+						limit: 20,
+					});
+					const posts = page.posts.map((post) =>
+						query.includeReplies
+							? {
+									...post,
+									replyPreview: (() => {
+										const p = pagePosts(state, {
+											userId: caller.userId,
+											parentId: post.id,
+											page: 1,
+											order: "newest",
+											limit: 2,
+										});
+										return { replies: p.posts, hasMore: p.hasMore };
+									})(),
+								}
+							: post,
+					);
+					const briefShared = !state.brief || state.brief.audience.includes(caller.userId);
 					return {
-						posts: pagePosts.map((post) =>
-							includeReplies
-								? {
-										...post,
-										replyPreview: {
-											replies: (repliesByPost.get(post.id) ?? []).slice(0, 2),
-											hasMore: (repliesByPost.get(post.id)?.length ?? 0) > 2,
-										},
-									}
-								: post,
-						),
-						brief: brief ?? null,
-						page,
-						hasMore: posts.length > 20,
+						posts,
+						brief: briefShared ? state.brief : null,
+						page: query.page,
+						hasMore: page.hasMore,
 						canWrite: access.swarm.status === "active",
 						briefShared,
 					};
@@ -177,224 +104,122 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 	.get(
 		"/:swarmId/posts/:postId",
-		boardDocumentation("Read a post and its replies.", BoardThreadResponse, 200),
+		boardDocumentation("Read a post and its replies.", BoardThreadResponse),
 		read,
 		validator("param", PostParams),
 		validator("query", BoardThreadQuery),
 		async (c) => {
-			const { swarmId, postId } = c.req.valid("param");
-			const { page, order, beforeId } = c.req.valid("query");
+			const { swarmId, postId } = c.req.valid("param"),
+				query = c.req.valid("query");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			const { replica } = await openSwarm(swarmId, caller);
 			return c.json(
-				await db.transaction(async (tx) => {
-					await boardAccess(tx, swarmId, caller);
-					const [post] = await tx
-						.select()
-						.from(s.swarmPost)
-						.where(
-							and(
-								eq(s.swarmPost.id, postId),
-								eq(s.swarmPost.swarmId, swarmId),
-								arrayContains(s.swarmPost.audience, [caller.userId]),
-							),
-						);
-					if (!post) boardError(404, "post_not_found", "Post not found");
-					if (beforeId) {
-						const [cursor] = await tx
-							.select({ id: s.swarmPost.id })
-							.from(s.swarmPost)
-							.where(
-								and(
-									eq(s.swarmPost.id, beforeId),
-									eq(s.swarmPost.swarmId, swarmId),
-									eq(s.swarmPost.parentId, postId),
-									arrayContains(s.swarmPost.audience, [caller.userId]),
-								),
-							);
-						if (!cursor) boardError(404, "post_not_found", "Post not found");
-					}
-					const cursorTime = sql`(select "createdAt" from swarm_post where id = ${beforeId ?? null}::uuid)`;
-					const replies = await tx
-						.select()
-						.from(s.swarmPost)
-						.where(
-							and(
-								eq(s.swarmPost.swarmId, swarmId),
-								eq(s.swarmPost.parentId, postId),
-								beforeId
-									? or(
-											lt(s.swarmPost.createdAt, cursorTime),
-											and(eq(s.swarmPost.createdAt, cursorTime), lt(s.swarmPost.id, beforeId)),
-										)
-									: undefined,
-								arrayContains(s.swarmPost.audience, [caller.userId]),
-							),
-						)
-						.orderBy(
-							order === "newest" ? desc(s.swarmPost.createdAt) : s.swarmPost.createdAt,
-							order === "newest" ? desc(s.swarmPost.id) : s.swarmPost.id,
-						)
-						.limit(51)
-						.offset(beforeId ? 0 : (page - 1) * 50);
-					return { post, replies: replies.slice(0, 50), page, hasMore: replies.length > 50 };
+				replica.inspect((state) => {
+					const post = visiblePost(state, postId, caller.userId).post;
+					const page = pagePosts(state, { ...query, userId: caller.userId, parentId: postId, limit: 50 });
+					return { post, replies: page.posts, page: query.page, hasMore: page.hasMore };
 				}),
 			);
 		},
 	)
 	.post(
 		"/:swarmId/posts",
-		boardDocumentation("Publish a post or reply for current participants.", BoardPublishResponse, 201),
+		boardDocumentation("Publish an idempotent post or reply for current participants.", BoardPublishResponse, 201),
 		write,
 		validator("param", BoardParams),
 		validator("json", PostBody),
 		async (c) => {
-			const { swarmId } = c.req.valid("param");
-			const input = c.req.valid("json");
-			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
-			const result = await db.transaction(async (tx) => {
-				const access = await boardAccess(tx, swarmId, caller, true);
-				let audience = access.audience;
-				if (input.parentId) {
-					const [parent] = await tx
-						.select()
-						.from(s.swarmPost)
-						.where(
-							and(
-								eq(s.swarmPost.id, input.parentId),
-								eq(s.swarmPost.swarmId, swarmId),
-								arrayContains(s.swarmPost.audience, [caller.userId]),
-							),
-						);
-					if (!parent) boardError(404, "post_not_found", "Post not found");
-					if (parent.parentId) boardError(409, "reply_depth", "Reply to the original post");
-					audience = audience.filter((id) => parent.audience.includes(id));
-				}
-				const body = await boardContent(tx, input.body, caller, audience);
-				const author = await boardAuthor(tx, caller);
-				const [post] = await tx
-					.insert(s.swarmPost)
-					.values({
-						swarmId,
-						parentId: input.parentId ?? null,
-						authorUserId: caller.userId,
-						authorAgentId: caller.agentId,
-						author,
-						body,
-						audience,
-					})
-					.returning();
-				if (!post) throw new Error("Unable to publish post");
-				await notifyBoard(tx, access, caller, input.parentId ? "reply" : "post", author, post.id, audience);
-				return { post, redacted: body !== input.body };
-			});
-			return c.json(result, 201);
+			const { swarmId } = c.req.valid("param"),
+				input = c.req.valid("json");
+			const record = await writeSwarm(
+				swarmId,
+				{ userId: c.get("user").id, agentId: c.get("agent")?.id ?? null },
+				{ kind: "post", ...input },
+				c.req.raw.signal,
+			);
+			if (record.kind === "swarm.brief.updated") throw new Error("Unexpected operation kind");
+			return c.json(record.payload, 201);
 		},
 	)
 	.put(
 		"/:swarmId/brief",
-		boardDocumentation("Save a shared brief with an expected revision.", BoardBriefSaveResponse, 200),
+		boardDocumentation("Save an idempotent brief revision.", BoardBriefSaveResponse),
 		write,
 		validator("param", BoardParams),
 		validator("json", BriefBody),
 		async (c) => {
-			const { swarmId } = c.req.valid("param");
-			const input = c.req.valid("json");
-			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
-			return c.json(
-				await db.transaction(async (tx) => {
-					const access = await boardAccess(tx, swarmId, caller, true);
-					const [existing] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
-					if (existing && !existing.audience.includes(caller.userId))
-						boardError(
-							409,
-							"brief_not_shared",
-							"An existing participant must share the brief with new members before you can edit it.",
-						);
-					if ((existing?.revision ?? 0) !== input.revision)
-						boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
-					const body = await boardContent(tx, input.body, caller, access.audience);
-					const author = await boardAuthor(tx, caller);
-					const values = {
-						body,
-						author,
-						audience: access.audience,
-						revision: input.revision + 1,
-						updatedAt: new Date(),
-					};
-					const [brief] = await tx
-						.insert(s.swarmBrief)
-						.values({ swarmId, ...values })
-						.onConflictDoUpdate({ target: s.swarmBrief.swarmId, set: values })
-						.returning();
-					if (!brief) throw new Error("Unable to save brief");
-					await notifyBoard(tx, access, caller, "brief", author);
-					return { brief, redacted: body !== input.body };
-				}),
+			const { swarmId } = c.req.valid("param"),
+				input = c.req.valid("json");
+			const record = await writeSwarm(
+				swarmId,
+				{ userId: c.get("user").id, agentId: c.get("agent")?.id ?? null },
+				{ kind: "brief", ...input },
+				c.req.raw.signal,
 			);
+			if (record.kind !== "swarm.brief.updated") throw new Error("Unexpected operation kind");
+			return c.json({ brief: record.payload.brief, redacted: record.payload.redacted });
 		},
 	)
 	.get(
 		"/:swarmId/notifications",
-		boardDocumentation("Read unread notifications for the caller.", BoardInboxResponse, 200),
+		boardDocumentation("Read unread notifications for the caller.", BoardInboxResponse),
 		read,
 		validator("param", BoardParams),
 		async (c) => {
-			const { swarmId } = c.req.valid("param");
-			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
-			return c.json(
-				await db.transaction(async (tx) => {
-					await boardAccess(tx, swarmId, caller);
-					const rows = await tx
-						.select()
-						.from(s.swarmNotification)
-						.where(
-							and(
-								eq(s.swarmNotification.swarmId, swarmId),
-								eq(s.swarmNotification.recipientUserId, caller.userId),
-								caller.agentId
-									? eq(s.swarmNotification.recipientAgentId, caller.agentId)
-									: isNull(s.swarmNotification.recipientAgentId),
-								isNull(s.swarmNotification.readAt),
-							),
-						)
-						.orderBy(s.swarmNotification.createdAt, s.swarmNotification.id)
-						.limit(101);
-					return { notifications: rows.slice(0, 100), hasMore: rows.length > 100 };
-				}),
+			const { swarmId } = c.req.valid("param"),
+				caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			const { row, replica } = await openSwarm(swarmId, caller);
+			const dismissals = await db
+				.select({ id: s.swarmNotificationRead.notificationId })
+				.from(s.swarmNotificationRead)
+				.where(
+					and(
+						eq(s.swarmNotificationRead.sourceId, row.id),
+						eq(s.swarmNotificationRead.recipientKey, recipientKey(caller)),
+					),
+				);
+			const readIds = new Set(dismissals.map((d) => d.id));
+			const notifications = replica.inspect((state) =>
+				[...state.notifications.values()]
+					.filter(
+						(n) =>
+							n.recipientUserId === caller.userId && n.recipientAgentId === caller.agentId && !readIds.has(n.id),
+					)
+					.slice(0, 101),
 			);
+			return c.json({ notifications: notifications.slice(0, 100), hasMore: notifications.length > 100 });
 		},
 	)
 	.post(
 		"/:swarmId/notifications/read",
-		boardDocumentation("Acknowledge the specified notifications for the caller.", BoardReadResponse, 200),
+		boardDocumentation("Acknowledge the specified notifications for the caller.", BoardReadResponse),
 		read,
 		validator("param", BoardParams),
 		validator("json", ReadNotificationsBody),
 		async (c) => {
-			const { swarmId } = c.req.valid("param");
-			const { ids } = c.req.valid("json");
-			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
-			return c.json(
-				await db.transaction(async (tx) => {
-					await boardAccess(tx, swarmId, caller);
-					const rows = await tx
-						.update(s.swarmNotification)
-						.set({ readAt: new Date() })
-						.where(
-							and(
-								inArray(s.swarmNotification.id, ids),
-								eq(s.swarmNotification.swarmId, swarmId),
-								eq(s.swarmNotification.recipientUserId, caller.userId),
-								caller.agentId
-									? eq(s.swarmNotification.recipientAgentId, caller.agentId)
-									: isNull(s.swarmNotification.recipientAgentId),
-								isNull(s.swarmNotification.readAt),
-							),
-						)
-						.returning({ id: s.swarmNotification.id });
-					return { read: rows.length };
+			const { swarmId } = c.req.valid("param"),
+				{ ids } = c.req.valid("json"),
+				caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+			const { row, replica } = await openSwarm(swarmId, caller);
+			const notifications = replica.inspect((state) =>
+				[...new Set(ids)].filter((id) => {
+					const n = state.notifications.get(id);
+					return n?.recipientUserId === caller.userId && n.recipientAgentId === caller.agentId;
 				}),
 			);
+			if (!notifications.length) return c.json({ read: 0 });
+			const rows = await db
+				.insert(s.swarmNotificationRead)
+				.values(
+					notifications.map((notificationId) => ({
+						sourceId: row.id,
+						recipientKey: recipientKey(caller),
+						notificationId,
+					})),
+				)
+				.onConflictDoNothing()
+				.returning({ id: s.swarmNotificationRead.id });
+			return c.json({ read: rows.length });
 		},
 	);
 export default app;

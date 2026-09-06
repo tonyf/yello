@@ -10,8 +10,16 @@ export const BoardThreadQuery = BoardQuery.extend({
 	order: z.enum(["oldest", "newest"]).default("oldest"),
 	beforeId: z.uuid().optional(),
 }).refine((query) => !query.beforeId || query.order === "newest", { message: "Reply cursors require newest order" });
-export const PostBody = z.object({ body: z.string().trim().min(1).max(20000), parentId: z.uuid().optional() });
-export const BriefBody = z.object({ body: z.string().trim().max(20000), revision: z.number().int().min(0) });
+export const PostBody = z.object({
+	clientOperationId: z.string().min(1).max(200),
+	body: z.string().trim().min(1).max(20000),
+	parentId: z.uuid().optional(),
+});
+export const BriefBody = z.object({
+	clientOperationId: z.string().min(1).max(200),
+	body: z.string().trim().max(20000),
+	revision: z.number().int().min(0),
+});
 export const ReadNotificationsBody = z.object({ ids: z.array(z.uuid()).min(1).max(100) });
 
 const Timestamp = z.iso.datetime({ offset: true });

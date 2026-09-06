@@ -14,7 +14,7 @@ export function boardError(status: 403 | 404 | 409, error: string, message: stri
 	throw new HTTPException(status, { res: Response.json({ error, message }, { status }) });
 }
 
-/** All board mutations lock the swarm, also serializing against removal and ending. */
+/** Access is admitted in a short database transaction; no lock is held during S2 I/O. */
 export async function boardAccess(tx: Database, swarmId: string, caller: BoardCaller, write = false) {
 	const [swarm] = await tx
 		.select()
@@ -98,32 +98,4 @@ export async function boardContent(tx: Database, body: string, caller: BoardCall
 		for (const category of PII_CATEGORIES) if (modes[category] === "redact") redact.add(category);
 	}
 	return sanitizeChatMessageContent(body, [...redact]).sanitizedContent;
-}
-
-export async function notifyBoard(
-	tx: Database,
-	access: Awaited<ReturnType<typeof boardAccess>>,
-	caller: BoardCaller,
-	kind: "post" | "reply" | "brief",
-	actor: string,
-	postId: string | null = null,
-	audience = access.audience,
-) {
-	const recipients: Array<{ userId: string; agentId: string | null }> = [
-		...audience.map((userId) => ({ userId, agentId: null })),
-		...access.members
-			.filter((m) => audience.includes(m.userId))
-			.map((m) => ({ userId: m.userId, agentId: m.agentId })),
-	];
-	const rows = recipients
-		.filter((r) => r.userId !== caller.userId || r.agentId !== caller.agentId)
-		.map((r) => ({
-			swarmId: access.swarm.id,
-			recipientUserId: r.userId,
-			recipientAgentId: r.agentId,
-			kind,
-			actor,
-			postId,
-		}));
-	if (rows.length) await tx.insert(s.swarmNotification).values(rows);
 }

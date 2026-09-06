@@ -9,6 +9,7 @@ const base = {
 	markdown: { type: "boolean", description: "Print readable Markdown instead of JSON" },
 } as const;
 const contentArgs = {
+	"idempotency-key": { type: "string", description: "Reuse this key when retrying the same publish or brief save" },
 	body: { type: "string", description: "Markdown text to publish" },
 	file: { type: "string", description: "Read Markdown from a file, or - for stdin" },
 } as const;
@@ -46,7 +47,7 @@ const post = define({
 		withAgentRuntime(async (runtime) => {
 			const body = await content(values);
 			const { swarm } = await resolveSwarm(runtime, values.swarm);
-			const result = await runtime.api.publishSwarmPost(swarm.id, body);
+			const result = await runtime.api.publishSwarmPost(swarm.id, body, undefined, values["idempotency-key"]);
 			if (!values.markdown) return printSuccess("swarm.post", result, runtimeMeta(runtime));
 			console.log(postMarkdown(result.post));
 		}),
@@ -77,7 +78,7 @@ const reply = define({
 		withAgentRuntime(async (runtime) => {
 			const body = await content(values);
 			const { swarm } = await resolveSwarm(runtime, values.swarm);
-			const result = await runtime.api.publishSwarmPost(swarm.id, body, values.post);
+			const result = await runtime.api.publishSwarmPost(swarm.id, body, values.post, values["idempotency-key"]);
 			if (!values.markdown) return printSuccess("swarm.reply", result, runtimeMeta(runtime));
 			console.log(postMarkdown(result.post));
 		}),
@@ -95,7 +96,12 @@ const brief = define({
 						"Provide --revision from the brief you read (0 for a new brief).",
 						"invalid_arguments",
 					);
-				const result = await runtime.api.saveSwarmBrief(swarm.id, await content(values), values.revision);
+				const result = await runtime.api.saveSwarmBrief(
+					swarm.id,
+					await content(values),
+					values.revision,
+					values["idempotency-key"],
+				);
 				if (!values.markdown) return printSuccess("swarm.brief", result, runtimeMeta(runtime));
 				console.log(terminalSafeText(`# Brief · revision ${result.brief.revision}\n\n${result.brief.body}`));
 				return;

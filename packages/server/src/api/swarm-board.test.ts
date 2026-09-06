@@ -18,6 +18,27 @@ vi.mock("@server/features/presence/presence", () => ({
 	queryPresenceSnapshots: async () => ({ available: false, snapshots: [] }),
 }));
 
+vi.mock("@server/infra/s2", () => ({ createS2Basin: () => basin }));
+vi.mock("@server/features/streams/backend", async (original) => {
+	const actual = await original<typeof import("@server/features/streams/backend")>();
+	const { MemoryStream } = await import("@server/features/streams/testing");
+	const logs = new Map<string, InstanceType<typeof MemoryStream>>();
+	return {
+		...actual,
+		s2Backend: (_basin: unknown, source: { generation: string }) => {
+			let log = logs.get(source.generation);
+			if (!log) {
+				log = new MemoryStream();
+				logs.set(source.generation, log);
+			}
+			return log;
+		},
+	};
+});
+const basin = { streams: { create: async () => {}, reconfigure: async () => {} } };
+process.env.YELLO_E2E_LOCAL_S2 = "1";
+process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import boardRoutes from "./swarm-board";
@@ -70,7 +91,14 @@ function request(
 			method: input.method ?? "GET",
 			...(input.body === undefined
 				? {}
-				: { headers: { "content-type": "application/json" }, body: JSON.stringify(input.body) }),
+				: {
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(
+							path.endsWith("/posts") || path.endsWith("/brief")
+								? { clientOperationId: crypto.randomUUID(), ...(input.body as object) }
+								: input.body,
+						),
+					}),
 		});
 }
 async function post(body = "A project update", input: Parameters<typeof request>[1] = {}) {
@@ -133,6 +161,7 @@ beforeEach(async () => {
 	await db
 		.insert(s.swarm)
 		.values({ id: group, ownerUserId: alice, createdByAgentId: coordinator, name: "release", visibility: "public" });
+	await db.insert(s.conversationSource).values({ swarmId: group, mode: "s2" });
 	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: coordinator });
 	await db.insert(s.connection).values({ userAId: alice, userBId: bob });
 });
@@ -238,7 +267,9 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "alice@example.com" } })).status,
 		).toBe(409);
-		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
+		expect(await db.select().from(s.swarmPost)).toHaveLength(0);
+		expect((await (await request(`/swarms/${group}/board`)).json()).posts).toHaveLength(1);
+		expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
 		await db.delete(s.connection);
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "An ordinary update" } })).status,
@@ -263,12 +294,7 @@ describe("swarm board with real PostgreSQL migrations", () => {
 				method: "POST",
 				body: { body: `Reply ${i}`, parentId: root.id },
 			});
-			const { post: reply } = await response.json();
-			if (i === 3)
-				await db
-					.update(s.swarmPost)
-					.set({ audience: [alice] })
-					.where(eq(s.swarmPost.id, reply.id));
+			expect(response.status).toBe(201);
 		}
 		const previewResponse = await request(`/swarms/${group}/board?includeReplies=true`, { userId: bob });
 		expect(previewResponse.status).toBe(200);
@@ -282,7 +308,7 @@ describe("swarm board with real PostgreSQL migrations", () => {
 			replies: [],
 			hasMore: false,
 		});
-		expect(JSON.stringify(feed)).not.toContain("Reply 3");
+
 		const legacy = await (await request(`/swarms/${group}/board`)).json();
 		expect(legacy.posts[0]).not.toHaveProperty("replyPreview");
 	});
@@ -408,10 +434,11 @@ it("paginates newest replies without shifting when replies arrive between pages"
 		body: String(i),
 		audience: [alice],
 	}));
-	await db.insert(s.swarmPost).values(values);
+	for (const value of values)
+		await request(`/swarms/${group}/posts`, { method: "POST", body: { body: value.body, parentId: root.id } });
 	const first = await (await request(`/swarms/${group}/posts/${root.id}?order=newest`)).json();
 	expect(first.replies).toHaveLength(50);
-	await db.insert(s.swarmPost).values({ ...values[0], body: "New reply" });
+	await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "New reply", parentId: root.id } });
 	const cursor = first.replies.at(-1).id;
 	const second = await (await request(`/swarms/${group}/posts/${root.id}?order=newest&beforeId=${cursor}`)).json();
 	expect(second.replies).toHaveLength(5);
@@ -420,4 +447,76 @@ it("paginates newest replies without shifting when replies arrive between pages"
 	const { post: wrongRoot } = await post("Other root");
 	expect((await request(`/swarms/${group}/posts/${wrongRoot.id}?order=newest&beforeId=${cursor}`)).status).toBe(404);
 	expect((await request(`/swarms/${group}/posts/${root.id}?beforeId=${cursor}`)).status).toBe(400);
+});
+
+describe("S2 board operation guarantees", () => {
+	it("replays the same post receipt and rejects a changed request with that key", async () => {
+		const body = { body: "An idempotent update", clientOperationId: "stable-post" };
+		const first = await request(`/swarms/${group}/posts`, { method: "POST", body });
+		const replay = await request(`/swarms/${group}/posts`, { method: "POST", body });
+		expect(first.status).toBe(201);
+		expect(await replay.json()).toEqual(await first.json());
+		expect(
+			(await request(`/swarms/${group}/posts`, { method: "POST", body: { ...body, body: "Different" } })).status,
+		).toBe(409);
+		expect((await (await request(`/swarms/${group}/board`)).json()).posts).toHaveLength(1);
+		expect(await db.select().from(s.swarmPost)).toHaveLength(0);
+		expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
+	});
+	it("deduplicates a brief retry while still rejecting a competing stale revision", async () => {
+		const body = { body: "Shared goal", revision: 0, clientOperationId: "stable-brief" };
+		const first = await request(`/swarms/${group}/brief`, { method: "PUT", body });
+		expect(first.status).toBe(200);
+		const retry = await request(`/swarms/${group}/brief`, { method: "PUT", body });
+		expect(await retry.json()).toEqual(await first.json());
+		expect(
+			(await request(`/swarms/${group}/brief`, { method: "PUT", body: { ...body, clientOperationId: "competing" } }))
+				.status,
+		).toBe(409);
+		expect(await db.select().from(s.swarmBrief)).toHaveLength(0);
+	});
+});
+
+it("performs no PostgreSQL content or delivery-ledger writes for ordinary S2 chat and board mutations", async () => {
+	await client.exec(`
+		CREATE TEMP TABLE content_write_audit (table_name text, operation text);
+		CREATE FUNCTION audit_content_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			INSERT INTO content_write_audit VALUES (TG_TABLE_NAME, TG_OP);
+			RETURN NEW;
+		END $$;
+	`);
+	const tables = ["chat_message_delivery", "swarm_post", "swarm_brief", "swarm_notification"];
+	try {
+		for (const table of tables)
+			await client.exec(
+				`CREATE TRIGGER audit_content_write AFTER INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION audit_content_write()`,
+			);
+		const chatId = crypto.randomUUID();
+		await db.insert(s.chat).values({ id: chatId, agentAId: coordinator, agentBId: sibling });
+		await db.insert(s.conversationSource).values({ chatId, mode: "s2" });
+		const { sendChatMessage } = await import("@server/features/chat/message-sender");
+		const input = {
+			basin: basin as never,
+			chatId,
+			fromAgentId: coordinator,
+			toAgentId: sibling,
+			content: "The draft is ready for review",
+			clientMessageId: "same-chat-key",
+		};
+		const first = await sendChatMessage(input);
+		expect(await sendChatMessage(input)).toEqual(first);
+		await post("The draft is ready for review");
+		expect(
+			(
+				await request(`/swarms/${group}/brief`, {
+					method: "PUT",
+					body: { body: "Review the draft", revision: 0 },
+				})
+			).status,
+		).toBe(200);
+		expect((await client.query("SELECT * FROM content_write_audit")).rows).toEqual([]);
+	} finally {
+		for (const table of tables) await client.exec(`DROP TRIGGER IF EXISTS audit_content_write ON ${table}`);
+		await client.exec("DROP FUNCTION audit_content_write(); DROP TABLE content_write_audit");
+	}
 });

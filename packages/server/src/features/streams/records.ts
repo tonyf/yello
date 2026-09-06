@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { verifyConversationRecord } from "@server/features/chat/chat-message";
 import { ChatControlRecordV1Schema, type ChatMessage, ChatMessageSchema } from "@server/protocol/chat";
 import { SeqNumSchema, type SourceDescriptor, SourceDescriptorSchema, sameSource } from "@server/protocol/streams";
+import { BoardBriefResponse, BoardNotificationResponse, BoardPostResponse } from "@server/schemas/swarm-board";
 import { z } from "zod";
 import type { StoredRecord } from "./backend";
 import { canonicalJson } from "./canonical";
@@ -20,7 +21,11 @@ export const EnvelopeFields = {
 	operation: OperationSchema,
 	actor: ActorSchema,
 	audience: z.object({ userIds: z.array(z.uuid()), agentIds: z.array(z.uuid()).optional() }),
-	notify: z.object({ userIds: z.array(z.uuid()), agentIds: z.array(z.uuid()) }),
+	notify: z.object({
+		userIds: z.array(z.uuid()),
+		agentIds: z.array(z.uuid()),
+		recipients: z.array(z.object({ userId: z.uuid(), agentId: z.uuid().nullable() })).optional(),
+	}),
 	createdAt: z.iso.datetime({ offset: true }),
 	signature: z.object({ kid: z.string(), alg: z.literal("ES256"), value: z.string(), createdAt: z.string() }),
 };
@@ -38,6 +43,29 @@ const ImportedFields = {
 	requestDigest: z.string(),
 	digestKeyId: z.string(),
 };
+export const SwarmRecordV2Schema = z.discriminatedUnion("kind", [
+	z.object({
+		...EnvelopeFields,
+		kind: z.enum(["swarm.post.created", "swarm.reply.created"]),
+		payload: z.object({ post: BoardPostResponse, redacted: z.boolean() }),
+	}),
+	z.object({
+		...EnvelopeFields,
+		kind: z.literal("swarm.brief.updated"),
+		payload: z.object({
+			brief: BoardBriefResponse,
+			expectedRevision: z.number().int().nonnegative(),
+			redacted: z.boolean(),
+		}),
+	}),
+]);
+export type SwarmRecordV2 = z.infer<typeof SwarmRecordV2Schema>;
+export const SwarmImportEntrySchema = z.discriminatedUnion("type", [
+	z.object({ type: z.literal("post"), post: BoardPostResponse }),
+	z.object({ type: z.literal("brief"), brief: BoardBriefResponse }),
+	z.object({ type: z.literal("notification"), notification: BoardNotificationResponse }),
+]);
+export type SwarmImportEntry = z.infer<typeof SwarmImportEntrySchema>;
 export const ImportedOperationSchema = z.union([
 	z.object({
 		...ImportedFields,
@@ -88,11 +116,20 @@ export const SnapshotSchema = z.object({
 	parts: z.object({ snapshotId: z.uuid(), count: z.number().int().min(1).max(2048) }).optional(),
 	checksum: z.string(),
 });
+export const SwarmImportPartSchema = z.object({
+	...InternalFields,
+	kind: z.literal("stream.swarm.import.part"),
+	importId: z.uuid(),
+	part: z.number().int().nonnegative(),
+	entries: z.array(SwarmImportEntrySchema),
+});
+export type SwarmImportPart = z.infer<typeof SwarmImportPartSchema>;
 export type ImportPart = z.infer<typeof ImportPartSchema>;
 export type ImportCommit = z.infer<typeof ImportCommitSchema>;
 export type SnapshotRecord = z.infer<typeof SnapshotSchema>;
 const InternalSchema = z.discriminatedUnion("kind", [
 	ImportPartSchema,
+	SwarmImportPartSchema,
 	ImportCommitSchema,
 	BarrierSchema,
 	SnapshotSchema,
@@ -101,6 +138,7 @@ const InternalSchema = z.discriminatedUnion("kind", [
 
 export type DecodedRecord =
 	| { type: "message"; message: ChatMessage; envelope: ChatRecordV2 | null }
+	| { type: "swarm"; envelope: SwarmRecordV2 }
 	| { type: "control" }
 	| { type: "internal"; record: z.infer<typeof InternalSchema> };
 
@@ -128,8 +166,20 @@ export function decodeRecord(source: SourceDescriptor, row: StoredRecord): Decod
 				return invalidRecord(row.seqNum);
 			return { type: "message", message: r.payload.message, envelope: r };
 		}
+		const swarm = SwarmRecordV2Schema.safeParse(raw);
+		if (swarm.success) {
+			const r = swarm.data;
+			const id = r.kind === "swarm.brief.updated" ? r.payload.brief.swarmId : r.payload.post.swarmId;
+			if (!sameSource(source, r.source) || source.kind !== "swarm" || id !== source.id)
+				return invalidRecord(row.seqNum);
+			return { type: "swarm", envelope: r };
+		}
 		const internal = InternalSchema.safeParse(raw);
-		if (internal.success && sameSource(source, internal.data.source))
+		if (
+			internal.success &&
+			sameSource(source, internal.data.source) &&
+			!(source.kind === "chat" && internal.data.kind === "stream.swarm.import.part")
+		)
 			return { type: "internal", record: internal.data };
 		return invalidRecord(row.seqNum);
 	}

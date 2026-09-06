@@ -39,6 +39,20 @@ type Board = SwarmBoardData;
 type Post = SwarmBoardPost;
 const boardKey = swarmBoardKey;
 
+function useOperationKey() {
+	const pending = useRef<{ request: string; key: string } | null>(null);
+	return {
+		forRequest(value: unknown) {
+			const request = JSON.stringify(value);
+			if (pending.current?.request !== request) pending.current = { request, key: crypto.randomUUID() };
+			return pending.current.key;
+		},
+		complete() {
+			pending.current = null;
+		},
+	};
+}
+
 export function BoardMarkdown({ children }: { children: string }) {
 	return (
 		<div className="prose prose-sm max-w-none break-words prose-pre:overflow-x-auto">
@@ -278,10 +292,17 @@ function PostCard({
 		enabled: expanded,
 		staleTime: page === 1 ? 60_000 : Infinity,
 	});
+	const operation = useOperationKey();
 	const publish = useMutation({
 		mutationFn: (body: string) =>
-			parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId } })),
+			parseApiResponse(
+				endpoint.posts.$post({
+					param: { swarmId },
+					json: { body, parentId: rootId, clientOperationId: operation.forRequest({ body, parentId: rootId }) },
+				}),
+			),
 		onSuccess: (data) => {
+			operation.complete();
 			onState({ page: 1, cursors: [], expanded: false });
 			cacheSwarmReply(qc, boardKey(swarmId, viewerId), data.post);
 			onPublished(data.post);
@@ -415,10 +436,17 @@ function Brief({
 	const [draft, setDraft] = useState<{ body: string; revision: number } | null>(null);
 	const qc = useQueryClient();
 	const id = useId();
+	const operation = useOperationKey();
 	const save = useMutation({
 		mutationFn: (input: { body: string; revision: number }) =>
-			parseApiResponse(endpoint.brief.$put({ param: { swarmId }, json: input })),
+			parseApiResponse(
+				endpoint.brief.$put({
+					param: { swarmId },
+					json: { ...input, clientOperationId: operation.forRequest(input) },
+				}),
+			),
 		onSuccess: (data) => {
+			operation.complete();
 			setDraft(null);
 			qc.setQueryData<Board>([...boardKey(swarmId, viewerId), "head"], (current) =>
 				current ? { ...current, brief: data.brief, briefShared: true } : current,
@@ -541,9 +569,17 @@ export function SwarmBoard({
 			),
 		enabled: !!selectedPost && tab === "board",
 	});
+	const operation = useOperationKey();
 	const publish = useMutation({
-		mutationFn: (body: string) => parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body } })),
+		mutationFn: (body: string) =>
+			parseApiResponse(
+				endpoint.posts.$post({
+					param: { swarmId },
+					json: { body, clientOperationId: operation.forRequest({ body }) },
+				}),
+			),
 		onSuccess: (data) => {
+			operation.complete();
 			board.resetHistory();
 			void qc.invalidateQueries({ queryKey: [...key, "head"], exact: true });
 			if (data.redacted) toast.info("Published with restricted information redacted.");

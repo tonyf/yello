@@ -250,18 +250,28 @@ export class YelloApi {
 			),
 		);
 	}
-	async publishSwarmPost(swarmId: string, body: string, parentId?: string) {
+	async publishSwarmPost(
+		swarmId: string,
+		body: string,
+		parentId?: string,
+		clientOperationId: string = crypto.randomUUID(),
+	) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].posts.$post(
-				{ param: { swarmId }, json: { body, parentId } },
+				{ param: { swarmId }, json: { body, parentId, clientOperationId } },
 				this.options("swarms:manage"),
 			),
 		);
 	}
-	async saveSwarmBrief(swarmId: string, body: string, revision: number) {
+	async saveSwarmBrief(
+		swarmId: string,
+		body: string,
+		revision: number,
+		clientOperationId: string = crypto.randomUUID(),
+	) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].brief.$put(
-				{ param: { swarmId }, json: { body, revision } },
+				{ param: { swarmId }, json: { body, revision, clientOperationId } },
 				this.options("swarms:manage"),
 			),
 		);

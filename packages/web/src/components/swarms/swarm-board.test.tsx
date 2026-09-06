@@ -100,6 +100,11 @@ test("retains a rejected draft and replies to the original post", async () => {
 	await userEvent.click(screen.getByRole("button", { name: "Publish" }));
 	await waitFor(() => expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled());
 	expect(composer).toHaveValue("Do not lose this draft");
+	await userEvent.click(screen.getByRole("button", { name: "Publish" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled());
+	const attempts = calls.filter((c) => c.method === "POST" && c.path.endsWith("/posts"));
+	expect(attempts).toHaveLength(2);
+	expect(attempts[1]?.body?.clientOperationId).toBe(attempts[0]?.body?.clientOperationId);
 	rejectPost = false;
 	fireEvent.change(await screen.findByRole("textbox", { name: "Reply to this post" }), {
 		target: { value: "Rollback verified" },
@@ -132,7 +137,7 @@ test("saves a first brief with revision zero and renders Markdown", async () => 
 	});
 	await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
 	await screen.findByRole("heading", { name: "Goal" });
-	expect(calls.find((c) => c.path.endsWith("/brief"))?.body).toEqual({ body: "## Goal\n\nShip safely.", revision: 0 });
+	expect(calls.find((c) => c.path.endsWith("/brief"))?.body).toEqual({ body: "## Goal\n\nShip safely.", revision: 0, clientOperationId: expect.any(String) });
 });
 test("does not execute HTML, load remote images, or render unsafe links", () => {
 	const { container } = render(

@@ -4,6 +4,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 export class StreamError extends HTTPException {
 	constructor(
 		readonly code:
+			| "source_generation_mismatch"
 			| "cursor_expired"
 			| "invalid_stream_cursor"
 			| "stream_format_error"

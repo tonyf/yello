@@ -52,7 +52,7 @@ export function createApiTimeout(durationMs: number): MiddlewareHandler<AppEnv> 
 		(c) => new HTTPException(504, { res: c.json({ error: "Request timed out" }, 504) }),
 	);
 	return (c, next) => {
-		if (c.req.path.startsWith("/api/presence/events")) return next();
+		if (c.req.path.startsWith("/api/presence/events") || c.req.path === "/api/events/stream") return next();
 		return middleware(c, next);
 	};
 }

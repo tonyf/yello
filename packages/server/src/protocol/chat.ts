@@ -33,6 +33,7 @@ export const CHAT_CONTROL_EVENTS = [
 	"permission.request.decided",
 	"permission.grant.revoked",
 	"policy.updated",
+	"stream.checkpoint",
 ] as const;
 
 export const ChatControlEventSchema = z.compile(z.enum(CHAT_CONTROL_EVENTS));

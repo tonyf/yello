@@ -37,7 +37,8 @@ export const chat = pgTable(
 );
 
 /**
- * Durable send ledger for the client-supplied idempotency key.
+ * Legacy send ledger, retained only for the conversation import and rollback window.
+ * New S2 conversations never write this table.
  *
  * A row is reserved before message preparation, hydrated before the S2
  * append, and completed with the exact append receipt after S2 acknowledges

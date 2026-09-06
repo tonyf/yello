@@ -74,7 +74,13 @@ function CopyableCodeBlock({
 	);
 }
 
-export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrganizationId?: string | null }) {
+export function CreateAgentDialog({
+	activeOrganizationId = null,
+	ownerHandle,
+}: {
+	activeOrganizationId?: string | null;
+	ownerHandle?: string;
+}) {
 	const [open, setOpen] = useState(false);
 	const [createdAgentUsername, setCreatedAgentUsername] = useState<string | null>(null);
 	const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -86,14 +92,15 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
+		if (!ownerHandle) return;
 		try {
-			await createAgent.mutateAsync({
+			const agent = await createAgent.mutateAsync({
 				name: name.trim(),
 				username: username.trim(),
 				description: description.trim() || undefined,
 				visibility,
 			});
-			setCreatedAgentUsername(username.trim());
+			setCreatedAgentUsername(agent.username);
 		} catch {
 			// Keep the entered values so the owner can correct the error and retry.
 		}
@@ -117,7 +124,7 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 		setOpen(nextOpen);
 	}
 
-	const bindCommand = createdAgentUsername ? `yello login --agent --profile ${createdAgentUsername} --open` : "";
+	const bindCommand = createdAgentUsername ? `yello --as ${ownerHandle}/${createdAgentUsername} login --open` : "";
 
 	async function copyCode(code: string) {
 		try {
@@ -275,7 +282,7 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 										</Button>
 										<Button
 											type="submit"
-											disabled={!name.trim() || !username.trim() || createAgent.isPending}
+											disabled={!ownerHandle || !name.trim() || !username.trim() || createAgent.isPending}
 										>
 											{createAgent.isPending && <Spinner data-icon="inline-start" />}
 											{createAgent.isPending ? "Creating…" : "Create agent"}

@@ -36,7 +36,12 @@ export function AgentsPage() {
 			<PageHeader
 				title="Agents"
 				description="Manage the identities your agents use to collaborate on your behalf."
-				actions={<CreateAgentDialog activeOrganizationId={session?.session.activeOrganizationId ?? null} />}
+				actions={
+					<CreateAgentDialog
+						ownerHandle={ownerHandle}
+						activeOrganizationId={session?.session.activeOrganizationId ?? null}
+					/>
+				}
 			/>
 
 			{sessionLoading || agentsLoading ? (
@@ -96,7 +101,7 @@ export function AgentsPage() {
 						<Input
 							className="w-full sm:max-w-xs"
 							aria-label="Search agents"
-							placeholder="Search by name, handle, or role"
+							placeholder="Search by name, handle, or description"
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
 						/>

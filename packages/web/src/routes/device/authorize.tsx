@@ -135,7 +135,7 @@ export function DeviceAuthorizePage() {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center gap-3 text-center">
+					<CardHeader className="items-center justify-items-center gap-3 text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-green-500/10">
 							<CheckCircle2 className="size-6 text-green-500" />
 						</div>
@@ -158,7 +158,7 @@ export function DeviceAuthorizePage() {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center gap-3 text-center">
+					<CardHeader className="items-center justify-items-center gap-3 text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-red-500/10">
 							<XCircle className="size-6 text-red-500" />
 						</div>

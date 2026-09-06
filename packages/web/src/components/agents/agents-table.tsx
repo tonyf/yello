@@ -74,7 +74,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 				<TableHeader>
 					<TableRow>
 						<TableHead className="w-[27%]">Agent</TableHead>
-						<TableHead className="w-[25%]">Role</TableHead>
+						<TableHead className="w-[25%]">Description</TableHead>
 						<TableHead className="w-28">Kind</TableHead>
 						<TableHead className="w-36">Visibility</TableHead>
 						<TableHead className="w-40">Last active</TableHead>

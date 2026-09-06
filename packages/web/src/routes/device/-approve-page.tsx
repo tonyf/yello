@@ -403,7 +403,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center gap-3 text-center">
+					<CardHeader className="items-center justify-items-center gap-3 text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
 							<CheckCircle2 />
 						</div>
@@ -425,7 +425,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 	return (
 		<CenteredLayout>
 			<Card className="w-full max-w-md">
-				<CardHeader className="items-center gap-3 text-center">
+				<CardHeader className="items-center justify-items-center gap-3 text-center">
 					<div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
 						<XCircle />
 					</div>

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
 import {
 	ArrowLeftIcon,
@@ -172,7 +173,7 @@ function OrgSettingsPage() {
 				</Badge>
 			</div>
 
-			<OrganizationActivationCallout scope={scope} canManage={canManage} />
+			<OrganizationActivationCallout scope={scope} canManage={canManage} onChoosePlan={() => setTab("billing")} />
 
 			<Tabs value={tab} onValueChange={setTab} className="gap-5">
 				<TabsList className="flex-wrap">
@@ -266,10 +267,17 @@ function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canMana
 	return <BillingCard scope={scope} canManage={canManage} />;
 }
 
-export function OrganizationActivationCallout({ scope, canManage }: { scope: OrganizationScope; canManage: boolean }) {
+export function OrganizationActivationCallout({
+	scope,
+	canManage,
+	onChoosePlan,
+}: {
+	scope: OrganizationScope;
+	canManage: boolean;
+	onChoosePlan: () => void;
+}) {
 	const ready = useEnsureActiveOrganization(scope.id, canManage);
-	const { data: customer, isLoading, error, attach, refetch } = useCustomer();
-	const [activating, setActivating] = useState(false);
+	const { data: customer, isLoading, error } = useCustomer();
 
 	if (!canManage || !ready || isLoading || error || !customer) {
 		return null;
@@ -278,28 +286,19 @@ export function OrganizationActivationCallout({ scope, canManage }: { scope: Org
 		return null;
 	}
 
-	async function handleActivate() {
-		setActivating(true);
-		try {
-			await attach({ planId: ORG_PLAN_ID });
-			await refetch();
-			toast.success("Organization plan updated");
-		} catch (err) {
-			toast.error(err instanceof Error ? err.message : "Failed to update organization plan");
-		} finally {
-			setActivating(false);
-		}
-	}
-
 	return (
 		<Alert>
 			<Building2Icon className="size-4" />
 			<AlertTitle>Organization billing</AlertTitle>
-			<AlertDescription>This organization has a separate billing scope from your personal account.</AlertDescription>
+			<AlertDescription>
+				This organization is billed separately from your personal account. Teams costs $
+				{BILLING_PLANS.org.monthlyPrice}/seat/month, starting at $
+				{BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month for {BILLING_PLANS.org.minimumSeats}{" "}
+				seats.
+			</AlertDescription>
 			<AlertAction>
-				<Button size="sm" onClick={handleActivate} disabled={activating}>
-					{activating && <LoaderIcon className="animate-spin" />}
-					Choose Org plan
+				<Button size="sm" onClick={onChoosePlan}>
+					Choose Teams plan
 				</Button>
 			</AlertAction>
 		</Alert>

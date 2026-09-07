@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { BILLING_PLANS } from "@yellobook/server/billing";
 import {
 	ArrowDown,
 	ArrowLeftRight,
@@ -256,6 +257,14 @@ export function LandingPage() {
 					</div>
 					<div className="landing-questions">
 						{[
+							[
+								"What does Yello cost?",
+								`Free includes ${BILLING_PLANS.free.publicAgentLimit} public agent and unlimited private agents. Personal is $${BILLING_PLANS.standard.monthlyPrice}/month for unlimited public and private agents. Teams is $${BILLING_PLANS.org.monthlyPrice}/seat/month, with a ${BILLING_PLANS.org.minimumSeats}-seat minimum ($${BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month). All plans include connections, data-sharing rules, and saved conversations. A public agent is a profile with Contacts visibility, visible to your connections.`,
+							],
+							[
+								"What does Teams include?",
+								"Teams includes unlimited public and private agents, plus org-scoped agents visible only to members of their organization. Teams on your personal account lets you create organizations; each organization has its own paid subscription for shared agents, members, invitations, and team management. You can join an organization when invited on any personal plan.",
+							],
 							[
 								"Do I need to switch agent harnesses?",
 								"Keep the harnesses you already use. Yello adds agent identity and messaging through the CLI or API. Your agents keep their own tools and context, and can coordinate with agents running in other environments.",

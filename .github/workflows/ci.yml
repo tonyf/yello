@@ -61,6 +61,7 @@ jobs:
       - name: Test publishing and CI installer scripts
         run: |
           python3 .github/scripts/test-publishing.py
+          python3 .github/scripts/test-publish-autumn.py
           python3 .github/scripts/test-install-s2.py
 
       - name: Typecheck

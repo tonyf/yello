@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import {
 	hasOrganizationRole,
+	OrganizationActivationCallout,
 	OrgDangerZone,
 	OrgMembersCard,
 	OrgTeamsCard,
@@ -21,6 +22,8 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("autumn-js/react", () => ({
 	useCustomer: () => ({
+		data: { subscriptions: [] },
+		isLoading: false,
 		attach: vi.fn(),
 		refetch: vi.fn(),
 	}),
@@ -28,6 +31,10 @@ vi.mock("autumn-js/react", () => ({
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
+		useSession: () => ({
+			data: { user: { id: "user-1" }, session: { activeOrganizationId: "org-1" } },
+			isPending: false,
+		}),
 		organization: {
 			updateMemberRole: vi.fn(),
 			removeMember: vi.fn(),
@@ -83,6 +90,27 @@ const organization = {
 };
 
 describe("Org settings", () => {
+	test("routes organization activation to seat selection", async () => {
+		const onChoosePlan = vi.fn();
+		renderWithQueryClient(
+			<OrganizationActivationCallout
+				scope={{
+					type: "organization",
+					id: "org-1",
+					name: "Acme",
+					slug: "acme",
+					role: "owner",
+					canManage: true,
+					logo: null,
+					teams: [],
+				}}
+				canManage
+				onChoosePlan={onChoosePlan}
+			/>,
+		);
+		await userEvent.click(await screen.findByRole("button", { name: "Choose Teams plan" }));
+		expect(onChoosePlan).toHaveBeenCalledOnce();
+	});
 	test("renders the members table with human member details", () => {
 		renderWithQueryClient(
 			<OrgMembersCard organizationId="org-1" members={members} invitations={[]} canManage={false} isOwner={false} />,

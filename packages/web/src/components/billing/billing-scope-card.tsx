@@ -117,9 +117,10 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 	const [openingPortal, setOpeningPortal] = useState(false);
 	const seatInputId = useId();
 	const [seatCount, setSeatCount] = useState<string | null>(null);
-	const purchasedSeats = customer?.balances?.[BILLING_FEATURE_IDS.seats]?.granted ?? BILLING_PLANS.org.minimumSeats;
-	const seats = Number(seatCount ?? Math.max(BILLING_PLANS.org.minimumSeats, purchasedSeats));
-	const validSeats = Number.isSafeInteger(seats) && seats >= BILLING_PLANS.org.minimumSeats;
+	const purchasedSeats = customer?.balances?.[BILLING_FEATURE_IDS.seats]?.granted ?? 0;
+	const minimumSeats = Math.max(BILLING_PLANS.org.minimumSeats, status?.organizationMembers ?? 0);
+	const seats = Number(seatCount ?? Math.max(minimumSeats, purchasedSeats));
+	const validSeats = Number.isSafeInteger(seats) && seats >= minimumSeats;
 
 	// A client billing error does not establish the server’s entitlement policy.
 	const billingUnavailable = !!error;
@@ -225,6 +226,12 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 							organization when invited on any plan. Creating an organization requires Teams on your personal
 							account.
 						</p>
+						{scope.type === "organization" && status?.organizationMembers != null && (
+							<p className="text-sm text-muted-foreground">
+								{status.organizationMembers} {status.organizationMembers === 1 ? "member" : "members"} ·{" "}
+								{purchasedSeats} purchased seats. Each member needs a seat.
+							</p>
+						)}
 						{canManage && (
 							<div className={scope.type === "organization" ? "grid gap-4" : "grid gap-4 md:grid-cols-3"}>
 								{plans.map((plan) => {
@@ -276,12 +283,9 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 															<Input
 																id={seatInputId}
 																type="number"
-																min={BILLING_PLANS.org.minimumSeats}
+																min={minimumSeats}
 																step={1}
-																value={
-																	seatCount ??
-																	String(Math.max(BILLING_PLANS.org.minimumSeats, purchasedSeats))
-																}
+																value={seatCount ?? String(Math.max(minimumSeats, purchasedSeats))}
 																onChange={(event) => setSeatCount(event.target.value)}
 																aria-invalid={!validSeats}
 																aria-describedby={`${seatInputId}-description`}
@@ -290,7 +294,7 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 															<FieldDescription id={`${seatInputId}-description`}>
 																{validSeats
 																	? `$${seats * BILLING_PLANS.org.monthlyPrice}/month for ${seats} seats`
-																	: `Enter a whole number of at least ${BILLING_PLANS.org.minimumSeats} seats.`}
+																	: `Enter a whole number of at least ${minimumSeats} seats.`}
 															</FieldDescription>
 														</Field>
 													</FieldGroup>

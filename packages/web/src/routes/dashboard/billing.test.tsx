@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 				configured: boolean;
 				available: boolean;
 				customerId: string;
+				organizationMembers?: number | null;
 				publicAgents: { used: number; limit: number | null; unlimited: boolean };
 		  }
 		| undefined,
@@ -174,6 +175,25 @@ describe("BillingPage", () => {
 			planId: "org",
 			featureQuantities: [{ featureId: "seats", quantity: 5 }],
 		});
+	});
+
+	test("requires enough seats for existing organization members", async () => {
+		mocks.status = {
+			configured: true,
+			available: true,
+			customerId: "org-admin",
+			publicAgents: { used: 0, limit: null, unlimited: true },
+			organizationMembers: 6,
+		};
+		const user = userEvent.setup();
+		render(<BillingPage />);
+		await user.click(screen.getByRole("combobox", { name: "Billing scope" }));
+		await user.click(await screen.findByRole("option", { name: "Acme" }));
+		const input = screen.getByRole("spinbutton", { name: "Seats" });
+		expect(input).toHaveValue(6);
+		await user.clear(input);
+		await user.type(input, "5");
+		expect(screen.getByRole("button", { name: "Choose plan" })).toBeDisabled();
 	});
 
 	test("updates existing Teams seats through the subscription API", async () => {

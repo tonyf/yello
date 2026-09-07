@@ -1,6 +1,3 @@
-import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
-import { db } from "@server/db";
-import * as schema from "@server/db/schema";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -15,20 +12,21 @@ import {
 } from "@server/infra/email";
 import { getWebUrl } from "@server/infra/portless";
 import { usernamePluginOptions } from "@server/protocol/username";
-import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
+import { billingPlugin } from "./billing-plugin";
 import { authEmailNotificationsPlugin } from "./email-notifications";
+import { seatAwareAdapter } from "./seat-adapter";
 
 export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
-	database: drizzleAdapter(db, { provider: "pg", schema }),
+	database: seatAwareAdapter(),
 	advanced: {
 		database: {
 			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.
@@ -95,7 +93,7 @@ export const auth = betterAuth({
 				return (await organizationCreationAccess(user)).allowed;
 			},
 		}),
-		autumnPlugin({ customerScope: "user_and_organization" }),
+		billingPlugin(),
 	],
 	user: {
 		changeEmail: {

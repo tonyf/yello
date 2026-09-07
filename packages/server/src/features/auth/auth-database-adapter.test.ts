@@ -28,7 +28,7 @@ vi.mock("@server/infra/email", () => ({
 	sendVerificationEmail: vi.fn(),
 }));
 vi.mock("@server/infra/portless", () => ({ getWebUrl: () => "http://localhost:3000" }));
-vi.mock("autumn-js/better-auth", () => ({ autumn: vi.fn(() => ({ id: "autumn" })) }));
+vi.mock("autumn-js/better-auth", () => ({ autumn: vi.fn(() => ({ id: "autumn", endpoints: {} })) }));
 vi.mock("better-auth", () => ({ betterAuth: mocks.betterAuth }));
 vi.mock("better-auth/plugins", () => ({
 	admin: vi.fn(() => ({ id: "admin" })),

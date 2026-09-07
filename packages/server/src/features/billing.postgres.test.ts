@@ -286,9 +286,12 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			configured: true,
 			available: false,
 			customerId: owner,
+			organizationMembers: null,
 			publicAgents: { used: 1, limit: null, unlimited: false },
 		});
-		expect((await request("/billing/status", "GET", undefined, org)).status).toBe(200);
+		expect(await (await request("/billing/status", "GET", undefined, org)).json()).toMatchObject({
+			organizationMembers: 1,
+		});
 		await db.delete(schema.member);
 		expect((await request("/billing/status", "GET", undefined, org)).status).toBe(404);
 	});

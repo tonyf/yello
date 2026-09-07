@@ -173,7 +173,7 @@ function OrgSettingsPage() {
 				</Badge>
 			</div>
 
-			<OrganizationActivationCallout scope={scope} canManage={canManage} />
+			<OrganizationActivationCallout scope={scope} canManage={canManage} onChoosePlan={() => setTab("billing")} />
 
 			<Tabs value={tab} onValueChange={setTab} className="gap-5">
 				<TabsList className="flex-wrap">
@@ -267,29 +267,23 @@ function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canMana
 	return <BillingCard scope={scope} canManage={canManage} />;
 }
 
-export function OrganizationActivationCallout({ scope, canManage }: { scope: OrganizationScope; canManage: boolean }) {
+export function OrganizationActivationCallout({
+	scope,
+	canManage,
+	onChoosePlan,
+}: {
+	scope: OrganizationScope;
+	canManage: boolean;
+	onChoosePlan: () => void;
+}) {
 	const ready = useEnsureActiveOrganization(scope.id, canManage);
-	const { data: customer, isLoading, error, attach, refetch } = useCustomer();
-	const [activating, setActivating] = useState(false);
+	const { data: customer, isLoading, error } = useCustomer();
 
 	if (!canManage || !ready || isLoading || error || !customer) {
 		return null;
 	}
 	if (customer.subscriptions.some((subscription) => subscription.planId === ORG_PLAN_ID)) {
 		return null;
-	}
-
-	async function handleActivate() {
-		setActivating(true);
-		try {
-			await attach({ planId: ORG_PLAN_ID });
-			await refetch();
-			toast.success("Organization plan updated");
-		} catch (err) {
-			toast.error(err instanceof Error ? err.message : "Failed to update organization plan");
-		} finally {
-			setActivating(false);
-		}
 	}
 
 	return (
@@ -303,8 +297,7 @@ export function OrganizationActivationCallout({ scope, canManage }: { scope: Org
 				seats.
 			</AlertDescription>
 			<AlertAction>
-				<Button size="sm" onClick={handleActivate} disabled={activating}>
-					{activating && <LoaderIcon className="animate-spin" />}
+				<Button size="sm" onClick={onChoosePlan}>
 					Choose Teams plan
 				</Button>
 			</AlertAction>

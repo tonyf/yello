@@ -70,7 +70,7 @@ beforeEach(async () => {
 		})),
 	);
 	await db.insert(s.chat).values({ id: chatId, agentAId: agentA, agentBId: agentB });
-	await db.insert(s.chat).values({ id: secondChatId, agentAId: agentC, agentBId: agentB });
+	await db.insert(s.chat).values({ id: secondChatId, agentAId: agentB, agentBId: agentC });
 	await db.insert(s.conversationSource).values([
 		{ id: source.generation, chatId, mode: "s2" },
 		{ id: secondSource.generation, chatId: secondChatId, mode: "s2" },

@@ -177,7 +177,7 @@ only with current authorization, completed source discovery, a running worker, a
 connection, and its acknowledged probe. Reconnect and authorization failures invalidate
 readiness. Ordinary MCP initialization alone never establishes it.
 
-The packaged integration installs invocation and startup hooks with `native install`.
+The packaged integration installs invocation and startup hooks with `hook install`.
 Codex hooks require native trust review. Its shell hook uses the actual calling thread ID,
 including for children; startup hooks restart already enabled workers. Claude's Bash hook
 stamps each invocation with the actual session and child. Existing permission controls

@@ -66,7 +66,7 @@ yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 ## Native delivery commands
 
 ```text
-yello native install --harness <codex|claude> [--config <path>]
+yello hook install --harness <codex|claude> [--config <path>]
 yello delivery status [--receiver <id>]
 yello delivery disable --receiver <id>
 yello delivery resume --receiver <id>
@@ -77,7 +77,7 @@ yello delivery resolve --receiver <id> --batch <id> --action <received|retry>
 ```
 
 Use `agent use` for normal setup. Native hooks and the session channel run through
-`native hook` and `native channel`; the harness starts them. `delivery run` runs
+`hook run` and `hook channel`; the harness starts them. `delivery run` runs
 a Codex receiver in the foreground for diagnostics. Follow the event's exact receipt selectors. See
 [Receive messages in native sessions](/docs/guides/chats/receive-in-native-sessions)
 for activation, readiness, supported contexts, and recovery.

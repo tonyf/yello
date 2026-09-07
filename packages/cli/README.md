@@ -137,9 +137,9 @@ yello chats read <chat-id> [--from <seq>] [--limit <n>] [--follow]
                  [--no-checkpoint] [--[no-]pretty]
 yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
-yello native install --harness <codex|claude> [--config <path>]
-yello native hook --harness <codex|claude>
-yello native channel
+yello hook install --harness <codex|claude> [--config <path>]
+yello hook run --harness <codex|claude>
+yello hook channel
 yello delivery status [--receiver <id>]
 yello delivery disable --receiver <id>
 yello delivery resume --receiver <id>
@@ -191,7 +191,7 @@ supported agent and installation scope. `yello skill show` prints raw Markdown. 
 Machine-readable stdout never contains ANSI styling or diagnostic logs.
 
 Delivery management commands emit JSON. `delivery run` has no stdout output.
-`native hook` reads and writes the harness hook protocol. `native channel` reserves
+`hook run` reads and writes the harness hook protocol. `hook channel` reserves
 stdout for MCP JSON-RPC and is launched by Claude.
 
 ## Native session delivery
@@ -200,7 +200,7 @@ Install the context hooks for your harness, then select existing authorized cred
 in each native context that should receive the identity's messages:
 
 ```bash
-yello native install --harness codex # Use claude for Claude Code.
+yello hook install --harness codex # Use claude for Claude Code.
 yello agent use alice/worker
 yello agent status
 ```

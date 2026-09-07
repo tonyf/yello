@@ -63,7 +63,7 @@ async function channel(f: Awaited<ReturnType<typeof fixture>>, sessionId: string
 	await client.connect(
 		new StdioClientTransport({
 			command: process.execPath,
-			args: [entry, "native", "channel"],
+			args: [entry, "hook", "channel"],
 			cwd: f.root,
 			env: { ...f.env, ...context },
 			stderr: "pipe",
@@ -258,7 +258,7 @@ test("the session-owned MCP channel verifies receipt, switches identities withou
 	await client.connect(
 		new StdioClientTransport({
 			command: process.execPath,
-			args: [entry, "native", "channel"],
+			args: [entry, "hook", "channel"],
 			cwd: f.root,
 			env: { ...f.env, ...context },
 			stderr: "pipe",

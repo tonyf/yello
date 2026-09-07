@@ -71,7 +71,7 @@ export async function serveReceiver(store: ReceiverStore, id: string) {
 	const { receiver, enabled } = store.get(id);
 	if (!enabled) throw new DeliveryFailure("Receiver is disabled. Resume it first.", "receiver_disabled", "stop");
 	if (receiver.endpoint.harness !== "codex")
-		throw new DeliveryFailure("Use native channel for Claude sessions.", "receiver_harness_mismatch", "stop");
+		throw new DeliveryFailure("Use hook channel for Claude sessions.", "receiver_harness_mismatch", "stop");
 	const lock = store.acquire(id);
 	const abort = new AbortController();
 	const stop = () => abort.abort();

@@ -12,10 +12,10 @@ const install = define({
 		harness: harnessArg,
 		config: { type: "string", description: "Native hooks/settings JSON path; defaults to the user configuration" },
 	},
-	run: ({ values }) => printSuccess("native.install", installNative(nativeHarness(values.harness), values.config)),
+	run: ({ values }) => printSuccess("hook.install", installNative(nativeHarness(values.harness), values.config)),
 });
-const hook = define({
-	name: "hook",
+const run = define({
+	name: "run",
 	description: "Process native lifecycle input (invoked by installed hooks)",
 	args: { harness: harnessArg },
 	run: async ({ values }) => {
@@ -40,7 +40,7 @@ const channel = define({
 	run: serveSessionChannel,
 });
 export default defineGroup({
-	name: "native",
+	name: "hook",
 	description: "Install and run native session integrations",
-	commands: [install, hook, channel],
+	commands: [install, run, channel],
 });

@@ -147,7 +147,7 @@ async function connect(root: string, receiver: Receiver) {
 	const [command, ...args] = invocation();
 	const transport = new StdioClientTransport({
 		command,
-		args: [...args, "native", "channel"],
+		args: [...args, "hook", "channel"],
 		env: {
 			YELLO_CONFIG_DIR: root,
 			YELLO_SENTRY_DSN: "",

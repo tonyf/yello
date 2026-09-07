@@ -88,7 +88,7 @@ export function resolveSessionContext(
 	if (codex) return codexContext(codex);
 	if (claude)
 		throw new CliError(
-			"Claude requires the Yello context hook to distinguish the main agent from its subagents. Run yello native install --harness claude.",
+			"Claude requires the Yello context hook to distinguish the main agent from its subagents. Run yello hook install --harness claude.",
 			"session_integration_required",
 		);
 	if (alias) return standalone(alias, "environment");

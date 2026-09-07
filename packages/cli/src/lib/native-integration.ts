@@ -139,7 +139,7 @@ export function installNative(harness: Harness, configPath?: string) {
 	);
 	const config = readConfiguration(path);
 	const marker = ` # yello-native:${harness}`;
-	const command = `exec ${[...cliInvocation(), "native", "hook", "--harness", harness].map(shellQuote).join(" ")}${marker}`;
+	const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")}${marker}`;
 	const hooks = removeOwnedHooks(config, marker);
 	for (const event of ["SessionStart", "PreToolUse", ...(harness === "codex" ? ["SubagentStart"] : [])]) {
 		hooks[event] = [

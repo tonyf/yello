@@ -30,7 +30,7 @@ const configDirectory = join(cwd, ".codex");
 mkdirSync(configDirectory);
 writeFileSync(join(configDirectory, "config.toml"), "");
 const hookPath = join(configDirectory, "hooks.json");
-const installed = Bun.spawnSync([binary, "native", "install", "--harness", "codex", "--config", hookPath], {
+const installed = Bun.spawnSync([binary, "hook", "install", "--harness", "codex", "--config", hookPath], {
 	cwd,
 	env,
 });

@@ -24,7 +24,7 @@ const env = {
 	CLAUDECODE: "",
 };
 const settings = join(root, "settings.json");
-const install = Bun.spawnSync([binary, "native", "install", "--harness", "claude", "--config", settings], { cwd, env });
+const install = Bun.spawnSync([binary, "hook", "install", "--harness", "claude", "--config", settings], { cwd, env });
 if (install.exitCode) throw new Error(install.stderr.toString());
 const report: Record<string, unknown> = {
 	version: Bun.spawnSync(["claude", "--version"]).stdout.toString().trim(),

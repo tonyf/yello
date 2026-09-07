@@ -46,7 +46,7 @@ export function claudeConfiguration(receiver: Receiver, write = true) {
 			yello: {
 				type: "stdio",
 				command,
-				args: [...args, "native", "channel"],
+				args: [...args, "hook", "channel"],
 				env: { YELLO_CONFIG_DIR: resolve(deliveryDirectory(), ".."), YELLO_SERVER_URL: receiver.serverUrl },
 			},
 		},

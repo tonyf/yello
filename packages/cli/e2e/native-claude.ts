@@ -35,7 +35,7 @@ async function cli(args: string[], extra: Record<string, string> = {}) {
 	return JSON.parse(out).data;
 }
 const settingsPath = join(root, "settings.json");
-await cli(["native", "install", "--harness", "claude", "--config", settingsPath]);
+await cli(["hook", "install", "--harness", "claude", "--config", settingsPath]);
 const version = Bun.spawnSync(["claude", "--version"]).stdout.toString().trim();
 const report: Record<string, unknown> = {
 	version,

@@ -75,7 +75,7 @@ for this context. It returns before the native readiness probe completes. Check
 `ready`; identity can be active while delivery needs setup. Preserve a paused or manual
 preference. Explicitly resume with `agent use <owner/agent> --receive auto` when requested.
 
-When setup requires it, install the applicable hooks with `yello native install --harness
+When setup requires it, install the applicable hooks with `yello hook install --harness
 codex` or `--harness claude`. Codex requires trusted hooks and a reachable existing control
 socket. Claude returns a command to resume the same main session with its channel attached;
 channel availability depends on native version and organization policy. After `/clear`,

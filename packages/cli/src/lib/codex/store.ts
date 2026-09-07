@@ -352,7 +352,5 @@ export type LocalSession = {
 function routesOverlap(a: WakeupBinding, b: WakeupBinding) {
 	if (a.socket === b.socket && a.threadId === b.threadId) return true;
 	if (a.serverUrl !== b.serverUrl || a.agentId !== b.agentId) return false;
-	return Boolean(
-		(a.scope.chatId && a.scope.chatId === b.scope.chatId) || (a.scope.swarmId && a.scope.swarmId === b.scope.swarmId),
-	);
+	return Boolean(a.scope.chatId === b.scope.chatId);
 }

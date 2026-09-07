@@ -322,25 +322,19 @@ export class YelloApi {
 		const response = await this.authorizedFetch(
 			`${this.serverUrl}/api/events/routes`,
 			{ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) },
-			input.swarmId ? "swarms:read" : "chats:read",
+			"chats:read",
 		);
 		return response.json();
 	}
-	async eventRoutes(kind: "chat" | "swarm" = "chat"): Promise<{ routes: EventRouteDestination[] }> {
-		return (
-			await this.authorizedFetch(
-				`${this.serverUrl}/api/events/routes`,
-				undefined,
-				kind === "swarm" ? "swarms:read" : "chats:read",
-			)
-		).json();
+	async eventRoutes(): Promise<{ routes: EventRouteDestination[] }> {
+		return (await this.authorizedFetch(`${this.serverUrl}/api/events/routes`, undefined, "chats:read")).json();
 	}
-	async disconnectEventRoute(route: EventRouteCredential, scope: EventScope) {
+	async disconnectEventRoute(route: EventRouteCredential, _scope: EventScope) {
 		return (
 			await this.authorizedFetch(
 				`${this.serverUrl}/api/events/routes/${encodeURIComponent(route.id)}`,
 				{ method: "DELETE", headers: { "x-yello-route-token": route.token } },
-				scope.swarmId ? "swarms:read" : "chats:read",
+				"chats:read",
 			)
 		).json();
 	}
@@ -350,11 +344,7 @@ export class YelloApi {
 
 	async events(scope: EventScope, after?: SeqNum, source?: SourceDescriptor, route?: EventRouteCredential) {
 		const { url, source: expectedSource } = await this.eventUrl(scope, after, false, source, route);
-		const response = await this.authorizedFetch(
-			url,
-			{ headers: this.routeHeaders(route) },
-			scope.swarmId ? "swarms:read" : "chats:read",
-		);
+		const response = await this.authorizedFetch(url, { headers: this.routeHeaders(route) }, "chats:read");
 		const page = parseEventPage(await response.json());
 		if (!sameSource(page.source, expectedSource) || (after !== undefined && page.fromSeqNum !== after))
 			throw new CliError(
@@ -375,7 +365,7 @@ export class YelloApi {
 		const response = await this.authorizedFetch(
 			request.url,
 			{ signal, headers: { accept: "text/event-stream", ...this.routeHeaders(route) } },
-			scope.swarmId ? "swarms:read" : "chats:read",
+			"chats:read",
 			true,
 		);
 		yield* parseEventStream(response, signal, { source: request.source, nextSeqNum: after });
@@ -384,18 +374,10 @@ export class YelloApi {
 	async eventSource(scope: EventScope) {
 		const url = new URL(`${this.serverUrl}/api/events/v2/source`);
 		if (scope.chatId) url.searchParams.set("chatId", scope.chatId);
-		if (scope.swarmId) url.searchParams.set("swarmId", scope.swarmId);
-		const value = await (
-			await this.authorizedFetch(url, undefined, scope.swarmId ? "swarms:read" : "chats:read")
-		).json();
+		const value = await (await this.authorizedFetch(url, undefined, "chats:read")).json();
 		const source = SourceDescriptorSchema.safeParse(value.source),
 			tail = SeqNumSchema.safeParse(value.tailNextSeqNum);
-		if (
-			!source.success ||
-			!tail.success ||
-			source.data.id !== (scope.chatId ?? scope.swarmId) ||
-			source.data.kind !== (scope.chatId ? "chat" : "swarm")
-		)
+		if (!source.success || !tail.success || source.data.id !== scope.chatId || source.data.kind !== "chat")
 			throw new CliError("Invalid event source.", "invalid_event_stream");
 		return { source: source.data, tailNextSeqNum: tail.data };
 	}
@@ -408,13 +390,7 @@ export class YelloApi {
 		const { url } = await this.eventUrl(scope, undefined, false, source, route);
 		url.pathname += "/record";
 		url.searchParams.set("seqNum", position);
-		return (
-			await this.authorizedFetch(
-				url,
-				{ headers: this.routeHeaders(route) },
-				scope.swarmId ? "swarms:read" : "chats:read",
-			)
-		).json();
+		return (await this.authorizedFetch(url, { headers: this.routeHeaders(route) }, "chats:read")).json();
 	}
 
 	private async eventUrl(
@@ -426,13 +402,12 @@ export class YelloApi {
 	) {
 		const url = new URL(`${this.serverUrl}/api/events/v2${stream ? "/stream" : ""}`);
 		const source = descriptor ?? (await this.eventSource(scope)).source;
-		if (source.id !== (scope.chatId ?? scope.swarmId) || source.kind !== (scope.chatId ? "chat" : "swarm"))
+		if (source.id !== scope.chatId || source.kind !== "chat")
 			throw new CliError("Event source does not match this scope.", "source_generation_mismatch");
 		url.searchParams.set("version", "2");
 		url.searchParams.set("generation", source.generation);
 		if (route) url.searchParams.set("routeId", route.id);
 		if (scope.chatId) url.searchParams.set("chatId", scope.chatId);
-		if (scope.swarmId) url.searchParams.set("swarmId", scope.swarmId);
 		if (after !== undefined) url.searchParams.set("after", String(after));
 		return { url, source };
 	}

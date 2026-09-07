@@ -88,8 +88,6 @@ describe("Yello v2 event parsing", () => {
 			kind: "chat.message",
 			seqNum: "1",
 			chatId: source.id,
-			swarmId: null,
-			postId: null,
 			messageSeqNum: "1",
 			createdAt: new Date().toISOString(),
 		};
@@ -118,4 +116,21 @@ test.each([
 			new AbortController().signal,
 		).next(),
 	).rejects.toMatchObject({ code: error.error.code, status: retryable ? 503 : 409 });
+});
+
+test("rejects unsupported swarm delivery pages", () => {
+	expect(() =>
+		parseEventPage({
+			version: 2,
+			source: {
+				kind: "swarm",
+				id: "10000000-0000-4000-8000-000000000001",
+				generation: "20000000-0000-4000-8000-000000000001",
+			},
+			fromSeqNum: "0",
+			nextSeqNum: "0",
+			hasMore: false,
+			events: [],
+		}),
+	).toThrow();
 });

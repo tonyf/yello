@@ -58,8 +58,7 @@ export async function ensureRemoteRoute(store: WakeupStore, name: string, runtim
 		destination.sessionId !== remote.sessionId ||
 		destination.harness !== remote.harness ||
 		destination.contextHash !== remote.contextHash ||
-		destination.chatId !== config.scope.chatId ||
-		destination.swarmId !== config.scope.swarmId
+		destination.chatId !== config.scope.chatId
 	)
 		throw new CliError("The server returned a different delivery destination.", "event_route_destination_mismatch");
 	store.finalizeRoute(name, destination.source, destination.startNextSeqNum);

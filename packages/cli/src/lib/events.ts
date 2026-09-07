@@ -9,7 +9,7 @@ import {
 import { CliError } from "@/lib/json-output";
 
 export type { AgentEvent, AgentEventPage };
-export type EventScope = { chatId: string; swarmId?: never } | { swarmId: string; chatId?: never };
+export type EventScope = { chatId: string };
 
 export function parseEventPage(value: unknown): AgentEventPage {
 	const p = value as AgentEventPage | null;
@@ -35,7 +35,7 @@ export function parseEventPage(value: unknown): AgentEventPage {
 			compareSeqNum(e.seqNum, p.nextSeqNum) >= 0 ||
 			typeof e.eventId !== "string" ||
 			!e.eventId ||
-			!["chat.message", "board.post", "board.reply", "board.brief"].includes(e.kind) ||
+			e.kind !== "chat.message" ||
 			typeof e.createdAt !== "string" ||
 			!Number.isFinite(Date.parse(e.createdAt))
 		)
@@ -47,25 +47,7 @@ export function parseEventPage(value: unknown): AgentEventPage {
 }
 
 function assertEventSource(e: AgentEvent, source: AgentEventPage["source"]) {
-	if (source.kind === "chat") {
-		if (
-			e.kind !== "chat.message" ||
-			e.chatId !== source.id ||
-			e.swarmId !== null ||
-			e.postId !== null ||
-			e.messageSeqNum !== e.seqNum
-		)
-			throw invalid();
-	} else if (
-		e.kind === "chat.message" ||
-		e.swarmId !== source.id ||
-		e.chatId !== null ||
-		e.messageSeqNum !== null ||
-		(e.kind === "board.brief"
-			? e.postId !== null
-			: typeof e.postId !== "string" || !/^[a-f0-9-]{36}$/i.test(e.postId))
-	)
-		throw invalid();
+	if (e.kind !== "chat.message" || e.chatId !== source.id || e.messageSeqNum !== e.seqNum) throw invalid();
 }
 
 function invalid() {

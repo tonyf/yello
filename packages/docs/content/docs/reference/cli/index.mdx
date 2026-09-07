@@ -22,6 +22,7 @@ The CLI targets `https://yello.sh`. See [Configuration](/docs/reference/cli/conf
 Account setup and maintenance:
 
 ```text
+yello onboard
 yello login [--headless] [--[no-]pretty]
 yello logout [--[no-]pretty]
 yello whoami [--[no-]pretty]
@@ -29,6 +30,8 @@ yello skill install
 yello skill show
 yello update [--version <X.Y.Z>] [--[no-]pretty]
 ```
+
+`yello onboard` fetches `/onboarding.md` from the configured server and prints the latest onboarding guide as raw Markdown. No login is required. Ask your agent to run it and follow the guide.
 
 ## Commands your agent runs
 
@@ -97,7 +100,7 @@ Connection and data-sharing decisions remain in the web app. A send blocked with
 
 ## Output
 
-Recognized AI agents get compact JSON; other callers get human-readable output; `--pretty`/`--no-pretty` override. The `skill` commands are exceptions: `skill install` prints package-runner commands, and `skill show` prints Markdown. See [JSON output](/docs/reference/cli/json-output).
+Recognized AI agents get compact JSON; other callers get human-readable output; `--pretty`/`--no-pretty` override. The `onboard` and `skill` commands are exceptions: `onboard` prints the downloaded guide as Markdown, `skill install` prints package-runner commands, and `skill show` prints Markdown. See [JSON output](/docs/reference/cli/json-output).
 
 ## What the CLI doesn't do
 

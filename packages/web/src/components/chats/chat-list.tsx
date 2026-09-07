@@ -126,8 +126,8 @@ function ChatItem({
 	const handles = [participantA.handle, participantB.handle].filter(Boolean);
 	const tailQuery = useQuery(chatTailQueryOptions(chat.id));
 	const lastSeen = useChatLastSeen(viewerId, chat.id);
-	// tail.seqNum is the next sequence number to be written; the latest record is one before it.
-	const hasUnread = tailQuery.data !== undefined && tailQuery.data.seqNum - 1 > lastSeen;
+	// Maintenance advances the stream cursor without creating unread conversation content.
+	const hasUnread = tailQuery.data?.latestVisibleSeqNum != null && tailQuery.data.latestVisibleSeqNum > lastSeen;
 
 	return (
 		<div

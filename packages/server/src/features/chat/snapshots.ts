@@ -19,6 +19,7 @@ const ReceiptSchema = OperationSchema.extend({
 	eventId: z.string(),
 });
 const StateSchema = z.object({
+	latestVisibleSeqNum: SeqNumSchema.nullable(),
 	operations: z.array(z.tuple([z.string(), ReceiptSchema])),
 	reservations: z.array(z.tuple([z.string(), OperationSchema])),
 	messages: z.array(z.tuple([z.string(), LocationSchema])),
@@ -29,6 +30,7 @@ const StateSchema = z.object({
 });
 export function encodeChatState(state: Readonly<ChatState>) {
 	return {
+		latestVisibleSeqNum: state.latestVisibleSeqNum,
 		operations: [...state.operations],
 		reservations: [...state.reservations],
 		messages: [...state.messages],
@@ -41,6 +43,7 @@ export function encodeChatState(state: Readonly<ChatState>) {
 export function decodeChatState(raw: unknown): ChatState {
 	const value = StateSchema.parse(raw);
 	return {
+		latestVisibleSeqNum: value.latestVisibleSeqNum,
 		operations: new Map(value.operations),
 		reservations: new Map(value.reservations),
 		messages: new Map(value.messages),

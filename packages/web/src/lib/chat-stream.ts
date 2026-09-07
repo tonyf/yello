@@ -9,15 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 import { queryKeys } from "@/lib/queries";
 
-export type ChatStreamStatus =
-	| "backfilling"
-	| "live"
-	| "reconnecting"
-	| "error";
+export type ChatStreamStatus = "backfilling" | "live" | "reconnecting" | "error";
 
 export type ChatStreamState = {
 	events: ChatStreamEvent[];
-	/** Highest record sequence number known to exist in the stream (messages and controls). */
+	/** Highest user-visible record sequence number; internal maintenance records are excluded. */
 	latestSeqNum: number | null;
 	status: ChatStreamStatus;
 	error: Error | null;
@@ -64,9 +60,7 @@ export function earlierPageRange(earliest: number) {
  * sender-scoped REST state they point at. A missed event degrades to the 60s safety-net
  * polls on the permission hooks, never to wrong data.
  */
-export function chatControlInvalidationKeys(
-	control: ChatControlRecordV1,
-): readonly (readonly string[])[] {
+export function chatControlInvalidationKeys(control: ChatControlRecordV1): readonly (readonly string[])[] {
 	switch (control.event) {
 		case "stream.checkpoint":
 			return [];
@@ -74,10 +68,7 @@ export function chatControlInvalidationKeys(
 		case "permission.request.updated":
 			return [queryKeys.chats.permissionRequests(control.chatId)];
 		case "permission.request.decided":
-			return [
-				queryKeys.chats.permissionRequests(control.chatId),
-				queryKeys.chats.grants(control.chatId),
-			];
+			return [queryKeys.chats.permissionRequests(control.chatId), queryKeys.chats.grants(control.chatId)];
 		case "permission.grant.revoked":
 			return [queryKeys.chats.grants(control.chatId)];
 		case "policy.updated":
@@ -104,9 +95,7 @@ function abortableSleep(ms: number, signal: AbortSignal) {
 function insertBySeqNum(events: ChatStreamEvent[], event: ChatStreamEvent) {
 	const last = events.at(-1);
 	if (!last || event.seqNum > last.seqNum) return [...events, event];
-	const index = events.findIndex(
-		(candidate) => candidate.seqNum >= event.seqNum,
-	);
+	const index = events.findIndex((candidate) => candidate.seqNum >= event.seqNum);
 	return [...events.slice(0, index), event, ...events.slice(index)];
 }
 
@@ -117,10 +106,7 @@ export function shouldInvalidateChatControl(mode: ChatDeliveryMode): boolean {
 	return mode !== "earlier";
 }
 
-async function listChatMessages(
-	chatId: string,
-	options: { startIdx: number; limit: number; signal?: AbortSignal },
-) {
+async function listChatMessages(chatId: string, options: { startIdx: number; limit: number; signal?: AbortSignal }) {
 	const page = await parseApiResponse(
 		api.chats[":chatId"].messages.$get(
 			{
@@ -135,9 +121,7 @@ async function listChatMessages(
 	);
 	return {
 		...page,
-		data: page.data.map((record) =>
-			parseChatRecord(record.seqNum, record.body),
-		),
+		data: page.data.map((record) => parseChatRecord(record.seqNum, record.body)),
 	};
 }
 
@@ -164,8 +148,7 @@ export async function* parseChatMessageResponse(
 	signal: AbortSignal,
 ): AsyncGenerator<ChatStreamEvent> {
 	const reader = response.body?.getReader();
-	if (!reader)
-		throw new ApiError("Chat message stream has no response body", 502);
+	if (!reader) throw new ApiError("Chat message stream has no response body", 502);
 
 	const decoder = new TextDecoder();
 	let buffer = "";
@@ -201,10 +184,7 @@ export async function* parseChatMessageResponse(
  * accumulate in order; control records never surface as thread items. Initial synchronization
  * and live controls invalidate REST state, while controls from explicitly loaded earlier history are skipped.
  */
-export function useChatMessages(
-	chatId: string | undefined,
-	enabled = true,
-): ChatStreamState {
+export function useChatMessages(chatId: string | undefined, enabled = true): ChatStreamState {
 	const queryClient = useQueryClient();
 	const [state, setState] = useState<ChatStreamData>(initialData);
 	const loadEarlierRef = useRef<(() => void) | null>(null);
@@ -237,9 +217,8 @@ export function useChatMessages(
 		};
 		const deliver = (event: ChatStreamEvent, mode: ChatDeliveryMode) => {
 			// Prepended history must never move the follow position; only forward delivery advances it.
-			if (mode !== "earlier")
-				nextStartIdx = Math.max(nextStartIdx, event.seqNum + 1);
-			noteLatest(event.seqNum);
+			if (mode !== "earlier") nextStartIdx = Math.max(nextStartIdx, event.seqNum + 1);
+			if (event.type !== "control" || event.control.event !== "stream.checkpoint") noteLatest(event.seqNum);
 			if (event.type === "control") {
 				// Initial backfill closes the race with previously loaded REST state. Only controls
 				// from explicitly requested earlier history are known to predate synchronization.
@@ -252,20 +231,12 @@ export function useChatMessages(
 			if (seen.has(event.seqNum)) return;
 			seen.add(event.seqNum);
 			setState((current) =>
-				signal.aborted
-					? current
-					: { ...current, events: insertBySeqNum(current.events, event) },
+				signal.aborted ? current : { ...current, events: insertBySeqNum(current.events, event) },
 			);
 		};
 
 		loadEarlierRef.current = () => {
-			if (
-				signal.aborted ||
-				loadingEarlier ||
-				earliest === null ||
-				earliest <= 0
-			)
-				return;
+			if (signal.aborted || loadingEarlier || earliest === null || earliest <= 0) return;
 			loadingEarlier = true;
 			patch({ isLoadingEarlier: true });
 			const { startIdx, limit } = earlierPageRange(earliest);
@@ -276,7 +247,8 @@ export function useChatMessages(
 						limit,
 						signal,
 					});
-					if (page.tail.seqNum > 0) noteLatest(page.tail.seqNum - 1);
+					const latest = visibleChatTail(page);
+					if (latest !== null) noteLatest(latest);
 					for (const event of page.data) deliver(event, "earlier");
 					earliest = startIdx;
 					patch({ hasEarlier: startIdx > 0, isLoadingEarlier: false });
@@ -307,6 +279,8 @@ export function useChatMessages(
 						signal,
 					});
 					tailSeqNum = probe.tail.seqNum;
+					const latest = visibleChatTail(probe);
+					if (latest !== null) noteLatest(latest);
 				} catch (cause) {
 					if (signal.aborted) return;
 					if (isTerminalApiError(cause)) {
@@ -318,7 +292,6 @@ export function useChatMessages(
 					if (signal.aborted) return;
 				}
 			}
-			if (tailSeqNum > 0) noteLatest(tailSeqNum - 1);
 			const windowStart = initialWindowStart(tailSeqNum);
 			earliest = windowStart;
 			nextStartIdx = windowStart;
@@ -334,7 +307,8 @@ export function useChatMessages(
 						limit: BACKFILL_PAGE_SIZE,
 						signal,
 					});
-					if (page.tail.seqNum > 0) noteLatest(page.tail.seqNum - 1);
+					const latest = visibleChatTail(page);
+					if (latest !== null) noteLatest(latest);
 					for (const event of page.data) deliver(event, "backfill");
 					const last = page.data.at(-1);
 					if (!last || last.seqNum + 1 >= page.tail.seqNum) break;
@@ -401,9 +375,18 @@ export function chatTailQueryOptions(chatId: string) {
 				startIdx: Number.MAX_SAFE_INTEGER,
 				limit: 1,
 			});
-			return page.tail;
+			return { ...page.tail, latestVisibleSeqNum: visibleChatTail(page) };
 		},
 		staleTime: 60_000,
 		refetchInterval: 60_000,
 	};
+}
+
+/** Older servers omit the semantic position; new servers explicitly return null for no visible history. */
+export function visibleChatTail(page: { tail: { seqNum: number }; latestVisibleSeqNum?: number | null }) {
+	return page.latestVisibleSeqNum === undefined
+		? page.tail.seqNum > 0
+			? page.tail.seqNum - 1
+			: null
+		: page.latestVisibleSeqNum;
 }

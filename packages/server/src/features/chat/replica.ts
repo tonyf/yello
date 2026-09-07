@@ -28,6 +28,7 @@ export type MessageLocation = {
 };
 export type GrantProof = MessageLocation & { grantId: string; importId?: string };
 export type ChatState = {
+	latestVisibleSeqNum: SeqNum | null;
 	operations: Map<string, OperationResult>;
 	reservations: Map<string, { key: string; requestDigest: string; digestKeyId: string }>;
 	barriers: Set<string>;
@@ -38,6 +39,7 @@ export type ChatState = {
 };
 export function initialChatState(): ChatState {
 	return {
+		latestVisibleSeqNum: null,
 		operations: new Map(),
 		reservations: new Map(),
 		barriers: new Set(),
@@ -76,6 +78,7 @@ export function applyChatRecord(source: SourceDescriptor, state: ChatState, row:
 	} else if (decoded.type === "internal") {
 		applyInternal(state, decoded.record, row.seqNum);
 	}
+	if (decoded.type !== "internal" && !row.command) state.latestVisibleSeqNum = row.seqNum;
 	return state;
 }
 function applyInternal(

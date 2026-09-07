@@ -54,6 +54,14 @@ vi.mock("@server/features/streams/source", () => ({
 	insertConversationSource: vi.fn(),
 }));
 
+vi.mock("@server/features/chat/replica", () => ({
+	chatReplica: async () => ({
+		catchUp: async () => {},
+		inspect: (select: (state: { latestVisibleSeqNum: string | null }) => unknown) =>
+			select({ latestVisibleSeqNum: "0" }),
+	}),
+}));
+
 vi.mock("@server/features/chat/cursor", () => ({
 	updateChatReadCursor: mocks.updateChatReadCursor,
 }));
@@ -175,6 +183,13 @@ describe("chat routes", () => {
 			error: "client_message_id_conflict",
 			message: "This operation key was already used for a different request.",
 		});
+	});
+
+	it("preserves past-tail empty-page probes with the visible content position", async () => {
+		const page = await app.request(`/${chatId}/messages?startIdx=${Number.MAX_SAFE_INTEGER}&limit=1`);
+		expect(page.status).toBe(200);
+		expect(await page.json()).toMatchObject({ data: [], tail: { seqNum: 1 }, latestVisibleSeqNum: 0 });
+		expect(mocks.basin.stream().read).not.toHaveBeenCalled();
 	});
 
 	it("advances the server cursor only after an explicit record acknowledgement", async () => {

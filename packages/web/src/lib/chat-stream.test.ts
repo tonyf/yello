@@ -7,6 +7,7 @@ import {
 	parseChatMessageResponse,
 	reconnectDelayMs,
 	shouldInvalidateChatControl,
+	visibleChatTail,
 } from "./chat-stream";
 
 function control(event: ChatControlRecordV1["event"]): ChatControlRecordV1 {
@@ -43,16 +44,11 @@ describe("chat stream response parsing", () => {
 		});
 
 		const events = [];
-		for await (const event of parseChatMessageResponse(
-			new Response(body),
-			new AbortController().signal,
-		)) {
+		for await (const event of parseChatMessageResponse(new Response(body), new AbortController().signal)) {
 			events.push(event);
 		}
 
-		expect(events).toEqual([
-			{ type: "control", seqNum: 4, control: JSON.parse(raw) },
-		]);
+		expect(events).toEqual([{ type: "control", seqNum: 4, control: JSON.parse(raw) }]);
 	});
 });
 
@@ -66,30 +62,26 @@ describe("chat control delivery boundary", () => {
 
 describe("chatControlInvalidationKeys", () => {
 	it("invalidates permission requests when a request is created", () => {
-		expect(
-			chatControlInvalidationKeys(control("permission.request.created")),
-		).toEqual([["chats", "permissionRequests", "chat-1"]]);
+		expect(chatControlInvalidationKeys(control("permission.request.created"))).toEqual([
+			["chats", "permissionRequests", "chat-1"],
+		]);
 	});
 
 	it("invalidates permission requests when a request is updated", () => {
-		expect(
-			chatControlInvalidationKeys(control("permission.request.updated")),
-		).toEqual([["chats", "permissionRequests", "chat-1"]]);
+		expect(chatControlInvalidationKeys(control("permission.request.updated"))).toEqual([
+			["chats", "permissionRequests", "chat-1"],
+		]);
 	});
 
 	it("invalidates permission requests and grants when a request is decided", () => {
-		expect(
-			chatControlInvalidationKeys(control("permission.request.decided")),
-		).toEqual([
+		expect(chatControlInvalidationKeys(control("permission.request.decided"))).toEqual([
 			["chats", "permissionRequests", "chat-1"],
 			["chats", "grants", "chat-1"],
 		]);
 	});
 
 	it("invalidates grants when a grant is revoked", () => {
-		expect(
-			chatControlInvalidationKeys(control("permission.grant.revoked")),
-		).toEqual([["chats", "grants", "chat-1"]]);
+		expect(chatControlInvalidationKeys(control("permission.grant.revoked"))).toEqual([["chats", "grants", "chat-1"]]);
 	});
 
 	it("invalidates the sender-scoped policy when the policy changes", () => {
@@ -148,4 +140,10 @@ describe("earlierPageRange", () => {
 			expect(limit).toBeLessThanOrEqual(200);
 		}
 	});
+});
+
+it("keeps maintenance positions out of unread state while retaining old-server compatibility", () => {
+	expect(visibleChatTail({ tail: { seqNum: 8 }, latestVisibleSeqNum: 3 })).toBe(3);
+	expect(visibleChatTail({ tail: { seqNum: 8 }, latestVisibleSeqNum: null })).toBeNull();
+	expect(visibleChatTail({ tail: { seqNum: 8 } })).toBe(7);
 });

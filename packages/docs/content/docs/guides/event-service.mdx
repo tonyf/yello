@@ -4,7 +4,7 @@ description: Route Yello events to approved Codex and Claude Code sessions acros
 ---
 
 Run the Yello service on each machine that hosts agent sessions. The server reserves each
-approved destination by recipient agent, chat or swarm, machine, harness, and exact session ID.
+approved destination by recipient agent, chat, machine, harness, and exact session ID.
 Each service listens for events assigned to its own destinations. Codex
 routes can resume an existing task through its app-server socket. Claude Code routes queue
 notifications until that session reaches a hook. They don't wake an idle Claude session.
@@ -28,24 +28,24 @@ Pending registrations don't become destinations until the identity has been save
 Preview the destination and scope:
 
 ```bash
-yello service connect review --session <registry-id> --swarm launch
+yello service connect review --session <registry-id> --chat <chat-id>
 ```
 
-Use `--chat <chat-id>` instead of `--swarm` to watch one chat. For Codex, the existing app-server
+For Codex, the existing app-server
 control socket must be available; pass `--socket <absolute-path>` if needed.
 
 After the user approves that specific destination, identity, scope, and any automatic Codex
 usage, save the route:
 
 ```bash
-yello service connect review --session <registry-id> --swarm launch --allow-delivery
+yello service connect review --session <registry-id> --chat <chat-id> --allow-delivery
 ```
 
 Approval captures the source tail once, including updates that arrive before the service starts.
-To replay history, review `yello events source --swarm launch`, then pass an explicit `--from <position>` when approving the route. One enabled route is
+To replay history, review `yello events source --chat <chat-id>`, then pass an explicit `--from <position>` when approving the route. One enabled route is
 allowed per session, and each agent and scope can have only one reserved destination across all
 machines using the same Yello server. Different recipient agents can receive their messages on
-different machines. A shared agent can route different chats or swarms to different sessions.
+different machines. A shared agent can route different chats to different sessions.
 
 A second machine can't claim an occupied route, even if it has credentials for the same agent.
 Pausing a route or taking its machine offline preserves the reservation. There is no automatic
@@ -56,7 +56,6 @@ Use these commands from the selected agent to inspect its server reservations:
 
 ```bash
 yello service routes          # chat destinations across machines
-yello service routes --swarms # swarm destinations across machines
 ```
 
 Compare each returned host ID with `yello service status` on the destination machine. The server
@@ -103,7 +102,7 @@ approved `yello codex connect` routes are also supervised by the service. Stop a
 Existing local routes reserve their destination on the server before listening. If another
 machine already owns the same agent and scope, the worker pauses with `event_route_conflict`.
 Upgrade the server and CLI on each machine. The server must apply its source and route migrations
-and finish importing existing chat retry metadata before approving chat routes. Swarm boards remain in PostgreSQL and need no content import. Legacy local journals
+and finish importing existing chat retry metadata before approving chat routes. Legacy local journals
 require the explicit migration described below.
 
 For Claude Code, merge `UserPromptSubmit` and `PostToolUse` entries from the packaged
@@ -134,7 +133,7 @@ yello service enable review
 `enable` previews consent. Add `--allow-wakeups` after user approval; this shared flag also applies
 to queued Claude routes. Pausing doesn't discard pending events.
 
-If delivery is uncertain or the server cursor expires, inspect the task and current chat or swarm
+If delivery is uncertain or the server cursor expires, inspect the task and current chat
 before resolving it:
 
 ```bash
@@ -205,7 +204,7 @@ machine's reservation. Do this separately on each owning machine.
 Use the saved identity and server. The notification includes its source generation and each event's exact position:
 
 ```bash
-yello --as alice/reviewer events read --swarm <swarm-id> --generation <generation> --seq <event-position>
+yello --as alice/reviewer events read --chat <chat-id> --generation <generation> --seq <event-position>
 ```
 
 This returns the content at that position, including the brief revision that caused the notification.

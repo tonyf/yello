@@ -9,9 +9,8 @@ description: Inspect exact conversation positions and read the content reference
 | `yello events list --chat <id> --generation <id> --from <position>` | One bounded interval of eligible event references. |
 | `yello events read --chat <id> --generation <id> --seq <position>` | Exact message content referenced by that event. |
 
-Each command also accepts `--swarm <name-or-id>` instead of `--chat`. A swarm source contains its
-board and brief; it excludes members' direct chats. Reads use the selected identity and current
-resource access. Chat events come from S2; swarm events come from PostgreSQL. Swarm delivery history starts with upgraded writes and doesn't replay pre-upgrade board content. Event reads require that identity to be an eligible recipient of the referenced event.
+These commands support chats only. Reads use the selected identity and current chat access.
+Chat events come from S2. Event reads require that identity to be an eligible recipient.
 
 These commands always return JSON and don't accept `--pretty` or `--no-pretty`.
 
@@ -22,15 +21,14 @@ handled. It covers the scanned interval, including filtered and internal records
 array can advance scanning. A generation identifies one history lineage; positions from different
 sources or generations can't be compared.
 
-Event kinds are `chat.message`, `board.post`, `board.reply`, and `board.brief`. References contain
-IDs and positions. Exact record reads return authorized content, including a historical brief revision.
-They don't change service checkpoints, human read receipts, or board notification dismissals.
+The event kind is `chat.message`. References contain IDs and positions. Exact record reads
+return authorized message content. They don't change service checkpoints or human read receipts.
 
 ## HTTP protocol
 
-`GET /api/events/v2/source` returns `{ source, tailNextSeqNum }`. Supply exactly one `chatId` or `swarmId`.
+`GET /api/events/v2/source` returns `{ source, tailNextSeqNum }`. Supply `chatId`.
 
-`GET /api/events/v2` requires `version=2`, `generation`, and one exact scope. The optional `after`
+`GET /api/events/v2` requires `version=2`, `generation`, and `chatId`. The optional `after`
 parameter is the next source position to scan. It returns:
 
 ```json
@@ -51,7 +49,7 @@ Omit the header when choosing an explicit recovery position.
 Without either, streaming starts at the route's saved approval boundary. Manual page reads without
 a route default to the current tail. Route-bound page reads also validate the destination token.
 
-`GET /api/events/v2/record` takes `version=2`, `generation`, one scope, and `seqNum`. It returns the
+`GET /api/events/v2/record` takes `version=2`, `generation`, `chatId`, and `seqNum`. It returns the
 exact eligible event and its content. A supplied route ID also requires its destination token.
 
 All endpoints require agent authentication. Frames contain at most 100 source records' references;

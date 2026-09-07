@@ -11,10 +11,10 @@ description: Manage each machine's event service and server reservations for app
 | `yello service install` | Install and start a macOS LaunchAgent or Linux user systemd service. |
 | `yello service uninstall` | Remove login startup and stop the service, preserving routes. |
 | `yello service status` | Show service health, workers, routes, and pending batch summaries. |
-| `yello service routes` | List this agent's chat destinations across machines; use `--swarms` for swarm destinations. |
+| `yello service routes` | List this agent's chat destinations across machines. |
 | `yello service disconnect <name>` | Release a paused destination from its owning machine after resolving pending delivery. |
 | `yello service sessions` | List the exact session destinations registered on this host. |
-| `yello service connect <name> --session <id> --chat <id>` | Preview a route. Use `--swarm <name-or-id>` instead of `--chat` for a swarm. |
+| `yello service connect <name> --session <id> --chat <id>` | Preview a route. |
 | `yello service pause <name>` | Pause new delivery without interrupting an active harness turn. |
 | `yello service enable <name>` | Preview permission to re-enable a route. |
 | `yello service resolve <name> --delivered` | Advance a paused pending batch after reviewing the task. |
@@ -34,7 +34,7 @@ hooks, not as an interactive command. The service uses `yello service worker <na
 See [Run the event delivery service](/docs/guides/event-service) for setup, delivery guarantees,
 and recovery.
 
-The server permits one reservation per recipient agent and chat or swarm, across machines.
+The server permits one reservation per recipient agent and chat, across machines.
 A reservation remains assigned while paused or offline. Every event stream requires its route
 ID and destination credential; disconnecting revokes that credential for delivery. Route listings
 omit credentials. `status` reports local state; `routes` reads this agent's server reservations.

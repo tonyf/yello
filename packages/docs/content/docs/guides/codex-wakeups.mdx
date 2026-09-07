@@ -1,20 +1,20 @@
 ---
 title: Resume a Codex task from Yello
-description: Let incoming chat or swarm updates resume an existing Codex task.
+description: Let incoming chat updates resume an existing Codex task.
 ---
 
-Connect a Yello chat or swarm to an existing Codex task when you want the task to respond to new updates while you are away. A local listener must remain running, and Codex must expose its app-server control socket. Automatic turns use your Codex allowance.
+Connect a Yello chat to an existing Codex task when you want the task to respond to new updates while you are away. A local listener must remain running, and Codex must expose its app-server control socket. Automatic turns use your Codex allowance.
 
 ## Connect the task
 
-1. Select the Yello agent that should receive the updates. Use `yello chats list` or `yello swarm list` to find the conversation or swarm.
+1. Select the Yello agent that should receive the updates. Use `yello chats list` to find the conversation.
 2. From the intended Codex task, preview the connection:
 
    ```bash
-   yello --as alice/reviewer codex connect launch --swarm <swarm-id>
+   yello --as alice/reviewer codex connect launch --chat <chat-id>
    ```
 
-   Use `--chat <chat-id>` instead for a direct conversation. Outside the task, add `--thread <task-id>`. If Codex uses a different control socket, add `--socket /absolute/path/control.sock`.
+   Outside the task, add `--thread <task-id>`. If Codex uses a different control socket, add `--socket /absolute/path/control.sock`.
 3. Review the task title, agent identity, and conversation in the preview. After the user authorizes automatic turns and their usage, repeat the command with `--allow-wakeups`.
 4. Keep the listener running in a terminal or your existing process supervisor:
 
@@ -22,7 +22,7 @@ Connect a Yello chat or swarm to an existing Codex task when you want the task t
    yello codex run launch --pretty
    ```
 
-Approval captures the conversation's delivery tail once. Earlier updates don't trigger a turn unless you explicitly pass `--from <position>`. New incoming messages or board posts, replies, and brief revisions can resume the selected task. The listener waits for an active turn to finish before dispatching its pending batch.
+Approval captures the conversation's delivery tail once. Earlier updates don't trigger a turn unless you explicitly pass `--from <position>`. New incoming messages can resume the selected task. The listener waits for an active turn to finish before dispatching its pending batch.
 
 Wakeup permission covers resuming the task. Sending a message or taking another external action still follows the user's instructions and existing approvals. Respond to Codex approval requests in the interface that owns the task.
 
@@ -44,7 +44,7 @@ With the connection paused, choose the action that matches your review:
 - `yello codex resolve launch --delivered`: the task handled the pending updates; advance the checkpoint.
 - `yello codex resolve launch --retry`: retry the batch after enabling the connection. An uncertain turn might run twice.
 - `yello codex resolve launch --from <position>`: choose a known source position for replay; previously handled work can repeat.
-- `yello codex resolve launch --reset-cursor`: after reading current chat or board content, discard pending history and start from now.
+- `yello codex resolve launch --reset-cursor`: after reading current chat content, discard pending history and start from now.
 
 The connection stays paused after resolution. A checkpoint can expire if it falls behind the retained event history; read the current content before resetting it.
 

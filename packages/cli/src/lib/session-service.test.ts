@@ -243,6 +243,12 @@ test("login and logout follow the SQL assignment while preserving stale session 
 	const who = await f.run(["whoami", "--agent"]);
 	expect(who.code).not.toBe(0);
 	expect(who.stdout).not.toContain(f.profiles[0].id);
+	expect(who.result.error.code).toBe("not_authenticated");
+	const again = await f.run(["logout", "--agent"]);
+	expect(again.code, again.stderr).toBe(0);
+	expect(again.result.data).toEqual({ identity: "agent", loggedOut: false, reason: "not_authenticated" });
+	expect(f.sessions.get("codex:native-task", f.serverUrl)?.identityId).toBe(f.profiles[1].id);
+	expect(f.revoked.has(f.profiles[0].agentAuthId)).toBe(false);
 });
 
 test("the session-owned MCP channel verifies receipt, switches identities without reconnecting, and fences clear", async () => {

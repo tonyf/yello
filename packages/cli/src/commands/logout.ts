@@ -9,6 +9,7 @@ import { resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
 import { prettyArg, printDocument, success } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import { assignedAuthTarget } from "@/lib/session-auth";
+import { readSessionAssignment } from "@/lib/session-store";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -78,7 +79,18 @@ async function logoutProvisioning(
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = assignedAuthTarget(resolveAgentTarget(), serverUrl, storage);
+	const source = resolveAgentTarget();
+	const assignment = source.kind === "agent-session" ? readSessionAssignment(source.key, serverUrl) : null;
+	if (assignment && !(await storage.getAgentConnection(assignment.runtimeId))) {
+		// Keep the assignment as a fence against stale credentials for another identity.
+		if (pretty) console.log("No agent authorization is saved.");
+		else
+			printDocument(
+				success("logout", { identity: "agent", loggedOut: false, reason: "not_authenticated" }, { serverUrl }),
+			);
+		return;
+	}
+	const target = assignedAuthTarget(source, serverUrl, storage);
 	const release = acquireLoginLease(target.key, serverUrl);
 	try {
 		await logoutAgentTarget(storage, serverUrl, target, pretty);

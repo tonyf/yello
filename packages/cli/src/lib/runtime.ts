@@ -91,12 +91,17 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 }
 
-function assignmentBinding(storage: FileAgentStorage, serverUrl: string, assignment: SessionAssignment | null) {
+async function assignmentBinding(storage: FileAgentStorage, serverUrl: string, assignment: SessionAssignment | null) {
 	if (!assignment) return null;
 	if (assignment.state === "switching")
 		throw new CliError(
 			"Complete the pending identity switch with agent use before running agent commands.",
 			"identity_switch_pending",
+		);
+	if (!(await storage.getAgentConnection(assignment.runtimeId)))
+		throw new CliError(
+			"The assigned agent is logged out. Run agent use or login to authorize it again.",
+			"not_authenticated",
 		);
 	const catalog = storage
 		.listIdentities(serverUrl)
@@ -155,7 +160,7 @@ export async function requireAgentRuntime(
 	const storage = new FileAgentStorage();
 	const target = explicitTarget ?? resolveAgentTarget();
 	let assignment = target.kind === "agent-session" ? readSessionAssignment(target.key, serverUrl) : null;
-	const selected = assignmentBinding(storage, serverUrl, assignment);
+	const selected = await assignmentBinding(storage, serverUrl, assignment);
 	const bindingTarget = assignment ? target : legacyAuthTarget(target, serverUrl, storage);
 	const binding = selected?.binding ?? requireSavedBinding(storage, serverUrl, bindingTarget);
 

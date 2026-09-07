@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { SKILL_SOURCE_URL } from "../src/lib/skill";
 import { firstSseMessage, verifyDeliveredSignature } from "./support/chat-verification";
 import type { CliClient } from "./support/cli";
+import { exerciseDeliveryStream } from "./support/delivery-stream";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
 import { exerciseOwnedAgentManagement } from "./support/owned-agent-management";
@@ -588,6 +589,10 @@ liveDescribe("CLI live-server golden workflow", () => {
 			const stopped = await follow.kill("SIGINT");
 			expect(stopped.exitCode).toBe(0);
 		});
+
+		await harness.step("s2-lite delivery stream fanout, filtering, replay, and resume", () =>
+			exerciseDeliveryStream(harness, chatId, aliceAgent, bobAgent),
+		);
 
 		await harness.step("permissions and human approval", async () => {
 			const initial = await success(harness.alice, ["chats", "permissions", chatId], "chats.permissions");

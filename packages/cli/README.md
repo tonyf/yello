@@ -278,6 +278,23 @@ bun run build:executables
 bun run build:npm
 ```
 
+### Live-server tests
+
+From the repository root, run `bun run test:cli:e2e`. Set `YELLO_E2E_DATABASE_URL`
+to a disposable PostgreSQL database whose name contains `yello_cli_e2e`. Install
+S2 CLI 0.42.7 (the version pinned in CI), or set `YELLO_E2E_S2_BIN` to its executable.
+The harness builds the CLI and starts a local server, Redis, and s2-lite.
+
+The suite covers chat operations and `/api/delivery/stream`: incoming references,
+no sender echo, independent subscriptions, tail initialization, replay, checkpoint
+resume, and rejection of stale generations and positions beyond the stream tail.
+It uses real runtime authorization and the production SSE client. Native model
+receipt is covered by separate opt-in fixtures.
+
+Use PostgreSQL for this concurrent subscription suite. The local embedded database's socket
+adapter can fail with prepared-statement parameter errors across connections.
+CI already uses PostgreSQL.
+
 ## License
 
 Apache-2.0. See [LICENSE](./LICENSE).

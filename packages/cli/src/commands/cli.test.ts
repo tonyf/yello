@@ -135,6 +135,87 @@ function fixtureDir() {
 	return dir;
 }
 
+describe("onboard command", () => {
+	test.each([
+		false,
+		true,
+	])("prints the fetched guide without login or an output wrapper (redirect: %s)", async (redirect) => {
+		const markdown = readFileSync(join(packageRoot, "..", "web", "public", "onboarding.md"), "utf-8");
+		const requests: Array<{ path: string; method: string; authorization: string | null }> = [];
+		const serverUrl = await fixtureServer((request) => {
+			const path = new URL(request.url).pathname;
+			requests.push({ path, method: request.method, authorization: request.headers.get("authorization") });
+			if (redirect && path === "/onboarding.md") {
+				return new Response(null, { status: 302, headers: { location: "/guide.md" } });
+			}
+			return new Response(markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+		});
+		const result = await runCli(["onboard"], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_SERVER_URL: `${serverUrl}/`,
+		});
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.stdout).toBe(markdown);
+		expect(result.stderr).toBe("");
+		expect(requests).toEqual(
+			(redirect ? ["/onboarding.md", "/guide.md"] : ["/onboarding.md"]).map((path) => ({
+				path,
+				method: "GET",
+				authorization: null,
+			})),
+		);
+	});
+
+	test.each([404, 503])("reports HTTP %s without printing the error response as a guide", async (status) => {
+		const serverUrl = await fixtureServer(() => new Response("Guide unavailable", { status }));
+		const result = await runCli(["onboard"], { YELLO_SERVER_URL: serverUrl });
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(JSON.parse(result.stderr).error).toMatchObject({
+			code: "onboard_failed",
+			message: `Could not download the Yello onboarding guide (HTTP ${status}).`,
+			status,
+		});
+	});
+
+	test("rejects an empty guide", async () => {
+		const serverUrl = await fixtureServer(() => new Response(" \n"));
+		const result = await runCli(["onboard"], { YELLO_SERVER_URL: serverUrl });
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(JSON.parse(result.stderr).error).toMatchObject({
+			code: "onboard_failed",
+			message: "The Yello onboarding guide is empty.",
+		});
+	});
+
+	test("reports connection failures without printing a partial guide", async () => {
+		const server = Bun.serve({ port: 0, fetch: () => new Response() });
+		const serverUrl = `http://127.0.0.1:${server.port}`;
+		await server.stop(true);
+		const result = await runCli(["onboard"], { YELLO_SERVER_URL: serverUrl });
+		expect(result.exitCode).toBe(1);
+		expect(result.stdout).toBe("");
+		expect(JSON.parse(result.stderr).error).toMatchObject({
+			code: "onboard_failed",
+			message: expect.stringContaining("Could not download the Yello onboarding guide:"),
+		});
+	});
+
+	test("shows command help without fetching the guide", async () => {
+		const paths: string[] = [];
+		const serverUrl = await fixtureServer((request) => {
+			paths.push(new URL(request.url).pathname);
+			return new Response("Unexpected request", { status: 500 });
+		});
+		const result = await runCli(["onboard", "--help"], { YELLO_SERVER_URL: serverUrl });
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.stdout).toContain("yello onboard");
+		expect(result.stdout).toContain("Fetch and print the onboarding guide as Markdown");
+		expect(paths).toEqual([]);
+	});
+});
+
 describe("completed swarm inspection", () => {
 	const firstId = "00000000-0000-4000-8000-000000000101";
 	const secondId = "00000000-0000-4000-8000-000000000102";
@@ -556,6 +637,7 @@ describe("CLI 0.2 process contract", () => {
 			"connections",
 			"chats",
 			"swarm",
+			"onboard",
 			"skill",
 		]) {
 			expect(help.stdout).toContain(command);

@@ -8,6 +8,7 @@ import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
+import onboardCommand from "@/commands/onboard";
 import profileCommand from "@/commands/profile";
 import skillCommand from "@/commands/skill";
 import swarmCommand from "@/commands/swarm";
@@ -30,6 +31,7 @@ const commands = {
 	connections: connectionsCommand,
 	chats: chatsCommand,
 	swarm: swarmCommand,
+	onboard: onboardCommand,
 	skill: skillCommand,
 	update: updateCommand,
 };

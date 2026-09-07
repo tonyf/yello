@@ -12,7 +12,7 @@ import { selectAgent, selectedAgentHandle } from "@/lib/identity";
 import { CliError, event, prettyArg, printLine, printSuccess } from "@/lib/json-output";
 import { recoveryCommand } from "@/lib/recovery-command";
 import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
-import { ensureRemoteRoute, saveApprovedRoute } from "@/lib/service/remote";
+import { bindRemoteRoute, ensureRemoteRoute, saveApprovedRoute } from "@/lib/service/remote";
 
 const nameArg = {
 	type: "positional",
@@ -57,7 +57,7 @@ export async function resolveScope(
 	}
 	if (!chatId || !/^[a-f0-9-]{36}$/i.test(chatId))
 		throw new CliError("Use a chat ID returned by yello chats list.", "invalid_arguments");
-	for (let page = 1; page <= 100; page++) {
+	for (let page = 1; ; page++) {
 		const result = await runtime.api.chats({ page, pageSize: 100 });
 		const chat = result.data.find((row) => row.id === chatId);
 		if (chat) {
@@ -317,7 +317,12 @@ export const enable = define({
 			await withBindingRuntime(config, async (runtime) => {
 				if (runtime.agent.id !== config.agentId || runtime.authAgentId !== config.authAgentId)
 					throw new CliError("The saved Yello identity changed. Create a new connection.", "identity_mismatch");
-				await runtime.api.events(config.scope, undefined, config.source);
+				await runtime.api.events(
+					config.scope,
+					store.get(config.name).journal.nextSeqNum,
+					config.source,
+					config.remote ? bindRemoteRoute(store, config, runtime) : undefined,
+				);
 				await ensureRemoteRoute(store, config.name, runtime);
 			});
 			store.setEnabled(values.name, true);
@@ -373,7 +378,7 @@ export const resolveConnection = define({
 				throw new CliError("Pause this connection before resolving its checkpoint.", "codex_pause_required");
 			release = store.lease(config);
 			if (values["reset-cursor"] || values.from !== undefined) {
-				journal.nextSeqNum = await recoverPosition(config, values.from);
+				journal.nextSeqNum = await recoverPosition(store, config, values.from);
 				journal.pending = null;
 			} else {
 				if (!journal.pending) throw new CliError("This connection has no pending batch.", "codex_no_pending_batch");
@@ -423,8 +428,9 @@ function connectApprovalArgs(config: WakeupBinding, from?: string) {
 	];
 }
 
-async function recoverPosition(config: WakeupBinding, from?: string) {
+async function recoverPosition(store: WakeupStore, config: WakeupBinding, from?: string) {
 	return withBindingRuntime(config, async (runtime) => {
+		const remote = config.remote ? bindRemoteRoute(store, config, runtime) : undefined;
 		const source = await runtime.api.eventSource(config.scope);
 		if (!sameSource(config.source, source.source))
 			throw new CliError(
@@ -432,8 +438,7 @@ async function recoverPosition(config: WakeupBinding, from?: string) {
 				"source_generation_mismatch",
 			);
 		const next = from === undefined ? source.tailNextSeqNum : parseReplayPosition(from);
-		if (config.remote) runtime.api.useEventRoute(config.remote, config.source);
-		await runtime.api.events(config.scope, next, config.source);
+		await runtime.api.events(config.scope, next, config.source, remote);
 		return next;
 	});
 }

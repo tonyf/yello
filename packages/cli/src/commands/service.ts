@@ -25,6 +25,7 @@ import {
 } from "@/lib/service/daemon";
 import { ensureRemoteRoute, publicBinding, saveApprovedRoute } from "@/lib/service/remote";
 import { assertSessionRoute } from "@/lib/service/sessions";
+import { recordWorkerFailure } from "@/lib/service/worker";
 
 const nameArg = { type: "positional", required: true, description: "Saved route name" } as const;
 const lifecycle = (name: string, description: string, action: () => Promise<unknown>) =>
@@ -137,16 +138,7 @@ const worker = define({
 					});
 			});
 		} catch (error) {
-			const current = store.get(values.name);
-			current.journal.lastError = error instanceof CliError ? error.code : "service_worker_failed";
-			store.saveJournal(values.name, current.journal);
-			if (
-				error instanceof CliError &&
-				["event_route_conflict", "event_route_destination_mismatch", "event_route_disconnected"].includes(
-					error.code,
-				)
-			)
-				store.setEnabled(values.name, false);
+			recordWorkerFailure(store, values.name, error);
 			throw error;
 		} finally {
 			store.close();

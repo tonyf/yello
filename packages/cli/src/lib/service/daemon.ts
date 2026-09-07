@@ -218,13 +218,29 @@ export async function installService() {
 		os === "darwin"
 			? join(homedir(), "Library", "LaunchAgents", "sh.yello.service.plist")
 			: join(homedir(), ".config", "systemd", "user", "yello.service");
+	await installServiceManifest(destination, manifest, () => configureService(os, destination));
+	return { installed: true, path: destination };
+}
+
+export async function installServiceManifest(destination: string, manifest: string, setup: () => Promise<void>) {
 	mkdirSync(resolve(destination, ".."), { recursive: true });
-	if (existsSync(destination) && (await Bun.file(destination).text()) !== manifest)
+	const existed = existsSync(destination);
+	if (existed && (await Bun.file(destination).text()) !== manifest)
 		throw new CliError(
 			"An existing Yello service installation uses different settings. Uninstall it before installing this executable.",
 			"service_install_exists",
 		);
-	writeFileSync(destination, manifest, { mode: 0o600 });
+	if (!existed) writeFileSync(destination, manifest, { mode: 0o600, flag: "wx" });
+	try {
+		await setup();
+	} catch (error) {
+		if (!existed && existsSync(destination) && (await Bun.file(destination).text()) === manifest)
+			unlinkSync(destination);
+		throw error;
+	}
+}
+
+async function configureService(os: string, destination: string) {
 	await stopService();
 	if (os === "darwin") {
 		const domain = `gui/${process.getuid?.()}`;
@@ -238,7 +254,6 @@ export async function installService() {
 		await manager(["systemctl", "--user", "daemon-reload"]);
 		await manager(["systemctl", "--user", "enable", "--now", "yello.service"]);
 	}
-	return { installed: true, path: destination };
 }
 export async function uninstallService() {
 	const os = platform();

@@ -1,13 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
+import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import { acknowledgeClaude, claimClaudeBatch, runClaudeCollector } from "./claude";
-import { installManifest } from "./daemon";
+import { installManifest, installServiceManifest } from "./daemon";
+import { recordWorkerFailure } from "./worker";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -42,6 +44,63 @@ const config: WakeupBinding = {
 	approvedAt: "now",
 	sessionKey: "claude:session-one",
 };
+
+test.each([
+	"launchctl bootstrap",
+	"systemctl daemon-reload",
+	"systemctl enable",
+])("rolls back a new manifest after %s fails", async (command) => {
+	const path = join(temp(), "service.conf");
+	const setup = async () => {
+		expect(readFileSync(path, "utf8")).toBe("manifest");
+		throw new Error(command);
+	};
+	await expect(installServiceManifest(path, "manifest", setup)).rejects.toThrow(command);
+	expect(existsSync(path)).toBe(false);
+	writeFileSync(path, "manifest");
+	await expect(installServiceManifest(path, "manifest", setup)).rejects.toThrow(command);
+	expect(readFileSync(path, "utf8")).toBe("manifest");
+});
+
+test.each([
+	"session_route_changed",
+	"session_not_found",
+	"source_generation_mismatch",
+	"identity_mismatch",
+	"cursor_expired",
+])("pauses terminal worker error %s without altering its checkpoint", (code) => {
+	const store = new WakeupStore(temp());
+	try {
+		store.create(config, "7");
+		store.finalizeRoute(config.name, config.source, "7");
+		recordWorkerFailure(store, config.name, new CliError("Repair needed", code));
+		expect(store.get(config.name)).toMatchObject({
+			config: { enabled: false },
+			journal: { lastError: code, nextSeqNum: "7" },
+		});
+	} finally {
+		store.close();
+	}
+});
+
+test("keeps temporary network, rate-limit, and occupied-lease failures eligible for retry", () => {
+	const store = new WakeupStore(temp());
+	try {
+		store.create(config, "0");
+		store.finalizeRoute(config.name, config.source, "0");
+		for (const error of [
+			new TypeError("offline"),
+			new CliError("busy", "http_429", 429),
+			new CliError("offline", "http_503", 503),
+			new CliError("busy", "codex_bridge_running"),
+		]) {
+			recordWorkerFailure(store, config.name, error);
+			expect(store.get(config.name).config.enabled).toBe(true);
+		}
+	} finally {
+		store.close();
+	}
+});
 
 test("route conflicts preserve existing consent, including when enabling a paused duplicate", () => {
 	const store = new WakeupStore(temp());

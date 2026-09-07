@@ -1,53 +1,27 @@
-import type { AgentEvent, AgentEventPage } from "@yellobook/server/events";
-import {
-	compareSeqNum,
-	SeqNumSchema,
-	SourceDescriptorSchema,
-	type SourcePosition,
-	sameSource,
-} from "@yellobook/server/streams";
+import { type AgentEvent, type AgentEventPage, AgentEventPageSchema } from "@yellobook/server/events";
+import { compareSeqNum, type SourcePosition, sameSource } from "@yellobook/server/streams";
 import { CliError } from "@/lib/json-output";
 
 export type { AgentEvent, AgentEventPage };
 export type EventScope = { chatId: string };
 
 export function parseEventPage(value: unknown): AgentEventPage {
-	const p = value as AgentEventPage | null;
-	if (
-		!p ||
-		p.version !== 2 ||
-		!SourceDescriptorSchema.safeParse(p.source).success ||
-		!Array.isArray(p.events) ||
-		p.events.length > 100 ||
-		!SeqNumSchema.safeParse(p.fromSeqNum).success ||
-		!SeqNumSchema.safeParse(p.nextSeqNum).success ||
-		compareSeqNum(p.fromSeqNum, p.nextSeqNum) > 0 ||
-		typeof p.hasMore !== "boolean"
-	)
-		throw invalid();
+	const parsed = AgentEventPageSchema.safeParse(value);
+	if (!parsed.success) throw invalid();
+	const page = parsed.data;
+	if (compareSeqNum(page.fromSeqNum, page.nextSeqNum) > 0) throw invalid();
 	let previous: string | undefined;
-	for (const e of p.events) {
+	for (const event of page.events) {
 		if (
-			!e ||
-			!SeqNumSchema.safeParse(e.seqNum).success ||
-			(previous !== undefined && compareSeqNum(e.seqNum, previous) <= 0) ||
-			compareSeqNum(e.seqNum, p.fromSeqNum) < 0 ||
-			compareSeqNum(e.seqNum, p.nextSeqNum) >= 0 ||
-			typeof e.eventId !== "string" ||
-			!e.eventId ||
-			e.kind !== "chat.message" ||
-			typeof e.createdAt !== "string" ||
-			!Number.isFinite(Date.parse(e.createdAt))
+			(previous !== undefined && compareSeqNum(event.seqNum, previous) <= 0) ||
+			compareSeqNum(event.seqNum, page.fromSeqNum) < 0 ||
+			compareSeqNum(event.seqNum, page.nextSeqNum) >= 0
 		)
 			throw invalid();
-		assertEventSource(e, p.source);
-		previous = e.seqNum;
+		if (event.chatId !== page.source.id || event.messageSeqNum !== event.seqNum) throw invalid();
+		previous = event.seqNum;
 	}
-	return p;
-}
-
-function assertEventSource(e: AgentEvent, source: AgentEventPage["source"]) {
-	if (e.kind !== "chat.message" || e.chatId !== source.id || e.messageSeqNum !== e.seqNum) throw invalid();
+	return page;
 }
 
 function invalid() {

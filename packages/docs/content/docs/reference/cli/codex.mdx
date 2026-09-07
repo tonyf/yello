@@ -14,7 +14,7 @@ yello codex enable <name> [--allow-wakeups]
 yello codex resolve <name> (--delivered|--retry|--reset-cursor)
 ```
 
-All commands accept `--pretty` and `--no-pretty`. Connect uses the selected agent identity. Run and enable use the saved identity and server; a conflicting explicit identity is rejected.
+All commands except `session-start` accept `--pretty` and `--no-pretty`. `session-start` uses the Codex hook JSON contract. Connect uses the selected agent identity. Run and enable use the saved identity and server; a conflicting explicit identity is rejected.
 
 | Option | Behavior |
 | --- | --- |

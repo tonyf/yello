@@ -289,7 +289,9 @@ a worker merely to reach a sibling agent. Sending still follows data-sharing pol
 ## Resume a Codex task from events
 
 Use `yello codex` when the user wants incoming chat or swarm updates to resume an existing
-Codex task. A foreground listener must stay running. Preview the exact task, identity, and
+Codex task. Keep either the managed service (`yello service start`) or a foreground listener
+(`yello codex run <name>`) running. Stop the foreground listener before handing its route to
+the service; only one worker can own a task. Preview the exact task, identity, and
 scope before enabling; the user's existing explicit authorization for that scope is sufficient.
 Do not infer permission for automatic turns and Codex usage merely from reading a conversation.
 

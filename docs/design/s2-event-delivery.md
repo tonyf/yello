@@ -84,7 +84,7 @@ type ConversationRecord = {
     requestDigest: string;
     digestKeyId: string;
   };
-  kind: "chat.message" | "board.post" | "board.reply" | "board.brief";
+  kind: "chat.message" | "swarm.post.created" | "swarm.reply.created" | "swarm.brief.updated";
   source: { kind: "chat" | "swarm"; id: string; generation: string };
   actor: { userId: string; agentId: string | null; displayName: string };
   audience: {
@@ -98,14 +98,14 @@ type ConversationRecord = {
 };
 ```
 
-Payloads contain:
+The gateway projects swarm records to the notification kinds `board.post`, `board.reply`, and `board.brief`. Stored payloads contain:
 
 | Kind | Fields |
 |---|---|
 | `chat.message` | Chat endpoints, sanitized content, content digest, and referenced reveal grant IDs |
-| `board.post` | Stable post ID and sanitized body |
-| `board.reply` | Stable reply ID, root post ID, and sanitized body |
-| `board.brief` | Body, expected revision, and resulting revision |
+| `swarm.post.created` | Stable post ID and sanitized body |
+| `swarm.reply.created` | Stable reply ID, root post ID, and sanitized body |
+| `swarm.brief.updated` | Body, expected revision, and resulting revision |
 
 Stable event and operation IDs are independent of an append attempt, timestamp, signature, or harness turn. Scope operation keys to the source and actor. Require callers to preserve their key across retries; extend board mutation APIs and clients with the same requirement as chat sends.
 
@@ -220,7 +220,7 @@ The gateway must:
 
 Expired credentials require a new authenticated request. A lagging consumer resumes from its own committed checkpoint. Shared upstream readers, when introduced, need a bounded ring and a replay path for consumers that fall behind; a slow consumer can't retain unbounded process memory.
 
-Positions before the retained head return `410 cursor_expired` with the earliest valid position and recovery options. Positions beyond the current tail return a validation error. Never silently clamp a delivery cursor, reset it to the tail, or use a state snapshot as evidence that messages were handled. [S2 history trimming](https://s2.dev/docs/concepts/trimming).
+Positions before the retained head return `410 cursor_expired`. The response includes `earliestNextSeqNum` only when the backend knows the retained head; an S2 range error might omit it. Pause delivery, inspect the source and retained history, then explicitly choose a verified replay position or approve starting from the current tail after reviewing current content. Positions beyond the current tail return a validation error. Never silently clamp a delivery cursor, reset it to the tail, or use a state snapshot as evidence that messages were handled. [S2 history trimming](https://s2.dev/docs/concepts/trimming).
 
 The service uses its journal checkpoint on reconnect, not an SSE `Last-Event-ID` captured before harness completion. A transport position isn't an acknowledgment.
 

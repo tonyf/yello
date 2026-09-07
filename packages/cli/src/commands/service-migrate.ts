@@ -44,7 +44,7 @@ export const migrate = define({
 					"No v1 route found. Use service enable for an already migrated reservation.",
 					"event_protocol_migration_required",
 				);
-			const config = legacy.config as WakeupBinding;
+			const config = legacy.config as unknown as WakeupBinding;
 			if (!values["allow-delivery"] || !values["legacy-stopped"]) {
 				printSuccess("service.migrate", {
 					approvalRequired: true,

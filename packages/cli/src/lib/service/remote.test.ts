@@ -11,6 +11,7 @@ import {
 	assertRemoteDestination,
 	bindRemoteRoute,
 	ensureRemoteRoute,
+	prepareRouteEnable,
 	publicBinding,
 	saveApprovedRoute,
 } from "./remote";
@@ -79,7 +80,21 @@ test("a failed registration preserves its destination credential for an idempote
 		});
 		await expect(saveApprovedRoute(store, config, "3", rt)).rejects.toThrow("Lost response");
 		expect(store.get(config.name).config.enabled).toBe(false);
-		await ensureRemoteRoute(store, config.name, rt);
+		rt.api.events = async (_scope, after, _source, remote) => {
+			expect(attempts).toHaveLength(2);
+			expect(store.get(config.name).journal.routeRegistered).toBe(true);
+			expect(after).toBe("3");
+			expect(remote?.id).toBe(attempts[0]?.id);
+			return {
+				version: 2,
+				source: config.source,
+				fromSeqNum: after ?? "3",
+				nextSeqNum: after ?? "3",
+				events: [],
+				hasMore: false,
+			};
+		};
+		await prepareRouteEnable(store, config.name, rt);
 		expect(attempts).toHaveLength(2);
 		expect(attempts[1]).toEqual(attempts[0]);
 		expect(bindRemoteRoute(store, store.get(config.name).config, rt).id).toBe(attempts[0]?.id);

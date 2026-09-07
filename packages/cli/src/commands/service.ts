@@ -167,6 +167,7 @@ export default defineGroup({
 					printSuccess("service.status", {
 						service: (await serviceRequest()) ?? { running: false },
 						hostId: store.hostId(),
+						invalidRoutes: store.invalidBindings(),
 						legacyRoutes: store.legacyBindings().map((row) => ({
 							name: row.name,
 							version: row.config.version,

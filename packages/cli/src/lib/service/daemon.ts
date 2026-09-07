@@ -42,13 +42,17 @@ export async function serviceRequest(path = "/health", method = "GET") {
 		return null;
 	}
 }
-export async function startService() {
-	const current = await serviceRequest();
+export async function startService(
+	options: { request?: typeof serviceRequest; checkInstallation?: () => Promise<void> } = {},
+) {
+	await (options.checkInstallation ?? checkCurrentInstallation)();
+	const request = options.request ?? serviceRequest;
+	const current = await request();
 	if (current) return current;
 	if (!(await startInstalledService())) spawnDetachedService();
 	for (let attempt = 0; attempt < 50; attempt++) {
 		await Bun.sleep(100);
-		const result = await serviceRequest();
+		const result = await request();
 		if (result) return result;
 	}
 	throw new CliError(
@@ -80,6 +84,16 @@ function installationPath(os: string) {
 	return os === "darwin"
 		? join(homedir(), "Library", "LaunchAgents", "sh.yello.service.plist")
 		: join(homedir(), ".config", "systemd", "user", "yello.service");
+}
+async function checkCurrentInstallation() {
+	const os = platform();
+	if (!["darwin", "linux"].includes(os)) return;
+	const path = installationPath(os);
+	if (existsSync(path))
+		await assertInstallationMatches(
+			path,
+			installManifest(os, [...cliInvocation(), "service", "run"], configDirectory()),
+		);
 }
 async function startInstalledService() {
 	const os = platform();
@@ -186,7 +200,12 @@ export async function runService() {
 					return Response.json({ running: false });
 				}
 				if (path === "/health" && request.method === "GET")
-					return Response.json({ running: true, pid: process.pid, workers: [...workers.keys()] });
+					return Response.json({
+						running: true,
+						pid: process.pid,
+						workers: [...workers.keys()],
+						invalidRoutes: store.invalidBindings(),
+					});
 				return new Response("Not found", { status: 404 });
 			},
 		});
@@ -244,11 +263,17 @@ function xml(value: string) {
 function unitQuote(value: string) {
 	return `"${value.replaceAll("%", "%%").replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n")}"`;
 }
+function unitOutputPath(value: string) {
+	if (/[\r\n]/.test(value)) throw new CliError("Service log paths cannot contain newlines.", "invalid_arguments");
+	// StandardOutput parses a literal path after append:, rather than a quoted argument list.
+	return value.replaceAll("%", "%%");
+}
 export function installManifest(os: string, args: string[], directory: string) {
+	const logPath = join(directory, "service", "service.log");
 	if (os === "darwin")
-		return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>sh.yello.service</string><key>ProgramArguments</key><array>${args.map((arg) => `<string>${xml(arg)}</string>`).join("")}</array><key>EnvironmentVariables</key><dict><key>YELLO_CONFIG_DIR</key><string>${xml(directory)}</string></dict><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>\n`;
+		return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>Label</key><string>sh.yello.service</string><key>ProgramArguments</key><array>${args.map((arg) => `<string>${xml(arg)}</string>`).join("")}</array><key>EnvironmentVariables</key><dict><key>YELLO_CONFIG_DIR</key><string>${xml(directory)}</string></dict><key>StandardOutPath</key><string>${xml(logPath)}</string><key>StandardErrorPath</key><string>${xml(logPath)}</string><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>\n`;
 	if (os === "linux")
-		return `[Unit]\nDescription=Yello event delivery service\n[Service]\nExecStart=${args.map((arg) => unitQuote(arg.replaceAll("$", "$$"))).join(" ")}\nEnvironment=${unitQuote(`YELLO_CONFIG_DIR=${directory}`)}\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n`;
+		return `[Unit]\nDescription=Yello event delivery service\n[Service]\nExecStart=${args.map((arg) => unitQuote(arg.replaceAll("$", "$$"))).join(" ")}\nEnvironment=${unitQuote(`YELLO_CONFIG_DIR=${directory}`)}\nStandardOutput=append:${unitOutputPath(logPath)}\nStandardError=append:${unitOutputPath(logPath)}\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n`;
 	throw new CliError(
 		"Service installation supports macOS and Linux. Use service run on other systems.",
 		"service_platform_unsupported",
@@ -264,6 +289,7 @@ async function manager(args: string[]) {
 		);
 }
 export async function installService() {
+	serviceDirectory();
 	const os = platform();
 	const directory = resolve(process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello"));
 	const manifest = installManifest(os, [...cliInvocation(), "service", "run"], directory);
@@ -300,9 +326,21 @@ export async function installServiceManifest(
 	try {
 		await setup();
 	} catch (error) {
-		if (!existed && rollback) await rollback();
-		if (!existed && existsSync(destination) && (await Bun.file(destination).text()) === manifest)
-			unlinkSync(destination);
+		const cleanupErrors: unknown[] = [];
+		try {
+			if (!existed && rollback) await rollback();
+		} catch (failure) {
+			cleanupErrors.push(failure);
+		}
+		try {
+			if (!existed) await removeMatchingManifest(destination, manifest);
+		} catch (failure) {
+			cleanupErrors.push(failure);
+		}
+		if (cleanupErrors.length) {
+			const errors = [error, ...cleanupErrors];
+			throw new AggregateError(errors, `Service setup and cleanup failed: ${errors.map(errorMessage).join("; ")}`);
+		}
 		throw error;
 	}
 }
@@ -346,4 +384,12 @@ export async function uninstallService() {
 
 function removeSocket(socket: string) {
 	if (existsSync(socket)) unlinkSync(socket);
+}
+
+function errorMessage(error: unknown) {
+	return error instanceof Error ? error.message : String(error);
+}
+
+async function removeMatchingManifest(path: string, manifest: string) {
+	if (existsSync(path) && (await Bun.file(path).text()) === manifest) unlinkSync(path);
 }

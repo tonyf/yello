@@ -219,20 +219,42 @@ export class WakeupStore {
 		return { config, journal };
 	}
 	list() {
-		return this.db
-			.query<{ name: string }, []>(
-				"SELECT name FROM bindings WHERE json_extract(config, '$.version') = 2 ORDER BY name",
-			)
-			.all()
-			.map(({ name }) => this.get(name));
+		return this.scanBindings().connections;
 	}
 	legacyBindings() {
-		return this.db
+		return this.scanBindings().legacy;
+	}
+	invalidBindings() {
+		return this.scanBindings().invalid;
+	}
+	private scanBindings() {
+		const connections: Array<{ config: WakeupBinding; journal: WakeupJournal }> = [];
+		const legacy: Array<{ name: string; config: { version: 1 }; journal: { pending?: unknown; cursor?: unknown } }> =
+			[];
+		const invalid: Array<{ name: string; error: string; message: string }> = [];
+		const rows = this.db
 			.query<{ name: string; config: string; journal: string }, []>(
-				"SELECT name, config, journal FROM bindings WHERE json_extract(config, '$.version') != 2 ORDER BY name",
+				"SELECT name, config, journal FROM bindings ORDER BY name",
 			)
-			.all()
-			.map((row) => ({ name: row.name, config: JSON.parse(row.config), journal: JSON.parse(row.journal) }));
+			.all();
+		for (const row of rows) {
+			try {
+				const config = JSON.parse(row.config);
+				if (config?.version === 1) {
+					const journal = JSON.parse(row.journal);
+					if (!journal || typeof journal !== "object") throw new Error("Invalid legacy journal");
+					legacy.push({ name: row.name, config, journal });
+				} else connections.push(this.get(row.name));
+			} catch (error) {
+				invalid.push({
+					name: row.name,
+					error: error instanceof CliError ? error.code : "codex_state_invalid",
+					message:
+						"This route is excluded from delivery because its saved state is invalid. Its configuration and journal are preserved for repair.",
+				});
+			}
+		}
+		return { connections, legacy, invalid };
 	}
 	migrateLegacy(name: string, source: SourceDescriptor, from: SeqNum, replayPending: boolean) {
 		SourceDescriptorSchema.parse(source);

@@ -121,3 +121,10 @@ export function publicBinding(config: WakeupBinding) {
 			: null,
 	};
 }
+
+/** Finish an interrupted reservation before using its destination credential for authorization. */
+export async function prepareRouteEnable(store: WakeupStore, name: string, runtime: AgentRuntime) {
+	await ensureRemoteRoute(store, name, runtime);
+	const { config, journal } = store.get(name);
+	await runtime.api.events(config.scope, journal.nextSeqNum, config.source, bindRemoteRoute(store, config, runtime));
+}

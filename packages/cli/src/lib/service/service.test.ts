@@ -13,6 +13,7 @@ import {
 	assertInstallationMatches,
 	installManifest,
 	installServiceManifest,
+	startService,
 	stopService,
 	waitForServiceHealth,
 } from "./daemon";
@@ -227,12 +228,31 @@ test("real daemon start is idempotent and stop removes its socket", async () => 
 		expect(await child.exited, `${stdout} ${stderr}`).toBe(0);
 		return JSON.parse(stdout).data;
 	}
+	const saved = new WakeupStore(join(directory, "codex"));
+	saved.create({ ...config, enabled: false }, "0");
+	saved.close();
+	const raw = new Database(join(directory, "codex", "wakeups.sqlite"));
+	const badConfig = JSON.stringify({ ...config, name: "broken" });
+	const badJournal = '{"nextSeqNum":"not-a-position"}';
+	raw.query("INSERT INTO bindings VALUES (?,?,?)").run("broken", badConfig, badJournal);
+	raw.query("INSERT INTO bindings VALUES (?,?,?)").run("malformed", "{broken", "{broken");
+	raw.close();
+
 	try {
 		const first = await cli("start");
 		const second = await cli("start");
 		expect(first.running).toBe(true);
 		expect(second.pid).toBe(first.pid);
-		expect((await cli("status")).service.running).toBe(true);
+		const status = await cli("status");
+		expect(status.service.running).toBe(true);
+		expect(status.invalidRoutes.map((row: { name: string }) => row.name)).toEqual(["broken", "malformed"]);
+		expect(status.routes.map((row: { name: string }) => row.name)).toEqual([config.name]);
+		const preserved = new Database(join(directory, "codex", "wakeups.sqlite"));
+		expect(preserved.query("SELECT config,journal FROM bindings WHERE name = ?").get("broken")).toEqual({
+			config: badConfig,
+			journal: badJournal,
+		});
+		preserved.close();
 		await cli("stop");
 		expect((await cli("status")).service.running).toBe(false);
 	} finally {
@@ -396,4 +416,53 @@ test("service aliases identify their command and pretty status exposes legacy mi
 	} finally {
 		store.close();
 	}
+});
+
+test("validates an existing installation even when its control socket is healthy", async () => {
+	let requested = false;
+	await expect(
+		startService({
+			request: async () => {
+				requested = true;
+				return { running: true, pid: 1, workers: [] };
+			},
+			checkInstallation: async () => {
+				throw new CliError("Different executable", "service_install_exists");
+			},
+		}),
+	).rejects.toMatchObject({ code: "service_install_exists" });
+	expect(requested).toBe(false);
+});
+test("removes a failed new manifest even when manager rollback fails, preserving both errors", async () => {
+	const path = join(temp(), "service.conf");
+	const setupError = new Error("setup failed"),
+		cleanupError = new Error("rollback failed");
+	try {
+		await installServiceManifest(
+			path,
+			"manifest",
+			async () => {
+				throw setupError;
+			},
+			async () => {
+				throw cleanupError;
+			},
+		);
+		throw new Error("Expected failure");
+	} catch (error) {
+		expect(error).toBeInstanceOf(AggregateError);
+		expect((error as AggregateError).errors).toEqual([setupError, cleanupError]);
+		expect((error as Error).message).toContain("setup failed");
+		expect((error as Error).message).toContain("rollback failed");
+	}
+	expect(existsSync(path)).toBe(false);
+});
+test("installed managers route stdout and stderr to the advertised service log", () => {
+	const directory = "/tmp/config & 100% space";
+	const mac = installManifest("darwin", ["/bin/yello"], directory);
+	expect(mac).toContain("<key>StandardOutPath</key><string>/tmp/config &amp; 100% space/service/service.log</string>");
+	expect(mac).toContain("<key>StandardErrorPath</key>");
+	const linux = installManifest("linux", ["/bin/yello"], directory);
+	expect(linux).toContain("StandardOutput=append:/tmp/config & 100%% space/service/service.log\n");
+	expect(linux).toContain("StandardError=append:/tmp/config & 100%% space/service/service.log\n");
 });

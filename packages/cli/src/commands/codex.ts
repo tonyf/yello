@@ -12,7 +12,7 @@ import { selectAgent, selectedAgentHandle } from "@/lib/identity";
 import { CliError, event, prettyArg, printLine, printSuccess } from "@/lib/json-output";
 import { recoveryCommand } from "@/lib/recovery-command";
 import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
-import { bindRemoteRoute, ensureRemoteRoute, saveApprovedRoute } from "@/lib/service/remote";
+import { bindRemoteRoute, ensureRemoteRoute, prepareRouteEnable, saveApprovedRoute } from "@/lib/service/remote";
 
 const nameArg = {
 	type: "positional",
@@ -253,6 +253,7 @@ const status = define({
 					: null,
 				lastError: journal.lastError ?? null,
 			}));
+			const invalidRoutes = store.invalidBindings();
 			const legacyRoutes = store
 				.legacyBindings()
 				.map((row) => ({ name: row.name, migrationRequired: true, pending: Boolean(row.journal.pending) }));
@@ -261,9 +262,10 @@ const status = define({
 				{
 					connections,
 					legacyRoutes,
+					invalidRoutes,
 				},
 				values.pretty,
-				connections.length || legacyRoutes.length
+				connections.length || legacyRoutes.length || invalidRoutes.length
 					? connections
 							.map(
 								(c) =>
@@ -272,7 +274,13 @@ const status = define({
 							.concat(
 								legacyRoutes.map(
 									(row) =>
-										`${row.name}: migration required${row.pending ? " · pending batch" : ""}. Run yello service migrate ${row.name} to review recovery options.`,
+										`${row.name}: migration required${row.pending ? " · pending batch" : ""}. Run yello service migrate --help to review the required recovery arguments.`,
+								),
+							)
+							.concat(
+								invalidRoutes.map(
+									(row) =>
+										`${row.name}: excluded from delivery · ${row.error}. Saved state preserved for repair.`,
 								),
 							)
 							.join("\n")
@@ -327,13 +335,7 @@ export const enableCommand = (namespace: "codex" | "service" = "codex") =>
 				await withBindingRuntime(config, async (runtime) => {
 					if (runtime.agent.id !== config.agentId || runtime.authAgentId !== config.authAgentId)
 						throw new CliError("The saved Yello identity changed. Create a new connection.", "identity_mismatch");
-					await runtime.api.events(
-						config.scope,
-						store.get(config.name).journal.nextSeqNum,
-						config.source,
-						config.remote ? bindRemoteRoute(store, config, runtime) : undefined,
-					);
-					await ensureRemoteRoute(store, config.name, runtime);
+					await prepareRouteEnable(store, config.name, runtime);
 				});
 				store.setEnabled(values.name, true);
 				output(

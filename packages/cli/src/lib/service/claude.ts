@@ -43,6 +43,7 @@ async function collectPage(
 			journal.nextSeqNum,
 			AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
 			config.source,
+			config.remote,
 		)) {
 			if (signal.aborted || !store.get(config.name).config.enabled) break;
 			journal.pending = prepareEventBatch(journal, page, config.source);
@@ -76,6 +77,14 @@ export function claimClaudeBatch(store: WakeupStore, name: string) {
 	});
 }
 
+export async function claimAuthorizedClaudeBatch(store: WakeupStore, config: WakeupBinding, runtime: AgentRuntime) {
+	const remote = bindRemoteRoute(store, config, runtime);
+	const { journal } = store.get(config.name);
+	await runtime.api.events(config.scope, journal.nextSeqNum, config.source, remote);
+	// Re-read after network awaits; acknowledgment or pause may have changed the batch.
+	return claimClaudeBatch(store, config.name);
+}
+
 export async function drainClaude(sessionId: string, cwd: string) {
 	const session = recordSession("claude", sessionId, cwd);
 	if (!session) return "";
@@ -97,12 +106,7 @@ export async function drainClaude(sessionId: string, cwd: string) {
 			const outputs: string[] = [];
 			for (const { config } of candidates) {
 				assertSessionRoute(config, session);
-				if (runtime.agent.id !== config.agentId || runtime.authAgentId !== config.authAgentId)
-					throw new CliError("Route identity mismatch.", "identity_mismatch");
-				bindRemoteRoute(store, config, runtime);
-				await runtime.api.events(config.scope, undefined, config.source);
-				// Read again after network awaits; ack/pause may have changed the journal.
-				const batch = claimClaudeBatch(store, config.name);
+				const batch = await claimAuthorizedClaudeBatch(store, config, runtime);
 				if (!batch) continue;
 				outputs.push(
 					`${wakeupOutput(config, batch)}\nAfter reading and handling this batch, acknowledge it with yello service acknowledge ${config.name} --batch ${batch.batchId}. Acknowledgment only advances the delivery checkpoint. Until acknowledged, this batch can be delivered again.`,

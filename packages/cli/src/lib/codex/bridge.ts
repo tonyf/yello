@@ -226,7 +226,7 @@ async function prepareDispatch(state: BridgeState, client: CodexClient, batch: W
 	const self = await runtime.api.self();
 	if (self.id !== config.agentId || self.agentAuthId !== config.authAgentId)
 		throw new CliError("The Yello identity changed. Reconnect before resuming this task.", "identity_mismatch");
-	await runtime.api.events(config.scope, journal.nextSeqNum, config.source);
+	await runtime.api.events(config.scope, journal.nextSeqNum, config.source, config.remote);
 	if (signal.aborted || !store.get(name).config.enabled) return;
 	await dispatchBatch(state, client, batch);
 }
@@ -248,16 +248,20 @@ async function dispatchBatch(state: BridgeState, client: CodexClient, batch: Wak
 		batch.turnId = result.turn.id;
 		batch.phase = "accepted";
 		store.saveJournal(name, journal);
+	} catch (error) {
+		batch.phase = error instanceof CodexRpcError ? "prepared" : "uncertain";
+		store.saveJournal(name, journal);
+		throw error;
+	}
+	try {
 		await emit("codex.wakeup", {
 			connection: name,
 			task: config.taskTitle,
 			batchId: batch.batchId,
 			eventCount: batch.events.length,
 		});
-	} catch (error) {
-		batch.phase = error instanceof CodexRpcError ? "prepared" : "uncertain";
-		store.saveJournal(name, journal);
-		throw error;
+	} catch {
+		// Reporting is observational; the durable Codex receipt remains accepted.
 	}
 }
 
@@ -317,6 +321,7 @@ async function receiveBatch(options: BridgeOptions, config: WakeupBinding, journ
 			journal.nextSeqNum,
 			signal,
 			config.source,
+			config.remote,
 		)) {
 			const batch = prepareEventBatch(journal, page, config.source);
 			if (batch) {

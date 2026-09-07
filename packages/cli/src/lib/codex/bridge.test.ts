@@ -75,6 +75,7 @@ function harness() {
 	let failBeforeAccept = false;
 	let denyAccess = false;
 	let firstActive = false;
+	let failWakeupReport = false;
 	const client = {
 		listeners: new Set(),
 		initialize: async () => {},
@@ -128,6 +129,10 @@ function harness() {
 			pollMs: 1,
 			cooldownMs: 0,
 			emit: async (type) => {
+				if (type === "codex.wakeup" && failWakeupReport) {
+					expect(store.get(config.name).journal.pending?.phase).toBe("accepted");
+					throw new Error("Status output unavailable");
+				}
 				if (type === "codex.completed") signal.abort();
 			},
 		});
@@ -140,6 +145,9 @@ function harness() {
 		run,
 		runtime,
 		client,
+		failWakeupReport: () => {
+			failWakeupReport = true;
+		},
 		loseResponse: () => {
 			loseResponse = true;
 		},
@@ -156,6 +164,20 @@ function harness() {
 }
 
 describe("Codex event bridge", () => {
+	test("completes an accepted turn when wakeup status output fails", async () => {
+		const h = harness();
+		h.failWakeupReport();
+		try {
+			await h.run();
+			expect(h.calls.map((call) => call.method)).toEqual(["turn/start"]);
+			expect(h.store.get(config.name)).toMatchObject({
+				config: { enabled: true },
+				journal: { nextSeqNum: "1", pending: null },
+			});
+		} finally {
+			h.store.close();
+		}
+	});
 	test("backs off after clean stream EOF and reconnects from the saved cursor", async () => {
 		const h = harness();
 		const cursors: string[] = [];

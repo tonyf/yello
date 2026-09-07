@@ -81,7 +81,7 @@ Add these commands and semantics:
 | `yello --as <owner/agent> ...` | Use that identity for one command. Leave the session assignment and receiver unchanged. |
 
 Keep receiver-level status and batch recovery commands for diagnosis. Route
-delivery enable, disable, and resume through the same assignment service so they
+delivery disable and resume through the same assignment service so they
 can't establish an independent identity selection. Disabled assignments stay
 paused across repeated setup, restart, and resume.
 

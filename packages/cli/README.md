@@ -140,7 +140,6 @@ yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 yello native install --harness <codex|claude> [--config <path>]
 yello native hook --harness <codex|claude>
 yello native channel
-yello delivery enable [--harness <codex|claude>] [--session <native-id>] [--socket <path>] [--replay]
 yello delivery status [--receiver <id>]
 yello delivery disable --receiver <id>
 yello delivery resume --receiver <id>
@@ -149,7 +148,6 @@ yello delivery ack --receiver <id> --batch <id> --revision <revision> [--connect
 yello delivery reply --receiver <id> --batch <id> --revision <revision> --message <text>
 yello delivery resolve --receiver <id> --batch <id> --action <received|retry>
 yello delivery run --receiver <id>
-yello delivery channel --receiver <id>
 
 yello onboard
 yello skill install
@@ -193,8 +191,8 @@ supported agent and installation scope. `yello skill show` prints raw Markdown. 
 Machine-readable stdout never contains ANSI styling or diagnostic logs.
 
 Delivery management commands emit JSON. `delivery run` has no stdout output.
-`native hook` reads and writes the harness hook protocol. `native channel` and
-the legacy `delivery channel` reserve stdout for MCP JSON-RPC and are launched by Claude.
+`native hook` reads and writes the harness hook protocol. `native channel` reserves
+stdout for MCP JSON-RPC and is launched by Claude.
 
 ## Native session delivery
 

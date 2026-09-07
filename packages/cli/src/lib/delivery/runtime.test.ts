@@ -6,6 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { DeliveryBatch } from "@yellobook/server/delivery-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { claudeContext } from "@/lib/session-context";
+import { SessionStore } from "@/lib/session-store";
 import { ReceiverStore } from "./store";
 import type { Endpoint, Receiver } from "./types";
 
@@ -97,7 +99,7 @@ async function fixture() {
 	const store = new ReceiverStore(join(root, "delivery", "receivers.sqlite"));
 	cleanup.push(() => store.close());
 	function receiver(sessionId: string, endpoint?: Endpoint) {
-		const config: Receiver = {
+		let config: Receiver = {
 			id: crypto.randomUUID(),
 			identityId,
 			runtimeId,
@@ -107,7 +109,18 @@ async function fixture() {
 			replay: false,
 			createdAt: Date.now(),
 		};
-		store.create(config);
+		if (config.endpoint.harness === "claude") {
+			const assignment = new SessionStore(store).select({
+				context: claudeContext(sessionId),
+				serverUrl,
+				identityId,
+				runtimeId,
+				handle: config.handle,
+				endpoint: config.endpoint,
+			});
+			if (!assignment.receiverId) throw new Error("Missing fixture receiver");
+			config = store.get(assignment.receiverId).receiver;
+		} else store.create(config);
 		store.discover(
 			config.id,
 			{ identityId, runtimeId, sources: [{ ...batch.source, position: "0" }], next: null },
@@ -134,12 +147,12 @@ async function connect(root: string, receiver: Receiver) {
 	const [command, ...args] = invocation();
 	const transport = new StdioClientTransport({
 		command,
-		args: [...args, "delivery", "channel", "--receiver", receiver.id],
+		args: [...args, "native", "channel"],
 		env: {
 			YELLO_CONFIG_DIR: root,
 			YELLO_SENTRY_DSN: "",
 			CLAUDE_CODE_SESSION_ID: receiver.endpoint.harness === "claude" ? receiver.endpoint.sessionId : "",
-			YELLO_SERVER_URL: "https://wrong-origin.test",
+			YELLO_SERVER_URL: receiver.serverUrl,
 			YELLO_AGENT: "wrong/identity",
 		},
 		stderr: "pipe",
@@ -155,7 +168,33 @@ async function connect(root: string, receiver: Receiver) {
 	};
 	cleanup.push(() => client.close());
 	await client.connect(transport);
-	return { client, events, stderr: () => stderr };
+	await until(() => events.length === 1);
+	const notification = events.shift();
+	if (!notification || !receiver.assignment) throw new Error("Missing assigned readiness probe");
+	const revision = receiver.assignment.revision;
+	const probe = JSON.parse(notification.content);
+	expect(probe.type).toBe("yello.probe");
+	expect(
+		await client.callTool({
+			name: "acknowledge_batch",
+			arguments: {
+				batchId: probe.batchId,
+				receiverId: receiver.id,
+				revision,
+				connectionGeneration: probe.connectionGeneration,
+			},
+		}),
+	).not.toHaveProperty("isError", true);
+	const call = (name: string, batchId: string) =>
+		client.callTool({
+			name,
+			arguments: {
+				batchId,
+				receiverId: receiver.id,
+				revision,
+			},
+		});
+	return { client, events, call, stderr: () => stderr };
 }
 async function until(check: () => boolean) {
 	const deadline = Date.now() + 5000;
@@ -174,20 +213,16 @@ test("two real MCP stdio workers share existing credentials with independent rec
 	const secondBatch = JSON.parse(b.events[0].content).batchId;
 	expect(firstBatch).not.toBe(secondBatch);
 	expect(f.store.pending(first.id)?.phase).not.toBe("prepared");
-	const read = await a.client.callTool({ name: "read_batch", arguments: { batchId: firstBatch } });
+	const read = await a.call("read_batch", firstBatch);
 	expect(read).not.toHaveProperty("isError", true);
 	expect(JSON.stringify(read)).toContain("A message for both receivers");
-	expect(await a.client.callTool({ name: "acknowledge_batch", arguments: { batchId: secondBatch } })).toMatchObject({
+	expect(await a.call("acknowledge_batch", secondBatch)).toMatchObject({
 		isError: true,
 	});
-	expect(
-		await a.client.callTool({ name: "acknowledge_batch", arguments: { batchId: firstBatch } }),
-	).not.toHaveProperty("isError", true);
+	expect(await a.call("acknowledge_batch", firstBatch)).not.toHaveProperty("isError", true);
 	expect(f.store.pending(first.id)).toBeNull();
 	expect(f.store.pending(second.id)?.id).toBe(secondBatch);
-	expect(
-		await a.client.callTool({ name: "acknowledge_batch", arguments: { batchId: firstBatch } }),
-	).not.toHaveProperty("isError", true);
+	expect(await a.call("acknowledge_batch", firstBatch)).not.toHaveProperty("isError", true);
 	await a.client.close();
 	await b.client.close();
 	await until(() => f.store.db.query("SELECT * FROM worker_lock").all().length === 0);
@@ -270,7 +305,7 @@ test("read tools reject replaced sources without fetching message bodies", async
 	await until(() => native.events.length === 1);
 	const batchId = JSON.parse(native.events[0].content).batchId;
 	f.replace();
-	expect(await native.client.callTool({ name: "read_batch", arguments: { batchId } })).toMatchObject({
+	expect(await native.call("read_batch", batchId)).toMatchObject({
 		isError: true,
 	});
 	expect(f.requests.some((path) => path.endsWith("/messages"))).toBe(false);

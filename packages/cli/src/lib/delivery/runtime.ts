@@ -1,10 +1,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { YelloApi } from "@/lib/api";
 import { createAgentAuthClient } from "@/lib/runtime";
-import { ClaudeAdapter } from "./claude";
 import { HttpDeliveryClient } from "./client";
 import { CodexAdapter } from "./codex";
 import { ReceiverEngine, runReceiver } from "./engine";
@@ -69,10 +67,11 @@ export async function readBatch(receiver: Receiver, pending: Pending) {
 	}
 }
 
-export async function serveReceiver(store: ReceiverStore, id: string, channel: boolean) {
+export async function serveReceiver(store: ReceiverStore, id: string) {
 	const { receiver, enabled } = store.get(id);
 	if (!enabled) throw new DeliveryFailure("Receiver is disabled. Resume it first.", "receiver_disabled", "stop");
-	validateHarness(receiver, channel);
+	if (receiver.endpoint.harness !== "codex")
+		throw new DeliveryFailure("Use native channel for Claude sessions.", "receiver_harness_mismatch", "stop");
 	const lock = store.acquire(id);
 	const abort = new AbortController();
 	const stop = () => abort.abort();
@@ -83,28 +82,7 @@ export async function serveReceiver(store: ReceiverStore, id: string, channel: b
 	try {
 		runtime = await credentials(receiver);
 		await runtime.client.check();
-		if (receiver.endpoint.harness === "codex")
-			adapter = CodexAdapter.forSocket(receiver.endpoint.threadId, receiver.endpoint.socketPath);
-		else {
-			const client = runtime.client;
-			const claude = new ClaudeAdapter({
-				closed: stop,
-				read: async (batchId) => {
-					assertEnabled(store, id, lock.owner);
-					const result = await readBatch(receiver, requirePending(store, id, batchId));
-					assertEnabled(store, id, lock.owner);
-					return result;
-				},
-				acknowledge: async (batchId) => {
-					await client.check();
-					assertEnabled(store, id, lock.owner);
-					return { acknowledged: true, advanced: store.acknowledge(id, batchId) };
-				},
-			});
-			adapter = claude;
-			await claude.attach(new StdioServerTransport());
-			process.stdin.once("end", stop);
-		}
+		adapter = CodexAdapter.forSocket(receiver.endpoint.threadId, receiver.endpoint.socketPath);
 		store.status(id, { state: "connecting" });
 		await runReceiver(
 			new ReceiverEngine(store, id, lock.owner, runtime.client, adapter),
@@ -119,7 +97,6 @@ export async function serveReceiver(store: ReceiverStore, id: string, channel: b
 	} finally {
 		process.removeListener("SIGINT", stop);
 		process.removeListener("SIGTERM", stop);
-		process.stdin.removeListener("end", stop);
 		try {
 			await adapter?.close();
 		} finally {
@@ -131,28 +108,6 @@ export async function serveReceiver(store: ReceiverStore, id: string, channel: b
 	}
 }
 
-function validateHarness(receiver: Receiver, channel: boolean) {
-	if (channel !== (receiver.endpoint.harness === "claude"))
-		throw new DeliveryFailure(
-			"Use channel for Claude receivers and run for Codex receivers.",
-			"receiver_harness_mismatch",
-			"stop",
-		);
-	if (
-		receiver.endpoint.harness === "claude" &&
-		process.env.CLAUDE_CODE_SESSION_ID &&
-		process.env.CLAUDE_CODE_SESSION_ID !== receiver.endpoint.sessionId
-	)
-		throw new DeliveryFailure(
-			"The Claude session does not match this receiver.",
-			"receiver_session_mismatch",
-			"stop",
-		);
-}
-
-function assertEnabled(store: ReceiverStore, id: string, owner: string) {
-	if (!store.assertWorker(id, owner)) throw new DeliveryFailure("Receiver is disabled.", "receiver_disabled", "stop");
-}
 export function requirePending(store: ReceiverStore, id: string, batchId: string) {
 	const pending = store.pending(id);
 	if (!pending || pending.id !== batchId)

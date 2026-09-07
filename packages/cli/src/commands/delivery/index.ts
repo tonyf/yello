@@ -5,10 +5,7 @@ import { DeliveryFailure } from "@/lib/delivery/errors";
 import { openReceivers, serveReceiver } from "@/lib/delivery/runtime";
 import type { ReceiverStore } from "@/lib/delivery/store";
 import { printSuccess } from "@/lib/json-output";
-import { withAgentRuntime } from "@/lib/runtime";
-import { resolveSessionContext } from "@/lib/session-context";
-import { changeReceiverPreference, intendedEndpoint, selectAuthorized, sessionStatus } from "@/lib/session-service";
-import { openSessions } from "@/lib/session-store";
+import { changeReceiverPreference } from "@/lib/session-service";
 
 const receiverArg = { type: "string", required: true, description: "Local receiver ID" } as const;
 const batchArg = { type: "string", required: true, description: "Pending batch ID" } as const;
@@ -21,56 +18,11 @@ async function withStore<T>(operation: (store: ReceiverStore) => T | Promise<T>)
 	}
 }
 
-const enable = define({
-	name: "enable",
-	description: "Select this identity and enable delivery in the calling native context",
-	args: {
-		harness: { type: "string", description: "Calling harness: codex or claude" },
-		session: { type: "string", description: "Calling native session ID (must match invocation context)" },
-		socket: { type: "string", description: "Existing Codex control socket" },
-		replay: { type: "boolean", default: false, description: "Replay retained history on first activation" },
-	},
-	run: async ({ values }) => {
-		const context = resolveSessionContext();
-		if (
-			(values.harness && values.harness !== context.harness) ||
-			(values.session && (context.harness === "standalone" || values.session !== context.sessionId))
-		)
-			throw new DeliveryFailure(
-				"Delivery must target the calling execution context.",
-				"receiver_session_mismatch",
-				"stop",
-			);
-		const endpoint = intendedEndpoint(context, values.socket);
-		if (!endpoint)
-			throw new DeliveryFailure(
-				"Automatic delivery is unavailable. Use agent use --receive manual.",
-				"delivery_unsupported",
-				"stop",
-			);
-		await withAgentRuntime(async (runtime) => {
-			const sessions = openSessions();
-			try {
-				await selectAuthorized(sessions, context, runtime, { preference: "auto", endpoint, replay: values.replay });
-				printSuccess("delivery.enable", await sessionStatus(sessions, context, runtime.serverUrl));
-			} finally {
-				sessions.close();
-			}
-		});
-	},
-});
-
 const run = define({
 	name: "run",
 	description: "Run an enabled Codex receiver in the foreground",
 	args: { receiver: receiverArg },
-	run: ({ values }) => withStore((store) => serveReceiver(store, values.receiver, false)),
-});
-const channel = define({
-	name: "channel",
-	description: "Serve a Claude channel over MCP stdio (launched by Claude)",
-	args: { receiver: receiverArg },
-	run: ({ values }) => withStore((store) => serveReceiver(store, values.receiver, true)),
+	run: ({ values }) => withStore((store) => serveReceiver(store, values.receiver)),
 });
 const status = define({
 	name: "status",
@@ -192,5 +144,5 @@ const resolve = define({
 export default defineGroup({
 	name: "delivery",
 	description: "Deliver Yello messages to existing Codex and Claude sessions",
-	commands: [enable, status, disable, resume, read, ack, reply, resolve, run, channel],
+	commands: [status, disable, resume, read, ack, reply, resolve, run],
 });

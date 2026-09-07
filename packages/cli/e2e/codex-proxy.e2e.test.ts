@@ -8,7 +8,7 @@ import { CodexClient } from "../src/lib/codex/client";
 // desktop task, model turn, or real Codex app-server is started.
 test("Codex adapter speaks JSON-RPC over an explicit Unix socket", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "yello-codex-proxy-"));
-	const socket = join(directory, "control.sock");
+	const socket = join(directory, "control #?%:.sock");
 	const requests: string[] = [];
 	let approvalAnswered = false;
 	const task = { id: "fixture-task", name: "Review the launch", cwd: "/fixture", status: { type: "idle" }, turns: [] };

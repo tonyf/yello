@@ -1,7 +1,13 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
 import type { EventRouteCredential, EventRouteDestination, EventRouteRegistration } from "@yellobook/server/events";
-import { type SeqNum, SeqNumSchema, type SourceDescriptor, SourceDescriptorSchema } from "@yellobook/server/streams";
+import {
+	type SeqNum,
+	SeqNumSchema,
+	type SourceDescriptor,
+	SourceDescriptorSchema,
+	sameSource,
+} from "@yellobook/server/streams";
 import { hc, type InferResponseType, parseResponse } from "hono/client";
 import type { Capability } from "@/lib/capabilities";
 import { parseChatRecord, parseChatStream } from "@/lib/chat";
@@ -343,13 +349,19 @@ export class YelloApi {
 	}
 
 	async events(scope: EventScope, after?: SeqNum, source?: SourceDescriptor, route?: EventRouteCredential) {
-		const { url } = await this.eventUrl(scope, after, false, source, route);
+		const { url, source: expectedSource } = await this.eventUrl(scope, after, false, source, route);
 		const response = await this.authorizedFetch(
 			url,
 			{ headers: this.routeHeaders(route) },
 			scope.swarmId ? "swarms:read" : "chats:read",
 		);
-		return parseEventPage(await response.json());
+		const page = parseEventPage(await response.json());
+		if (!sameSource(page.source, expectedSource) || (after !== undefined && page.fromSeqNum !== after))
+			throw new CliError(
+				"Yello returned an event page for a different source or checkpoint.",
+				"invalid_event_stream",
+			);
+		return page;
 	}
 
 	async *eventStream(

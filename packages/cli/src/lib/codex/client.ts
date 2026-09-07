@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { CliError } from "@/lib/json-output";
@@ -38,6 +39,7 @@ export function codexSocket(value?: string) {
 /** A thin versioned JSON-RPC adapter. It never launches an app-server. */
 export class CodexClient {
 	private readonly socket: WebSocket;
+	private socketAlias?: string;
 	private readonly ready: Promise<void>;
 	private nextId = 0;
 	private closed = false;
@@ -49,13 +51,31 @@ export class CodexClient {
 
 	constructor(socket: string, options: { timeoutMs?: number } = {}) {
 		this.timeoutMs = options.timeoutMs ?? 15_000;
-		const path = codexSocket(socket);
+		let path = codexSocket(socket);
+		// Bun 1.4 does not percent-decode ws+unix paths. A private symlink keeps
+		// URL-significant characters literal without changing the target socket.
+		if (path.split("/").map(encodeURIComponent).join("/") !== path || path.includes(":")) {
+			this.socketAlias = mkdtempSync("/tmp/yello-codex-");
+			try {
+				const alias = join(this.socketAlias, "control.sock");
+				symlinkSync(path, alias);
+				path = alias;
+			} catch (error) {
+				this.removeSocketAlias();
+				throw error;
+			}
+		}
 		// Bun supports this option at runtime; the bundled DOM declaration omits it.
 		// Codex's Unix transport rejects compression extension negotiation.
 		const UnixWebSocket = WebSocket as typeof WebSocket & {
 			new (url: string, options: { perMessageDeflate: false }): WebSocket;
 		};
-		this.socket = new UnixWebSocket(`ws+unix://${path}`, { perMessageDeflate: false });
+		try {
+			this.socket = new UnixWebSocket(`ws+unix://${path}`, { perMessageDeflate: false });
+		} catch (error) {
+			this.removeSocketAlias();
+			throw error;
+		}
 		this.ready = new Promise<void>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				reject(unavailable());
@@ -65,6 +85,7 @@ export class CodexClient {
 				"open",
 				() => {
 					clearTimeout(timer);
+					this.removeSocketAlias();
 					resolve();
 				},
 				{ once: true },
@@ -167,7 +188,12 @@ export class CodexClient {
 	private write(message: RpcMessage) {
 		if (!this.closed) this.socket.send(JSON.stringify(message));
 	}
+	private removeSocketAlias() {
+		if (this.socketAlias) rmSync(this.socketAlias, { recursive: true, force: true });
+		this.socketAlias = undefined;
+	}
 	private fail() {
+		this.removeSocketAlias();
 		this.closed = true;
 		for (const entry of this.pending.values()) {
 			clearTimeout(entry.timer);

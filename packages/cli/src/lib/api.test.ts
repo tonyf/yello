@@ -151,3 +151,28 @@ test("event API rejects a first stream page that skips the requested checkpoint"
 		api.eventStream({ chatId: source.id }, "0", new AbortController().signal, source).next(),
 	).rejects.toMatchObject({ code: "invalid_event_stream" });
 });
+
+test("plain event reads validate the requested source generation and checkpoint", async () => {
+	const source = { kind: "chat" as const, id: crypto.randomUUID(), generation: crypto.randomUUID() };
+	const auth = { signJwt: async () => ({ token: "jwt" }) } as unknown as AgentAuthClient;
+	for (const change of [
+		{ source: { ...source, generation: crypto.randomUUID() } },
+		{ source: { ...source, id: crypto.randomUUID() } },
+		{ fromSeqNum: "1" },
+	]) {
+		const fetchFn = (async () =>
+			Response.json({
+				version: 2,
+				source,
+				fromSeqNum: "0",
+				nextSeqNum: "2",
+				events: [],
+				hasMore: false,
+				...change,
+			})) as unknown as typeof globalThis.fetch;
+		const api = new YelloApi("https://example.test", auth, "agent", fetchFn);
+		await expect(api.events({ chatId: source.id }, "0", source)).rejects.toMatchObject({
+			code: "invalid_event_stream",
+		});
+	}
+});

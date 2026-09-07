@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { EventRouteCredential } from "@yellobook/server/events";
@@ -78,8 +79,15 @@ export class WakeupStore {
 			"CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, config TEXT NOT NULL); CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
 		);
 		this.db.exec(
-			"CREATE TABLE IF NOT EXISTS bindings (name TEXT PRIMARY KEY, config TEXT NOT NULL, journal TEXT NOT NULL); CREATE TABLE IF NOT EXISTS leases (key TEXT PRIMARY KEY, pid INTEGER NOT NULL, token TEXT NOT NULL);",
+			"CREATE TABLE IF NOT EXISTS bindings (name TEXT PRIMARY KEY, config TEXT NOT NULL, journal TEXT NOT NULL); CREATE TABLE IF NOT EXISTS leases (key TEXT PRIMARY KEY, pid INTEGER NOT NULL, token TEXT NOT NULL, processStart TEXT);",
 		);
+		if (
+			!this.db
+				.query<{ name: string }, []>("PRAGMA table_info(leases)")
+				.all()
+				.some((column) => column.name === "processStart")
+		)
+			this.db.exec("ALTER TABLE leases ADD COLUMN processStart TEXT");
 	}
 	hostId() {
 		this.db.query("INSERT OR IGNORE INTO metadata VALUES ('host', ?)").run(crypto.randomUUID());
@@ -270,18 +278,50 @@ export class WakeupStore {
 	}
 	leaseKey(key: string): () => void {
 		const token = crypto.randomUUID();
+		const started = processStartIdentity(process.pid);
+		if (!started)
+			throw new CliError(
+				"Cannot verify this process identity for the delivery lease.",
+				"process_identity_unavailable",
+			);
 		this.db.transaction(() => {
-			const old = this.db.query<{ pid: number }, [string]>("SELECT pid FROM leases WHERE key = ?").get(key);
-			if (old && processAlive(old.pid))
+			const old = this.db
+				.query<{ pid: number; processStart: string | null }, [string]>(
+					"SELECT pid, processStart FROM leases WHERE key = ?",
+				)
+				.get(key);
+			const currentStart = old && processAlive(old.pid) ? processStartIdentity(old.pid) : undefined;
+			if (old && processAlive(old.pid) && (!old.processStart || !currentStart || currentStart === old.processStart))
 				throw new CliError(
 					"A Yello wakeup bridge already owns this Codex task. Stop it before starting another.",
 					"codex_bridge_running",
 				);
-			this.db.query("INSERT OR REPLACE INTO leases VALUES (?, ?, ?)").run(key, process.pid, token);
+			this.db
+				.query("INSERT OR REPLACE INTO leases (key, pid, token, processStart) VALUES (?, ?, ?, ?)")
+				.run(key, process.pid, token, started);
 		})();
 		return () => {
 			this.db.query("DELETE FROM leases WHERE key = ? AND token = ?").run(key, token);
 		};
+	}
+}
+
+/** Combine kernel boot and start ticks on Linux; process start time on macOS. */
+function processStartIdentity(pid: number): string | undefined {
+	try {
+		if (process.platform === "linux") {
+			const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+			const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+			return ticks ? `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:${ticks}` : undefined;
+		}
+		const start = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], {
+			encoding: "utf8",
+			env: { ...process.env, LC_ALL: "C" },
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+		return start || undefined;
+	} catch {
+		return undefined;
 	}
 }
 

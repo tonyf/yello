@@ -40,7 +40,7 @@ function output(command: string, data: unknown, pretty: boolean, message: string
 
 export function parseReplayPosition(value: string) {
 	const parsed = SeqNumSchema.safeParse(value);
-	if (!parsed.success) throw new CliError("Use an exact non-negative decimal S2 position.", "invalid_arguments");
+	if (!parsed.success) throw new CliError("Use an exact non-negative decimal source position.", "invalid_arguments");
 	return parsed.data;
 }
 
@@ -80,7 +80,7 @@ const connect = define({
 		swarm: { type: "string", description: "Watch this swarm's posts, replies, and brief" },
 		from: {
 			type: "string",
-			description: "Explicit S2 next position to replay; otherwise capture the approval-time tail",
+			description: "Explicit source next position to replay; otherwise capture the approval-time tail",
 		},
 		"allow-wakeups": allowArg,
 		pretty: prettyArg,
@@ -161,7 +161,7 @@ const connect = define({
 						runCommand: recoveryCommand(["codex", "run", name], runtime.serverUrl),
 					},
 					values.pretty,
-					`Connected “${config.scopeTitle}” to “${config.taskTitle}” as ${config.agentName}. Run yello codex run ${name} to listen. ${values.from === undefined ? "Earlier events will not wake this task." : `Replay starts at S2 position ${values.from}.`}`,
+					`Connected “${config.scopeTitle}” to “${config.taskTitle}” as ${config.agentName}. Run yello codex run ${name} to listen. ${values.from === undefined ? "Earlier events will not wake this task." : `Replay starts at source position ${values.from}.`}`,
 				);
 			} finally {
 				client.close();
@@ -367,7 +367,10 @@ export const resolveConnectionCommand = (namespace: "codex" | "service" = "codex
 				default: false,
 				description: "Authorize retrying the pending batch; an uncertain turn might be duplicated",
 			},
-			from: { type: "string", description: "Explicit S2 replay position after reviewing possible repeated work" },
+			from: {
+				type: "string",
+				description: "Explicit source replay position after reviewing possible repeated work",
+			},
 			"reset-cursor": {
 				type: "boolean",
 				default: false,

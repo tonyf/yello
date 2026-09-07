@@ -182,7 +182,7 @@ export class WakeupStore {
 		const journal = JSON.parse(row.journal) as WakeupJournal;
 		if ((config as { version: number }).version === 1)
 			throw new CliError(
-				"This connection uses PostgreSQL event cursors. Its journal is preserved. Migrate it explicitly before enabling S2 delivery.",
+				"This connection uses PostgreSQL event cursors. Its journal is preserved. Migrate it explicitly before enabling source-scoped delivery.",
 				"event_protocol_migration_required",
 			);
 		if (

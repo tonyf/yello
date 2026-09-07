@@ -12,7 +12,7 @@ const scopeArgs = {
 
 export default defineGroup({
 	name: "events",
-	description: "Inspect exact S2 event positions and read their authorized content",
+	description: "Inspect exact source event positions and read their authorized content",
 	commands: [
 		define({
 			name: "source",

@@ -8,13 +8,13 @@ import { assertSavedRoute } from "@/lib/service/sessions";
 
 export const migrate = define({
 	name: "migrate",
-	description: "Archive a v1 journal and explicitly approve an S2 replay boundary for the same destination",
+	description: "Archive a v1 journal and explicitly approve an source replay boundary for the same destination",
 	args: {
 		name: { type: "positional", required: true, description: "Legacy route name" },
 		from: {
 			type: "string",
 			required: true,
-			description: "Explicit S2 next position; never the old PostgreSQL cursor",
+			description: "Explicit source next position; never the old PostgreSQL cursor",
 		},
 		generation: { type: "string", required: true, description: "Source generation from events source" },
 		"legacy-stopped": {
@@ -53,7 +53,7 @@ export const migrate = define({
 					generation: values.generation,
 					pending: Boolean(legacy.journal.pending),
 					message:
-						"Stop the old worker, review the S2 replay boundary and any pending batch, then add --legacy-stopped --allow-delivery. Replay can repeat previously handled work. The original journal will be archived intact.",
+						"Stop the old worker, review the source replay boundary and any pending batch, then add --legacy-stopped --allow-delivery. Replay can repeat previously handled work. The original journal will be archived intact.",
 				});
 				return;
 			}

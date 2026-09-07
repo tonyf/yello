@@ -40,7 +40,7 @@ const connect = define({
 		swarm: { type: "string", description: "Swarm name or ID" },
 		from: {
 			type: "string",
-			description: "Explicit S2 next position to replay; default captures the approval-time tail",
+			description: "Explicit source next position to replay; default captures the approval-time tail",
 		},
 		socket: { type: "string", description: "Codex app-server Unix socket" },
 		"allow-delivery": {

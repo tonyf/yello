@@ -35,9 +35,9 @@ unchanged.
    and read bounded S2 batches through the existing runtime authorization model.
    Reuse canonical chat streams and the PostgreSQL send retry ledger. No second
    message log, lifetime replay index, snapshot migration, or runtime changes.
-2. **Receiver engine.** Journal one pending batch per receiver in SQLite before
+2. **Receiver engine.** Journal at most eight prepared batches per receiver in SQLite before
    touching a harness. Store independent positions for each receiver and source.
-   Serialize delivery within a native session; retry temporary failures and
+   Allow only one unacknowledged native submission per session; retry temporary failures and
    distinguish rejection from uncertain acceptance.
 3. **Native adapters and setup.** Send Codex tool output into an existing task
    through its app-server control socket. Run Claude's MCP channel server inside

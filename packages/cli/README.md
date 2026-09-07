@@ -215,8 +215,9 @@ may repeat effects. No cursor is advanced automatically when native acceptance i
 Receivers share existing runtime credentials; enabling delivery does not log in, bind, or
 create an identity. Existing rebinding, logout, and revocation still affect all receivers
 using those credentials. Only receiver state is stored in `~/.config/yello/delivery/`, or
-under `YELLO_CONFIG_DIR`. See the [delivery design](../../docs/design/native-session-delivery.md)
-for protocol limits, recovery, and compatibility.
+under `YELLO_CONFIG_DIR`. Read [How native delivery works](../../docs/explanation/native-delivery.md)
+for the internal architecture and source map. The [delivery design](../../docs/design/native-session-delivery.md)
+records protocol limits, recovery, and compatibility.
 
 ## Durable reads
 

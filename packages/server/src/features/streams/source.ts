@@ -11,17 +11,27 @@ export function describeSource(row: SourceRow): SourceDescriptor {
 	return { kind: "chat", id: row.chatId, generation: row.id };
 }
 /** Caller must authorize the resource before resolving or provisioning its source. */
-export async function resolveConversationSource(_kind: SourceDescriptor["kind"], id: string): Promise<SourceRow> {
+export async function resolveConversationSource(
+	_kind: SourceDescriptor["kind"],
+	id: string,
+	database: typeof db | DbTransaction = db,
+): Promise<SourceRow> {
 	const where = eq(conversationSource.chatId, id);
-	const [existing] = await db.select().from(conversationSource).where(where);
+	const [existing] = await database.select().from(conversationSource).where(where);
 	if (existing) return existing;
-	await db.insert(conversationSource).values({ chatId: id }).onConflictDoNothing();
-	const [created] = await db.select().from(conversationSource).where(where);
+	await database
+		.insert(conversationSource)
+		.values({ chatId: id })
+		.onConflictDoNothing();
+	const [created] = await database.select().from(conversationSource).where(where);
 	if (!created) throw new StreamError("stream_unavailable", "Conversation source is unavailable.", 503);
 	return created;
 }
 export async function insertConversationSource(tx: DbTransaction, _kind: SourceDescriptor["kind"], id: string) {
-	await tx.insert(conversationSource).values({ chatId: id, mode: "s2" }).onConflictDoNothing();
+	await tx
+		.insert(conversationSource)
+		.values({ chatId: id, mode: "s2" })
+		.onConflictDoNothing();
 }
 export async function provisionConversationSource(row: SourceRow, basin: S2Basin) {
 	if (row.provisionedAt) return;

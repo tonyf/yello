@@ -31,7 +31,7 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 			} catch (error) {
 				if (error instanceof CliError)
 					throw new CliError(
-						`${error.message} Retry the same message with --idempotency-key ${key}.`,
+						retryMessage(error, key),
 						error.code,
 						error.status,
 						{
@@ -59,3 +59,9 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 });
 
 export default sendCommand;
+
+export function retryMessage(error: CliError, key: string) {
+	if (error.code === "client_message_id_conflict" || error.code === "operation_conflict")
+		return `${error.message} Use a new --idempotency-key for changed content, or retry the original content with this key.`;
+	return `${error.message} Retry the same message with --idempotency-key ${key}.`;
+}

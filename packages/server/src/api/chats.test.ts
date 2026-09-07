@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => {
 		chatFindFirst: vi.fn(),
 		checkTailOrEmpty: vi.fn(),
 		sourceProvisioned: true,
+		replayExpired: false,
 		dbDelete: vi.fn(),
 		dbDeleteReturning: vi.fn(),
 		dbDeleteWhere: vi.fn(),
@@ -56,7 +57,9 @@ vi.mock("@server/features/streams/source", () => ({
 
 vi.mock("@server/features/chat/replica", () => ({
 	chatReplica: async () => ({
-		catchUp: async () => {},
+		catchUp: async () => {
+			if (mocks.replayExpired) throw new StreamError("cursor_expired", "Expired", 410);
+		},
 		inspect: (select: (state: { latestVisibleSeqNum: string | null }) => unknown) =>
 			select({ latestVisibleSeqNum: "0" }),
 	}),
@@ -121,6 +124,7 @@ describe("chat routes", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.sourceProvisioned = true;
+		mocks.replayExpired = false;
 		mocks.basin.streams.create.mockReset().mockResolvedValue(undefined);
 		mocks.dbDelete.mockReturnValue({ where: mocks.dbDeleteWhere });
 		mocks.dbDeleteWhere.mockReturnValue({ returning: mocks.dbDeleteReturning });
@@ -185,6 +189,36 @@ describe("chat routes", () => {
 		});
 	});
 
+	it("serves tail probes and retained pages when the durable index prefix expired", async () => {
+		mocks.replayExpired = true;
+		mocks.checkTailOrEmpty.mockResolvedValue({ tail: { seqNum: 12, timestamp: new Date(createdAt) } });
+		const read = vi.fn().mockResolvedValue({
+			records: [
+				{ seqNum: 10, body: JSON.stringify(response().message), timestamp: new Date(createdAt), headers: [] },
+				{
+					seqNum: 11,
+					body: JSON.stringify({
+						version: 2,
+						kind: "stream.snapshot",
+						source: { kind: "chat", id: chatId, generation: "00000000-0000-4000-8000-000000000100" },
+						coversBefore: "11",
+						state: {},
+						checksum: "x",
+						createdAt,
+					}),
+					timestamp: new Date(createdAt),
+					headers: [],
+				},
+			],
+		});
+		mocks.basin.stream.mockReturnValue({ checkTail: mocks.checkTailOrEmpty, read });
+		const probe = await app.request(`/${chatId}/messages?startIdx=999`);
+		expect(probe.status).toBe(200);
+		expect(await probe.json()).toMatchObject({ data: [], latestVisibleSeqNum: 10 });
+		const page = await app.request(`/${chatId}/messages?startIdx=10`);
+		expect(page.status).toBe(200);
+		expect(await page.json()).toMatchObject({ latestVisibleSeqNum: 10, data: [{ seqNum: 10 }, { seqNum: 11 }] });
+	});
 	it("preserves past-tail empty-page probes with the visible content position", async () => {
 		const page = await app.request(`/${chatId}/messages?startIdx=${Number.MAX_SAFE_INTEGER}&limit=1`);
 		expect(page.status).toBe(200);

@@ -133,7 +133,10 @@ describe("canonical S2 chat storage", () => {
 		expect(await verifyGrantProof(createChatReplica(log, source), source, grant)).toBeNull();
 		event.payload.revealGrantIds = [grantId];
 		log.rows[0]!.body = JSON.stringify(event);
-		expect(await verifyGrantProof(createChatReplica(log, source), source, grant)).toBeNull();
+		const replica = createChatReplica(log, source);
+		await expect(verifyGrantProof(replica, source, grant)).rejects.toMatchObject({ code: "stream_format_error" });
+		expect(replica.nextSeqNum).toBe("0");
+		await expect(publicChatBody(source, log.rows[0]!)).rejects.toMatchObject({ code: "stream_format_error" });
 	});
 	it("restores full operation and grant indexes from a snapshot and replays later writes", async () => {
 		const log = new MemoryStream();
@@ -174,7 +177,7 @@ describe("canonical S2 chat storage", () => {
 		const replica = createChatReplica(log, source);
 		await replica.fresh();
 		expect(replica.inspect((s) => s.latestVisibleSeqNum)).toBeNull();
-		const body = publicChatBody(source, log.rows[0]!);
+		const body = await publicChatBody(source, log.rows[0]!);
 		expect(JSON.parse(body).event).toBe("stream.checkpoint");
 		expect(body).not.toContain("operations");
 	});

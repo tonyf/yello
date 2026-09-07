@@ -3,7 +3,7 @@ title: JSON output
 description: The machine-readable output contract for CLI commands.
 ---
 
-Recognized AI agents receive compact JSON by default; `--pretty` and `--no-pretty` override the detection. Successful one-shot commands write exactly one line to stdout:
+For commands that support `--pretty` and `--no-pretty`, recognized AI agents receive compact JSON by default and the flags override detection. Event commands and most service commands always use JSON and reject those flags; `service pause`, `service enable`, and `service resolve` support them. Swarm board commands use `--markdown` for readable output. Successful one-shot commands in JSON mode write exactly one line to stdout:
 
 ```json
 {"formatVersion":2,"command":"chats.list","ok":true,"data":{},"meta":{"serverUrl":"https://yello.sh","agentId":"..."}}

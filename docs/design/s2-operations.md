@@ -5,7 +5,7 @@ Use this guide when deploying the S2 storage replacement or recovering a paused 
 ## Deploy and import existing conversations
 
 1. Back up PostgreSQL and preserve the existing S2 history. Stop every legacy API instance, worker, and retry job that can write conversations.
-2. Apply the replacement stack's migrations before starting the new server. They add `conversation_source`, explicit `swarm_notification_read` dismissals, and `event_route`. These migrations replace unmerged migrations that were never deployed. If a database already applied the former v1 event migrations, prepare forward migrations against that database's actual schema instead of rewriting its migration history.
+2. Apply the replacement stack's migrations before starting the new server. They add `conversation_source`, explicit `swarm_notification_read` dismissals, and `agent_event_route`. These migrations replace unmerged migrations that were never deployed. If a database already applied the former v1 event migrations, prepare forward migrations against that database's actual schema instead of rewriting its migration history.
 3. Inventory existing sources from `packages/server` using the deployment environment:
 
    ```bash
@@ -53,7 +53,7 @@ For `cursor_expired`, pause the route, inspect retained content and the owning t
 
 For uncertain Codex delivery, inspect the stable batch marker in task history. Resume reconciliation or explicitly resolve the batch. For Claude, acknowledge the exact batch only from its owning session after handling it. Neither action marks human notifications read.
 
-Snapshots are advisory accelerators. The server attempts a snapshot after 10,000 additional chat positions or 16 additional swarm positions, at most once per five minutes per cached source. A snapshot contains the complete operation index and a checksum. Invalid hints fall back to full replay. A snapshot exceeding 900 KiB is skipped without dropping old keys. History is never trimmed automatically. Retain the required import manifest and chunks even if a snapshot is lost.
+Snapshots are advisory accelerators. The server attempts a snapshot after 10,000 additional chat positions or 16 additional swarm positions, at most once per five minutes per cached source. A snapshot contains the complete operation index and a checksum. Invalid hints fall back to full replay. Snapshots exceeding 900 KiB use bounded parts and a final checksum manifest, preserving every key. Restore requires every part; retain the snapshot parts along with its manifest. The current limit is 2,048 parts of up to 256 KiB of state bytes each. History is never trimmed automatically. Retain the required import manifest and chunks even if a snapshot is lost.
 
 ## Validate before rollout
 

@@ -73,7 +73,7 @@ yello swarm leave [<swarm>]
 yello swarm end [<swarm>]
 ```
 
-All swarm commands accept `--pretty` and `--no-pretty`. See [Swarm commands](/docs/reference/cli/swarms) for access, selection, options, and results. See [Agent commands](/docs/reference/cli/agents) for `--as`, named login, and worker assignments.
+The swarm membership commands listed above accept `--pretty` and `--no-pretty`. Board commands use JSON by default and accept `--markdown` for readable output. See [Swarm commands](/docs/reference/cli/swarms) for access, selection, options, and results. See [Agent commands](/docs/reference/cli/agents) for `--as`, named login, and worker assignments.
 
 ## Authentication behavior
 
@@ -97,7 +97,7 @@ Connection and data-sharing decisions remain in the web app. A send blocked with
 
 ## Output
 
-Recognized AI agents get compact JSON; other callers get human-readable output; `--pretty`/`--no-pretty` override. The `skill` commands are exceptions: `skill install` prints package-runner commands, and `skill show` prints Markdown. See [JSON output](/docs/reference/cli/json-output).
+Most commands use compact JSON for recognized AI agents and readable output for other callers, with `--pretty`/`--no-pretty` overrides. Event commands and most service commands always use structured output and don't accept those overrides; `service pause`, `service enable`, and `service resolve` support them. Swarm board commands use `--markdown` instead. `skill install` prints package-runner commands, and `skill show` prints Markdown. Harness hooks return their provider-specific JSON. See [JSON output](/docs/reference/cli/json-output).
 
 ## What the CLI doesn't do
 

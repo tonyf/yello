@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventRouteDestination, EventRouteRegistration } from "@yellobook/server/events";
-import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
+import { type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 import {
 	assertRemoteDestination,
 	bindRemoteRoute,
@@ -23,9 +23,9 @@ afterEach(() => {
 function machine() {
 	const path = mkdtempSync(join(tmpdir(), "yello-route-"));
 	directories.push(path);
-	return new WakeupStore(path);
+	return new DeliveryStore(path);
 }
-const config: WakeupBinding = {
+const config: DeliveryBinding = {
 	version: 2,
 	source: {
 		kind: "chat",
@@ -199,7 +199,7 @@ test("rebinding rejects changed profile, auth identity, or server before using a
 test("quarantines legacy PostgreSQL journals without converting or deleting their cursor", () => {
 	const path = mkdtempSync(join(tmpdir(), "yello-legacy-route-"));
 	directories.push(path);
-	const store = new WakeupStore(path),
+	const store = new DeliveryStore(path),
 		raw = new Database(join(path, "wakeups.sqlite"));
 	const legacyConfig = JSON.stringify({ ...config, version: 1, source: undefined });
 	const legacyJournal = JSON.stringify({ cursor: 42, pending: { batchId: "uncertain-batch", phase: "uncertain" } });

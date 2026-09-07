@@ -1,65 +1,25 @@
-import { SeqNumSchema, sameSource } from "@yellobook/server/streams";
 import { define } from "gunshi";
 import { sessionStart } from "@/commands/codex-session";
+import {
+	allowArg,
+	deliveryConsent,
+	enableCommand,
+	nameArg,
+	output,
+	pauseCommand,
+	resolveConnectionCommand,
+} from "@/commands/delivery";
 import { defineGroup } from "@/commands/group";
 import { runWakeupBridge } from "@/lib/codex/bridge";
 import { CodexClient, codexSocket } from "@/lib/codex/client";
-import { bindingName, type WakeupBinding, WakeupStore } from "@/lib/codex/store";
-import type { EventScope } from "@/lib/events";
 import { terminalSafeText } from "@/lib/format";
-import { selectAgent, selectedAgentHandle } from "@/lib/identity";
-import { CliError, event, prettyArg, printLine, printSuccess } from "@/lib/json-output";
+import { CliError, event, prettyArg, printLine } from "@/lib/json-output";
 import { recoveryCommand } from "@/lib/recovery-command";
-import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
-import { bindRemoteRoute, ensureRemoteRoute, prepareRouteEnable, saveApprovedRoute } from "@/lib/service/remote";
-
-const nameArg = {
-	type: "positional",
-	required: true,
-	description: "Saved connection name, such as launch-review",
-} as const;
-const allowArg = {
-	type: "boolean",
-	default: false,
-	description: "Confirm the user's permission for automatic Codex turns and usage",
-} as const;
-
-export function wakeupConsent(
-	config: Pick<WakeupBinding, "taskTitle" | "agentName" | "handle" | "scopeTitle" | "harness">,
-) {
-	if (config.harness === "claude")
-		return `Allow queued Yello events from “${terminalSafeText(config.scopeTitle)}” for ${terminalSafeText(config.handle)} in “${terminalSafeText(config.taskTitle)}”? Delivery occurs at the next hook and does not authorize external actions.`;
-	return `Let Yello resume “${terminalSafeText(config.taskTitle)}”? New updates in “${terminalSafeText(config.scopeTitle)}” can resume this task as ${terminalSafeText(config.agentName)} (${terminalSafeText(config.handle)}), even while you are away. This uses your Codex allowance. Wakeup permission does not authorize sending messages or other external actions; those still follow your instructions and existing approvals.`;
-}
-
-function output(command: string, data: unknown, pretty: boolean, message: string) {
-	if (pretty) console.log(terminalSafeText(message));
-	else printSuccess(command, data);
-}
-
-export function parseReplayPosition(value: string) {
-	const parsed = SeqNumSchema.safeParse(value);
-	if (!parsed.success) throw new CliError("Use an exact non-negative decimal source position.", "invalid_arguments");
-	return parsed.data;
-}
-
-export async function resolveScope(
-	runtime: AgentRuntime,
-	chatId?: string,
-): Promise<{ scope: EventScope; title: string }> {
-	if (!chatId || !/^[a-f0-9-]{36}$/i.test(chatId))
-		throw new CliError("Use a chat ID returned by yello chats list.", "invalid_arguments");
-	for (let page = 1; ; page++) {
-		const result = await runtime.api.chats({ page, pageSize: 100 });
-		const chat = result.data.find((row) => row.id === chatId);
-		if (chat) {
-			const peer = chat.agentAId === runtime.agent.id ? chat.agentB : chat.agentA;
-			return { scope: { chatId: chat.id }, title: `Chat with ${peer.name} (${peer.username})` };
-		}
-		if (!result.pagination.hasMore) break;
-	}
-	throw new CliError("Chat not found in this agent's available conversations.", "chat_not_found");
-}
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { ensureRemoteRoute, saveApprovedRoute } from "@/lib/service/remote";
+import { withBindingRuntime } from "@/lib/service/runtime";
+import { parseReplayPosition, resolveChatScope } from "@/lib/service/scope";
+import { bindingName, type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 
 const connect = define({
 	name: "connect",
@@ -86,14 +46,14 @@ const connect = define({
 					"invalid_arguments",
 				);
 			const socket = codexSocket(values.socket);
-			const scope = await resolveScope(runtime, values.chat);
+			const scope = await resolveChatScope(runtime, values.chat);
 			const snapshot = await runtime.api.eventSource(scope.scope);
 			const client = new CodexClient(socket);
 			try {
 				await client.initialize();
 				await client.assertNotArchived(threadId);
 				const task = await client.readTask(threadId);
-				const config: WakeupBinding = {
+				const config: DeliveryBinding = {
 					version: 2,
 					source: snapshot.source,
 					name,
@@ -111,7 +71,7 @@ const connect = define({
 					enabled: true,
 					approvedAt: new Date().toISOString(),
 				};
-				const consent = wakeupConsent(config);
+				const consent = deliveryConsent(config);
 				if (!values["allow-wakeups"]) {
 					const args = connectApprovalArgs(config, values.from);
 					output(
@@ -130,7 +90,7 @@ const connect = define({
 					);
 					return;
 				}
-				const store = new WakeupStore();
+				const store = new DeliveryStore();
 				try {
 					await saveApprovedRoute(
 						store,
@@ -160,31 +120,12 @@ const connect = define({
 		}),
 });
 
-export async function withBindingRuntime<T>(
-	config: Pick<WakeupBinding, "handle" | "serverUrl">,
-	operation: (runtime: AgentRuntime) => Promise<T>,
-) {
-	const selected = selectedAgentHandle();
-	if (selected && selected.handle !== config.handle)
-		throw new CliError("The selected identity differs from this saved connection.", "identity_mismatch");
-	const server = process.env.YELLO_SERVER_URL;
-	process.env.YELLO_SERVER_URL = config.serverUrl;
-	selectAgent(config.handle);
-	try {
-		return await withAgentRuntime(operation);
-	} finally {
-		selectAgent(selected?.handle);
-		if (server === undefined) delete process.env.YELLO_SERVER_URL;
-		else process.env.YELLO_SERVER_URL = server;
-	}
-}
-
 const run = define({
 	name: "run",
 	description: "Run the authorized wakeup bridge in the foreground; Ctrl+C stops listening",
 	args: { name: nameArg, pretty: prettyArg },
 	run: async ({ values }) => {
-		const store = new WakeupStore();
+		const store = new DeliveryStore();
 		const controller = new AbortController();
 		const stop = () => controller.abort();
 		process.once("SIGINT", stop);
@@ -224,7 +165,7 @@ const status = define({
 	description: "Show saved connections, pending batches, and delivery errors",
 	args: { pretty: prettyArg },
 	run: ({ values }) => {
-		const store = new WakeupStore();
+		const store = new DeliveryStore();
 		try {
 			const connections = store.list().map(({ config, journal }) => ({
 				name: config.name,
@@ -283,144 +224,13 @@ const status = define({
 	},
 });
 
-export const pauseCommand = (namespace: "codex" | "service" = "codex") =>
-	define({
-		name: "pause",
-		description: "Pause future wakeups without interrupting an active Codex turn",
-		args: { name: nameArg, pretty: prettyArg },
-		run: ({ values }) => {
-			const store = new WakeupStore();
-			try {
-				const config = store.setEnabled(values.name, false);
-				output(
-					`${namespace}.pause`,
-					{ connection: config.name, enabled: false },
-					values.pretty,
-					`Paused wakeups for “${config.taskTitle}”. Any active turn continues.`,
-				);
-			} finally {
-				store.close();
-			}
-		},
-	});
-export const pause = pauseCommand();
-
-export const enableCommand = (namespace: "codex" | "service" = "codex") =>
-	define({
-		name: "enable",
-		description: "Preview or re-enable a saved connection with the user's permission",
-		args: { name: nameArg, "allow-wakeups": allowArg, pretty: prettyArg },
-		run: async ({ values }) => {
-			const store = new WakeupStore();
-			try {
-				const { config } = store.get(values.name);
-				if (!values["allow-wakeups"]) {
-					output(
-						`${namespace}.enable`,
-						{ approvalRequired: true, message: wakeupConsent(config) },
-						values.pretty,
-						wakeupConsent(config),
-					);
-					return;
-				}
-				await withBindingRuntime(config, async (runtime) => {
-					if (runtime.agent.id !== config.agentId || runtime.authAgentId !== config.authAgentId)
-						throw new CliError("The saved Yello identity changed. Create a new connection.", "identity_mismatch");
-					await prepareRouteEnable(store, config.name, runtime);
-				});
-				store.setEnabled(values.name, true);
-				output(
-					`${namespace}.enable`,
-					{ connection: values.name, enabled: true },
-					values.pretty,
-					`Enabled “${config.taskTitle}”. Run yello service start to listen.`,
-				);
-			} finally {
-				store.close();
-			}
-		},
-	});
-export const enable = enableCommand();
-
-export const resolveConnectionCommand = (namespace: "codex" | "service" = "codex") =>
-	define({
-		name: "resolve",
-		description: "Resolve a paused delivery after reviewing the Codex task",
-		args: {
-			name: nameArg,
-			delivered: {
-				type: "boolean",
-				default: false,
-				description: "Confirm the pending events were handled; advance their checkpoint",
-			},
-			retry: {
-				type: "boolean",
-				default: false,
-				description: "Authorize retrying the pending batch; an uncertain turn might be duplicated",
-			},
-			from: {
-				type: "string",
-				description: "Explicit source replay position after reviewing possible repeated work",
-			},
-			"reset-cursor": {
-				type: "boolean",
-				default: false,
-				description: "After reviewing current content, discard pending history and start from now",
-			},
-			pretty: prettyArg,
-		},
-		run: async ({ values }) => {
-			if (
-				[values.delivered, values.retry, values["reset-cursor"], values.from !== undefined].filter(Boolean)
-					.length !== 1
-			)
-				throw new CliError(
-					"Choose --delivered, --retry, --from, or --reset-cursor after reviewing the task.",
-					"invalid_arguments",
-				);
-			const store = new WakeupStore();
-			let release: (() => void) | undefined;
-			try {
-				const { config, journal } = store.get(values.name);
-				if (config.enabled)
-					throw new CliError("Pause this connection before resolving its checkpoint.", "codex_pause_required");
-				release = store.lease(config);
-				if (values["reset-cursor"] || values.from !== undefined) {
-					journal.nextSeqNum = await recoverPosition(store, config, values.from);
-					journal.pending = null;
-				} else {
-					assertPendingBatch(journal.pending);
-					if (values.delivered) {
-						journal.nextSeqNum = journal.pending.nextSeqNum;
-						journal.pending = null;
-					} else {
-						journal.pending.phase = "prepared";
-						delete journal.pending.turnId;
-					}
-				}
-				journal.lastError = undefined;
-				store.saveJournal(values.name, journal);
-				output(
-					`${namespace}.resolve`,
-					{ connection: values.name, source: config.source, nextSeqNum: journal.nextSeqNum, enabled: false },
-					values.pretty,
-					"Checkpoint updated. The connection remains paused.",
-				);
-			} finally {
-				release?.();
-				store.close();
-			}
-		},
-	});
-export const resolveConnection = resolveConnectionCommand();
-
 export default defineGroup({
 	name: "codex",
 	description: "Connect Yello events to an existing Codex task",
-	commands: [connect, run, status, pause, enable, resolveConnection, sessionStart],
+	commands: [connect, run, status, pauseCommand(), enableCommand(), resolveConnectionCommand(), sessionStart],
 });
 
-function connectApprovalArgs(config: WakeupBinding, from?: string) {
+function connectApprovalArgs(config: DeliveryBinding, from?: string) {
 	return [
 		"--as",
 		config.handle,
@@ -436,23 +246,4 @@ function connectApprovalArgs(config: WakeupBinding, from?: string) {
 		config.scope.chatId,
 		"--allow-wakeups",
 	];
-}
-
-async function recoverPosition(store: WakeupStore, config: WakeupBinding, from?: string) {
-	return withBindingRuntime(config, async (runtime) => {
-		const remote = config.remote ? bindRemoteRoute(store, config, runtime) : undefined;
-		const source = await runtime.api.eventSource(config.scope);
-		if (!sameSource(config.source, source.source))
-			throw new CliError(
-				"The source generation changed. Create a new approved route.",
-				"source_generation_mismatch",
-			);
-		const next = from === undefined ? source.tailNextSeqNum : parseReplayPosition(from);
-		await runtime.api.events(config.scope, next, config.source, remote);
-		return next;
-	});
-}
-
-function assertPendingBatch<T>(batch: T): asserts batch is NonNullable<T> {
-	if (!batch) throw new CliError("This connection has no pending batch.", "codex_no_pending_batch");
 }

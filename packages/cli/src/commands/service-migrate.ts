@@ -1,10 +1,10 @@
-import { sameSource } from "@yellobook/server/streams";
 import { define } from "gunshi";
-import { parseReplayPosition, withBindingRuntime } from "@/commands/codex";
-import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError, printSuccess } from "@/lib/json-output";
 import { assertRemoteDestination, ensureRemoteRoute } from "@/lib/service/remote";
+import { withBindingRuntime } from "@/lib/service/runtime";
+import { parseReplayPosition } from "@/lib/service/scope";
 import { assertSavedRoute } from "@/lib/service/sessions";
+import { type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 
 export const migrate = define({
 	name: "migrate",
@@ -35,7 +35,7 @@ export const migrate = define({
 	},
 	run: async ({ values }) => {
 		const from = parseReplayPosition(values.from),
-			store = new WakeupStore();
+			store = new DeliveryStore();
 		let release: (() => void) | undefined;
 		try {
 			const legacy = store.legacyBindings().find((row) => row.name === values.name);
@@ -44,7 +44,7 @@ export const migrate = define({
 					"No v1 route found. Use service enable for an already migrated reservation.",
 					"event_protocol_migration_required",
 				);
-			const config = legacy.config as unknown as WakeupBinding;
+			const config = legacy.config as unknown as DeliveryBinding;
 			if (!values["allow-delivery"] || !values["legacy-stopped"]) {
 				printSuccess("service.migrate", {
 					approvalRequired: true,
@@ -64,7 +64,7 @@ export const migrate = define({
 				if (runtime.agent.id !== config.agentId || runtime.authAgentId !== config.authAgentId)
 					throw new CliError("The original identity changed.", "identity_mismatch");
 				const { source } = await runtime.api.eventSource(config.scope);
-				if (!sameSource(source, { ...source, generation: values.generation }))
+				if (source.generation !== values.generation)
 					throw new CliError("The source generation changed.", "source_generation_mismatch");
 				await runtime.api.events(config.scope, from, source);
 				store.migrateLegacy(values.name, source, from, values["replay-pending"]);

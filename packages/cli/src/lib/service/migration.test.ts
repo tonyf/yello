@@ -3,11 +3,11 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WakeupStore } from "@/lib/codex/store";
+import { DeliveryStore } from "@/lib/service/store";
 
 test("explicit replay archives a legacy journal byte-for-byte and old binaries cannot consume its replacement", () => {
 	const directory = mkdtempSync(join(tmpdir(), "yello-migration-"));
-	const store = new WakeupStore(directory),
+	const store = new DeliveryStore(directory),
 		db = new Database(join(directory, "wakeups.sqlite"));
 	const source = {
 		kind: "chat" as const,

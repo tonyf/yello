@@ -1,17 +1,9 @@
 import { define } from "gunshi";
-import {
-	enableCommand,
-	parseReplayPosition,
-	pauseCommand,
-	resolveConnectionCommand,
-	resolveScope,
-	withBindingRuntime,
-} from "@/commands/codex";
+import { enableCommand, pauseCommand, resolveConnectionCommand } from "@/commands/delivery";
 import { defineGroup } from "@/commands/group";
 import { migrate } from "@/commands/service-migrate";
 import { runWakeupBridge } from "@/lib/codex/bridge";
 import { CodexClient, codexSocket } from "@/lib/codex/client";
-import { bindingName, type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError, printSuccess } from "@/lib/json-output";
 import { withAgentRuntime } from "@/lib/runtime";
 import { acknowledgeClaude, runClaudeCollector } from "@/lib/service/claude";
@@ -24,7 +16,10 @@ import {
 	uninstallService,
 } from "@/lib/service/daemon";
 import { ensureRemoteRoute, publicBinding, saveApprovedRoute } from "@/lib/service/remote";
+import { withBindingRuntime } from "@/lib/service/runtime";
+import { parseReplayPosition, resolveChatScope } from "@/lib/service/scope";
 import { assertSessionRoute } from "@/lib/service/sessions";
+import { bindingName, type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 import { recordWorkerFailure } from "@/lib/service/worker";
 
 const nameArg = { type: "positional", required: true, description: "Saved route name" } as const;
@@ -49,7 +44,7 @@ const connect = define({
 		},
 	},
 	run: async ({ values }) => {
-		const store = new WakeupStore();
+		const store = new DeliveryStore();
 		try {
 			const session = store.sessions().find((row) => row.id === values.session);
 			if (!session)
@@ -61,9 +56,9 @@ const connect = define({
 			await withBindingRuntime(session, async (runtime) => {
 				if (runtime.agent.id !== session.agentId || runtime.authAgentId !== session.authAgentId)
 					throw new CliError("Saved session identity changed.", "identity_mismatch");
-				const scope = await resolveScope(runtime, values.chat);
+				const scope = await resolveChatScope(runtime, values.chat);
 				const snapshot = await runtime.api.eventSource(scope.scope);
-				const preliminary: WakeupBinding = {
+				const preliminary: DeliveryBinding = {
 					version: 2,
 					source: snapshot.source,
 					...session,
@@ -103,7 +98,7 @@ const worker = define({
 	description: "Run one approved route (managed by the service)",
 	args: { name: nameArg },
 	run: async ({ values }) => {
-		const store = new WakeupStore();
+		const store = new DeliveryStore();
 		const controller = new AbortController();
 		const stop = () => controller.abort();
 		process.once("SIGINT", stop);
@@ -161,7 +156,7 @@ export default defineGroup({
 			name: "status",
 			description: "Show service health and route delivery state",
 			run: async () => {
-				const store = new WakeupStore();
+				const store = new DeliveryStore();
 				try {
 					printSuccess("service.status", {
 						service: (await serviceRequest()) ?? { running: false },
@@ -195,7 +190,7 @@ export default defineGroup({
 			name: "sessions",
 			description: "List exact sessions recorded on this host",
 			run: () => {
-				const store = new WakeupStore();
+				const store = new DeliveryStore();
 				try {
 					printSuccess("service.sessions", { sessions: store.sessions() });
 				} finally {
@@ -214,7 +209,7 @@ export default defineGroup({
 			description: "Release a paused route from its owning machine after resolving pending delivery",
 			args: { name: nameArg },
 			run: async ({ values }) => {
-				const store = new WakeupStore();
+				const store = new DeliveryStore();
 				let release: (() => void) | undefined;
 				try {
 					const { config, journal } = store.get(values.name);
@@ -225,8 +220,7 @@ export default defineGroup({
 						);
 					release = store.lease(config);
 					const remote = config.remote;
-					if (remote)
-						await withBindingRuntime(config, (runtime) => runtime.api.disconnectEventRoute(remote, config.scope));
+					if (remote) await withBindingRuntime(config, (runtime) => runtime.api.disconnectEventRoute(remote));
 					store.markDisconnected(config.name);
 					printSuccess("service.disconnect", { connection: config.name, disconnected: true });
 				} finally {
@@ -250,7 +244,7 @@ export default defineGroup({
 	],
 });
 
-async function verifyCodexEndpoint(config: WakeupBinding) {
+async function verifyCodexEndpoint(config: DeliveryBinding) {
 	if (config.harness !== "codex") return;
 	const client = new CodexClient(config.socket);
 	try {

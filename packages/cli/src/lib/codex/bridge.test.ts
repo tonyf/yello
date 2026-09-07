@@ -5,16 +5,17 @@ import { join } from "node:path";
 import type { AgentEventPage } from "@/lib/events";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
-import { findBatchTurn, prepareEventBatch, runWakeupBridge, wakeupOutput } from "./bridge";
+import { deliveryOutput, prepareEventBatch } from "@/lib/service/delivery";
+import { type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
+import { findBatchTurn, runWakeupBridge } from "./bridge";
 import type { CodexClient, CodexTask } from "./client";
-import { type WakeupBinding, WakeupStore } from "./store";
 
 const directories: string[] = [];
 afterEach(() => {
 	for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-const config: WakeupBinding = {
+const config: DeliveryBinding = {
 	version: 2,
 	source: {
 		kind: "chat",
@@ -57,7 +58,7 @@ const page: AgentEventPage = {
 function harness() {
 	const directory = mkdtempSync(join(tmpdir(), "yello-wakeup-test-"));
 	directories.push(directory);
-	const store = new WakeupStore(directory);
+	const store = new DeliveryStore(directory);
 	store.create(config, "0");
 	store.finalizeRoute(config.name, config.source, "0");
 	const signal = new AbortController();
@@ -322,7 +323,7 @@ describe("Codex event bridge", () => {
 			const journal = h.store.get(config.name).journal;
 			const batch = prepareEventBatch(journal, page, config.source);
 			if (!batch) throw new Error("Expected batch");
-			const output = JSON.parse(wakeupOutput(config, batch));
+			const output = JSON.parse(deliveryOutput(config, batch));
 			expect(output.identity.handle).toBe(config.handle);
 			expect(output.events[0].messageSeqNum).toBe("0");
 			h.task.turns?.push({
@@ -344,7 +345,7 @@ describe("Codex event bridge", () => {
 	});
 	test("persists the journal and excludes another bridge for the same task", () => {
 		const h = harness();
-		const second = new WakeupStore(h.directory);
+		const second = new DeliveryStore(h.directory);
 		try {
 			const release = h.store.lease(config);
 			expect(() => second.lease({ ...config, name: "another" })).toThrow("already owns");

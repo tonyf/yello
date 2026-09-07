@@ -1,9 +1,9 @@
 import { isTransientError } from "@/lib/api";
-import type { WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
+import type { DeliveryStore } from "@/lib/service/store";
 
 /** Retry unavailable transports and occupied leases; require repair for terminal validation failures. */
-export function recordWorkerFailure(store: WakeupStore, name: string, error: unknown) {
+export function recordWorkerFailure(store: DeliveryStore, name: string, error: unknown) {
 	const current = store.get(name);
 	current.journal.lastError = error instanceof CliError ? error.code : "service_worker_failed";
 	store.saveJournal(name, current.journal);

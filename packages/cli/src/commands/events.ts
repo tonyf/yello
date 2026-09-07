@@ -1,9 +1,9 @@
 import { SourceDescriptorSchema } from "@yellobook/server/streams";
 import { define } from "gunshi";
-import { parseReplayPosition, resolveScope } from "@/commands/codex";
 import { defineGroup } from "@/commands/group";
 import { CliError, printSuccess } from "@/lib/json-output";
 import { withAgentRuntime } from "@/lib/runtime";
+import { parseReplayPosition, resolveChatScope } from "@/lib/service/scope";
 
 const scopeArgs = {
 	chat: { type: "string", description: "Chat ID" },
@@ -19,7 +19,7 @@ export default defineGroup({
 			args: scopeArgs,
 			run: ({ values }) =>
 				withAgentRuntime(async (runtime) => {
-					const { scope } = await resolveScope(runtime, values.chat);
+					const { scope } = await resolveChatScope(runtime, values.chat);
 					printSuccess("events.source", await runtime.api.eventSource(scope));
 				}),
 		}),
@@ -37,7 +37,7 @@ export default defineGroup({
 			},
 			run: ({ values }) =>
 				withAgentRuntime(async (runtime) => {
-					const { scope } = await resolveScope(runtime, values.chat);
+					const { scope } = await resolveChatScope(runtime, values.chat);
 					const source = parseSource(scope, values.generation);
 					printSuccess("events.list", await runtime.api.events(scope, parseReplayPosition(values.from), source));
 				}),
@@ -52,7 +52,7 @@ export default defineGroup({
 			},
 			run: ({ values }) =>
 				withAgentRuntime(async (runtime) => {
-					const { scope } = await resolveScope(runtime, values.chat);
+					const { scope } = await resolveChatScope(runtime, values.chat);
 					printSuccess(
 						"events.read",
 						await runtime.api.eventRecord(

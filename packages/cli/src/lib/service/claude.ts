@@ -1,20 +1,20 @@
 import { isTransientError } from "@/lib/api";
-import { prepareEventBatch, waitForWakeup, wakeupOutput } from "@/lib/codex/bridge";
-import { type WakeupBinding, type WakeupJournal, WakeupStore } from "@/lib/codex/store";
 import { resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { type AgentRuntime, getServerUrl, withAgentRuntime } from "@/lib/runtime";
+import { deliveryOutput, prepareEventBatch, waitForDelivery } from "@/lib/service/delivery";
+import { type DeliveryBinding, type DeliveryJournal, DeliveryStore } from "@/lib/service/store";
 import { bindRemoteRoute } from "./remote";
 import { assertSavedRoute, assertSessionRoute, recordSession } from "./sessions";
 
 export async function runClaudeCollector(
-	store: WakeupStore,
+	store: DeliveryStore,
 	name: string,
 	runtime: AgentRuntime,
 	signal: AbortSignal,
-	options: { wait?: typeof waitForWakeup; random?: () => number } = {},
+	options: { wait?: typeof waitForDelivery; random?: () => number } = {},
 ) {
-	const wait = options.wait ?? waitForWakeup;
+	const wait = options.wait ?? waitForDelivery;
 	let retryMs = 500;
 	const { config } = store.get(name);
 	if (
@@ -42,9 +42,9 @@ export async function runClaudeCollector(
 }
 
 async function collectPage(
-	store: WakeupStore,
-	config: WakeupBinding,
-	journal: WakeupJournal,
+	store: DeliveryStore,
+	config: DeliveryBinding,
+	journal: DeliveryJournal,
 	runtime: AgentRuntime,
 	signal: AbortSignal,
 ) {
@@ -74,7 +74,7 @@ async function collectPage(
 	return progressed;
 }
 
-export function claimClaudeBatch(store: WakeupStore, name: string) {
+export function claimClaudeBatch(store: DeliveryStore, name: string) {
 	return store.transaction(() => {
 		const current = store.get(name);
 		if (!current.config.enabled || !current.journal.pending || Date.now() - current.journal.lastWakeAt < 30_000)
@@ -85,7 +85,7 @@ export function claimClaudeBatch(store: WakeupStore, name: string) {
 	});
 }
 
-export async function claimAuthorizedClaudeBatch(store: WakeupStore, config: WakeupBinding, runtime: AgentRuntime) {
+export async function claimAuthorizedClaudeBatch(store: DeliveryStore, config: DeliveryBinding, runtime: AgentRuntime) {
 	try {
 		const remote = bindRemoteRoute(store, config, runtime);
 		const { journal } = store.get(config.name);
@@ -101,7 +101,7 @@ export async function claimAuthorizedClaudeBatch(store: WakeupStore, config: Wak
 export async function drainClaude(sessionId: string, cwd: string) {
 	const session = recordSession("claude", sessionId, cwd);
 	if (!session) return "";
-	const store = new WakeupStore();
+	const store = new DeliveryStore();
 	try {
 		const candidates = store
 			.list()
@@ -122,7 +122,7 @@ export async function drainClaude(sessionId: string, cwd: string) {
 				const batch = await claimAuthorizedClaudeBatch(store, config, runtime);
 				if (!batch) continue;
 				outputs.push(
-					`${wakeupOutput(config, batch)}\nAfter reading and handling this batch, acknowledge it with yello service acknowledge ${config.name} --batch ${batch.batchId}. Acknowledgment only advances the delivery checkpoint. Until acknowledged, this batch can be delivered again.`,
+					`${deliveryOutput(config, batch)}\nAfter reading and handling this batch, acknowledge it with yello service acknowledge ${config.name} --batch ${batch.batchId}. Acknowledgment only advances the delivery checkpoint. Until acknowledged, this batch can be delivered again.`,
 				);
 			}
 			return outputs.join("\n\n");
@@ -137,7 +137,7 @@ export function acknowledgeClaude(name: string, batchId: string) {
 	if (!sessionId || process.env.CODEX_THREAD_ID)
 		throw new CliError("Acknowledge from the owning Claude Code session.", "session_required");
 	const target = resolveAgentTarget();
-	const store = new WakeupStore();
+	const store = new DeliveryStore();
 	try {
 		return store.transaction(() => {
 			const { config, journal } = store.get(name);
@@ -167,7 +167,7 @@ function isCollectionTransient(error: unknown) {
 		isTransientError(error) || (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
 	);
 }
-function recordClaudeFailure(store: WakeupStore, name: string, error: unknown) {
+function recordClaudeFailure(store: DeliveryStore, name: string, error: unknown) {
 	const { journal } = store.get(name);
 	journal.lastError = error instanceof CliError ? error.code : "event_collection_failed";
 	store.saveJournal(name, journal);

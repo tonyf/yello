@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage } from "@/lib/agent-storage";
-import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
+import { type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 import { acknowledgeClaude, claimClaudeBatch, runClaudeCollector } from "./claude";
 import {
 	assertInstallationMatches,
@@ -29,7 +29,7 @@ function temp() {
 	directories.push(directory);
 	return directory;
 }
-const config: WakeupBinding = {
+const config: DeliveryBinding = {
 	version: 2,
 	source: {
 		kind: "chat",
@@ -78,7 +78,7 @@ test.each([
 	"identity_mismatch",
 	"cursor_expired",
 ])("pauses terminal worker error %s without altering its checkpoint", (code) => {
-	const store = new WakeupStore(temp());
+	const store = new DeliveryStore(temp());
 	try {
 		store.create(config, "7");
 		store.finalizeRoute(config.name, config.source, "7");
@@ -93,7 +93,7 @@ test.each([
 });
 
 test("keeps temporary network, rate-limit, and occupied-lease failures eligible for retry", () => {
-	const store = new WakeupStore(temp());
+	const store = new DeliveryStore(temp());
 	try {
 		store.create(config, "0");
 		store.finalizeRoute(config.name, config.source, "0");
@@ -112,7 +112,7 @@ test("keeps temporary network, rate-limit, and occupied-lease failures eligible 
 });
 
 test("route conflicts preserve existing consent, including when enabling a paused duplicate", () => {
-	const store = new WakeupStore(temp());
+	const store = new DeliveryStore(temp());
 	try {
 		store.create(config, "0");
 		store.finalizeRoute(config.name, config.source, "0");
@@ -130,7 +130,7 @@ test("route conflicts preserve existing consent, including when enabling a pause
 });
 
 test("a reused session with changed identity or directory pauses its approved route", () => {
-	const store = new WakeupStore(temp());
+	const store = new DeliveryStore(temp());
 	try {
 		const session = {
 			harness: "claude" as const,
@@ -159,8 +159,8 @@ test("a reused session with changed identity or directory pauses its approved ro
 
 test("Claude hook claim is durable and throttled without advancing the checkpoint", () => {
 	const directory = temp();
-	const store = new WakeupStore(directory);
-	const other = new WakeupStore(directory);
+	const store = new DeliveryStore(directory);
+	const other = new DeliveryStore(directory);
 	try {
 		store.create(config, "5");
 		store.finalizeRoute(config.name, config.source, "5");
@@ -178,7 +178,7 @@ test("Claude hook claim is durable and throttled without advancing the checkpoin
 });
 
 test("Claude collector preserves an unacknowledged batch without fetching or starting turns", async () => {
-	const store = new WakeupStore(temp());
+	const store = new DeliveryStore(temp());
 	const controller = new AbortController();
 	let calls = 0;
 	try {
@@ -228,7 +228,7 @@ test("real daemon start is idempotent and stop removes its socket", async () => 
 		expect(await child.exited, `${stdout} ${stderr}`).toBe(0);
 		return JSON.parse(stdout).data;
 	}
-	const saved = new WakeupStore(join(directory, "codex"));
+	const saved = new DeliveryStore(join(directory, "codex"));
 	saved.create({ ...config, enabled: false }, "0");
 	saved.close();
 	const raw = new Database(join(directory, "codex", "wakeups.sqlite"));
@@ -294,7 +294,7 @@ test("only the owning Claude session can acknowledge the exact delivered batch",
 		kind: "ephemeral",
 		profileId: config.agentId,
 	});
-	const store = new WakeupStore();
+	const store = new DeliveryStore();
 	const originalCwd = process.cwd();
 	recordSession("claude", config.threadId, originalCwd);
 	try {
@@ -432,7 +432,7 @@ test("manager acceptance requires health and unloads a failed new installation b
 
 test("service aliases identify their command and pretty status exposes legacy migration", async () => {
 	const directory = temp();
-	const store = new WakeupStore(join(directory, "codex"));
+	const store = new DeliveryStore(join(directory, "codex"));
 	store.create(config, "0");
 	store.finalizeRoute(config.name, config.source, "0");
 	async function cli(...args: string[]) {

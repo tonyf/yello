@@ -1,16 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { EventRouteCredential } from "@yellobook/server/events";
 import { type SeqNum, sameSource } from "@yellobook/server/streams";
-import type { WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
+import type { DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 
-export function contextHash(config: WakeupBinding) {
+export function contextHash(config: DeliveryBinding) {
 	return createHash("sha256")
 		.update(JSON.stringify([config.cwd, config.sessionKey ?? null, config.socket]))
 		.digest("hex");
 }
-export function assertRemoteDestination(config: WakeupBinding, hostId: string, remote = config.remote) {
+export function assertRemoteDestination(config: DeliveryBinding, hostId: string, remote = config.remote) {
 	if (
 		!remote ||
 		remote.hostId !== hostId ||
@@ -26,7 +26,7 @@ export function assertRemoteDestination(config: WakeupBinding, hostId: string, r
 }
 
 /** Persist the random destination credential before the request, making lost-response retries idempotent. */
-export async function ensureRemoteRoute(store: WakeupStore, name: string, runtime: AgentRuntime) {
+export async function ensureRemoteRoute(store: DeliveryStore, name: string, runtime: AgentRuntime) {
 	const { config } = store.get(name);
 	assertRuntimeIdentity(config, runtime);
 	const remote = store.setRemote(
@@ -65,7 +65,7 @@ export async function ensureRemoteRoute(store: WakeupStore, name: string, runtim
 	return destination;
 }
 
-function assertRuntimeIdentity(config: WakeupBinding, runtime: AgentRuntime) {
+function assertRuntimeIdentity(config: DeliveryBinding, runtime: AgentRuntime) {
 	if (config.disconnectedAt)
 		throw new CliError("This route was disconnected. Create a new approved route.", "event_route_disconnected");
 	if (
@@ -77,8 +77,8 @@ function assertRuntimeIdentity(config: WakeupBinding, runtime: AgentRuntime) {
 }
 
 export function bindRemoteRoute(
-	store: WakeupStore,
-	config: WakeupBinding,
+	store: DeliveryStore,
+	config: DeliveryBinding,
 	runtime: AgentRuntime,
 ): EventRouteCredential {
 	assertRuntimeIdentity(config, runtime);
@@ -87,8 +87,8 @@ export function bindRemoteRoute(
 }
 
 export async function saveApprovedRoute(
-	store: WakeupStore,
-	config: WakeupBinding,
+	store: DeliveryStore,
+	config: DeliveryBinding,
 	cursor: SeqNum | undefined,
 	runtime: AgentRuntime,
 ) {
@@ -106,7 +106,7 @@ export async function saveApprovedRoute(
 	}
 }
 
-export function publicBinding(config: WakeupBinding) {
+export function publicBinding(config: DeliveryBinding) {
 	const { remote, ...binding } = config;
 	return {
 		...binding,
@@ -123,7 +123,7 @@ export function publicBinding(config: WakeupBinding) {
 }
 
 /** Finish an interrupted reservation before using its destination credential for authorization. */
-export async function prepareRouteEnable(store: WakeupStore, name: string, runtime: AgentRuntime) {
+export async function prepareRouteEnable(store: DeliveryStore, name: string, runtime: AgentRuntime) {
 	await ensureRemoteRoute(store, name, runtime);
 	const { config, journal } = store.get(name);
 	await runtime.api.events(config.scope, journal.nextSeqNum, config.source, bindRemoteRoute(store, config, runtime));

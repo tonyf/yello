@@ -2,16 +2,16 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
+import { type DeliveryBinding, DeliveryStore } from "@/lib/service/store";
 import { claimAuthorizedClaudeBatch, runClaudeCollector } from "./claude";
 import { contextHash } from "./remote";
 
 test("Claude authorizes at its current checkpoint and rechecks pause after the read", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "yello-claude-checkpoint-"));
-	const store = new WakeupStore(directory);
-	const config: WakeupBinding = {
+	const store = new DeliveryStore(directory);
+	const config: DeliveryBinding = {
 		version: 2,
 		source: { kind: "chat", id: crypto.randomUUID(), generation: crypto.randomUUID() },
 		name: "route",

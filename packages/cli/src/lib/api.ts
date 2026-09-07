@@ -329,7 +329,7 @@ export class YelloApi {
 	async eventRoutes(): Promise<{ routes: EventRouteDestination[] }> {
 		return (await this.authorizedFetch(`${this.serverUrl}/api/events/routes`, undefined, "chats:read")).json();
 	}
-	async disconnectEventRoute(route: EventRouteCredential, _scope: EventScope) {
+	async disconnectEventRoute(route: EventRouteCredential) {
 		return (
 			await this.authorizedFetch(
 				`${this.serverUrl}/api/events/routes/${encodeURIComponent(route.id)}`,

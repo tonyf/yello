@@ -15,7 +15,7 @@ import {
 import { type AgentEvent, type EventScope, parseEventPage } from "@/lib/events";
 import { CliError } from "@/lib/json-output";
 
-export type WakeupBinding = {
+export type DeliveryBinding = {
 	version: 2;
 	source: SourceDescriptor;
 	replayFromSeqNum?: SeqNum;
@@ -39,17 +39,17 @@ export type WakeupBinding = {
 	approvedAt: string;
 };
 
-export type WakeupBatch = {
+export type DeliveryBatch = {
 	batchId: string;
 	events: AgentEvent[];
 	nextSeqNum: SeqNum;
 	phase: "prepared" | "dispatching" | "accepted" | "uncertain";
 	turnId?: string;
 };
-export type WakeupJournal = {
+export type DeliveryJournal = {
 	nextSeqNum: SeqNum;
 	routeRegistered: boolean;
-	pending: WakeupBatch | null;
+	pending: DeliveryBatch | null;
 	lastWakeAt: number;
 	windowStartedAt: number;
 	wakeCount: number;
@@ -66,8 +66,9 @@ export function bindingName(name: string) {
 }
 
 /** SQLite commits journals, destination credentials, and process leases atomically. Owner access only. */
-export class WakeupStore {
+export class DeliveryStore {
 	private readonly db: Database;
+	// Keep the original location so upgrades retain approved routes and checkpoints.
 	constructor(directory = join(process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello"), "codex")) {
 		mkdirSync(directory, { recursive: true, mode: 0o700 });
 		chmodSync(directory, 0o700);
@@ -127,7 +128,7 @@ export class WakeupStore {
 			.all()
 			.map((row) => JSON.parse(row.config));
 	}
-	assertUnique(config: WakeupBinding) {
+	assertUnique(config: DeliveryBinding) {
 		if (!config.enabled) return;
 		const conflict = this.list().find(
 			({ config: other }) => other.name !== config.name && other.enabled && routesOverlap(other, config),
@@ -144,9 +145,9 @@ export class WakeupStore {
 	close() {
 		this.db.close();
 	}
-	create(config: WakeupBinding, from?: SeqNum) {
+	create(config: DeliveryBinding, from?: SeqNum) {
 		bindingName(config.name);
-		const journal: WakeupJournal = {
+		const journal: DeliveryJournal = {
 			nextSeqNum: from ?? "0",
 			routeRegistered: false,
 			pending: null,
@@ -169,7 +170,7 @@ export class WakeupStore {
 			}
 		})();
 	}
-	get(name: string): { config: WakeupBinding; journal: WakeupJournal } {
+	get(name: string): { config: DeliveryBinding; journal: DeliveryJournal } {
 		const row = this.db
 			.query<{ config: string; journal: string }, [string]>("SELECT config, journal FROM bindings WHERE name = ?")
 			.get(bindingName(name));
@@ -178,8 +179,8 @@ export class WakeupStore {
 				"Yello connection not found. Use yello codex status to list saved connections.",
 				"codex_binding_not_found",
 			);
-		const config = JSON.parse(row.config) as WakeupBinding;
-		const journal = JSON.parse(row.journal) as WakeupJournal;
+		const config = JSON.parse(row.config) as DeliveryBinding;
+		const journal = JSON.parse(row.journal) as DeliveryJournal;
 		if ((config as { version: number }).version === 1)
 			throw new CliError(
 				"This connection uses PostgreSQL event cursors. Its journal is preserved. Migrate it explicitly before enabling source-scoped delivery.",
@@ -228,7 +229,7 @@ export class WakeupStore {
 		return this.scanBindings().invalid;
 	}
 	private scanBindings() {
-		const connections: Array<{ config: WakeupBinding; journal: WakeupJournal }> = [];
+		const connections: Array<{ config: DeliveryBinding; journal: DeliveryJournal }> = [];
 		const legacy: Array<{ name: string; config: { version: 1 }; journal: { pending?: unknown; cursor?: unknown } }> =
 			[];
 		const invalid: Array<{ name: string; error: string; message: string }> = [];
@@ -283,8 +284,8 @@ export class WakeupStore {
 			this.db
 				.query("INSERT INTO legacy_bindings VALUES (?, ?, ?, ?)")
 				.run(name, row.config, row.journal, new Date().toISOString());
-			const config: WakeupBinding = { ...old, version: 2, source, replayFromSeqNum: from, enabled: false };
-			const journal: WakeupJournal = {
+			const config: DeliveryBinding = { ...old, version: 2, source, replayFromSeqNum: from, enabled: false };
+			const journal: DeliveryJournal = {
 				nextSeqNum: from,
 				routeRegistered: false,
 				pending: null,
@@ -351,10 +352,10 @@ export class WakeupStore {
 			return config;
 		})();
 	}
-	saveJournal(name: string, journal: WakeupJournal) {
+	saveJournal(name: string, journal: DeliveryJournal) {
 		this.db.query("UPDATE bindings SET journal = ? WHERE name = ?").run(JSON.stringify(journal), bindingName(name));
 	}
-	lease(config: WakeupBinding): () => void {
+	lease(config: DeliveryBinding): () => void {
 		const key = createHash("sha256")
 			.update(JSON.stringify([config.socket, config.threadId]))
 			.digest("hex");
@@ -438,7 +439,7 @@ export type LocalSession = {
 	lastSeen: string;
 };
 
-function routesOverlap(a: WakeupBinding, b: WakeupBinding) {
+function routesOverlap(a: DeliveryBinding, b: DeliveryBinding) {
 	if (a.socket === b.socket && a.threadId === b.threadId) return true;
 	if (a.serverUrl !== b.serverUrl || a.agentId !== b.agentId) return false;
 	return Boolean(a.scope.chatId === b.scope.chatId);

@@ -12,9 +12,9 @@ import {
 } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join, resolve } from "node:path";
-import { waitForWakeup } from "@/lib/codex/bridge";
-import { WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
+import { waitForDelivery } from "@/lib/service/delivery";
+import { DeliveryStore } from "@/lib/service/store";
 import { CLI_DISTRIBUTION } from "@/lib/version";
 
 export function serviceDirectory() {
@@ -144,7 +144,7 @@ export async function stopService(
 }
 
 function daemonLeaseActive() {
-	const store = new WakeupStore();
+	const store = new DeliveryStore();
 	try {
 		return store.isLeaseActive("service-daemon");
 	} finally {
@@ -194,7 +194,7 @@ export async function waitForServiceHealth(request: typeof serviceRequest = serv
 
 /** Each worker owns its environment and credentials; the daemon never multiplexes identities in-process. */
 export async function runService() {
-	const store = new WakeupStore();
+	const store = new DeliveryStore();
 	const release = store.leaseKey("service-daemon");
 	const controller = new AbortController();
 	const stop = () => controller.abort();
@@ -244,7 +244,7 @@ export async function runService() {
 				child.once("error", ended);
 				child.once("exit", ended);
 			}
-			await waitForWakeup(1000, controller.signal);
+			await waitForDelivery(1000, controller.signal);
 		}
 	} finally {
 		for (const child of workers.values()) child.kill("SIGTERM");

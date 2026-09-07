@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,14 @@ import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import { acknowledgeClaude, claimClaudeBatch, runClaudeCollector } from "./claude";
-import { installManifest, installServiceManifest } from "./daemon";
+import {
+	assertInstallationMatches,
+	installManifest,
+	installServiceManifest,
+	stopService,
+	waitForServiceHealth,
+} from "./daemon";
+import { recordSession } from "./sessions";
 import { recordWorkerFailure } from "./worker";
 
 const directories: string[] = [];
@@ -267,8 +275,10 @@ test("only the owning Claude session can acknowledge the exact delivered batch",
 		profileId: config.agentId,
 	});
 	const store = new WakeupStore();
+	const originalCwd = process.cwd();
+	recordSession("claude", config.threadId, originalCwd);
 	try {
-		store.create({ ...config, cwd: process.cwd() }, "2");
+		store.create({ ...config, cwd: originalCwd }, "2");
 		store.finalizeRoute(config.name, config.source, "2");
 		const { journal } = store.get(config.name);
 		journal.pending = { batchId: "exact", events: [], phase: "prepared", nextSeqNum: "8" };
@@ -276,17 +286,112 @@ test("only the owning Claude session can acknowledge the exact delivered batch",
 		expect(() => acknowledgeClaude(config.name, "exact")).toThrow("Batch does not match");
 		claimClaudeBatch(store, config.name);
 		process.env.CLAUDE_CODE_SESSION_ID = "wrong-session";
-		expect(() => acknowledgeClaude(config.name, "exact")).toThrow("Session assignment unavailable");
+		expect(() => acknowledgeClaude(config.name, "exact")).toThrow("owning Claude Code session");
 		process.env.CLAUDE_CODE_SESSION_ID = config.threadId;
 		expect(() => acknowledgeClaude(config.name, "wrong-batch")).toThrow("Batch does not match");
 		expect(store.get(config.name).journal.nextSeqNum).toBe("2");
+		process.chdir(temp());
 		expect(acknowledgeClaude(config.name, "exact").nextSeqNum).toBe("8");
+		expect(store.get(config.name).config.enabled).toBe(true);
+		expect(store.sessions()[0]?.cwd).toBe(originalCwd);
 		expect(store.get(config.name).journal.pending).toBeNull();
 	} finally {
 		store.close();
+		process.chdir(originalCwd);
 		for (const key of keys) {
 			if (previous[key] === undefined) delete process.env[key];
 			else process.env[key] = previous[key];
 		}
+	}
+});
+
+test("missing health falls back to the service manager and propagates failure", async () => {
+	let stopped = false;
+	expect(
+		await stopService({
+			request: async () => null,
+			stopInstalled: async () => {
+				stopped = true;
+			},
+		}),
+	).toEqual({ running: false });
+	expect(stopped).toBe(true);
+	await expect(
+		stopService({
+			request: async () => null,
+			stopInstalled: async () => {
+				throw new Error("manager refused");
+			},
+		}),
+	).rejects.toThrow("manager refused");
+});
+
+test("rejects mismatched installed manifests instead of starting an unmanaged daemon", async () => {
+	const path = join(temp(), "service.conf");
+	writeFileSync(path, "old executable");
+	await expect(assertInstallationMatches(path, "new executable")).rejects.toMatchObject({
+		code: "service_install_exists",
+	});
+	expect(readFileSync(path, "utf8")).toBe("old executable");
+});
+
+test("manager acceptance requires health and unloads a failed new installation before removing its manifest", async () => {
+	const path = join(temp(), "service.conf");
+	let rolledBack = false;
+	await expect(
+		installServiceManifest(
+			path,
+			"manifest",
+			async () => {
+				await waitForServiceHealth(async () => null, 1);
+			},
+			async () => {
+				expect(existsSync(path)).toBe(true);
+				rolledBack = true;
+			},
+		),
+	).rejects.toMatchObject({ code: "service_start_failed" });
+	expect(rolledBack).toBe(true);
+	expect(existsSync(path)).toBe(false);
+	expect(await waitForServiceHealth(async () => ({ running: true, pid: 1, workers: [] }), 1)).toMatchObject({
+		running: true,
+	});
+});
+
+test("service aliases identify their command and pretty status exposes legacy migration", async () => {
+	const directory = temp();
+	const store = new WakeupStore(join(directory, "codex"));
+	store.create(config, "0");
+	store.finalizeRoute(config.name, config.source, "0");
+	async function cli(...args: string[]) {
+		const child = Bun.spawn([process.execPath, join(import.meta.dir, "../../index.ts"), ...args], {
+			env: { ...process.env, YELLO_CONFIG_DIR: directory },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const stdout = await new Response(child.stdout).text();
+		const stderr = await new Response(child.stderr).text();
+		expect(await child.exited, stderr).toBe(0);
+		return stdout;
+	}
+	try {
+		expect(JSON.parse(await cli("service", "pause", config.name)).command).toBe("service.pause");
+		expect(JSON.parse(await cli("service", "enable", config.name)).command).toBe("service.enable");
+		const { journal } = store.get(config.name);
+		journal.pending = { batchId: "pending", phase: "uncertain", events: [], nextSeqNum: "2" };
+		store.saveJournal(config.name, journal);
+		expect(JSON.parse(await cli("service", "resolve", config.name, "--delivered")).command).toBe("service.resolve");
+		const db = new Database(join(directory, "codex", "wakeups.sqlite"));
+		db.query("UPDATE bindings SET config = ? WHERE name = ?").run(
+			JSON.stringify({ ...config, version: 1 }),
+			config.name,
+		);
+		db.close();
+		const pretty = await cli("codex", "status", "--pretty");
+		expect(pretty).toContain(`${config.name}: migration required`);
+		expect(pretty).toContain("yello service migrate");
+		expect(pretty).not.toContain("No Yello wakeup connections");
+	} finally {
+		store.close();
 	}
 });

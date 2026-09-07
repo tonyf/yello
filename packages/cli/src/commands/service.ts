@@ -1,9 +1,9 @@
 import { define } from "gunshi";
 import {
-	enable,
+	enableCommand,
 	parseReplayPosition,
-	pause,
-	resolveConnection,
+	pauseCommand,
+	resolveConnectionCommand,
 	resolveScope,
 	withBindingRuntime,
 } from "@/commands/codex";
@@ -241,9 +241,9 @@ export default defineGroup({
 		connect,
 		migrate,
 		worker,
-		pause,
-		enable,
-		resolveConnection,
+		pauseCommand("service"),
+		enableCommand("service"),
+		resolveConnectionCommand("service"),
 		define({
 			name: "acknowledge",
 			description: "Acknowledge a handled batch from its owning Claude session",

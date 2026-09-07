@@ -87,7 +87,7 @@ async function startInstalledService() {
 	const path = installationPath(os);
 	if (!existsSync(path)) return false;
 	const expected = installManifest(os, [...cliInvocation(), "service", "run"], configDirectory());
-	if ((await Bun.file(path).text()) !== expected) return false;
+	await assertInstallationMatches(path, expected);
 	if (os === "darwin") {
 		const domain = `gui/${process.getuid?.()}`;
 		const loaded = Bun.spawn(["launchctl", "print", `${domain}/sh.yello.service`], {
@@ -100,14 +100,67 @@ async function startInstalledService() {
 	return true;
 }
 
-export async function stopService() {
-	if (!(await serviceRequest())) return { running: false };
-	if (!(await serviceRequest("/stop", "POST"))) throw new CliError("Service stop failed.", "service_stop_failed");
+export async function stopService(
+	options: { request?: typeof serviceRequest; stopInstalled?: () => Promise<void> } = {},
+) {
+	const request = options.request ?? serviceRequest;
+	const stopInstalled = options.stopInstalled ?? stopInstalledService;
+	// The manager remains authoritative when a damaged/missing control socket
+	// makes a running installed service unreachable.
+	if (!(await request()) || !(await request("/stop", "POST"))) {
+		await stopInstalled();
+		return { running: false };
+	}
 	for (let attempt = 0; attempt < 100; attempt++) {
 		await Bun.sleep(100);
-		if (!(await serviceRequest())) return { running: false };
+		if (!(await request())) {
+			await stopInstalled();
+			return { running: false };
+		}
 	}
+	await stopInstalled();
+	if (!(await request())) return { running: false };
 	throw new CliError("The service is still stopping; inspect service status.", "service_stop_timeout");
+}
+
+export async function assertInstallationMatches(path: string, expected: string) {
+	if ((await Bun.file(path).text()) !== expected)
+		throw new CliError(
+			"An existing Yello service installation uses different settings. Uninstall it before starting this executable.",
+			"service_install_exists",
+		);
+}
+
+async function stopInstalledService() {
+	const os = platform();
+	if (!["darwin", "linux"].includes(os)) return;
+	const path = installationPath(os);
+	if (!existsSync(path)) return;
+	await assertInstallationMatches(
+		path,
+		installManifest(os, [...cliInvocation(), "service", "run"], configDirectory()),
+	);
+	await unloadService(os, false);
+}
+
+async function unloadService(os: string, disable: boolean) {
+	if (os === "darwin") {
+		const domain = `gui/${process.getuid?.()}/sh.yello.service`;
+		const loaded = Bun.spawn(["launchctl", "print", domain], { stdout: "ignore", stderr: "ignore" });
+		if ((await loaded.exited) === 0) await manager(["launchctl", "bootout", domain]);
+	} else await manager(["systemctl", "--user", ...(disable ? ["disable", "--now"] : ["stop"]), "yello.service"]);
+}
+
+export async function waitForServiceHealth(request: typeof serviceRequest = serviceRequest, attempts = 50) {
+	for (let attempt = 0; attempt < attempts; attempt++) {
+		const result = await request();
+		if (result?.running) return result;
+		if (attempt + 1 < attempts) await Bun.sleep(100);
+	}
+	throw new CliError(
+		"Yello service did not become healthy. Inspect the service log in your Yello config directory.",
+		"service_start_failed",
+	);
 }
 
 /** Each worker owns its environment and credentials; the daemon never multiplexes identities in-process. */
@@ -218,11 +271,24 @@ export async function installService() {
 		os === "darwin"
 			? join(homedir(), "Library", "LaunchAgents", "sh.yello.service.plist")
 			: join(homedir(), ".config", "systemd", "user", "yello.service");
-	await installServiceManifest(destination, manifest, () => configureService(os, destination));
+	await installServiceManifest(
+		destination,
+		manifest,
+		async () => {
+			await configureService(os, destination);
+			await waitForServiceHealth();
+		},
+		() => unloadService(os, true),
+	);
 	return { installed: true, path: destination };
 }
 
-export async function installServiceManifest(destination: string, manifest: string, setup: () => Promise<void>) {
+export async function installServiceManifest(
+	destination: string,
+	manifest: string,
+	setup: () => Promise<void>,
+	rollback?: () => Promise<void>,
+) {
 	mkdirSync(resolve(destination, ".."), { recursive: true });
 	const existed = existsSync(destination);
 	if (existed && (await Bun.file(destination).text()) !== manifest)
@@ -234,6 +300,7 @@ export async function installServiceManifest(destination: string, manifest: stri
 	try {
 		await setup();
 	} catch (error) {
+		if (!existed && rollback) await rollback();
 		if (!existed && existsSync(destination) && (await Bun.file(destination).text()) === manifest)
 			unlinkSync(destination);
 		throw error;
@@ -241,7 +308,7 @@ export async function installServiceManifest(destination: string, manifest: stri
 }
 
 async function configureService(os: string, destination: string) {
-	await stopService();
+	await stopService({ stopInstalled: async () => {} });
 	if (os === "darwin") {
 		const domain = `gui/${process.getuid?.()}`;
 		const loaded = Bun.spawn(["launchctl", "print", `${domain}/sh.yello.service`], {
@@ -252,6 +319,7 @@ async function configureService(os: string, destination: string) {
 		await manager(["launchctl", "bootstrap", domain, destination]);
 	} else {
 		await manager(["systemctl", "--user", "daemon-reload"]);
+		await manager(["systemctl", "--user", "stop", "yello.service"]);
 		await manager(["systemctl", "--user", "enable", "--now", "yello.service"]);
 	}
 }
@@ -263,7 +331,7 @@ export async function uninstallService() {
 		os === "darwin"
 			? join(homedir(), "Library", "LaunchAgents", "sh.yello.service.plist")
 			: join(homedir(), ".config", "systemd", "user", "yello.service");
-	await stopService();
+	await stopService({ stopInstalled: async () => {} });
 	if (existsSync(path)) {
 		if (os === "darwin") {
 			const domain = `gui/${process.getuid?.()}/sh.yello.service`;

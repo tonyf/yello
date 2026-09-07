@@ -235,7 +235,9 @@ export async function provisionAssignedAgent(options: Options): Promise<Assigned
 		const result = await finish(c, auth, loadAttempt(c));
 		if (options.emit !== false) {
 			if (options.pretty)
-				console.log(`Authorized as ${result.handle}\nFor later commands: export YELLO_AGENT_SESSION=${session}`);
+				console.log(
+					`Authorized as ${result.handle}\nSelect in the worker: yello agent use ${result.handle}\nUnsupported subagents require --receive manual. Standalone context: YELLO_AGENT_SESSION=${session}`,
+				);
 			else
 				printSuccess(options.command ?? "agent.create", result, {
 					serverUrl: c.serverUrl,

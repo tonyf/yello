@@ -97,7 +97,7 @@ async function seedAgent(configDir: string, serverUrl: string, agentId = "auth-s
 	await storage.ensureHostIdentity();
 	await storage.setProviderConfig(issuer, provider);
 	await storage.setAgentConnection(agentId, connection);
-	storage.setSession("default", agentId, serverUrl);
+	storage.setSession("explicit:cli-test", agentId, serverUrl);
 	return storage;
 }
 
@@ -109,7 +109,8 @@ async function runCli(args: string[], env: Record<string, string> = {}) {
 			AI_AGENT: "test",
 			CODEX_THREAD_ID: "",
 			CLAUDE_CODE_SESSION_ID: "",
-			YELLO_AGENT_SESSION: "",
+			YELLO_NATIVE_CONTEXT: "",
+			YELLO_AGENT_SESSION: "cli-test",
 			...env,
 		},
 		stdout: "pipe",
@@ -705,7 +706,7 @@ describe("CLI 0.2 process contract", () => {
 
 		const humanStorage = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
 		expect(humanStorage.get(serverUrl)?.accessToken).toBe("human-token-rotated");
-		expect(agentStorage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
+		expect(agentStorage.getSession("explicit:cli-test", serverUrl)?.agentId).toBe("auth-self");
 
 		const reusedLogin = await runCli(["login", "--headless"], env);
 		expect(reusedLogin.exitCode, reusedLogin.stderr).toBe(0);
@@ -730,7 +731,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		expect(state.signOutCalls).toBe(1);
 		expect(humanStorage.get(serverUrl)).toBeNull();
-		expect(agentStorage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
+		expect(agentStorage.getSession("explicit:cli-test", serverUrl)?.agentId).toBe("auth-self");
 	});
 
 	test("whoami --agent selects the saved agent identity", async () => {
@@ -1254,7 +1255,8 @@ describe("CLI 0.2 process contract", () => {
 				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
+				YELLO_NATIVE_CONTEXT: "",
+				YELLO_AGENT_SESSION: "cli-test",
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: serverUrl,
 			},
@@ -1304,7 +1306,8 @@ describe("CLI 0.2 process contract", () => {
 				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
+				YELLO_NATIVE_CONTEXT: "",
+				YELLO_AGENT_SESSION: "cli-test",
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: serverUrl,
 			},
@@ -1337,7 +1340,8 @@ describe("CLI 0.2 process contract", () => {
 				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
+				YELLO_NATIVE_CONTEXT: "",
+				YELLO_AGENT_SESSION: "cli-test",
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: serverUrl,
 			},
@@ -1763,7 +1767,7 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(await storage.getHostIdentity()).toBeNull();
 		expect(await storage.listAgentConnections()).toEqual([]);
-		expect(storage.getSession("default", serverUrl)).toBeNull();
+		expect(storage.getSession("explicit:cli-test", serverUrl)).toBeNull();
 	});
 
 	test("login capability discovery fails closed on list errors and invalid pagination", async () => {
@@ -1802,7 +1806,7 @@ describe("CLI 0.2 process contract", () => {
 			const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 			expect(await storage.getHostIdentity()).toBeNull();
 			expect(await storage.listAgentConnections()).toEqual([]);
-			expect(storage.getSession("default", state.serverUrl)).toBeNull();
+			expect(storage.getSession("explicit:cli-test", state.serverUrl)).toBeNull();
 		}
 	});
 
@@ -1862,7 +1866,7 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(await storage.getHostIdentity()).toBeNull();
 		expect(await storage.listAgentConnections()).toEqual([]);
-		expect(storage.getSession("default", serverUrl)).toBeNull();
+		expect(storage.getSession("explicit:cli-test", serverUrl)).toBeNull();
 	}, 20_000);
 
 	test("custom login capabilities still require profile:read during preflight", async () => {
@@ -1983,7 +1987,7 @@ describe("CLI 0.2 process contract", () => {
 			error: { code: "capabilities_missing", details: { agentId: "auth-self" } },
 		});
 		expect(mutationCalls).toBe(0);
-		expect(storage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
+		expect(storage.getSession("explicit:cli-test", serverUrl)?.agentId).toBe("auth-self");
 		expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
 	});
 
@@ -2018,8 +2022,8 @@ describe("CLI 0.2 process contract", () => {
 		expect(state.revokeCalls).toBe(1);
 		expect(state.registerCalls).toBe(1);
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
-		expect(storage.getSession("default", state.serverUrl)?.agentId).toBe("auth-new");
-		expect(storage.getSession("default", "https://other.example")?.agentId).toBe("auth-other");
+		expect(storage.getSession("explicit:cli-test", state.serverUrl)?.agentId).toBe("auth-new");
+		expect(storage.getSession("explicit:cli-test", "https://other.example")?.agentId).toBe("auth-other");
 		expect(await storage.getAgentConnection("auth-other")).not.toBeNull();
 	});
 
@@ -2027,7 +2031,7 @@ describe("CLI 0.2 process contract", () => {
 		const state = await pendingReplacementFixture(503);
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl);
-		storage.setSession("default", "auth-self", state.serverUrl, {
+		storage.setSession("explicit:cli-test", "auth-self", state.serverUrl, {
 			approvalExpiresAt: new Date(Date.now() - 1_000).toISOString(),
 		});
 
@@ -2052,14 +2056,14 @@ describe("CLI 0.2 process contract", () => {
 		expect(state.revokeCalls).toBe(1);
 		expect(state.registerCalls).toBe(1);
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
-		expect(storage.getSession("default", state.serverUrl)?.agentId).toBe("auth-new");
+		expect(storage.getSession("explicit:cli-test", state.serverUrl)?.agentId).toBe("auth-new");
 	});
 
 	test("login replaces a still-valid pending identity by default", async () => {
 		const state = await pendingReplacementFixture();
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl);
-		storage.setSession("default", "auth-self", state.serverUrl, {
+		storage.setSession("explicit:cli-test", "auth-self", state.serverUrl, {
 			approvalExpiresAt: new Date(Date.now() + 60_000).toISOString(),
 		});
 
@@ -2092,7 +2096,7 @@ describe("CLI 0.2 process contract", () => {
 		expect(state.revokeCalls).toBe(0);
 		expect(state.registerCalls).toBe(1);
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
-		expect(storage.getSession("default", state.serverUrl)?.agentId).toBe("auth-new");
+		expect(storage.getSession("explicit:cli-test", state.serverUrl)?.agentId).toBe("auth-new");
 	});
 
 	test("login preserves an active identity while its Yello profile is not yet bound", async () => {
@@ -2129,7 +2133,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		expect(profileCalls).toBe(1);
 		expect(mutationCalls).toBe(0);
-		expect(storage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
+		expect(storage.getSession("explicit:cli-test", serverUrl)?.agentId).toBe("auth-self");
 		expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
 	});
 
@@ -2154,7 +2158,7 @@ describe("CLI 0.2 process contract", () => {
 			remoteRevocation: { attempted: true, status: "failed", error: { code: "http_503", status: 503 } },
 		});
 		expect(revokeCalls).toBe(1);
-		expect(storage.getSession("default", serverUrl)).toBeNull();
+		expect(storage.getSession("explicit:cli-test", serverUrl)).toBeNull();
 		expect(await storage.getAgentConnection("auth-self")).toBeNull();
 	});
 
@@ -2178,8 +2182,8 @@ describe("CLI 0.2 process contract", () => {
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, serverA, "auth-a");
 		await seedAgent(configDir, serverB, "auth-b");
-		expect(storage.getSession("default", serverA)?.agentId).toBe("auth-a");
-		expect(storage.getSession("default", serverB)?.agentId).toBe("auth-b");
+		expect(storage.getSession("explicit:cli-test", serverA)?.agentId).toBe("auth-a");
+		expect(storage.getSession("explicit:cli-test", serverB)?.agentId).toBe("auth-b");
 
 		const result = await runCli(["logout", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
@@ -2188,9 +2192,9 @@ describe("CLI 0.2 process contract", () => {
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(serverARevokes).toBe(1);
 		expect(serverBRevokes).toBe(0);
-		expect(storage.getSession("default", serverA)).toBeNull();
+		expect(storage.getSession("explicit:cli-test", serverA)).toBeNull();
 		expect(await storage.getAgentConnection("auth-a")).toBeNull();
-		expect(storage.getSession("default", serverB)?.agentId).toBe("auth-b");
+		expect(storage.getSession("explicit:cli-test", serverB)?.agentId).toBe("auth-b");
 		expect(await storage.getAgentConnection("auth-b")).not.toBeNull();
 	});
 
@@ -2220,7 +2224,7 @@ describe("CLI 0.2 process contract", () => {
 		expect(payload.aud).toBe(`${serverUrl}/api/auth`);
 		expect(payload.host_public_key).toBeObject();
 		expect(requestBody).toEqual({ agent_id: "auth-self" });
-		expect(storage.getSession("default", serverUrl)).toBeNull();
+		expect(storage.getSession("explicit:cli-test", serverUrl)).toBeNull();
 	});
 });
 
@@ -2338,7 +2342,7 @@ describe("identity selection contract", () => {
 	test("named login reuses limited worker grants and preserves human and coordinator bindings", async () => {
 		const f = await namedIdentityFixture({ human: true });
 		const human = f.human.get(f.serverUrl);
-		const coordinator = f.storage.getSession("default", f.serverUrl);
+		const coordinator = f.storage.getSession("explicit:cli-test", f.serverUrl);
 		const workerSession = f.storage.getSession("explicit:worker-session", f.serverUrl);
 		const result = await runCli(["--as", "alice/worker", "login", "--session", "ignored"], f.env);
 		expect(result.exitCode, result.stderr).toBe(0);
@@ -2348,7 +2352,7 @@ describe("identity selection contract", () => {
 			session: { source: "identity" },
 		});
 		expect(JSON.parse(result.stdout).data.session.requiredEnvironment).toBeUndefined();
-		expect(f.storage.getSession("default", f.serverUrl)).toEqual(coordinator);
+		expect(f.storage.getSession("explicit:cli-test", f.serverUrl)).toEqual(coordinator);
 		expect(f.storage.getSession("explicit:worker-session", f.serverUrl)).toEqual(workerSession);
 		expect(f.storage.getSession("explicit:ignored", f.serverUrl)).toBeNull();
 		expect(f.human.get(f.serverUrl)).toEqual(human);
@@ -2395,7 +2399,7 @@ describe("identity selection contract", () => {
 		expect(await f.storage.getAgentConnection("auth-worker")).toBeNull();
 		expect(f.storage.getSession("explicit:worker-session", f.serverUrl)).toBeNull();
 		expect(await f.storage.getAgentConnection("auth-self")).not.toBeNull();
-		expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-self");
+		expect(f.storage.getSession("explicit:cli-test", f.serverUrl)?.agentId).toBe("auth-self");
 		expect(f.human.get(f.serverUrl)).toEqual(human);
 		expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
 	});
@@ -2427,13 +2431,13 @@ describe("identity selection contract", () => {
 			cleanup.push(() => server.stop(true));
 			const configDir = fixtureDir();
 			const storage = await seedAgent(configDir, serverUrl);
-			const before = storage.getSession("default", serverUrl);
+			const before = storage.getSession("explicit:cli-test", serverUrl);
 			const result = await runCli(["--as", "alice/research-agent", "login"], {
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: serverUrl,
 			});
 			expect(result.exitCode, result.stderr).toBe(approved ? 0 : 1);
-			expect(storage.getSession("default", serverUrl)).toEqual(before);
+			expect(storage.getSession("explicit:cli-test", serverUrl)).toEqual(before);
 			expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
 			expect(storage.getIdentity("alice/research-agent", serverUrl)?.agentId ?? null).toBe(
 				approved ? "auth-new" : null,

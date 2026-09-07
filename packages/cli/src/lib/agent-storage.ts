@@ -22,6 +22,7 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { resolveSessionContext } from "@/lib/session-context";
 
 type SessionBinding = {
 	assignmentRevision?: string;
@@ -90,14 +91,8 @@ export function hasLegacyCredentials(): boolean {
 }
 
 export function resolveSessionKey(explicit?: string): { key: string; source: string } {
-	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
-	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
-	if (process.env.CODEX_THREAD_ID?.trim())
-		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
-	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
-		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
-	}
-	return { key: "default", source: "default" };
+	const { key, source } = resolveSessionContext(explicit);
+	return { key, source };
 }
 
 /** Stable, collision-safe index for one harness identity at one server origin. */

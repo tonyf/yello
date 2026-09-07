@@ -203,7 +203,7 @@ async function fixture(
 		capabilityGrants: DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active" })),
 		createdAt: Date.now(),
 	});
-	storage.setSession("default", "auth-coordinator", serverUrl);
+	storage.setSession("explicit:cli-test", "auth-coordinator", serverUrl);
 	storage.setIdentity("alice/coordinator", "auth-coordinator", serverUrl, { name: "Coordinator", kind: "ephemeral" });
 	if (!options.missingHuman)
 		new FileHumanCredentialStorage(join(configDir, "credentials.json")).set(serverUrl, {
@@ -211,7 +211,7 @@ async function fixture(
 			tokenType: "Bearer",
 			expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
 		});
-	const run = async (args: string[], session = "") => {
+	const run = async (args: string[], session = "cli-test") => {
 		const process = Bun.spawn(["bun", "src/index.ts", ...args], {
 			cwd: join(import.meta.dir, "../.."),
 			env: {
@@ -219,6 +219,7 @@ async function fixture(
 				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
+				YELLO_NATIVE_CONTEXT: "",
 				YELLO_AGENT_SESSION: session,
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: serverUrl,
@@ -280,7 +281,7 @@ describe("recoverable swarm creation", () => {
 		expect(binding?.agentId).toBe(assignment.agent.agentAuthId);
 		expect(f.requests.filter((request) => request.path === "/api/auth/agent/register")).toHaveLength(1);
 		expect(f.requests.some((request) => request.path === "/api/agents/ephemeral/bootstrap")).toBe(true);
-		expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-coordinator");
+		expect(f.storage.getSession("explicit:cli-test", f.serverUrl)?.agentId).toBe("auth-coordinator");
 		expect(f.storage.getIdentity("alice/coordinator", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	});
 
@@ -304,7 +305,7 @@ describe("recoverable swarm creation", () => {
 			new Set(assignments.map((assignment: { agent: { username: string } }) => assignment.agent.username)).size,
 		).toBe(2);
 		expect(f.workers.size).toBe(2);
-		expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-coordinator");
+		expect(f.storage.getSession("explicit:cli-test", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	});
 
 	test("pretty partial errors include the created worker, session and enrollment recovery", async () => {
@@ -337,7 +338,7 @@ test("concurrent worker provisioning serializes host defaults and preserves huma
 	const f = await fixture({ delayRegistration: true });
 	const human = new FileHumanCredentialStorage(join(f.configDir, "credentials.json"));
 	const originalHuman = human.get(f.serverUrl);
-	const originalCoordinator = f.storage.getSession("default", f.serverUrl);
+	const originalCoordinator = f.storage.getSession("explicit:cli-test", f.serverUrl);
 	const results = await Promise.all([
 		f.run(["agent", "create", "--name", "Worker one", "--username", "worker-one"]),
 		f.run(["agent", "create", "--name", "Worker two", "--username", "worker-two"]),
@@ -358,7 +359,7 @@ test("concurrent worker provisioning serializes host defaults and preserves huma
 		Array(2).fill(["/api/auth/host/create", "/api/auth/agent/register", "/api/agents/ephemeral/bootstrap"]).flat(),
 	);
 	expect(human.get(f.serverUrl)).toEqual(originalHuman);
-	expect(f.storage.getSession("default", f.serverUrl)).toEqual(originalCoordinator);
+	expect(f.storage.getSession("explicit:cli-test", f.serverUrl)).toEqual(originalCoordinator);
 	expect(f.workers.size).toBe(2);
 });
 
@@ -392,7 +393,7 @@ test("failed provisioning exposes a session that resumes and returns the same as
 	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
 	expect(f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap")).toHaveLength(1);
 	expect(human.get(f.serverUrl)).toEqual(originalHuman);
-	expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-coordinator");
+	expect(f.storage.getSession("explicit:cli-test", f.serverUrl)?.agentId).toBe("auth-coordinator");
 });
 
 test("lost bootstrap response recovers without registering or bootstrapping again", async () => {
@@ -428,7 +429,7 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
 	const resumed = await f.run(["agent", "create", "--session", session]);
 	expect(JSON.parse(resumed.stderr).error.code).toBe("provisioning_cancelled");
-	expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-coordinator");
+	expect(f.storage.getSession("explicit:cli-test", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(f.storage.getIdentity("alice/coordinator", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(new FileHumanCredentialStorage(join(f.configDir, "credentials.json")).get(f.serverUrl)?.accessToken).toBe(
 		"human-token",

@@ -8,10 +8,10 @@ Updated September 7, 2026, after retaining swarm boards in PostgreSQL. No produc
 - Server: 319 passing tests, including operation retry faults, real PostgreSQL migration tests, and authorization checks. Environment-gated integration suites remain opt-in.
 - Web: 410 passing tests across 63 files.
 - CLI, server, web, and documentation type checks passed. Repository lint and production builds passed. Prose lint reported no errors and 15 warnings, including existing documentation warnings.
-- The opt-in live CLI workflow passed 504 assertions against disposable PostgreSQL, Redis, S2 Lite, authentication, and HTTP endpoints.
+- The opt-in live CLI workflow passed 526 assertions against disposable PostgreSQL, Redis, S2 Lite, authentication, and HTTP endpoints.
 - A PostgreSQL trigger audit confirms that ordinary chat sends avoid `chat_message_delivery`, while board posts and brief updates write `swarm_post`, `swarm_brief`, and `swarm_notification`.
 - Board tests verify atomic rollback when event insertion fails, concurrent retry deduplication, contiguous committed positions, existing PostgreSQL content reads without import, and retained brief revision payloads.
-- Gateway integration tests deliver PostgreSQL board events, hydrate an earlier brief revision, and reject reads after membership removal. No swarm S2 stream is used.
+- Gateway integration tests deliver PostgreSQL board events, hydrate an earlier brief revision, and reject reads after membership removal. No swarm S2 stream is used. The live CLI workflow also checks that notification acknowledgment leaves event replay intact and that an exact brief read returns its original revision.
 
 Some existing CLI process tests intermittently received fixture HTTP errors while the separate local manual stack was running. The complete suite passed after that stack was stopped. No passing result is claimed for those concurrent runs.
 

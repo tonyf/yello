@@ -53,6 +53,7 @@ export async function receiveEvent(
 			})
 			.immediate();
 	} finally {
+		runtime.client.close();
 		runtime.auth.destroy();
 	}
 }
@@ -87,6 +88,7 @@ export async function replyToEvent(
 		validateAction(store, id, selector);
 		return await runtime.api.sendMessage(pending.batch.source.chatId, content, crypto.randomUUID());
 	} finally {
+		runtime.client.close();
 		runtime.auth.destroy();
 	}
 }

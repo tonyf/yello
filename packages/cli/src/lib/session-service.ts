@@ -152,18 +152,32 @@ async function connectNative(sessions: SessionStore, receiver: Receiver) {
 	for (let attempt = 0; attempt < 10 && !store.worker(receiver.id)?.running; attempt++) await Bun.sleep(100);
 }
 
+async function initializeDelivery(sessions: SessionStore, assignment: SessionAssignment, client: HttpDeliveryClient) {
+	if (!assignment.receiverId) return;
+	const store = sessions.receivers;
+	const { receiver } = store.get(assignment.receiverId);
+	if (store.get(receiver.id).initialDone) {
+		await client.check();
+		return;
+	}
+	for await (const event of client.subscribe(store.subscriptionRequest(receiver.id))) {
+		store.assertAssigned(receiver.id, assignment.revision);
+		if (event.type === "hello") store.streamOpened(receiver.id, Date.now());
+		if (event.type === "source") store.streamSource(receiver.id, event.source);
+		if (event.type === "initialized") {
+			store.initialized(receiver.id, Date.now());
+			break;
+		}
+	}
+}
+
 async function setupDelivery(sessions: SessionStore, assignment: SessionAssignment, runtime: AgentRuntime) {
 	if (assignment.preference !== "auto" || !assignment.receiverId) return;
 	const store = sessions.receivers;
 	const receiver = store.get(assignment.receiverId).receiver;
+	const client = new HttpDeliveryClient(receiver, runtime.auth);
 	try {
-		const client = new HttpDeliveryClient(receiver, runtime.auth);
-		await client.check();
-		while (!store.get(receiver.id).initialDone) {
-			const page = await client.discover(store.get(receiver.id).scanAfter);
-			store.assertAssigned(receiver.id, assignment.revision);
-			store.discover(receiver.id, page, Date.now());
-		}
+		await initializeDelivery(sessions, assignment, client);
 		store.assertAssigned(receiver.id, assignment.revision);
 		await connectNative(sessions, receiver);
 	} catch (error) {
@@ -176,6 +190,8 @@ async function setupDelivery(sessions: SessionStore, assignment: SessionAssignme
 				message: error instanceof Error ? error.message : String(error),
 			});
 		}
+	} finally {
+		client.close();
 	}
 }
 

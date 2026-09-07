@@ -57,7 +57,7 @@ test("switching identities fences the old worker before committing and reuses ch
 	const back = store.select(selection);
 	expect(back.receiverId).toBe(id);
 	expect(back.revision).not.toBe(first.revision);
-	expect(store.receivers.dueSources(id, 10_000)[0].position).toBe("42");
+	expect(store.receivers.checkpoints(id)[0].position).toBe("42");
 	expect(() => store.receivers.assertAssigned(id, first.revision)).toThrow("earlier session assignment");
 });
 
@@ -127,5 +127,5 @@ test("import preserves disabled legacy queues and does not enable contexts witho
 	const manual = store.importLegacy({ ...selection, context: codexContext("another") });
 	expect(manual.preference).toBe("manual");
 	expect(manual.receiverId).toBeNull();
-	expect(store.receivers.dueSources("legacy", 10_000)[0].position).toBe("42");
+	expect(store.receivers.checkpoints("legacy")[0].position).toBe("42");
 });

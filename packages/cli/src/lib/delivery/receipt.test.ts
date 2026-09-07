@@ -50,13 +50,10 @@ function fixture() {
 	};
 	const client: DeliveryClient = {
 		check: async () => {},
-		discover: async () => ({
-			identityId: selection.identityId,
-			runtimeId: selection.runtimeId,
-			sources: [],
-			next: null,
-		}),
-		poll: async () => [],
+		subscribe: async function* () {
+			yield { type: "initialized" };
+		},
+		close: () => {},
 	};
 	return {
 		store,
@@ -186,4 +183,15 @@ test("migration rejects live old workers atomically, then prevents old lock acqu
 	} finally {
 		migrated.close();
 	}
+});
+
+test("a transport reconnect preserves the native connection's receipt proof", async () => {
+	const f = fixture();
+	await f.engine.tick();
+	f.store.acknowledge(f.id, f.events[0].id);
+	const verified = f.store.connection(f.id);
+	await f.engine.tick(); // The fixture stream ends after initialization.
+	expect(f.store.connection(f.id)).toEqual(verified);
+	expect(f.store.connection(f.id)?.active).toBe(true);
+	expect(f.events).toHaveLength(1);
 });

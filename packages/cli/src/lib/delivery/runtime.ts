@@ -39,7 +39,7 @@ export async function readBatch(receiver: Receiver, pending: Pending) {
 	const runtime = await credentials(receiver);
 	try {
 		const cursor = { ...pending.batch.source, position: pending.batch.start };
-		await runtime.client.poll([cursor]); // Recheck membership and source generation before fetching bodies.
+		await runtime.client.validate(cursor); // Recheck membership and source generation before fetching bodies.
 		const start = Number(pending.batch.start);
 		const count = Number(BigInt(pending.batch.end) - BigInt(pending.batch.start));
 		if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || count > 32)
@@ -49,7 +49,7 @@ export async function readBatch(receiver: Receiver, pending: Pending) {
 				"stop",
 			);
 		const page = await runtime.api.messages(cursor.chatId, start, count);
-		await runtime.client.poll([cursor]);
+		await runtime.client.validate(cursor);
 		const messages = pending.batch.messages.map((reference) => {
 			const record = page.data.find((record) => String(record.seqNum) === reference.position);
 			if (
@@ -63,6 +63,7 @@ export async function readBatch(receiver: Receiver, pending: Pending) {
 		});
 		return { batchId: pending.id, identityId: receiver.identityId, chatId: cursor.chatId, messages };
 	} finally {
+		runtime.client.close();
 		runtime.auth.destroy();
 	}
 }
@@ -100,6 +101,7 @@ export async function serveReceiver(store: ReceiverStore, id: string) {
 		try {
 			await adapter?.close();
 		} finally {
+			runtime?.client.close();
 			runtime?.auth.destroy();
 			if (abort.signal.aborted && store.get(id).enabled) store.status(id, { state: "stopped" });
 			store.disconnect(id);

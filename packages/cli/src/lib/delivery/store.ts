@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DeliveryBatch, type DeliveryCursor, type DeliverySourcePage } from "@yellobook/server/delivery-protocol";
+import { DeliveryBatch, type DeliveryCursor, type DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
 import type { SessionAssignment } from "@/lib/session-types";
 import { DeliveryFailure } from "./errors";
 import {
@@ -218,29 +218,7 @@ export class ReceiverStore {
 			);
 		return receiver;
 	}
-	discover(id: string, page: DeliverySourcePage, now: number) {
-		this.db
-			.transaction(() => {
-				const state = this.get(id);
-				if (page.identityId !== state.receiver.identityId || page.runtimeId !== state.receiver.runtimeId)
-					throw new DeliveryFailure(
-						"Discovery returned a different identity",
-						"receiver_identity_changed",
-						"stop",
-					);
-				const baseline = !state.initialDone && !state.receiver.replay;
-				for (const source of page.sources) this.registerSource(id, source, baseline);
-				if (page.next !== null && (page.next === state.scanAfter || !page.sources.length))
-					throw new DeliveryFailure("Source pagination did not advance", "delivery_protocol_error", "stop");
-				this.db
-					.query(
-						"UPDATE receiver SET scan_after=?,scan_at=?,initial_done=CASE WHEN ? IS NULL THEN 1 ELSE initial_done END WHERE id=?",
-					)
-					.run(page.next, page.next ? 0 : now, page.next, id);
-			})
-			.immediate();
-	}
-	private registerSource(id: string, source: DeliveryCursor, baseline: boolean) {
+	private registerSource(id: string, source: DeliveryCursor) {
 		const existing = this.db
 			.query<SourceRow, [string, string]>("SELECT * FROM source WHERE receiver_id=? AND chat_id=?")
 			.get(id, source.chatId);
@@ -252,17 +230,32 @@ export class ReceiverStore {
 			);
 		this.db
 			.query("INSERT OR IGNORE INTO source(receiver_id,chat_id,generation,position) VALUES (?,?,?,?)")
-			.run(id, source.chatId, source.generation, baseline ? source.position : "0");
+			.run(id, source.chatId, source.generation, source.position);
 	}
 
-	dueSources(id: string, now: number): DeliveryCursor[] {
-		return this.db
-			.query<SourceRow, [string, number]>(
-				"SELECT * FROM source WHERE receiver_id=? AND checked_at<=? ORDER BY checked_at,chat_id LIMIT 8",
-			)
-			.all(id, now - 2000)
-			.map((s) => ({ chatId: s.chat_id, generation: s.generation, position: s.position }));
+	subscriptionRequest(id: string): DeliveryStreamRequest {
+		const state = this.get(id);
+		const checkpoints = this.checkpoints(id);
+		const resuming = state.initialDone || state.scanAt > 0 || checkpoints.length > 0;
+		return { start: resuming ? "resume" : state.receiver.replay ? "replay" : "tail", checkpoints };
 	}
+	streamOpened(id: string, now: number) {
+		// Even an empty initial discovery must resume conservatively after an interrupted handshake.
+		this.db.query("UPDATE receiver SET scan_at=? WHERE id=? AND scan_at=0").run(now, id);
+	}
+	checkpoints(id: string): DeliveryCursor[] {
+		return this.db
+			.query<SourceRow, [string]>("SELECT * FROM source WHERE receiver_id=? ORDER BY chat_id")
+			.all(id)
+			.map((source) => ({ chatId: source.chat_id, generation: source.generation, position: source.position }));
+	}
+	streamSource(id: string, source: DeliveryCursor) {
+		this.registerSource(id, source);
+	}
+	initialized(id: string, now: number) {
+		this.db.query("UPDATE receiver SET initial_done=1,scan_after=NULL,scan_at=? WHERE id=?").run(now, id);
+	}
+
 	enqueue(id: string, batches: DeliveryBatch[], now: number) {
 		this.db
 			.transaction(() => {

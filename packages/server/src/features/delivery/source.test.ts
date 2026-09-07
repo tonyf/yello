@@ -1,8 +1,8 @@
-import type { S2Basin } from "@s2-dev/streamstore";
+import { type S2Basin, S2Error } from "@s2-dev/streamstore";
 import type { DeliveryCursor } from "@server/protocol/delivery";
 import { describe, expect, it, vi } from "vitest";
 import { sdkPosition } from "./errors";
-import { describeSource, readSource } from "./source";
+import { describeSource, streamSource, validateSource } from "./source";
 
 const chatId = "20000000-0000-4000-8000-000000000001";
 const identityId = "30000000-0000-4000-8000-000000000001";
@@ -23,89 +23,93 @@ function fixture(records = [{ seqNum: 0, body: message() }]) {
 	const list = vi
 		.fn()
 		.mockResolvedValue({ streams: [{ name: `chats/${chatId}`, createdAt: new Date(cursor.generation) }] });
-	const read = vi.fn().mockResolvedValue({ records, tail: { seqNum: records.length } });
 	const checkTail = vi.fn().mockResolvedValue({ tail: { seqNum: records.length } });
+	const cancel = vi.fn();
+	const readSession = vi.fn().mockImplementation(
+		async () =>
+			new ReadableStream({
+				start(controller) {
+					for (const record of records) controller.enqueue(record);
+				},
+				cancel,
+			}),
+	);
 	const create = vi.fn().mockResolvedValue({});
-	const basin = { streams: { list, create }, stream: () => ({ read, checkTail }) } as unknown as S2Basin;
-	return { basin, list, read, checkTail, create };
+	const basin = { streams: { list, create }, stream: () => ({ readSession, checkTail }) } as unknown as S2Basin;
+	return { basin, list, checkTail, readSession, create, cancel };
 }
 
-describe("bounded S2 delivery projection", () => {
-	it("emits incoming references without copying message bodies into the receiver journal", async () => {
+describe("strict S2 read sessions", () => {
+	it("follows canonical records and projects incoming references without copying bodies", async () => {
 		const f = fixture([
 			{ seqNum: 0, body: message(peerId) },
 			{ seqNum: 1, body: message() },
 		]);
-		const result = await readSource(f.basin, identityId, cursor, signal);
-		expect(result).toMatchObject({
-			start: "0",
-			end: "2",
-			tail: "2",
-			messages: [{ position: "1", messageId: "message-1" }],
-		});
-		expect(result.messages).toHaveLength(1);
-		expect(JSON.stringify(result)).not.toContain("private body");
-		expect(f.read).toHaveBeenCalledWith(
-			{
-				start: { from: { seqNum: 0 }, clamp: false },
-				stop: { limits: { count: 32, bytes: 1024 * 1024 }, waitSecs: 0 },
-			},
-			{ signal },
-		);
+		const events = streamSource(f.basin, identityId, cursor, signal);
+		expect((await events.next()).value).toMatchObject({ start: "0", end: "1", messages: [] });
+		const incoming = (await events.next()).value;
+		expect(incoming).toMatchObject({ start: "1", end: "2", messages: [{ position: "1", messageId: "message-1" }] });
+		expect(JSON.stringify(incoming)).not.toContain("private body");
+		expect(f.readSession).toHaveBeenCalledWith({ start: { from: { seqNum: 0 }, clamp: false } }, { signal });
+		await events.return(undefined);
+		expect(f.cancel).toHaveBeenCalled();
 	});
-
-	it("does not mutate a shared cursor when different receivers read the same range", async () => {
-		const f = fixture();
-		const [a, b] = await Promise.all([
-			readSource(f.basin, identityId, cursor, signal),
-			readSource(f.basin, identityId, cursor, signal),
-		]);
-		expect(a).toEqual(b);
-		expect(cursor.position).toBe("0");
-	});
-
-	it("uses the actual stream creation timestamp and provisions never-written chats", async () => {
+	it("provisions never-written chats during discovery, but never repairs missing saved sources", async () => {
 		const f = fixture([]);
 		f.list.mockResolvedValueOnce({ streams: [] });
 		expect(await describeSource(f.basin, chatId, signal)).toEqual(cursor);
-		expect(f.create).toHaveBeenCalledWith({ stream: `chats/${chatId}` }, { signal });
+		expect(f.create).toHaveBeenCalledOnce();
+		f.create.mockClear();
+		f.list.mockResolvedValue({ streams: [] });
+		await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({ code: "source_missing" });
+		expect(f.create).not.toHaveBeenCalled();
 	});
-
-	it("detects stream replacement during a read", async () => {
+	it("detects replacement between the initial check and the first streamed record", async () => {
 		const f = fixture();
-		f.list
-			.mockResolvedValueOnce({ streams: [{ name: `chats/${chatId}`, createdAt: new Date(cursor.generation) }] })
-			.mockResolvedValueOnce({ streams: [{ name: `chats/${chatId}`, createdAt: new Date() }] });
-		await expect(readSource(f.basin, identityId, cursor, signal)).rejects.toMatchObject({ code: "source_changed" });
+		f.readSession.mockImplementationOnce(async () => {
+			f.list.mockResolvedValue({ streams: [{ name: `chats/${chatId}`, createdAt: new Date() }] });
+			return new ReadableStream({
+				start(controller) {
+					controller.enqueue({ seqNum: 0, body: message() });
+				},
+			});
+		});
+		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({
+			code: "source_changed",
+		});
 	});
-
-	it("does not treat a similarly prefixed chat stream as the requested source", async () => {
+	it.each([
+		["gap", { seqNum: 1, body: message() }, "source_gap"],
+		["invalid record", { seqNum: 0, body: "broken" }, "source_record_invalid"],
+		["wrong chat", { seqNum: 0, body: message().replace(chatId, peerId) }, "source_record_invalid"],
+	] as const)("rejects %s without advancing", async (_name, record, code) => {
+		const f = fixture([record]);
+		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({ code });
+	});
+	it("rejects rewound and unsafe resume positions", async () => {
+		const f = fixture();
+		await expect(validateSource(f.basin, { ...cursor, position: "2" }, signal)).rejects.toMatchObject({
+			code: "source_rewound",
+		});
+		expect(() => sdkPosition("9007199254740993")).toThrow("supported SDK range");
+		expect(f.readSession).not.toHaveBeenCalled();
+	});
+	it("does not confuse similarly prefixed streams with this source", async () => {
 		const f = fixture();
 		f.list.mockResolvedValue({
 			streams: [{ name: `chats/${chatId}/other`, createdAt: new Date(cursor.generation) }],
 		});
-		await expect(readSource(f.basin, identityId, cursor, signal)).rejects.toMatchObject({ code: "source_missing" });
+		await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({ code: "source_missing" });
 	});
-
-	it.each([
-		["gap", [{ seqNum: 1, body: message() }], "source_gap"],
-		["invalid record", [{ seqNum: 0, body: "broken" }], "source_record_invalid"],
-		["wrong chat", [{ seqNum: 0, body: message().replace(chatId, peerId) }], "source_record_invalid"],
-	] as const)("rejects %s without advancing", async (_label, records, code) => {
-		const f = fixture([...records]);
-		await expect(readSource(f.basin, identityId, cursor, signal)).rejects.toMatchObject({ code });
-	});
-
-	it("rejects a checkpoint beyond the tail and unsafe SDK positions", async () => {
+	it("reports an upstream range error as terminal rather than retrying forever", async () => {
 		const f = fixture();
-		await expect(readSource(f.basin, identityId, { ...cursor, position: "2" }, signal)).rejects.toMatchObject({
-			code: "source_rewound",
+		f.readSession.mockRejectedValue(new S2Error({ message: "Range unavailable", status: 416 }));
+		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({
+			code: "source_gap",
+			status: 410,
 		});
-		expect(() => sdkPosition("9007199254740993")).toThrow("supported SDK range");
-		expect(() => sdkPosition(Number.MAX_SAFE_INTEGER + 1)).toThrow();
 	});
-
-	it("advances through known control records without waking the native session", async () => {
+	it("advances through known control records without waking a native session", async () => {
 		const f = fixture([
 			{
 				seqNum: 0,
@@ -120,6 +124,8 @@ describe("bounded S2 delivery projection", () => {
 				}),
 			},
 		]);
-		expect(await readSource(f.basin, identityId, cursor, signal)).toMatchObject({ end: "1", messages: [] });
+		const stream = streamSource(f.basin, identityId, cursor, signal);
+		expect((await stream.next()).value).toMatchObject({ end: "1", messages: [] });
+		await stream.return(undefined);
 	});
 });

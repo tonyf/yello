@@ -24,24 +24,30 @@ export const DeliveryBatch = z.strictObject({
 	tail: DeliveryPosition,
 	messages: z.array(DeliveryReference).max(32),
 });
-export const DeliverySourcePage = z.strictObject({
-	identityId: z.uuid(),
-	runtimeId: z.uuid(),
-	sources: z.array(DeliveryCursor).max(24),
-	next: z.uuid().nullable(),
-});
-export const DeliveryPollRequest = z.strictObject({
-	identityId: z.uuid(),
-	sources: z.array(DeliveryCursor).min(1).max(8),
-});
-export const DeliveryPollResponse = z.strictObject({
-	identityId: z.uuid(),
-	runtimeId: z.uuid(),
-	batches: z.array(DeliveryBatch).max(8),
-});
 export type DeliverySource = z.infer<typeof DeliverySource>;
 export type DeliveryCursor = z.infer<typeof DeliveryCursor>;
 export type DeliveryReference = z.infer<typeof DeliveryReference>;
 export type DeliveryBatch = z.infer<typeof DeliveryBatch>;
-export type DeliverySourcePage = z.infer<typeof DeliverySourcePage>;
-export type DeliveryPollResponse = z.infer<typeof DeliveryPollResponse>;
+
+export const MAX_DELIVERY_SOURCES = 64;
+export const DeliveryStreamRequest = z
+	.strictObject({
+		start: z.enum(["tail", "replay", "resume"]),
+		checkpoints: z.array(DeliveryCursor).max(MAX_DELIVERY_SOURCES),
+	})
+	.refine(
+		(request) => new Set(request.checkpoints.map((source) => source.chatId)).size === request.checkpoints.length,
+		{
+			message: "Duplicate chat checkpoints",
+		},
+	);
+export const DeliveryStreamEvent = z.discriminatedUnion("type", [
+	DeliveryIdentity.extend({ type: z.literal("hello") }),
+	z.strictObject({ type: z.literal("source"), source: DeliveryCursor }),
+	z.strictObject({ type: z.literal("initialized") }),
+	z.strictObject({ type: z.literal("batch"), batch: DeliveryBatch }),
+	z.strictObject({ type: z.literal("heartbeat") }),
+	z.strictObject({ type: z.literal("error"), code: z.string(), message: z.string(), retryable: z.boolean() }),
+]);
+export type DeliveryStreamRequest = z.infer<typeof DeliveryStreamRequest>;
+export type DeliveryStreamEvent = z.infer<typeof DeliveryStreamEvent>;

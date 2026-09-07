@@ -34,57 +34,13 @@ export async function describeSource(basin: S2Basin, chatId: string, signal: Abo
 	return { chatId, generation: version, position: String(sdkPosition(tail.seqNum)) };
 }
 
-async function assertGeneration(basin: S2Basin, source: DeliverySource, signal: AbortSignal) {
+export async function assertGeneration(basin: S2Basin, source: DeliverySource, signal: AbortSignal) {
 	if ((await generation(basin, source.chatId, signal)) !== source.generation)
 		throw new DeliveryError(
 			"source_changed",
 			"Chat stream was recreated; inspect it before restarting delivery",
 			409,
 		);
-}
-
-export async function readSource(
-	basin: S2Basin,
-	identityId: string,
-	cursor: DeliveryCursor,
-	signal: AbortSignal,
-): Promise<DeliveryBatch> {
-	await assertGeneration(basin, cursor, signal);
-	const source = { chatId: cursor.chatId, generation: cursor.generation };
-	const stream = basin.stream(chatStreamName(cursor.chatId));
-	const start = sdkPosition(cursor.position);
-	const { tail } = await stream.checkTail({ signal });
-	const tailPosition = sdkPosition(tail.seqNum);
-	if (start > tailPosition)
-		throw new DeliveryError("source_rewound", "Checkpoint is beyond the current stream tail", 409);
-	const result: DeliveryBatch = {
-		source,
-		start: cursor.position,
-		end: cursor.position,
-		tail: String(tailPosition),
-		messages: [],
-	};
-	if (start === tailPosition) return result;
-	const batch = await stream.read(
-		{
-			start: { from: { seqNum: start }, clamp: false },
-			stop: { limits: { count: 32, bytes: 1024 * 1024 }, waitSecs: 0 },
-		},
-		{ signal },
-	);
-	let expected = start;
-	for (const record of batch.records) {
-		if (sdkPosition(record.seqNum) !== expected)
-			throw new DeliveryError("source_gap", "Chat history no longer contains the next expected record", 410);
-		expected = sdkPosition(expected + 1);
-		const message = incomingReference(identityId, cursor.chatId, record.seqNum, record.body);
-		if (message) result.messages.push(message);
-	}
-	if (expected === start) throw new DeliveryError("source_gap", "Expected chat records are no longer available", 410);
-	await assertGeneration(basin, source, signal);
-	result.end = String(expected);
-	result.tail = String(Math.max(tailPosition, sdkPosition(batch.tail?.seqNum ?? expected)));
-	return result;
 }
 
 function incomingReference(identityId: string, chatId: string, position: number, body: string) {
@@ -103,4 +59,69 @@ function incomingReference(identityId: string, chatId: string, position: number,
 		toAgentId: message.toAgentId,
 		createdAt: message.signature.createdAt,
 	};
+}
+
+/** Validate resume even at the tail; never provision a missing saved source. */
+export async function validateSource(basin: S2Basin, cursor: DeliveryCursor, signal: AbortSignal) {
+	await assertGeneration(basin, cursor, signal);
+	const { tail } = await basin.stream(chatStreamName(cursor.chatId)).checkTail({ signal });
+	if (sdkPosition(cursor.position) > sdkPosition(tail.seqNum))
+		throw new DeliveryError("source_rewound", "Checkpoint is beyond the current stream tail", 409);
+	await assertGeneration(basin, cursor, signal);
+}
+
+/** One upstream read session covers retained history and future records. */
+export async function* streamSource(
+	basin: S2Basin,
+	identityId: string,
+	cursor: DeliveryCursor,
+	signal: AbortSignal,
+): AsyncGenerator<DeliveryBatch> {
+	await validateSource(basin, cursor, signal);
+	const session = await basin
+		.stream(chatStreamName(cursor.chatId))
+		.readSession(
+			{
+				start: { from: { seqNum: sdkPosition(cursor.position) }, clamp: false },
+			},
+			{ signal },
+		)
+		.catch((error: unknown) => {
+			throw sourceFailure(error);
+		});
+	let expected = sdkPosition(cursor.position);
+	try {
+		for await (const record of session) {
+			if (signal.aborted) return;
+			if (sdkPosition(record.seqNum) !== expected)
+				throw new DeliveryError("source_gap", "Chat history no longer contains the next expected record", 410);
+			if (Buffer.byteLength(record.body, "utf8") > 1024 * 1024)
+				throw new DeliveryError("source_record_invalid", "Chat record exceeds the delivery size limit", 422);
+			const reference = incomingReference(identityId, cursor.chatId, record.seqNum, record.body);
+			await assertGeneration(basin, cursor, signal);
+			const start = String(expected);
+			expected = sdkPosition(expected + 1);
+			yield {
+				source: { chatId: cursor.chatId, generation: cursor.generation },
+				start,
+				end: String(expected),
+				tail: String(expected),
+				messages: reference ? [reference] : [],
+			};
+		}
+		if (!signal.aborted)
+			throw new DeliveryError("source_disconnected", "Chat stream disconnected; resume from saved checkpoints", 503);
+	} catch (error) {
+		throw sourceFailure(error);
+	} finally {
+		await session.cancel().catch(() => {});
+	}
+}
+
+function sourceFailure(error: unknown) {
+	if (error instanceof S2Error && error.status === 416)
+		return new DeliveryError("source_gap", "The saved stream position is unavailable; inspect retained history", 410);
+	if (error instanceof S2Error && error.status === 404)
+		return new DeliveryError("source_missing", "The chat stream disappeared", 410);
+	return error;
 }

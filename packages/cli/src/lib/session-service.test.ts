@@ -100,14 +100,14 @@ test("independent session channels fan out the same identity and resume their ow
 	f.message(0, "after pause");
 	await until(() => one.events.length === 3);
 	expect(await one.ack(one.events[2])).not.toHaveProperty("isError", true);
-	expect(f.store.dueSources(two.id, Date.now() + 5000)[0]?.position).toBe("1");
+	expect(f.store.checkpoints(two.id)[0]?.position).toBe("1");
 	expect((await f.run(["delivery", "resume", "--receiver", two.id], two.context)).code).toBe(0);
 	await until(() => two.events.length === 3);
 	expect(two.events[2].type).toBe("yello.probe");
 	expect(await two.ack(two.events[2])).not.toHaveProperty("isError", true);
 	await until(() => two.events.length === 4);
 	expect(await two.ack(two.events[3])).not.toHaveProperty("isError", true);
-	expect(f.store.dueSources(two.id, Date.now() + 5000)[0]?.position).toBe("2");
+	expect(f.store.checkpoints(two.id)[0]?.position).toBe("2");
 });
 
 test("concurrent CLI selections leave one durable assignment used by later commands", async () => {

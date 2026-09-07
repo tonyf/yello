@@ -127,3 +127,10 @@ Missing history, changed streams, and revoked credentials stop delivery for insp
 Existing logout and revocation rules affect all receivers sharing that runtime.
 Stop old workers before upgrading the local journal. Keep the upgraded state for rollback;
 an older CLI can't use it. No server database migration is required by this change.
+
+## Subscription limits
+
+Each native session uses its own delivery subscription and checkpoints. The server
+supports up to 64 chats per subscription. If that limit is exceeded, delivery reports
+an error instead of omitting chats. Reconnecting preserves pending messages and saved
+progress; receiving a network event doesn't acknowledge native receipt.

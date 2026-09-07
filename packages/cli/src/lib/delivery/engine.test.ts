@@ -45,9 +45,6 @@ function batch(start = "0", end = "1"): DeliveryBatch {
 		],
 	};
 }
-function page(sources = [source], next: string | null = null) {
-	return { identityId, runtimeId, sources, next };
-}
 function storage() {
 	const dir = mkdtempSync(join(tmpdir(), "yello-receiver-test-"));
 	directories.push(dir);
@@ -65,13 +62,20 @@ function fixture() {
 	const { store, path } = storage();
 	const config = receiver();
 	store.create(config);
-	store.discover(config.id, page(), 10_000);
+	store.streamSource(config.id, source);
+	store.initialized(config.id, 10_000);
 	store.enqueue(config.id, [batch()], 10_000);
 	const lease = store.acquire(config.id);
 	let time = 10_000;
 	let submitted = 0;
 	let recovery: Recovery = { status: "acknowledged" };
-	const client: DeliveryClient = { check: async () => {}, discover: async () => page(), poll: async () => [] };
+	const client: DeliveryClient = {
+		check: async () => {},
+		subscribe: async function* () {
+			yield { type: "initialized" };
+		},
+		close: () => {},
+	};
 	const adapter: NativeAdapter = {
 		ready: async () => true,
 		submit: async () => {
@@ -115,7 +119,8 @@ describe("receiver journal and dispatch invariants", () => {
 		const b = receiver("thread-b");
 		for (const config of [a, b]) {
 			store.create(config);
-			store.discover(config.id, page(), 10_000);
+			store.streamSource(config.id, source);
+			store.initialized(config.id, 10_000);
 			store.enqueue(config.id, [batch()], 10_000);
 		}
 		const pending = store.pending(a.id);
@@ -129,59 +134,57 @@ describe("receiver journal and dispatch invariants", () => {
 		expect(store.acknowledge(a.id, pending.id)).toBe(false);
 		expect(() => store.acknowledge(b.id, pending.id)).toThrow("this receiver");
 	});
-	test("resumes initial pagination and starts future chats from zero", () => {
+	test("persists an initialization baseline before completion and preserves it on reconnect", () => {
 		const { store } = storage();
 		const config = receiver();
 		store.create(config);
-		store.discover(config.id, page([{ ...source, position: "10" }], source.chatId), 10_000);
+		store.streamSource(config.id, { ...source, position: "10" });
 		expect(store.get(config.id).initialDone).toBe(false);
-		expect(store.get(config.id).scanAfter).toBe(source.chatId);
-		store.discover(config.id, page([], null), 10_000);
-		const future = { ...source, chatId: crypto.randomUUID(), position: "5" };
-		store.discover(config.id, page([{ ...source, position: "20" }, future]), 40_000);
+		expect(store.checkpoints(config.id)).toEqual([{ ...source, position: "10" }]);
+		store.streamSource(config.id, { ...source, position: "20" });
+		store.initialized(config.id, 10_000);
 		expect(position(store, config.id)).toBe("10");
-		expect(position(store, config.id, future.chatId)).toBe("0");
 	});
-	test("rejects changed generations atomically", () => {
+	test("an interrupted empty discovery resumes from zero for chats created during the disconnect", () => {
 		const { store } = storage();
 		const config = receiver();
 		store.create(config);
-		store.discover(config.id, page(), 10_000);
-		const next = { ...source, chatId: crypto.randomUUID() };
-		expect(() =>
-			store.discover(config.id, page([next, { ...source, generation: "2026-09-08T00:00:00.000Z" }]), 40_000),
-		).toThrow("recreated");
-		expect(position(store, config.id, next.chatId)).toBeUndefined();
+		expect(store.subscriptionRequest(config.id)).toEqual({ start: "tail", checkpoints: [] });
+		store.streamOpened(config.id, 10_000);
+		expect(store.get(config.id).initialDone).toBe(false);
+		expect(store.subscriptionRequest(config.id)).toEqual({ start: "resume", checkpoints: [] });
+	});
+	test("rejects a changed generation without overwriting its checkpoint", () => {
+		const { store } = storage();
+		const config = receiver();
+		store.create(config);
+		store.streamSource(config.id, source);
+		expect(() => store.streamSource(config.id, { ...source, generation: "2026-09-08T00:00:00.000Z" })).toThrow(
+			"recreated",
+		);
 		expect(position(store, config.id)).toBe("0");
 	});
-	test("bounds the queue and polls sources fairly", () => {
+	test("bounds the durable queue", () => {
 		const { store } = storage();
 		const config = receiver();
 		store.create(config);
 		const sources = Array.from({ length: 9 }, () => ({ ...source, chatId: crypto.randomUUID() }));
-		store.discover(config.id, page(sources), 10_000);
-		const first = store.dueSources(config.id, 10_000);
-		expect(first).toHaveLength(8);
-		store.enqueue(
-			config.id,
-			first.map((s) => ({
-				source: { chatId: s.chatId, generation: s.generation },
-				start: "0",
-				end: "0",
-				tail: "0",
-				messages: [],
-			})),
-			10_000,
-		);
-		const next = store.dueSources(config.id, 10_100);
-		expect(next).toHaveLength(1);
-		expect(first.some((s) => s.chatId === next[0]?.chatId)).toBe(false);
+		for (const item of sources) store.streamSource(config.id, item);
+		expect(() =>
+			store.enqueue(
+				config.id,
+				sources.map((item) => ({ ...batch(), source: item })),
+				10_000,
+			),
+		).toThrow("Too many");
+		expect(store.pending(config.id)).toBeNull();
 	});
 	test("rejects the wrong recipient without consuming a range", () => {
 		const { store } = storage();
 		const config = receiver();
 		store.create(config);
-		store.discover(config.id, page(), 10_000);
+		store.streamSource(config.id, source);
+		store.initialized(config.id, 10_000);
 		const invalid = batch();
 		const message = invalid.messages[0];
 		if (!message) return;

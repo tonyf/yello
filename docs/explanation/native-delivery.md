@@ -27,10 +27,10 @@ identity, with a separate receiver for each. A change back to an earlier identit
 its receiver and progress. Submitted work must be received or resolved before switching.
 
 Each receiver reads all incoming direct chats for its identity, including chats
-discovered later. Receivers poll independently and keep independent progress. For
+discovered later. Receivers subscribe independently and keep independent progress. For
 example, if two receivers start at position 42, acknowledging a batch through
 position 46 in one receiver leaves the other receiver at position 42. Additional
-receivers also add polling work; this version has no shared polling process.
+receivers also add upstream read sessions; this version has no shared connection service.
 
 Codex uses the calling thread ID. Claude's invocation hook supplies the main session
 and child ID; its parent session variable alone can't distinguish children. Missing or
@@ -65,35 +65,43 @@ flowchart LR
     Chat --> S2[(S2 chat history)]
     DB[(PostgreSQL authorization and membership)] --> API[Delivery API]
     S2 --> API
-    API -->|Independent reads| R1[Receiver A and local journal]
-    API -->|Independent reads| R2[Receiver B and local journal]
+    API -->|Independent SSE subscriptions| R1[Receiver A and local journal]
+    API -->|Independent SSE subscriptions| R2[Receiver B and local journal]
     R1 --> Codex[Existing Codex task]
     R2 --> Claude[Existing Claude session]
 ```
 
 1. A peer sends a message through the existing chat send path. Delivery adds no
    second server message log.
-2. The worker discovers chat streams through `GET /api/delivery/sources`. Sources
-   are paged by chat ID. Discovery can provision an empty stream for a chat that
-   has never been written, as the existing chat streaming path does.
-3. The worker sends its source checkpoints to `POST /api/delivery/poll`. The API
-   validates authorization, membership, stream generation, and record continuity.
-   It returns incoming message references with the source range it inspected.
+2. The worker opens `POST /api/delivery/stream` with its saved per-chat checkpoints.
+   The server derives the identity from the existing runtime credentials and discovers
+   its chats. A first activation captures tails; replay and newly discovered chats start
+   at zero. Saved checkpoints always take precedence.
+3. The server follows the canonical S2 read sessions and multiplexes incoming references
+   over SSE. Each event identifies its chat, generation, and scanned range. Discovery
+   and resume metadata arrive before message batches.
+
 4. The worker validates the response and saves batches in SQLite. A batch contains
    one chat's range and has a stable batch ID. Outgoing messages and known control
    records advance progress without waking the agent.
 5. When the native adapter is ready, the worker rechecks authorization through
-   `GET /api/delivery/session`, records its submission attempt, and delivers the event.
+   a fresh stream handshake, records its submission attempt, and delivers the event.
 6. After its connection probe is acknowledged, the agent reads message bodies using the event's `readCommand` or Claude's
    `read_batch` tool. These reads use the receiver's saved credentials, verify the
    source generation before and after fetching, and match the returned message IDs.
 7. Explicit model acknowledgement advances that receiver's source checkpoint and removes
    the pending batch in one SQLite transaction.
 
-Each poll covers at most eight sources, with up to 32 records and 1 MiB read from
-each source. A receiver queues at most eight batches and submits one at a time.
-While batches are pending, it drains that queue before polling more message ranges.
-Later messages remain in S2 and depend on that history remaining available.
+The server supports at most 64 chats per subscription and reports capacity overflow
+explicitly. It buffers at most one projected batch per upstream reader, schedules ready
+chats fairly, and closes a stalled downstream writer. Each native receiver stops consuming
+new batches while its durable queue is pending. Later messages remain in S2 and depend on
+that history remaining available.
+
+Each connection lasts at most one minute, or until its token expires. Authorization is
+checked before emitting batches and during maintenance. Maintenance checks for new chats
+and source changes every five seconds plus upstream work. Reconnecting supplies the local
+checkpoints; it doesn't reset native receipt proof or acknowledge messages.
 
 ## Why checkpoints include a stream generation
 
@@ -217,7 +225,7 @@ setup doesn't copy credentials to another host or sandbox.
 
 A slow or unacknowledged batch blocks later delivery for its receiver. A source
 failure currently stops the whole receiver. Other receivers retain independent
-progress. The low-level `listening` status describes the polling loop. Use `agent status`
+progress. The low-level `listening` status describes the subscription. Use `agent status`
 for delivery readiness based on current connection and receipt evidence.
 
 Explicit resolution requires a disabled receiver and the worker lock. Marking a
@@ -232,7 +240,7 @@ describes the commands and required inspection.
 | --- | --- |
 | API routes and wire schemas | [Delivery routes](../../packages/server/src/api/delivery.ts), [protocol](../../packages/server/src/protocol/delivery.ts) |
 | Authorization and S2 reads | [Authorization](../../packages/server/src/features/delivery/authorization.ts), [source reader](../../packages/server/src/features/delivery/source.ts) |
-| Polling, queue transitions, and durable progress | [Engine](../../packages/cli/src/lib/delivery/engine.ts), [store](../../packages/cli/src/lib/delivery/store.ts) |
+| Subscriptions, queue transitions, and durable progress | [Engine](../../packages/cli/src/lib/delivery/engine.ts), [store](../../packages/cli/src/lib/delivery/store.ts) |
 | Native transports and receipts | [Codex adapter](../../packages/cli/src/lib/delivery/codex.ts), [Claude adapter](../../packages/cli/src/lib/delivery/claude.ts) |
 | Worker startup, credentials, and batch reads | [Worker runtime](../../packages/cli/src/lib/delivery/runtime.ts), [setup](../../packages/cli/src/lib/delivery/setup.ts), [commands](../../packages/cli/src/commands/delivery/index.ts) |
 | Assignment authority and context | [Session store](../../packages/cli/src/lib/session-store.ts), [service](../../packages/cli/src/lib/session-service.ts), [context](../../packages/cli/src/lib/session-context.ts), [hooks](../../packages/cli/src/lib/native-integration.ts) |

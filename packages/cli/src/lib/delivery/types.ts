@@ -1,4 +1,4 @@
-import type { DeliveryBatch, DeliveryCursor, DeliverySourcePage } from "@yellobook/server/delivery-protocol";
+import type { DeliveryBatch, DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
 import type { AssignmentReference } from "@/lib/session-types";
 
 export type Endpoint =
@@ -50,8 +50,8 @@ export type Recovery =
 
 export interface DeliveryClient {
 	check(): Promise<void>;
-	discover(after: string | null): Promise<DeliverySourcePage>;
-	poll(sources: DeliveryCursor[]): Promise<DeliveryBatch[]>;
+	subscribe(request: DeliveryStreamRequest): AsyncGenerator<DeliveryStreamEvent>;
+	close(): void;
 }
 export interface NativeAdapter {
 	readonly connectionGeneration?: string;

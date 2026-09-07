@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage } from "../src/lib/agent-storage";
 import { ReceiverStore } from "../src/lib/delivery/store";
+import { fixtureDeliveryStream } from "./delivery-stream-fixture";
 
 type FixtureChat = {
 	identityId: string;
@@ -9,7 +10,7 @@ type FixtureChat = {
 	generation: string;
 	messages: Array<{ id: string; content: string }>;
 };
-function pollBatches(
+function fixtureBatches(
 	cursors: Array<{ chatId: string; generation: string; position: string }>,
 	sources: FixtureChat[],
 	identityId: string,
@@ -42,24 +43,15 @@ async function deliveryResponse(
 ) {
 	const identity = { identityId: identityId, runtimeId };
 	const sources = chats.filter((chat) => chat.identityId === identityId);
-	if (path === "/api/delivery/session") return Response.json(identity);
-	if (path === "/api/delivery/sources")
-		return Response.json({
-			...identity,
-			sources: sources.map((chat) => ({
-				chatId: chat.chatId,
-				generation: chat.generation,
-				position: String(chat.messages.length),
-			})),
-			next: null,
-		});
-	if (path === "/api/delivery/poll") {
-		const input = (await request.json()) as {
-			sources: Array<{ chatId: string; generation: string; position: string }>;
-		};
-		const batches = pollBatches(input.sources, sources, identityId);
-		return Response.json({ ...identity, batches });
-	}
+	if (path === "/api/delivery/stream")
+		return fixtureDeliveryStream(request, identity, () =>
+			fixtureBatches(
+				sources.map((chat) => ({ chatId: chat.chatId, generation: chat.generation, position: "0" })),
+				sources,
+				identityId,
+			),
+		);
+
 	const chat = sources.find((chat) => path === `/api/chats/${chat.chatId}/messages`);
 	if (chat && request.method === "GET")
 		return Response.json({

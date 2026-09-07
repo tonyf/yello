@@ -8,6 +8,7 @@ import type { DeliveryBatch } from "@yellobook/server/delivery-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { claudeContext } from "@/lib/session-context";
 import { SessionStore } from "@/lib/session-store";
+import { fixtureDeliveryStream } from "../../../e2e/delivery-stream-fixture";
 import { ReceiverStore } from "./store";
 import type { Endpoint, Receiver } from "./types";
 
@@ -48,20 +49,14 @@ async function fixture() {
 			requests.push(path);
 			const token = request.headers.get("authorization")?.split(" ")[1];
 			if (token) subjects.push(JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub);
-			if (path === "/api/delivery/session") return Response.json({ identityId, runtimeId });
-			if (path === "/api/delivery/sources")
-				return Response.json({ identityId, runtimeId, sources: [{ ...batch.source, position: "1" }], next: null });
-			if (path === "/api/delivery/poll") {
-				if (replaced) return Response.json({ code: "source_changed", error: "Source replaced" }, { status: 409 });
-				const input = await request.json();
-				return Response.json({
-					identityId,
-					runtimeId,
-					batches: input.sources.map((source: { position: string }) =>
-						source.position === "0" ? batch : { ...batch, start: "1", messages: [] },
-					),
-				});
-			}
+			if (path === "/api/delivery/stream")
+				return fixtureDeliveryStream(
+					request,
+					{ identityId, runtimeId },
+					() => [batch],
+					() => (replaced ? "source_changed" : undefined),
+				);
+
 			if (path === `/api/chats/${batch.source.chatId}/messages`)
 				return Response.json({
 					data: [
@@ -121,11 +116,8 @@ async function fixture() {
 			if (!assignment.receiverId) throw new Error("Missing fixture receiver");
 			config = store.get(assignment.receiverId).receiver;
 		} else store.create(config);
-		store.discover(
-			config.id,
-			{ identityId, runtimeId, sources: [{ ...batch.source, position: "0" }], next: null },
-			Date.now(),
-		);
+		store.streamSource(config.id, { ...batch.source, position: "0" });
+		store.initialized(config.id, Date.now());
 		store.enqueue(config.id, [batch], Date.now());
 		return config;
 	}
@@ -295,7 +287,7 @@ test("a real Codex worker sends to the existing socket and advances only on nati
 	expect(await new Response(child.stdout).text()).toBe("");
 	expect(await new Response(child.stderr).text()).toBe("");
 	expect(f.store.worker(receiver.id)).toBeNull();
-	expect(f.store.dueSources(receiver.id, Date.now() + 3000)[0].position).toBe("1");
+	expect(f.store.checkpoints(receiver.id)[0].position).toBe("1");
 });
 
 test("read tools reject replaced sources without fetching message bodies", async () => {
@@ -332,5 +324,5 @@ test("explicit resolution requires a disabled receiver and an exited worker; res
 	f.store.enable(receiver.id);
 	expect(f.store.get(receiver.id).enabled).toBe(true);
 	expect(f.store.pending(receiver.id)).toBeNull();
-	expect(f.store.dueSources(receiver.id, Date.now() + 3000)[0].position).toBe("1");
+	expect(f.store.checkpoints(receiver.id)[0].position).toBe("1");
 });

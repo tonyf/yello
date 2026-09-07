@@ -95,3 +95,15 @@ separate PostgreSQL, Redis, S2, authentication, and HTTP end-to-end suite. Run
 `bun run test:e2e` with that suite's required services before publishing a release.
 That suite wasn't run for this change because the required `s2` executable isn't
 installed in the validation environment.
+
+## Delivery stream update
+
+The delivery transport now uses an independent SSE subscription per receiver.
+Server tests cover multiplexing, resumed positions, new-chat discovery, stream
+replacement, authorization, and bounded reader scheduling. CLI process tests cover
+native receipt and two-session fan-out through a live local SSE fixture, including
+the compiled binary.
+
+The native model results above were recorded before the SSE transport change.
+The harness adapters are unchanged. The full external-services suite and native
+model fixtures haven't been rerun for this transport update.

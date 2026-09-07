@@ -115,17 +115,15 @@ try {
 	// No user turn is submitted. Both wake-ups originate from native channel events.
 	await Bun.sleep(5000);
 	fixture.message(0, "YELLO_LIVE_CLAUDE_RECEIVED");
-	await until(() => fixture.store.dueSources(first.setup.delivery.receiverId, Date.now() + 5000)[0]?.position === "1");
+	await until(() => fixture.store.checkpoints(first.setup.delivery.receiverId)[0]?.position === "1");
 	report.messageAcknowledged = true;
 	report.idleWakeUp = true;
 	if (second) {
-		if (fixture.store.dueSources(second.setup.delivery.receiverId, Date.now() + 5000)[0]?.position !== "0")
+		if (fixture.store.checkpoints(second.setup.delivery.receiverId)[0]?.position !== "0")
 			throw new Error("The first native acknowledgement moved the paused peer's checkpoint");
 		report.independentCheckpoints = true;
 		await cli(["agent", "use", fixture.profiles[0].handle, "--receive", "auto"], context(second.sessionId));
-		await until(
-			() => fixture.store.dueSources(second.setup.delivery.receiverId, Date.now() + 5000)[0]?.position === "1",
-		);
+		await until(() => fixture.store.checkpoints(second.setup.delivery.receiverId)[0]?.position === "1");
 		report.peerMessageAcknowledgedAfterResume = true;
 	}
 	report.sessions = await Promise.all(

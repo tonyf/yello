@@ -52,8 +52,8 @@ validate the context, receiver, and revision; an in-flight send uses its capture
 
 ## Stack and differences
 
-1. **Delivery API.** Discover the identity's chat sources with bounded pagination
-   and read bounded S2 batches through the existing runtime authorization model.
+1. **Delivery API.** Subscribe to all of the identity's chats over one SSE connection per receiver,
+   using the existing runtime authorization model and canonical S2 read sessions.
    Reuse canonical chat streams and the PostgreSQL send retry ledger. No second
    message log, lifetime replay index, snapshot migration, or runtime changes.
 2. **Receiver engine.** Journal at most eight prepared batches per receiver in SQLite before
@@ -68,26 +68,42 @@ validate the context, receiver, and revision; an in-flight send uses its capture
 
 ## Sources and checkpoints
 
+See the [delivery stream API](delivery-stream-api.md) for the wire contract and limits.
+
 A source is a chat UUID plus the actual S2 stream creation timestamp. Discovery
 provisions never-written chat streams the same way existing chat streaming does.
 Sequence positions are decimal strings on the wire and in SQLite. The server
 rejects values beyond the safe integer range of the current S2 SDK instead of rounding.
 Each receiver has a vector of positions, not an identity-global cursor.
 
-Reads are limited to 32 records and 1 MiB per source, with at most eight sources
-per request. Responses contain incoming message references, not message bodies.
-The native agent uses the event's `readCommand` or Claude's `read_batch` tool to fetch
-content through the existing chat API, with the receiver's pinned credentials and
-source-generation checks before and after the read. These reads don't change the
-identity-wide chat read cursor. Outgoing messages
-and known control records advance the source position without waking the agent.
-Unknown records, retention gaps, and stream replacement produce explicit errors.
-S2 creation metadata is checked before and after each nonempty read.
+`POST /api/delivery/stream` accepts a bounded checkpoint vector and a `tail`, `replay`,
+or `resume` start mode. The server derives the identity from existing agent authentication.
+It sends `hello`, per-chat `source` baselines, and `initialized` events before `batch`
+events. First activation captures tails. Resume preserves known positions and starts
+unknown chats at zero, including after interrupted initialization. The handshake and source baselines are
+persisted before initialization completes. Even an interrupted empty discovery resumes
+conservatively; reconnect never recaptures a known tail.
 
-Discovery uses stable ID pagination and periodically looks for new chats. Initial
-baselines and completed discovery cycles are durable. The receiver polls the least
-recently checked sources first. Pending native batches drain before the next poll.
-The CLI worker performs these bounded reads and delays polling when caught up.
+The server follows one S2 read session per chat, with at most 64 chats per subscription.
+Capacity overflow is explicit. Per-chat ordering is preserved; no global order is promised.
+The current projection emits one record per batch, rejects bodies over 1 MiB, and returns
+only incoming message references. Outgoing and control records advance the scanned range
+without waking a native session. Positions remain decimal strings. Gaps, rewinds, stream
+replacement, and unsupported records stop delivery for inspection.
+
+The receiver reads bodies through the existing chat API with captured credentials and
+validates the saved source before and after fetching. Native actions use a fresh stream
+handshake for authorization. These short checks don't consume or acknowledge messages.
+The receiver suspends stream consumption while a native batch is pending and resumes
+from durable checkpoints after transport loss. SSE receipt alone never advances them.
+
+Server metadata maintenance discovers new chats and validates sources every five seconds
+plus upstream work. New chats start at zero. Ready upstream readers are scheduled fairly,
+with at most one projected batch buffered per chat. Slow downstream writes are closed
+after 15 seconds. Heartbeats keep idle connections observable. Connections refresh after
+at most 60 seconds or at token expiry; fresh authorization checks also run before batches
+and during metadata maintenance. A routine transport reconnect preserves native receipt
+proof, which belongs to the native connection.
 
 ## Delivery state
 

@@ -310,7 +310,7 @@ try {
 		report.probeVerified = true;
 		await untilIdle(rpc, threadId);
 		fixture.message(0, "YELLO_LIVE_CODEX_RECEIVED");
-		await until(() => fixture.store.dueSources(activeId, Date.now() + 5000)[0]?.position === "1");
+		await until(() => fixture.store.checkpoints(activeId)[0]?.position === "1");
 		report.messageAcknowledged = true;
 		await untilIdle(rpc, threadId);
 		const eventStart = events.length;
@@ -338,7 +338,7 @@ try {
 		const busyPending = fixture.store.pending(activeId);
 		report.busyReceipt = busyPending?.phase === "accepted" ? busyPending.receipt : null;
 		report.busyTurnId = busy.turn.id;
-		await until(() => fixture.store.dueSources(activeId, Date.now() + 5000)[0]?.position === "2");
+		await until(() => fixture.store.checkpoints(activeId)[0]?.position === "2");
 		report.busyMessageAcknowledged = true;
 		report.status = await cli(["agent", "status"], threadId);
 		const read = await rpc.request<{ thread: unknown }>("thread/read", { threadId, includeTurns: true });

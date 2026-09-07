@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const upstream = vi.hoisted(() => ({ list: vi.fn(), tail: vi.fn(), read: vi.fn() }));
+const upstream = vi.hoisted(() => ({ list: vi.fn(), tail: vi.fn(), read: vi.fn(), readSession: vi.fn() }));
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
 	const { drizzle } = await import("drizzle-orm/pglite");
@@ -22,7 +22,7 @@ vi.mock("@server/infra/s2", () => ({
 	useChatStore: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("basin", {
 			streams: { list: upstream.list },
-			stream: () => ({ checkTail: upstream.tail, read: upstream.read }),
+			stream: () => ({ checkTail: upstream.tail, read: upstream.read, readSession: upstream.readSession }),
 		});
 		await next();
 	},
@@ -30,7 +30,7 @@ vi.mock("@server/infra/s2", () => ({
 
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
-import { DeliveryPollResponse, DeliverySourcePage } from "@server/protocol/delivery";
+import { DeliveryStreamEvent } from "@server/protocol/delivery";
 import delivery from "./delivery";
 
 const client = dbPool as unknown as PGlite;
@@ -99,6 +99,7 @@ beforeEach(async () => {
 		streams: [{ name: prefix, createdAt: new Date(generation) }],
 	}));
 	upstream.tail.mockResolvedValue({ tail: { seqNum: 0 } });
+	upstream.readSession.mockImplementation(async () => new ReadableStream());
 });
 
 async function addChat(n: number) {
@@ -118,60 +119,93 @@ async function addChat(n: number) {
 	return chatId;
 }
 
-function poll(chatId: string, requestedIdentity = identityId) {
-	return app().request("/delivery/poll", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ identityId: requestedIdentity, sources: [{ chatId, generation, position: "0" }] }),
-	});
+function subscribe(
+	checkpoints: Array<{ chatId: string; generation: string; position: string }> = [],
+	grants = capabilities,
+	expiresAt?: number,
+) {
+	const abort = new AbortController();
+	return {
+		abort,
+		response: app(grants).request("/delivery/stream", {
+			method: "POST",
+			signal: abort.signal,
+			headers: {
+				"content-type": "application/json",
+				...(expiresAt
+					? {
+							authorization: `Bearer test.${Buffer.from(JSON.stringify({ exp: expiresAt })).toString("base64url")}.test`,
+						}
+					: {}),
+			},
+			body: JSON.stringify({ start: "resume", checkpoints }),
+		}),
+	};
+}
+async function initial(subscription: ReturnType<typeof subscribe>, untilError = false) {
+	const response = await subscription.response;
+	if (!response.body) throw new Error("Missing stream body");
+	const reader = response.body.getReader();
+	const events: Array<ReturnType<typeof DeliveryStreamEvent.parse>> = [];
+	let buffer = "";
+	try {
+		while (true) {
+			const chunk = await reader.read();
+			if (chunk.done) return events;
+			buffer += new TextDecoder().decode(chunk.value);
+			let boundary = buffer.indexOf("\n\n");
+			while (boundary >= 0) {
+				const block = buffer.slice(0, boundary);
+				buffer = buffer.slice(boundary + 2);
+				const data = block.split("\n").find((line) => line.startsWith("data: "));
+				if (data) {
+					const event = DeliveryStreamEvent.parse(JSON.parse(data.slice(6)));
+					events.push(event);
+					if ((!untilError && event.type === "initialized") || event.type === "error") return events;
+				}
+				boundary = buffer.indexOf("\n\n");
+			}
+		}
+	} finally {
+		subscription.abort.abort();
+		await reader.cancel();
+	}
 }
 
-describe("delivery API using existing runtime authorization", () => {
-	it("paginates all chats and discovers newly created chats on the next scan", async () => {
+describe("identity-scoped delivery SSE", () => {
+	it("initializes all chats without a separate discovery endpoint", async () => {
 		for (let n = 1; n <= 25; n++) await addChat(n);
-		const first = DeliverySourcePage.parse(await (await app().request("/delivery/sources")).json());
-		expect(first.sources).toHaveLength(24);
-		expect(first.next).toBe(first.sources[23]?.chatId);
-		const second = DeliverySourcePage.parse(
-			await (await app().request(`/delivery/sources?after=${first.next}`)).json(),
-		);
-		expect(second.sources).toHaveLength(1);
-		expect(second.next).toBeNull();
-		const added = await addChat(0);
-		const rescan = DeliverySourcePage.parse(await (await app().request("/delivery/sources")).json());
-		expect(rescan.sources[0]?.chatId).toBe(added);
+		const events = await initial(subscribe());
+		expect(events[0]).toEqual({ type: "hello", identityId, runtimeId });
+		expect(events.filter((event) => event.type === "source")).toHaveLength(25);
+		expect(events.at(-1)).toEqual({ type: "initialized" });
 	});
-
-	it("lets two receivers read the same range without writing a server cursor", async () => {
+	it("keeps independently supplied checkpoints without writing a shared cursor", async () => {
 		const chatId = await addChat(1);
-		const [a, b] = await Promise.all([poll(chatId), poll(chatId)]);
-		expect(a.status).toBe(200);
-		expect(DeliveryPollResponse.parse(await a.json())).toEqual(DeliveryPollResponse.parse(await b.json()));
+		upstream.tail.mockResolvedValue({ tail: { seqNum: 5 } });
+		const a = await initial(subscribe([{ chatId, generation, position: "1" }]));
+		const b = await initial(subscribe([{ chatId, generation, position: "4" }]));
+		expect(a[1]).toMatchObject({ type: "source", source: { position: "1" } });
+		expect(b[1]).toMatchObject({ type: "source", source: { position: "4" } });
 		expect(await db.select().from(s.chatReadCursor)).toHaveLength(0);
 	});
-
-	it("checks both token capabilities before querying upstream storage", async () => {
-		for (const grants of [["chats:read"], ["chats:list"]]) {
-			const response = await app(grants).request("/delivery/sources");
-			expect(response.status).toBe(403);
-		}
+	it("requires both capabilities before touching upstream storage", async () => {
+		for (const grants of [["chats:read"], ["chats:list"]])
+			expect((await subscribe([], grants).response).status).toBe(403);
 		expect(upstream.list).not.toHaveBeenCalled();
 	});
-
-	it("rejects another identity and unauthorized source IDs before any S2 read", async () => {
-		const chatId = await addChat(1);
-		expect((await poll(chatId, crypto.randomUUID())).status).toBe(401);
-		expect((await poll(crypto.randomUUID())).status).toBe(403);
+	it("rejects unauthorized saved chats before any upstream read", async () => {
+		const response = await subscribe([{ chatId: crypto.randomUUID(), generation, position: "0" }]).response;
+		expect(response.status).toBe(403);
 		expect(upstream.list).not.toHaveBeenCalled();
 	});
-
 	it.each([
 		"runtime",
 		"host",
 		"capability",
 		"binding",
-	])("rechecks %s authorization after upstream work", async (change) => {
-		const chatId = await addChat(1);
+	])("rejects %s revocation during initialization", async (change) => {
+		await addChat(1);
 		upstream.tail.mockImplementation(async () => {
 			if (change === "runtime")
 				await db.update(s.agentAuth).set({ status: "revoked" }).where(eq(s.agentAuth.id, runtimeId));
@@ -186,8 +220,16 @@ describe("delivery API using existing runtime authorization", () => {
 				await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, identityId));
 			return { tail: { seqNum: 0 } };
 		});
-		const response = await poll(chatId);
-		expect([401, 403]).toContain(response.status);
-		expect(await response.json()).not.toHaveProperty("batches");
+		const events = await initial(subscribe());
+		expect(events).toHaveLength(2);
+		expect(events[1]).toMatchObject({ type: "error", retryable: false });
+	});
+	it("closes an idle subscription at token expiry and requests a resumable reconnect", async () => {
+		const events = await initial(subscribe([], capabilities, (Date.now() + 100) / 1000), true);
+		expect(events.at(-1)).toMatchObject({ type: "error", code: "delivery_reconnect", retryable: true });
+	});
+	it("removes the polling and separate preflight routes", async () => {
+		for (const path of ["session", "sources", "poll"])
+			expect((await app().request(`/delivery/${path}`)).status).toBe(404);
 	});
 });

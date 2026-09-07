@@ -46,6 +46,7 @@ async function attachReceiver(
 			engine: new ReceiverEngine(store, assignment.receiverId, lock.owner, runtime.client, adapter),
 		};
 	} catch (error) {
+		runtime?.client.close();
 		runtime?.auth.destroy();
 		lock?.release();
 		store.status(assignment.receiverId, {
@@ -68,6 +69,7 @@ export async function serveSessionChannel() {
 	const release = () => {
 		if (!attached) return;
 		store.disconnect(attached.id);
+		attached.engine.close();
 		attached.runtime.auth.destroy();
 		attached.lock.release();
 		attached = undefined;

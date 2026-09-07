@@ -20,9 +20,8 @@ On Windows, run:
 powershell -ExecutionPolicy Bypass -c "irm https://yello.sh/install.ps1 | iex"
 ```
 
-These beta-stage binaries are not yet code-signed or notarized; both installers display a
-warning before installing. They verify every downloaded archive against its published SHA-256
-checksum and install without administrator access. To update or remove a direct installation:
+These beta-stage binaries are not yet code-signed or notarized. Both installers verify every
+downloaded archive against its published SHA-256 checksum and install without administrator access. To update or remove a direct installation:
 
 ```bash
 yello update

@@ -17,7 +17,9 @@ if (process.env.SENTRY_DSN) {
 		sentry(app, {
 			dsn: process.env.SENTRY_DSN,
 			environment: process.env.NODE_ENV ?? "development",
-			tracesSampleRate: 0,
+			release: process.env.SENTRY_RELEASE ?? process.env.RAILWAY_GIT_COMMIT_SHA,
+			tracesSampleRate: 1.0,
+			dataCollection: {},
 		}),
 	);
 }

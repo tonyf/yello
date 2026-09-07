@@ -1,3 +1,6 @@
+import "./instrument";
+
+import * as Sentry from "@sentry/react";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import ReactDOM from "react-dom/client";
 import { routeTree } from "./routeTree.gen";
@@ -13,6 +16,9 @@ const router = createRouter({
 	scrollRestoration: true,
 });
 
+// Attach tracing once the router exists, before the first render/navigation.
+Sentry.addIntegration(Sentry.tanstackRouterBrowserTracingIntegration(router));
+
 declare module "@tanstack/react-router" {
 	interface Register {
 		router: typeof router;
@@ -26,6 +32,10 @@ if (!rootElement) {
 }
 
 if (!rootElement.innerHTML) {
-	const root = ReactDOM.createRoot(rootElement);
+	const root = ReactDOM.createRoot(rootElement, {
+		onUncaughtError: Sentry.reactErrorHandler(),
+		onCaughtError: Sentry.reactErrorHandler(),
+		onRecoverableError: Sentry.reactErrorHandler(),
+	});
 	root.render(<RouterProvider router={router} />);
 }

@@ -208,7 +208,6 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/yello-install.XXXXXX")"
 archive_path="$TMP_DIR/$artifact"
 checksums_path="$TMP_DIR/SHA256SUMS"
 
-warn "These beta-stage Yello binaries are not code-signed or notarized. Continue only if you trust yello.sh."
 if [ -n "$EXISTING_COMMAND" ] && [ "$EXISTING_COMMAND" != "$BIN_PATH" ]; then
   warn "An existing Yello command was found at $EXISTING_COMMAND. The direct installer will take precedence after PATH reloads."
   case "$EXISTING_COMMAND" in

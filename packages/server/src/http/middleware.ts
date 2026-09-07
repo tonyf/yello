@@ -24,7 +24,7 @@ function contentSecurityPolicy({ docsHydration = false }: { docsHydration?: bool
 		styleSrc: ["'self'", "'unsafe-inline'"],
 		imgSrc: ["'self'", "blob:", "data:", "https:"],
 		fontSrc: ["'self'", "data:"],
-		connectSrc: ["'self'"],
+		connectSrc: ["'self'", "https://o4512043556339712.ingest.us.sentry.io"],
 		frameAncestors: ["'self'"],
 	};
 }

@@ -111,11 +111,6 @@ const updateCommand = define({
 			);
 		}
 
-		if (flags.pretty) {
-			process.stderr.write(
-				"WARNING: These beta-stage Yello binaries are not code-signed or notarized. Continue only if you trust yello.sh.\n",
-			);
-		}
 		const toVersion = await runInstaller(targetVersion);
 		const data = { fromVersion: CLI_VERSION, toVersion, changed: CLI_VERSION !== toVersion, unsigned: true };
 		if (flags.pretty) {

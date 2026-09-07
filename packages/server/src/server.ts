@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { close as closeSentry } from "@sentry/bun";
 import { app } from "@server/app";
 import { dbPool } from "@server/db";
 import { validateEnv } from "@server/infra/env";
@@ -34,7 +35,7 @@ if (import.meta.main) {
 
 		// stop(false) stops accepting new connections and waits for in-flight requests.
 		await server.stop(false);
-		await Promise.allSettled([dbPool.close({ timeout: 1 })]);
+		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000)]);
 		closeRedisClient();
 		clearTimeout(hardStop);
 		logger.info("shutdown complete");

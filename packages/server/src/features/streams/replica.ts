@@ -12,6 +12,7 @@ export class StreamReplica<State> {
 		initial: State,
 		private readonly reduce: (state: State, record: StoredRecord) => State,
 		from: SeqNum = "0",
+		private readonly verify?: (record: StoredRecord) => Promise<void>,
 	) {
 		this.view = initial;
 		this.position = from;
@@ -37,7 +38,10 @@ export class StreamReplica<State> {
 				for (const row of rows) {
 					if (compareSeqNum(row.seqNum, target) >= 0) break;
 					if (row.seqNum !== this.position) expiredCursor(row.seqNum);
-					if (!row.command) this.view = this.reduce(this.view, row);
+					if (!row.command) {
+						await this.verify?.(row);
+						this.view = this.reduce(this.view, row);
+					}
 					this.position = nextSeqNum(row.seqNum);
 				}
 			}

@@ -290,7 +290,9 @@ test("explicit resolution requires a disabled receiver and an exited worker; res
 	lock.release();
 	f.store.resolve(receiver.id, pending.id, "retry");
 	expect(f.store.pending(receiver.id)?.phase).toBe("prepared");
+	f.store.enable(receiver.id);
 	f.store.transition(receiver.id, pending.id, "submitting");
+	f.store.disable(receiver.id);
 	f.store.resolve(receiver.id, pending.id, "received");
 	f.store.enable(receiver.id);
 	expect(f.store.get(receiver.id).enabled).toBe(true);

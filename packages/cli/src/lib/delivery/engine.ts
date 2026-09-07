@@ -21,10 +21,12 @@ export class ReceiverEngine {
 		if ((state.status.retryAt ?? 0) > this.now()) return Math.min(1000, (state.status.retryAt ?? 0) - this.now());
 		try {
 			if (!state.initialDone || state.scanAfter || this.now() - state.scanAt >= 30_000) {
+				await this.client.check();
 				const page = await this.client.discover(state.scanAfter);
 				if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
 				this.store.discover(this.receiverId, page, this.now());
 			}
+			if (state.receiver.assignment && !(await this.connect())) return 1000;
 			const pending = this.store.pending(this.receiverId);
 			const delay = pending ? await this.deliver(pending) : await this.collect();
 			this.attempts = 0;
@@ -32,6 +34,21 @@ export class ReceiverEngine {
 		} catch (error) {
 			return this.failed(error);
 		}
+	}
+
+	private async connect() {
+		if (!this.store.get(this.receiverId).initialDone) return true;
+		await this.adapter.ready();
+		if (!this.store.assertWorker(this.receiverId, this.owner)) return false;
+		const generation = this.adapter.connectionGeneration;
+		if (!generation) {
+			this.store.disconnect(this.receiverId);
+			this.store.status(this.receiverId, { state: "connecting" });
+			return false;
+		}
+		this.store.connected(this.receiverId, generation, this.now());
+		this.store.ensureProbe(this.receiverId, this.now());
+		return true;
 	}
 
 	private async collect() {
@@ -57,13 +74,16 @@ export class ReceiverEngine {
 		}
 		await this.client.check();
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
-		this.store.transition(this.receiverId, pending.id, "submitting");
+		if (!this.store.transition(this.receiverId, pending.id, "submitting")) return 0;
 		try {
 			const receipt = await this.adapter.submit(pending);
-			this.store.transition(this.receiverId, pending.id, "accepted", receipt);
-			this.store.status(this.receiverId, { state: "awaiting_acknowledgement" });
+			if (!this.store.transition(this.receiverId, pending.id, "accepted", receipt)) return 0;
+			this.store.status(this.receiverId, {
+				state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement",
+			});
 			return 100;
 		} catch (error) {
+			if (this.store.pending(this.receiverId)?.id !== pending.id) return 0;
 			if (error instanceof DeliveryFailure && error.disposition === "retry") {
 				this.store.transition(this.receiverId, pending.id, "prepared");
 				throw error;
@@ -81,7 +101,11 @@ export class ReceiverEngine {
 		// Claude may reoffer a notification while recovering this batch.
 		await this.client.check();
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
-		const recovery = await this.adapter.reconcile(pending);
+		const recovery = await this.adapter.reconcile(pending).catch((error: unknown) => {
+			if (this.store.pending(this.receiverId)?.id !== pending.id) return { status: "acknowledged" as const };
+			throw error;
+		});
+		if (this.store.pending(this.receiverId)?.id !== pending.id) return 0;
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
 		if (recovery.status === "acknowledged") {
 			this.store.acknowledge(this.receiverId, pending.id, this.now());
@@ -89,8 +113,18 @@ export class ReceiverEngine {
 			return 0;
 		}
 		if (recovery.status === "accepted") {
-			this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt);
-			this.store.status(this.receiverId, { state: "awaiting_acknowledgement" });
+			if (!this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt)) return 0;
+			this.store.status(
+				this.receiverId,
+				this.now() - pending.createdAt > 120_000
+					? {
+							state: "needs_attention",
+							code: "receipt_overdue",
+							message:
+								"Native receipt is overdue. Inspect the event and acknowledge it, or resolve the pending delivery before switching identities.",
+						}
+					: { state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement" },
+			);
 			return 1000;
 		}
 		if (recovery.status === "absent" && pending.phase === "submitting") {
@@ -108,6 +142,7 @@ export class ReceiverEngine {
 		const disposition = failureDisposition(error);
 		const message = error instanceof Error ? error.message : String(error);
 		const code = error instanceof DeliveryFailure ? error.code : "delivery_failed";
+		if (disposition !== "uncertain") this.store.disconnect(this.receiverId);
 		if (disposition === "stop") {
 			this.store.disable(this.receiverId, { state: "needs_attention", code, message });
 			return 1000;

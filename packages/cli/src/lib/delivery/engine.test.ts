@@ -125,7 +125,7 @@ describe("receiver journal and dispatch invariants", () => {
 		store.acknowledge(a.id, pending.id);
 		expect(position(store, a.id)).toBe("1");
 		expect(position(store, b.id)).toBe("0");
-		expect(store.pending(b.id)?.batch.messages).toHaveLength(1);
+		expect((store.pending(b.id) as import("./types").Envelope)?.batch.messages).toHaveLength(1);
 		expect(store.acknowledge(a.id, pending.id)).toBe(false);
 		expect(() => store.acknowledge(b.id, pending.id)).toThrow("this receiver");
 	});

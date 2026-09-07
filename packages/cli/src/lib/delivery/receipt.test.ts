@@ -1,0 +1,189 @@
+import { Database } from "bun:sqlite";
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { codexContext } from "@/lib/session-context";
+import { SessionStore } from "@/lib/session-store";
+import { validateAction } from "./actions";
+import { ReceiverEngine } from "./engine";
+import { ReceiverStore } from "./store";
+import type { DeliveryClient, NativeAdapter, NativeEvent } from "./types";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+	for (const close of cleanup.splice(0).reverse()) close();
+});
+function fixture() {
+	const root = mkdtempSync("/tmp/yello-receipt-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const path = join(root, "state.sqlite");
+	const store = new ReceiverStore(path);
+	cleanup.push(() => store.close());
+	const sessions = new SessionStore(store);
+	const context = codexContext("task-one");
+	const selection = {
+		context,
+		serverUrl: "https://example.test",
+		identityId: "identity-one",
+		runtimeId: "runtime-one",
+		handle: "owner/one",
+		endpoint: { harness: "codex" as const, threadId: "task-one", socketPath: "/tmp/socket" },
+	};
+	const assignment = sessions.select(selection);
+	const id = assignment.receiverId;
+	if (!id) throw new Error("Expected a receiver");
+	const lock = store.acquire(id);
+	cleanup.push(lock.release);
+	let generation = "connection-one";
+	const events: NativeEvent[] = [];
+	const adapter: NativeAdapter = {
+		get connectionGeneration() {
+			return generation;
+		},
+		ready: async () => true,
+		submit: async (event) => {
+			events.push(event);
+			return { harness: "codex", turnId: "turn" };
+		},
+		reconcile: async () => ({ status: "accepted", receipt: { harness: "codex", turnId: "turn" } }),
+		close: async () => {},
+	};
+	const client: DeliveryClient = {
+		check: async () => {},
+		discover: async () => ({
+			identityId: selection.identityId,
+			runtimeId: selection.runtimeId,
+			sources: [],
+			next: null,
+		}),
+		poll: async () => [],
+	};
+	return {
+		store,
+		sessions,
+		context,
+		selection,
+		assignment,
+		id,
+		path,
+		lock,
+		events,
+		adapter,
+		client,
+		reconnect: () => {
+			generation = "connection-two";
+		},
+		engine: new ReceiverEngine(store, id, lock.owner, client, adapter),
+	};
+}
+
+test("empty discovery and a live connection stay unverified until explicit model receipt", async () => {
+	const f = fixture();
+	await f.engine.tick();
+	expect(f.events).toHaveLength(1);
+	expect(f.events[0].kind).toBe("probe");
+	expect(f.store.connection(f.id)?.verifiedAt).toBeUndefined();
+	await f.engine.tick();
+	expect(f.store.pending(f.id)?.id).toBe(f.events[0].id);
+	f.store.acknowledge(f.id, f.events[0].id);
+	expect(f.store.connection(f.id)?.verifiedAt).toBeNumber();
+	expect(f.store.db.query("SELECT * FROM source").all()).toEqual([]);
+	const reopened = new ReceiverStore(f.path);
+	try {
+		expect(reopened.acknowledge(f.id, f.events[0].id)).toBe(false);
+	} finally {
+		reopened.close();
+	}
+});
+
+test("reconnect invalidates readiness and rejects old-generation receipt selectors", async () => {
+	const f = fixture();
+	await f.engine.tick();
+	f.store.acknowledge(f.id, f.events[0].id);
+	f.reconnect();
+	await f.engine.tick();
+	expect(f.events).toHaveLength(2);
+	expect(f.store.connection(f.id)?.verifiedAt).toBeUndefined();
+	expect(() =>
+		validateAction(
+			f.store,
+			f.id,
+			{ receiverId: f.id, revision: f.assignment.revision, connectionGeneration: "connection-one" },
+			f.context,
+		),
+	).toThrow("old native connection");
+	expect(f.store.pending(f.id)?.id).toBe(f.events[1].id);
+});
+
+test("a receipt racing the submission response cannot restore pending state", async () => {
+	const f = fixture();
+	f.adapter.submit = async (event) => {
+		f.store.acknowledge(f.id, event.id);
+		return { harness: "codex", turnId: "turn" };
+	};
+	await f.engine.tick();
+	expect(f.store.pending(f.id)).toBeNull();
+	expect(f.store.connection(f.id)?.verifiedAt).toBeNumber();
+	expect(f.store.get(f.id).status.state).not.toBe("awaiting_acknowledgement");
+});
+
+test("authorization failure cannot produce a readiness probe", async () => {
+	const f = fixture();
+	f.client.check = async () => {
+		throw new Error("runtime revoked");
+	};
+	await f.engine.tick();
+	expect(f.events).toEqual([]);
+	expect(f.store.connection(f.id)).toBeNull();
+	expect(f.store.get(f.id).enabled).toBe(false);
+});
+
+test.each([
+	"response",
+	"error",
+])("a receipt during reconciliation clears stale status after a native %s", async (outcome) => {
+	const f = fixture();
+	await f.engine.tick();
+	f.store.status(f.id, { state: "needs_attention", code: "delivery_outcome_unknown" });
+	f.adapter.reconcile = async (pending) => {
+		f.store.acknowledge(f.id, pending.id);
+		if (outcome === "error") throw new Error("Response lost after receipt");
+		return { status: "unknown" };
+	};
+	await f.engine.tick();
+	expect(f.store.pending(f.id)).toBeNull();
+	expect(f.store.get(f.id).status).toEqual({ state: "listening" });
+	expect(f.store.connection(f.id)?.verifiedAt).toBeNumber();
+});
+
+test("stale action selectors cannot follow a switched assignment or another context", () => {
+	const f = fixture();
+	const selector = { receiverId: f.id, revision: f.assignment.revision };
+	expect(() => validateAction(f.store, f.id, selector, codexContext("other"))).toThrow("does not belong");
+	expect(() => validateAction(f.store, f.id, {}, f.context)).toThrow("does not belong");
+	f.lock.release();
+	f.sessions.select({ ...f.selection, identityId: "identity-two", runtimeId: "runtime-two", handle: "owner/two" });
+	expect(() => validateAction(f.store, f.id, selector, f.context)).toThrow("earlier session assignment");
+});
+
+test("migration rejects live old workers atomically, then prevents old lock acquisition", () => {
+	const root = mkdtempSync("/tmp/yello-migration-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const path = join(root, "legacy.sqlite");
+	const legacy = new Database(path);
+	cleanup.push(() => legacy.close());
+	legacy.exec("CREATE TABLE worker_lock(endpoint_key TEXT PRIMARY KEY,owner TEXT,pid INTEGER)");
+	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?)").run(process.pid);
+	expect(() => new ReceiverStore(path)).toThrow("Stop existing delivery workers");
+	expect(legacy.query("SELECT name FROM sqlite_master WHERE name='session_assignment'").get()).toBeNull();
+	expect(legacy.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+	legacy.exec("DELETE FROM worker_lock");
+	const migrated = new ReceiverStore(path);
+	try {
+		expect(() => legacy.exec("INSERT INTO worker_lock(endpoint_key,owner,pid) VALUES ('endpoint','old',1)")).toThrow(
+			"NOT NULL",
+		);
+	} finally {
+		migrated.close();
+	}
+});

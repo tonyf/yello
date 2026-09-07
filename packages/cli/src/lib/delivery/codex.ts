@@ -1,7 +1,7 @@
 import { type CodexConnection, CodexRpc, CodexRpcError } from "./codex-rpc";
 import { deliveryContent } from "./envelope";
 import { DeliveryFailure } from "./errors";
-import type { Envelope, NativeAdapter, Pending, Receipt, Recovery } from "./types";
+import type { NativeAdapter, NativeEvent, Pending, Receipt, Recovery } from "./types";
 
 // Structural subset of Codex app-server 0.153.4. Unknown statuses fail closed.
 type Turn = {
@@ -9,7 +9,27 @@ type Turn = {
 	status: string;
 	items: Array<{ type: string; name?: string; namespace?: string; output?: unknown }>;
 };
-type Thread = { id: string; status: { type: string }; turns?: Turn[] };
+type Thread = {
+	id: string;
+	status: { type: string };
+	turns?: Turn[];
+	parentThreadId?: string | null;
+	canAcceptDirectInput?: boolean | null;
+	source?: unknown;
+};
+
+export function assertCodexDestination(thread: Pick<Thread, "parentThreadId" | "canAcceptDirectInput" | "source">) {
+	if (
+		thread.canAcceptDirectInput === false ||
+		thread.parentThreadId ||
+		(typeof thread.source === "object" && thread.source !== null && "subAgent" in thread.source)
+	)
+		throw new DeliveryFailure(
+			"This Codex subagent cannot receive direct native input. Select its identity with --receive manual; use a separate Codex task for automatic wake-ups.",
+			"delivery_unsupported",
+			"stop",
+		);
+}
 type Page<T> = { data: T[]; nextCursor: string | null };
 type Connect = (
 	notify: (method: string, params: unknown) => void,
@@ -29,6 +49,7 @@ const sourceKinds = [
 ];
 
 export class CodexAdapter implements NativeAdapter {
+	connectionGeneration?: string;
 	private connection: CodexConnection | undefined;
 	private readonly completed = new Map<string, string>();
 	private archived = false;
@@ -39,6 +60,23 @@ export class CodexAdapter implements NativeAdapter {
 		private readonly connect: Connect,
 		private readonly now = Date.now,
 	) {}
+
+	static async preflight(threadId: string, socketPath: string) {
+		const rpc = await CodexRpc.connect(
+			socketPath,
+			() => {},
+			() => {},
+			3000,
+		);
+		try {
+			const { thread } = await rpc.request<{ thread: Thread }>("thread/read", { threadId, includeTurns: false });
+			if (thread.id !== threadId)
+				throw new DeliveryFailure("Codex returned a different task.", "codex_task_mismatch", "stop");
+			assertCodexDestination(thread);
+		} finally {
+			rpc.close();
+		}
+	}
 
 	static forSocket(threadId: string, socketPath: string) {
 		return new CodexAdapter(threadId, (notify, disconnected) => CodexRpc.connect(socketPath, notify, disconnected));
@@ -58,6 +96,7 @@ export class CodexAdapter implements NativeAdapter {
 		if (this.connection) return this.connection;
 		const rpc = await this.connect(this.notify, () => {
 			this.connection = undefined;
+			this.connectionGeneration = undefined;
 			this.inspectedAt = 0;
 		});
 		try {
@@ -65,6 +104,7 @@ export class CodexAdapter implements NativeAdapter {
 			// Resume attaches this client to the existing task's notifications without changing task settings.
 			await rpc.request("thread/resume", { threadId: this.threadId, excludeTurns: true });
 			this.connection = rpc;
+			this.connectionGeneration = crypto.randomUUID();
 			return rpc;
 		} catch (error) {
 			rpc.close();
@@ -81,7 +121,11 @@ export class CodexAdapter implements NativeAdapter {
 				limit: 100,
 				cursor,
 			});
-			if (result.data.some((thread) => thread.id === this.threadId)) return;
+			const found = result.data.find((thread) => thread.id === this.threadId);
+			if (found) {
+				assertCodexDestination(found);
+				return;
+			}
 			if (!result.nextCursor || result.nextCursor === cursor) break;
 			cursor = result.nextCursor;
 		}
@@ -100,12 +144,13 @@ export class CodexAdapter implements NativeAdapter {
 		});
 		if (thread.id !== this.threadId)
 			throw new DeliveryFailure("Codex returned a different task.", "codex_task_mismatch", "stop");
+		assertCodexDestination(thread);
 		if (thread.status.type === "idle") return true;
-		if (thread.status.type === "active") return false;
+		if (thread.status.type === "active") return rpc.serverVersion === "0.153.4";
 		throw new DeliveryFailure("Codex task is not available for delivery.", "codex_task_unavailable", "stop");
 	}
 
-	async submit(envelope: Envelope): Promise<Receipt> {
+	async submit(envelope: NativeEvent): Promise<Receipt> {
 		const rpc = await this.rpc();
 		try {
 			const { turn } = await rpc.request<{ turn: Turn }>("turn/start", {
@@ -131,19 +176,23 @@ export class CodexAdapter implements NativeAdapter {
 	async reconcile(pending: Pending): Promise<Recovery> {
 		if (pending.phase === "accepted" && pending.receipt.harness === "codex") {
 			const status = this.completed.get(pending.receipt.turnId);
-			if (status) return this.outcome(pending.receipt.turnId, status);
+			if (status) return this.outcome(pending.receipt.turnId, status, !!pending.assignmentRevision);
+			if (pending.assignmentRevision) return { status: "accepted", receipt: pending.receipt };
 		}
 		if (this.now() - this.inspectedAt < 5000) return this.lastRecovery;
 		const rpc = await this.rpc();
 		const found = await this.findTurn(rpc, pending);
-		this.lastRecovery = found ? this.outcome(found.id, found.status) : { status: "unknown" };
+		this.lastRecovery = found
+			? this.outcome(found.id, found.status, !!pending.assignmentRevision)
+			: { status: "unknown" };
 		this.inspectedAt = this.now();
 		return this.lastRecovery;
 	}
 
-	private outcome(turnId: string, status: string): Recovery {
-		if (status === "completed") return { status: "acknowledged" };
-		if (status === "inProgress") return { status: "accepted", receipt: { harness: "codex", turnId } };
+	private outcome(turnId: string, status: string, explicitReceipt: boolean): Recovery {
+		if (status === "completed" && !explicitReceipt) return { status: "acknowledged" };
+		if (status === "inProgress" || status === "completed")
+			return { status: "accepted", receipt: { harness: "codex", turnId } };
 		throw new DeliveryFailure(
 			`Codex delivery turn ${turnId} ended with status ${status}; resolve the batch explicitly.`,
 			"codex_turn_incomplete",
@@ -184,11 +233,17 @@ export class CodexAdapter implements NativeAdapter {
 	async close() {
 		this.connection?.close();
 		this.connection = undefined;
+		this.connectionGeneration = undefined;
 	}
 }
 
 function matches(turn: Turn, pending: Pending) {
-	if (pending.phase === "accepted" && pending.receipt.harness === "codex" && turn.id === pending.receipt.turnId)
+	if (
+		!pending.assignmentRevision &&
+		pending.phase === "accepted" &&
+		pending.receipt.harness === "codex" &&
+		turn.id === pending.receipt.turnId
+	)
 		return true;
 	return turn.items.some((item) => {
 		if (
@@ -201,7 +256,8 @@ function matches(turn: Turn, pending: Pending) {
 		try {
 			const marker = JSON.parse(item.output);
 			return (
-				marker.type === "yello.delivery" &&
+				marker.type === (pending.kind === "probe" ? "yello.probe" : "yello.delivery") &&
+				marker.assignmentRevision === pending.assignmentRevision &&
 				marker.batchId === pending.id &&
 				marker.receiverId === pending.receiverId &&
 				marker.identityId === pending.identityId

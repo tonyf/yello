@@ -1,0 +1,298 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createNativeFixture } from "../../e2e/native-fixture";
+import { codexContext } from "./session-context";
+import { intendedEndpoint } from "./session-service";
+import { SessionStore } from "./session-store";
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+	for (const close of cleanup.splice(0).reverse()) await close();
+});
+const entry = resolve(import.meta.dir, "../index.ts");
+async function fixture() {
+	const root = mkdtempSync("/tmp/yello-session-process-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const f = await createNativeFixture(root);
+	cleanup.push(f.close);
+	const env = {
+		...process.env,
+		AI_AGENT: "test",
+		YELLO_CONFIG_DIR: root,
+		YELLO_SERVER_URL: f.serverUrl,
+		YELLO_SENTRY_DSN: "",
+		YELLO_AGENT_SESSION: "",
+		YELLO_NATIVE_CONTEXT: "",
+		CODEX_THREAD_ID: "",
+		CLAUDE_CODE_SESSION_ID: "",
+	};
+	async function run(args: string[], context: Record<string, string> = { CODEX_THREAD_ID: "native-task" }) {
+		const child = Bun.spawn([process.execPath, entry, ...args], {
+			cwd: root,
+			env: { ...env, ...context },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [code, stdout, stderr] = await Promise.all([
+			child.exited,
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		return { code, stdout, stderr, result: JSON.parse(stdout || stderr) };
+	}
+	return { ...f, env, run, sessions: new SessionStore(f.store) };
+}
+async function until(check: () => boolean) {
+	const end = Date.now() + 8000;
+	while (!check() && Date.now() < end) await Bun.sleep(25);
+	expect(check()).toBe(true);
+}
+
+async function channel(f: Awaited<ReturnType<typeof fixture>>, sessionId: string) {
+	const context = { CLAUDE_CODE_SESSION_ID: sessionId, YELLO_NATIVE_CONTEXT: `claude:${sessionId}:main` };
+	const selected = await f.run(["agent", "use", f.profiles[0].handle], context);
+	expect(selected.code, selected.stderr).toBe(0);
+	const client = new Client({ name: `native-${sessionId}`, version: "fixture" });
+	const events: Record<string, unknown>[] = [];
+	client.fallbackNotificationHandler = async (event) => {
+		if (event.method === "notifications/claude/channel") events.push(JSON.parse(String(event.params?.content)));
+	};
+	await client.connect(
+		new StdioClientTransport({
+			command: process.execPath,
+			args: [entry, "native", "channel"],
+			cwd: f.root,
+			env: { ...f.env, ...context },
+			stderr: "pipe",
+		}),
+	);
+	cleanup.push(() => client.close());
+	const ack = (event: Record<string, unknown>) =>
+		client.callTool({
+			name: "acknowledge_batch",
+			arguments: {
+				batchId: event.batchId,
+				receiverId: event.receiverId,
+				revision: event.assignmentRevision,
+				...(event.connectionGeneration ? { connectionGeneration: event.connectionGeneration } : {}),
+			},
+		});
+	await until(() => events.length === 1);
+	expect(await ack(events[0])).not.toHaveProperty("isError", true);
+	return { context, events, ack, id: selected.result.data.delivery.receiverId as string };
+}
+
+test("independent session channels fan out the same identity and resume their own checkpoints", async () => {
+	const f = await fixture();
+	const one = await channel(f, "one");
+	const two = await channel(f, "two");
+	expect(one.id).not.toBe(two.id);
+	f.message();
+	await until(() => one.events.length === 2 && two.events.length === 2);
+	expect(await one.ack(one.events[1])).not.toHaveProperty("isError", true);
+	expect(f.store.pending(two.id)?.id).toBe(String(two.events[1].batchId));
+	expect(await two.ack(two.events[1])).not.toHaveProperty("isError", true);
+	await f.run(["delivery", "disable", "--receiver", two.id], two.context);
+	await until(() => !f.store.worker(two.id)?.running);
+	f.message(0, "after pause");
+	await until(() => one.events.length === 3);
+	expect(await one.ack(one.events[2])).not.toHaveProperty("isError", true);
+	expect(f.store.dueSources(two.id, Date.now() + 5000)[0]?.position).toBe("1");
+	expect((await f.run(["delivery", "resume", "--receiver", two.id], two.context)).code).toBe(0);
+	await until(() => two.events.length === 3);
+	expect(two.events[2].type).toBe("yello.probe");
+	expect(await two.ack(two.events[2])).not.toHaveProperty("isError", true);
+	await until(() => two.events.length === 4);
+	expect(await two.ack(two.events[3])).not.toHaveProperty("isError", true);
+	expect(f.store.dueSources(two.id, Date.now() + 5000)[0]?.position).toBe("2");
+});
+
+test("concurrent CLI selections leave one durable assignment used by later commands", async () => {
+	const f = await fixture();
+	const results = await Promise.all(
+		f.profiles.map((profile) => f.run(["agent", "use", profile.handle, "--receive", "manual"])),
+	);
+	expect(results.some((result) => result.code === 0)).toBe(true);
+	const assignment = f.sessions.get("codex:native-task", f.serverUrl);
+	if (!assignment) throw new Error("Expected selected identity");
+	expect((await f.run(["whoami", "--agent"])).stdout).toContain(assignment.identityId);
+	expect((await f.run(["agent", "status"])).result.data.identity.revision).toBe(assignment.revision);
+});
+
+test("socket paths are canonical and unsupported Codex child preflight leaves the previous identity selected", async () => {
+	const f = await fixture();
+	const socket = join(f.root, "native.sock");
+	const server = Bun.serve({
+		unix: socket,
+		fetch(request, server) {
+			if (server.upgrade(request)) return;
+			return new Response("WebSocket required", { status: 400 });
+		},
+		websocket: {
+			message(ws, data) {
+				const request = JSON.parse(String(data));
+				if (request.id !== undefined)
+					ws.send(
+						JSON.stringify({
+							id: request.id,
+							result:
+								request.method === "thread/read"
+									? { thread: { id: "native-task", canAcceptDirectInput: false, parentThreadId: "parent" } }
+									: {},
+						}),
+					);
+			},
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	const alias = join(f.root, "alias.sock");
+	symlinkSync(socket, alias);
+	expect(intendedEndpoint(codexContext("native-task"), alias)).toMatchObject({
+		socketPath: join(realpathSync(f.root), "native.sock"),
+	});
+	expect((await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"])).code).toBe(0);
+	const rejected = await f.run(["agent", "use", f.profiles[1].handle, "--receive", "auto", "--socket", alias]);
+	expect(rejected.result.error.code).toBe("delivery_unsupported");
+	expect(f.sessions.get("codex:native-task", f.serverUrl)?.identityId).toBe(f.profiles[0].id);
+	expect(f.store.list()).toEqual([]);
+});
+
+test("agent use commits identity when the native socket is absent and never falls back to a legacy mapping", async () => {
+	const f = await fixture();
+	f.storage.setSession("codex:native-task", f.profiles[1].agentAuthId, f.serverUrl);
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", join(f.root, "absent.sock")]);
+	expect(selected.code, selected.stderr).toBe(0);
+	expect(selected.result.data.identity).toMatchObject({ id: f.profiles[0].id, state: "active" });
+	expect(selected.result.data.delivery).toMatchObject({
+		preference: "auto",
+		state: "needs_setup",
+		code: "codex_unavailable",
+	});
+	const who = await f.run(["whoami", "--agent"]);
+	expect(who.code, who.stderr).toBe(0);
+	expect(who.stdout).toContain(f.profiles[0].id);
+	const id = selected.result.data.delivery.receiverId;
+	await f.run(["delivery", "disable", "--receiver", id]);
+	const repeat = await f.run(["agent", "use", f.profiles[0].handle]);
+	expect(repeat.result.data.delivery.preference).toBe("paused");
+	expect(repeat.result.data.identity.revision).toBe(selected.result.data.identity.revision);
+	const named = await f.run(["--as", f.profiles[1].handle, "whoami", "--agent"]);
+	expect(named.stdout).toContain(f.profiles[1].id);
+	expect(f.sessions.get("codex:native-task", f.serverUrl)?.identityId).toBe(f.profiles[0].id);
+});
+
+test("Claude children require explicit manual mode and cannot alter the parent receiver", async () => {
+	const f = await fixture();
+	const context = { CLAUDE_CODE_SESSION_ID: "main", YELLO_NATIVE_CONTEXT: "claude:main:agent:child" };
+	const rejected = await f.run(["agent", "use", f.profiles[0].handle], context);
+	expect(rejected.result.error.code).toBe("delivery_unsupported");
+	expect(f.store.list()).toEqual([]);
+	const manual = await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"], context);
+	expect(manual.code, manual.stderr).toBe(0);
+	expect(manual.result.data.delivery).toMatchObject({ preference: "manual", receiverId: null });
+});
+
+test("legacy Claude credentials import only into the verified main context and remain manual without a receiver", async () => {
+	const f = await fixture();
+	f.storage.setSession("claude:main", f.profiles[0].agentAuthId, f.serverUrl);
+	const main = { CLAUDE_CODE_SESSION_ID: "main", YELLO_NATIVE_CONTEXT: "claude:main:main" };
+	const child = { ...main, YELLO_NATIVE_CONTEXT: "claude:main:agent:child" };
+	expect((await f.run(["whoami", "--agent"], child)).code).not.toBe(0);
+	const who = await f.run(["whoami", "--agent"], main);
+	expect(who.code, who.stderr).toBe(0);
+	expect(who.stdout).toContain(f.profiles[0].id);
+	expect(f.sessions.get("claude:main:main", f.serverUrl)).toMatchObject({
+		identityId: f.profiles[0].id,
+		preference: "manual",
+		receiverId: null,
+	});
+	expect(f.sessions.get("claude:main:agent:child", f.serverUrl)).toBeNull();
+});
+
+test("registered Codex children reject automatic mode even while the native socket is unavailable", async () => {
+	const f = await fixture();
+	f.store.registerNativeChild("codex:native-task", "codex:parent");
+	const result = await f.run(["agent", "use", f.profiles[0].handle, "--socket", join(f.root, "absent.sock")]);
+	expect(result.result.error.code).toBe("delivery_unsupported");
+	expect(f.sessions.get("codex:native-task", f.serverUrl)).toBeNull();
+	expect((await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"])).code).toBe(0);
+});
+
+test("login and logout follow the SQL assignment while preserving stale session credentials for another identity", async () => {
+	const f = await fixture();
+	f.storage.setSession("codex:native-task", f.profiles[0].agentAuthId, f.serverUrl);
+	const selected = await f.run(["agent", "use", f.profiles[1].handle, "--receive", "manual"]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const login = await f.run(["login", "--agent"]);
+	expect(login.code, login.stderr).toBe(0);
+	expect(login.result.data).toMatchObject({ handle: f.profiles[1].handle, alreadyAuthorized: true });
+	const logout = await f.run(["logout", "--agent"]);
+	expect(logout.code, logout.stderr).toBe(0);
+	expect(logout.result.data).toMatchObject({
+		handle: f.profiles[1].handle,
+		loggedOut: true,
+		remoteRevocation: { status: "confirmed" },
+	});
+	expect(f.revoked.has(f.profiles[1].agentAuthId)).toBe(true);
+	expect(f.revoked.has(f.profiles[0].agentAuthId)).toBe(false);
+	expect(await f.storage.getAgentConnection(f.profiles[0].agentAuthId)).not.toBeNull();
+	expect(f.sessions.get("codex:native-task", f.serverUrl)?.identityId).toBe(f.profiles[1].id);
+	const who = await f.run(["whoami", "--agent"]);
+	expect(who.code).not.toBe(0);
+	expect(who.stdout).not.toContain(f.profiles[0].id);
+});
+
+test("the session-owned MCP channel verifies receipt, switches identities without reconnecting, and fences clear", async () => {
+	const f = await fixture();
+	const context = { CLAUDE_CODE_SESSION_ID: "main", YELLO_NATIVE_CONTEXT: "claude:main:main" };
+	const selected = await f.run(["agent", "use", f.profiles[0].handle], context);
+	expect(selected.code, selected.stderr).toBe(0);
+	const client = new Client({ name: "native-claude", version: "fixture" });
+	const events: Record<string, unknown>[] = [];
+	client.fallbackNotificationHandler = async (event) => {
+		if (event.method === "notifications/claude/channel") events.push(JSON.parse(String(event.params?.content)));
+	};
+	await client.connect(
+		new StdioClientTransport({
+			command: process.execPath,
+			args: [entry, "native", "channel"],
+			cwd: f.root,
+			env: { ...f.env, ...context },
+			stderr: "pipe",
+		}),
+	);
+	cleanup.push(() => client.close());
+	await until(() => events.length === 1);
+	const acknowledge = (event: Record<string, unknown>) =>
+		client.callTool({
+			name: "acknowledge_batch",
+			arguments: {
+				batchId: event.batchId,
+				receiverId: event.receiverId,
+				revision: event.assignmentRevision,
+				...(event.connectionGeneration ? { connectionGeneration: event.connectionGeneration } : {}),
+			},
+		});
+	const first = events[0];
+	expect((await f.run(["agent", "status"], context)).result.data.delivery.state).toBe("verifying");
+	expect(await acknowledge(first)).not.toHaveProperty("isError", true);
+	expect((await f.run(["agent", "status"], context)).result.data.delivery.state).toBe("ready");
+	f.message();
+	await until(() => events.length === 2);
+	const blocked = await f.run(["agent", "use", f.profiles[1].handle], context);
+	expect(blocked.result.error.code).toBe("identity_switch_pending");
+	expect(await acknowledge(events[1])).not.toHaveProperty("isError", true);
+	const switched = await f.run(["agent", "use", f.profiles[1].handle], context);
+	expect(switched.code, switched.stderr).toBe(0);
+	await until(() => events.length === 3);
+	expect(events[2].identityId).toBe(f.profiles[1].id);
+	expect(events[2].connectionGeneration).toBe(first.connectionGeneration);
+	expect(await acknowledge(first)).toHaveProperty("isError", true);
+	expect(await acknowledge(events[2])).not.toHaveProperty("isError", true);
+	f.store.registerNativeContext("claude:new:main", 999, "claude:main:main");
+	await until(() => f.store.worker(String(events[2].receiverId)) === null);
+	expect(await acknowledge(events[2])).toHaveProperty("isError", true);
+});

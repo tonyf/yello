@@ -19,7 +19,7 @@ export function openReceivers() {
 	return new ReceiverStore(join(deliveryDirectory(), "receivers.sqlite"));
 }
 
-async function credentials(receiver: Receiver) {
+export async function credentials(receiver: Receiver) {
 	const storage = new FileAgentStorage();
 	if (!(await storage.getAgentConnection(receiver.runtimeId)))
 		throw new DeliveryFailure(
@@ -37,6 +37,7 @@ async function credentials(receiver: Receiver) {
 
 /** Reads only this journal's pending batch using the originally selected credentials. */
 export async function readBatch(receiver: Receiver, pending: Pending) {
+	if (pending.kind === "probe") return { probe: true, batchId: pending.id };
 	const runtime = await credentials(receiver);
 	try {
 		const cursor = { ...pending.batch.source, position: pending.batch.start };
@@ -124,6 +125,7 @@ export async function serveReceiver(store: ReceiverStore, id: string, channel: b
 		} finally {
 			runtime?.auth.destroy();
 			if (abort.signal.aborted && store.get(id).enabled) store.status(id, { state: "stopped" });
+			store.disconnect(id);
 			lock.release();
 		}
 	}

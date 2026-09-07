@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, openSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, closeSync, openSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CLI_DISTRIBUTION } from "@/lib/version";
 import { DeliveryFailure } from "./errors";
@@ -34,23 +35,27 @@ export async function startCodexWorker(id: string) {
 	}
 }
 
-export function claudeConfiguration(receiver: Receiver) {
+export function claudeConfiguration(receiver: Receiver, write = true) {
 	if (receiver.endpoint.harness !== "claude")
 		throw new DeliveryFailure("Expected a Claude receiver.", "receiver_harness_mismatch", "stop");
-	const path = join(deliveryDirectory(), `${receiver.id}.mcp.json`);
+	const serverKey = createHash("sha256").update(receiver.serverUrl).digest("hex").slice(0, 16);
+	const path = join(deliveryDirectory(), `claude-session-${serverKey}.mcp.json`);
 	const [command, ...args] = cliInvocation();
 	const config = {
 		mcpServers: {
 			yello: {
 				type: "stdio",
 				command,
-				args: [...args, "delivery", "channel", "--receiver", receiver.id],
-				env: { YELLO_CONFIG_DIR: resolve(deliveryDirectory(), "..") },
+				args: [...args, "native", "channel"],
+				env: { YELLO_CONFIG_DIR: resolve(deliveryDirectory(), ".."), YELLO_SERVER_URL: receiver.serverUrl },
 			},
 		},
 	};
-	writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-	chmodSync(path, 0o600);
+	if (write) {
+		const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+		writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+		renameSync(temporary, path);
+	}
 	return {
 		configPath: path,
 		resumeCommand: [

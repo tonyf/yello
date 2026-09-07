@@ -13,6 +13,7 @@ export class CodexRpcError extends DeliveryFailure {
 }
 type Waiting = { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
 export interface CodexConnection {
+	readonly serverVersion?: string;
 	request<T>(method: string, params: unknown): Promise<T>;
 	close(): void;
 }
@@ -35,6 +36,7 @@ export async function codexSocketPath(path?: string) {
 
 /** Only connects to an existing app server. Never starts a model or another server. */
 export class CodexRpc implements CodexConnection {
+	serverVersion?: string;
 	private readonly pending = new Map<number, Waiting>();
 	private sequence = 0;
 	private closed = false;
@@ -83,10 +85,11 @@ export class CodexRpc implements CodexConnection {
 				socket.addEventListener("close", failed);
 				socket.addEventListener("error", failed);
 			});
-			await rpc.request("initialize", {
+			const initialization = await rpc.request<{ userAgent?: string }>("initialize", {
 				clientInfo: { name: "yello_delivery", version: "0.2.0" },
 				capabilities: { experimentalApi: true },
 			});
+			rpc.serverVersion = initialization.userAgent?.match(/(?:^|\/|\s)(\d+\.\d+\.\d+)(?:\s|$)/)?.[1];
 			socket.send(JSON.stringify({ jsonrpc: "2.0", method: "initialized" }));
 			return rpc;
 		} catch (error) {

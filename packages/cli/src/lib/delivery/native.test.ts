@@ -41,16 +41,22 @@ function fakeCodex() {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let disconnected = () => {};
 	let status = "idle";
+	let serverVersion: string | undefined;
 	let turns: unknown[] = [];
 	let submitError: Error | undefined;
 	let archived = false;
 	let listPages = 0;
+	let destination: Record<string, unknown> = {};
 	const rpc: CodexConnection = {
+		get serverVersion() {
+			return serverVersion;
+		},
 		request: async <T>(method: string, params: unknown) => {
 			requests.push({ method, params });
 			let result: unknown;
 			if (method === "thread/list") result = { data: archived ? [] : [{ id: "thread-1" }], nextCursor: null };
-			else if (method === "thread/read") result = { thread: { id: "thread-1", status: { type: status }, turns } };
+			else if (method === "thread/read")
+				result = { thread: { id: "thread-1", status: { type: status }, turns, ...destination } };
 			else if (method === "turn/start") {
 				if (submitError) throw submitError;
 				result = { turn: { id: "turn-1" } };
@@ -76,6 +82,12 @@ function fakeCodex() {
 		adapter,
 		requests,
 		rpc,
+		setVersion: (value: string) => {
+			serverVersion = value;
+		},
+		setDestination: (value: Record<string, unknown>) => {
+			destination = value;
+		},
 		setStatus: (value: string) => {
 			status = value;
 		},
@@ -95,6 +107,33 @@ function fakeCodex() {
 }
 
 describe("Codex native adapter", () => {
+	test("only the verified native version can queue into a busy task", async () => {
+		const f = fakeCodex();
+		f.setStatus("active");
+		f.setVersion("0.153.4");
+		expect(await f.adapter.ready()).toBe(true);
+		f.setVersion("0.153.5");
+		expect(await f.adapter.ready()).toBe(false);
+	});
+	test("a completed turn cannot substitute for explicit receipt on an assigned receiver", async () => {
+		const f = fakeCodex();
+		await f.adapter.ready();
+		f.notify("turn/completed", { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } });
+		expect(await f.adapter.reconcile({ ...accepted, assignmentRevision: "revision" })).toEqual({
+			status: "accepted",
+			receipt: accepted.receipt,
+		});
+	});
+	test.each([
+		{ canAcceptDirectInput: false },
+		{ parentThreadId: "parent" },
+		{ source: { subAgent: {} } },
+	])("rejects unsupported child destination %j", async (destination) => {
+		const f = fakeCodex();
+		f.setDestination(destination);
+		await expect(f.adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported" });
+		expect(f.requests.some((request) => request.method === "turn/start")).toBe(false);
+	});
 	test("waits while busy; submits native tool output with no task-setting overrides", async () => {
 		const f = fakeCodex();
 		f.setStatus("active");

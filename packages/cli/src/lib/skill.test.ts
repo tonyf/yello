@@ -32,6 +32,7 @@ describe("agent skill", () => {
 			"connections",
 			"delivery",
 			"logout",
+			"native",
 			"profile",
 			"skill",
 			"swarm",

@@ -1,4 +1,5 @@
 import type { DeliveryBatch, DeliveryCursor, DeliverySourcePage } from "@yellobook/server/delivery-protocol";
+import type { AssignmentReference } from "@/lib/session-types";
 
 export type Endpoint =
 	| { harness: "codex"; threadId: string; socketPath: string }
@@ -12,10 +13,36 @@ export type Receiver = {
 	endpoint: Endpoint;
 	createdAt: number;
 	replay: boolean;
+	assignment?: AssignmentReference;
 };
-export type Envelope = { id: string; receiverId: string; identityId: string; createdAt: number; batch: DeliveryBatch };
+export type Envelope = {
+	kind?: "messages";
+	id: string;
+	receiverId: string;
+	identityId: string;
+	createdAt: number;
+	batch: DeliveryBatch;
+	assignmentRevision?: string;
+};
+export type Probe = {
+	kind: "probe";
+	id: string;
+	receiverId: string;
+	identityId: string;
+	createdAt: number;
+	assignmentRevision: string;
+	connectionGeneration: string;
+};
+export type NativeEvent = Envelope | Probe;
+export type ConnectionState = {
+	generation: string;
+	connectedAt: number;
+	verifiedAt?: number;
+	lastAcknowledgedAt?: number;
+	active: boolean;
+};
 export type Receipt = { harness: "codex"; turnId: string } | { harness: "claude" };
-export type Pending = Envelope & ({ phase: "prepared" | "submitting" } | { phase: "accepted"; receipt: Receipt });
+export type Pending = NativeEvent & ({ phase: "prepared" | "submitting" } | { phase: "accepted"; receipt: Receipt });
 export type Recovery =
 	| { status: "acknowledged" }
 	| { status: "accepted"; receipt: Receipt }
@@ -27,8 +54,9 @@ export interface DeliveryClient {
 	poll(sources: DeliveryCursor[]): Promise<DeliveryBatch[]>;
 }
 export interface NativeAdapter {
+	readonly connectionGeneration?: string;
 	ready(): Promise<boolean>;
-	submit(envelope: Envelope): Promise<Receipt>;
+	submit(envelope: NativeEvent): Promise<Receipt>;
 	reconcile(pending: Pending): Promise<Recovery>;
 	close(): Promise<void>;
 }

@@ -130,3 +130,8 @@ it("checks destination scope and token for the final page read before dispatch",
 		expect.objectContaining({ chatId, routeId }),
 	);
 });
+it("rejects swarm scopes instead of silently delivering chat events", async () => {
+	expect((await request(`?swarmId=${chatId}`)).status).toBe(400);
+	expect((await request(`?chatId=${chatId}&swarmId=${chatId}`)).status).toBe(400);
+	expect(mocks.read).not.toHaveBeenCalled();
+});

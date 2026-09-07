@@ -346,12 +346,7 @@ function AgentsSection({
 	const navigate = useNavigate();
 	const createChat = useCreateAgentChat();
 	const canCreateChat =
-		canStartChat &&
-		!!sourceAgent &&
-		!!targetAgent &&
-		!chatEligibilityError &&
-		!isChatEligibilityPending &&
-		!isChatEligibilityFetching;
+		canStartChat && !!sourceAgent && !!targetAgent && !chatEligibilityError && !isChatEligibilityPending;
 	async function startChat() {
 		if (!canCreateChat || createChat.isPending) return;
 		try {
@@ -451,15 +446,11 @@ function AgentsSection({
 						isPending={isChatEligibilityPending}
 						onRetry={onRetryChatEligibility}
 					/>
-					{sourceAgent &&
-						!canStartChat &&
-						!chatEligibilityError &&
-						!isChatEligibilityPending &&
-						!isChatEligibilityFetching && (
-							<p className="text-sm text-muted-foreground">
-								This agent can’t start a chat with this connection under the current sharing settings.
-							</p>
-						)}
+					{sourceAgent && !canStartChat && !chatEligibilityError && !isChatEligibilityPending && (
+						<p className="text-sm text-muted-foreground">
+							This agent can’t start a chat with this connection under the current sharing settings.
+						</p>
+					)}
 					<DialogFooter>
 						<Button variant="outline" disabled={createChat.isPending} onClick={() => setTargetAgentId(null)}>
 							Cancel
@@ -502,7 +493,7 @@ function ChatEligibilityNotice({
 		);
 	}
 
-	if (!isPending && !isFetching) return null;
+	if (!isPending) return null;
 	return (
 		<p className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status">
 			<Spinner />

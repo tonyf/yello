@@ -1349,6 +1349,24 @@ describe("connections route", () => {
 		expect(screen.queryByLabelText("Loading connection")).not.toBeInTheDocument();
 	});
 
+	test("allows an eligible peer to chat while another page is still fetching eligibility", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection()];
+		mocks.connectionEligibility = new Map([[connection().peer.id, true]]);
+		mocks.connectionEligibilityIsFetching = true;
+		mocks.connectionEligibilityIsPending = true;
+		mocks.ownerAgents = [ownedAgent()];
+		mocks.routeSearch = { person: connection().peer.id };
+		const user = userEvent.setup();
+		render(<ConnectionsPage />);
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+		expect(screen.queryByText("Checking chat availability…")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
+		expect(mocks.createChat).toHaveBeenCalledWith({ sourceAgentId: "owned-agent", peerAgentId: "peer-agent" });
+	});
+
 	test("keeps the selected person visible and retries failed chat eligibility", async () => {
 		mocks.routePage = true;
 		mocks.hasRequest = false;

@@ -100,7 +100,8 @@ for (const target of selected) {
 		bytecode: true,
 		format: "esm",
 		minify: true,
-		sourcemap: "none",
+		// Bun embeds and resolves these maps inside the executable before Sentry captures errors.
+		sourcemap: "linked",
 		define: {
 			"process.env.NODE_ENV": JSON.stringify("production"),
 			YELLO_DISTRIBUTION: JSON.stringify("standalone"),

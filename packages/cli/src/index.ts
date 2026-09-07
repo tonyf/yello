@@ -1,4 +1,7 @@
 #!/usr/bin/env bun
+import "./instrument";
+
+import * as Sentry from "@sentry/bun";
 import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
 import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
@@ -37,9 +40,11 @@ let argv = process.argv.slice(2);
 // A closed pipeline consumer (for example `head -n1`) is normal termination,
 // not a CLI failure. Prevent Node/Bun's stdout error event from becoming an
 // unhandled exception while the command unwinds.
-process.stdout.on("error", (error) => {
+process.stdout.on("error", async (error) => {
 	if (isBrokenPipeError(error)) process.exit(0);
+	Sentry.captureException(error);
 	printError(error);
+	await Sentry.close(2_000);
 	process.exit(1);
 });
 
@@ -76,6 +81,7 @@ try {
 		const outputError = validationFailure
 			? new CliError(describeCliError(error).join("; "), "invalid_arguments")
 			: error;
+		if (!validationFailure && !(error instanceof CliError)) Sentry.captureException(error);
 		if (prefersPrettyOutput(argv)) {
 			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);
 		} else {
@@ -83,4 +89,6 @@ try {
 		}
 		process.exitCode = 1;
 	}
+} finally {
+	await Sentry.close(2_000);
 }

@@ -40,7 +40,7 @@ const config = defineConfig({
 		viteReact({ compiler: reactCompilerOptions }),
 	],
 	// Preserve Vite 7 browser support while migrating the build toolchain.
-	build: { target: ["chrome107", "edge107", "firefox104", "safari16"] },
+	build: { target: ["chrome107", "edge107", "firefox104", "safari16"], sourcemap: "hidden" },
 	resolve: {
 		alias: {
 			"@": path.resolve(import.meta.dirname, "./src"),

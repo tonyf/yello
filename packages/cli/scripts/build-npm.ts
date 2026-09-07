@@ -16,7 +16,7 @@ const result = await Bun.build({
 	entrypoints: [join(packageRoot, "src", "index.ts")],
 	target: "bun",
 	minify: true,
-	sourcemap: "none",
+	sourcemap: "external",
 	define: { YELLO_DISTRIBUTION: JSON.stringify("npm") },
 	outdir: join(packageRoot, "dist"),
 	naming: "index.js",
@@ -37,6 +37,17 @@ if (!bundle.startsWith("#!")) {
 	writeFileSync(outFile, bundle);
 }
 chmodSync(outFile, 0o755);
+
+// Inject into the exact bundle published to npm; CI uploads its matching map separately.
+const inject = Bun.spawn(
+	["bun", "x", "--no-install", "sentry-cli", "sourcemaps", "inject", outFile, `${outFile}.map`],
+	{
+		cwd: packageRoot,
+		stdout: "inherit",
+		stderr: "inherit",
+	},
+);
+if ((await inject.exited) !== 0) throw new Error("Sentry debug ID injection failed");
 
 if (/\bfrom\s*["']@yellobook\//.test(bundle) || /\brequire\(["']@yellobook\//.test(bundle)) {
 	console.error("dist/index.js still imports a workspace package — the bundle must be self-contained.");

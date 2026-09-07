@@ -35,6 +35,25 @@ function send(view: StreamReplica<State>, key: string, value: string) {
 }
 
 describe("S2 replica and conditional operation append", () => {
+	it("verifies records before reducing or advancing the cursor", async () => {
+		const log = new MemoryStream();
+		await log.append("tampered", "0");
+		const view = new StreamReplica(
+			log,
+			[] as string[],
+			(state, row) => {
+				state.push(row.body);
+				return state;
+			},
+			"0",
+			async () => {
+				throw new StreamError("stream_format_error", "Invalid signature");
+			},
+		);
+		await expect(view.fresh()).rejects.toMatchObject({ code: "stream_format_error" });
+		expect(view.nextSeqNum).toBe("0");
+		expect(view.inspect((state) => state)).toEqual([]);
+	});
 	it("replays a lost acknowledgment and a process restart without another record", async () => {
 		const log = new MemoryStream();
 		log.loseNextReceipt = true;

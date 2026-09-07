@@ -90,6 +90,17 @@ type BridgeOptions = {
 type BridgeState = { options: BridgeOptions; config: WakeupBinding; journal: WakeupJournal; recovering?: boolean };
 
 export async function runWakeupBridge(options: BridgeOptions) {
+	const report = options.emit;
+	options = {
+		...options,
+		emit: async (type, data) => {
+			try {
+				await report(type, data);
+			} catch {
+				/* Status output never controls delivery state. */
+			}
+		},
+	};
 	const { store, name, runtime, signal } = options;
 	const state: BridgeState = { options, ...store.get(name) };
 	assertRuntime(state.config, runtime);

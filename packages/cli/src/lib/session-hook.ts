@@ -102,9 +102,9 @@ function persistClaudeSession(sessionId: string) {
 	appendFileSync(path, `\nunset CODEX_THREAD_ID\nexport CLAUDE_CODE_SESSION_ID='${sessionId}'\n`, { mode: 0o600 });
 }
 
-export async function readHookInput() {
-	// Do not read transcripts, cwd contents, prompts, or tool output.
-	const reader = Bun.stdin.stream().getReader();
+export async function readHookInput(stream: ReadableStream<Uint8Array> = Bun.stdin.stream()) {
+	// Provider hooks include prompt and tool fields; only the routing fields are consumed.
+	const reader = stream.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	try {
@@ -112,7 +112,7 @@ export async function readHookInput() {
 			const { done, value } = await reader.read();
 			if (done) break;
 			size += value.byteLength;
-			if (size > 64 * 1024) throw new Error("Hook input too large");
+			if (size > 8 * 1024 * 1024) throw new Error("Hook input too large");
 			chunks.push(value);
 		}
 		return JSON.parse(await new Blob(chunks.map((chunk) => new Uint8Array(chunk))).text()) as unknown;

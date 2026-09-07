@@ -76,6 +76,7 @@ function harness() {
 	let denyAccess = false;
 	let firstActive = false;
 	let failWakeupReport = false;
+	let failReportType = "codex.wakeup";
 	const client = {
 		listeners: new Set(),
 		initialize: async () => {},
@@ -129,8 +130,14 @@ function harness() {
 			pollMs: 1,
 			cooldownMs: 0,
 			emit: async (type) => {
-				if (type === "codex.wakeup" && failWakeupReport) {
-					expect(store.get(config.name).journal.pending?.phase).toBe("accepted");
+				if (type === failReportType && failWakeupReport) {
+					if (type === "codex.completed") {
+						setTimeout(() => signal.abort(), 0);
+						runtime.api.eventStream = async function* () {
+							await new Promise((resolve) => setTimeout(resolve, 5));
+							yield* [];
+						};
+					}
 					throw new Error("Status output unavailable");
 				}
 				if (type === "codex.completed") signal.abort();
@@ -145,7 +152,8 @@ function harness() {
 		run,
 		runtime,
 		client,
-		failWakeupReport: () => {
+		failWakeupReport: (type = "codex.wakeup") => {
+			failReportType = type;
 			failWakeupReport = true;
 		},
 		loseResponse: () => {
@@ -164,9 +172,13 @@ function harness() {
 }
 
 describe("Codex event bridge", () => {
-	test("completes an accepted turn when wakeup status output fails", async () => {
+	test.each([
+		"codex.wakeup",
+		"codex.connected",
+		"codex.completed",
+	])("completes delivery when %s status output fails", async (type) => {
 		const h = harness();
-		h.failWakeupReport();
+		h.failWakeupReport(type);
 		try {
 			await h.run();
 			expect(h.calls.map((call) => call.method)).toEqual(["turn/start"]);

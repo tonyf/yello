@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type WakeupBinding, WakeupStore } from "@/lib/codex/store";
+import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
-import { claimAuthorizedClaudeBatch } from "./claude";
+import { claimAuthorizedClaudeBatch, runClaudeCollector } from "./claude";
 import { contextHash } from "./remote";
 
 test("Claude authorizes at its current checkpoint and rechecks pause after the read", async () => {
@@ -67,6 +68,60 @@ test("Claude authorizes at its current checkpoint and rechecks pause after the r
 		pause = true;
 		expect(await claimAuthorizedClaudeBatch(store, config, runtime)).toBeNull();
 		expect(store.get(config.name).journal.lastWakeAt).toBe(0);
+		store.setEnabled(config.name, true);
+		runtime.api.events = async () => {
+			throw new CliError("Revoked", "http_403", 403);
+		};
+		await expect(claimAuthorizedClaudeBatch(store, config, runtime)).rejects.toMatchObject({ code: "http_403" });
+		expect(store.get(config.name)).toMatchObject({
+			config: { enabled: false },
+			journal: { lastError: "http_403", pending: { batchId: "batch" }, nextSeqNum: "9007199254740993" },
+		});
+		store.setEnabled(config.name, true);
+		runtime.api.events = async () => {
+			throw new CliError("Unavailable", "http_503", 503);
+		};
+		await expect(claimAuthorizedClaudeBatch(store, config, runtime)).rejects.toMatchObject({ code: "http_503" });
+		expect(store.get(config.name).config.enabled).toBe(true);
+		const clean = store.get(config.name).journal;
+		clean.pending = null;
+		store.saveJournal(config.name, clean);
+		const delays: number[] = [];
+		const abort = new AbortController();
+		runtime.api.eventStream = async function* () {
+			yield* [];
+		};
+		await runClaudeCollector(store, config.name, runtime, abort.signal, {
+			random: () => 0,
+			wait: async (delay) => {
+				delays.push(delay);
+				if (delays.length === 9) abort.abort();
+			},
+		});
+		expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+		const resetDelays: number[] = [];
+		const resetAbort = new AbortController();
+		let attempts = 0;
+		runtime.api.eventStream = async function* (_scope, from) {
+			attempts++;
+			if (attempts === 3)
+				yield {
+					version: 2,
+					source: config.source,
+					fromSeqNum: from ?? "0",
+					nextSeqNum: from ?? "0",
+					events: [],
+					hasMore: false,
+				};
+		};
+		await runClaudeCollector(store, config.name, runtime, resetAbort.signal, {
+			random: () => 0.5,
+			wait: async (delay) => {
+				resetDelays.push(delay);
+				if (resetDelays.length === 4) resetAbort.abort();
+			},
+		});
+		expect(resetDelays).toEqual([562, 1125, 562, 562]);
 	} finally {
 		store.close();
 		rmSync(directory, { recursive: true, force: true });

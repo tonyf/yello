@@ -85,3 +85,17 @@ test("missing human login exits without contacting a provider or registering", a
 	await expect(registerCodexSession(payload)).rejects.toMatchObject({ code: "missing_human_session" });
 	expect(storage.getRegistration("codex:hook-fixture", "https://hook.invalid")).toBeNull();
 });
+
+test("accepts large provider hook envelopes without discarding the session fields", async () => {
+	const { readHookInput } = await import("@/lib/session-hook");
+	const input = {
+		hook_event_name: "UserPromptSubmit",
+		session_id: "large-prompt",
+		cwd: "/project",
+		prompt: "x".repeat(200000),
+	};
+	expect(await readHookInput(new Blob([JSON.stringify(input)]).stream())).toEqual(input);
+	await expect(readHookInput(new Blob(["x".repeat(8 * 1024 * 1024 + 1)]).stream())).rejects.toThrow(
+		"Hook input too large",
+	);
+});

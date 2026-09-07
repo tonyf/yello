@@ -7,7 +7,15 @@ import { type AgentRuntime, getServerUrl, withAgentRuntime } from "@/lib/runtime
 import { bindRemoteRoute } from "./remote";
 import { assertSavedRoute, assertSessionRoute, recordSession } from "./sessions";
 
-export async function runClaudeCollector(store: WakeupStore, name: string, runtime: AgentRuntime, signal: AbortSignal) {
+export async function runClaudeCollector(
+	store: WakeupStore,
+	name: string,
+	runtime: AgentRuntime,
+	signal: AbortSignal,
+	options: { wait?: typeof waitForWakeup; random?: () => number } = {},
+) {
+	const wait = options.wait ?? waitForWakeup;
+	let retryMs = 500;
 	const { config } = store.get(name);
 	if (
 		config.agentId !== runtime.agent.id ||
@@ -20,11 +28,13 @@ export async function runClaudeCollector(store: WakeupStore, name: string, runti
 		while (!signal.aborted && store.get(name).config.enabled) {
 			const { journal } = store.get(name);
 			if (journal.pending) {
-				await waitForWakeup(1000, signal);
+				await wait(1000, signal);
 				continue;
 			}
-			await collectPage(store, config, journal, runtime, signal);
-			await waitForWakeup(1000, signal);
+			const progressed = await collectPage(store, config, journal, runtime, signal);
+			if (progressed) retryMs = 500;
+			await wait(retryMs + Math.floor(((options.random ?? Math.random)() * retryMs) / 4), signal);
+			if (!progressed) retryMs = Math.min(30000, retryMs * 2);
 		}
 	} finally {
 		release();
@@ -38,6 +48,7 @@ async function collectPage(
 	runtime: AgentRuntime,
 	signal: AbortSignal,
 ) {
+	let progressed = false;
 	try {
 		for await (const page of runtime.api.eventStream(
 			config.scope,
@@ -47,6 +58,8 @@ async function collectPage(
 			config.remote,
 		)) {
 			if (signal.aborted || !store.get(config.name).config.enabled) break;
+			progressed = true;
+			journal.lastError = undefined;
 			journal.pending = prepareEventBatch(journal, page, config.source);
 			if (!journal.pending) journal.nextSeqNum = page.nextSeqNum;
 			else journal.lastWakeAt = 0;
@@ -54,17 +67,11 @@ async function collectPage(
 			if (journal.pending) break;
 		}
 	} catch (error) {
-		if (
-			signal.aborted ||
-			isTransientError(error) ||
-			(error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
-		)
-			return;
-		journal.lastError = error instanceof CliError ? error.code : "event_collection_failed";
-		store.saveJournal(config.name, journal);
-		store.setEnabled(config.name, false);
-		throw error;
+		if (signal.aborted) return progressed;
+		recordClaudeFailure(store, config.name, error);
+		if (!isCollectionTransient(error)) throw error;
 	}
+	return progressed;
 }
 
 export function claimClaudeBatch(store: WakeupStore, name: string) {
@@ -79,11 +86,16 @@ export function claimClaudeBatch(store: WakeupStore, name: string) {
 }
 
 export async function claimAuthorizedClaudeBatch(store: WakeupStore, config: WakeupBinding, runtime: AgentRuntime) {
-	const remote = bindRemoteRoute(store, config, runtime);
-	const { journal } = store.get(config.name);
-	await runtime.api.events(config.scope, journal.nextSeqNum, config.source, remote);
-	// Re-read after network awaits; acknowledgment or pause may have changed the batch.
-	return claimClaudeBatch(store, config.name);
+	try {
+		const remote = bindRemoteRoute(store, config, runtime);
+		const { journal } = store.get(config.name);
+		await runtime.api.events(config.scope, journal.nextSeqNum, config.source, remote);
+		// Re-read after network awaits; acknowledgment or pause may have changed the batch.
+		return claimClaudeBatch(store, config.name);
+	} catch (error) {
+		recordClaudeFailure(store, config.name, error);
+		throw error;
+	}
 }
 
 export async function drainClaude(sessionId: string, cwd: string) {
@@ -148,4 +160,16 @@ export function acknowledgeClaude(name: string, batchId: string) {
 	} finally {
 		store.close();
 	}
+}
+
+function isCollectionTransient(error: unknown) {
+	return (
+		isTransientError(error) || (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
+	);
+}
+function recordClaudeFailure(store: WakeupStore, name: string, error: unknown) {
+	const { journal } = store.get(name);
+	journal.lastError = error instanceof CliError ? error.code : "event_collection_failed";
+	store.saveJournal(name, journal);
+	if (!isCollectionTransient(error)) store.setEnabled(name, false);
 }

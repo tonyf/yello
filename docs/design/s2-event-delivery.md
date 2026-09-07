@@ -124,7 +124,7 @@ interface StreamReplica<View> {
 
 `SeqNum` is a decimal string on the wire and an exact integer internally. Validate any installed SDK conversion from JavaScript numbers; reject unsafe values rather than rounding. Existing numeric chat responses require a documented compatibility boundary or a versioned response when that range is exceeded.
 
-An API process lazily opens a replica for an active chat source. A shared promise prevents duplicate initialization within that process. Readers apply records in source order and update the view, operation index, and `nextSeqNum` together. A persistent cache transaction commits those changes atomically. Idle replicas can be evicted; reconstruct them before serving fresh state.
+An API process lazily opens an in-memory replica for an active chat source. A shared promise prevents duplicate initialization within that process. Readers apply records in source order and synchronously update the view, operation index, and `nextSeqNum`. After eviction or process restart, restore an optional S2 snapshot and replay subsequent records, or replay from the retained stream history. Catch up before serving fresh state. The separate local SQLite delivery journal persists pending session batches and delivery checkpoints.
 
 The chat index maps each actor/operation key to its original request digest, event ID, and S2 position.
 
@@ -326,7 +326,7 @@ Automated tests must cover:
 - Query instrumentation proving ordinary chat sends avoid the PostgreSQL send ledger.
 - Rejection of unsupported swarm scopes at the API and local journal boundaries.
 
-Repeat the Portless test with the packaged CLI, actual S2-compatible streaming, two receiver identities, and automatic Codex turns. Check first delivery, an offline interval, restart, and no cross-delivery. Add a real Claude hook session and a test on two physical hosts before claiming those runtime paths have been manually verified. The earlier manual test used two logical machine configurations on one Mac and validated the previous PostgreSQL event implementation.
+Earlier manual tests exercised the packaged CLI through Portless with S2 Lite, two Codex receivers, and a real Claude hook session. They covered first delivery, offline replay, restart, and recipient isolation on one Mac. See the [validation record](s2-validation.md) for results and limits. Repeat these checks in the rollout environment, including two physical hosts, before claiming that environment is verified.
 
 Measure append latency, conditional-append retry rate, replica lag, cold replay time, snapshot size, upstream reader count, bytes scanned per delivered event, gateway queue size, offline backlog, and batch completion latency. Compare PostgreSQL writes per message and S2 read amplification with the current stack; don't assume a performance improvement without measurement.
 

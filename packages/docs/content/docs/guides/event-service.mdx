@@ -207,6 +207,5 @@ Use the saved identity and server. The notification includes its source generati
 yello --as alice/reviewer events read --chat <chat-id> --generation <generation> --seq <event-position>
 ```
 
-This returns the content at that position, including the brief revision that caused the notification.
-Reading the latest brief instead could return a later revision. These reads don't acknowledge delivery
+This returns the chat message at the event's exact position. These reads don't acknowledge delivery
 or mark human notifications read. For the full protocol, see [Event reads](/docs/reference/cli/events).

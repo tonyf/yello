@@ -4,10 +4,11 @@ Updated September 7, 2026, after narrowing the stack to chats. No production ser
 
 ## Automated checks
 
-- CLI: 248 passing tests. The three default skips belong to the opt-in live suite.
-- Server: 310 passing tests, including operation retry faults, real PostgreSQL migration tests, and authorization checks. Environment-gated integration suites remain opt-in.
+- CLI: 250 passing tests. The three default skips belong to the opt-in live suite.
+- Server: 317 passing tests, including operation retry faults, real PostgreSQL migration tests, and authorization checks. Environment-gated integration suites remain opt-in.
 - Web: 410 passing tests across 63 files.
 - CLI, server, web, and documentation type checks passed. Repository lint and production builds passed. Prose lint reported no errors and 15 warnings, including existing documentation warnings.
+- Regression tests verify that reveal ciphertext commits before message publication, a failed preparation commit prevents the append, and a missing daemon socket cannot produce a false successful stop.
 - The opt-in live CLI workflow passed 504 assertions against disposable PostgreSQL, Redis, S2 Lite, authentication, and HTTP endpoints.
 
 Gateway and journal tests also reject unsupported swarm sources, including mixed chat/swarm query parameters. Existing board implementation files are unchanged from the stack base.

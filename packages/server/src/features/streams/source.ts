@@ -8,26 +8,20 @@ import { StreamError } from "./errors";
 
 export type SourceRow = typeof conversationSource.$inferSelect;
 export function describeSource(row: SourceRow): SourceDescriptor {
-	return { kind: row.chatId ? "chat" : "swarm", id: (row.chatId ?? row.swarmId) as string, generation: row.id };
+	return { kind: "chat", id: row.chatId, generation: row.id };
 }
 /** Caller must authorize the resource before resolving or provisioning its source. */
-export async function resolveConversationSource(kind: SourceDescriptor["kind"], id: string): Promise<SourceRow> {
-	const where = kind === "chat" ? eq(conversationSource.chatId, id) : eq(conversationSource.swarmId, id);
+export async function resolveConversationSource(_kind: SourceDescriptor["kind"], id: string): Promise<SourceRow> {
+	const where = eq(conversationSource.chatId, id);
 	const [existing] = await db.select().from(conversationSource).where(where);
 	if (existing) return existing;
-	await db
-		.insert(conversationSource)
-		.values(kind === "chat" ? { chatId: id } : { swarmId: id })
-		.onConflictDoNothing();
+	await db.insert(conversationSource).values({ chatId: id }).onConflictDoNothing();
 	const [created] = await db.select().from(conversationSource).where(where);
 	if (!created) throw new StreamError("stream_unavailable", "Conversation source is unavailable.", 503);
 	return created;
 }
-export async function insertConversationSource(tx: DbTransaction, kind: SourceDescriptor["kind"], id: string) {
-	await tx
-		.insert(conversationSource)
-		.values({ ...(kind === "chat" ? { chatId: id } : { swarmId: id }), mode: "s2" })
-		.onConflictDoNothing();
+export async function insertConversationSource(tx: DbTransaction, _kind: SourceDescriptor["kind"], id: string) {
+	await tx.insert(conversationSource).values({ chatId: id, mode: "s2" }).onConflictDoNothing();
 }
 export async function provisionConversationSource(row: SourceRow, basin: S2Basin) {
 	if (row.provisionedAt) return;

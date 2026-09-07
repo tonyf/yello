@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "afaf8f0d-d600-4dbf-9562-2c1d99ec73b2",
+  "id": "9d19ffae-4b37-4f18-9eae-296649d77a29",
   "prevIds": [
     "132fdfc5-9fde-45a5-96f0-319fad8e321d"
   ],
@@ -3197,25 +3197,12 @@
     {
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
       "name": "chatId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "conversation_source"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "swarmId",
       "entityType": "columns",
       "schema": "public",
       "table": "conversation_source"
@@ -5267,27 +5254,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "swarmId",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "conversation_source_swarm_uidx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "conversation_source"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "owner_user_id",
           "isExpression": false,
           "asc": true,
@@ -6333,23 +6299,6 @@
     {
       "nameExplicit": false,
       "columns": [
-        "swarmId"
-      ],
-      "schemaTo": "public",
-      "tableTo": "swarm",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "conversation_source_swarmId_swarm_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "conversation_source"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
         "owner_user_id"
       ],
       "schemaTo": "public",
@@ -7115,13 +7064,6 @@
       "entityType": "checks",
       "schema": "public",
       "table": "connection_request"
-    },
-    {
-      "value": "(\"chatId\" IS NULL) <> (\"swarmId\" IS NULL)",
-      "name": "conversation_source_resource_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "conversation_source"
     },
     {
       "value": "\"ownerType\" IN ('user', 'organization')",

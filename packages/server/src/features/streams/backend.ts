@@ -21,7 +21,7 @@ export interface StreamBackend {
 }
 
 export function sourceStreamName(source: Pick<SourceDescriptor, "kind" | "id">) {
-	return `${source.kind === "chat" ? "chats" : "swarms"}/${source.id}`;
+	return `chats/${source.id}`;
 }
 
 /** Creation/configuration belongs to source provisioning, never the per-message write path. */

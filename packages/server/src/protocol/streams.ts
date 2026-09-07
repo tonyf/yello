@@ -8,7 +8,7 @@ export const SeqNumSchema = z
 	.pipe(z.string().refine((v) => BigInt(v) <= 18_446_744_073_709_551_615n));
 export type SeqNum = z.infer<typeof SeqNumSchema>;
 export const SourceDescriptorSchema = z.object({
-	kind: z.enum(["chat", "swarm"]),
+	kind: z.literal("chat"),
 	id: z.uuid(),
 	generation: z.uuid(),
 });

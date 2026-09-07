@@ -4,18 +4,18 @@ import type { DbTransaction } from "@server/db";
 import * as schema from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
+import {
+	assertSourceMode,
+	describeChatSource,
+	provisionChatSource,
+	resolveChatSource,
+} from "@server/features/chat/source";
 import { prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
 import { persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { legacyOperationKey, matchesRequest, operationKey, requestDigest } from "@server/features/streams/digests";
 import { StreamError } from "@server/features/streams/errors";
 import { type ChatRecordV2, decodeRecord } from "@server/features/streams/records";
 import { appendOperation } from "@server/features/streams/replica";
-import {
-	assertSourceMode,
-	describeSource,
-	provisionConversationSource,
-	resolveConversationSource,
-} from "@server/features/streams/source";
 import { extractPiiRevealTokenIds } from "@server/protocol/pii";
 import { sdkSeqNum } from "@server/protocol/streams";
 import { and, eq, inArray } from "drizzle-orm";
@@ -36,10 +36,10 @@ export type ChatSendInput = {
 
 /** The only normal chat writer. PostgreSQL stores access/configuration, never this send's content or receipt. */
 export async function sendChatMessage(input: ChatSendInput): Promise<ChatAppendResult> {
-	const row = await resolveConversationSource("chat", input.chatId);
+	const row = await resolveChatSource(input.chatId);
 	assertSourceMode(row, "s2");
-	await provisionConversationSource(row, input.basin);
-	const source = describeSource(row);
+	await provisionChatSource(row, input.basin);
+	const source = describeChatSource(row);
 	const replica = await chatReplica(input.basin, row);
 	const key = operationKey(input.clientMessageId);
 	const legacyKey = legacyOperationKey(input.clientMessageId);
@@ -69,7 +69,7 @@ export async function sendChatMessage(input: ChatSendInput): Promise<ChatAppendR
 				let failure: unknown;
 				const body = await database.transaction(async (tx) => {
 					try {
-						assertSourceMode(await resolveConversationSource("chat", input.chatId, tx), "s2");
+						assertSourceMode(await resolveChatSource(input.chatId, tx), "s2");
 						const participants = await liveParticipants(input, tx);
 						const prepared = await prepareMessage(input, tx);
 						const createdAt = new Date().toISOString();

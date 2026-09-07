@@ -1,11 +1,7 @@
 import type { S2Basin } from "@s2-dev/streamstore";
+import { describeChatSource, provisionChatSource, resolveChatSource } from "@server/features/chat/source";
 import { decodeRecord } from "@server/features/streams/records";
 import type { StreamReplica } from "@server/features/streams/replica";
-import {
-	describeSource,
-	provisionConversationSource,
-	resolveConversationSource,
-} from "@server/features/streams/source";
 import { extractPiiRevealTokenIds } from "@server/protocol/pii";
 import type { SourceDescriptor } from "@server/protocol/streams";
 import { verifyChatMessage, verifyConversationRecord } from "./chat-message";
@@ -47,7 +43,7 @@ export async function verifyGrantProof(
 	return "v2";
 }
 export async function committedGrantProof(basin: S2Basin, grant: RevealGrant) {
-	const source = await resolveConversationSource("chat", grant.chatId);
-	await provisionConversationSource(source, basin);
-	return verifyGrantProof(await chatReplica(basin, source), describeSource(source), grant);
+	const source = await resolveChatSource(grant.chatId);
+	await provisionChatSource(source, basin);
+	return verifyGrantProof(await chatReplica(basin, source), describeChatSource(source), grant);
 }

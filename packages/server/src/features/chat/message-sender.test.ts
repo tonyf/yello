@@ -35,16 +35,16 @@ vi.mock("./message-sender-lock", async () => {
 		},
 	};
 });
-vi.mock("@server/features/streams/source", () => ({
-	resolveConversationSource: async () => ({
+vi.mock("@server/features/chat/source", () => ({
+	resolveChatSource: async () => ({
 		id: "00000000-0000-4000-8000-000000000010",
 		chatId: "00000000-0000-4000-8000-000000000011",
 		mode: "s2",
 		importId: null,
 	}),
-	describeSource: (r: { id: string; chatId: string }) => ({ kind: "chat", id: r.chatId, generation: r.id }),
+	describeChatSource: (r: { id: string; chatId: string }) => ({ kind: "chat", id: r.chatId, generation: r.id }),
 	assertSourceMode: () => {},
-	provisionConversationSource: async () => {},
+	provisionChatSource: async () => {},
 }));
 vi.mock("@server/features/agents/agent-profile-lifecycle", () => ({ liveAgentProfileCondition: () => undefined }));
 vi.mock("@server/features/agents/visibility-context", () => ({ canAgentsInteractWithRelationships: async () => true }));

@@ -1,6 +1,7 @@
 import type { S2Basin } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import { conversationSource } from "@server/db/schema";
+import { describeChatSource, type SourceRow } from "@server/features/chat/source";
 import { type StoredRecord, type StreamBackend, s2Backend } from "@server/features/streams/backend";
 import {
 	checksum,
@@ -12,7 +13,6 @@ import {
 } from "@server/features/streams/records";
 import { type OperationResult, StreamReplica } from "@server/features/streams/replica";
 import { restoreSnapshot, writeSnapshot } from "@server/features/streams/snapshots";
-import { describeSource, type SourceRow } from "@server/features/streams/source";
 import { extractPiiRevealTokenIds } from "@server/protocol/pii";
 import { nextSeqNum, type SeqNum, SeqNumSchema, type SourceDescriptor } from "@server/protocol/streams";
 import { eq } from "drizzle-orm";
@@ -56,46 +56,63 @@ export function operationIndexKey(actor: string, key: string) {
 
 export function applyChatRecord(source: SourceDescriptor, state: ChatState, row: StoredRecord): ChatState {
 	const decoded = decodeRecord(source, row);
-	if (decoded.type === "message") {
-		const { message, envelope } = decoded;
-		const location: MessageLocation = {
-			seqNum: row.seqNum,
-			nextSeqNum: nextSeqNum(row.seqNum),
-			timestamp: row.timestamp,
-			fromAgentId: message.fromAgentId,
-			toAgentId: message.toAgentId,
-			legacy: envelope === null,
-			revealGrantIds: envelope?.payload.revealGrantIds ?? extractPiiRevealTokenIds(message.content),
-		};
-		const key = envelope ? operationIndexKey(message.fromAgentId, envelope.operation.key) : null;
-		if (state.messages.has(message.clientMessageId) || (key && state.operations.has(key))) invalidRecord(row.seqNum);
-		state.messages.set(message.clientMessageId, location);
-		if (envelope && key) state.operations.set(key, { ...location, ...envelope.operation, eventId: envelope.eventId });
-		const grants = envelope?.payload.revealGrantIds ?? extractPiiRevealTokenIds(message.content);
-		for (const grantId of grants) {
-			// Prefer explicit v2 proof over a legacy token. Pending legacy ciphertext remains protected.
-			if (!state.grants.has(grantId) || !location.legacy) state.grants.set(grantId, { ...location, grantId });
-		}
-	} else if (decoded.type === "internal") {
-		applyInternal(state, decoded.record, row.seqNum);
-	}
+	if (decoded.type === "message") applyMessage(state, decoded, row);
+	else if (decoded.type === "internal") applyInternal(state, decoded.record, row.seqNum);
 	if (decoded.type !== "internal" && !row.command) state.latestVisibleSeqNum = row.seqNum;
 	return state;
 }
-function applyInternal(
+
+function applyMessage(
 	state: ChatState,
-	record: Extract<ReturnType<typeof decodeRecord>, { type: "internal" }>["record"],
-	position: string,
+	{ message, envelope }: Extract<ReturnType<typeof decodeRecord>, { type: "message" }>,
+	row: StoredRecord,
 ) {
-	if (record.kind === "stream.migration.barrier") state.barriers.add(record.importId);
-	if (record.kind === "stream.import.part") {
-		const parts = state.imports.get(record.importId) ?? new Map<number, ImportPart>();
-		const existing = parts.get(record.part);
-		if (existing && checksum(existing.operations) !== checksum(record.operations)) invalidRecord(position);
-		parts.set(record.part, record);
-		state.imports.set(record.importId, parts);
+	const location: MessageLocation = {
+		seqNum: row.seqNum,
+		nextSeqNum: nextSeqNum(row.seqNum),
+		timestamp: row.timestamp,
+		fromAgentId: message.fromAgentId,
+		toAgentId: message.toAgentId,
+		legacy: envelope === null,
+		revealGrantIds: envelope?.payload.revealGrantIds ?? extractPiiRevealTokenIds(message.content),
+	};
+	const key = envelope ? operationIndexKey(message.fromAgentId, envelope.operation.key) : null;
+	if (state.messages.has(message.clientMessageId) || (key && state.operations.has(key))) invalidRecord(row.seqNum);
+	state.messages.set(message.clientMessageId, location);
+	if (envelope && key) state.operations.set(key, { ...location, ...envelope.operation, eventId: envelope.eventId });
+	for (const grantId of location.revealGrantIds) {
+		// Prefer explicit v2 proof over a legacy token. Pending legacy ciphertext remains protected.
+		if (!state.grants.has(grantId) || !location.legacy) state.grants.set(grantId, { ...location, grantId });
 	}
-	if (record.kind !== "stream.import.commit") return;
+}
+
+type InternalRecord = Extract<ReturnType<typeof decodeRecord>, { type: "internal" }>["record"];
+function applyInternal(state: ChatState, record: InternalRecord, position: SeqNum) {
+	switch (record.kind) {
+		case "stream.migration.barrier":
+			state.barriers.add(record.importId);
+			return;
+		case "stream.import.part":
+			applyImportPart(state, record, position);
+			return;
+		case "stream.import.commit":
+			applyImportCommit(state, record, position);
+	}
+}
+
+function applyImportPart(state: ChatState, record: ImportPart, position: SeqNum) {
+	const parts = state.imports.get(record.importId) ?? new Map<number, ImportPart>();
+	const existing = parts.get(record.part);
+	if (existing && checksum(existing.operations) !== checksum(record.operations)) invalidRecord(position);
+	parts.set(record.part, record);
+	state.imports.set(record.importId, parts);
+}
+
+function applyImportCommit(
+	state: ChatState,
+	record: Extract<InternalRecord, { kind: "stream.import.commit" }>,
+	position: SeqNum,
+) {
 	const parts = state.imports.get(record.importId) ?? new Map<number, ImportPart>();
 	const ordered = Array.from({ length: record.parts }, (_, index) => parts.get(index));
 	if (
@@ -106,24 +123,28 @@ function applyInternal(
 		invalidRecord(position);
 	const entries = ordered.flatMap((p) => p?.operations ?? []);
 	const seen = new Set<string>();
+	// Validate the complete import before mutating any operation or grant indexes.
 	for (const entry of entries) {
 		const key = operationIndexKey(entry.actorId, entry.key);
 		if (seen.has(key)) invalidRecord(position);
 		seen.add(key);
 		validateImportedOperation(state, entry, position);
 	}
-	for (const { actorId, ...operation } of entries) {
-		const key = operationIndexKey(actorId, operation.key);
-		if (operation.seqNum === null) state.reservations.set(key, operation);
-		else {
-			state.operations.set(key, operation);
-			const message = state.messages.get(operation.eventId);
-			if (message)
-				for (const grantId of operation.revealGrantIds ?? [])
-					state.grants.set(grantId, { ...message, grantId, importId: record.importId });
-		}
-	}
+	for (const entry of entries) applyImportedOperation(state, entry, record.importId);
 	state.completedImports.set(record.importId, position);
+}
+
+function applyImportedOperation(state: ChatState, { actorId, ...operation }: ImportedOperation, importId: string) {
+	const key = operationIndexKey(actorId, operation.key);
+	if (operation.seqNum === null) {
+		state.reservations.set(key, operation);
+		return;
+	}
+	state.operations.set(key, operation);
+	const message = state.messages.get(operation.eventId);
+	if (message)
+		for (const grantId of operation.revealGrantIds ?? [])
+			state.grants.set(grantId, { ...message, grantId, importId });
 }
 function validateImportedOperation(state: ChatState, entry: ImportedOperation, position: string) {
 	const key = operationIndexKey(entry.actorId, entry.key);
@@ -187,7 +208,7 @@ export function chatReplica(basin: S2Basin, row: SourceRow) {
 	if (!entry) {
 		for (const [id, value] of replicas) if (Date.now() - value.touched > 600_000) replicas.delete(id);
 		if (replicas.size >= 128) replicas.delete(replicas.keys().next().value as string);
-		const source = describeSource(row);
+		const source = describeChatSource(row);
 		const backend = s2Backend(basin, source);
 		const replica = restoreSnapshot({ backend, source, hint: row.snapshotSeqNum, decode: decodeChatState }).then(
 			(restored) => createChatReplica(backend, source, restored?.state, restored?.from),
@@ -210,7 +231,7 @@ export async function maybeSnapshotChat(basin: S2Basin, row: SourceRow) {
 	if (BigInt(replica.nextSeqNum) - entry.snapshotPosition < 10_000n) return;
 	entry.snapshotAt = Date.now();
 	try {
-		const position = await writeSnapshot({ replica, source: describeSource(row), encode: encodeChatState });
+		const position = await writeSnapshot({ replica, source: describeChatSource(row), encode: encodeChatState });
 		if (position === null) return;
 		entry.snapshotPosition = BigInt(position);
 		await db.update(conversationSource).set({ snapshotSeqNum: position }).where(eq(conversationSource.id, row.id));

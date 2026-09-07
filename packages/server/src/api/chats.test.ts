@@ -42,17 +42,17 @@ vi.mock("@server/features/chat/message-sender", () => ({
 	sendChatMessage: mocks.sendChatMessage,
 }));
 
-vi.mock("@server/features/streams/source", () => ({
-	resolveConversationSource: async (_kind: string, chatId: string) => ({
+vi.mock("@server/features/chat/source", () => ({
+	resolveChatSource: async (chatId: string) => ({
 		id: "00000000-0000-4000-8000-000000000100",
 		chatId,
 		provisionedAt: mocks.sourceProvisioned ? new Date() : null,
 	}),
-	describeSource: (row: { id: string; chatId: string }) => ({ kind: "chat", id: row.chatId, generation: row.id }),
-	provisionConversationSource: async (row: { chatId: string; provisionedAt: Date | null }) => {
+	describeChatSource: (row: { id: string; chatId: string }) => ({ kind: "chat", id: row.chatId, generation: row.id }),
+	provisionChatSource: async (row: { chatId: string; provisionedAt: Date | null }) => {
 		if (!row.provisionedAt) await mocks.basin.streams.create({ stream: `chats/${row.chatId}` });
 	},
-	insertConversationSource: vi.fn(),
+	insertChatSource: vi.fn(),
 }));
 
 vi.mock("@server/features/chat/replica", () => ({

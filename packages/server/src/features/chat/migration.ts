@@ -1,16 +1,12 @@
 import type { S2Basin } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import { chatMessageDelivery, conversationSource } from "@server/db/schema";
+import { describeChatSource, provisionChatSource, resolveChatSource } from "@server/features/chat/source";
 import { s2Backend } from "@server/features/streams/backend";
 import { StreamError } from "@server/features/streams/errors";
 import { appendImportRecord, chunkImport } from "@server/features/streams/imports";
 import { checksum, decodeRecord, type ImportedOperation } from "@server/features/streams/records";
 import type { StreamReplica } from "@server/features/streams/replica";
-import {
-	describeSource,
-	provisionConversationSource,
-	resolveConversationSource,
-} from "@server/features/streams/source";
 import { seqNum } from "@server/protocol/streams";
 import { and, asc, eq } from "drizzle-orm";
 import { canonicalJson, verifyChatMessage } from "./chat-message";
@@ -21,7 +17,7 @@ type LegacyDelivery = typeof chatMessageDelivery.$inferSelect;
 /** Every old key is imported, including reservations whose send never reached S2. */
 export async function importLegacyChatKeys(input: {
 	replica: StreamReplica<ChatState>;
-	source: ReturnType<typeof describeSource>;
+	source: ReturnType<typeof describeChatSource>;
 	importId: string;
 	deliveries: LegacyDelivery[];
 }) {
@@ -62,7 +58,7 @@ export async function importLegacyChatKeys(input: {
 }
 async function importEntry(
 	replica: StreamReplica<ChatState>,
-	source: ReturnType<typeof describeSource>,
+	source: ReturnType<typeof describeChatSource>,
 	delivery: LegacyDelivery,
 ): Promise<ImportedOperation> {
 	if (delivery.chatId !== source.id) throw new Error("Legacy delivery belongs to another conversation");
@@ -101,18 +97,18 @@ async function importEntry(
 }
 /** Operators must stop legacy binaries first; no database transaction spans S2 I/O. */
 export async function migrateChat(basin: S2Basin, chatId: string) {
-	let row = await resolveConversationSource("chat", chatId);
+	let row = await resolveChatSource(chatId);
 	if (row.mode === "s2") return { status: "already_migrated" as const, generation: row.id };
 	if (row.mode === "legacy") {
 		await db
 			.update(conversationSource)
 			.set({ mode: "migrating", importId: crypto.randomUUID() })
 			.where(and(eq(conversationSource.id, row.id), eq(conversationSource.mode, "legacy")));
-		row = await resolveConversationSource("chat", chatId);
+		row = await resolveChatSource(chatId);
 	}
 	if (!row.importId) throw new Error("Migrating source has no import ID");
-	await provisionConversationSource(row, basin);
-	const source = describeSource(row);
+	await provisionChatSource(row, basin);
+	const source = describeChatSource(row);
 	const replica = createChatReplica(s2Backend(basin, source), source);
 	// A stable order is part of the resumable manifest contract.
 	const deliveries = await db

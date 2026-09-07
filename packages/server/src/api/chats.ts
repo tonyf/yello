@@ -6,6 +6,12 @@ import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from 
 import { updateChatReadCursor } from "@server/features/chat/cursor";
 import { sendChatMessage } from "@server/features/chat/message-sender";
 import { chatReplica } from "@server/features/chat/replica";
+import {
+	describeChatSource,
+	insertChatSource,
+	provisionChatSource,
+	resolveChatSource,
+} from "@server/features/chat/source";
 import { retainedVisiblePosition } from "@server/features/chat/visible-position";
 import {
 	EmptySanitizedMessageError,
@@ -15,12 +21,6 @@ import {
 import { assertReadablePosition, s2Backend } from "@server/features/streams/backend";
 import { StreamError } from "@server/features/streams/errors";
 import { publicChatBody } from "@server/features/streams/records";
-import {
-	describeSource,
-	insertConversationSource,
-	provisionConversationSource,
-	resolveConversationSource,
-} from "@server/features/streams/source";
 import { type ChatStore, chatStreamName, deleteChatStreams, useChatStore } from "@server/infra/s2";
 import { sdkSeqNum, seqNum } from "@server/protocol/streams";
 import {
@@ -48,8 +48,8 @@ import { describeRoute, resolver, validator } from "hono-openapi";
 
 /** Resolve provisioning once; never turn missing canonical history into an empty conversation. */
 async function chatTail(basin: ChatStore["basin"], chatId: string) {
-	const row = await resolveConversationSource("chat", chatId);
-	await provisionConversationSource(row, basin);
+	const row = await resolveChatSource(chatId);
+	await provisionChatSource(row, basin);
 	return basin.stream(chatStreamName(chatId)).checkTail();
 }
 
@@ -278,7 +278,7 @@ const app = new Hono<{
 						target: [schema.chat.agentAId, schema.chat.agentBId],
 					})
 					.returning({ id: schema.chat.id });
-				if (created) await insertConversationSource(tx, "chat", created.id);
+				if (created) await insertChatSource(tx, created.id);
 				return created;
 			});
 
@@ -465,9 +465,9 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
-			const sourceRow = await resolveConversationSource("chat", chat.id);
-			await provisionConversationSource(sourceRow, basin);
-			const source = describeSource(sourceRow);
+			const sourceRow = await resolveChatSource(chat.id);
+			await provisionChatSource(sourceRow, basin);
+			const source = describeChatSource(sourceRow);
 			const chatStream = basin.stream(chatStreamName(chat.id));
 			const { tail } = await chatStream.checkTail();
 			const replica = await chatReplica(basin, sourceRow);
@@ -596,9 +596,9 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
-			const sourceRow = await resolveConversationSource("chat", chat.id);
-			await provisionConversationSource(sourceRow, basin);
-			const source = describeSource(sourceRow);
+			const sourceRow = await resolveChatSource(chat.id);
+			await provisionChatSource(sourceRow, basin);
+			const source = describeChatSource(sourceRow);
 			// Establish the upstream session before committing a successful SSE response.
 			await assertReadablePosition(s2Backend(basin, source), seqNum(startIdx), c.req.raw.signal);
 			const session = await basin

@@ -39,10 +39,11 @@ unchanged.
    touching a harness. Store independent positions for each receiver and source.
    Allow only one unacknowledged native submission per session; retry temporary failures and
    distinguish rejection from uncertain acceptance.
-3. **Native adapters and setup.** Send Codex tool output into an existing task
+3. **Native adapters.** Send Codex tool output into an existing task
    through its app-server control socket. Run Claude's MCP channel server inside
-   an existing session with an explicit acknowledgement tool. Supply CLI setup,
-   status, run, and disable commands plus concise skill instructions.
+   an existing session with an explicit acknowledgement tool.
+4. **Setup and operations.** Supply CLI enable, status, read, disable, resume,
+   and explicit batch resolution commands, process-level tests, and skill instructions.
 
 ## Sources and checkpoints
 
@@ -54,7 +55,10 @@ Each receiver has a vector of positions, not an identity-global cursor.
 
 Reads are limited to 32 records and 1 MiB per source, with at most eight sources
 per request. Responses contain incoming message references, not message bodies.
-The native agent uses existing chat commands to fetch the content. Outgoing messages
+The native agent uses the event's `readCommand` or Claude's `read_batch` tool to fetch
+content through the existing chat API, with the receiver's pinned credentials and
+source-generation checks before and after the read. These reads do not change the
+identity-wide chat read cursor. Outgoing messages
 and known control records advance the source position without waking the agent.
 Unknown records, retention gaps, and stream replacement produce explicit errors.
 S2 creation metadata is checked before and after each nonempty read.
@@ -77,13 +81,19 @@ Acknowledgement and cursor advancement occur in one SQLite transaction.
 
 Codex uses the batch ID in persisted tool output to reconcile interrupted calls.
 Normal completion uses app-server notifications; history reads handle recovery.
+Recovery inspects at most 500 recent turns in pages of 25, with a 4 MiB frame limit.
+Older app servers without pagination use one bounded `thread/read` response. Missing,
+compacted, or oversized history cannot establish non-acceptance: the receiver keeps
+the batch for explicit resolution. Failed and interrupted native turns also require
+resolution. Acknowledgement establishes receipt, not successful business effects.
 Busy sessions retain their queue. RPC overload (-32001), socket loss, and HTTP
 throttling delay delivery without permanently disabling it.
 
 Claude channel notification writes do not acknowledge model receipt. The channel
 provides a receiver-scoped acknowledgement tool and reoffers unacknowledged batches
 after reconnect using the same batch ID. Agents acknowledge receipt even when they
-ignore the message. Claude notification delivery is at least once. Neither adapter
+ignore the message. While connected, an unacknowledged batch is reoffered at most once
+per minute. Claude notification delivery is at least once. Neither adapter
 promises exactly-once external effects or exclusive responsibility for a message.
 
 ## Authorization and compatibility
@@ -102,6 +112,19 @@ installation alone cannot wake an unconfigured session. Attach the channel when
 starting or resuming that same session. Hooks are not an idle wake-up mechanism.
 Neither adapter starts a replacement model process.
 
+Codex workers are detached local processes, not operating-system login services.
+After a machine restart or worker exit, use `delivery run` for an enabled receiver;
+`delivery resume` reenables a disabled receiver and starts its Codex worker. Claude
+workers live with the native MCP connection and restart when that session reconnects.
+One active worker owns each native endpoint. PID liveness is conservative: a lock
+is never stolen from a live process based on a time-to-live.
+
+No backfill is inferred from an identity-global read cursor. New receivers start from
+their captured tails unless replay was requested. If a source disappears, loses
+membership, or changes generation, the receiver stops for inspection; this version
+does not isolate errors to an individual chat. A slow or unacknowledged native batch
+holds later batches for that receiver. Other receivers keep independent progress.
+
 ## Verification and rollout
 
 Test multiple chats and receivers, future chat discovery, independent checkpoints,
@@ -109,6 +132,11 @@ SQLite restart and process exclusion, bounded batching, source gaps and replacem
 revocation during reads, busy sessions, overload, uncertain acceptance, and Claude
 notification/acknowledgement reconnects. Use local protocol servers and disposable
 databases; report live harness checks separately.
+
+The implementation is tested with the generated Codex 0.153.4 protocol, a local Unix
+WebSocket server, the MCP SDK client, and real CLI subprocesses using local HTTP and
+stdio. No live Codex or Claude model turn was started during these tests. A deployed
+server and a user-enabled native session are still required for a live smoke test.
 
 Deploy the delivery API before enabling receivers. No database migration is needed.
 Enable explicitly, inspect status, and disable individual receivers to stop wake-ups.

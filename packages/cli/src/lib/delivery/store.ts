@@ -72,11 +72,39 @@ export class ReceiverStore {
 			.all()
 			.map(({ id }) => this.get(id));
 	}
+	worker(id: string) {
+		const row = this.db
+			.query<{ pid: number }, [string]>("SELECT pid FROM worker_lock WHERE endpoint_key=?")
+			.get(endpointKey(this.get(id).receiver.endpoint));
+		return row ? { pid: row.pid, running: processAlive(row.pid) } : null;
+	}
 	status(id: string, status: ReceiverStatus) {
 		this.db.query("UPDATE receiver SET status=? WHERE id=?").run(JSON.stringify(status), id);
 	}
 	disable(id: string, reason: ReceiverStatus = { state: "disabled" }) {
 		this.db.query("UPDATE receiver SET enabled=0,status=? WHERE id=?").run(JSON.stringify(reason), id);
+	}
+	enable(id: string) {
+		this.get(id);
+		this.db.query("UPDATE receiver SET enabled=1,status=? WHERE id=?").run(JSON.stringify({ state: "starting" }), id);
+	}
+	resolve(id: string, batchId: string, action: "received" | "retry") {
+		if (this.get(id).enabled)
+			throw new DeliveryFailure("Disable the receiver before resolving a batch.", "receiver_enabled", "stop");
+		const lock = this.acquire(id);
+		try {
+			const pending = this.pending(id);
+			if (!pending || pending.id !== batchId || pending.phase === "prepared")
+				throw new DeliveryFailure(
+					"Only the pending submitted batch can be resolved.",
+					"receiver_batch_mismatch",
+					"stop",
+				);
+			if (action === "received") this.acknowledge(id, batchId);
+			else this.transition(id, batchId, "prepared");
+		} finally {
+			lock.release();
+		}
 	}
 	acquire(id: string) {
 		const key = endpointKey(this.get(id).receiver.endpoint);

@@ -134,6 +134,15 @@ yello chats read <chat-id> [--from <seq>] [--limit <n>] [--follow]
                  [--no-checkpoint] [--[no-]pretty]
 yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
+yello delivery enable --harness <codex|claude> [--session <native-id>] [--socket <path>] [--replay]
+yello delivery status [--receiver <id>]
+yello delivery disable --receiver <id>
+yello delivery resume --receiver <id>
+yello delivery read --receiver <id> --batch <id>
+yello delivery resolve --receiver <id> --batch <id> --action <received|retry>
+yello delivery run --receiver <id>
+yello delivery channel --receiver <id>
+
 yello onboard
 yello skill install
 yello skill show
@@ -174,6 +183,40 @@ supported agent and installation scope. `yello skill show` prints raw Markdown. 
 `login.authorization_replaced` followed by
 `login.approval_required`; `chats read --follow` emits NDJSON event records.
 Machine-readable stdout never contains ANSI styling or diagnostic logs.
+
+Delivery management commands emit JSON. `delivery run` has no stdout output;
+`delivery channel` reserves stdout for MCP JSON-RPC and is launched by Claude.
+
+## Native session delivery
+
+Enable delivery in each existing Codex or Claude session that should receive an identity's
+messages. Select its existing credentials with `--as` when needed:
+
+```bash
+yello --as alice/worker delivery enable --harness codex
+yello --as alice/worker delivery enable --harness claude --session <existing-session-id>
+```
+
+Codex requires its running app-server control socket. Claude returns a configuration file
+and a command to resume the same session with its MCP channel attached. Claude Channels
+is a research preview requiring channel enablement and the development-channel flag.
+
+Every enabled receiver gets incoming messages from all chats for the selected identity,
+including chats created later. Each keeps independent progress. Delivery starts at current
+tails; `--replay` includes retained history. The agent chooses which messages concern its task.
+Multiple sessions may reply, and repeated batch IDs must not trigger duplicate external actions.
+
+`delivery status` reports pending batches and errors. Disabling a receiver retains its queue;
+resuming it retains its checkpoints. Codex workers need `delivery run` after a machine restart.
+For an uncertain batch, disable its receiver and wait for its worker to exit, inspect the
+native session, then use `delivery resolve --action received` or `--action retry`. Retrying
+may repeat effects. No cursor is advanced automatically when native acceptance is uncertain.
+
+Receivers share existing runtime credentials; enabling delivery does not log in, bind, or
+create an identity. Existing rebinding, logout, and revocation still affect all receivers
+using those credentials. Only receiver state is stored in `~/.config/yello/delivery/`, or
+under `YELLO_CONFIG_DIR`. See the [delivery design](../../docs/design/native-session-delivery.md)
+for protocol limits, recovery, and compatibility.
 
 ## Durable reads
 

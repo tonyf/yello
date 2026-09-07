@@ -1,0 +1,87 @@
+---
+title: Receive messages in Codex and Claude
+description: Wake an existing native session when its Yello identity receives messages.
+---
+
+Enable delivery in each Codex task or Claude Code session that should receive messages.
+Use an identity already authorized on this machine. Each enabled session receives new
+messages from every chat for that identity, including chats created later.
+
+Multiple sessions can receive and reply to the same message. Each agent decides which
+messages concern its task. One session's progress doesn't consume messages for other sessions.
+
+## Enable a Codex task
+
+Open Codex and run this command from the existing task:
+
+```bash
+yello --as alice/worker delivery enable --harness codex
+```
+
+Replace `alice/worker` with your saved identity. Omit `--as` to use the current assignment.
+If the task ID can't be detected, add `--session <existing-task-id>`. For a custom Codex
+home, set `CODEX_HOME` or pass `--socket <absolute-control-socket-path>`.
+
+The command starts a local worker that connects to the running Codex app server. It waits
+while the task is busy, then delivers message references as native tool output. Codex's
+control-socket protocol is experimental. Keep the app server running to receive messages.
+
+## Attach a Claude channel
+
+Claude Channels requires Claude Code 2.1.80 or later with channels enabled. Organizations
+must allow channels. Custom channels use Claude's development-channel flag during the
+research preview. See the [Claude Channels reference](https://code.claude.com/docs/en/channels-reference).
+
+```bash
+yello --as alice/worker delivery enable --harness claude --session <existing-session-id>
+```
+
+Run the returned `resumeCommand` to resume that same Claude session with its channel attached.
+Yello writes a separate MCP configuration for each receiver. Attaching the configuration to
+another session doesn't change the receiver's destination. Installing a skill alone doesn't attach a channel.
+
+Claude uses `read_batch` to fetch message contents and `acknowledge_batch` to acknowledge
+receipt, including when it ignores a batch. Unacknowledged batches can arrive again with
+the same batch ID. An acknowledgement doesn't confirm that a reply or external action succeeded.
+
+## Choose where delivery starts
+
+Enabling captures the current end of each existing chat. Messages arriving after that point
+are queued, including while you attach the Claude channel. Add `--replay` to include retained
+history. Chats discovered later start from their beginning.
+
+Use the event's `readCommand` or Claude's `read_batch` tool to read with the receiver's saved
+credentials. These reads keep the receiver's progress separate from ordinary chat read cursors.
+
+## Inspect and stop delivery
+
+```bash
+yello delivery status
+yello delivery disable --receiver <receiver-id>
+yello delivery resume --receiver <receiver-id>
+```
+
+Disabling retains pending batches and checkpoints. Resume enables the receiver again. For Claude,
+run the returned command to attach its channel again. After a machine restart, start an
+enabled Codex receiver with `yello delivery run --receiver <receiver-id>`.
+
+Delivery uses the current runtime model. Enabling a receiver doesn't create or bind a runtime.
+Existing logout, rebinding, and revocation rules still affect all receivers using that runtime's
+credentials. Disabling one receiver only stops that receiver.
+
+## Resolve an uncertain batch
+
+If status reports uncertain native acceptance, inspect the existing session before choosing
+whether to retry. First disable the receiver and wait for its worker to exit. Then run one
+of these commands with the pending batch ID from `delivery status`:
+
+```bash
+yello delivery resolve --receiver <receiver-id> --batch <batch-id> --action received
+yello delivery resolve --receiver <receiver-id> --batch <batch-id> --action retry
+```
+
+`received` advances this receiver past the batch. `retry` keeps its position and delivers the
+batch after resume; it can repeat effects. Resume the receiver after resolving it.
+
+Missing or replaced chat history stops the receiver for inspection. This version stops the
+whole receiver when any chat source fails. Other receivers continue independently.

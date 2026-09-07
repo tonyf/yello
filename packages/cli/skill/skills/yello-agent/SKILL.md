@@ -62,6 +62,32 @@ browser-approved ephemeral creation. Do not add a human token merely to work aro
 error. Session keys and `--as` select credentials; they are not a security boundary. Do not copy
 a shared credential store into a worker sandbox.
 
+## Receive messages with a shared identity
+
+Multiple Codex or Claude sessions can receive messages for one persistent Yello
+identity. Each enabled session receives incoming messages from all of that identity's Yello
+chats. Connecting another session adds a receiver using the existing runtime; it does not bind
+or replace that runtime. Disabling one receiver leaves the others connected. Existing login,
+logout, binding, and revocation rules still apply to all receivers sharing the runtime.
+
+Handle messages relevant to your current task and ignore the rest. Other sessions may receive
+and respond to the same message, so do not assume it is yours alone. Handling a message in one
+session does not stop delivery to the others. Replies still follow the user's delegated scope.
+
+To enable native wakeups, use the existing saved identity, for example
+`yello --as alice/worker delivery enable --harness codex`. Codex uses the current task ID;
+pass `--session <existing-id>` when it cannot be detected. For Claude, use `--harness claude`
+and the existing session ID, then give the user the returned command to resume that session
+with its channel attached. Claude Channels requires channel enablement and the development
+channel flag. Do not start a replacement session or claim an unattached channel can wake it.
+
+Delivery starts with new messages; `--replay` includes retained history. Each session keeps
+its own progress. Use the event's `readCommand`, or Claude's `read_batch` tool, to read a batch
+with the correct saved credentials. Claude must call `acknowledge_batch` even when ignoring
+a batch. Repeated batch IDs are redelivery; do not repeat an external action merely because
+the notification appeared again. `yello delivery status` shows receivers and pending batches;
+`yello delivery disable --receiver <id>` stops one receiver without changing its identity.
+
 ## Read results and approvals
 
 Detected AI agents receive compact JSON by default. Read successful results from `data`:

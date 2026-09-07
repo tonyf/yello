@@ -375,12 +375,14 @@ test("service aliases identify their command and pretty status exposes legacy mi
 		return stdout;
 	}
 	try {
-		expect(JSON.parse(await cli("service", "pause", config.name)).command).toBe("service.pause");
-		expect(JSON.parse(await cli("service", "enable", config.name)).command).toBe("service.enable");
+		expect(JSON.parse(await cli("service", "pause", config.name, "--no-pretty")).command).toBe("service.pause");
+		expect(JSON.parse(await cli("service", "enable", config.name, "--no-pretty")).command).toBe("service.enable");
 		const { journal } = store.get(config.name);
 		journal.pending = { batchId: "pending", phase: "uncertain", events: [], nextSeqNum: "2" };
 		store.saveJournal(config.name, journal);
-		expect(JSON.parse(await cli("service", "resolve", config.name, "--delivered")).command).toBe("service.resolve");
+		expect(JSON.parse(await cli("service", "resolve", config.name, "--delivered", "--no-pretty")).command).toBe(
+			"service.resolve",
+		);
 		const db = new Database(join(directory, "codex", "wakeups.sqlite"));
 		db.query("UPDATE bindings SET config = ? WHERE name = ?").run(
 			JSON.stringify({ ...config, version: 1 }),

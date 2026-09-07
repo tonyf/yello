@@ -1,13 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { BILLING_PLAN_IDS, BILLING_PLANS } from "@yellobook/server/billing";
+import { BILLING_FEATURE_IDS, BILLING_PLAN_IDS, BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
 import { CheckIcon, CreditCardIcon, LoaderIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import type { Scope } from "@/components/agents/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { queryKeys, useBillingStatus } from "@/lib/queries";
 
@@ -16,7 +18,7 @@ export const ORG_PLAN_ID = BILLING_PLAN_IDS.org;
 const ORG_PLAN = {
 	...BILLING_PLANS.org,
 	description: "Manage billing for this organization.",
-	features: ["Unlimited public agents", "Unlimited private agents", "Members and invitations", "Teams"],
+	features: ["Unlimited public agents", "Unlimited private agents", "Members and invitations", "Team management"],
 	highlighted: true,
 } as const;
 
@@ -104,9 +106,14 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 	const title = scope.type === "personal" ? "Personal" : scope.name;
 	const description =
 		scope.type === "personal" ? "Your personal billing scope" : `@${scope.slug} organization billing`;
-	const { data: customer, isLoading, error, attach, openCustomerPortal, refetch } = useCustomer();
+	const { data: customer, isLoading, error, attach, updateSubscription, openCustomerPortal, refetch } = useCustomer();
 	const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 	const [openingPortal, setOpeningPortal] = useState(false);
+	const seatInputId = useId();
+	const [seatCount, setSeatCount] = useState<string | null>(null);
+	const purchasedSeats = customer?.balances?.[BILLING_FEATURE_IDS.seats]?.granted ?? BILLING_PLANS.org.minimumSeats;
+	const seats = Number(seatCount ?? Math.max(BILLING_PLANS.org.minimumSeats, purchasedSeats));
+	const validSeats = Number.isSafeInteger(seats) && seats >= BILLING_PLANS.org.minimumSeats;
 
 	// A client billing error does not establish the server’s entitlement policy.
 	const billingUnavailable = !!error;
@@ -117,9 +124,20 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 	const plans = scope.type === "organization" ? ORG_PLANS : PERSONAL_PLANS;
 
 	async function handleSelectPlan(planId: string) {
+		if (planId === ORG_PLAN_ID && !validSeats) return;
 		setPendingPlanId(planId);
 		try {
-			await attach({ planId });
+			const params = {
+				planId,
+				...(planId === ORG_PLAN_ID
+					? { featureQuantities: [{ featureId: BILLING_FEATURE_IDS.seats, quantity: seats }] }
+					: {}),
+			};
+			if (planId === ORG_PLAN_ID && currentPlanId === planId) {
+				await updateSubscription(params);
+			} else {
+				await attach(params);
+			}
 			await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() })]);
 			toast.success("Plan updated");
 		} catch (err) {
@@ -168,7 +186,11 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 						<div className="flex flex-wrap items-center gap-x-8 gap-y-4">
 							<div>
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Plan</p>
-								<p className="text-lg font-semibold capitalize">{subscription?.plan?.name ?? currentPlanId}</p>
+								<p className="text-lg font-semibold capitalize">
+									{currentPlanId === ORG_PLAN_ID
+										? BILLING_PLANS.org.name
+										: (subscription?.plan?.name ?? currentPlanId)}
+								</p>
 							</div>
 							<div>
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -208,9 +230,16 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 												</div>
 												<div className="flex items-baseline gap-1">
 													<span className="text-2xl font-semibold">${plan.monthlyPrice}</span>
-													<span className="text-sm text-muted-foreground">/mo</span>
+													<span className="text-sm text-muted-foreground">
+														{plan.id === ORG_PLAN_ID ? "/seat/mo" : "/mo"}
+													</span>
 												</div>
 												<CardDescription>{plan.description}</CardDescription>
+												{plan.id === ORG_PLAN_ID && (
+													<p className="text-sm text-muted-foreground">
+														3 seats minimum · $30/month minimum
+													</p>
+												)}
 											</CardHeader>
 											<CardContent>
 												<ul className="space-y-2 text-sm">
@@ -221,6 +250,32 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 														</li>
 													))}
 												</ul>
+												{plan.id === ORG_PLAN_ID && (
+													<FieldGroup className="mt-4">
+														<Field data-invalid={!validSeats}>
+															<FieldLabel htmlFor={seatInputId}>Seats</FieldLabel>
+															<Input
+																id={seatInputId}
+																type="number"
+																min={BILLING_PLANS.org.minimumSeats}
+																step={1}
+																value={
+																	seatCount ??
+																	String(Math.max(BILLING_PLANS.org.minimumSeats, purchasedSeats))
+																}
+																onChange={(event) => setSeatCount(event.target.value)}
+																aria-invalid={!validSeats}
+																aria-describedby={`${seatInputId}-description`}
+																disabled={pendingPlanId !== null}
+															/>
+															<FieldDescription id={`${seatInputId}-description`}>
+																{validSeats
+																	? `$${seats * BILLING_PLANS.org.monthlyPrice}/month for ${seats} seats`
+																	: "Enter a whole number of at least 3 seats."}
+															</FieldDescription>
+														</Field>
+													</FieldGroup>
+												)}
 												{scope.type === "personal" && plan.id === ORG_PLAN_ID && (
 													<p className="mt-3 text-sm text-muted-foreground">
 														Organization billing is separate.
@@ -231,11 +286,20 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 												<Button
 													className="w-full"
 													variant={"highlighted" in plan && plan.highlighted ? "default" : "outline"}
-													disabled={isCurrent || pendingPlanId !== null}
+													disabled={
+														pendingPlanId !== null ||
+														(plan.id === ORG_PLAN_ID
+															? !validSeats || (isCurrent && seats === purchasedSeats)
+															: isCurrent)
+													}
 													onClick={() => handleSelectPlan(plan.id)}
 												>
 													{isPending && <LoaderIcon className="animate-spin" />}
-													{isCurrent ? "Current plan" : "Choose plan"}
+													{isCurrent
+														? plan.id === ORG_PLAN_ID && seats !== purchasedSeats
+															? "Update seats"
+															: "Current plan"
+														: "Choose plan"}
 												</Button>
 											</CardFooter>
 										</Card>

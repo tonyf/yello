@@ -2,6 +2,7 @@
 export const BILLING_FEATURE_IDS = {
 	publicAgents: "agents",
 	organization: "organization",
+	seats: "seats",
 } as const;
 
 export const BILLING_PLAN_IDS = {
@@ -12,6 +13,7 @@ export const BILLING_PLAN_IDS = {
 
 export const BILLING_PLANS = {
 	free: { id: BILLING_PLAN_IDS.free, name: "Free", monthlyPrice: 0, publicAgentLimit: 1 },
-	standard: { id: BILLING_PLAN_IDS.standard, name: "Standard", monthlyPrice: 1, publicAgentLimit: null },
-	org: { id: BILLING_PLAN_IDS.org, name: "Org", monthlyPrice: 99, publicAgentLimit: null },
+	standard: { id: BILLING_PLAN_IDS.standard, name: "Standard", monthlyPrice: 5, publicAgentLimit: null },
+	// Keep the existing provider ID so subscription references remain stable.
+	org: { id: BILLING_PLAN_IDS.org, name: "Teams", monthlyPrice: 10, minimumSeats: 3, publicAgentLimit: null },
 } as const;

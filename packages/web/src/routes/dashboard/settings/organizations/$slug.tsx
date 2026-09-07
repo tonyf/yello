@@ -299,7 +299,7 @@ export function OrganizationActivationCallout({ scope, canManage }: { scope: Org
 			<AlertAction>
 				<Button size="sm" onClick={handleActivate} disabled={activating}>
 					{activating && <LoaderIcon className="animate-spin" />}
-					Choose Org plan
+					Choose Teams plan
 				</Button>
 			</AlertAction>
 		</Alert>

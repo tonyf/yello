@@ -15,12 +15,18 @@ export function boardError(status: 403 | 404 | 409, error: string, message: stri
 }
 
 /** Read admission uses a short transaction. Writers retain this lifecycle lock through the S2 append. */
-export async function boardAccess(tx: Database, swarmId: string, caller: BoardCaller, write = false) {
+export async function boardAccess(
+	tx: Database,
+	swarmId: string,
+	caller: BoardCaller,
+	write = false,
+	lockWrite = write,
+) {
 	const [swarm] = await tx
 		.select()
 		.from(s.swarm)
 		.where(eq(s.swarm.id, swarmId))
-		.for(write ? "update" : "share");
+		.for(lockWrite ? "update" : "share");
 	if (!swarm) boardError(404, "swarm_not_found", "Swarm not found");
 	const members = await tx
 		.select({ agentId: s.agentProfile.id, userId: s.agentProfile.userId })

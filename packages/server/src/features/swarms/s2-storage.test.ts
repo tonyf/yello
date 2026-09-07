@@ -138,3 +138,30 @@ it("indexes recipients separately and bounds dismissal queries and repeated poll
 	expect(queries).toEqual([[id(1099)]]);
 	expect(inboxes.get(recipientKey({ userId: id(9), agentId: null }))?.size).toBe(1000);
 });
+
+it("restores an oversized board and pages replies without scanning unrelated posts", async () => {
+	const log = new MemoryStream();
+	const entries = Array.from({ length: 80 }, (_, i) => {
+		const entry = post(100 + i);
+		if (entry.type === "post") entry.post.body = "x".repeat(20000);
+		return entry;
+	});
+	const reply = post(200);
+	if (reply.type === "post") reply.post.parentId = id(100);
+	entries.push(reply);
+	const replica = createSwarmReplica(log, source);
+	await importLegacySwarm({ replica, source, importId: id(5), entries });
+	const coversBefore = replica.nextSeqNum;
+	const hint = await writeSnapshot({ replica, source, encode: encodeSwarmState });
+	expect(hint).not.toBeNull();
+	log.head = Number(coversBefore);
+	const restored = await restoreSnapshot({ backend: log, source, hint, decode: decodeSwarmState });
+	expect(restored?.state.posts.size).toBe(81);
+	if (!restored) throw new Error("Missing restored board");
+	restored.state.posts.values = () => {
+		throw new Error("Unexpected full board scan");
+	};
+	expect(
+		pagePosts(restored.state, { userId: id(3), parentId: id(100), page: 1, order: "oldest", limit: 3 }),
+	).toMatchObject({ posts: [{ id: id(200) }], hasMore: false });
+});

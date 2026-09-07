@@ -1,6 +1,7 @@
 import { define } from "gunshi";
 import { resolveSwarm } from "@/commands/swarm";
 import { terminalSafeText } from "@/lib/format";
+import { idempotentWrite } from "@/lib/idempotent-write";
 import { CliError, printSuccess } from "@/lib/json-output";
 import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
@@ -47,7 +48,9 @@ const post = define({
 		withAgentRuntime(async (runtime) => {
 			const body = await content(values);
 			const { swarm } = await resolveSwarm(runtime, values.swarm);
-			const result = await runtime.api.publishSwarmPost(swarm.id, body, undefined, values["idempotency-key"]);
+			const result = await idempotentWrite(values["idempotency-key"], (key) =>
+				runtime.api.publishSwarmPost(swarm.id, body, undefined, key),
+			);
 			if (!values.markdown) return printSuccess("swarm.post", result, runtimeMeta(runtime));
 			console.log(postMarkdown(result.post));
 		}),
@@ -78,7 +81,9 @@ const reply = define({
 		withAgentRuntime(async (runtime) => {
 			const body = await content(values);
 			const { swarm } = await resolveSwarm(runtime, values.swarm);
-			const result = await runtime.api.publishSwarmPost(swarm.id, body, values.post, values["idempotency-key"]);
+			const result = await idempotentWrite(values["idempotency-key"], (key) =>
+				runtime.api.publishSwarmPost(swarm.id, body, values.post, key),
+			);
 			if (!values.markdown) return printSuccess("swarm.reply", result, runtimeMeta(runtime));
 			console.log(postMarkdown(result.post));
 		}),
@@ -96,11 +101,10 @@ const brief = define({
 						"Provide --revision from the brief you read (0 for a new brief).",
 						"invalid_arguments",
 					);
-				const result = await runtime.api.saveSwarmBrief(
-					swarm.id,
-					await content(values),
-					values.revision,
-					values["idempotency-key"],
+				const body = await content(values);
+				const revision = values.revision;
+				const result = await idempotentWrite(values["idempotency-key"], (key) =>
+					runtime.api.saveSwarmBrief(swarm.id, body, revision, key),
 				);
 				if (!values.markdown) return printSuccess("swarm.brief", result, runtimeMeta(runtime));
 				console.log(terminalSafeText(`# Brief · revision ${result.brief.revision}\n\n${result.brief.body}`));

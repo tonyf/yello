@@ -33,7 +33,7 @@ export type BoardWrite = { clientOperationId: string; body: string } & (
 	| { kind: "brief"; revision: number }
 );
 export async function writeSwarm(swarmId: string, caller: BoardCaller, input: BoardWrite, signal?: AbortSignal) {
-	const { row, basin, replica } = await openSwarm(swarmId, caller, true);
+	const { row, basin, replica } = await openSwarm(swarmId, caller);
 	const source = describeSource(row),
 		key = operationKey(input.clientOperationId);
 	const request =
@@ -43,7 +43,7 @@ export async function writeSwarm(swarmId: string, caller: BoardCaller, input: Bo
 	const receipt = await db.transaction(async (tx) => {
 		// Keep the lifecycle lock through the canonical append. A completed
 		// removal/end cannot be followed by a write admitted against old members.
-		const access = await boardAccess(tx, swarmId, caller, true);
+		const access = await boardAccess(tx, swarmId, caller, false, true);
 		const [currentSource] = await tx
 			.select()
 			.from(conversationSource)
@@ -57,6 +57,7 @@ export async function writeSwarm(swarmId: string, caller: BoardCaller, input: Bo
 			lookup: (s) => s.operations.get(swarmOperationKey(caller.userId, caller.agentId, key)),
 			matches: (result) => matchesRequest(result, request),
 			prepare: async (state) => {
+				if (access.swarm.status !== "active") boardError(409, "swarm_ended", "Swarm has ended");
 				const prepared = await (async () => {
 					const audience = writeAudience(state, caller, input, access.audience);
 					const body = await boardContent(tx, input.body, caller, audience);
@@ -171,17 +172,23 @@ export function pagePosts(
 ) {
 	const cursor = input.beforeId ? visiblePost(state, input.beforeId, input.userId) : null;
 	if (cursor && cursor.post.parentId !== input.parentId) boardError(404, "post_not_found", "Post not found");
-	const rows = [...state.posts.values()]
-		.filter(
-			(p) =>
-				p.post.parentId === input.parentId &&
-				p.post.audience.includes(input.userId) &&
-				(!cursor || comparePost(p, cursor) < 0),
-		)
-		.sort((a, b) => (input.order === "newest" ? comparePost(b, a) : comparePost(a, b)));
-	const offset = cursor ? 0 : (input.page - 1) * input.limit;
-	return {
-		posts: rows.slice(offset, offset + input.limit).map((e) => e.post),
-		hasMore: rows.length > offset + input.limit,
-	};
+	const rows = state.postsByParent.get(input.parentId) ?? [];
+	let skip = cursor ? 0 : (input.page - 1) * input.limit;
+	const selected: PostEntry[] = [];
+	for (
+		let i = input.order === "newest" ? rows.length - 1 : 0;
+		input.order === "newest" ? i >= 0 : i < rows.length;
+		i += input.order === "newest" ? -1 : 1
+	) {
+		const entry = rows[i];
+		if (!entry || !entry.post.audience.includes(input.userId) || (cursor && comparePost(entry, cursor) >= 0))
+			continue;
+		if (skip > 0) {
+			skip--;
+			continue;
+		}
+		selected.push(entry);
+		if (selected.length > input.limit) break;
+	}
+	return { posts: selected.slice(0, input.limit).map((e) => e.post), hasMore: selected.length > input.limit };
 }

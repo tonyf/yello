@@ -205,7 +205,7 @@ export function checksum(value: unknown) {
 /** Compatibility reads expose domain content and cursor-only controls, never private import/snapshot indexes. */
 export async function verifyRecord(source: SourceDescriptor, row: StoredRecord) {
 	const record = decodeRecord(source, row);
-	if (record.type === "message" && record.envelope) {
+	if ((record.type === "message" || record.type === "swarm") && record.envelope) {
 		try {
 			if (!(await verifyConversationRecord(record.envelope))) invalidRecord(row.seqNum);
 		} catch {

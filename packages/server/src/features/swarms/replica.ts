@@ -9,6 +9,7 @@ import {
 	invalidRecord,
 	type SwarmImportPart,
 	type SwarmRecordV2,
+	verifyRecord,
 } from "@server/features/streams/records";
 import { type OperationResult, StreamReplica } from "@server/features/streams/replica";
 import { restoreSnapshot, writeSnapshot } from "@server/features/streams/snapshots";
@@ -18,6 +19,7 @@ import type { BoardBriefResponse, BoardNotificationResponse, BoardPostResponse }
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
 import { indexNotification, indexNotifications, type NotificationInboxes } from "./notifications";
+import { indexPosts } from "./post-index";
 import { decodeSwarmState, encodeSwarmState } from "./snapshots";
 
 export type BoardPost = z.infer<typeof BoardPostResponse>;
@@ -27,6 +29,7 @@ export type PostEntry = { post: BoardPost; seqNum: SeqNum; index: number };
 export type SwarmState = {
 	operations: Map<string, OperationResult>;
 	posts: Map<string, PostEntry>;
+	postsByParent: Map<string | null, PostEntry[]>;
 	brief: BoardBrief | null;
 	notifications: Map<string, BoardNotification>;
 	notificationInboxes: NotificationInboxes;
@@ -38,6 +41,7 @@ export function initialSwarmState(): SwarmState {
 	return {
 		operations: new Map(),
 		posts: new Map(),
+		postsByParent: new Map(),
 		brief: null,
 		notifications: new Map(),
 		notificationInboxes: new Map(),
@@ -85,7 +89,11 @@ export function applySwarmRecord(source: SourceDescriptor, state: SwarmState, ro
 			(post.parentId && (!parent || parent.parentId || post.audience.some((id) => !parent.audience.includes(id))))
 		)
 			return invalidRecord(row.seqNum);
-		state.posts.set(post.id, { post, seqNum: row.seqNum, index: 0 });
+		const entry = { post, seqNum: row.seqNum, index: 0 };
+		state.posts.set(post.id, entry);
+		const siblings = state.postsByParent.get(post.parentId) ?? [];
+		siblings.push(entry);
+		state.postsByParent.set(post.parentId, siblings);
 	}
 	state.operations.set(key, {
 		...record.operation,
@@ -121,7 +129,7 @@ function applyInternal(
 	record: Extract<ReturnType<typeof decodeRecord>, { type: "internal" }>["record"],
 	position: SeqNum,
 ) {
-	if (record.kind === "stream.snapshot") return;
+	if (record.kind === "stream.snapshot" || record.kind === "stream.snapshot.part") return;
 	if (record.kind === "stream.migration.barrier") {
 		state.barriers.add(record.importId);
 		return;
@@ -164,6 +172,7 @@ function applyInternal(
 	for (const { post } of posts.values())
 		if (post.parentId && !posts.has(post.parentId)) return invalidRecord(position);
 	state.posts = posts;
+	state.postsByParent = indexPosts(posts.values());
 	state.notifications = notifications;
 	state.notificationInboxes = indexNotifications(notifications.values());
 	state.brief = brief;
@@ -175,7 +184,15 @@ export function createSwarmReplica(
 	state = initialSwarmState(),
 	from: SeqNum = "0",
 ) {
-	return new StreamReplica(backend, state, (view, row) => applySwarmRecord(source, view, row), from);
+	return new StreamReplica(
+		backend,
+		state,
+		(view, row) => applySwarmRecord(source, view, row),
+		from,
+		async (row) => {
+			await verifyRecord(source, row);
+		},
+	);
 }
 const cache = new WeakMap<
 	S2Basin,

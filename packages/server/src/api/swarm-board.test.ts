@@ -463,6 +463,25 @@ describe("S2 board operation guarantees", () => {
 		expect(await db.select().from(s.swarmPost)).toHaveLength(0);
 		expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
 	});
+	it("returns a committed post or brief retry after the swarm ends", async () => {
+		const body = { body: "Committed before end", clientOperationId: "before-end" };
+		const first = await request(`/swarms/${group}/posts`, { method: "POST", body });
+		expect(first.status).toBe(201);
+		const brief = { body: "Goal", revision: 0, clientOperationId: "brief-before-end" };
+		const firstBrief = await request(`/swarms/${group}/brief`, { method: "PUT", body: brief });
+		expect(firstBrief.status).toBe(200);
+		await db.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
+		const retry = await request(`/swarms/${group}/posts`, { method: "POST", body });
+		expect(retry.status).toBe(201);
+		expect(await retry.json()).toEqual(await first.json());
+		expect(await (await request(`/swarms/${group}/brief`, { method: "PUT", body: brief })).json()).toEqual(
+			await firstBrief.json(),
+		);
+		expect(
+			(await request(`/swarms/${group}/posts`, { method: "POST", body: { ...body, clientOperationId: "new" } }))
+				.status,
+		).toBe(409);
+	});
 	it("deduplicates a brief retry while still rejecting a competing stale revision", async () => {
 		const body = { body: "Shared goal", revision: 0, clientOperationId: "stable-brief" };
 		const first = await request(`/swarms/${group}/brief`, { method: "PUT", body });
@@ -602,4 +621,22 @@ it.each(["end", "remove"])("serializes a prepared board append before lifecycle 
 			})
 		).status,
 	).toBe(action === "end" ? 409 : 404);
+});
+
+it("rejects tampered signed swarm content before replay advances", async () => {
+	await post();
+	const { openSwarm } = await import("@server/features/swarms/store");
+	const { createSwarmReplica } = await import("@server/features/swarms/replica");
+	const { describeSource } = await import("@server/features/streams/source");
+	const { replica, row } = await openSwarm(group, { userId: alice, agentId: null });
+	const log = replica.backend as import("@server/features/streams/testing").MemoryStream;
+	const stored = log.rows[0];
+	if (!stored) throw new Error("Missing post");
+	const record = JSON.parse(stored.body);
+	record.payload.post.body = "Tampered";
+	stored.body = JSON.stringify(record);
+	const fresh = createSwarmReplica(log, describeSource(row));
+	await expect(fresh.fresh()).rejects.toMatchObject({ code: "stream_format_error" });
+	expect(fresh.nextSeqNum).toBe("0");
+	expect(fresh.inspect((s) => s.posts.size)).toBe(0);
 });

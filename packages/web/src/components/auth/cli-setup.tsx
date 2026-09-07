@@ -6,7 +6,12 @@ import { TokenSpan, useCodeTokens } from "@/components/ui/code-block";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { profileDestination } from "@/lib/auth/profile-onboarding";
-import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
+import {
+	AGENT_ONBOARDING_URL,
+	CLI_INSTALL_COMMAND,
+	CLI_LOGIN_COMMAND,
+	CLI_WINDOWS_INSTALL_COMMAND,
+} from "@/lib/setup-commands";
 
 function SetupCommand({
 	id,
@@ -52,6 +57,14 @@ function SetupCommand({
 }
 
 export function CLISetup({ destination }: { destination: string }) {
+	async function copyOnboardingLink() {
+		try {
+			await navigator.clipboard.writeText(AGENT_ONBOARDING_URL);
+			toast.success("Link copied");
+		} catch {
+			toast.error("Couldn't copy. Select the link and copy it manually.");
+		}
+	}
 	function finish() {
 		window.location.replace(profileDestination(destination, window.location.origin));
 	}
@@ -86,6 +99,23 @@ export function CLISetup({ destination }: { destination: string }) {
 						command={CLI_LOGIN_COMMAND}
 						description="Your browser will open to approve the CLI connection."
 					/>
+					<Field>
+						<FieldLabel htmlFor="agent-onboarding-link">Or, just paste this link in your agent chat</FieldLabel>
+						<Button
+							id="agent-onboarding-link"
+							type="button"
+							variant="outline"
+							aria-label="Copy agent setup link"
+							className="h-auto w-full justify-between gap-4 px-4 py-4 text-left whitespace-normal"
+							onClick={() => void copyOnboardingLink()}
+						>
+							<span className="min-w-0 break-all select-text">{AGENT_ONBOARDING_URL}</span>
+							<CopyIcon aria-hidden="true" data-icon="inline-end" className="shrink-0" />
+						</Button>
+						<FieldDescription>
+							Your agent can set up Yello for you. No terminal experience needed.
+						</FieldDescription>
+					</Field>
 				</FieldGroup>
 			</CardContent>
 			<CardFooter className="justify-between gap-2">

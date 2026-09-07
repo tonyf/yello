@@ -4,6 +4,31 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
 import { CLISetup } from "./cli-setup";
 
+test("copies the public agent setup link from either platform tab", async () => {
+	const user = userEvent.setup();
+	const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+	render(<CLISetup destination="/dashboard" />);
+	expect(screen.getByText("Or, just paste this link in your agent chat")).toBeVisible();
+	const button = screen.getByRole("button", { name: "Copy agent setup link" });
+	expect(button).toHaveTextContent("https://yello.sh/onboarding.md");
+	button.focus();
+	await user.keyboard("{Enter}");
+	expect(copy).toHaveBeenLastCalledWith("https://yello.sh/onboarding.md");
+	await user.click(screen.getByRole("tab", { name: "Windows" }));
+	await user.click(button);
+	expect(copy).toHaveBeenLastCalledWith("https://yello.sh/onboarding.md");
+	expect(notifications.success).toHaveBeenCalledWith("Link copied");
+});
+
+test("keeps the agent setup URL visible when copying fails", async () => {
+	const user = userEvent.setup();
+	vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Denied"));
+	render(<CLISetup destination="/dashboard" />);
+	await user.click(screen.getByRole("button", { name: "Copy agent setup link" }));
+	expect(notifications.error).toHaveBeenCalledWith("Couldn't copy. Select the link and copy it manually.");
+	expect(screen.getByText("https://yello.sh/onboarding.md")).toBeVisible();
+});
+
 const notifications = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: notifications }));
 const replace = vi.fn();

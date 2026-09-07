@@ -113,12 +113,12 @@ Replica snapshots and migration metadata use separate internal record kinds. The
 Introduce `features/streams` with a small reusable component responsible for decoding, ordered replay, position barriers, indexes, and snapshot restoration. The chat domain supplies a deterministic reducer.
 
 ```ts
-interface StreamReplica<View> {
-  readonly source: SourceDescriptor;
+interface StreamReplica<State> {
+  readonly backend: StreamBackend;
   readonly nextSeqNum: SeqNum;
-  catchUp(nextSeqNum: SeqNum, signal: AbortSignal): Promise<void>;
-  readAtLeast(nextSeqNum: SeqNum, signal: AbortSignal): Promise<View>;
-  lookupOperation(actor: ActorKey, key: string): OperationResult | null;
+  catchUp(target: SeqNum, signal?: AbortSignal): Promise<void>;
+  fresh(signal?: AbortSignal): Promise<SeqNum>;
+  inspect<Result>(select: (state: Readonly<State>, next: SeqNum) => Result): Result;
 }
 ```
 
@@ -218,6 +218,8 @@ Retain the existing destination tuple: agent, approved scope, host ID, harness, 
 The server also stores `authHostId` from the authenticated agent session. This is distinct from the CLI's local installation UUID. Registration retries, reads, stream revalidation, and disconnects require the same authenticated host, even if another host holds a copy of the route token. Clients pass the route credential and source with each request; concurrent bindings do not share mutable delivery credentials. Route listings include active reservations only.
 
 Default route approval captures the source tail once. Records appended after that boundary are eligible, including records written before the daemon starts. Persist the boundary with the approved route; an idempotent registration retry must return the same boundary. Historical replay requires an explicit requested position and current access. Re-enabling a paused route retains its checkpoint.
+
+The CLI service module owns the shared delivery store, batches, session assignments, and route credentials. Codex and Claude adapters consume those shared contracts. Command modules share route approval and recovery commands without importing another harness's command tree. The existing journal location and serialized fields remain stable across this organization.
 
 The local service continues exposing `start`, `stop`, `status`, `install`, session registration, route approval, and recovery commands. Hooks register an exact local session; registration alone doesn't approve automatic turns. A service opens outbound connections for its approved routes, so no inbound port on the user's machine is required.
 

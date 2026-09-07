@@ -15,7 +15,6 @@ const caller = {
 	agentId: "20000000-0000-4000-8000-000000000002",
 	userId: "10000000-0000-4000-8000-000000000001",
 	chats: true,
-	swarms: true,
 };
 function message(n: number, recipient = caller.agentId) {
 	return JSON.stringify({

@@ -26,8 +26,8 @@ const source = {
 	id: "30000000-0000-4000-8000-000000000001",
 	generation: "60000000-0000-4000-8000-000000000001",
 };
-const swarmSource = {
-	kind: "swarm" as const,
+const secondSource = {
+	kind: "chat" as const,
 	id: "40000000-0000-4000-8000-000000000001",
 	generation: "60000000-0000-4000-8000-000000000002",
 };
@@ -41,8 +41,8 @@ const agentA = "20000000-0000-4000-8000-000000000001";
 const agentB = "20000000-0000-4000-8000-000000000002";
 const agentC = "20000000-0000-4000-8000-000000000003";
 const chatId = "30000000-0000-4000-8000-000000000001";
-const swarmId = "40000000-0000-4000-8000-000000000001";
-const caller = { userId, agentId: agentB, authHostId: "authenticated-host-one", chats: true, swarms: true };
+const secondChatId = "40000000-0000-4000-8000-000000000001";
+const caller = { userId, agentId: agentB, authHostId: "authenticated-host-one", chats: true };
 const client = dbPool as unknown as PGlite;
 
 beforeAll(async () => {
@@ -70,11 +70,10 @@ beforeEach(async () => {
 		})),
 	);
 	await db.insert(s.chat).values({ id: chatId, agentAId: agentA, agentBId: agentB });
-	await db.insert(s.swarm).values({ id: swarmId, ownerUserId: userId, name: "Launch" });
-	await db.insert(s.swarmMember).values({ swarmId, agentProfileId: agentB });
+	await db.insert(s.chat).values({ id: secondChatId, agentAId: agentC, agentBId: agentB });
 	await db.insert(s.conversationSource).values([
 		{ id: source.generation, chatId, mode: "s2" },
-		{ id: swarmSource.generation, swarmId, mode: "postgres" },
+		{ id: secondSource.generation, chatId: secondChatId, mode: "s2" },
 	]);
 });
 
@@ -108,7 +107,7 @@ function routeInput(overrides: Partial<EventRouteRegistration> = {}): EventRoute
 		contextHash: "b".repeat(64),
 		chatId,
 		version: 2,
-		source: overrides.swarmId ? swarmSource : source,
+		source: overrides.chatId === secondChatId ? secondSource : source,
 		startNextSeqNum: "0",
 		...overrides,
 	};
@@ -225,16 +224,18 @@ describe("destinations across machines", () => {
 	it("prevents a valid route token from selecting a different scope or session", async () => {
 		const input = routeInput();
 		await registerEventRoute(caller, input);
-		await expect(assertEventRoute(caller, input.id, input.token, { swarmId })).rejects.toMatchObject({ status: 403 });
-		await expect(registerEventRoute(caller, routeInput({ chatId: undefined, swarmId }))).rejects.toMatchObject({
+		await expect(assertEventRoute(caller, input.id, input.token, { chatId: secondChatId })).rejects.toMatchObject({
+			status: 403,
+		});
+		await expect(registerEventRoute(caller, routeInput({ chatId: secondChatId }))).rejects.toMatchObject({
 			status: 409,
 		});
 		await expect(
 			registerEventRoute(
 				caller,
-				routeInput({ chatId: undefined, swarmId, hostId: hostTwo, sessionId: "swarm-work" }),
+				routeInput({ chatId: secondChatId, hostId: hostTwo, sessionId: "second-chat-work" }),
 			),
-		).resolves.toMatchObject({ swarmId, hostId: hostTwo });
+		).resolves.toMatchObject({ chatId: secondChatId, hostId: hostTwo });
 	});
 });
 
@@ -433,48 +434,4 @@ it("rejects a tampered v2 envelope before emitting references or hydrating conte
 	} finally {
 		vi.unstubAllEnvs();
 	}
-});
-
-it("delivers PostgreSQL board events and hydrates the referenced brief revision", async () => {
-	process.env.YELLO_E2E_LOCAL_S2 = "1";
-	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
-	const { writeSwarm } = await import("@server/features/swarms/store");
-	const { readEventRecord, openEventSource } = await import("./store");
-	const { createAgentEventStream } = await import("./stream");
-	await writeSwarm(
-		swarmId,
-		{ userId, agentId: null },
-		{ kind: "brief", body: "First goal", revision: 0, clientOperationId: "brief-1" },
-	);
-	await writeSwarm(
-		swarmId,
-		{ userId, agentId: null },
-		{ kind: "brief", body: "Revised goal", revision: 1, clientOperationId: "brief-2" },
-	);
-	const page = await readAgentEvents(caller, "0", { swarmId });
-	expect(page).toMatchObject({
-		source: swarmSource,
-		fromSeqNum: "0",
-		nextSeqNum: "2",
-		events: [{ kind: "board.brief" }, { kind: "board.brief" }],
-	});
-	expect(await readEventRecord(caller, "0", { swarmId })).toMatchObject({
-		content: { brief: { body: "First goal", revision: 1 } },
-	});
-	expect(log.rows).toHaveLength(0);
-	const opened = await openEventSource(caller, { swarmId });
-	const abort = new AbortController();
-	const stream = createAgentEventStream({
-		source: opened.source,
-		after: "0",
-		signal: abort.signal,
-		follow: opened.backend.follow.bind(opened.backend),
-		authorize: async () => caller,
-	});
-	const reader = stream.getReader();
-	const batch = await reader.read();
-	expect(new TextDecoder().decode(batch.value)).toContain('"kind":"board.brief"');
-	await reader.cancel();
-	await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, agentB));
-	await expect(readEventRecord(caller, "0", { swarmId })).rejects.toMatchObject({ status: 404 });
 });

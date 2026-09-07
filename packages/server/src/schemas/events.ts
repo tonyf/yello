@@ -1,53 +1,44 @@
 import { SeqNumSchema, SourceDescriptorSchema } from "@server/protocol/streams";
 import { z } from "zod";
 
-const ScopeFields = { chatId: z.uuid().toLowerCase().optional(), swarmId: z.uuid().toLowerCase().optional() };
-const oneScope = (value: { chatId?: string; swarmId?: string }) => Boolean(value.chatId) !== Boolean(value.swarmId);
-export const EventSourceQuery = z
-	.object(ScopeFields)
-	.refine(oneScope, { message: "Choose exactly one chat or swarm." });
-export const EventQuery = z
-	.object({
-		...ScopeFields,
-		version: z.literal("2"),
-		generation: z.uuid().toLowerCase(),
-		routeId: z.uuid().toLowerCase().optional(),
-		after: SeqNumSchema.optional(),
-	})
-	.refine(oneScope, { message: "Choose exactly one chat or swarm." });
-export const EventRecordQuery = z
-	.object({
-		...ScopeFields,
-		version: z.literal("2"),
-		generation: z.uuid().toLowerCase(),
-		routeId: z.uuid().toLowerCase().optional(),
-		seqNum: SeqNumSchema,
-	})
-	.refine(oneScope, { message: "Choose exactly one chat or swarm." });
+const ScopeFields = { chatId: z.uuid().toLowerCase() };
+export const EventSourceQuery = z.strictObject(ScopeFields);
+export const EventQuery = z.strictObject({
+	...ScopeFields,
+	version: z.literal("2"),
+	generation: z.uuid().toLowerCase(),
+	routeId: z.uuid().toLowerCase().optional(),
+	after: SeqNumSchema.optional(),
+});
+export const EventRecordQuery = z.strictObject({
+	...ScopeFields,
+	version: z.literal("2"),
+	generation: z.uuid().toLowerCase(),
+	routeId: z.uuid().toLowerCase().optional(),
+	seqNum: SeqNumSchema,
+});
 export const EventStreamQuery = EventQuery.refine((q) => Boolean(q.routeId), {
 	message: "An approved route is required for streaming.",
 });
-export const EventPageResponse = z.object({
+export const EventPageResponse = z.strictObject({
 	version: z.literal(2),
 	source: SourceDescriptorSchema.extend({ id: z.uuid().toLowerCase(), generation: z.uuid().toLowerCase() }),
 	fromSeqNum: SeqNumSchema,
 	nextSeqNum: SeqNumSchema,
 	events: z.array(
-		z.object({
+		z.strictObject({
 			eventId: z.string(),
 			seqNum: SeqNumSchema,
-			kind: z.enum(["chat.message", "board.post", "board.reply", "board.brief"]),
-			chatId: z.uuid().toLowerCase().nullable(),
-			swarmId: z.uuid().toLowerCase().nullable(),
-			postId: z.uuid().toLowerCase().nullable(),
-			messageSeqNum: SeqNumSchema.nullable(),
+			kind: z.literal("chat.message"),
+			chatId: z.uuid().toLowerCase(),
+			messageSeqNum: SeqNumSchema,
 			createdAt: z.iso.datetime({ offset: true }),
 		}),
 	),
 	hasMore: z.boolean(),
 });
 export const EventRouteRegistrationInput = z
-	.object({
+	.strictObject({
 		version: z.literal(2),
 		id: z.uuid().toLowerCase(),
 		token: z.string().regex(/^[a-f0-9]{64}$/),
@@ -55,14 +46,11 @@ export const EventRouteRegistrationInput = z
 		harness: z.enum(["codex", "claude"]),
 		sessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
 		contextHash: z.string().regex(/^[a-f0-9]{64}$/),
-		...ScopeFields,
+		chatId: ScopeFields.chatId.optional(),
 		source: SourceDescriptorSchema.extend({ id: z.uuid().toLowerCase(), generation: z.uuid().toLowerCase() }),
 		startNextSeqNum: SeqNumSchema.optional(),
 	})
-	.refine(
-		(q) =>
-			(!q.chatId || (q.source.kind === "chat" && q.chatId === q.source.id)) &&
-			(!q.swarmId || (q.source.kind === "swarm" && q.swarmId === q.source.id)),
-		{ message: "Route scope must match the canonical source." },
-	);
-export const EventRouteParam = z.object({ routeId: z.uuid().toLowerCase() });
+	.refine((q) => q.source.kind === "chat" && (!q.chatId || q.chatId === q.source.id), {
+		message: "Route scope must match the canonical source.",
+	});
+export const EventRouteParam = z.strictObject({ routeId: z.uuid().toLowerCase() });

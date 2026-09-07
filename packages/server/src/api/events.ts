@@ -156,15 +156,13 @@ const app = new Hono<{ Variables: AgentAuthType }>()
 
 function eventCaller(session: AgentAuthType["agentSession"], agentId: string): EventCaller {
 	const chats = agentHasCapability(session.agent, "chats:read");
-	const swarms = agentHasCapability(session.agent, "swarms:read");
-	if (!chats && !swarms) throw new HTTPException(403, { message: "Requires chats:read or swarms:read" });
+	if (!chats) throw new HTTPException(403, { message: "Requires chats:read" });
 	return {
 		agentId,
 		userId: session.userId ?? "",
 		authHostId: session.agent.hostId,
 		authRuntimeId: session.agent.id,
 		chats,
-		swarms,
 	};
 }
 

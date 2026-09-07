@@ -3,7 +3,6 @@ import { db } from "@server/db";
 import * as s from "@server/db/schema";
 import { assertReadablePosition } from "@server/features/streams/backend";
 import { StreamError } from "@server/features/streams/errors";
-import { swarmEventBackend } from "@server/features/swarms/event-backend";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import type { EventRouteDestination, EventRouteRegistration } from "@server/protocol/events";
 import { sameSource } from "@server/protocol/streams";
@@ -35,7 +34,7 @@ function destination(route: Route): EventRouteDestination {
 		harness: route.harness,
 		sessionId: route.sessionId,
 		contextHash: route.contextHash,
-		...(route.scopeKind === "chat" ? { chatId: route.scopeId } : { swarmId: route.scopeId }),
+		chatId: route.scopeId,
 		startNextSeqNum: route.startNextSeqNum,
 		active: route.active,
 		createdAt: route.createdAt.toISOString(),
@@ -92,7 +91,7 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 					.where(eq(s.agentEventRoute.id, existing.id));
 				return existing;
 			}
-			const scopeKind = input.source.kind;
+			const scopeKind = "chat" as const;
 			const scopeId = input.source.id;
 			if (!scopeId) throw new HTTPException(400);
 			const [occupied] = await tx
@@ -119,9 +118,9 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 			if (occupied) throw conflict();
 			// Commit the approval boundary with the reservation. A crash can leave neither
 			// committed, or both committed, but never a reservation whose tail drifts on retry.
-			const approvalBackend = source.kind === "swarm" ? swarmEventBackend(source, tx) : backend;
-			const start = input.startNextSeqNum ?? (await approvalBackend.tail(signal));
-			await assertReadablePosition(approvalBackend, start, signal);
+
+			const start = input.startNextSeqNum ?? (await backend.tail(signal));
+			await assertReadablePosition(backend, start, signal);
 			signal?.throwIfAborted();
 			const [created] = await tx
 				.insert(s.agentEventRoute)
@@ -192,11 +191,7 @@ export async function assertEventRoute(
 		!tokenMatches(route, token)
 	)
 		throw new HTTPException(403, { message: "Event delivery destination is unavailable or not authorized." });
-	if (
-		route.scopeId !== (filter.chatId ?? filter.swarmId) ||
-		route.scopeKind !== (filter.chatId ? "chat" : "swarm") ||
-		route.sourceGeneration !== filter.generation
-	)
+	if (route.scopeId !== filter.chatId || route.scopeKind !== "chat" || route.sourceGeneration !== filter.generation)
 		throw new HTTPException(403, { message: "Event delivery scope does not match its destination." });
 	// Coalesce observational heartbeats; delivery pages never cause a per-message database write.
 	const cutoff = new Date(Date.now() - 60_000);
@@ -219,7 +214,7 @@ export async function listEventRoutes(caller: EventCaller) {
 		.from(s.agentEventRoute)
 		.where(and(eq(s.agentEventRoute.agentId, caller.agentId), eq(s.agentEventRoute.active, true)));
 	return routes
-		.filter((route) => route.startNextSeqNum !== null && (route.scopeKind === "chat" ? caller.chats : caller.swarms))
+		.filter((route) => route.startNextSeqNum !== null && route.scopeKind === "chat" && caller.chats)
 		.map(destination);
 }
 export async function disconnectEventRoute(caller: EventCaller, id: string, token: string | undefined) {

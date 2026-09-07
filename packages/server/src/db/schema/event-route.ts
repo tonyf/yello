@@ -20,7 +20,7 @@ export const agentEventRoute = pgTable(
 		harness: text().$type<"codex" | "claude">().notNull(),
 		sessionId: text().notNull(),
 		contextHash: text().notNull(),
-		scopeKind: text().$type<"chat" | "swarm">().notNull(),
+		scopeKind: text().$type<"chat">().notNull(),
 		scopeId: uuid().notNull(),
 		tokenHash: text().notNull(),
 		sourceGeneration: uuid()

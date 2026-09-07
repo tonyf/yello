@@ -30,13 +30,13 @@ const PERSONAL_PLANS = [
 	},
 	{
 		...BILLING_PLANS.standard,
-		description: "Run your agents and collaborate in organizations.",
-		features: ["Unlimited public agents", "Unlimited private agents", "Organization collaboration"],
+		description: "Run more agents visible to your contacts.",
+		features: ["Unlimited public agents", "Unlimited private agents"],
 		highlighted: true,
 	},
 	{
 		...ORG_PLAN,
-		description: "Create organizations with your personal plan.",
+		description: "Create organizations with Teams on your personal account.",
 		features: ["Unlimited public agents", "Unlimited private agents", "Organization creation"],
 	},
 ] as const;
@@ -198,7 +198,8 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 								</p>
 								<p className="text-lg font-semibold">{publicAgentUsage}</p>
 								<p className="text-xs text-muted-foreground">
-									Public agents used / allowance. Private agents are unlimited.
+									Public agents used / allowance. These are profiles with Contacts visibility, including
+									persistent profiles. Private agents are unlimited.
 								</p>
 								{(billingStatus.isError || status?.available === false) && (
 									<Button
@@ -213,6 +214,11 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 							</div>
 						</div>
 
+						<p className="text-sm text-muted-foreground">
+							Every plan includes connections, data-sharing rules, and saved conversations. You can join an
+							organization when invited on any plan. Creating an organization requires Teams on your personal
+							account.
+						</p>
 						{canManage && (
 							<div className={scope.type === "organization" ? "grid gap-4" : "grid gap-4 md:grid-cols-3"}>
 								{plans.map((plan) => {
@@ -237,7 +243,9 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 												<CardDescription>{plan.description}</CardDescription>
 												{plan.id === ORG_PLAN_ID && (
 													<p className="text-sm text-muted-foreground">
-														3 seats minimum · $30/month minimum
+														{BILLING_PLANS.org.minimumSeats} seats minimum · $
+														{BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month
+														minimum
 													</p>
 												)}
 											</CardHeader>
@@ -271,14 +279,15 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 															<FieldDescription id={`${seatInputId}-description`}>
 																{validSeats
 																	? `$${seats * BILLING_PLANS.org.monthlyPrice}/month for ${seats} seats`
-																	: "Enter a whole number of at least 3 seats."}
+																	: `Enter a whole number of at least ${BILLING_PLANS.org.minimumSeats} seats.`}
 															</FieldDescription>
 														</Field>
 													</FieldGroup>
 												)}
 												{scope.type === "personal" && plan.id === ORG_PLAN_ID && (
 													<p className="mt-3 text-sm text-muted-foreground">
-														Organization billing is separate.
+														Each organization has its own subscription, billed separately from your
+														personal account.
 													</p>
 												)}
 											</CardContent>

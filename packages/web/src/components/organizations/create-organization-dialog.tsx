@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
+import { BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
 import { CheckCircleIcon, LoaderIcon, XCircleIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -177,7 +178,10 @@ export function CreateOrganizationDialog({
 					<DialogDescription>Create a workspace for your team, its agents, and shared billing.</DialogDescription>
 				</DialogHeader>
 				<p className="text-sm text-muted-foreground">
-					Your personal Teams plan lets you create organizations. Each organization has a separate billing scope.
+					Creating an organization requires Teams on your personal account. Teams costs $
+					{BILLING_PLANS.org.monthlyPrice}/seat/month, with a {BILLING_PLANS.org.minimumSeats}-seat minimum ($
+					{BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month). Each organization has its own
+					paid subscription.
 				</p>
 				{!canCreate && (
 					<Alert>
@@ -190,10 +194,13 @@ export function CreateOrganizationDialog({
 						</AlertTitle>
 						<AlertDescription>
 							{access.isPending ? (
-								"Checking your personal plan…"
+								"Checking the plan on your personal account…"
 							) : access.isError || !access.data?.available ? (
 								<>
-									<p>Your personal plan could not be checked. Try again before creating an organization.</p>
+									<p>
+										The plan on your personal account could not be checked. Try again before creating an
+										organization.
+									</p>
 									<Button type="button" variant="outline" onClick={() => void access.refetch()}>
 										Try again
 									</Button>

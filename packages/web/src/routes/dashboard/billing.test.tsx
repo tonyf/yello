@@ -136,10 +136,14 @@ describe("BillingPage", () => {
 		expect(within(freeCard).getByText("1 public agent")).toBeInTheDocument();
 		expect(within(freeCard).getByText("Unlimited private agents")).toBeInTheDocument();
 		expect(screen.getAllByText("$10")).toHaveLength(2);
-		expect(screen.getByText("Organization collaboration")).toBeInTheDocument();
+		expect(screen.getByText(/Every plan includes connections/)).toBeInTheDocument();
 		expect(within(orgCard).getByText("$10")).toBeInTheDocument();
 		expect(within(orgCard).getByText("Organization creation")).toBeInTheDocument();
-		expect(within(orgCard).getByText("Organization billing is separate.")).toBeInTheDocument();
+		expect(
+			within(orgCard).getByText(
+				"Each organization has its own subscription, billed separately from your personal account.",
+			),
+		).toBeInTheDocument();
 		await user.click(within(orgCard).getByRole("button", { name: "Choose plan" }));
 		expect(mocks.attach).toHaveBeenCalledWith({
 			planId: "org",

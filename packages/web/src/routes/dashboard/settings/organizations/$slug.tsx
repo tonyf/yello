@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
 import {
 	ArrowLeftIcon,
@@ -295,7 +296,12 @@ export function OrganizationActivationCallout({ scope, canManage }: { scope: Org
 		<Alert>
 			<Building2Icon className="size-4" />
 			<AlertTitle>Organization billing</AlertTitle>
-			<AlertDescription>This organization has a separate billing scope from your personal account.</AlertDescription>
+			<AlertDescription>
+				This organization is billed separately from your personal account. Teams costs $
+				{BILLING_PLANS.org.monthlyPrice}/seat/month, starting at $
+				{BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month for {BILLING_PLANS.org.minimumSeats}{" "}
+				seats.
+			</AlertDescription>
 			<AlertAction>
 				<Button size="sm" onClick={handleActivate} disabled={activating}>
 					{activating && <LoaderIcon className="animate-spin" />}

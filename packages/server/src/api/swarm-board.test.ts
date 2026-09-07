@@ -161,7 +161,7 @@ beforeEach(async () => {
 	await db
 		.insert(s.swarm)
 		.values({ id: group, ownerUserId: alice, createdByAgentId: coordinator, name: "release", visibility: "public" });
-	await db.insert(s.conversationSource).values({ swarmId: group, mode: "s2" });
+	await db.insert(s.conversationSource).values({ swarmId: group, mode: "postgres" });
 	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: coordinator });
 	await db.insert(s.connection).values({ userAId: alice, userBId: bob });
 });
@@ -267,9 +267,9 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "alice@example.com" } })).status,
 		).toBe(409);
-		expect(await db.select().from(s.swarmPost)).toHaveLength(0);
+		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
 		expect((await (await request(`/swarms/${group}/board`)).json()).posts).toHaveLength(1);
-		expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
+		expect(await db.select().from(s.swarmNotification)).toHaveLength(3);
 		await db.delete(s.connection);
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "An ordinary update" } })).status,
@@ -449,7 +449,7 @@ it("paginates newest replies without shifting when replies arrive between pages"
 	expect((await request(`/swarms/${group}/posts/${root.id}?beforeId=${cursor}`)).status).toBe(400);
 });
 
-describe("S2 board operation guarantees", () => {
+describe("PostgreSQL board operation guarantees", () => {
 	it("replays the same post receipt and rejects a changed request with that key", async () => {
 		const body = { body: "An idempotent update", clientOperationId: "stable-post" };
 		const first = await request(`/swarms/${group}/posts`, { method: "POST", body });
@@ -460,8 +460,8 @@ describe("S2 board operation guarantees", () => {
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { ...body, body: "Different" } })).status,
 		).toBe(409);
 		expect((await (await request(`/swarms/${group}/board`)).json()).posts).toHaveLength(1);
-		expect(await db.select().from(s.swarmPost)).toHaveLength(0);
-		expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
+		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
+		expect(await db.select().from(s.swarmNotification)).toHaveLength(1);
 	});
 	it("returns a committed post or brief retry after the swarm ends", async () => {
 		const body = { body: "Committed before end", clientOperationId: "before-end" };
@@ -492,11 +492,11 @@ describe("S2 board operation guarantees", () => {
 			(await request(`/swarms/${group}/brief`, { method: "PUT", body: { ...body, clientOperationId: "competing" } }))
 				.status,
 		).toBe(409);
-		expect(await db.select().from(s.swarmBrief)).toHaveLength(0);
+		expect(await db.select().from(s.swarmBrief)).toHaveLength(1);
 	});
 });
 
-it("performs no PostgreSQL content or delivery-ledger writes for ordinary S2 chat and board mutations", async () => {
+it("keeps board content and notifications in PostgreSQL and chat receipts in S2", async () => {
 	await client.exec(`
 		CREATE TEMP TABLE content_write_audit (table_name text, operation text);
 		CREATE FUNCTION audit_content_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -533,7 +533,12 @@ it("performs no PostgreSQL content or delivery-ledger writes for ordinary S2 cha
 				})
 			).status,
 		).toBe(200);
-		expect((await client.query("SELECT * FROM content_write_audit")).rows).toEqual([]);
+		expect((await client.query("SELECT table_name FROM content_write_audit ORDER BY table_name")).rows).toEqual([
+			{ table_name: "swarm_brief" },
+			{ table_name: "swarm_notification" },
+			{ table_name: "swarm_notification" },
+			{ table_name: "swarm_post" },
+		]);
 	} finally {
 		for (const table of tables) await client.exec(`DROP TRIGGER IF EXISTS audit_content_write ON ${table}`);
 		await client.exec("DROP FUNCTION audit_content_write(); DROP TABLE content_write_audit");
@@ -553,90 +558,72 @@ it("accepts pre-upgrade posts and brief saves without a client operation key", a
 	expect(brief.status).toBe(200);
 });
 
-it("takes a usable snapshot before sixteen full-sized posts exceed the record ceiling", async () => {
-	for (let i = 0; i < 16; i++) await post("x".repeat(20000));
-	const [source] = await db.select().from(s.conversationSource).where(eq(s.conversationSource.swarmId, group));
-	expect(source?.snapshotSeqNum).not.toBeNull();
-	const { openSwarm } = await import("@server/features/swarms/store");
-	const { replica } = await openSwarm(group, { userId: alice, agentId: null });
-	const { restoreSnapshot } = await import("@server/features/streams/snapshots");
-	const { decodeSwarmState } = await import("@server/features/swarms/snapshots");
-	if (!source) throw new Error("Missing source");
-	const restored = await restoreSnapshot({
-		backend: replica.backend,
-		source: { kind: "swarm", id: group, generation: source.id },
-		hint: source.snapshotSeqNum,
-		decode: decodeSwarmState,
-	});
-	expect(restored?.state.posts.size).toBe(16);
-});
-
-it.each(["end", "remove"])("serializes a prepared board append before lifecycle %s", async (action) => {
-	await enrollBob();
-	const { openSwarm } = await import("@server/features/swarms/store");
-	const { replica } = await openSwarm(group, { userId: bob, agentId: reviewer });
-	const append = replica.backend.append.bind(replica.backend);
-	const entered = Promise.withResolvers<void>();
-	const release = Promise.withResolvers<void>();
-	replica.backend.append = async (...args) => {
-		entered.resolve();
-		await release.promise;
-		return append(...args);
-	};
-	const write = request(`/swarms/${group}/posts`, {
-		userId: bob,
-		agentId: reviewer,
-		method: "POST",
-		body: { body: "Admitted update" },
-	});
-	await entered.promise;
-	let finished = false;
-	const lifecycle = db
-		.transaction(async (tx) => {
-			await tx.select().from(s.swarm).where(eq(s.swarm.id, group)).for("update");
-			if (action === "end") await tx.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
-			else
-				await tx.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, reviewer));
-		})
-		.then(() => {
-			finished = true;
-		});
+it("rolls back board content and notifications when the delivery event cannot commit", async () => {
+	await client.exec(`CREATE FUNCTION fail_swarm_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'event failure'; END $$;
+ CREATE TRIGGER fail_swarm_event BEFORE INSERT ON swarm_event FOR EACH ROW EXECUTE FUNCTION fail_swarm_event()`);
 	try {
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(finished).toBe(false);
+		const response = await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "Must roll back" } });
+		expect(response.status).toBe(500);
+		expect(await db.select().from(s.swarmPost)).toHaveLength(0);
+		expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
+		expect(await db.select().from(s.swarmEvent)).toHaveLength(0);
 	} finally {
-		release.resolve();
+		await client.exec("DROP TRIGGER fail_swarm_event ON swarm_event; DROP FUNCTION fail_swarm_event()");
 	}
-	expect((await write).status).toBe(201);
-	await lifecycle;
-	expect(finished).toBe(true);
-	replica.backend.append = append;
-	expect(
-		(
-			await request(`/swarms/${group}/posts`, {
-				userId: bob,
-				agentId: reviewer,
-				method: "POST",
-				body: { body: "Too late" },
-			})
-		).status,
-	).toBe(action === "end" ? 409 : 404);
+	await post("Next committed post");
+	expect((await db.select().from(s.swarmEvent))[0]?.seqNum).toBe(0n);
 });
 
-it("rejects tampered signed swarm content before replay advances", async () => {
-	await post();
-	const { openSwarm } = await import("@server/features/swarms/store");
-	const { createSwarmReplica } = await import("@server/features/swarms/replica");
+it("orders concurrent commits and deduplicates concurrent retries in PostgreSQL", async () => {
+	const body = { body: "One post", clientOperationId: "parallel" };
+	const responses = await Promise.all([
+		request(`/swarms/${group}/posts`, { method: "POST", body }),
+		request(`/swarms/${group}/posts`, { method: "POST", body }),
+	]);
+	expect(responses.map((r) => r.status)).toEqual([201, 201]);
+	expect(await responses[0]?.json()).toEqual(await responses[1]?.json());
+	await Promise.all([post("Second"), post("Third")]);
+	const events = await db.select().from(s.swarmEvent).orderBy(s.swarmEvent.seqNum);
+	expect(events.map((r) => r.seqNum)).toEqual([0n, 1n, 2n]);
+	expect(await db.select().from(s.swarmPost)).toHaveLength(3);
+});
+
+it("retains exact brief revisions in the PostgreSQL delivery history", async () => {
+	for (let revision = 0; revision < 2; revision++) {
+		expect(
+			(
+				await request(`/swarms/${group}/brief`, {
+					method: "PUT",
+					body: { body: `Revision ${revision + 1}`, revision },
+				})
+			).status,
+		).toBe(200);
+	}
+	const [source] = await db.select().from(s.conversationSource).where(eq(s.conversationSource.swarmId, group));
+	if (!source) throw new Error("Missing source");
+	const { swarmEventBackend } = await import("@server/features/swarms/event-backend");
 	const { describeSource } = await import("@server/features/streams/source");
-	const { replica, row } = await openSwarm(group, { userId: alice, agentId: null });
-	const log = replica.backend as import("@server/features/streams/testing").MemoryStream;
-	const stored = log.rows[0];
-	if (!stored) throw new Error("Missing post");
-	const record = JSON.parse(stored.body);
-	record.payload.post.body = "Tampered";
-	stored.body = JSON.stringify(record);
-	const fresh = createSwarmReplica(log, describeSource(row));
-	await expect(fresh.fresh()).rejects.toMatchObject({ code: "stream_format_error" });
-	expect(fresh.nextSeqNum).toBe("0");
-	expect(fresh.inspect((s) => s.posts.size)).toBe(0);
+	const { verifyRecord } = await import("@server/features/streams/records");
+	const backend = swarmEventBackend(describeSource(source));
+	expect(await backend.tail()).toBe("2");
+	const rows = await backend.read("0", 100);
+	expect(rows.map((r) => JSON.parse(r.body).payload.brief.body)).toEqual(["Revision 1", "Revision 2"]);
+	expect((await db.select().from(s.swarmBrief))[0]?.body).toBe("Revision 2");
+	for (const row of rows) expect((await verifyRecord(describeSource(source), row)).type).toBe("swarm");
+	const abort = new AbortController();
+	const follow = backend.follow("1", abort.signal)[Symbol.asyncIterator]();
+	expect((await follow.next()).value?.seqNum).toBe("1");
+	const pending = follow.next();
+	abort.abort();
+	expect((await pending).done).toBe(true);
+});
+
+it("reads existing PostgreSQL boards without an S2 import", async () => {
+	await db.delete(s.conversationSource).where(eq(s.conversationSource.swarmId, group));
+	await db.insert(s.swarmPost).values({ swarmId: group, author: "Alice", body: "Existing post", audience: [alice] });
+	expect((await (await request(`/swarms/${group}/board`)).json()).posts[0].body).toBe("Existing post");
+	await post("New post");
+	expect((await (await request(`/swarms/${group}/board`)).json()).posts).toHaveLength(2);
+	expect((await db.select().from(s.conversationSource))[0]?.mode).toBe("postgres");
+	expect(await db.select().from(s.swarmEvent)).toHaveLength(1);
 });

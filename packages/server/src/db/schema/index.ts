@@ -20,4 +20,5 @@ export * from "./connection";
 export * from "./conversation-source";
 export * from "./swarm";
 export * from "./swarm-board";
+export * from "./swarm-event";
 export * from "./username";

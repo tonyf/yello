@@ -21,7 +21,7 @@ export async function resolveConversationSource(
 	if (existing) return existing;
 	await database
 		.insert(conversationSource)
-		.values(kind === "chat" ? { chatId: id } : { swarmId: id })
+		.values(kind === "chat" ? { chatId: id } : { swarmId: id, mode: "postgres" })
 		.onConflictDoNothing();
 	const [created] = await database.select().from(conversationSource).where(where);
 	if (!created) throw new StreamError("stream_unavailable", "Conversation source is unavailable.", 503);
@@ -30,7 +30,10 @@ export async function resolveConversationSource(
 export async function insertConversationSource(tx: DbTransaction, kind: SourceDescriptor["kind"], id: string) {
 	await tx
 		.insert(conversationSource)
-		.values({ ...(kind === "chat" ? { chatId: id } : { swarmId: id }), mode: "s2" })
+		.values({
+			...(kind === "chat" ? { chatId: id } : { swarmId: id, mode: "postgres" }),
+			mode: kind === "chat" ? "s2" : "postgres",
+		})
 		.onConflictDoNothing();
 }
 export async function provisionConversationSource(row: SourceRow, basin: S2Basin) {
@@ -38,7 +41,7 @@ export async function provisionConversationSource(row: SourceRow, basin: S2Basin
 	await provisionSourceStream(basin, describeSource(row));
 	await db.update(conversationSource).set({ provisionedAt: new Date() }).where(eq(conversationSource.id, row.id));
 }
-export function assertSourceMode(row: SourceRow, mode: "legacy" | "s2") {
+export function assertSourceMode(row: SourceRow, mode: "legacy" | "s2" | "postgres") {
 	if (row.mode !== mode || (mode === "s2" && row.importId !== null && row.importManifestSeqNum === null))
 		throw new StreamError(
 			"stream_migration_required",

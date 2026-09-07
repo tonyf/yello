@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { verifyConversationRecord } from "@server/features/chat/chat-message";
 import { ChatControlRecordV1Schema, type ChatMessage, ChatMessageSchema } from "@server/protocol/chat";
 import { SeqNumSchema, type SourceDescriptor, SourceDescriptorSchema, sameSource } from "@server/protocol/streams";
-import { BoardBriefResponse, BoardNotificationResponse, BoardPostResponse } from "@server/schemas/swarm-board";
+import { BoardBriefResponse, BoardPostResponse } from "@server/schemas/swarm-board";
 import { z } from "zod";
 import type { StoredRecord } from "./backend";
 import { canonicalJson } from "./canonical";
@@ -60,12 +60,6 @@ export const SwarmRecordV2Schema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type SwarmRecordV2 = z.infer<typeof SwarmRecordV2Schema>;
-export const SwarmImportEntrySchema = z.discriminatedUnion("type", [
-	z.object({ type: z.literal("post"), post: BoardPostResponse }),
-	z.object({ type: z.literal("brief"), brief: BoardBriefResponse }),
-	z.object({ type: z.literal("notification"), notification: BoardNotificationResponse }),
-]);
-export type SwarmImportEntry = z.infer<typeof SwarmImportEntrySchema>;
 export const ImportedOperationSchema = z.union([
 	z.object({
 		...ImportedFields,
@@ -116,20 +110,11 @@ export const SnapshotSchema = z.object({
 	parts: z.object({ snapshotId: z.uuid(), count: z.number().int().min(1).max(2048) }).optional(),
 	checksum: z.string(),
 });
-export const SwarmImportPartSchema = z.object({
-	...InternalFields,
-	kind: z.literal("stream.swarm.import.part"),
-	importId: z.uuid(),
-	part: z.number().int().nonnegative(),
-	entries: z.array(SwarmImportEntrySchema),
-});
-export type SwarmImportPart = z.infer<typeof SwarmImportPartSchema>;
 export type ImportPart = z.infer<typeof ImportPartSchema>;
 export type ImportCommit = z.infer<typeof ImportCommitSchema>;
 export type SnapshotRecord = z.infer<typeof SnapshotSchema>;
 const InternalSchema = z.discriminatedUnion("kind", [
 	ImportPartSchema,
-	SwarmImportPartSchema,
 	ImportCommitSchema,
 	BarrierSchema,
 	SnapshotSchema,
@@ -175,11 +160,7 @@ export function decodeRecord(source: SourceDescriptor, row: StoredRecord): Decod
 			return { type: "swarm", envelope: r };
 		}
 		const internal = InternalSchema.safeParse(raw);
-		if (
-			internal.success &&
-			sameSource(source, internal.data.source) &&
-			!(source.kind === "chat" && internal.data.kind === "stream.swarm.import.part")
-		)
+		if (internal.success && sameSource(source, internal.data.source))
 			return { type: "internal", record: internal.data };
 		return invalidRecord(row.seqNum);
 	}

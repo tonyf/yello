@@ -10,7 +10,7 @@ export const conversationSource = pgTable(
 		id: uuid().defaultRandom().primaryKey(),
 		chatId: uuid().references(() => chat.id, { onDelete: "cascade" }),
 		swarmId: uuid().references(() => swarm.id, { onDelete: "cascade" }),
-		mode: text({ enum: ["legacy", "s2", "migrating"] })
+		mode: text({ enum: ["legacy", "s2", "migrating", "postgres"] })
 			.notNull()
 			.default("legacy"),
 		provisionedAt: timestamp(),

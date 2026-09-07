@@ -5,6 +5,7 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
 import { sendChatMessage } from "@server/features/chat/message-sender";
+import { chatReplica } from "@server/features/chat/replica";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -20,7 +21,7 @@ import {
 	resolveConversationSource,
 } from "@server/features/streams/source";
 import { type ChatStore, chatStreamName, deleteChatStreams, useChatStore } from "@server/infra/s2";
-import { seqNum } from "@server/protocol/streams";
+import { sdkSeqNum, seqNum } from "@server/protocol/streams";
 import {
 	ChatAppendMessagesRequest,
 	ChatAppendMessagesResponse,
@@ -467,16 +468,21 @@ const app = new Hono<{
 			await provisionConversationSource(sourceRow, basin);
 			const source = describeSource(sourceRow);
 			const chatStream = basin.stream(chatStreamName(chat.id));
-			await assertReadablePosition(s2Backend(basin, source), seqNum(startIdx), c.req.raw.signal);
 			const { tail } = await chatStream.checkTail();
+			const replica = await chatReplica(basin, sourceRow);
+			await replica.catchUp(seqNum(tail.seqNum), c.req.raw.signal);
+			const visiblePosition = replica.inspect((state) => state.latestVisibleSeqNum);
+			const latestVisibleSeqNum = visiblePosition === null ? null : sdkSeqNum(visiblePosition);
 
 			if (startIdx >= tail.seqNum) {
 				return c.json({
 					data: [],
 					tail,
+					latestVisibleSeqNum,
 				});
 			}
 
+			await assertReadablePosition(s2Backend(basin, source), seqNum(startIdx), c.req.raw.signal);
 			const batch = await chatStream.read({
 				ignoreCommandRecords: false,
 				start: {
@@ -502,7 +508,7 @@ const app = new Hono<{
 				}),
 			}));
 
-			return c.json({ data, tail });
+			return c.json({ data, tail, latestVisibleSeqNum });
 		},
 	)
 

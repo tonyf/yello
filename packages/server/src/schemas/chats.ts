@@ -76,6 +76,7 @@ export const ChatMessageStreamQuery = z.object({
 export const ChatEventStreamResponse = z.string();
 
 export const ChatListMessagesResponse = z.object({
+	latestVisibleSeqNum: z.number().int().nonnegative().nullable().optional(),
 	data: z.array(
 		z.object({
 			seqNum: z.number(),

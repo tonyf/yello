@@ -144,9 +144,11 @@ describe("canonical S2 chat storage", () => {
 		await log.append(JSON.stringify(await record("b")), "2");
 		const restored = await restoreSnapshot({ backend: log, source, hint, decode: decodeChatState });
 		expect(restored?.from).toBe("2");
+		expect(restored?.state.latestVisibleSeqNum).toBe("0");
 		const recovered = createChatReplica(log, source, restored?.state, restored?.from);
 		await recovered.fresh();
 		expect(recovered.inspect((s) => s.operations.size)).toBe(2);
+		expect(recovered.inspect((s) => s.latestVisibleSeqNum)).toBe("2");
 		expect(await verifyGrantProof(recovered, source, grant)).toBe("v2");
 	});
 	it("falls back on corrupt or cross-generation snapshot hints", async () => {
@@ -169,6 +171,9 @@ describe("canonical S2 chat storage", () => {
 	it("hides snapshots and import metadata from public chat history", async () => {
 		const log = new MemoryStream();
 		await writeSnapshot({ replica: createChatReplica(log, source), source, encode: encodeChatState });
+		const replica = createChatReplica(log, source);
+		await replica.fresh();
+		expect(replica.inspect((s) => s.latestVisibleSeqNum)).toBeNull();
 		const body = publicChatBody(source, log.rows[0]!);
 		expect(JSON.parse(body).event).toBe("stream.checkpoint");
 		expect(body).not.toContain("operations");
@@ -188,6 +193,9 @@ describe("canonical S2 chat storage", () => {
 				deliveries: [pending, empty],
 			});
 		const result = await run();
+		const visible = createChatReplica(log, source);
+		await visible.fresh();
+		expect(visible.inspect((s) => s.latestVisibleSeqNum)).toBe("0");
 		const length = log.rows.length;
 		expect(await run()).toEqual(result);
 		expect(log.rows).toHaveLength(length);

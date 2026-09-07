@@ -228,6 +228,8 @@ The service uses its journal checkpoint on reconnect, not an SSE `Last-Event-ID`
 
 Retain the existing destination tuple: agent, approved scope, host ID, harness, session ID, and context hash. Preserve the global uniqueness checks for agent/scope and the current restriction on competing routes to one session. A route's initial checkpoint becomes a source descriptor plus `nextSeqNum`, replacing the per-agent integer cursor.
 
+The server also stores `authHostId` from the authenticated agent session. This is distinct from the CLI's local installation UUID. Registration retries, reads, stream revalidation, and disconnects require the same authenticated host, even if another host holds a copy of the route token. Clients pass the route credential and source with each request; concurrent bindings do not share mutable delivery credentials. Route listings include active reservations only.
+
 Default route approval captures the source tail once. Records appended after that boundary are eligible, including records written before the daemon starts. Persist the boundary with the approved route; an idempotent registration retry must return the same boundary. Historical replay requires an explicit requested position and current access. Re-enabling a paused route retains its checkpoint.
 
 The local service continues exposing `start`, `stop`, `status`, `install`, session registration, route approval, and recovery commands. Hooks register an exact local session; registration alone doesn't approve automatic turns. A service opens outbound connections for its approved routes, so no inbound port on the user's machine is required.

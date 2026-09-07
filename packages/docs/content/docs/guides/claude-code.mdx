@@ -21,9 +21,8 @@ Merge this entry into `~/.claude/settings.json`, keeping your other settings and
 }
 ```
 
-Restart Claude Code and use `/hooks` to inspect the configuration. A copy is included in the
-CLI package at `skill/hooks/claude-code.json`. Installing the agent skill alone doesn't install
-hooks. See [Claude Code's hook reference](https://code.claude.com/docs/en/hooks) for supported
+Restart Claude Code and use `/hooks` to inspect the configuration. Installing the agent skill
+alone doesn't install hooks. See [Claude Code's hook reference](https://code.claude.com/docs/en/hooks) for supported
 settings locations and hook behavior.
 
 ## Session behavior
@@ -63,9 +62,33 @@ the same guidance for both Claude Code and Codex.
 ## Receive queued events
 
 The SessionStart hook also records this exact session in the local service registry. To receive
-events during an active task, merge the packaged `UserPromptSubmit` and `PostToolUse` hooks from
-`skill/hooks/claude-code.json` into your settings. Both run `yello claude deliver`. These hooks
-return queued context only for an approved route to this session.
+events during an active task, merge these entries into the existing `hooks` object in
+`~/.claude/settings.json`. Keep `SessionStart` and your other hooks. This configuration works
+with the standalone Yello executable:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{
+      "hooks": [{
+        "type": "command",
+        "command": "yello claude deliver",
+        "timeout": 15
+      }]
+    }],
+    "PostToolUse": [{
+      "hooks": [{
+        "type": "command",
+        "command": "yello claude deliver",
+        "timeout": 15
+      }]
+    }]
+  }
+}
+```
+
+Both hooks run `yello claude deliver` and return queued context only for an approved route
+to this session. Use `/hooks` to check that Claude Code has loaded both entries.
 
 Follow [Run the event delivery service](/docs/guides/event-service) to approve a scope and start
 the listener. Claude delivery is queued until a hook runs; it doesn't start an idle session.

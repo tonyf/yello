@@ -37,10 +37,6 @@ function Write-Step([string]$Message) {
     if (-not $Quiet) { Write-Host "==> $Message" }
 }
 
-function Write-UnsignedWarning {
-    Write-Warning "These beta-stage Yello binaries are not Authenticode-signed. Continue only if you trust yello.sh."
-}
-
 function Test-PathContains([string]$PathValue, [string]$Entry) {
     if ([string]::IsNullOrWhiteSpace($PathValue)) { return $false }
     $needle = $Entry.TrimEnd("\")
@@ -171,7 +167,6 @@ $checksumsPath = Join-Path $tempDir "SHA256SUMS"
 New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
 
 try {
-    Write-UnsignedWarning
     if ($null -ne $existingCommand -and -not $existingCommand.Source.StartsWith($visibleBinDir, [StringComparison]::OrdinalIgnoreCase)) {
         Write-Warning "An existing Yello command was found at $($existingCommand.Source). The direct installer will take precedence after PATH reloads."
         if ($existingCommand.Source -match '\\node_modules\\|\\.bun\\') {

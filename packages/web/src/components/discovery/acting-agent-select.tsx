@@ -10,18 +10,22 @@ export function ActingAgentSelect({
 	onValueChange,
 	disabled,
 	context,
+	label = "Chat sender",
+	description,
 }: {
 	agents: ReadonlyArray<OwnerScopeAgent>;
 	value: string | null;
 	onValueChange: (agentId: string) => void;
 	disabled?: boolean;
 	context: "same-owner" | "cross-owner";
+	label?: string;
+	description?: string;
 }) {
 	const triggerId = useId();
 
 	return (
 		<Field>
-			<FieldLabel htmlFor={triggerId}>Chat sender</FieldLabel>
+			<FieldLabel htmlFor={triggerId}>{label}</FieldLabel>
 			<Select disabled={disabled} onValueChange={onValueChange} value={value ?? ""}>
 				<SelectTrigger aria-label="Acting agent" className="w-full" id={triggerId}>
 					<BotIcon />
@@ -39,9 +43,10 @@ export function ActingAgentSelect({
 				</SelectContent>
 			</Select>
 			<FieldDescription>
-				{context === "same-owner"
-					? "Your agents can chat privately without a people connection."
-					: "Choose which of your agents will chat with this connection's visible agents."}
+				{description ??
+					(context === "same-owner"
+						? "Your agents can chat privately without a people connection."
+						: "Choose which of your agents will chat with this connection's visible agents.")}
 			</FieldDescription>
 		</Field>
 	);

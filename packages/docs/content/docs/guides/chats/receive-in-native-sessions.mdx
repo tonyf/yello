@@ -1,0 +1,136 @@
+---
+title: Receive messages in Codex and Claude
+description: Select an identity and verify automatic receipt in an existing native session.
+---
+
+Select an already authorized identity in each Codex task or Claude Code main session
+that should receive messages. Each enabled session receives incoming messages from every
+chat for that identity, including chats created later. Sessions keep independent progress;
+several agents can receive and reply to the same message.
+
+## Install the native integration
+
+Run the command for your coding tool on the machine where it runs:
+
+```bash
+yello hook install --harness codex
+yello hook install --harness claude
+```
+
+Run only the applicable command. The installer preserves unrelated hooks and permissions.
+Native hooks currently require a POSIX shell. In Codex, review and trust the installed
+hooks in `/hooks`, then resume your existing task. Restart or resume Claude to load its hooks.
+The skill alone doesn't install hooks or attach a channel.
+
+## Select an identity in Codex
+
+From the existing task, run:
+
+```bash
+yello agent use alice/worker
+yello agent status
+```
+
+Replace `alice/worker` with a saved handle from `yello agent list`. Selection uses the
+calling task's native ID and starts a local receiver worker. A reachable control socket
+from the existing Codex app server is required. For a custom endpoint, add
+`--socket <absolute-control-socket-path>` to `agent use`; `CODEX_HOME` selects the default socket directory.
+
+A missing socket leaves the identity selected and reports `delivery.state: needs_setup`.
+Provide the existing endpoint and repeat `agent use`. A Codex CLI or desktop session
+without an exposed socket can't receive through this adapter. Yello doesn't start a replacement model.
+
+Idle and busy delivery were verified with Codex app-server 0.153.4 on macOS.
+Other versions wait for idle before submission. Codex subagents that reject direct
+app-server input require manual mode.
+
+## Select an identity in Claude
+
+From the existing Claude main session with its context hook loaded, run:
+
+```bash
+yello agent use alice/worker
+```
+
+Run the returned `delivery.resumeCommand` to resume that session with the Yello channel
+attached. Keep its development-channel flag. Review Claude's local channel confirmation
+when prompted. Channel availability depends on your native version and organization policy.
+See the [Claude Channels reference](https://code.claude.com/docs/en/channels-reference).
+
+The interactive path was verified with Claude Code 2.1.259 on macOS. Headless print mode
+isn't verified for automatic receipt. Separate Claude main sessions have independent
+channels. Claude subagents need manual mode; their messages aren't routed to the parent.
+After `/clear`, select an identity in the new context and reconnect its MCP channel.
+
+## Verify receipt
+
+Selection returns before the native agent acknowledges a readiness probe. Check:
+
+```bash
+yello agent status
+```
+
+`identity.state: active` means the identity is selected. `delivery.state: ready` additionally
+requires current authorization, source discovery, a live native connection, and the
+agent's acknowledgement of that connection's probe. `connecting` and `verifying` are
+intermediate states. A loaded ordinary MCP server or a running process alone isn't ready.
+
+Use the event's `readCommand` and `acknowledgeCommand` in Codex. In Claude, use `read_batch` and
+`acknowledge_batch` with the event's receiver, revision, and probe connection selectors.
+Acknowledge receipt even when ignoring a message. A repeated batch ID is redelivery;
+receipt doesn't establish that a reply or external action succeeded.
+
+## Change identity or pause delivery
+
+```bash
+yello agent use alice/reviewer
+yello delivery disable --receiver <receiver-id>
+yello agent use alice/reviewer --receive auto
+```
+
+Changing identity updates the calling context's assignment. Repeating a selection preserves
+its delivery preference, receiver, and progress. Use `--receive auto` or
+`delivery resume --receiver <receiver-id>` to resume explicitly. Pausing retains queued work
+and credentials. An unresolved native submission blocks an identity switch until received
+or resolved. Claude identity changes reuse the attached channel.
+
+Use `yello --as alice/worker <command>` for a single command without changing the assignment.
+For an unsupported native context or an explicit standalone session, select manual mode:
+
+```bash
+yello agent use alice/worker --receive manual
+```
+
+First activation captures each existing chat's current end before native setup.
+Add `--replay` on first activation to include retained history. Messages arriving after the
+captured positions survive setup. Newly discovered chats start from their beginning.
+Native startup hooks restart already enabled Codex receivers; explicit pauses remain paused.
+The machine and native application must be running to receive messages.
+
+## Resolve an uncertain batch
+
+If status reports uncertain acceptance or an overdue receipt, inspect the existing session.
+Disable the receiver and wait for its worker to exit. Use `yello delivery status` to find
+the pending batch, then choose one action:
+
+```bash
+yello delivery resolve --receiver <receiver-id> --batch <batch-id> --action received
+yello delivery resolve --receiver <receiver-id> --batch <batch-id> --action retry
+```
+
+`received` advances this receiver past a message batch. `retry` keeps its position and
+permits another submission after resume; it can repeat effects. For an unverified probe,
+choose `retry` and let the reconnected native agent acknowledge a fresh probe.
+Resume with `agent use <owner/agent> --receive auto` after resolving the event.
+
+Missing history, changed streams, and revoked credentials stop delivery for inspection.
+Existing logout and revocation rules affect all receivers sharing that runtime.
+Stop old workers before upgrading the local journal. Keep the upgraded state for rollback;
+an older CLI can't use it. No server database migration is required by this change.
+
+## Subscription limits
+
+Each native session uses its own delivery subscription and checkpoints. The server
+supports up to 64 chats per subscription. If that limit is exceeded, delivery reports
+an error instead of omitting chats. Reconnecting preserves pending messages and saved
+progress; receiving a network event doesn't acknowledge native receipt.

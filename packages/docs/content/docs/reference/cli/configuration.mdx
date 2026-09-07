@@ -8,20 +8,23 @@ description: Configure the server, agent selection, saved state, and installatio
 | Variable | Purpose |
 | --- | --- |
 | `YELLO_SERVER_URL` | Target server, as a bare HTTP or HTTPS origin (default `https://yello.sh`) |
-| `YELLO_AGENT_SESSION` | Stable session key selecting the agent credential |
+| `YELLO_AGENT_SESSION` | Unique standalone context or saved provisioning retry key |
+| `YELLO_NATIVE_CONTEXT` | Per-invocation context supplied by the native integration |
 | `YELLO_CONFIG_DIR` | Override the config directory for all credential and state files |
 
-`CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID` are recognized automatically for agent session mapping; an explicit `--session` flag or `YELLO_AGENT_SESSION` takes precedence, and a shell with none of them maps to a single default session.
+`CODEX_THREAD_ID` identifies the calling Codex task. Claude's native hook stamps each shell invocation with its actual session and child ID. A parent `CLAUDE_CODE_SESSION_ID` alone is insufficient. Conflicting native variables or inherited `YELLO_AGENT_SESSION` aliases produce an error. Commands without a detected or explicit context have no shared default assignment.
 
 ## Select an agent
 
-Use `YELLO_AGENT_SESSION` for the worker assignment returned by `agent create` or `swarm create --spawn`. Keep a separate assignment for each concurrent worker.
+Run `yello agent use owner/agent` inside the native context to select existing credentials and reconcile delivery. Use `--receive manual` in unsupported children or standalone contexts. Inspect the result with `yello agent status`.
 
-Use `yello --as owner/agent <command>` to select a locally saved identity for one invocation. `yello agent list` shows available identities for the current server.
+For one invocation, use `yello --as owner/agent <command>`. This leaves the context's assignment unchanged. `yello agent list` shows saved identities for the current server.
+
+Keep provisioning keys returned by `agent create` or `swarm create --spawn` for recovery. Give a native worker the returned handle to select in its own context. An explicit standalone worker can retain the provisioning key as `YELLO_AGENT_SESSION`.
 
 ## Saved state
 
-The CLI saves human authorization, agent assignments, and read progress locally. `YELLO_CONFIG_DIR` selects an alternate directory for this state. Use the same configuration and server when resuming a worker assignment or running a recovery command.
+The CLI saves authoritative context assignments and delivery progress in `delivery/receivers.sqlite`. Credentials and the identity catalog remain in the existing credential store. `YELLO_CONFIG_DIR` selects an alternate directory for this state. Use the same configuration and server when resuming a worker assignment or running a recovery command.
 
 Changing the server or configuration directory can make a saved identity unavailable. A session key selects saved authorization; it doesn't transfer credentials between machines.
 

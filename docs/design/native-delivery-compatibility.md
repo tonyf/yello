@@ -1,0 +1,109 @@
+# Native delivery compatibility report
+
+Validation date: September 7, 2026. Scope: the local session assignment implementation
+following baseline `3ca3e48c`. These results cover a development build; no package
+has been published or deployed.
+
+This reference records observed capabilities and release limits. For the design,
+read [the implementation plan](identity-session-delivery-plan.md). For setup and
+recovery, read [the native delivery guide](../../packages/docs/content/docs/guides/chats/receive-in-native-sessions.mdx).
+
+## Native results
+
+Tests use the compiled CLI outside the repository, generated local credentials,
+and a local delivery API. Native harnesses use the developer's existing model
+access. No test sends a message through a person's Yello account.
+
+| Harness and platform | Result | Evidence |
+| --- | --- | --- |
+| Codex 0.153.4, macOS, existing task on a disposable app-server Unix socket | Passed | The model acknowledged a readiness probe and a chat batch through the installed CLI. Status became `ready`. |
+| Codex 0.153.4, active turn | Passed | A second batch was accepted into the existing turn during a 10-second shell call. Its receipt used that turn ID. The model explicitly acknowledged the batch afterward. |
+| Codex 0.153.4, parent and two native subagents in one directory | Passed with child delivery limit | The parent selected one identity and both children selected another through distinct context keys. Installed lifecycle hooks registered the children. Native input requests to each child were rejected with `canAcceptDirectInput: false`. |
+| Codex 0.153.4, trusted Bash context hook | Passed | The installed hook rewrote a shell invocation. The native read-only sandbox still rejected its attempted write, and the destination file remained absent. |
+| Claude Code 2.1.259, macOS, interactive terminal with development channel enabled | Passed | Native channel events woke the idle session. The model acknowledged a probe and read and acknowledged a chat batch through MCP tools. No user turn was submitted. |
+| Claude Code 2.1.259, two interactive main sessions | Passed | Both main sessions reached `ready`. The first acknowledged a chat message while its paused peer retained position zero. Resuming the peer delivered and acknowledged the same message through its own native channel. |
+| Claude Code 2.1.259, parent and two native Agent children in one directory | Passed | Real hooks supplied distinct child IDs under the shared native session ID. Parent and child CLI commands resolved their own selected identities. Children used explicit manual mode. |
+| Claude Code 2.1.259, Bash context hook and native permission denial | Passed | Hook rewriting retained the tool input. Claude's native policy denied the fixture Bash write; no file was created. The hook returned no permission decision. |
+| Claude Code 2.1.259, headless run with MCP connected | Unverified receipt | The MCP transport connected, but the model didn't acknowledge the channel probe. Status never became `ready`. This launch mode isn't covered by the automatic delivery support claim. |
+
+Codex busy-turn delivery is enabled only for the tested `0.153.4` version.
+Other versions use idle delivery. A task ID alone doesn't establish a reachable
+app-server endpoint. Codex multi-agent v2 children and Claude Agent children
+require `--receive manual`; their identities remain independent.
+
+Claude channels require native activation and may be restricted by organization
+policy. The tested interactive command uses
+`--dangerously-load-development-channels server:yello`. Windows native hooks,
+other harness versions, and other launch modes haven't been validated.
+
+Codex discovers project hooks only in a trusted project. The fixture also records
+trust for the three exact installed hook hashes before starting a task, then
+removes those entries. The normal installer asks the operator to review and trust
+hooks in `/hooks`; it doesn't change hook trust or native execution permissions.
+[Codex hook trust](https://learn.chatgpt.com/docs/hooks)
+
+## Local protocol and process coverage
+
+The CLI suite passed **243 tests**, with **three live-server tests skipped** and
+**1,077 assertions**. These tests don't require model access. The following
+results are local tests, distinct from the native model runs above.
+
+| Area | Verified behavior |
+| --- | --- |
+| Context resolution | Missing and conflicting native metadata fail clearly. Codex uses the execution-time child ID. Claude requires per-invocation main or child metadata. Explicit named commands don't change a receiver's destination. |
+| Assignment authority | Concurrent CLI selection yields one SQLite assignment. Commands capture one runtime. Stale JSON selection can't override an active assignment. |
+| Fan-out | Separate MCP processes using one identity keep independent subscriptions, pending work, receipts, and checkpoints. Pausing one doesn't stop the other. |
+| Identity changes | Active or uncertain submissions prevent a premature switch. Revision checks reject stale reads and acknowledgements. A Claude main session reuses its MCP connection after selection changes. |
+| Native lifecycle | New connection generations require new probes. Pauses survive repeated setup. A changed Claude session invalidates the old channel until reconnection. |
+| Receipt recovery | RPC acceptance and turn completion don't advance assigned-receiver checkpoints. Explicit receipts do. Early acknowledgements and reconciliation races can't resurrect pending work or stale error status. |
+| Authentication | Current assignment credentials govern login, logout, authorization failure, and delivery. Existing revocation and runtime binding semantics remain intact. |
+| Migration | Local schema migration is transactional, rejects future versions and active incompatible workers, preserves queues and pauses, and doesn't automatically enable legacy contexts without receivers. Legacy Claude main mappings can't select a child identity. |
+| Source recovery | Existing tests cover new chat discovery, replay, retention gaps, immutable batches, lost native responses, and worker recovery. |
+| Hook shell behavior | Compound commands, quoting, indirect shell calls, working directory, extra tool fields, and exit status survive context rewriting. Installation preserves unrelated settings and is repeatable. |
+
+CLI lint, TypeScript checks, standalone compilation, `npm` bundle compilation, and
+the documentation build passed. Both package formats passed installed hook checks
+outside the repository, including paths with spaces, repeatable installation,
+child context, working directory, exit status, command help, and the bundled skill.
+
+## Repeat the native checks
+
+Run from `packages/cli` after building the standalone executable:
+
+```sh
+bun run build
+YELLO_RUN_NATIVE_E2E=1 bun run e2e/native-codex.ts
+YELLO_RUN_NATIVE_E2E=1 bun run e2e/native-codex.ts --children-only
+YELLO_RUN_NATIVE_E2E=1 bun run e2e/native-claude.ts --fanout
+YELLO_RUN_NATIVE_E2E=1 bun run e2e/native-claude-hooks.ts
+```
+
+The environment flag explicitly enables model-backed fixtures. Codex also offers
+`--hooks-only` for discovery and trust diagnostics without a model turn, and
+`--permissions-only` for the sandbox check. Claude without `--fanout` checks one
+interactive session.
+
+Each runner prints a temporary report path and exits unsuccessfully if an assertion
+fails. Reports contain local native IDs and diagnostic output; keep raw reports
+out of source control. The committed table contains only sanitized findings.
+Runners stop their own harness and receiver processes. Codex removes only its
+temporary project and hook trust entries; Claude may retain trust for its generated
+empty test directory.
+
+The local API isolates native transport behavior. It doesn't replace the
+separate PostgreSQL, Redis, S2, authentication, and HTTP end-to-end suite. Run
+`bun run test:e2e` with that suite's required services before publishing a release.
+That suite wasn't run for this change because the required `s2` executable isn't
+installed in the validation environment.
+
+## Delivery stream update
+
+The delivery transport now uses an independent SSE subscription per receiver.
+Server tests cover multiplexing, resumed positions, new-chat discovery, stream
+replacement, authorization, and bounded reader scheduling. CLI process tests cover
+native receipt and two-session fan-out through a live local SSE fixture, including
+the compiled binary.
+
+The native model results above were recorded before the SSE transport change.
+The harness adapters are unchanged. The full external-services suite and native
+model fixtures haven't been rerun for this transport update.

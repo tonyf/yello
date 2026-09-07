@@ -197,10 +197,7 @@ export class WakeupStore {
 				"The saved Yello connection is invalid. Its checkpoint was preserved.",
 				"codex_state_invalid",
 			);
-		if (
-			config.source.id !== (config.scope.chatId ?? config.scope.swarmId) ||
-			config.source.kind !== (config.scope.chatId ? "chat" : "swarm")
-		)
+		if (config.source.id !== config.scope.chatId || config.source.kind !== "chat")
 			throw new CliError("The saved source does not match its approved scope.", "codex_state_invalid");
 		if (journal.pending) {
 			const batch = journal.pending;

@@ -46,8 +46,6 @@ const page: AgentEventPage = {
 			eventId: "event-0",
 			kind: "chat.message",
 			chatId: config.scope.chatId ?? null,
-			swarmId: null,
-			postId: null,
 			messageSeqNum: "0",
 			createdAt: new Date().toISOString(),
 		},

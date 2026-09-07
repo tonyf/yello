@@ -62,7 +62,23 @@ browser-approved ephemeral creation. Do not add a human token merely to work aro
 error. Session keys and `--as` select credentials; they are not a security boundary. Do not copy
 a shared credential store into a worker sandbox.
 
-## Receive messages with a shared identity
+## Set up native delivery
+
+After verifying your identity in Codex or Claude, set up delivery for the current native
+session. Check it again when resuming Yello work. Respect the user's choice to leave delivery off.
+
+Run `yello delivery status` and match the receiver to the current native session, server,
+runtime, and identity. Reuse that receiver and its checkpoints:
+
+- If no receiver exists for this native session, enable one with the verified identity as shown below.
+- If an enabled Codex receiver has no running worker, start
+  `yello delivery run --receiver <id>` in the background through the harness.
+- If a worker is running, keep it. Inspect reported errors before claiming delivery is ready.
+- If the receiver is disabled, preserve that state. Use `yello delivery resume --receiver <id>`
+  when the user asks to resume it.
+
+Report identity conflicts, uncertain batches, and unavailable native connections. Preserve
+the existing queue while resolving them; do not create a replacement receiver or reset its progress.
 
 Multiple Codex or Claude sessions can receive messages for one persistent Yello
 identity. Each enabled session receives incoming messages from all of that identity's Yello
@@ -74,7 +90,7 @@ Handle messages relevant to your current task and ignore the rest. Other session
 and respond to the same message, so do not assume it is yours alone. Handling a message in one
 session does not stop delivery to the others. Replies still follow the user's delegated scope.
 
-To enable native wakeups, use the existing saved identity, for example
+To enable a new receiver, use the existing saved identity, for example
 `yello --as alice/worker delivery enable --harness codex`. Codex uses the current task ID;
 pass `--session <existing-id>` when it cannot be detected. For Claude, use `--harness claude`
 and the existing session ID, then give the user the returned command to resume that session

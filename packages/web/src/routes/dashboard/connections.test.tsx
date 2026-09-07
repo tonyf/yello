@@ -399,8 +399,12 @@ describe("person detail", () => {
 			/>,
 		);
 
-		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
+		expect(screen.queryByLabelText("Acting agent")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Chat" }));
+		expect(screen.getByRole("dialog", { name: "Chat with Peer agent" })).toBeInTheDocument();
+		expect(screen.queryByLabelText("Acting agent")).not.toBeInTheDocument();
+		expect(mocks.createChat).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
 
 		expect(mocks.createChat).toHaveBeenCalledWith({
 			sourceAgentId: "owned-agent",
@@ -414,7 +418,8 @@ describe("person detail", () => {
 		);
 	});
 
-	test("allows sender selection but not chat creation when the relationship policy disallows it", () => {
+	test("allows sender selection but not chat creation when the relationship policy disallows it", async () => {
+		const user = userEvent.setup();
 		render(
 			<PersonDetail
 				connection={connection({ canStartCrossOwnerChat: false })}
@@ -427,8 +432,12 @@ describe("person detail", () => {
 			/>,
 		);
 
-		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeDisabled();
+		expect(screen.getByText(/current sharing settings/)).toBeInTheDocument();
+		expect(mocks.createChat).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.getByRole("button", { name: "Chat" })).toHaveFocus();
 	});
 
 	test("loads chat activity for a connected person without a handle", () => {
@@ -1089,10 +1098,10 @@ describe("connections route", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionsPage />);
-		await user.click(screen.getByLabelText("Acting agent"));
-		await user.keyboard("{ArrowDown}{Enter}");
-		await waitFor(() => expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument());
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled());
 
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
 			target: { value: "alice" },
 		});
@@ -1102,7 +1111,8 @@ describe("connections route", () => {
 		);
 
 		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled();
 	});
 
 	test("does not reuse retained eligibility for a different source agent", async () => {
@@ -1116,10 +1126,12 @@ describe("connections route", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionsPage />);
+		await user.click(screen.getByRole("button", { name: "Chat" }));
 		await user.click(screen.getByLabelText("Acting agent"));
 		await user.keyboard("{Enter}");
-		await waitFor(() => expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled());
 
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
 			target: { value: "alice" },
 		});
@@ -1127,13 +1139,14 @@ describe("connections route", () => {
 		await waitFor(() =>
 			expect(mocks.connectionsArgs).toHaveBeenLastCalledWith(expect.objectContaining({ query: "alice" })),
 		);
+		await user.click(screen.getByRole("button", { name: "Chat" }));
 		await user.click(screen.getByLabelText("Acting agent"));
 		await user.keyboard("{ArrowDown}{Enter}");
 
 		expect(mocks.connectionEligibilityArgs).toHaveBeenLastCalledWith(
 			expect.objectContaining({ sourceAgentId: "agent-b" }),
 		);
-		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeDisabled();
 	});
 
 	test("does not retain a filtered selection or eligibility across viewers", async () => {
@@ -1147,8 +1160,8 @@ describe("connections route", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		const view = render(<ConnectionsPage />);
 
-		await user.click(screen.getByLabelText("Acting agent"));
-		await user.keyboard("{ArrowDown}{Enter}");
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
 			target: { value: "alice" },
 		});
@@ -1312,11 +1325,12 @@ describe("connections route", () => {
 
 		render(<ConnectionsPage />);
 
-		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Bob", hidden: true })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Chat" }));
 		await user.click(screen.getByLabelText("Acting agent"));
 		expect(await screen.findByRole("option", { name: /^My agent/ })).toBeInTheDocument();
 		await user.keyboard("{Enter}");
-		await waitFor(() => expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled());
 
 		mocks.connectionEligibility = new Map();
 		await user.click(screen.getByLabelText("Acting agent"));
@@ -1330,8 +1344,8 @@ describe("connections route", () => {
 		expect(mocks.connectionEligibilityArgs).toHaveBeenLastCalledWith(
 			expect.objectContaining({ sourceAgentId: "agent-b" }),
 		);
-		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Bob", hidden: true })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeDisabled();
 		expect(screen.queryByLabelText("Loading connection")).not.toBeInTheDocument();
 	});
 
@@ -1345,10 +1359,9 @@ describe("connections route", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionsPage />);
-		await user.click(screen.getByLabelText("Acting agent"));
-		await user.keyboard("{ArrowDown}{Enter}");
+		await user.click(screen.getByRole("button", { name: "Chat" }));
 
-		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Bob", hidden: true })).toBeInTheDocument();
 		expect(screen.getByText("Chat availability could not be loaded.")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		expect(mocks.connectionEligibilityRefetch).toHaveBeenCalledOnce();

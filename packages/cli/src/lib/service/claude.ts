@@ -1,10 +1,11 @@
 import { isTransientError } from "@/lib/api";
 import { prepareEventBatch, waitForWakeup, wakeupOutput } from "@/lib/codex/bridge";
 import { type WakeupBinding, type WakeupJournal, WakeupStore } from "@/lib/codex/store";
+import { resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
-import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
+import { type AgentRuntime, getServerUrl, withAgentRuntime } from "@/lib/runtime";
 import { bindRemoteRoute } from "./remote";
-import { assertSessionRoute, recordSession } from "./sessions";
+import { assertSavedRoute, assertSessionRoute, recordSession } from "./sessions";
 
 export async function runClaudeCollector(store: WakeupStore, name: string, runtime: AgentRuntime, signal: AbortSignal) {
 	const { config } = store.get(name);
@@ -123,13 +124,19 @@ export function acknowledgeClaude(name: string, batchId: string) {
 	const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
 	if (!sessionId || process.env.CODEX_THREAD_ID)
 		throw new CliError("Acknowledge from the owning Claude Code session.", "session_required");
-	const session = recordSession("claude", sessionId);
-	if (!session) throw new CliError("Session assignment unavailable.", "session_required");
+	const target = resolveAgentTarget();
 	const store = new WakeupStore();
 	try {
 		return store.transaction(() => {
 			const { config, journal } = store.get(name);
-			assertSessionRoute(config, session);
+			if (
+				config.harness !== "claude" ||
+				config.threadId !== sessionId ||
+				config.sessionKey !== target.key ||
+				config.serverUrl !== getServerUrl()
+			)
+				throw new CliError("Acknowledge from the owning Claude Code session.", "session_route_changed");
+			assertSavedRoute(config);
 			if (!journal.pending || journal.pending.batchId !== batchId || !journal.lastWakeAt)
 				throw new CliError("Batch does not match a delivered pending batch.", "batch_mismatch");
 			journal.nextSeqNum = journal.pending.nextSeqNum;

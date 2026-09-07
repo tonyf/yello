@@ -87,11 +87,11 @@ type BridgeOptions = {
 };
 
 /** One durable batch in flight. Pausing never interrupts the user's active turn. */
-type BridgeState = { options: BridgeOptions; config: WakeupBinding; journal: WakeupJournal };
+type BridgeState = { options: BridgeOptions; config: WakeupBinding; journal: WakeupJournal; recovering?: boolean };
 
 export async function runWakeupBridge(options: BridgeOptions) {
 	const { store, name, runtime, signal } = options;
-	const state = { options, ...store.get(name) };
+	const state: BridgeState = { options, ...store.get(name) };
 	assertRuntime(state.config, runtime);
 	if (!state.journal.routeRegistered)
 		throw new CliError("Reserve this route before delivering events.", "event_route_registration_required");
@@ -101,6 +101,7 @@ export async function runWakeupBridge(options: BridgeOptions) {
 	try {
 		while (!signal.aborted && store.get(name).config.enabled) {
 			try {
+				state.recovering = ["uncertain", "dispatching"].includes(state.journal.pending?.phase ?? "");
 				client ??= await connectClient(state);
 				await processBatch(state, client);
 				retryMs = 500;
@@ -152,11 +153,12 @@ async function connectClient({ options, config }: BridgeState) {
 	}
 }
 
-function handleFailure({ options: { store, name }, journal }: BridgeState, error: unknown) {
+function handleFailure({ options: { store, name }, journal, recovering }: BridgeState, error: unknown) {
 	const retry =
 		(error instanceof CliError && ["codex_unavailable", "codex_request_timeout"].includes(error.code)) ||
 		isTransientError(error);
-	if (retry && journal.pending?.phase !== "uncertain" && journal.pending?.phase !== "dispatching") return;
+	if (retry && (recovering || (journal.pending?.phase !== "uncertain" && journal.pending?.phase !== "dispatching")))
+		return;
 	journal.lastError = error instanceof CliError ? error.code : "codex_bridge_error";
 	store.saveJournal(name, journal);
 	store.setEnabled(name, false);
@@ -169,6 +171,7 @@ async function processBatch(state: BridgeState, client: CodexClient) {
 	const batch = journal.pending;
 	if (!batch) return;
 	if (batch.phase === "dispatching" || batch.phase === "uncertain") await reconcileBatch(state, client, batch);
+	state.recovering = false;
 	if (batch.phase === "prepared") await prepareDispatch(state, client, batch);
 	if (batch.phase === "accepted") await completeBatch(state, client, batch);
 }

@@ -248,7 +248,14 @@ describe("Codex event bridge", () => {
 			expect(h.store.get(config.name).journal.pending?.phase).toBe("uncertain");
 			expect(h.store.get(config.name).journal.nextSeqNum).toBe("0");
 			h.store.setEnabled(config.name, true);
+			const readTask = h.client.readTask;
+			let reads = 0;
+			h.client.readTask = async () => {
+				if (reads++ === 0) throw new CliError("history timed out", "codex_request_timeout");
+				return readTask();
+			};
 			await h.run();
+			expect(reads).toBeGreaterThan(1);
 			expect(h.calls).toHaveLength(1);
 			expect(h.store.get(config.name).journal.nextSeqNum).toBe("1");
 		} finally {

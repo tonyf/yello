@@ -44,7 +44,7 @@ const session = {
 	user: { id: userId, name: "Owner", email: "owner@test.invalid" },
 	agent: { id: "runtime", hostId: "auth-host", capabilityGrants: [{ capability: "chats:read", status: "active" }] },
 };
-function request(path: string, token?: string, authenticated = true) {
+function request(path: string, token?: string, authenticated = true, lastEventId?: string) {
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (c, next) => {
 			c.set("user", authenticated ? session.user : null);
@@ -55,7 +55,10 @@ function request(path: string, token?: string, authenticated = true) {
 		})
 		.route("/events", events)
 		.request(`/events${path}${path.includes("?") ? "&" : "?"}version=2&generation=${source.generation}`, {
-			headers: token ? { "x-yello-route-token": token } : {},
+			headers: {
+				...(token ? { "x-yello-route-token": token } : {}),
+				...(lastEventId ? { "last-event-id": lastEventId } : {}),
+			},
 		});
 }
 beforeEach(() => {
@@ -80,6 +83,15 @@ it("does not stream without agent authentication and a registered destination", 
 	expect((await request(`/stream?chatId=${chatId}`, undefined, false)).status).toBe(401);
 	expect((await request(`/stream?chatId=${chatId}`)).status).toBe(400);
 	expect(mocks.read).not.toHaveBeenCalled();
+});
+
+it("prefers the last emitted checkpoint over the original URL when reconnecting", async () => {
+	const follow = vi.fn(async function* () {});
+	mocks.open.mockResolvedValue({ source, backend: { tail: async () => "7", follow } });
+	const result = await request(`/stream?chatId=${chatId}&routeId=${routeId}&after=0`, "token", true, "7");
+	expect(result.status).toBe(200);
+	expect(follow).toHaveBeenCalledWith("7", expect.any(AbortSignal));
+	await result.body?.cancel();
 });
 it("rejects another destination's token before returning any events", async () => {
 	mocks.assertRoute.mockRejectedValue(new HTTPException(403));

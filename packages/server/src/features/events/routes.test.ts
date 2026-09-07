@@ -123,7 +123,9 @@ describe("destinations across machines", () => {
 			assertEventRoute(rebound, input.id, input.token, { chatId, generation: source.generation }),
 		).rejects.toMatchObject({ status: 403 });
 		await expect(disconnectEventRoute(rebound, input.id, input.token)).rejects.toMatchObject({ status: 403 });
-		await expect(registerEventRoute({ ...caller, authHostId: undefined }, input)).rejects.toMatchObject({ status: 403 });
+		await expect(registerEventRoute({ ...caller, authHostId: undefined }, input)).rejects.toMatchObject({
+			status: 403,
+		});
 		await expect(registerEventRoute(caller, input)).resolves.toMatchObject({ id: input.id });
 	});
 
@@ -237,6 +239,24 @@ describe("destinations across machines", () => {
 });
 
 describe("canonical source checkpoints", () => {
+	it("never commits a reservation without its approval boundary", async () => {
+		const input = routeInput({ startNextSeqNum: undefined });
+		const tail = log.tail.bind(log);
+		log.tail = async () => {
+			throw new TypeError("S2 unavailable");
+		};
+		await expect(registerEventRoute(caller, input)).rejects.toThrow("S2 unavailable");
+		expect(await db.select().from(s.agentEventRoute)).toHaveLength(0);
+		log.tail = tail;
+		await append("before-approval");
+		await registerEventRoute(caller, input);
+		expect((await db.select().from(s.agentEventRoute))[0]?.startNextSeqNum).toBe("1");
+		await append("after-approval");
+		expect((await registerEventRoute(caller, input)).startNextSeqNum).toBe("1");
+		await db.update(s.agentEventRoute).set({ startNextSeqNum: null }).where(eq(s.agentEventRoute.id, input.id));
+		await expect(registerEventRoute(caller, input)).rejects.toMatchObject({ code: "stream_migration_required" });
+		expect((await db.select().from(s.agentEventRoute))[0]?.startNextSeqNum).toBeNull();
+	});
 	it("advances over filtered records, rejects future and expired positions, and fences generations", async () => {
 		await append("one");
 		const filter = { chatId, generation: source.generation };

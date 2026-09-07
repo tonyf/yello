@@ -109,7 +109,7 @@ const app = new Hono<{ Variables: AgentAuthType }>()
 			const routeId = query.routeId,
 				token = c.req.header("x-yello-route-token");
 			const route = await assertEventRoute(caller, routeId, token, query);
-			const rawAfter = query.after ?? c.req.header("last-event-id") ?? route.startNextSeqNum;
+			const rawAfter = c.req.header("last-event-id") ?? query.after ?? route.startNextSeqNum;
 			const parsed = SeqNumSchema.safeParse(rawAfter);
 			if (!parsed.success || compareSeqNum(parsed.data, route.startNextSeqNum) < 0)
 				throw new HTTPException(400, { message: "Invalid event checkpoint" });

@@ -33,6 +33,27 @@ function page(data: Uint8Array | undefined) {
 	return JSON.parse(text.split("data: ")[1] ?? "{}");
 }
 describe("S2 gateway streams", () => {
+	it("rechecks revocation after reading rows and before emitting a page", async () => {
+		const log = new MemoryStream();
+		await log.append(message(0), "0");
+		let allowed = true;
+		const reader = createAgentEventStream({
+			source,
+			after: "0",
+			signal: new AbortController().signal,
+			batchMs: 0,
+			follow: async function* () {
+				allowed = false;
+				yield* log.rows;
+			},
+			authorize: async () => {
+				if (!allowed) throw new HTTPException(403);
+				return caller;
+			},
+		}).getReader();
+		expect(page((await reader.read()).value)).toMatchObject({ error: { code: "event_access_denied" } });
+		expect((await reader.read()).done).toBe(true);
+	});
 	it("batches canonical references with bounded read-ahead and preserves filtered positions", async () => {
 		const log = new MemoryStream();
 		for (let i = 0; i < 110; i++) await log.append(message(i, i % 2 ? caller.agentId : "sender"), String(i));

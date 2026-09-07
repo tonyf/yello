@@ -6,7 +6,7 @@ import { StreamError } from "@server/features/streams/errors";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import type { EventRouteDestination, EventRouteRegistration } from "@server/protocol/events";
 import { sameSource } from "@server/protocol/streams";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, lt, or, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { type EventCaller, type EventFilter, openEventSource, sourceFilter } from "./store";
 
@@ -21,9 +21,9 @@ function tokenMatches(route: Route, token: string | undefined) {
 function destination(route: Route): EventRouteDestination {
 	if (route.startNextSeqNum === null)
 		throw new StreamError(
-			"stream_unavailable",
-			"Route is reserved; retry registration to finish capturing its start.",
-			503,
+			"stream_migration_required",
+			"This older route has no durable approval boundary. Disconnect it and approve a new route with an explicit recovery position.",
+			409,
 		);
 	return {
 		version: 2,
@@ -104,6 +104,10 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 					),
 				);
 			if (occupied) throw conflict();
+			// Commit the approval boundary with the reservation. A crash can leave neither
+			// committed, or both committed, but never a reservation whose tail drifts on retry.
+			const start = input.startNextSeqNum ?? (await backend.tail());
+			await assertReadablePosition(backend, start);
 			const [created] = await tx
 				.insert(s.agentEventRoute)
 				.values({
@@ -119,7 +123,7 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 					scopeId,
 					tokenHash: digest(input.token),
 					sourceGeneration: input.source.generation,
-					startNextSeqNum: null,
+					startNextSeqNum: start,
 				})
 				.returning();
 			if (!created) throw new Error("Missing route reservation");
@@ -129,16 +133,7 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 			if (isUniqueViolation(error)) throw conflict();
 			throw error;
 		});
-	if (route.startNextSeqNum !== null) return destination(route);
-	const start = input.startNextSeqNum ?? (await backend.tail());
-	await assertReadablePosition(backend, start);
-	await db
-		.update(s.agentEventRoute)
-		.set({ startNextSeqNum: start })
-		.where(and(eq(s.agentEventRoute.id, route.id), isNull(s.agentEventRoute.startNextSeqNum)));
-	const [finalized] = await db.select().from(s.agentEventRoute).where(eq(s.agentEventRoute.id, route.id));
-	if (!finalized) throw new HTTPException(403);
-	return destination(finalized);
+	return destination(route);
 }
 function assertRegistration(route: Route, caller: EventCaller, input: EventRouteRegistration) {
 	if (
@@ -175,7 +170,12 @@ export async function assertEventRoute(
 				eq(s.agentEventRoute.active, true),
 			),
 		);
-	if (!route || route.userId !== caller.userId || route.authHostId !== caller.authHostId || !tokenMatches(route, token))
+	if (
+		!route ||
+		route.userId !== caller.userId ||
+		route.authHostId !== caller.authHostId ||
+		!tokenMatches(route, token)
+	)
 		throw new HTTPException(403, { message: "Event delivery destination is unavailable or not authorized." });
 	if (
 		route.scopeId !== (filter.chatId ?? filter.swarmId) ||

@@ -275,6 +275,45 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		).toHaveLength(0);
 	});
 
+	await harness.step("PostgreSQL swarm event replay remains independent of notification reads", async () => {
+		const source = await success(
+			client,
+			["--as", second.handle, "events", "source", "--swarm", swarmId],
+			"events.source",
+		);
+		expect(source).toMatchObject({ source: { kind: "swarm", id: swarmId }, tailNextSeqNum: "3" });
+		const generation = string(record(source.source).generation);
+		const events = await success(
+			client,
+			["--as", second.handle, "events", "list", "--swarm", swarmId, "--generation", generation, "--from", "0"],
+			"events.list",
+		);
+		expect(events).toMatchObject({
+			nextSeqNum: "3",
+			events: [{ kind: "board.post" }, { kind: "board.reply" }, { kind: "board.brief" }],
+		});
+		await success(
+			client,
+			["swarm", "brief", swarmId, "--body", "Second brief revision.", "--revision", "1"],
+			"swarm.brief",
+		);
+		const original = await success(
+			client,
+			["--as", second.handle, "events", "read", "--swarm", swarmId, "--generation", generation, "--seq", "2"],
+			"events.read",
+		);
+		expect(original).toMatchObject({
+			content: { kind: "board.brief", brief: { revision: 1, body: "Ship with rollback verified." } },
+		});
+		const later = await success(
+			client,
+			["--as", second.handle, "events", "list", "--swarm", swarmId, "--generation", generation, "--from", "3"],
+			"events.list",
+		);
+		expect(later).toMatchObject({ nextSeqNum: "4", events: [{ kind: "board.brief", seqNum: "3" }] });
+		await success(client, ["--as", second.handle, "swarm", "inbox", swarmId, "--read"], "swarm.inbox");
+	});
+
 	await harness.step("swarm follow delivers new posts and stops on interrupt", async () => {
 		const follow = client.spawn(["--as", second.handle, "swarm", "follow", swarmId]);
 		await success(client, ["swarm", "post", swarmId, "--body", "Follow receives this update."], "swarm.post");

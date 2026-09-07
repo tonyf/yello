@@ -53,7 +53,7 @@ For `cursor_expired`, pause the route, inspect retained content and the owning t
 
 For uncertain Codex delivery, inspect the stable batch marker in task history. Resume reconciliation or explicitly resolve the batch. For Claude, acknowledge the exact batch only from its owning session after handling it. Neither action marks human notifications read.
 
-Snapshots are advisory accelerators. The server attempts a snapshot after 10,000 additional source positions, at most once per five minutes per cached source. A snapshot contains the complete operation index and a checksum. Invalid hints fall back to full replay. A snapshot exceeding 900 KiB is skipped without dropping old keys. History is never trimmed automatically. Retain the required import manifest and chunks even if a snapshot is lost.
+Snapshots are advisory accelerators. The server attempts a snapshot after 10,000 additional chat positions or 16 additional swarm positions, at most once per five minutes per cached source. A snapshot contains the complete operation index and a checksum. Invalid hints fall back to full replay. A snapshot exceeding 900 KiB is skipped without dropping old keys. History is never trimmed automatically. Retain the required import manifest and chunks even if a snapshot is lost.
 
 ## Validate before rollout
 

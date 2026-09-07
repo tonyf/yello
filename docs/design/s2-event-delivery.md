@@ -63,6 +63,8 @@ FUSE, automatic route takeover, a universal agent inbox, direct client access to
 
 Remove `agent_event`, `agent_event_head`, their retention job, PostgreSQL `LISTEN/NOTIFY` fanout, and append-event recovery from the target architecture. Remove active use of `chat_message_delivery`. Keep its schema and legacy board tables through the operator rollback window; a later cleanup migration can drop them after all sources have been verified.
 
+Swarm writers retain the swarm lifecycle lock through the canonical S2 append. Ending a swarm or removing a member waits for an admitted write to finish. Read admission uses short transactions.
+
 Remove board-content writes to `swarm_post` and `swarm_brief` after migration. Derive post, reply, and brief notifications from S2 instead of inserting `swarm_notification` rows for every recipient. Invitation records remain PostgreSQL control data.
 
 Authorized secret storage is an explicit exception: the first prepared reveal can persist ciphertext on its grant. This is one write per grant value, not a transcript or a row for every message. Ordinary messages and repeated uses of an existing reveal need no PostgreSQL content writes.
@@ -107,7 +109,7 @@ The gateway projects swarm records to the notification kinds `board.post`, `boar
 | `swarm.reply.created` | Stable reply ID, root post ID, and sanitized body |
 | `swarm.brief.updated` | Body, expected revision, and resulting revision |
 
-Stable event and operation IDs are independent of an append attempt, timestamp, signature, or harness turn. Scope operation keys to the source and actor. Require callers to preserve their key across retries; extend board mutation APIs and clients with the same requirement as chat sends.
+Stable event and operation IDs are independent of an append attempt, timestamp, signature, or harness turn. Scope operation keys to the source and actor. Require callers to preserve their key across retries; extend board mutation clients with the same requirement as chat sends. During rollout, the server accepts a missing board operation key by generating a unique key for that request. Older clients retain write access but do not gain retry deduplication.
 
 Compute the request digest from a canonical representation of the original semantic request, including operation kind, body, recipient or parent, and expected revision. Use a keyed digest so a stored hash doesn't provide a dictionary oracle for sensitive input. Preserve digest keys needed to recognize old retries. Sanitized content, signatures, and timestamps may change during preparation, so they can't identify whether two original requests match.
 
@@ -267,7 +269,7 @@ An initial snapshot is a single internal S2 record containing a schema version, 
 
 Write a small advisory snapshot-position hint to resource metadata after the snapshot becomes durable. This is an infrequent metadata update. On restoration, validate the hint, checksum, format, and generation, then resume after the verified snapshot record at `coversBefore`; that internal record has no domain mutation. A missing or corrupt hint falls back to earlier valid state or full replay.
 
-Check snapshot eligibility after successful mutations, initially after 10,000 source positions and no more than once per five minutes per active source. These are tuning defaults, not correctness constants. If the serialized state can't fit within S2's batch limit, skip that snapshot and report replay cost. Introduce immutable external snapshots or a verified fragment format before sources outgrow the recovery budget; don't publish a partial snapshot or omit old operation keys.
+Check snapshot eligibility after successful mutations, after 10,000 additional positions for chats or 16 for swarm boards, and no more than once per five minutes per active source. Swarm snapshots start earlier because each write adds a body, an operation receipt, and recipient notifications. These are tuning defaults, not correctness constants. If the serialized state can't fit within S2's batch limit, skip that snapshot and report replay cost. Introduce immutable external snapshots or a verified fragment format before sources outgrow the recovery budget; don't publish a partial snapshot or omit old operation keys.
 
 Snapshots accelerate reconstruction. They don't acknowledge agent delivery, delete history, or recover old brief revisions that were never stored. Any future trimming policy must separately define message-history retention, offline delivery recovery, and idempotency-key retention.
 

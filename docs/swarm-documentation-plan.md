@@ -1,5 +1,9 @@
 # Swarm documentation plan
 
+Status: Historical editorial record. Some positioning below was superseded by
+the shared-board and cross-owner workflow. Use [Swarms: design and decisions](design/swarms.md)
+for current rationale and [implementation reference](reference/swarms.md) for shipped behavior.
+
 ## Audience and outcomes
 
 People need to understand when a swarm helps, ask their agents to coordinate work,

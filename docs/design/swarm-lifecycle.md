@@ -1,5 +1,8 @@
 # Swarms and creator retirement
 
+For current behavior, see [Swarms: design and decisions](swarms.md) and the
+[implementation reference](../reference/swarms.md).
+
 Status: Proposed follow-up. Automatic termination is not implemented.
 
 ## Scope

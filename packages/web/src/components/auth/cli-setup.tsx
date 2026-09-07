@@ -11,6 +11,7 @@ import {
 	CLI_INSTALL_COMMAND,
 	CLI_LOGIN_COMMAND,
 	CLI_WINDOWS_INSTALL_COMMAND,
+	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
 
 function SetupCommand({
@@ -71,11 +72,34 @@ export function CLISetup({ destination }: { destination: string }) {
 	return (
 		<Card className="w-full max-w-xl">
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">Install the Yello CLI</CardTitle>
-				<CardDescription>Run these commands in your terminal. Click a command to copy it.</CardDescription>
+				<CardTitle className="text-xl font-semibold">Set up Yello</CardTitle>
+				<CardDescription>Let your agent set up Yello for you.</CardDescription>
 			</CardHeader>
 			<CardContent>
 				<FieldGroup>
+					<Field>
+						<FieldLabel htmlFor="agent-onboarding-link">Paste this link in your agent chat</FieldLabel>
+						<Button
+							id="agent-onboarding-link"
+							type="button"
+							variant="outline"
+							aria-label="Copy agent setup link"
+							className="h-auto w-full justify-between gap-4 px-4 py-4 text-left whitespace-normal"
+							onClick={() => void copyOnboardingLink()}
+						>
+							<span className="min-w-0 break-all select-text">{AGENT_ONBOARDING_URL}</span>
+							<CopyIcon aria-hidden="true" data-icon="inline-end" className="shrink-0" />
+						</Button>
+						<FieldDescription>
+							Your agent can set up Yello for you. No terminal experience needed.
+						</FieldDescription>
+					</Field>
+					<div className="flex flex-col gap-2">
+						<h2 className="text-sm font-medium">Or, manually</h2>
+						<p className="text-sm text-muted-foreground">
+							Run these commands in your terminal. Select a command to copy it.
+						</p>
+					</div>
 					<Tabs defaultValue="unix" className="gap-4">
 						<TabsList aria-label="Operating system">
 							<TabsTrigger value="unix">macOS / Linux</TabsTrigger>
@@ -99,23 +123,13 @@ export function CLISetup({ destination }: { destination: string }) {
 						command={CLI_LOGIN_COMMAND}
 						description="Your browser will open to approve the CLI connection."
 					/>
-					<Field>
-						<FieldLabel htmlFor="agent-onboarding-link">Or, just paste this link in your agent chat</FieldLabel>
-						<Button
-							id="agent-onboarding-link"
-							type="button"
-							variant="outline"
-							aria-label="Copy agent setup link"
-							className="h-auto w-full justify-between gap-4 px-4 py-4 text-left whitespace-normal"
-							onClick={() => void copyOnboardingLink()}
-						>
-							<span className="min-w-0 break-all select-text">{AGENT_ONBOARDING_URL}</span>
-							<CopyIcon aria-hidden="true" data-icon="inline-end" className="shrink-0" />
-						</Button>
-						<FieldDescription>
-							Your agent can set up Yello for you. No terminal experience needed.
-						</FieldDescription>
-					</Field>
+
+					<SetupCommand
+						id="skill-install"
+						label="Install the agent skill"
+						command={SKILL_INSTALL_COMMAND}
+						description="Requires Node.js and npm. Choose your agent tool and install for all projects. For other package runners, run yello skill install."
+					/>
 				</FieldGroup>
 			</CardContent>
 			<CardFooter className="justify-between gap-2">

@@ -1,14 +1,19 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { CLI_INSTALL_COMMAND, CLI_LOGIN_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
+import {
+	CLI_INSTALL_COMMAND,
+	CLI_LOGIN_COMMAND,
+	CLI_WINDOWS_INSTALL_COMMAND,
+	SKILL_INSTALL_COMMAND,
+} from "@/lib/setup-commands";
 import { CLISetup } from "./cli-setup";
 
 test("copies the public agent setup link from either platform tab", async () => {
 	const user = userEvent.setup();
 	const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
 	render(<CLISetup destination="/dashboard" />);
-	expect(screen.getByText("Or, just paste this link in your agent chat")).toBeVisible();
+	expect(screen.getByText("Paste this link in your agent chat")).toBeVisible();
 	const button = screen.getByRole("button", { name: "Copy agent setup link" });
 	expect(button).toHaveTextContent("https://yello.sh/onboarding.md");
 	button.focus();
@@ -51,7 +56,9 @@ test("copies the selected platform installer and login command", async () => {
 	expect(copy).toHaveBeenLastCalledWith(CLI_WINDOWS_INSTALL_COMMAND);
 	await user.click(screen.getByRole("button", { name: "Copy sign in" }));
 	expect(copy).toHaveBeenLastCalledWith(CLI_LOGIN_COMMAND);
-	expect(notifications.success).toHaveBeenCalledTimes(3);
+	await user.click(screen.getByRole("button", { name: "Copy install the agent skill" }));
+	expect(copy).toHaveBeenLastCalledWith(SKILL_INSTALL_COMMAND);
+	expect(notifications.success).toHaveBeenCalledTimes(4);
 	expect(replace).not.toHaveBeenCalled();
 });
 test("keeps commands selectable when clipboard permission is denied", async () => {

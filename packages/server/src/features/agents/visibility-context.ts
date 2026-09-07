@@ -32,7 +32,11 @@ export async function loadVisibilityContext(
 	};
 }
 
-export async function canAgentsInteractWithRelationships(agentA: VisibleAgent, agentB: VisibleAgent): Promise<boolean> {
-	const context = await loadVisibilityContext([agentA.userId, agentB.userId]);
+export async function canAgentsInteractWithRelationships(
+	agentA: VisibleAgent,
+	agentB: VisibleAgent,
+	database: typeof db | DbTransaction = db,
+): Promise<boolean> {
+	const context = await loadVisibilityContext([agentA.userId, agentB.userId], database);
 	return canAgentsInteract(context, agentA, agentB);
 }

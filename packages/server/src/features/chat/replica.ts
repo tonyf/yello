@@ -8,6 +8,7 @@ import {
 	type ImportedOperation,
 	type ImportPart,
 	invalidRecord,
+	verifyRecord,
 } from "@server/features/streams/records";
 import { type OperationResult, StreamReplica } from "@server/features/streams/replica";
 import { restoreSnapshot, writeSnapshot } from "@server/features/streams/snapshots";
@@ -158,7 +159,15 @@ export function createChatReplica(
 	initial = initialChatState(),
 	from: SeqNum = "0",
 ) {
-	return new StreamReplica(backend, initial, (state, row) => applyChatRecord(source, state, row), from);
+	return new StreamReplica(
+		backend,
+		initial,
+		(state, row) => applyChatRecord(source, state, row),
+		from,
+		async (row) => {
+			await verifyRecord(source, row);
+		},
+	);
 }
 
 type CachedReplica = {

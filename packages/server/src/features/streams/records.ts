@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { verifyConversationRecord } from "@server/features/chat/chat-message";
 import { ChatControlRecordV1Schema, type ChatMessage, ChatMessageSchema } from "@server/protocol/chat";
 import { SeqNumSchema, type SourceDescriptor, SourceDescriptorSchema, sameSource } from "@server/protocol/streams";
 import { z } from "zod";
@@ -72,11 +73,19 @@ export const BarrierSchema = z.object({
 	kind: z.literal("stream.migration.barrier"),
 	importId: z.uuid(),
 });
+export const SnapshotPartSchema = z.object({
+	...InternalFields,
+	kind: z.literal("stream.snapshot.part"),
+	snapshotId: z.uuid(),
+	part: z.number().int().nonnegative(),
+	data: z.string(),
+});
 export const SnapshotSchema = z.object({
 	...InternalFields,
 	kind: z.literal("stream.snapshot"),
 	coversBefore: SeqNumSchema,
 	state: z.unknown(),
+	parts: z.object({ snapshotId: z.uuid(), count: z.number().int().min(1).max(2048) }).optional(),
 	checksum: z.string(),
 });
 export type ImportPart = z.infer<typeof ImportPartSchema>;
@@ -87,6 +96,7 @@ const InternalSchema = z.discriminatedUnion("kind", [
 	ImportCommitSchema,
 	BarrierSchema,
 	SnapshotSchema,
+	SnapshotPartSchema,
 ]);
 
 export type DecodedRecord =
@@ -143,8 +153,20 @@ export function checksum(value: unknown) {
 }
 
 /** Compatibility reads expose domain content and cursor-only controls, never private import/snapshot indexes. */
-export function publicChatBody(source: SourceDescriptor, row: StoredRecord): string {
+export async function verifyRecord(source: SourceDescriptor, row: StoredRecord) {
 	const record = decodeRecord(source, row);
+	if (record.type === "message" && record.envelope) {
+		try {
+			if (!(await verifyConversationRecord(record.envelope))) invalidRecord(row.seqNum);
+		} catch {
+			invalidRecord(row.seqNum);
+		}
+	}
+	return record;
+}
+
+export async function publicChatBody(source: SourceDescriptor, row: StoredRecord): Promise<string> {
+	const record = await verifyRecord(source, row);
 	if (record.type === "message") return JSON.stringify(record.message);
 	if (record.type === "control" && !row.command) return row.body;
 	return JSON.stringify({

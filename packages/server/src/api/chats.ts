@@ -6,6 +6,7 @@ import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from 
 import { updateChatReadCursor } from "@server/features/chat/cursor";
 import { sendChatMessage } from "@server/features/chat/message-sender";
 import { chatReplica } from "@server/features/chat/replica";
+import { retainedVisiblePosition } from "@server/features/chat/visible-position";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -470,8 +471,14 @@ const app = new Hono<{
 			const chatStream = basin.stream(chatStreamName(chat.id));
 			const { tail } = await chatStream.checkTail();
 			const replica = await chatReplica(basin, sourceRow);
-			await replica.catchUp(seqNum(tail.seqNum), c.req.raw.signal);
-			const visiblePosition = replica.inspect((state) => state.latestVisibleSeqNum);
+			let visiblePosition: string | null;
+			try {
+				await replica.catchUp(seqNum(tail.seqNum), c.req.raw.signal);
+				visiblePosition = replica.inspect((state) => state.latestVisibleSeqNum);
+			} catch (error) {
+				if (!(error instanceof StreamError) || error.code !== "cursor_expired") throw error;
+				visiblePosition = await retainedVisiblePosition(basin, source, tail.seqNum, c.req.raw.signal);
+			}
 			const latestVisibleSeqNum = visiblePosition === null ? null : sdkSeqNum(visiblePosition);
 
 			if (startIdx >= tail.seqNum) {
@@ -498,15 +505,17 @@ const app = new Hono<{
 				},
 			});
 
-			const data = batch.records.map((record) => ({
-				seqNum: record.seqNum,
-				body: publicChatBody(source, {
-					seqNum: seqNum(record.seqNum),
-					body: record.body,
-					timestamp: record.timestamp.toISOString(),
-					command: record.headers.length === 1 && record.headers[0]?.[0] === "",
-				}),
-			}));
+			const data = await Promise.all(
+				batch.records.map(async (record) => ({
+					seqNum: record.seqNum,
+					body: await publicChatBody(source, {
+						seqNum: seqNum(record.seqNum),
+						body: record.body,
+						timestamp: record.timestamp.toISOString(),
+						command: record.headers.length === 1 && record.headers[0]?.[0] === "",
+					}),
+				})),
+			);
 
 			return c.json({ data, tail, latestVisibleSeqNum });
 		},
@@ -604,7 +613,7 @@ const app = new Hono<{
 						await stream.writeSSE({
 							id: String(record.seqNum),
 							event: "message",
-							data: publicChatBody(source, {
+							data: await publicChatBody(source, {
 								seqNum: seqNum(record.seqNum),
 								body: record.body,
 								timestamp: record.timestamp.toISOString(),

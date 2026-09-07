@@ -11,15 +11,19 @@ export function describeSource(row: SourceRow): SourceDescriptor {
 	return { kind: row.chatId ? "chat" : "swarm", id: (row.chatId ?? row.swarmId) as string, generation: row.id };
 }
 /** Caller must authorize the resource before resolving or provisioning its source. */
-export async function resolveConversationSource(kind: SourceDescriptor["kind"], id: string): Promise<SourceRow> {
+export async function resolveConversationSource(
+	kind: SourceDescriptor["kind"],
+	id: string,
+	database: typeof db | DbTransaction = db,
+): Promise<SourceRow> {
 	const where = kind === "chat" ? eq(conversationSource.chatId, id) : eq(conversationSource.swarmId, id);
-	const [existing] = await db.select().from(conversationSource).where(where);
+	const [existing] = await database.select().from(conversationSource).where(where);
 	if (existing) return existing;
-	await db
+	await database
 		.insert(conversationSource)
 		.values(kind === "chat" ? { chatId: id } : { swarmId: id })
 		.onConflictDoNothing();
-	const [created] = await db.select().from(conversationSource).where(where);
+	const [created] = await database.select().from(conversationSource).where(where);
 	if (!created) throw new StreamError("stream_unavailable", "Conversation source is unavailable.", 503);
 	return created;
 }

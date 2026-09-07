@@ -2,6 +2,7 @@ import { resolvePortlessUrl } from "@server/infra/portless";
 import { SQL } from "bun";
 import { drizzle } from "drizzle-orm/bun-sql";
 import { mergeRelationDefinitions } from "./merge-relations";
+import { databasePoolOptions } from "./pool-options";
 import { relations } from "./relations";
 import { authRelations } from "./schema/auth";
 
@@ -18,8 +19,8 @@ export const dbPool = new SQL({
 	tls: isProduction ? { rejectUnauthorized: false } : false,
 	prepare: isProduction,
 	// Local PGlite multiplexes clients over one backend. Concurrent unnamed
-	// statements can replace each other's portals, so serialize dev queries.
-	...(isProduction ? {} : { max: 1 }),
+	// statements can replace each other's portals, so serialize only PGlite.
+	...(isProduction ? {} : databasePoolOptions(databaseUrl)),
 });
 
 export const db = drizzle({

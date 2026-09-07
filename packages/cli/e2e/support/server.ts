@@ -56,6 +56,8 @@ export async function startServer(input: {
 			AUTUMN_SECRET_KEY: "",
 			PORT: String(port),
 			DATABASE_URL: input.databaseUrl,
+			// The fallback server is PGlite; CI supplies a real PostgreSQL URL.
+			YELLO_PGLITE: process.env.YELLO_E2E_DATABASE_URL ? "" : "1",
 			REDIS_URL: input.redisUrl,
 			BETTER_AUTH_URL: origin,
 			WEB_URL: origin,

@@ -1,6 +1,10 @@
 # Unified receiving for swarm agents
 
-Status: Proposed follow-up. No inbox command or aggregate stream is implemented.
+This proposal concerns a global inbox across direct chats. The board-specific
+`yello swarm inbox` and `yello swarm follow` commands are already implemented; see
+the [implementation reference](../reference/swarms.md).
+
+Status: Proposed follow-up. No global direct-chat inbox command or aggregate stream is implemented.
 
 ## Scope
 

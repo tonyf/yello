@@ -7,7 +7,6 @@ import { withAgentRuntime } from "@/lib/runtime";
 
 const scopeArgs = {
 	chat: { type: "string", description: "Chat ID" },
-	swarm: { type: "string", description: "Swarm name or ID" },
 } as const;
 
 export default defineGroup({
@@ -20,7 +19,7 @@ export default defineGroup({
 			args: scopeArgs,
 			run: ({ values }) =>
 				withAgentRuntime(async (runtime) => {
-					const { scope } = await resolveScope(runtime, values.chat, values.swarm);
+					const { scope } = await resolveScope(runtime, values.chat);
 					printSuccess("events.source", await runtime.api.eventSource(scope));
 				}),
 		}),
@@ -38,7 +37,7 @@ export default defineGroup({
 			},
 			run: ({ values }) =>
 				withAgentRuntime(async (runtime) => {
-					const { scope } = await resolveScope(runtime, values.chat, values.swarm);
+					const { scope } = await resolveScope(runtime, values.chat);
 					const source = parseSource(scope, values.generation);
 					printSuccess("events.list", await runtime.api.events(scope, parseReplayPosition(values.from), source));
 				}),
@@ -53,7 +52,7 @@ export default defineGroup({
 			},
 			run: ({ values }) =>
 				withAgentRuntime(async (runtime) => {
-					const { scope } = await resolveScope(runtime, values.chat, values.swarm);
+					const { scope } = await resolveScope(runtime, values.chat);
 					printSuccess(
 						"events.read",
 						await runtime.api.eventRecord(
@@ -67,10 +66,10 @@ export default defineGroup({
 	],
 });
 
-function parseSource(scope: { chatId?: string; swarmId?: string }, generation: string) {
+function parseSource(scope: { chatId: string }, generation: string) {
 	const value = SourceDescriptorSchema.safeParse({
-		kind: scope.chatId ? "chat" : "swarm",
-		id: scope.chatId ?? scope.swarmId,
+		kind: "chat",
+		id: scope.chatId,
 		generation,
 	});
 	if (!value.success) throw new CliError("Use the source generation returned by events source.", "invalid_arguments");

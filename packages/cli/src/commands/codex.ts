@@ -2,7 +2,6 @@ import { SeqNumSchema, sameSource } from "@yellobook/server/streams";
 import { define } from "gunshi";
 import { sessionStart } from "@/commands/codex-session";
 import { defineGroup } from "@/commands/group";
-import { resolveSwarm } from "@/commands/swarm";
 import { runWakeupBridge } from "@/lib/codex/bridge";
 import { CodexClient, codexSocket } from "@/lib/codex/client";
 import { bindingName, type WakeupBinding, WakeupStore } from "@/lib/codex/store";
@@ -47,14 +46,7 @@ export function parseReplayPosition(value: string) {
 export async function resolveScope(
 	runtime: AgentRuntime,
 	chatId?: string,
-	swarmName?: string,
 ): Promise<{ scope: EventScope; title: string }> {
-	if (Boolean(chatId) === Boolean(swarmName))
-		throw new CliError("Choose one --chat or --swarm to watch.", "invalid_arguments");
-	if (swarmName) {
-		const result = await resolveSwarm(runtime, swarmName);
-		return { scope: { swarmId: result.swarm.id }, title: result.swarm.name };
-	}
 	if (!chatId || !/^[a-f0-9-]{36}$/i.test(chatId))
 		throw new CliError("Use a chat ID returned by yello chats list.", "invalid_arguments");
 	for (let page = 1; ; page++) {
@@ -77,7 +69,6 @@ const connect = define({
 		thread: { type: "string", description: "Existing Codex task ID (defaults to the current Codex task)" },
 		socket: { type: "string", description: "Absolute path to the existing app-server control socket" },
 		chat: { type: "string", description: "Watch incoming messages in this chat" },
-		swarm: { type: "string", description: "Watch this swarm's posts, replies, and brief" },
 		from: {
 			type: "string",
 			description: "Explicit source next position to replay; otherwise capture the approval-time tail",
@@ -95,7 +86,7 @@ const connect = define({
 					"invalid_arguments",
 				);
 			const socket = codexSocket(values.socket);
-			const scope = await resolveScope(runtime, values.chat, values.swarm);
+			const scope = await resolveScope(runtime, values.chat);
 			const snapshot = await runtime.api.eventSource(scope.scope);
 			const client = new CodexClient(socket);
 			try {
@@ -441,7 +432,8 @@ function connectApprovalArgs(config: WakeupBinding, from?: string) {
 		"--socket",
 		config.socket,
 		...(from === undefined ? [] : ["--from", from]),
-		...(config.scope.chatId ? ["--chat", config.scope.chatId] : ["--swarm", config.scope.swarmId ?? ""]),
+		"--chat",
+		config.scope.chatId,
 		"--allow-wakeups",
 	];
 }

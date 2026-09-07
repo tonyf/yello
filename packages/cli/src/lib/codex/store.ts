@@ -270,10 +270,7 @@ export class WakeupStore {
 				);
 			const old = JSON.parse(row.config),
 				oldJournal = JSON.parse(row.journal);
-			if (
-				source.id !== (old.scope.chatId ?? old.scope.swarmId) ||
-				source.kind !== (old.scope.chatId ? "chat" : "swarm")
-			)
+			if (source.id !== old.scope.chatId || source.kind !== "chat")
 				throw new CliError("Migration source must match the original scope.", "source_generation_mismatch");
 			if (oldJournal.pending && !replayPending)
 				throw new CliError(

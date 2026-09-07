@@ -37,7 +37,6 @@ const connect = define({
 		name: nameArg,
 		session: { type: "string", required: true, description: "Registry ID from service sessions" },
 		chat: { type: "string", description: "Chat ID" },
-		swarm: { type: "string", description: "Swarm name or ID" },
 		from: {
 			type: "string",
 			description: "Explicit source next position to replay; default captures the approval-time tail",
@@ -62,7 +61,7 @@ const connect = define({
 			await withBindingRuntime(session, async (runtime) => {
 				if (runtime.agent.id !== session.agentId || runtime.authAgentId !== session.authAgentId)
 					throw new CliError("Saved session identity changed.", "identity_mismatch");
-				const scope = await resolveScope(runtime, values.chat, values.swarm);
+				const scope = await resolveScope(runtime, values.chat);
 				const snapshot = await runtime.api.eventSource(scope.scope);
 				const preliminary: WakeupBinding = {
 					version: 2,
@@ -207,11 +206,8 @@ export default defineGroup({
 		define({
 			name: "routes",
 			description: "List this agent's approved destinations across machines",
-			args: { swarms: { type: "boolean", default: false, description: "List swarm routes instead of chat routes" } },
-			run: ({ values }) =>
-				withAgentRuntime(async (runtime) =>
-					printSuccess("service.routes", await runtime.api.eventRoutes(values.swarms ? "swarm" : "chat")),
-				),
+			run: () =>
+				withAgentRuntime(async (runtime) => printSuccess("service.routes", await runtime.api.eventRoutes())),
 		}),
 		define({
 			name: "disconnect",

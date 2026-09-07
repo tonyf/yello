@@ -93,8 +93,8 @@ empty test directory.
 The local API isolates native transport behavior. It doesn't replace the
 separate PostgreSQL, Redis, S2, authentication, and HTTP end-to-end suite. Run
 `bun run test:e2e` with that suite's required services before publishing a release.
-That suite wasn't run for this change because the required `s2` executable isn't
-installed in the validation environment.
+The original native validation didn't run that suite. The delivery stream
+validation below now includes it.
 
 ## Delivery stream update
 
@@ -104,6 +104,27 @@ replacement, authorization, and bounded reader scheduling. CLI process tests cov
 native receipt and two-session fan-out through a live local SSE fixture, including
 the compiled binary.
 
+The full live-server workflow passed with **550 assertions** using PostgreSQL 17,
+Redis, and **s2-lite from S2 CLI 0.42.7**. Delivery checks use approved runtime
+credentials, the production server, and the production SSE client. They verify
+incoming references without bodies, no sender echo, independent subscriptions for
+one runtime, tail initialization, replay, resume after disconnection, and rejection
+of stale generations and positions beyond the tail. CI runs these checks through
+its existing live-server job.
+
+The same run caught a logout error: a session with removed credentials reported
+an identity mismatch, and repeated logout failed. The fix reports logged-out
+status and makes repeated logout a no-op while retaining the assignment that
+prevents fallback to another identity's stale credentials. The CLI regression suite
+passed **247 tests** with **1,097 assertions**; its three opt-in live-server entries
+are skipped during that ordinary run and exercised separately as described above.
+CLI type checks, lint, and the standalone build also passed.
+
+For local concurrent subscription tests, use an external disposable PostgreSQL
+database as described in the [CLI development instructions](../../packages/cli/README.md#live-server-tests).
+The embedded database's socket adapter can produce prepared-statement parameter
+errors across concurrent connections. CI already uses PostgreSQL.
+
 The native model results above were recorded before the SSE transport change.
-The harness adapters are unchanged. The full external-services suite and native
-model fixtures haven't been rerun for this transport update.
+The harness adapters are unchanged. Native model fixtures haven't been rerun for
+this transport update.

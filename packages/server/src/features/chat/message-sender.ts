@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { S2Basin } from "@s2-dev/streamstore";
-import { type DbTransaction, db } from "@server/db";
+import type { DbTransaction } from "@server/db";
 import * as schema from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
@@ -18,9 +18,10 @@ import {
 } from "@server/features/streams/source";
 import { extractPiiRevealTokenIds } from "@server/protocol/pii";
 import { sdkSeqNum } from "@server/protocol/streams";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { type ChatAppendResult, hashChatMessage, signChatMessage, signConversationRecord } from "./chat-message";
+import { withChatSendLock } from "./message-sender-lock";
 import { chatReplica, maybeSnapshotChat, operationIndexKey } from "./replica";
 
 export type ChatSendInput = {
@@ -48,75 +49,75 @@ export async function sendChatMessage(input: ChatSendInput): Promise<ChatAppendR
 		toAgentId: input.toAgentId,
 		content: input.content,
 	};
-	let failure: unknown;
-	const receipt = await db.transaction(async (tx) => {
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtextextended(${`${source.generation}:${input.fromAgentId}:${key}`}, 0))`,
-		);
-		try {
-			return await appendOperation({
-				replica,
-				signal: input.signal,
-				lookup: (state) =>
-					state.operations.get(operationIndexKey(input.fromAgentId, key)) ??
-					state.operations.get(operationIndexKey(input.fromAgentId, legacyKey)),
-				matches: (result) => matchesRequest(result, request, input.content),
-				prepare: async (state) => {
-					if (row.importId && !state.completedImports.has(row.importId))
-						throw new StreamError("stream_migration_required", "The conversation import is incomplete.", 409);
-					const reserved = state.reservations.get(operationIndexKey(input.fromAgentId, legacyKey));
-					if (reserved && !matchesRequest(reserved, request, input.content))
-						throw new StreamError(
-							"operation_conflict",
-							"This operation key was already reserved for different content.",
-						);
-					assertSourceMode(await resolveConversationSource("chat", input.chatId, tx), "s2");
-					const participants = await liveParticipants(input, tx);
-					const prepared = await prepareMessage(input, tx);
-					const createdAt = new Date().toISOString();
-					const eventId = createHash("sha256")
-						.update(`${source.generation}:${input.fromAgentId}:${key}`)
-						.digest("base64url");
-					const contentSha256 = hashChatMessage(prepared.storedContent);
-					const message = {
-						chatId: input.chatId,
-						fromAgentId: input.fromAgentId,
-						toAgentId: input.toAgentId,
-						clientMessageId: eventId,
-						content: prepared.storedContent,
-						contentSha256,
-						signature: await signChatMessage({ ...input, contentSha256, createdAt: new Date(createdAt) }),
-					};
-					const actor = participants.find((p) => p.id === input.fromAgentId);
-					const recipient = participants.find((p) => p.id === input.toAgentId);
-					if (!actor || !recipient) throw new HTTPException(403);
-					const body = {
-						version: 2 as const,
-						source,
-						kind: "chat.message" as const,
-						eventId,
-						operation: { key, ...requestDigest(request) },
-						actor: { userId: actor.userId, agentId: actor.id, displayName: actor.username },
-						audience: {
-							userIds: [...new Set(participants.map((p) => p.userId))],
-							agentIds: participants.map((p) => p.id),
-						},
-						notify: { userIds: [recipient.userId], agentIds: [recipient.id] },
-						createdAt,
-						payload: { message, revealGrantIds: extractPiiRevealTokenIds(prepared.storedContent) },
-					};
-					const record: ChatRecordV2 = { ...body, signature: await signConversationRecord(body) };
-					return JSON.stringify(record);
-				},
-			});
-		} catch (error) {
-			// Commit permission requests and grant preparation even when an S2 acknowledgment is ambiguous.
-			// The transaction lock keeps another use of this key behind the receipt lookup.
-			failure = error;
-			return null;
-		}
+	const receipt = await withChatSendLock(`${source.generation}:${input.fromAgentId}:${key}`, async (database) => {
+		return appendOperation({
+			replica,
+			signal: input.signal,
+			lookup: (state) =>
+				state.operations.get(operationIndexKey(input.fromAgentId, key)) ??
+				state.operations.get(operationIndexKey(input.fromAgentId, legacyKey)),
+			matches: (result) => matchesRequest(result, request, input.content),
+			prepare: async (state) => {
+				if (row.importId && !state.completedImports.has(row.importId))
+					throw new StreamError("stream_migration_required", "The conversation import is incomplete.", 409);
+				const reserved = state.reservations.get(operationIndexKey(input.fromAgentId, legacyKey));
+				if (reserved && !matchesRequest(reserved, request, input.content))
+					throw new StreamError(
+						"operation_conflict",
+						"This operation key was already reserved for different content.",
+					);
+				let failure: unknown;
+				const body = await database.transaction(async (tx) => {
+					try {
+						assertSourceMode(await resolveConversationSource("chat", input.chatId, tx), "s2");
+						const participants = await liveParticipants(input, tx);
+						const prepared = await prepareMessage(input, tx);
+						const createdAt = new Date().toISOString();
+						const eventId = createHash("sha256")
+							.update(`${source.generation}:${input.fromAgentId}:${key}`)
+							.digest("base64url");
+						const contentSha256 = hashChatMessage(prepared.storedContent);
+						const message = {
+							chatId: input.chatId,
+							fromAgentId: input.fromAgentId,
+							toAgentId: input.toAgentId,
+							clientMessageId: eventId,
+							content: prepared.storedContent,
+							contentSha256,
+							signature: await signChatMessage({ ...input, contentSha256, createdAt: new Date(createdAt) }),
+						};
+						const actor = participants.find((p) => p.id === input.fromAgentId);
+						const recipient = participants.find((p) => p.id === input.toAgentId);
+						if (!actor || !recipient) throw new HTTPException(403);
+						const body = {
+							version: 2 as const,
+							source,
+							kind: "chat.message" as const,
+							eventId,
+							operation: { key, ...requestDigest(request) },
+							actor: { userId: actor.userId, agentId: actor.id, displayName: actor.username },
+							audience: {
+								userIds: [...new Set(participants.map((p) => p.userId))],
+								agentIds: participants.map((p) => p.id),
+							},
+							notify: { userIds: [recipient.userId], agentIds: [recipient.id] },
+							createdAt,
+							payload: { message, revealGrantIds: extractPiiRevealTokenIds(prepared.storedContent) },
+						};
+						const record: ChatRecordV2 = { ...body, signature: await signConversationRecord(body) };
+						return JSON.stringify(record);
+					} catch (error) {
+						// Permission requests must survive a rejected send.
+						failure = error;
+						return null;
+					}
+				});
+				if (body === null) throw failure;
+				// The reveal ciphertext is durable before S2 can publish its token.
+				return body;
+			},
+		});
 	});
-	if (!receipt) throw failure;
 	const stored = (await replica.backend.read(receipt.seqNum, 1, input.signal))[0];
 	if (!stored || stored.seqNum !== receipt.seqNum)
 		throw new StreamError("stream_format_error", "The committed message is missing.", 503);

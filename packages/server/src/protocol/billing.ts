@@ -13,7 +13,7 @@ export const BILLING_PLAN_IDS = {
 
 export const BILLING_PLANS = {
 	free: { id: BILLING_PLAN_IDS.free, name: "Free", monthlyPrice: 0, publicAgentLimit: 1 },
-	standard: { id: BILLING_PLAN_IDS.standard, name: "Standard", monthlyPrice: 5, publicAgentLimit: null },
+	standard: { id: BILLING_PLAN_IDS.standard, name: "Personal", monthlyPrice: 10, publicAgentLimit: null },
 	// Keep the existing provider ID so subscription references remain stable.
 	org: { id: BILLING_PLAN_IDS.org, name: "Teams", monthlyPrice: 10, minimumSeats: 3, publicAgentLimit: null },
 } as const;

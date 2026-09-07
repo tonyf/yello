@@ -71,6 +71,28 @@ jobs:
             packages/cli/skill/skills/yello-agent/SKILL.md \
             git@github.com:tonyf/yello-skill.git "$SOURCE_SHA"
 
+  autumn:
+    name: Publish production pricing
+    needs: current
+    if: needs.current.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: yello / production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+
+      # Reconcile every tested main publish, including retries after a failed sync.
+      # Autumn skips unchanged pricing. Existing customers are not migrated.
+      - name: Sync Autumn production catalog
+        env:
+          AUTUMN_PROD_SECRET_KEY: ${{ secrets.AUTUMN_PROD_SECRET_KEY }}
+        run: bash .github/scripts/publish-autumn.sh
+
   prepare:
     name: Prepare patch release
     needs: current

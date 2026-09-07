@@ -117,7 +117,8 @@ describe("BillingPage", () => {
 		render(<BillingPage />);
 
 		expect(screen.getByText("Your personal billing scope")).toBeInTheDocument();
-		expect(screen.getAllByText("Standard").length).toBeGreaterThan(0);
+		expect(screen.getAllByText("Personal").length).toBeGreaterThan(0);
+		expect(screen.queryByText("Standard", { exact: true })).not.toBeInTheDocument();
 		expect(screen.getByText("Public agents")).toBeInTheDocument();
 		expect(screen.getByText("3 / Unlimited", { exact: true })).toBeInTheDocument();
 		expect(screen.queryByText("10", { exact: true })).not.toBeInTheDocument();
@@ -134,7 +135,7 @@ describe("BillingPage", () => {
 		expect(within(freeCard).getByText("$0")).toBeInTheDocument();
 		expect(within(freeCard).getByText("1 public agent")).toBeInTheDocument();
 		expect(within(freeCard).getByText("Unlimited private agents")).toBeInTheDocument();
-		expect(screen.getByText("$5")).toBeInTheDocument();
+		expect(screen.getAllByText("$10")).toHaveLength(2);
 		expect(screen.getByText("Organization collaboration")).toBeInTheDocument();
 		expect(within(orgCard).getByText("$10")).toBeInTheDocument();
 		expect(within(orgCard).getByText("Organization creation")).toBeInTheDocument();

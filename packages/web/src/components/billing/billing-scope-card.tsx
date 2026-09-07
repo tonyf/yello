@@ -187,9 +187,9 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 							<div>
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Plan</p>
 								<p className="text-lg font-semibold capitalize">
-									{currentPlanId === ORG_PLAN_ID
-										? BILLING_PLANS.org.name
-										: (subscription?.plan?.name ?? currentPlanId)}
+									{Object.values(BILLING_PLANS).find((plan) => plan.id === currentPlanId)?.name ??
+										subscription?.plan?.name ??
+										currentPlanId}
 								</p>
 							</div>
 							<div>

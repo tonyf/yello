@@ -44,6 +44,8 @@ yello logout --agent [--[no-]pretty]
 yello whoami --agent [--[no-]pretty]
 
 yello agent list [--[no-]pretty]
+yello agent use <owner/agent> [--receive auto|paused|manual] [--socket <path>] [--replay]
+yello agent status
 yello agent create [--name <name>] [--username <username>] [--session <key>]
                    [--[no-]pretty]
 yello agent update [--name <name>] [--description <text>] [--clear-description]
@@ -60,6 +62,26 @@ yello chats read <chat-id> [--from <seq>] [--limit <n>] [--follow]
                  [--no-checkpoint] [--[no-]pretty]
 yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 ```
+
+## Native delivery commands
+
+```text
+yello native install --harness <codex|claude> [--config <path>]
+yello delivery status [--receiver <id>]
+yello delivery disable --receiver <id>
+yello delivery resume --receiver <id>
+yello delivery read --receiver <id> --batch <id> --revision <revision>
+yello delivery ack --receiver <id> --batch <id> --revision <revision> [--connection <generation>]
+yello delivery reply --receiver <id> --batch <id> --revision <revision> --message <text>
+yello delivery resolve --receiver <id> --batch <id> --action <received|retry>
+```
+
+Use `agent use` for normal setup. Native hooks and the session channel run through
+`native hook` and `native channel`; the harness starts them. `delivery run`,
+`delivery channel`, and `delivery enable` remain available for compatibility and
+diagnostics. Follow the event's exact receipt selectors. See
+[Receive messages in native sessions](/docs/guides/chats/receive-in-native-sessions)
+for activation, readiness, supported contexts, and recovery.
 
 ## Swarm commands
 

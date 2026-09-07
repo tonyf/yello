@@ -2,7 +2,7 @@ import type { StoredRecord } from "@server/features/streams/backend";
 import { expiredCursor, StreamError } from "@server/features/streams/errors";
 import { streamMetric } from "@server/features/streams/metrics";
 import { verifyRecord } from "@server/features/streams/records";
-import type { AgentEventPage } from "@server/protocol/events";
+import { type AgentEventPage, EVENT_PAGE_RECORDS } from "@server/protocol/events";
 import { nextSeqNum, type SeqNum, type SourceDescriptor } from "@server/protocol/streams";
 import { HTTPException } from "hono/http-exception";
 import { type EventCaller, projectAgentEvent } from "./store";
@@ -33,7 +33,7 @@ export function createAgentEventStream(input: {
 		void pending?.catch(() => {});
 		void iterator.return?.().catch(() => {});
 	}
-	async function take(wait: number): Promise<IteratorResult<StoredRecord> | null> {
+	async function take(wait: number): Promise<StoredRecord | null> {
 		pending ??= iterator.next();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
@@ -43,8 +43,11 @@ export function createAgentEventStream(input: {
 					timer = setTimeout(() => resolve(null), wait);
 				}),
 			]);
-			if (result !== null) pending = undefined;
-			return result;
+			if (result === null) return null;
+			pending = undefined;
+			if (!result.done) return result.value;
+			if (!signal.aborted) throw new Error("Event follow ended");
+			return null;
 		} finally {
 			clearTimeout(timer);
 		}
@@ -59,27 +62,11 @@ export function createAgentEventStream(input: {
 						return;
 					}
 					await input.authorize();
-					const rows: StoredRecord[] = [];
-					let limited = false;
-					let bytes = 0,
-						deadline = 0;
-					while (rows.length < 100 && bytes < 1024 * 1024) {
-						const next = await take(
-							rows.length ? Math.max(0, deadline - Date.now()) : (input.revalidateMs ?? 15_000),
-						);
-						if (!next) break;
-						if (next.done) {
-							if (!signal.aborted) throw new Error("Event follow ended");
-							break;
-						}
-						if (!rows.length) deadline = Date.now() + (input.batchMs ?? 10);
-						rows.push(next.value);
-						bytes += Buffer.byteLength(next.value.body);
-						if (Date.now() >= deadline) {
-							limited = true;
-							break;
-						}
-					}
+					const { rows, bytes, hasMore } = await readBatch(
+						take,
+						input.revalidateMs ?? 15_000,
+						input.batchMs ?? 10,
+					);
 					if (stopped || signal.aborted) {
 						stop();
 						controller.close();
@@ -87,18 +74,14 @@ export function createAgentEventStream(input: {
 					}
 					for (const row of rows) await verifyRecord(input.source, row);
 					const caller = await input.authorize();
-					let next = cursor;
-					for (const row of rows) {
-						if (row.seqNum !== next) expiredCursor(row.seqNum);
-						next = nextSeqNum(row.seqNum);
-					}
+					const next = scannedPosition(cursor, rows);
 					const page: AgentEventPage = {
 						version: 2,
 						source: input.source,
 						fromSeqNum: cursor,
 						nextSeqNum: next,
 						events: rows.flatMap((row) => projectAgentEvent(caller, input.source, row)),
-						hasMore: limited || rows.length === 100 || bytes >= 1024 * 1024,
+						hasMore,
 					};
 					streamMetric("gateway.scanned_bytes", bytes);
 					streamMetric("gateway.scanned_records", rows.length);
@@ -120,6 +103,35 @@ export function createAgentEventStream(input: {
 		},
 		{ highWaterMark: 0 },
 	);
+}
+
+async function readBatch(take: (wait: number) => Promise<StoredRecord | null>, idleMs: number, batchMs: number) {
+	const rows: StoredRecord[] = [];
+	let limited = false;
+	let bytes = 0,
+		deadline = 0;
+	while (rows.length < EVENT_PAGE_RECORDS && bytes < 1024 * 1024) {
+		const next = await take(rows.length ? Math.max(0, deadline - Date.now()) : idleMs);
+		if (!next) break;
+		if (!rows.length) deadline = Date.now() + batchMs;
+		rows.push(next);
+		bytes += Buffer.byteLength(next.body);
+		if (Date.now() >= deadline) {
+			limited = true;
+			break;
+		}
+	}
+	return { rows, bytes, hasMore: limited || rows.length === EVENT_PAGE_RECORDS || bytes >= 1024 * 1024 };
+}
+
+/** A filtered batch still accounts for every contiguous source record. */
+function scannedPosition(from: SeqNum, rows: StoredRecord[]): SeqNum {
+	let next = from;
+	for (const row of rows) {
+		if (row.seqNum !== next) expiredCursor(row.seqNum);
+		next = nextSeqNum(row.seqNum);
+	}
+	return next;
 }
 
 function terminalError(cause: unknown) {

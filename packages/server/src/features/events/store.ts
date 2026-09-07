@@ -1,15 +1,15 @@
 import { db } from "@server/db";
+import {
+	assertSourceMode,
+	describeChatSource,
+	provisionChatSource,
+	resolveChatSource,
+} from "@server/features/chat/source";
 import { assertReadablePosition, type StoredRecord, s2Backend } from "@server/features/streams/backend";
 import { StreamError } from "@server/features/streams/errors";
 import { decodeRecord, verifyRecord } from "@server/features/streams/records";
-import {
-	assertSourceMode,
-	describeSource,
-	provisionConversationSource,
-	resolveConversationSource,
-} from "@server/features/streams/source";
 import { createS2Basin } from "@server/infra/s2";
-import type { AgentEvent, AgentEventPage } from "@server/protocol/events";
+import { type AgentEvent, type AgentEventPage, EVENT_PAGE_RECORDS } from "@server/protocol/events";
 import { compareSeqNum, nextSeqNum, type SeqNum, type SourceDescriptor, sameSource } from "@server/protocol/streams";
 import { HTTPException } from "hono/http-exception";
 
@@ -31,7 +31,7 @@ export async function authorizeEventSource(caller: EventCaller, filter: EventFil
 		},
 	});
 	if (!chat) throw new HTTPException(404);
-	const row = await resolveConversationSource("chat", filter.chatId);
+	const row = await resolveChatSource(filter.chatId);
 	assertSourceMode(row, "s2");
 	if (filter.generation && row.id !== filter.generation)
 		throw new StreamError(
@@ -43,9 +43,9 @@ export async function authorizeEventSource(caller: EventCaller, filter: EventFil
 }
 export async function openEventSource(caller: EventCaller, filter: EventFilter) {
 	const row = await authorizeEventSource(caller, filter);
-	const source = describeSource(row);
+	const source = describeChatSource(row);
 	const basin = createS2Basin();
-	await provisionConversationSource(row, basin);
+	await provisionChatSource(row, basin);
 	return { row, source, backend: s2Backend(basin, source) };
 }
 export function sourceFilter(source: SourceDescriptor): EventFilter {
@@ -87,7 +87,7 @@ export async function readAgentEvents(
 	const { source, backend } = await openEventSource(caller, filter);
 	const from = after ?? (await backend.tail(signal)),
 		tail = await assertReadablePosition(backend, from, signal);
-	const rows = from === tail ? [] : await backend.read(from, 100, signal);
+	const rows = from === tail ? [] : await backend.read(from, EVENT_PAGE_RECORDS, signal);
 	let next = from;
 	for (const row of rows) {
 		if (row.seqNum !== next)
@@ -97,7 +97,7 @@ export async function readAgentEvents(
 	}
 	const currentTail = await backend.tail(signal);
 	const fresh = await authorizeEventSource(caller, sourceFilter(source));
-	if (!sameSource(source, describeSource(fresh)))
+	if (!sameSource(source, describeChatSource(fresh)))
 		throw new StreamError("source_generation_mismatch", "Conversation generation changed.", 409);
 	return {
 		version: 2,
@@ -109,7 +109,7 @@ export async function readAgentEvents(
 	};
 }
 
-/** Hydrate exactly the referenced record; a later brief revision cannot replace this event's content. */
+/** Read the exact chat message identified by an eligible event. */
 export async function readEventRecord(
 	caller: EventCaller,
 	position: SeqNum,

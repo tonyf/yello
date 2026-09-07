@@ -1,3 +1,5 @@
+export { AgentEventPageSchema as EventPageResponse } from "@server/protocol/events";
+
 import { SeqNumSchema, SourceDescriptorSchema } from "@server/protocol/streams";
 import { z } from "zod";
 
@@ -19,23 +21,6 @@ export const EventRecordQuery = z.strictObject({
 });
 export const EventStreamQuery = EventQuery.refine((q) => Boolean(q.routeId), {
 	message: "An approved route is required for streaming.",
-});
-export const EventPageResponse = z.strictObject({
-	version: z.literal(2),
-	source: SourceDescriptorSchema.extend({ id: z.uuid().toLowerCase(), generation: z.uuid().toLowerCase() }),
-	fromSeqNum: SeqNumSchema,
-	nextSeqNum: SeqNumSchema,
-	events: z.array(
-		z.strictObject({
-			eventId: z.string(),
-			seqNum: SeqNumSchema,
-			kind: z.literal("chat.message"),
-			chatId: z.uuid().toLowerCase(),
-			messageSeqNum: SeqNumSchema,
-			createdAt: z.iso.datetime({ offset: true }),
-		}),
-	),
-	hasMore: z.boolean(),
 });
 export const EventRouteRegistrationInput = z
 	.strictObject({

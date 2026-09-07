@@ -115,26 +115,41 @@ async function startInstalledService() {
 }
 
 export async function stopService(
-	options: { request?: typeof serviceRequest; stopInstalled?: () => Promise<void> } = {},
+	options: { request?: typeof serviceRequest; stopInstalled?: () => Promise<void>; isRunning?: () => boolean } = {},
 ) {
 	const request = options.request ?? serviceRequest;
 	const stopInstalled = options.stopInstalled ?? stopInstalledService;
+	const isRunning = options.isRunning ?? daemonLeaseActive;
 	// The manager remains authoritative when a damaged/missing control socket
 	// makes a running installed service unreachable.
 	if (!(await request()) || !(await request("/stop", "POST"))) {
 		await stopInstalled();
+		if (isRunning())
+			throw new CliError(
+				"Cannot confirm service shutdown: its control request failed and its daemon lease is still active. It may still deliver events. Stop the original service run process, then retry.",
+				"service_stop_unconfirmed",
+			);
 		return { running: false };
 	}
 	for (let attempt = 0; attempt < 100; attempt++) {
 		await Bun.sleep(100);
 		if (!(await request())) {
 			await stopInstalled();
-			return { running: false };
+			if (!isRunning()) return { running: false };
 		}
 	}
 	await stopInstalled();
-	if (!(await request())) return { running: false };
+	if (!(await request()) && !isRunning()) return { running: false };
 	throw new CliError("The service is still stopping; inspect service status.", "service_stop_timeout");
+}
+
+function daemonLeaseActive() {
+	const store = new WakeupStore();
+	try {
+		return store.isLeaseActive("service-daemon");
+	} finally {
+		store.close();
+	}
 }
 
 export async function assertInstallationMatches(path: string, expected: string) {

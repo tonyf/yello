@@ -44,7 +44,7 @@ export default defineGroup({
 		}),
 		define({
 			name: "read",
-			description: "Read the exact message, post, reply, or brief revision referenced by an event",
+			description: "Read the exact chat message referenced by an event",
 			args: {
 				...scopeArgs,
 				generation: { type: "string", required: true, description: "Source generation from the wakeup" },

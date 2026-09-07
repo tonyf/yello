@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
@@ -330,6 +330,7 @@ test("missing health falls back to the service manager and propagates failure", 
 	expect(
 		await stopService({
 			request: async () => null,
+			isRunning: () => false,
 			stopInstalled: async () => {
 				stopped = true;
 			},
@@ -339,12 +340,63 @@ test("missing health falls back to the service manager and propagates failure", 
 	await expect(
 		stopService({
 			request: async () => null,
+			isRunning: () => false,
 			stopInstalled: async () => {
 				throw new Error("manager refused");
 			},
 		}),
 	).rejects.toThrow("manager refused");
 });
+
+test("missing socket reports an active daemon even after the manager stops", async () => {
+	let stopped = false;
+	await expect(
+		stopService({
+			request: async () => null,
+			stopInstalled: async () => {
+				stopped = true;
+			},
+			isRunning: () => {
+				expect(stopped).toBe(true);
+				return true;
+			},
+		}),
+	).rejects.toMatchObject({ code: "service_stop_unconfirmed" });
+});
+
+test("lost daemon socket cannot produce a successful stop", async () => {
+	const directory = temp();
+	const env = { ...process.env, YELLO_CONFIG_DIR: directory };
+	const entry = join(import.meta.dir, "../../index.ts");
+	const daemon = Bun.spawn([process.execPath, entry, "service", "run"], { env, stdout: "ignore", stderr: "pipe" });
+	const socket = join(directory, "service", "control.sock");
+	async function stop() {
+		const child = Bun.spawn([process.execPath, entry, "service", "stop"], { env, stdout: "pipe", stderr: "pipe" });
+		const stdout = await new Response(child.stdout).text();
+		const stderr = await new Response(child.stderr).text();
+		return { exit: await child.exited, output: stdout + stderr };
+	}
+	try {
+		await waitForServiceHealth(async () => {
+			try {
+				return await (await fetch("http://localhost/health", { unix: socket })).json();
+			} catch {
+				return null;
+			}
+		});
+		unlinkSync(socket);
+		const result = await stop();
+		expect(result.exit).not.toBe(0);
+		expect(result.output).toContain("service_stop_unconfirmed");
+		expect(daemon.exitCode).toBeNull();
+	} finally {
+		daemon.kill("SIGTERM");
+		await daemon.exited;
+	}
+	const absent = await stop();
+	expect(absent.exit, absent.output).toBe(0);
+	expect(JSON.parse(absent.output).data).toEqual({ running: false });
+}, 15000);
 
 test("rejects mismatched installed manifests instead of starting an unmanaged daemon", async () => {
 	const path = join(temp(), "service.conf");

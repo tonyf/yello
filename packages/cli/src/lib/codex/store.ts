@@ -360,6 +360,17 @@ export class WakeupStore {
 			.digest("hex");
 		return this.leaseKey(key);
 	}
+	/** Treat unverified live owners conservatively, including legacy leases. */
+	isLeaseActive(key: string): boolean {
+		const owner = this.db
+			.query<{ pid: number; processStart: string | null }, [string]>(
+				"SELECT pid, processStart FROM leases WHERE key = ?",
+			)
+			.get(key);
+		if (!owner || !processAlive(owner.pid)) return false;
+		const currentStart = processStartIdentity(owner.pid);
+		return !owner.processStart || !currentStart || currentStart === owner.processStart;
+	}
 	leaseKey(key: string): () => void {
 		const token = crypto.randomUUID();
 		const started = processStartIdentity(process.pid);
@@ -369,13 +380,7 @@ export class WakeupStore {
 				"process_identity_unavailable",
 			);
 		this.db.transaction(() => {
-			const old = this.db
-				.query<{ pid: number; processStart: string | null }, [string]>(
-					"SELECT pid, processStart FROM leases WHERE key = ?",
-				)
-				.get(key);
-			const currentStart = old && processAlive(old.pid) ? processStartIdentity(old.pid) : undefined;
-			if (old && processAlive(old.pid) && (!old.processStart || !currentStart || currentStart === old.processStart))
+			if (this.isLeaseActive(key))
 				throw new CliError(
 					"A Yello wakeup bridge already owns this Codex task. Stop it before starting another.",
 					"codex_bridge_running",

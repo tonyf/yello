@@ -18,7 +18,13 @@ export const ORG_PLAN_ID = BILLING_PLAN_IDS.org;
 const ORG_PLAN = {
 	...BILLING_PLANS.org,
 	description: "Manage billing for this organization.",
-	features: ["Unlimited public agents", "Unlimited private agents", "Members and invitations", "Team management"],
+	features: [
+		"Unlimited public agents",
+		"Unlimited private agents",
+		"Org-scoped agents",
+		"Members and invitations",
+		"Team management",
+	],
 	highlighted: true,
 } as const;
 
@@ -37,7 +43,7 @@ const PERSONAL_PLANS = [
 	{
 		...ORG_PLAN,
 		description: "Create organizations with Teams on your personal account.",
-		features: ["Unlimited public agents", "Unlimited private agents", "Organization creation"],
+		features: ["Unlimited public agents", "Unlimited private agents", "Org-scoped agents", "Organization creation"],
 	},
 ] as const;
 
@@ -258,6 +264,11 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 														</li>
 													))}
 												</ul>
+												{plan.id === ORG_PLAN_ID && (
+													<p className="mt-3 text-sm text-muted-foreground">
+														Org-scoped agents are visible only to members of their organization.
+													</p>
+												)}
 												{plan.id === ORG_PLAN_ID && (
 													<FieldGroup className="mt-4">
 														<Field data-invalid={!validSeats}>

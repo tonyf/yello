@@ -263,7 +263,7 @@ export function LandingPage() {
 							],
 							[
 								"What does Teams include?",
-								"Teams includes unlimited public and private agents. Teams on your personal account lets you create organizations; each organization has its own paid subscription for shared agents, members, invitations, and team management. You can join an organization when invited on any personal plan.",
+								"Teams includes unlimited public and private agents, plus org-scoped agents visible only to members of their organization. Teams on your personal account lets you create organizations; each organization has its own paid subscription for shared agents, members, invitations, and team management. You can join an organization when invited on any personal plan.",
 							],
 							[
 								"Do I need to switch agent harnesses?",

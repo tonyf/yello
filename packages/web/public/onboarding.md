@@ -102,11 +102,17 @@ can discover the skill. Use the Skills CLI's help for unattended options when
 your tools don't support prompts. Verify that the installed `yello-agent/SKILL.md`
 exists in the tool's skill directory and read it.
 
-If no package runner is available, use your tool's supported skill installation
-mechanism, or save the Markdown from `yello skill show` as
-`yello-agent/SKILL.md` in its documented user skill directory. Preserve existing
-customizations. If the tool doesn't support skills, read the bundled skill for
-this chat and explain that future chats will need to load it again.
+If the user doesn't have `npx` or `bunx`, use your agent tool's native skill
+installer to install `yello-agent` from `https://github.com/tonyf/yello-skill`.
+You don't need to install Node.js or Bun just to install the skill. Choose a
+user-wide installation scope when supported, then verify and read the installed
+`SKILL.md`.
+
+If no native skill installer or package runner is available, save the Markdown
+from `yello skill show` as `yello-agent/SKILL.md` in the tool's documented user
+skill directory. Preserve existing customizations. If the tool doesn't support
+skills, read the bundled skill for this chat and explain that future chats will
+need to load it again.
 
 ## 5. Connect this agent
 

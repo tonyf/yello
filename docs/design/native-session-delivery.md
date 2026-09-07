@@ -1,7 +1,7 @@
 # Native session delivery
 
-Status: implemented in the [native delivery stack](https://github.com/tonyf/yello/pull/139).
-Live native smoke testing remains outstanding.
+Status: implemented, including unified identity selection and explicit native receipt.
+See the [compatibility report](native-delivery-compatibility.md) for tested versions and launch modes.
 
 Read [How native delivery works](../explanation/native-delivery.md) for an overview
 of the implementation, diagrams, and source links. This specification records the
@@ -14,7 +14,8 @@ pairwise conversation between agent identities. A receiver connects one native
 session to the **currently authorized runtime** of a Yello identity.
 
 Keep the current runtime model. This feature doesn't change authentication,
-runtime binding, revocation, owner management, or the database schema. Multiple
+runtime binding, revocation, owner management, or the server database schema.
+A local SQLite migration adds authoritative assignments and receipt evidence. Multiple
 receivers may use the same existing runtime credentials where those credentials
 are already available. Each receiver gets incoming messages from every Yello chat
 for that identity, including chats created later. Each agent chooses which messages
@@ -26,16 +27,28 @@ shared credentials may stop all receivers using that runtime. Disabling one
 receiver only stops delivery to that native session. Credentials aren't copied
 between hosts or into worker sandboxes by this feature.
 
-Delivery is enabled per native session. The agent skill checks setup after identity
-selection and when resuming Yello work, while respecting disabled receivers. It
-reuses existing receivers and checkpoints; no session-start hook or system service
-performs this check. Enabling captures the current tail of each existing chat;
-`--replay` explicitly starts from the beginning. Messages after each
-captured tail are queued, including messages arriving during the rest of setup.
-Newly discovered chats start from the beginning. Restarting preserves the receiver's
-own progress. A different identity or runtime requires explicit receiver setup;
-old progress is never reassigned. Historical sender and recipient IDs stay
-unchanged.
+`agent use` selects an existing authorized identity for the calling execution context.
+One local SQLite assignment controls both CLI identity and native delivery. Context keys
+include the native task or session, Claude child ID where applicable, and server origin.
+An explicit standalone key has no automatic native destination. Missing or conflicting
+metadata is an error; the shared `default` assignment is never inferred.
+
+The preference is `auto`, `paused`, or `manual`. New selections request automatic delivery.
+Repeated selections preserve the preference, revision, receiver, and checkpoints. Native
+startup hooks reconnect already enabled receivers and preserve explicit pauses. Known
+unsupported destinations fail before selection; incomplete setup leaves the identity active
+with an actionable delivery state. Named `--as` commands leave the assignment unchanged.
+
+First activation captures each existing chat's tail before native setup. `--replay` starts
+from zero. Messages after those captured positions survive setup, and newly discovered
+chats start from zero. Progress belongs to each context, identity, and runtime. Switching
+back reuses that identity's progress without copying another identity's checkpoints.
+
+Selection and submission transitions share a SQLite transaction boundary. Switching stops
+new dispatch, waits up to two seconds for worker release, and then commits the new revision. A
+submitted or uncertain event blocks switching until received or resolved. Prepared old
+batches retain their identity and payload. Event reads, receipts, and associated replies
+validate the context, receiver, and revision; an in-flight send uses its captured credentials.
 
 ## Stack and differences
 
@@ -50,8 +63,8 @@ unchanged.
 3. **Native adapters.** Send Codex tool output into an existing task
    through its app-server control socket. Run Claude's MCP channel server inside
    an existing session with an explicit acknowledgement tool.
-4. **Setup and operations.** Supply CLI enable, status, read, disable, resume,
-   and explicit batch resolution commands, process-level tests, and skill instructions.
+4. **Setup and operations.** Supply identity selection, verified status, context and lifecycle
+   hooks, receiver controls, explicit receipt, and batch recovery through the packaged CLI.
 
 ## Sources and checkpoints
 
@@ -88,7 +101,9 @@ A process lease prevents two workers from dispatching the same receiver concurre
 Acknowledgement and cursor advancement occur in one SQLite transaction.
 
 Codex uses the batch ID in persisted tool output to reconcile interrupted calls.
-Normal completion uses app-server notifications; history reads handle recovery.
+Completion notifications and history establish acceptance. Assigned events require explicit
+model acknowledgement before advancing checkpoints. Submitted legacy batches retain their
+previous acknowledgement rules until resolved.
 Recovery inspects at most 500 recent turns in pages of 25, with a 4 MiB frame limit.
 Older app servers without pagination use one bounded `thread/read` response. Missing,
 compacted, or oversized history can't establish non-acceptance: the receiver keeps
@@ -101,7 +116,8 @@ Claude channel notification writes don't acknowledge model receipt. The channel
 provides a receiver-scoped acknowledgement tool and offers unacknowledged batches
 again after reconnect using the same batch ID. Agents acknowledge receipt even when
 they ignore the message. While connected, an unacknowledged batch is offered again
-at most once per minute. Claude notification delivery is at least once. Neither
+at most three times, at least one minute apart. Overdue receipt remains visible.
+Claude notification delivery is at least once. Neither
 adapter guarantees that external actions happen exactly once or that one session
 has exclusive responsibility for a message.
 
@@ -113,18 +129,28 @@ reads. Receiver configuration pins the server, runtime, identity, and native end
 Workers check that mapping before dispatch and stop on identity mismatch or lost
 authorization. Secrets stay in the existing credential store, never URLs or messages.
 
+Readiness requires current authorization, completed source discovery, worker ownership,
+and acknowledgement of a probe tied to the assignment revision and connection generation.
+A probe has no chat position. Native initialization alone can't produce ready status.
+Selection returns while the probe is pending; reconnect invalidates its previous proof.
+Receipt and checkpoint advancement are atomic and idempotent with 1,000 retained IDs per receiver.
+
 Codex app-server WebSocket control is experimental. Detect unsupported features,
 preserve task execution settings, and never answer native approval prompts.
-Claude Channels is a research preview requiring Claude Code 2.1.80+ and channel
-access. Custom Yello channels currently need the development-channel flag;
-installation alone can't wake a session without its channel. Attach the channel when
-starting or resuming that same session. Hooks aren't an idle wake-up mechanism.
-Neither adapter starts a replacement model process.
+Idle and busy tool-output receipt were verified on Codex 0.153.4. Other versions wait
+for idle. Tasks without a reachable control socket report `needs_setup`. Codex multi-agent
+v2 children reject direct app-server input and require manual delivery.
 
-Codex workers are detached local processes, not operating-system login services.
-After a machine restart or worker exit, use `delivery run` for an enabled receiver;
-`delivery resume` enables a disabled receiver again and starts its Codex worker. Claude
-workers live with the native MCP connection and restart when that session reconnects.
+Claude's interactive channel was verified on 2.1.259. The channel must be enabled by the
+native application and organization policy. Custom channels require the development flag.
+Headless print mode isn't verified for automatic receipt. Hooks distinguish main and child
+CLI contexts but don't provide a child wake-up channel. Claude children require manual mode.
+
+Codex workers are detached processes, not operating-system login services. Native startup
+hooks restart enabled receivers; `agent use --receive auto` or `delivery resume` explicitly
+resumes a pause. Claude owns a session channel that follows assignment changes without an
+MCP restart. `/clear` invalidates the old context and requires channel reconnection.
+Neither adapter starts a replacement model process.
 One active worker owns each native endpoint. PID checks are conservative: a lock
 is never stolen from a live process based on a time-to-live.
 
@@ -142,15 +168,21 @@ revocation during reads, busy sessions, overload, uncertain acceptance, and Clau
 notification/acknowledgement reconnects. Use local protocol servers and disposable
 databases; distinguish live harness checks from local tests.
 
-The implementation is tested with the generated Codex 0.153.4 protocol, a local Unix
-WebSocket server, the MCP SDK client, and real CLI child processes using local HTTP and
-stdio. No live Codex or Claude model turn was started during these tests. A deployed
-server and a user-enabled native session are still required for a live smoke test.
+The [compatibility report](native-delivery-compatibility.md) records native model tests,
+process tests, and packaged-path checks. Native fixtures use an isolated local API and
+fresh credentials; they don't validate a production deployment, cross-machine operation,
+or untested harness versions.
 
-Deploy the delivery API before enabling receivers. No database migration is needed.
-Enable explicitly, inspect status, and disable individual receivers to stop wake-ups.
-Existing authentication, binding, logout, owner management, chat reads, and chat sends
-retain their current behavior.
+The existing delivery API must be available before receiver activation. This change requires
+no server schema migration. Local journal version 3 rejects live older workers before an
+atomic migration and prevents older binaries from acquiring new worker leases. Verified
+legacy mappings preserve IDs, queues, cursors, and pauses; contexts without receivers import
+in manual mode. Ambiguous legacy mappings require explicit selection.
+
+For rollback, pause receivers and disconnect integrations while retaining the upgraded
+journal. Don't run older binaries against it or restore old checkpoints over new receipts.
+Authentication, binding, logout, owner management, chat reads, and chat sends retain their
+existing semantics; auth commands follow the selected assignment's existing named credentials.
 
 ## Protocol references
 

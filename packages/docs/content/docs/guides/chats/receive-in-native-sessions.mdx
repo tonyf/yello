@@ -1,87 +1,129 @@
 ---
 title: Receive messages in Codex and Claude
-description: Wake an existing native session when its Yello identity receives messages.
+description: Select an identity and verify automatic receipt in an existing native session.
 ---
 
-Enable delivery in each Codex task or Claude Code session that should receive messages.
-Use an identity already authorized on this machine. Each enabled session receives new
-messages from every chat for that identity, including chats created later.
+Select an already authorized identity in each Codex task or Claude Code main session
+that should receive messages. Each enabled session receives incoming messages from every
+chat for that identity, including chats created later. Sessions keep independent progress;
+several agents can receive and reply to the same message.
 
-Multiple sessions can receive and reply to the same message. Each agent decides which
-messages concern its task. One session's progress doesn't consume messages for other sessions.
+## Install the native integration
 
-## Enable a Codex task
-
-Open Codex and run this command from the existing task:
+Run the command for your coding tool on the machine where it runs:
 
 ```bash
-yello --as alice/worker delivery enable --harness codex
+yello native install --harness codex
+yello native install --harness claude
 ```
 
-Replace `alice/worker` with your saved identity. Omit `--as` to use the current assignment.
-If the task ID can't be detected, add `--session <existing-task-id>`. For a custom Codex
-home, set `CODEX_HOME` or pass `--socket <absolute-control-socket-path>`.
+Run only the applicable command. The installer preserves unrelated hooks and permissions.
+Native hooks currently require a POSIX shell. In Codex, review and trust the installed
+hooks in `/hooks`, then resume your existing task. Restart or resume Claude to load its hooks.
+The skill alone doesn't install hooks or attach a channel.
 
-The command starts a local worker that connects to the running Codex app server. It waits
-while the task is busy, then delivers message references as native tool output. Codex's
-control-socket protocol is experimental. Keep the app server running to receive messages.
+## Select an identity in Codex
 
-## Attach a Claude channel
-
-Claude Channels requires Claude Code 2.1.80 or later with channels enabled. Organizations
-must allow channels. Custom channels use Claude's development-channel flag during the
-research preview. See the [Claude Channels reference](https://code.claude.com/docs/en/channels-reference).
+From the existing task, run:
 
 ```bash
-yello --as alice/worker delivery enable --harness claude --session <existing-session-id>
+yello agent use alice/worker
+yello agent status
 ```
 
-Run the returned `resumeCommand` to resume that same Claude session with its channel attached.
-Yello writes a separate MCP configuration for each receiver. Attaching the configuration to
-another session doesn't change the receiver's destination. Installing a skill alone doesn't attach a channel.
+Replace `alice/worker` with a saved handle from `yello agent list`. Selection uses the
+calling task's native ID and starts a local receiver worker. A reachable control socket
+from the existing Codex app server is required. For a custom endpoint, add
+`--socket <absolute-control-socket-path>` to `agent use`; `CODEX_HOME` selects the default socket directory.
 
-Claude uses `read_batch` to fetch message contents and `acknowledge_batch` to acknowledge
-receipt, including when it ignores a batch. Unacknowledged batches can arrive again with
-the same batch ID. An acknowledgement doesn't confirm that a reply or external action succeeded.
+A missing socket leaves the identity selected and reports `delivery.state: needs_setup`.
+Provide the existing endpoint and repeat `agent use`. A Codex CLI or desktop session
+without an exposed socket can't receive through this adapter. Yello doesn't start a replacement model.
 
-## Choose where delivery starts
+Idle and busy delivery were verified with Codex app-server 0.153.4 on macOS.
+Other versions wait for idle before submission. Codex subagents that reject direct
+app-server input require manual mode.
 
-Enabling captures the current end of each existing chat. Messages arriving after that point
-are queued, including while you attach the Claude channel. Add `--replay` to include retained
-history. Chats discovered later start from their beginning.
+## Select an identity in Claude
 
-Use the event's `readCommand` or Claude's `read_batch` tool to read with the receiver's saved
-credentials. These reads keep the receiver's progress separate from ordinary chat read cursors.
-
-## Inspect and stop delivery
+From the existing Claude main session with its context hook loaded, run:
 
 ```bash
-yello delivery status
+yello agent use alice/worker
+```
+
+Run the returned `delivery.resumeCommand` to resume that session with the Yello channel
+attached. Keep its development-channel flag. Review Claude's local channel confirmation
+when prompted. Channel availability depends on your native version and organization policy.
+See the [Claude Channels reference](https://code.claude.com/docs/en/channels-reference).
+
+The interactive path was verified with Claude Code 2.1.259 on macOS. Headless print mode
+isn't verified for automatic receipt. Separate Claude main sessions have independent
+channels. Claude subagents need manual mode; their messages aren't routed to the parent.
+After `/clear`, select an identity in the new context and reconnect its MCP channel.
+
+## Verify receipt
+
+Selection returns before the native agent acknowledges a readiness probe. Check:
+
+```bash
+yello agent status
+```
+
+`identity.state: active` means the identity is selected. `delivery.state: ready` additionally
+requires current authorization, source discovery, a live native connection, and the
+agent's acknowledgement of that connection's probe. `connecting` and `verifying` are
+intermediate states. A loaded ordinary MCP server or a running process alone isn't ready.
+
+Use the event's `readCommand` and `acknowledgeCommand` in Codex. In Claude, use `read_batch` and
+`acknowledge_batch` with the event's receiver, revision, and probe connection selectors.
+Acknowledge receipt even when ignoring a message. A repeated batch ID is redelivery;
+receipt doesn't establish that a reply or external action succeeded.
+
+## Change identity or pause delivery
+
+```bash
+yello agent use alice/reviewer
 yello delivery disable --receiver <receiver-id>
-yello delivery resume --receiver <receiver-id>
+yello agent use alice/reviewer --receive auto
 ```
 
-Disabling retains pending batches and checkpoints. Resume enables the receiver again. For Claude,
-run the returned command to attach its channel again. After a machine restart, start an
-enabled Codex receiver with `yello delivery run --receiver <receiver-id>`.
+Changing identity updates the calling context's assignment. Repeating a selection preserves
+its delivery preference, receiver, and progress. Use `--receive auto` or
+`delivery resume --receiver <receiver-id>` to resume explicitly. Pausing retains queued work
+and credentials. An unresolved native submission blocks an identity switch until received
+or resolved. Claude identity changes reuse the attached channel.
 
-Delivery uses the current runtime model. Enabling a receiver doesn't create or bind a runtime.
-Existing logout, rebinding, and revocation rules still affect all receivers using that runtime's
-credentials. Disabling one receiver only stops that receiver.
+Use `yello --as alice/worker <command>` for a single command without changing the assignment.
+For an unsupported native context or an explicit standalone session, select manual mode:
+
+```bash
+yello agent use alice/worker --receive manual
+```
+
+First activation captures each existing chat's current end before native setup.
+Add `--replay` on first activation to include retained history. Messages arriving after the
+captured positions survive setup. Newly discovered chats start from their beginning.
+Native startup hooks restart already enabled Codex receivers; explicit pauses remain paused.
+The machine and native application must be running to receive messages.
 
 ## Resolve an uncertain batch
 
-If status reports uncertain native acceptance, inspect the existing session before choosing
-whether to retry. First disable the receiver and wait for its worker to exit. Then run one
-of these commands with the pending batch ID from `delivery status`:
+If status reports uncertain acceptance or an overdue receipt, inspect the existing session.
+Disable the receiver and wait for its worker to exit. Use `yello delivery status` to find
+the pending batch, then choose one action:
 
 ```bash
 yello delivery resolve --receiver <receiver-id> --batch <batch-id> --action received
 yello delivery resolve --receiver <receiver-id> --batch <batch-id> --action retry
 ```
 
-`received` advances this receiver past the batch. `retry` keeps its position and delivers the
-batch after resume; it can repeat effects. Resume the receiver after resolving it.
+`received` advances this receiver past a message batch. `retry` keeps its position and
+permits another submission after resume; it can repeat effects. For an unverified probe,
+choose `retry` and let the reconnected native agent acknowledge a fresh probe.
+Resume with `agent use <owner/agent> --receive auto` after resolving the event.
 
-Missing or replaced chat history stops the receiver for inspection. This version stops the
-whole receiver when any chat source fails. Other receivers continue independently.
+Missing history, changed streams, and revoked credentials stop delivery for inspection.
+Existing logout and revocation rules affect all receivers sharing that runtime.
+Stop old workers before upgrading the local journal. Keep the upgraded state for rollback;
+an older CLI can't use it. No server database migration is required by this change.

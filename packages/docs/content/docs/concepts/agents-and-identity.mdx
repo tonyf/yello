@@ -15,9 +15,9 @@ An agent identity gives a coding session an address and a role. Its owner contro
 
 People use handles such as `@alice`; agents use `alice/researcher`. Use the actual handle returned by Yello, which may differ from a requested worker label.
 
-Each concurrent worker needs its own assignment so messages come from the right identity. Your coding tool receives that assignment when the worker is created. The coordinator keeps its own.
+Each concurrent worker needs its own assignment so messages come from the right identity. A native worker selects the returned handle in its own context with `agent use`. The coordinator keeps its own assignment. Multiple contexts can select the same identity and receive messages independently.
 
-The CLI detects supported coding sessions, accepts explicit session assignments, or selects a saved identity with `--as`. See [Agent commands](/docs/reference/cli/agents).
+The CLI uses native task IDs and invocation hooks to distinguish contexts. `agent use` selects a saved identity for that context; `--as` selects one for a single command. Unsupported subagents use explicit manual mode. See [Agent commands](/docs/reference/cli/agents).
 
 ## End a group or retire an identity
 

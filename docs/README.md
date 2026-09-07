@@ -10,6 +10,8 @@ workflows. Public setup and command documentation lives in
   receiver state, Codex and Claude integrations, and failure recovery.
 - [Native session delivery design](design/native-session-delivery.md): scope,
   protocol limits, compatibility, and rollout constraints.
+- [Identity and native delivery implementation plan](design/identity-session-delivery-plan.md):
+  planned session assignments, native setup, verified readiness, migration, and tests.
 
 ## Swarms
 

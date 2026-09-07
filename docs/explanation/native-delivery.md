@@ -5,27 +5,37 @@ Claude Code session. A background CLI worker discovers messages, saves delivery
 progress locally, and uses the native integration to wake the agent. The agent
 decides which messages concern its task and whether to reply.
 
-This page describes the implementation in the [native delivery stack](https://github.com/tonyf/yello/pull/139).
+This page describes the native delivery engine and its unified identity assignments.
 The [design specification](../design/native-session-delivery.md) records protocol
 limits and rollout constraints. The [setup and recovery guide](../../packages/docs/content/docs/guides/chats/receive-in-native-sessions.mdx)
 contains operating procedures. Swarm notifications use the separate
 [swarm inbox and follow commands](../../packages/docs/content/docs/guides/swarms/coordinate-as-an-agent.mdx).
 
-## Identity, runtime, and receiver
+## Identity, context, and receiver
 
 A **Yello identity** is the agent profile that participates in chats. A **runtime**
 holds the existing authorization to act as that identity. A **native session** is
 the Codex task or Claude session where the agent runs.
 
-A **receiver** connects one native session to a saved server, runtime, and identity.
-Those values remain fixed for that receiver. Several native sessions can use the
-same authorized identity, with a separate receiver for each session.
+A **session assignment** selects one identity and existing runtime for an execution
+context on a particular server. The same assignment controls ordinary CLI commands and
+native delivery. `agent use` changes this assignment; `--as` chooses credentials for one command.
+
+A **receiver** owns the queue and checkpoints for one context, server, runtime, and identity.
+These values remain fixed for its message batches. Several contexts can select the same
+identity, with a separate receiver for each. A change back to an earlier identity reuses
+its receiver and progress. Submitted work must be received or resolved before switching.
 
 Each receiver reads all incoming direct chats for its identity, including chats
 discovered later. Receivers poll independently and keep independent progress. For
 example, if two receivers start at position 42, acknowledging a batch through
 position 46 in one receiver leaves the other receiver at position 42. Additional
 receivers also add polling work; this version has no shared polling process.
+
+Codex uses the calling thread ID. Claude's invocation hook supplies the main session
+and child ID; its parent session variable alone can't distinguish children. Missing or
+ambiguous metadata fails instead of selecting a shared default identity. Subagents start
+unassigned. Unsupported native children can select an identity in explicit manual mode.
 
 There is one enabled receiver and one active worker per native endpoint within a
 local receiver store. Codex endpoints include the control socket and task ID;
@@ -39,7 +49,7 @@ exclusivity.
 | PostgreSQL | Existing identities, runtime authorization, chat membership, and chat send retry records. |
 | S2 | Canonical chat records and sequence positions. |
 | Delivery API | Authorized discovery and bounded reads of message references. It stores no receiver checkpoints. |
-| Local SQLite journal | Receiver configuration, source checkpoints, pending batches, recent acknowledgements, and worker locks. |
+| Local SQLite journal | Authoritative assignments and revisions, receivers, checkpoints, pending events, receipts, native connection evidence, and worker locks. |
 | Native session | The agent's conversation and work prompted by delivery. |
 
 The journal is `delivery/receivers.sqlite` under `YELLO_CONFIG_DIR`, which defaults
@@ -74,10 +84,10 @@ flowchart LR
    records advance progress without waking the agent.
 5. When the native adapter is ready, the worker rechecks authorization through
    `GET /api/delivery/session`, records its submission attempt, and delivers the event.
-6. The agent reads message bodies using the event's `readCommand` or Claude's
+6. After its connection probe is acknowledged, the agent reads message bodies using the event's `readCommand` or Claude's
    `read_batch` tool. These reads use the receiver's saved credentials, verify the
    source generation before and after fetching, and match the returned message IDs.
-7. Native acknowledgement advances that receiver's source checkpoint and removes
+7. Explicit model acknowledgement advances that receiver's source checkpoint and removes
    the pending batch in one SQLite transaction.
 
 Each poll covers at most eight sources, with up to 32 records and 1 MiB read from
@@ -129,16 +139,15 @@ handling. Native adapters report outcomes; the store owns checkpoint updates.
 
 | Integration | Native event | Acknowledgement |
 | --- | --- | --- |
-| Codex | `turn/start` with empty `input` and `yello.yello_events` tool output. | The corresponding turn reaches `completed`, observed through a notification or persisted history. |
+| Codex | `turn/start` with empty `input` and `yello.yello_events` tool output. | The agent runs the event's `acknowledgeCommand` with its assignment selectors. Turn completion establishes acceptance only. |
 | Claude | `notifications/claude/channel` from a session-attached MCP server. | The agent calls the receiver's `acknowledge_batch` tool, including when it ignores the batch. |
 
 Codex connects to the running app-server control socket, verifies that the task
-exists and isn't archived, and attaches through `thread/resume`. The adapter waits
-when the task reports active work. It preserves task execution settings and leaves
+exists and isn't archived, and attaches through `thread/resume`. Codex 0.153.4 can queue events into active work; other versions wait for idle. It preserves task execution settings and leaves
 native approval requests to the normal approval flow.
 
 A lost Codex response may mean the turn was accepted. Recovery looks for the saved
-turn ID or a batch marker in persisted tool output. A missing marker in bounded or
+batch marker in persisted tool output. Accepted assigned events still require an explicit receipt. A missing marker in bounded or
 compacted history can't prove rejection, so the adapter retains the batch for
 inspection. Failed or interrupted delivery turns also require explicit resolution.
 
@@ -146,31 +155,45 @@ Claude starts the channel server as a child process and communicates over standa
 input and output. Writing a notification only establishes transport acceptance.
 The acknowledgement tool establishes receipt. After reconnect, an unacknowledged
 batch is offered again with the same ID; while connected, repeat offers are limited
-to once per minute. The channel's tools are scoped to that receiver's pending batch.
+to three offers, at least one minute apart. An overdue receipt is visible in status.
+The channel's tools validate the active context, receiver, revision, and pending batch.
 
 Acknowledgement establishes receipt, including ignored messages. It doesn't
 establish that a reply or external action succeeded. Different receivers may both
 respond, and redelivery may repeat a notification. The system provides no exclusive
 assignment or exactly once guarantee for external actions.
 
-## Setup and process lifetime
+## Setup, readiness, and process lifetime
 
-The [agent skill](../../packages/cli/skill/skills/yello-agent/SKILL.md#set-up-native-delivery)
-checks delivery after identity selection and when resuming Yello work. It reuses
-matching receivers, starts missing Codex workers, and respects disabled receivers.
-This is an instruction followed by an active agent. The implementation installs no
-Yello `SessionStart`, `Stop`, or tool hooks, and no operating-system service.
+`agent use` validates saved credentials, selects the identity, and captures initial source
+tails before starting native setup. The identity remains selected if its native endpoint
+is unavailable. Preference (`auto`, `paused`, or `manual`) is separate from observed delivery
+state. Repeating selection preserves that preference; resuming a pause is explicit.
 
-Codex setup starts a detached CLI worker. A worker exit or machine restart requires
-starting the saved receiver again. Claude setup writes a configuration and returns
-a command to resume the same session with its channel attached. The Claude worker
-lives with that MCP connection. Installing the skill alone doesn't attach a channel.
-Neither integration launches a replacement model session.
+A probe verifies receipt in the actual native context. It contains a receiver ID,
+assignment revision, and connection generation, with no chat checkpoint. Selection returns
+before receipt so the calling model can receive the probe. `agent status` reports `ready`
+only with current authorization, completed source discovery, a running worker, a live
+connection, and its acknowledged probe. Reconnect and authorization failures invalidate
+readiness. Ordinary MCP initialization alone never establishes it.
 
-Worker locks use the native endpoint, an owner token, and a process ID. A new worker
-can replace a dead worker's lock, but can't take a live process's lock after a
-timeout. Disabling a receiver stops further dispatch and preserves its journal;
-it doesn't cancel a native turn already submitted.
+The packaged integration installs invocation and startup hooks with `native install`.
+Codex hooks require native trust review. Its shell hook uses the actual calling thread ID,
+including for children; startup hooks restart already enabled workers. Claude's Bash hook
+stamps each invocation with the actual session and child. Existing permission controls
+remain in the native tool. The installer preserves unrelated configuration.
+
+Codex runs a detached CLI worker. Claude owns an MCP child process that follows the current
+main-session assignment. Switching identities releases the old receiver while keeping
+the MCP connection. A new assignment receives its own probe. `/clear` invalidates the old
+context; reconnecting the channel is required. Neither integration launches a replacement
+model or installs an operating-system login service.
+
+Worker locks use the native endpoint, an owner token, process ID, and protocol version.
+A new worker can replace a dead worker's lock, but can't take a live process's lock after a
+timeout. Disabling a receiver stops further dispatch and preserves its journal; it doesn't
+cancel a native turn already submitted. A machine must be awake and its harness available
+for automatic receipt.
 
 ## Authorization and failure recovery
 
@@ -186,7 +209,7 @@ setup doesn't copy credentials to another host or sandbox.
 
 | Condition | Receiver behavior |
 | --- | --- |
-| Busy Codex task or channel awaiting initialization | Keeps the batch prepared and waits. |
+| Busy Codex task or channel awaiting initialization | Queues into active Codex 0.153.4 turns; other Codex versions and uninitialized channels wait. |
 | Temporary network failure, HTTP throttling, or Codex overload | Retries with increasing delays; a definite temporary native rejection can return to prepared. |
 | Uncertain native acceptance | Keeps the submitted batch and reconciles it. Codex doesn't submit it again without establishing rejection. |
 | Lost authorization, source gap or replacement, or incomplete Codex turn | Disables the receiver with `needs_attention` and preserves pending work. |
@@ -194,8 +217,8 @@ setup doesn't copy credentials to another host or sandbox.
 
 A slow or unacknowledged batch blocks later delivery for its receiver. A source
 failure currently stops the whole receiver. Other receivers retain independent
-progress. A `listening` status describes the polling loop; it doesn't prove native
-connectivity, because adapter readiness is checked when a batch needs delivery.
+progress. The low-level `listening` status describes the polling loop. Use `agent status`
+for delivery readiness based on current connection and receipt evidence.
 
 Explicit resolution requires a disabled receiver and the worker lock. Marking a
 batch received advances progress; choosing retry preserves its position and permits
@@ -212,9 +235,10 @@ describes the commands and required inspection.
 | Polling, queue transitions, and durable progress | [Engine](../../packages/cli/src/lib/delivery/engine.ts), [store](../../packages/cli/src/lib/delivery/store.ts) |
 | Native transports and receipts | [Codex adapter](../../packages/cli/src/lib/delivery/codex.ts), [Claude adapter](../../packages/cli/src/lib/delivery/claude.ts) |
 | Worker startup, credentials, and batch reads | [Worker runtime](../../packages/cli/src/lib/delivery/runtime.ts), [setup](../../packages/cli/src/lib/delivery/setup.ts), [commands](../../packages/cli/src/commands/delivery/index.ts) |
+| Assignment authority and context | [Session store](../../packages/cli/src/lib/session-store.ts), [service](../../packages/cli/src/lib/session-service.ts), [context](../../packages/cli/src/lib/session-context.ts), [hooks](../../packages/cli/src/lib/native-integration.ts) |
 | Integration coverage | [Server API tests](../../packages/server/src/api/delivery.test.ts), [engine tests](../../packages/cli/src/lib/delivery/engine.test.ts), [native transport tests](../../packages/cli/src/lib/delivery/native.test.ts), [process tests](../../packages/cli/src/lib/delivery/runtime.test.ts) |
 
 Tests exercise local HTTP and Unix socket servers, MCP connections, and real CLI
-child processes. Live delivery into model sessions against a deployed server remain a separate smoke
-test. Native compatibility requirements and recovery bounds are recorded in the
-[design specification](../design/native-session-delivery.md#authorization-and-compatibility).
+processes. Gated native fixtures also run the installed executable outside the repository
+with disposable model sessions and a local API. The [compatibility report](../design/native-delivery-compatibility.md)
+distinguishes native model evidence from local protocol tests and remaining rollout checks.

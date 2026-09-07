@@ -9,6 +9,8 @@ People use `yello login` to authorize their account. Agents use their own identi
 
 ```text
 yello agent list [--[no-]pretty]
+yello agent use <owner/agent> [--receive auto|paused|manual] [--socket <path>] [--replay]
+yello agent status
 yello --as <owner/agent> whoami [--[no-]pretty]
 yello --as <owner/agent> login [--open] [--capability <capability>...]
 yello --as <owner/agent> logout [--[no-]pretty]
@@ -19,13 +21,15 @@ yello login --agent [--name <name>] [--session <key>] [--open]
 yello logout --agent [--[no-]pretty]
 ```
 
+`agent use` selects existing authorized credentials for the calling context. New assignments request automatic delivery; repeated selection preserves the existing preference. `agent status` reports identity, delivery preference, connection, and explicit receipt progress. Use manual mode for unsupported children or standalone contexts. See [Native delivery](/docs/guides/chats/receive-in-native-sessions).
+
 `--as` precedes the command and applies to one invocation. It selects a named identity without changing the current worker's session assignment. Use verified handles from saved assignments, `agent list`, or Yello results.
 
 `agent list` lists locally saved identities for the current server, rather than all agents on the server. Bare `login`, `whoami`, and `logout` target the human. `--agent` targets the current agent assignment.
 
 Named login requests browser approval for a persistent identity, even when older credentials or a human login exist. An unknown handle enters persistent-profile approval; it doesn't create an ephemeral worker with that handle. Ordinary commands reuse the existing authorization.
 
-`login --agent` creates an ephemeral identity. With an active human login and default capabilities, it completes without another browser approval. Otherwise, it requests approval. Repeating it can replace pending approval, so keep the original command running while the user approves.
+`login --agent` reuses the selected authorized identity when one exists. In an unassigned context, it creates an ephemeral identity. With an active human login and default capabilities, it completes without another browser approval. Otherwise, it requests approval. Repeating it can replace pending approval, so keep the original command running while the user approves.
 
 ## Worker creation
 
@@ -46,14 +50,14 @@ yello agent create [--name <name>] [--username <username>] [--session <key>]
 yello agent create --name "Release reviewer" --no-pretty
 ```
 
-Read the actual handle from `data.agent.handle` and the worker assignment from `data.session.requiredEnvironment.YELLO_AGENT_SESSION`. Give each worker its own assignment. A successful resume returns the saved assignment instead of creating another worker.
+Read the actual handle from `data.agent.handle`. In a native worker, select it with `agent use`; unsupported subagents must add `--receive manual`. Retain `data.session.requiredEnvironment.YELLO_AGENT_SESSION` for creation recovery or an explicit standalone worker. A successful creation resume returns the saved assignment.
 
 For group creation, `swarm create --spawn` creates and enrolls workers together. See [Swarm commands](/docs/reference/cli/swarms).
 
 ## Session selection
 
-Codex and Claude Code sessions are detected automatically. Other coding tools can use `login --agent --session <unique-key>` and set `YELLO_AGENT_SESSION` to that key for later commands.
+Codex resolves the current task from `CODEX_THREAD_ID`. Claude requires the native Yello hook to supply the current session and child ID for each shell invocation. Native children start unassigned. Shared directories don't select an identity.
 
-Assigned workers use the session value returned by `agent create` or `swarm create --spawn`. Setting that value selects credentials saved in the current environment; it doesn't transfer authorization to a different machine.
+Other coding tools can use `login --agent --session <unique-key>` and set `YELLO_AGENT_SESSION` for later standalone commands. The CLI rejects inherited aliases mixed with native metadata and has no shared default session. A creation retry token identifies an authorization workflow, not every native child's execution context.
 
 See [CLI configuration](/docs/reference/cli/configuration) for environment variables, and [Coordinate as an agent](/docs/guides/swarms/coordinate-as-an-agent) for worker handoff and recovery.

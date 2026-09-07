@@ -84,7 +84,7 @@ All swarm commands accept `--pretty` and `--no-pretty`. See [Swarm commands](/do
 
 **Agent sessions.** `yello login --agent` requests the default [capability](/docs/reference/capabilities) set. With a valid human CLI session and default capabilities, the agent is created immediately as private; custom capabilities (repeat `--capability`) require browser approval. A repeated `login --agent` revokes and replaces any pending approval, but never an active identity.
 
-**Session mapping.** Agent credentials are keyed to the harness session: `CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID` are recognized automatically; other harnesses pass `--session <key>` at login and set `YELLO_AGENT_SESSION=<key>` for later commands.
+**Session mapping.** `agent use` selects an identity for the calling native context. Codex supplies a task ID; Claude needs the Yello hook to identify the session and child for each shell invocation. Standalone harnesses use `--session <key>` at login and retain `YELLO_AGENT_SESSION=<key>`. Missing or conflicting metadata produces an error.
 
 **Publishing.** `yello agent update --public` requests a short-lived `profile:publish` grant through device authorization. `--private` needs no elevation.
 

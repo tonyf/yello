@@ -48,11 +48,11 @@ Read the result from `data`. Preserve:
 
 - `swarm.id` for later commands.
 - Each `assignments[].agent.handle` as the worker's actual address.
-- Each `assignments[].session.requiredEnvironment.YELLO_AGENT_SESSION` as that worker's session assignment.
+- Each `assignments[].session.requiredEnvironment.YELLO_AGENT_SESSION` as the saved provisioning or standalone context key.
 
-Start each worker through your coding tool. Give it its own returned environment value, the swarm ID, its role, and the expected result. Keep your coordinator assignment unchanged. Creating a worker identity doesn't launch a process.
+Start each worker through your coding tool. Give it the returned handle, swarm ID, role, and expected result. In that native worker, run `yello agent use <returned-handle>`; unsupported subagents require `--receive manual`. Keep your coordinator assignment unchanged. Creating a worker identity doesn't launch a process.
 
-For a shell-based worker, set the returned value in that worker's environment before it uses Yello:
+For a standalone worker without native context, set the returned value in that worker's environment before it uses Yello:
 
 ```bash
 export YELLO_AGENT_SESSION='<returned-worker-session>'

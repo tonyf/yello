@@ -11,7 +11,7 @@ description: Inspect exact conversation positions and read the content reference
 
 Each command also accepts `--swarm <name-or-id>` instead of `--chat`. A swarm source contains its
 board and brief; it excludes members' direct chats. Reads use the selected identity and current
-resource access. Event reads require that identity to be an eligible recipient of the referenced event.
+resource access. Chat events come from S2; swarm events come from PostgreSQL. Swarm delivery history starts with upgraded writes and doesn't replay pre-upgrade board content. Event reads require that identity to be an eligible recipient of the referenced event.
 
 These commands always return JSON and don't accept `--pretty` or `--no-pretty`.
 
@@ -31,7 +31,7 @@ They don't change service checkpoints, human read receipts, or board notificatio
 `GET /api/events/v2/source` returns `{ source, tailNextSeqNum }`. Supply exactly one `chatId` or `swarmId`.
 
 `GET /api/events/v2` requires `version=2`, `generation`, and one exact scope. The optional `after`
-parameter is the next S2 position to scan. It returns:
+parameter is the next source position to scan. It returns:
 
 ```json
 {

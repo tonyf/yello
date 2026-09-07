@@ -48,7 +48,7 @@ journal in the SQLite `legacy_bindings` table and replaces the active binding wi
 Old binaries reject the replacement. A failed remote reservation leaves it disabled; `service enable`
 retries with the same credential and requested position.
 
-Migration never converts a PostgreSQL cursor into an S2 position. `status` lists routes requiring
+Migration never converts a PostgreSQL cursor into a v2 source position. `status` lists routes requiring
 migration without exposing credentials. See [Migrate a legacy route](/docs/guides/event-service#migrate-a-legacy-route).
 
 Invalid saved routes are excluded from delivery and listed in `status.invalidRoutes`. Their raw configuration and journal stay intact for repair; valid routes continue running. Installed and detached daemons write startup output to `service/service.log` inside the Yello config directory.

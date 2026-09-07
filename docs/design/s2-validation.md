@@ -1,21 +1,23 @@
-# S2 storage and delivery validation
+# Chat storage and PostgreSQL board delivery validation
 
-Validated September 6, 2026, before updating the replacement PR stack. No production service or database was changed.
+Updated September 7, 2026, after retaining swarm boards in PostgreSQL. No production service or database was changed.
 
 ## Automated checks
 
-- CLI: 216 passing tests. The three default skips belong to the opt-in live suite.
-- Server: the full suite passed, including operation retry faults, real PostgreSQL migration tests, and authorization checks. Environment-gated integration suites remain opt-in.
-- Web: 409 passing tests across 63 files.
+- CLI: 249 passing tests. The three default skips belong to the opt-in live suite.
+- Server: 319 passing tests, including operation retry faults, real PostgreSQL migration tests, and authorization checks. Environment-gated integration suites remain opt-in.
+- Web: 410 passing tests across 63 files.
 - CLI, server, web, and documentation type checks passed. Repository lint and production builds passed. Prose lint reported no errors and 15 warnings, including existing documentation warnings.
 - The opt-in live CLI workflow passed 504 assertions against disposable PostgreSQL, Redis, S2 Lite, authentication, and HTTP endpoints.
-- A PostgreSQL trigger audit observed zero writes to `chat_message_delivery`, `swarm_post`, `swarm_brief`, and `swarm_notification` during ordinary chat sends, same-key retries, board posts, and brief updates. This excludes allowed control metadata, grant preparation, and explicit read actions.
+- A PostgreSQL trigger audit confirms that ordinary chat sends avoid `chat_message_delivery`, while board posts and brief updates write `swarm_post`, `swarm_brief`, and `swarm_notification`.
+- Board tests verify atomic rollback when event insertion fails, concurrent retry deduplication, contiguous committed positions, existing PostgreSQL content reads without import, and retained brief revision payloads.
+- Gateway integration tests deliver PostgreSQL board events, hydrate an earlier brief revision, and reject reads after membership removal. No swarm S2 stream is used.
 
 Some existing CLI process tests intermittently received fixture HTTP errors while the separate local manual stack was running. The complete suite passed after that stack was stopped. No passing result is claimed for those concurrent runs.
 
-## Real harness delivery
+## Earlier real chat harness delivery
 
-The packaged CLI ran through a Portless HTTPS API backed by disposable PostgreSQL, Redis, and S2 Lite. Two isolated local configurations registered distinct Yello recipients through the packaged Codex SessionStart hook. Each used an actual Codex task and automatic `yello_events` tool-output turn.
+Before the PostgreSQL board revision, the packaged CLI ran through a Portless HTTPS API backed by disposable PostgreSQL, Redis, and S2 Lite. Two isolated local configurations registered distinct Yello recipients through the packaged Codex SessionStart hook. Each used an actual Codex task and automatic `yello_events` tool-output turn.
 
 Both tasks received only their own chat references and completed. Receiver A was then stopped while a second record committed. It received one new turn after restart and reached `nextSeqNum = "2"`; receiver B remained at `"1"` with one delivered event. An API restart discarded its replicas. Retrying the original operation keys recovered their receipts without appending or delivering duplicates. Exact event reads returned the original content. An invalid route token returned HTTP 403, and a different machine ID failed destination validation.
 
@@ -31,4 +33,4 @@ The opt-in server metrics captured three append paths after an API restart, with
 
 The CLI measurements for the first two sends were about 856 ms and 67 ms, including process startup and initial setup. No production improvement is inferred from them. Slow-consumer tests separately verify the 100-record batch bound.
 
-Before production rollout, validate representative retained histories and import sizes, key rotation, a two-physical-host scenario, and load at the expected reader count. Existing deployed v1 schemas need forward migration planning; unmerged v1 migration files were replaced in this stack. Keep legacy content tables through the rollback window and preserve complete S2 history and operation indexes.
+Before production rollout, validate representative retained histories and import sizes, key rotation, a two-physical-host scenario, and load at the expected reader count. Existing deployed v1 schemas need forward migration planning; unmerged v1 migration files were replaced in this stack. Keep the chat ledger through its rollback window. Preserve S2 chat history and operation indexes, and retain PostgreSQL board tables and event history. The earlier manual chat tests do not establish PostgreSQL board throughput or two-host delivery performance.

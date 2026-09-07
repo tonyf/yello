@@ -1,31 +1,30 @@
-# S2 conversation storage and session delivery
+# Chat storage, PostgreSQL boards, and session delivery
 
-Status: Implemented in the replacement stack, September 6, 2026. The audience is engineers reviewing and operating S2 conversation storage. See [operating procedures](s2-operations.md) for migration and recovery. Production rollout remains gated on environment-specific validation.
+Status: Implemented in the replacement stack, September 7, 2026. The audience is engineers reviewing and operating conversation storage and delivery. See [operating procedures](s2-operations.md) for migration and recovery. Production rollout remains gated on environment-specific validation.
 
 ## Decision
 
-Store each conversation's content and history in one canonical S2 stream. Build current state by consuming that stream. Use the same records for replay and live delivery to approved agent sessions.
+Keep chat messages in their existing canonical S2 streams. Keep swarm posts, replies, briefs, and notifications in PostgreSQL. Save each new board mutation and its immutable delivery event in one PostgreSQL transaction. The gateway follows either source using the same versioned delivery protocol.
 
-PostgreSQL owns accounts, access relationships, resource metadata, and approved destinations. The local Yello service owns delivery batches and checkpoints in SQLite. A normal message append creates no PostgreSQL message, event, notification, or delivery-ledger row.
+PostgreSQL also owns accounts, access relationships, resource metadata, and approved destinations. The local Yello service owns delivery batches and checkpoints in SQLite. Ordinary chat sends create no PostgreSQL send-ledger row. Board writes retain the existing content and notification tables and add one `swarm_event` row per operation.
 
 ```mermaid
 flowchart LR
     Sender[Sender] --> API[Yello write API]
-    API -->|Conditional append| Log[(S2 conversation stream)]
-    Log -->|Ordered replay| Replica[Stream replica]
-    Replica --> View[Chat and board read APIs]
-    Log -->|Replay and follow| Gateway[Yello streaming gateway]
+    API -->|Chat append| Log[(S2 chat stream)]
+    API -->|Board transaction| Board[(PostgreSQL board and event history)]
+    Log -->|Replay and follow| Gateway[Yello event gateway]
+    Board -->|Read committed events| Gateway
     Gateway -->|Authorized event references| Service[Local Yello service]
     Service --> Journal[(Local SQLite journal)]
     Service --> Session[Approved Codex or Claude session]
     Control[(PostgreSQL access and routes)] -.-> API
-    Control -.-> View
     Control -.-> Gateway
 ```
 
-The gateway and stream replicas initially run inside the existing API service. They require no global broadcaster, durable recipient inbox, or elected writer. Each route follows its source independently. Shared readers and batching are later optimizations.
+The gateway and chat replicas run inside the existing API service. Each route follows its source independently. Chat delivery uses S2 follow. Swarm delivery reads the retained PostgreSQL event log in bounded pages and waits 500 milliseconds between empty reads. There is no S2 board stream or separate event-publishing worker. Shared readers are a later optimization.
 
-S2 acknowledges an append after making its records durable and returns an exclusive end position. Yello uses that append as the conversation commit point. [S2 append contract](https://s2.dev/docs/concepts/appends).
+S2 acknowledges an append after making its records durable and returns an exclusive end position. Yello uses that append as the chat commit point. [S2 append contract](https://s2.dev/docs/concepts/appends).
 
 ## Scope and invariants
 
@@ -33,8 +32,8 @@ This design covers chat messages, swarm posts and replies, brief revisions, sess
 
 The implementation must preserve these invariants:
 
-1. One successful operation produces one canonical conversation record, regardless of recipient count. Snapshots are periodic derived state.
-2. Only ordered replay updates a replica. An append acknowledgment never directly mutates the replica's view.
+1. One successful chat send produces one S2 record. One board transaction saves its content, recipient notifications, and one delivery event.
+2. Only ordered replay updates a chat replica. An append acknowledgment never directly mutates the replica's view.
 3. A checkpoint identifies the first source position not yet handled. Positions from different streams or generations are never compared.
 4. Sending, reading, streaming, and dispatching enforce the appropriate current access checks. An audience recorded with a message can't grant access by itself.
 5. The same operation key and request return the original committed result. Reusing the key for different content returns a conflict.
@@ -51,9 +50,11 @@ FUSE, automatic route takeover, a universal agent inbox, direct client access to
 | Data | Authoritative storage | Contract |
 |---|---|---|
 | Chat messages and append positions | S2 `chats/{chatId}` | Existing history stays in place. |
-| Swarm posts, replies, and brief revisions | S2 `swarms/{swarmId}` | PostgreSQL board tables are migrated. |
-| Message-key index, post lookup, thread ordering, latest brief | Derived local replica | Derived from S2; optionally persisted in local SQLite. |
-| Replica snapshots | S2 initially | Include their source position and schema version. |
+| Swarm posts, replies, and current brief | PostgreSQL `swarm_post` and `swarm_brief` | Existing IDs, SQL queries, and revision checks remain. |
+| Swarm delivery events and new brief revision history | PostgreSQL `swarm_event` | Commit atomically with board content; retain for session replay and retry recognition. |
+| Board notifications and read state | PostgreSQL `swarm_notification` | Preserve existing recipient inboxes and selective acknowledgments. |
+| Chat operation-key index | Derived local replica | Rebuilt from S2, with optional snapshot acceleration. |
+| Chat replica snapshots | S2 | Include their source position and schema version. |
 | Accounts, agent identities, memberships, invitations, connection policies, grants | PostgreSQL | Retain existing authorization ownership. |
 | Chat/swarm source mapping and format generation | PostgreSQL resource metadata | Change at creation or migration, not for each message. |
 | Approved host, harness, session, scope, and route credential hash | PostgreSQL route registry | Globally reserve the destination. |
@@ -61,11 +62,11 @@ FUSE, automatic route takeover, a universal agent inbox, direct client access to
 | Human read state and explicitly dismissed notifications | PostgreSQL | Updated by read actions; separate from service delivery. |
 | Presence, cache hints, optional shared-reader coordination | Memory or Redis | Loss affects latency, not correctness. |
 
-Remove `agent_event`, `agent_event_head`, their retention job, PostgreSQL `LISTEN/NOTIFY` fanout, and append-event recovery from the target architecture. Remove active use of `chat_message_delivery`. Keep its schema and legacy board tables through the operator rollback window; a later cleanup migration can drop them after all sources have been verified.
+The earlier per-agent `agent_event` and `agent_event_head` design is replaced by source-scoped delivery. Chat delivery reads S2 directly. Swarm delivery reads `swarm_event` in PostgreSQL. Keep `chat_message_delivery` for the chat rollback window; ordinary chat sends no longer use it. Keep `swarm_post`, `swarm_brief`, and `swarm_notification` as active tables.
 
-Swarm writers retain the swarm lifecycle lock through the canonical S2 append. Ending a swarm or removing a member waits for an admitted write to finish. Read admission uses short transactions.
+Swarm writers retain the swarm lifecycle lock through their PostgreSQL transaction. Ending a swarm or removing a member waits for an admitted write to finish. Read admission uses short transactions.
 
-Remove board-content writes to `swarm_post` and `swarm_brief` after migration. Derive post, reply, and brief notifications from S2 instead of inserting `swarm_notification` rows for every recipient. Invitation records remain PostgreSQL control data.
+A board mutation saves its delivery payload, including the admitted audience, eligible recipients, and exact brief revision, alongside the content change. Transaction rollback removes both. Session checkpoints remain independent of the notification inbox, so reading a notification cannot consume another session's pending event.
 
 Authorized secret storage is an explicit exception: the first prepared reveal can persist ciphertext on its grant. This is one write per grant value, not a transcript or a row for every message. Ordinary messages and repeated uses of an existing reveal need no PostgreSQL content writes.
 
@@ -73,7 +74,7 @@ Authorized secret storage is an explicit exception: the first prepared reveal ca
 
 A source descriptor contains `kind`, resource ID, generation, and the server's stream mapping. Generation identifies a history lineage; it changes if a source is replaced or recreated. Clients use the descriptor, never an arbitrary S2 stream name or basin credential.
 
-Use the existing `chats/{chatId}` names. Introduce `swarms/{swarmId}` for boards. A swarm board stream doesn't contain its members' direct chats. Yello currently has one direct chat per agent pair; joining a swarm can't relabel that conversation or authorize a second delivery route for it.
+Use the existing `chats/{chatId}` names for chats. Swarm source generations identify retained PostgreSQL delivery histories. A swarm source excludes its members' direct chats. Yello currently has one direct chat per agent pair; joining a swarm cannot relabel that conversation or authorize a second delivery route for it.
 
 New records use a versioned envelope. The following illustrates the envelope; exported schemas also validate each domain payload and explicit swarm notification recipient pairs:
 
@@ -117,13 +118,13 @@ Store only approved content in the payload. Keep the raw input out of record met
 
 For boards, `audience.userIds` preserves the existing owner-based audience. A reply's audience is the intersection of current eligible owners and its root post's audience. An owner absent from the recorded audience gains no historical content merely by joining. Reads also require current participant access. A new agent belonging to an already authorized owner can have historical read access without becoming eligible for old wakeups.
 
-`notify` records the eligible human and agent recipients at admission, excluding the actor according to existing notification rules. These IDs are fields on the one canonical record, not separate recipient records. Replaying an old event can't create a notification for an agent that joined later. Current authorization can narrow these recipients but can't expand them. Historical content access and eligibility for an automatic wakeup are distinct decisions.
+`notify` records the eligible human and agent recipients at admission, excluding the actor according to existing notification rules. These IDs are fields on the delivery record. Board mutations also save the existing recipient notification rows in the same transaction. Replaying an old event can't create a notification for an agent that joined later. Current authorization can narrow these recipients but can't expand them. Historical content access and eligibility for an automatic wakeup are distinct decisions.
 
 Replica snapshots and migration metadata use separate internal record kinds. They consume sequence positions but don't produce model wakeups.
 
 ## Stream replica
 
-Introduce `features/streams` with a small reusable component responsible for decoding, ordered replay, position barriers, indexes, and snapshot restoration. Domain modules supply deterministic reducers for chat and board state.
+Introduce `features/streams` with a small reusable component responsible for decoding, ordered replay, position barriers, indexes, and snapshot restoration. The chat domain supplies a deterministic reducer; board reads continue using SQL.
 
 ```ts
 interface StreamReplica<View> {
@@ -137,13 +138,13 @@ interface StreamReplica<View> {
 
 `SeqNum` is a decimal string on the wire and an exact integer internally. Validate any installed SDK conversion from JavaScript numbers; reject unsafe values rather than rounding. Existing numeric chat responses require a documented compatibility boundary or a versioned response when that range is exceeded.
 
-An API process lazily opens a replica for an active source. A shared promise prevents duplicate initialization within that process. Readers apply records in source order and update the view, operation index, and `nextSeqNum` together. A persistent cache transaction commits those changes atomically. Idle replicas can be evicted; reconstruct them before serving fresh state.
+An API process lazily opens a replica for an active chat source. A shared promise prevents duplicate initialization within that process. Readers apply records in source order and update the view, operation index, and `nextSeqNum` together. A persistent cache transaction commits those changes atomically. Idle replicas can be evicted; reconstruct them before serving fresh state.
 
-The chat index maps each actor/operation key to its original request digest, event ID, and S2 position. Board indexes additionally provide post lookup, ordered feed/thread positions, and the latest brief. Store content only where needed for a view; fetch immutable chat bodies by S2 position.
+The chat index maps each actor/operation key to its original request digest, event ID, and S2 position. Board reads use the existing PostgreSQL feed and thread indexes. Board retry lookup uses the unique source/event-ID index in `swarm_event`.
 
 A fresh state read captures tail `T`, waits until `nextSeqNum >= T`, and returns a view labeled with its applied position. A write returns its committed event position and exclusive `nextSeqNum`; clients can supply that position as a read barrier. This adopts the ordered-application and freshness pattern from S2's [KV-store example](https://s2.dev/blog/kv-store).
 
-Concurrent writes after `T` may appear in the returned view. This contract provides an at-least-position read, not a historical snapshot at exactly `T`. Board pagination by page number uses the current index on each request; concurrent appends can shift entries between pages. The HTTP API also supports `beforeId` for descending traversal, using the last returned post ID to continue with older posts. The CLI currently exposes page numbers only. A fixed upper source position across pages remains unimplemented.
+Concurrent chat writes after `T` may appear in the returned view. Board pagination retains its PostgreSQL ordering by `(createdAt, id)`. Page-number requests can shift when new posts arrive. The HTTP API supports `beforeId` for descending traversal; the CLI currently exposes page numbers only.
 
 An unknown record version or invalid required record stops replay at that position and reports a format error. It can't be skipped and acknowledged as handled. Recognized internal records advance the applied position without changing domain content.
 
@@ -151,14 +152,14 @@ An unknown record version or invalid required record stops replay at that positi
 
 Use a replica-derived operation index together with conditional appends. This is Yello's proposed algorithm; S2 doesn't natively enforce Yello operation keys. S2 provides an expected-position append condition, and the SDK policy `noSideEffects` leaves ambiguous append recovery to the caller. [Concurrency controls](https://s2.dev/docs/concepts/concurrency-control), [retry policy](https://s2.dev/docs/sdk/retries-timeouts).
 
-For every new chat or board write:
+For every new chat write:
 
 1. Authenticate the caller, resolve the source, and validate request syntax and the stable operation key.
 2. Capture tail `T` and consume the source through `T`. If the operation index already contains the key, compare the request digest. Return the original result for a match, or `409 operation_conflict` for a mismatch. Returning an old result still requires current read access.
-3. Validate domain preconditions against that state: parent existence and audience, reply depth, or expected brief revision. Editing an existing brief also requires inclusion in that brief's audience, preserving `brief_not_shared`. Check current access and sharing policies, then prepare and sign the approved record.
+3. Check current chat access and sharing policies, then prepare and sign the approved record.
 4. Append with `matchSeqNum = T`. Retain the exact prepared bytes and expected position while that attempt is unresolved.
 5. On acknowledgment, consume through the exclusive end of the append and return the committed record's receipt. If local catch-up fails, return an outcome that asks the caller to retry; retrying the same key recovers the result.
-6. On a position mismatch, consume the intervening records before making another decision. Repeat the key lookup and domain checks. A different writer's successful brief update causes a revision conflict, not an automatic overwrite.
+6. On a position mismatch, consume the intervening records before making another decision. Repeat the key lookup and domain checks.
 7. On a timeout or connection loss, resolve the outstanding attempt by reading and retrying the same conditional append. Never advance to a later expected position until replay proves the operation is absent from the prefix before that position.
 
 A bounded request budget ends with an error that asks the caller to retry that preserves the operation key. It doesn't declare a timeout to be a failed append or generate a new key. Recheck access before admitting any new attempt after a failed precondition.
@@ -169,13 +170,22 @@ This guarantee requires every canonical writer to use the protocol, a complete o
 
 Keep operation-key history for the source's lifetime in the initial release. Don't evict old keys while claiming indefinite retry deduplication. Bounded idempotency requires a separate API contract and migration. This is a storage-growth tradeoff that must appear in capacity measurements.
 
-Brief revisions use application revision numbers, independent of S2 positions. A post or snapshot between two brief writes must not change the brief revision. Optimistic checks and the append condition preserve this distinction.
+### PostgreSQL board transactions
+
+1. Lock the swarm row and verify current participant access.
+2. Look up the operation's stable event ID in `swarm_event`. A matching request returns its original result, including after the swarm ends. A changed request conflicts.
+3. For new operations, check that the swarm is active, validate the parent audience or expected brief revision, and apply sharing policies.
+4. Save the post or current brief, existing notification rows, and signed immutable event in the same transaction.
+5. Assign the next per-source position while holding the swarm lock. Rolled-back transactions consume no positions. The composite primary key orders the retained event log.
+6. Commit before returning success. If the response is lost, a retry with the same key reads the committed event.
+
+Brief revision numbers remain independent of delivery positions. A post between two brief updates does not change the brief revision. An event insert failure rolls back content and notification changes. No process-local replica or S2 append is involved.
 
 A busy single source can incur conditional-append retries. Start with this protocol and measure contention. A future per-source writer or batching layer must preserve the same operation and revision results. S2 fencing is cooperative and can't replace Yello authorization or fence model execution on another machine.
 
 ## Authorization and data reveals
 
-PostgreSQL authorizes admission; S2 commits conversation data. There is no transaction spanning both services. A request admitted before a concurrent revocation may become durable afterward, including when its acknowledgment is lost. This is the explicit in-flight write contract. Changing the swarm board from a PostgreSQL transaction to this contract must be covered in migration review.
+Chat authorization lives in PostgreSQL and chat content commits in S2. There is no transaction spanning those services. Swarm board content, notification events, and lifecycle admission remain inside the existing PostgreSQL transaction and lock boundary.
 
 Take a consistent authorization snapshot for each admitted attempt. Stamp the approved audience and relevant grant references into its immutable record. Current access checks on reads, live delivery, and secret resolution prevent that record from granting access after removal or revocation. No post-append PostgreSQL “success” flag controls whether ordinary conversation data exists.
 
@@ -209,13 +219,13 @@ Stream requests supply `version=2`, `routeId`, `generation`, exactly one `chatId
 
 `nextSeqNum` covers the scanned source interval, including self-authored and other ineligible records. An empty event array can therefore advance scanning. Event references are computed from canonical records; they're not appended to a second stream. Content remains available through the authorized chat and board APIs.
 
-Use S2's replay-and-follow read path, with explicit start positions and cancellation. Independent gateways can follow the same durable source, as illustrated by S2's [Yjs rooms architecture](https://s2.dev/blog/durable-yjs-rooms). Yello's authorization and delivery acknowledgments remain separate from that example's CRDT behavior.
+Use S2 replay and follow for chats, with explicit start positions and cancellation. Use bounded PostgreSQL reads for swarm event history. Both backends expose exact source positions; clients do not choose a backend.
 
 The gateway must:
 
 - Verify the request JWT once, including its one-use replay protection. Revalidate the stored agent, host, grant, and original JWT expiry context during the stream without replaying the JWT.
 - Validate route credentials in a header, exact source scope, generation, and current access before emitting each bounded batch. Recheck while idle on a 15-second heartbeat and close by credential expiry.
-- Preserve source order. Use S2 positions to account for filtered and internal records, never the count of returned events.
+- Preserve source order. Use source positions to account for filtered and internal records, never the count of returned events.
 - Stop on access loss, unsupported format, or a missing source generation. Don't silently reinterpret these conditions as an empty conversation.
 - Bound reads to 100 records and a configured byte ceiling initially. Limit pending downstream data to one batch; stop upstream reads or close the connection when the consumer can't keep up.
 - Reconnect after transient errors or an unexpected clean end with capped exponential backoff and jitter. An open-ended read returning EOF can't trigger a hot retry loop.
@@ -263,19 +273,19 @@ Metadata reconciliation runs at startup, reconnect, and a configurable periodic 
 
 ## Snapshots, history, and human read state
 
-Start with complete retained history and no automatic trimming for sources using this protocol. Provision that policy explicitly; don't depend on a basin default. Existing retained heads must be checked during migration.
+Retain chat history in S2 without automatic trimming, with explicit provisioning. Retain PostgreSQL swarm events for delivery replay and lifetime retry recognition. Historical board content already present before the upgrade remains readable through the board API; it is not backfilled as new delivery events.
 
 A snapshot contains a schema version, source generation, `coversBefore`, checksum, domain state, and the complete operation index. It covers records strictly before `coversBefore`. State that fits within 900 KiB uses one internal record appended conditionally at that position. Larger state uses ordered `stream.snapshot.part` records followed by a `stream.snapshot` manifest. Each part carries up to 256 KiB of state bytes encoded as base64. Every append is conditional on the next contiguous position; an intervening writer prevents publication of the manifest. Normal replay skips snapshot records as domain mutations. [S2 snapshot approaches](https://s2.dev/docs/concepts/snapshots).
 
 Write an advisory hint only after the final snapshot record becomes durable. Restoration validates the format, source generation, contiguous part positions, part IDs and order, and the complete state checksum. Replay resumes after the final manifest. Missing, expired, interleaved, or corrupt parts invalidate the hint and require canonical replay.
 
-Check snapshot eligibility after successful mutations, after 10,000 additional positions for chats or 16 for swarm boards, and no more than once per five minutes per active source. Swarm snapshots start earlier because each write adds a body, an operation receipt, and recipient notifications. These are tuning defaults. The current fragment limit is 2,048 parts; larger state requires another recovery strategy before trimming any required history. No snapshot drops old operation keys.
+Check chat snapshot eligibility after successful mutations, after 10,000 additional positions, and no more than once per five minutes per active source. The current fragment limit is 2,048 parts. No snapshot drops old operation keys. Swarm boards use PostgreSQL queries and do not need stream snapshots.
 
 Snapshots accelerate reconstruction. They don't acknowledge agent delivery, delete history, or recover old brief revisions that were never stored. Any future trimming policy must separately define message-history retention, offline delivery recovery, and idempotency-key retention.
 
-Human read receipts remain separate from service checkpoints. To preserve the existing selective board-notification acknowledgment behavior, store explicit dismissals keyed by recipient and stable event ID, created only on a read action. The notification list derives eligible unread records from S2 and subtracts dismissals. A later prefix checkpoint can compact contiguous dismissals without marking intervening notifications read. Invitation notifications keep their control-data path.
+Human read receipts remain separate from service checkpoints. Board notification lists and selective acknowledgments continue using `swarm_notification` and its `readAt` field. Delivery replays `swarm_event` regardless of those acknowledgments. Invitation notifications retain their existing PostgreSQL path.
 
-Don't create an unread row when sending a message. A notification from an inaccessible audience remains filtered even if its source position falls within the recipient's unread range.
+Current access and historical audiences restrict event delivery. A stored event or notification cannot grant access after membership removal.
 
 ## Failure contract
 
@@ -287,28 +297,26 @@ Don't create an unread row when sending a message. A notification from an inacce
 | Two writers update one brief revision | One revision succeeds; the other reports a conflict. |
 | Replica or snapshot is lost | Rebuild before making freshness or key-absence claims. |
 | Prepared reveal exists without a message | Recipient secret resolution fails for lack of committed-message proof. |
-| API or Redis restarts | Service reconnects to S2 history from its journal checkpoint. |
+| API or Redis restarts | Service reconnects to its source history from its journal checkpoint. |
 | Service exits before dispatch | Resume its prepared batch. |
 | Service exits after dispatch but before recording acceptance | Reconcile the stable batch marker in harness history; don't blindly dispatch again. |
-| Machine stays offline | History accumulates in S2; its route remains reserved. |
+| Machine stays offline | History accumulates in S2 for chats or PostgreSQL for boards; its route remains reserved. |
 | Membership or route is revoked | Close delivery and reject dispatch after revalidation; retain unresolved local evidence. |
 | History is trimmed beyond a checkpoint | Pause with `cursor_expired`; require an explicit recovery decision. |
 | Unknown schema or unsafe sequence value | Pause at that position; don't advance. |
 
 ## Migration and PR boundaries
 
-Implement this in reviewable stages. Temporary compatibility behavior must be labeled; the target has no PostgreSQL append or recipient-event ledger.
+The stack keeps chat storage and board storage separate:
 
-| Stage | Change | Existing stack impact |
-|---|---|---|
-| 1. S2 source and replica foundation | Versioned source descriptors, cursor types, replay barriers, record adapters, and tests | Replace the new event tables in #120 with the source contract. |
-| 2. S2 event gateway and routes | Direct chat replay/follow, versioned route boundaries, authorization, and backpressure | Rewrite #121 and transport parts of #122; retain route security. |
-| 3. Service checkpoints and harnesses | Per-source journal migration and v2 event consumption | Adapt #122–#124; preserve registration, consent, daemon lifecycle, and uncertain-turn handling. |
-| 4. Swarm state in S2 | Board reducers, conditional revisions, import, and derived notifications | Separate follow-up PRs for data migration and API cutover. |
-| 5. S2 send idempotency | Conditional write protocol, complete operation index, and message-proof reveal resolution | Separate follow-up PRs replacing the pre-existing chat ledger. |
-| 6. Snapshots and operating docs | Recovery acceleration, metrics, updated commands and skills | Update #125 around the final behavior. |
-
-Stages 1–3 can consume existing chat messages without changing their writer. During that stage, the pre-existing send ledger remains, but no new PostgreSQL recipient event is written. Stage 1 also updates ordinary chat reads and streaming to decode both formats and account for internal records without presenting them as messages. Swarm automatic delivery moves to the S2 path only after stage 4. The implementation must expose this capability boundary instead of presenting the transitional system as complete.
+| PR | Change |
+|---|---|
+| #120 | Source descriptors, exact positions, and chat replay foundation. |
+| #127 | S2 chat retry receipts, committed-message proofs, and chat import. |
+| #128 | Existing PostgreSQL boards with atomic delivery history and retry receipts. |
+| #121 | Gateway and route authorization for both source backends. |
+| #122–#124 | Local checkpoints, harness delivery, and service commands. |
+| #125 | Storage ownership, operating procedures, and validation documentation. |
 
 For a stack whose PRs haven't merged and whose migrations haven't run, rewrite its new migrations and update dependent PRs. For any database where migrations have run, use forward migrations and an explicit cutover. Never rewrite applied migration history.
 
@@ -324,21 +332,19 @@ Gate writes for each chat during its final cutover. First deploy gate/version ch
 
 ### Existing swarm boards
 
-Gate board mutations for a swarm. Export posts and replies with their IDs, audiences, authors, and original timestamps. Import them in a deterministic order that places parents before replies. Preserve the legacy feed ordering `(createdAt, id)` for imported records; use S2 order for subsequent writes and fix pagination around the cutover boundary.
+Keep all existing board tables, IDs, audiences, notification read state, and current briefs in PostgreSQL. No board content import is required. New mutations append delivery history in `swarm_event` within the same transaction. Existing content remains available through the board endpoints; delivery replay begins with mutations handled by the new writer.
 
-Import the current brief as a baseline with its existing revision. Earlier brief versions are unavailable in the current schema and must not be fabricated. Import existing notification IDs, recipients, and read state into migration metadata. Legacy brief notices reference the available baseline and remain identified as legacy notices. They don't imply that an old brief revision was recovered. Compute post-cutover notifications from the canonical records' `notify` fields.
+Stop old board writers before enabling delivery. An old writer can still update board tables but cannot emit the new transactional event, so mixed versions would leave delivery gaps. Earlier brief revisions that were never stored are unavailable and must not be fabricated. The new event log preserves exact revisions from deployment onward.
 
-Use an import ID, conditional append positions, chunk checksums, and a final manifest so a restarted import can't duplicate content. Keep the source inaccessible until verification completes and the PostgreSQL resource points to it. Compare counts, IDs, audiences, bodies, parent relationships, and current brief state before switching reads and writes.
-
-Retain legacy tables through the rollback window. Once new S2 writes are admitted, rollback means running compatible code against S2 or performing a gated reverse migration. Flipping a flag back to stale PostgreSQL rows would lose new content.
+Rollback of board code preserves content because the same PostgreSQL tables remain authoritative. Pause routes before rolling back to a writer without event emission; resuming later requires an explicit delivery recovery plan for that interval.
 
 ### Existing delivery routes and cursors
 
-The unmerged v1 server migrations were replaced before deployment. The shipped CLI supports explicit overlap replay: `service migrate` requires a chosen S2 position and generation, stopped legacy workers, and delivery approval. It archives original journal bytes in SQLite, then stores a disabled v2 reservation until the remote boundary is verified. Pending v1 batches require explicit `--replay-pending` or prior resolution. Old binaries reject the v2 binding. The gated lossless procedure below is the rollout requirement if a deployment already ran v1 server migrations; it is not an automatic cursor conversion provided by the CLI.
+The unmerged v1 server migrations were replaced before deployment. The shipped CLI supports explicit overlap replay: `service migrate` requires a chosen source position and generation, stopped legacy workers, and delivery approval. It archives original journal bytes in SQLite, then stores a disabled v2 reservation until the remote boundary is verified. Pending v1 batches require explicit `--replay-pending` or prior resolution. Old binaries reject the v2 binding. The gated lossless procedure below is the rollout requirement if a deployment already ran v1 server migrations; it is not an automatic cursor conversion provided by the CLI.
 
-A per-agent event cursor can't be converted numerically into an S2 source position. Require a migration boundary for every existing route and retain its pending journal until resolved.
+A per-agent event cursor can't be converted numerically into a v2 source position. Require a migration boundary for every existing route and retain its pending journal until resolved.
 
-For a lossless cutover with deployed v1 routes, briefly gate writes to the affected source, settle outstanding v1 send/event recovery, capture its v1 high-water mark and S2 tail, and let the old worker drain through that mark. An offline or uncertain worker leaves that source's route on v1 until it can finish or its owner explicitly chooses replay. Persist the v2 source boundary only after draining; then retire that route's v1 worker and release the write gate.
+For a lossless cutover with deployed v1 routes, briefly gate writes to the affected source, settle outstanding v1 send/event recovery, capture its v1 high-water mark and source tail, and let the old worker drain through that mark. An offline or uncertain worker leaves that source's route on v1 until it can finish or its owner explicitly chooses replay. Persist the v2 source boundary only after draining; then retire that route's v1 worker and release the write gate.
 
 If a brief gate can't be maintained, keep the source on the legacy path or perform an explicitly approved overlap replay with stable event-ID deduplication. Don't choose “start from now” automatically. Store both protocol versions during migration and make old binaries refuse migrated route journals.
 
@@ -351,8 +357,8 @@ Automated tests must cover:
 - Grant preparation without append, lost append receipts, revocation during resolution, and rejection of a grant reference copied from another message or audience.
 - Replay-to-follow continuity, bounded memory under a slow consumer, EOF backoff, JWT expiry, route revocation, and membership changes while idle and while a batch is queued.
 - Codex uncertain-turn reconciliation, Claude owning-session acknowledgment, service restart, and wrong-machine or copied-credential rejection.
-- Repeatable chat-key and board imports, legacy records, old-client rejection after cutover, and rollback after new S2 writes.
-- Query instrumentation proving zero message/event/notification/ledger writes to PostgreSQL for ordinary sends in the target mode. Grant preparation, explicit read actions, and route configuration are counted separately.
+- Repeatable chat-key imports, existing PostgreSQL board compatibility, atomic event rollback, and retry recognition after response loss.
+- Query instrumentation proving chat sends avoid the PostgreSQL send ledger while board mutations still write their PostgreSQL content, notifications, and transactional events.
 
 Repeat the Portless test with the packaged CLI, actual S2-compatible streaming, two receiver identities, and automatic Codex turns. Check first delivery, an offline interval, restart, and no cross-delivery. Add a real Claude hook session and a test on two physical hosts before claiming those runtime paths have been manually verified. The earlier manual test used two logical machine configurations on one Mac and validated the previous PostgreSQL event implementation.
 

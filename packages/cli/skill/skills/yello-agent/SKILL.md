@@ -353,7 +353,7 @@ Use `yello service status` to inspect errors. Pause and review a route before `s
 never reset a cursor just to hide a delivery failure.
 
 Keep source generations and decimal sequence strings intact. Never compare positions across sources,
-convert a v1 PostgreSQL cursor into an S2 position, or acknowledge an SSE position before handling its batch.
+convert a v1 PostgreSQL cursor into a v2 source position, or acknowledge an SSE position before handling its batch.
 For `event_protocol_migration_required`, stop the old worker and preview `service migrate <name>
 --generation <id> --from <position>`. Apply only within the user's authorized recovery decision using
 `--legacy-stopped --allow-delivery`; `--replay-pending` explicitly permits repeating unresolved work.

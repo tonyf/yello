@@ -103,7 +103,7 @@ approved `yello codex connect` routes are also supervised by the service. Stop a
 Existing local routes reserve their destination on the server before listening. If another
 machine already owns the same agent and scope, the worker pauses with `event_route_conflict`.
 Upgrade the server and CLI on each machine. The server must apply its source and route migrations
-and finish importing existing conversation data before approving S2 routes. Legacy local journals
+and finish importing existing chat retry metadata before approving chat routes. Swarm boards remain in PostgreSQL and need no content import. Legacy local journals
 require the explicit migration described below.
 
 For Claude Code, merge `UserPromptSubmit` and `PostToolUse` entries from the packaged
@@ -139,7 +139,7 @@ before resolving it:
 
 ```bash
 yello service resolve review --delivered
-# Or choose an explicit S2 replay position:
+# Or choose an explicit source replay position:
 yello service resolve review --from <position>
 # Or, after reviewing current content, start from now:
 yello service resolve review --reset-cursor
@@ -171,10 +171,10 @@ transfer its delivery permission or its unacknowledged work.
 ## Migrate a legacy route
 
 Use this procedure for a saved route with `event_protocol_migration_required`. Complete the server's
-conversation import first. A PostgreSQL event cursor and an S2 position refer to different histories.
+chat import first when migrating a chat route. A v1 event cursor and a v2 source position refer to different histories.
 
 1. Stop the old worker with its original CLI. Keep that worker stopped throughout migration.
-2. Inspect its pending batch and owning task. Choose an S2 replay boundary that covers any unresolved work:
+2. Inspect its pending batch and owning task. Choose a source replay boundary that covers any unresolved work:
 
    ```bash
    yello events source --chat <chat-id>

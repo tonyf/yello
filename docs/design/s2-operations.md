@@ -1,33 +1,33 @@
-# Operate S2 conversation storage
+# Operate chat storage and board delivery
 
-Use this guide when deploying the S2 storage replacement or recovering a paused source. It assumes access to the server's deployment configuration. Keep credentials in the existing secret store.
+Use this guide when deploying the chat storage and event delivery stack or recovering a paused source. It assumes access to the server's deployment configuration. Keep credentials in the existing secret store.
 
 ## Deploy and import existing conversations
 
 1. Back up PostgreSQL and preserve the existing S2 history. Stop every legacy API instance, worker, and retry job that can write conversations.
-2. Apply the replacement stack's migrations before starting the new server. They add `conversation_source`, explicit `swarm_notification_read` dismissals, and `agent_event_route`. These migrations replace unmerged migrations that were never deployed. If a database already applied the former v1 event migrations, prepare forward migrations against that database's actual schema instead of rewriting its migration history.
+2. Apply the replacement stack's migrations before starting the new server. They add `conversation_source`, transactional `swarm_event` history, and `agent_event_route`. These migrations replace unmerged migrations that were never deployed. If a database already applied the former v1 event migrations, prepare forward migrations against that database's actual schema instead of rewriting its migration history.
 3. Inventory existing sources from `packages/server` using the deployment environment:
 
    ```bash
    bun run storage:migrate --kind chat --all
-   bun run storage:migrate --kind swarm --all
    ```
 
 4. Keep legacy writers stopped and apply imports, initially to one selected source:
 
    ```bash
    bun run storage:migrate --kind chat --id <chat-id> --apply --writers-stopped
-   bun run storage:migrate --kind swarm --id <swarm-id> --apply --writers-stopped
    ```
 
 5. Check the returned mode, import ID, and manifest position. Retry an interrupted command with the same source ID. It reuses the stored import ID and verifies existing chunks before completing the manifest. Expand to `--all` after representative sources pass review.
-6. Start compatible API instances and upgrade each local CLI. New conversations use S2 automatically; legacy writes remain gated until their imports complete. Approve routes only after their source is in S2 mode.
+6. Start compatible API instances and upgrade each local CLI. New chats use S2 automatically; legacy chat writes remain gated until their imports complete. Swarm boards stay in PostgreSQL and need no content import. Stop old board writers before enabling delivery so every new mutation saves its event.
 
 The migration explicitly configures infinite retention and disables empty-stream deletion. A missing provisioned stream or trimmed required history causes an error. Restoring service requires recovering that history or an explicit new source lineage; recreating an empty stream under an old generation is invalid.
 
-Chat imports preserve completed receipts and uncommitted operation-key reservations, including legacy digest algorithms. They verify committed messages and prepared reveal references. Swarm imports preserve IDs, ordering, audiences, notification recipients, read state, and the available current brief. Earlier brief revisions aren't recoverable from the old schema.
+Chat imports preserve completed receipts and uncommitted operation-key reservations, including legacy digest algorithms. They verify committed messages and prepared reveal references.
 
-Keep `chat_message_delivery`, `swarm_post`, `swarm_brief`, and `swarm_notification` through the rollback window. Normal S2 sends do not write them. After admitting new S2 writes, rollback requires compatible S2 code or a gated reverse migration. Switching reads back to stale PostgreSQL content loses updates.
+Keep `chat_message_delivery` through the chat rollback window. Ordinary chat sends no longer write it. After admitting new S2 chat writes, rollback requires compatible S2 code or a gated reverse migration.
+
+Keep `swarm_post`, `swarm_brief`, and `swarm_notification` as active PostgreSQL tables. Each new board mutation also saves one immutable `swarm_event` with its retry metadata and admitted audience. Events begin with upgraded writes; old board content is not backfilled. Preserve this event history for offline delivery and retry recognition. Pause routes before rolling back to an old board writer that cannot emit events.
 
 ## Migrate local route journals
 
@@ -47,13 +47,13 @@ The recipient API derives a committed position from the grant index or validates
 
 ## Recover delivery and replicas
 
-For a transient S2 failure, retain the operation key or local journal and retry. A lost append response can already represent committed content. Retrying with a new key risks a duplicate. Chat sends accept `--idempotency-key`; the CLI includes the chosen key in success and error data. Board mutation commands also accept this flag.
+For a transient storage or delivery failure, retain the operation key or local journal and retry. A lost append response can already represent committed content. Retrying with a new key risks a duplicate. Chat sends accept `--idempotency-key`; the CLI includes the chosen key in success and error data. Board mutation commands also accept this flag.
 
 For `cursor_expired`, pause the route, inspect retained content and the owning task, and choose `service resolve <name> --from <position>` or an explicitly approved `--reset-cursor`. A changed source generation requires a new approved route. Unknown formats pause at the offending position until compatible code is available.
 
 For uncertain Codex delivery, inspect the stable batch marker in task history. Resume reconciliation or explicitly resolve the batch. For Claude, acknowledge the exact batch only from its owning session after handling it. Neither action marks human notifications read.
 
-Snapshots are advisory accelerators. The server attempts a snapshot after 10,000 additional chat positions or 16 additional swarm positions, at most once per five minutes per cached source. A snapshot contains the complete operation index and a checksum. Invalid hints fall back to full replay. Snapshots exceeding 900 KiB use bounded parts and a final checksum manifest, preserving every key. Restore requires every part; retain the snapshot parts along with its manifest. The current limit is 2,048 parts of up to 256 KiB of state bytes each. History is never trimmed automatically. Retain the required import manifest and chunks even if a snapshot is lost.
+Chat snapshots are advisory accelerators. Swarm boards use PostgreSQL queries and need no stream snapshots. The server attempts a snapshot after 10,000 additional chat positions, at most once per five minutes per cached source. A snapshot contains the complete operation index and a checksum. Invalid hints fall back to full replay. Snapshots exceeding 900 KiB use bounded parts and a final checksum manifest, preserving every key. Restore requires every part; retain the snapshot parts along with its manifest. The current limit is 2,048 parts of up to 256 KiB of state bytes each. History is never trimmed automatically. Retain the required import manifest and chunks even if a snapshot is lost.
 
 ## Validate before rollout
 

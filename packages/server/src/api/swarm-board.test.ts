@@ -520,3 +520,86 @@ it("performs no PostgreSQL content or delivery-ledger writes for ordinary S2 cha
 		await client.exec("DROP FUNCTION audit_content_write(); DROP TABLE content_write_audit");
 	}
 });
+
+it("accepts pre-upgrade posts and brief saves without a client operation key", async () => {
+	const created = await request(`/swarms/${group}/posts`, {
+		method: "POST",
+		body: { body: "Legacy client", clientOperationId: undefined },
+	});
+	expect(created.status).toBe(201);
+	const brief = await request(`/swarms/${group}/brief`, {
+		method: "PUT",
+		body: { body: "Legacy brief", revision: 0, clientOperationId: undefined },
+	});
+	expect(brief.status).toBe(200);
+});
+
+it("takes a usable snapshot before sixteen full-sized posts exceed the record ceiling", async () => {
+	for (let i = 0; i < 16; i++) await post("x".repeat(20000));
+	const [source] = await db.select().from(s.conversationSource).where(eq(s.conversationSource.swarmId, group));
+	expect(source?.snapshotSeqNum).not.toBeNull();
+	const { openSwarm } = await import("@server/features/swarms/store");
+	const { replica } = await openSwarm(group, { userId: alice, agentId: null });
+	const { restoreSnapshot } = await import("@server/features/streams/snapshots");
+	const { decodeSwarmState } = await import("@server/features/swarms/snapshots");
+	if (!source) throw new Error("Missing source");
+	const restored = await restoreSnapshot({
+		backend: replica.backend,
+		source: { kind: "swarm", id: group, generation: source.id },
+		hint: source.snapshotSeqNum,
+		decode: decodeSwarmState,
+	});
+	expect(restored?.state.posts.size).toBe(16);
+});
+
+it.each(["end", "remove"])("serializes a prepared board append before lifecycle %s", async (action) => {
+	await enrollBob();
+	const { openSwarm } = await import("@server/features/swarms/store");
+	const { replica } = await openSwarm(group, { userId: bob, agentId: reviewer });
+	const append = replica.backend.append.bind(replica.backend);
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	replica.backend.append = async (...args) => {
+		entered.resolve();
+		await release.promise;
+		return append(...args);
+	};
+	const write = request(`/swarms/${group}/posts`, {
+		userId: bob,
+		agentId: reviewer,
+		method: "POST",
+		body: { body: "Admitted update" },
+	});
+	await entered.promise;
+	let finished = false;
+	const lifecycle = db
+		.transaction(async (tx) => {
+			await tx.select().from(s.swarm).where(eq(s.swarm.id, group)).for("update");
+			if (action === "end") await tx.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
+			else
+				await tx.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, reviewer));
+		})
+		.then(() => {
+			finished = true;
+		});
+	try {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(finished).toBe(false);
+	} finally {
+		release.resolve();
+	}
+	expect((await write).status).toBe(201);
+	await lifecycle;
+	expect(finished).toBe(true);
+	replica.backend.append = append;
+	expect(
+		(
+			await request(`/swarms/${group}/posts`, {
+				userId: bob,
+				agentId: reviewer,
+				method: "POST",
+				body: { body: "Too late" },
+			})
+		).status,
+	).toBe(action === "end" ? 409 : 404);
+});

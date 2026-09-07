@@ -17,6 +17,7 @@ import { nextSeqNum, type SeqNum, SeqNumSchema, type SourceDescriptor } from "@s
 import type { BoardBriefResponse, BoardNotificationResponse, BoardPostResponse } from "@server/schemas/swarm-board";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
+import { indexNotification, indexNotifications, type NotificationInboxes } from "./notifications";
 import { decodeSwarmState, encodeSwarmState } from "./snapshots";
 
 export type BoardPost = z.infer<typeof BoardPostResponse>;
@@ -28,6 +29,7 @@ export type SwarmState = {
 	posts: Map<string, PostEntry>;
 	brief: BoardBrief | null;
 	notifications: Map<string, BoardNotification>;
+	notificationInboxes: NotificationInboxes;
 	imports: Map<string, Map<number, SwarmImportPart>>;
 	barriers: Set<string>;
 	completedImports: Map<string, SeqNum>;
@@ -38,6 +40,7 @@ export function initialSwarmState(): SwarmState {
 		posts: new Map(),
 		brief: null,
 		notifications: new Map(),
+		notificationInboxes: new Map(),
 		imports: new Map(),
 		barriers: new Set(),
 		completedImports: new Map(),
@@ -91,7 +94,10 @@ export function applySwarmRecord(source: SourceDescriptor, state: SwarmState, ro
 		nextSeqNum: nextSeqNum(row.seqNum),
 		timestamp: row.timestamp,
 	});
-	for (const notification of recordNotifications(record)) state.notifications.set(notification.id, notification);
+	for (const notification of recordNotifications(record)) {
+		state.notifications.set(notification.id, notification);
+		indexNotification(state.notificationInboxes, notification);
+	}
 	return state;
 }
 export function recordNotifications(record: SwarmRecordV2): BoardNotification[] {
@@ -159,6 +165,7 @@ function applyInternal(
 		if (post.parentId && !posts.has(post.parentId)) return invalidRecord(position);
 	state.posts = posts;
 	state.notifications = notifications;
+	state.notificationInboxes = indexNotifications(notifications.values());
 	state.brief = brief;
 	state.completedImports.set(record.importId, position);
 }
@@ -206,7 +213,7 @@ export async function maybeSnapshotSwarm(basin: S2Basin, row: SourceRow) {
 	const entry = cache.get(basin)?.get(row.id);
 	if (!entry || Date.now() - entry.snapshotAt < 300_000) return;
 	const replica = await entry.replica;
-	if (BigInt(replica.nextSeqNum) - entry.snapshotPosition < 10_000n) return;
+	if (BigInt(replica.nextSeqNum) - entry.snapshotPosition < 16n) return;
 	entry.snapshotAt = Date.now();
 	try {
 		const position = await writeSnapshot({ replica, source: describeSource(row), encode: encodeSwarmState });

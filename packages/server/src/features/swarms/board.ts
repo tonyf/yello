@@ -14,7 +14,7 @@ export function boardError(status: 403 | 404 | 409, error: string, message: stri
 	throw new HTTPException(status, { res: Response.json({ error, message }, { status }) });
 }
 
-/** Access is admitted in a short database transaction; no lock is held during S2 I/O. */
+/** Read admission uses a short transaction. Writers retain this lifecycle lock through the S2 append. */
 export async function boardAccess(tx: Database, swarmId: string, caller: BoardCaller, write = false) {
 	const [swarm] = await tx
 		.select()

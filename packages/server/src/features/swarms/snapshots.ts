@@ -2,6 +2,7 @@ import { OperationSchema, SwarmImportPartSchema } from "@server/features/streams
 import { SeqNumSchema } from "@server/protocol/streams";
 import { BoardBriefResponse, BoardNotificationResponse, BoardPostResponse } from "@server/schemas/swarm-board";
 import { z } from "zod";
+import { indexNotifications } from "./notifications";
 import type { SwarmState } from "./replica";
 
 const StateSchema = z.object({
@@ -46,6 +47,7 @@ export function decodeSwarmState(raw: unknown): SwarmState {
 		posts: new Map(v.posts),
 		brief: v.brief,
 		notifications: new Map(v.notifications),
+		notificationInboxes: indexNotifications(v.notifications.map(([, notification]) => notification)),
 		imports: new Map(v.imports.map(([id, parts]) => [id, new Map(parts)])),
 		barriers: new Set(v.barriers),
 		completedImports: new Map(v.completedImports),

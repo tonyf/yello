@@ -2,7 +2,7 @@ import { db } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
-import { recipientKey } from "@server/features/swarms/notifications";
+import { readNotificationInbox, recipientKey } from "@server/features/swarms/notifications";
 import { openSwarm, pagePosts, visiblePost, writeSwarm } from "@server/features/swarms/store";
 import {
 	BoardBriefSaveResponse,
@@ -20,7 +20,7 @@ import {
 	PostParams,
 	ReadNotificationsBody,
 } from "@server/schemas/swarm-board";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import type { z } from "zod";
@@ -169,24 +169,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId } = c.req.valid("param"),
 				caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
 			const { row, replica } = await openSwarm(swarmId, caller);
-			const dismissals = await db
-				.select({ id: s.swarmNotificationRead.notificationId })
-				.from(s.swarmNotificationRead)
-				.where(
-					and(
-						eq(s.swarmNotificationRead.sourceId, row.id),
-						eq(s.swarmNotificationRead.recipientKey, recipientKey(caller)),
-					),
-				);
-			const readIds = new Set(dismissals.map((d) => d.id));
-			const notifications = replica.inspect((state) =>
-				[...state.notifications.values()]
-					.filter(
-						(n) =>
-							n.recipientUserId === caller.userId && n.recipientAgentId === caller.agentId && !readIds.has(n.id),
-					)
-					.slice(0, 101),
-			);
+			const inbox = replica.inspect((state) => state.notificationInboxes.get(recipientKey(caller)));
+			const notifications = await readNotificationInbox(inbox, async (ids) => {
+				const dismissals = await db
+					.select({ id: s.swarmNotificationRead.notificationId })
+					.from(s.swarmNotificationRead)
+					.where(
+						and(
+							eq(s.swarmNotificationRead.sourceId, row.id),
+							eq(s.swarmNotificationRead.recipientKey, recipientKey(caller)),
+							inArray(s.swarmNotificationRead.notificationId, ids),
+						),
+					);
+				return new Set(dismissals.map((d) => d.id));
+			});
 			return c.json({ notifications: notifications.slice(0, 100), hasMore: notifications.length > 100 });
 		},
 	)

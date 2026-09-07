@@ -109,3 +109,32 @@ describe("S2 swarm import and recovery", () => {
 		expect(replica.inspect((s) => s.posts.size)).toBe(0);
 	});
 });
+
+it("indexes recipients separately and bounds dismissal queries and repeated polls", async () => {
+	const { indexNotifications, readNotificationInbox, recipientKey } = await import("./notifications");
+	const notifications = Array.from({ length: 2000 }, (_, n) => ({
+		id: id(100 + n),
+		swarmId: source.id,
+		recipientUserId: id(n < 1000 ? 3 : 9),
+		recipientAgentId: null,
+		kind: "post" as const,
+		postId: id(10),
+		actor: "Owner",
+		createdAt: timestamp,
+		readAt: null,
+	}));
+	const inboxes = indexNotifications(notifications);
+	const inbox = inboxes.get(recipientKey({ userId: id(3), agentId: null }));
+	const queries: string[][] = [];
+	const read = async (ids: string[]) => {
+		queries.push(ids);
+		expect(ids.length).toBeLessThanOrEqual(101);
+		return new Set(ids.filter((key) => key !== id(1099)));
+	};
+	expect(await readNotificationInbox(inbox, read)).toMatchObject([{ id: id(1099) }]);
+	expect(queries.flat()).toHaveLength(1000);
+	queries.length = 0;
+	expect(await readNotificationInbox(inbox, read)).toMatchObject([{ id: id(1099) }]);
+	expect(queries).toEqual([[id(1099)]]);
+	expect(inboxes.get(recipientKey({ userId: id(9), agentId: null }))?.size).toBe(1000);
+});

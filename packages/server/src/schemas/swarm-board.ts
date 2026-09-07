@@ -11,12 +11,20 @@ export const BoardThreadQuery = BoardQuery.extend({
 	beforeId: z.uuid().optional(),
 }).refine((query) => !query.beforeId || query.order === "newest", { message: "Reply cursors require newest order" });
 export const PostBody = z.object({
-	clientOperationId: z.string().min(1).max(200),
+	clientOperationId: z
+		.string()
+		.min(1)
+		.max(200)
+		.default(() => crypto.randomUUID()),
 	body: z.string().trim().min(1).max(20000),
 	parentId: z.uuid().optional(),
 });
 export const BriefBody = z.object({
-	clientOperationId: z.string().min(1).max(200),
+	clientOperationId: z
+		.string()
+		.min(1)
+		.max(200)
+		.default(() => crypto.randomUUID()),
 	body: z.string().trim().max(20000),
 	revision: z.number().int().min(0),
 });

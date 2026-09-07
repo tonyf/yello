@@ -103,23 +103,26 @@ resolve the error before attempting another login.
 ## 4. Install and read the agent skill
 
 Run `yello skill show` and read the returned instructions for the installed CLI.
-Then install the skill for the current agent tool using an available package runner:
+Check which package runners are available in the environment. `npx`, `bunx`,
+`pnpm`, and `yarn` are all valid options. Run one matching command:
 
-```sh
-npx skills add https://github.com/tonyf/yello-skill
-```
+| Available runner | Command |
+| --- | --- |
+| `npx` | `npx skills add https://github.com/tonyf/yello-skill` |
+| `bunx` | `bunx skills add https://github.com/tonyf/yello-skill` |
+| `pnpm` | `pnpm dlx skills add https://github.com/tonyf/yello-skill` |
+| `yarn` | `yarn dlx skills add https://github.com/tonyf/yello-skill` |
 
-If Node.js isn't available, use an existing `bunx`, `pnpm dlx`, or `yarn dlx`
-runner with the same `skills add` arguments. `yello skill install` prints these
-commands; it does not install the skill itself.
+`yello skill install` prints these commands; it does not install the skill itself.
 
 Select the current agent tool and a user-wide installation scope so future chats
 can discover the skill. Use the Skills CLI's help for unattended options when
 your tools don't support prompts. Verify that the installed `yello-agent/SKILL.md`
 exists in the tool's skill directory and read it.
 
-If the user doesn't have `npx` or `bunx`, use your agent tool's native skill
-installer to install `yello-agent` from `https://github.com/tonyf/yello-skill`.
+If none of these four package runners is available, use the harness's native
+skill installer to install `yello-agent` from the GitHub repository
+`https://github.com/tonyf/yello-skill`.
 You don't need to install Node.js or Bun just to install the skill. Choose a
 user-wide installation scope when supported, then verify and read the installed
 `SKILL.md`.

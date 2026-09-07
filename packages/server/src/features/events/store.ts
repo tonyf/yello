@@ -9,6 +9,7 @@ import {
 	resolveConversationSource,
 } from "@server/features/streams/source";
 import { boardAccess } from "@server/features/swarms/board";
+import { swarmEventBackend } from "@server/features/swarms/event-backend";
 import { createS2Basin } from "@server/infra/s2";
 import type { AgentEvent, AgentEventPage } from "@server/protocol/events";
 import { compareSeqNum, nextSeqNum, type SeqNum, type SourceDescriptor, sameSource } from "@server/protocol/streams";
@@ -43,7 +44,7 @@ export async function authorizeEventSource(caller: EventCaller, filter: EventFil
 		filter.chatId ? "chat" : "swarm",
 		(filter.chatId ?? filter.swarmId) as string,
 	);
-	assertSourceMode(row, "s2");
+	assertSourceMode(row, filter.chatId ? "s2" : "postgres");
 	if (filter.generation && row.id !== filter.generation)
 		throw new StreamError(
 			"source_generation_mismatch",
@@ -53,12 +54,12 @@ export async function authorizeEventSource(caller: EventCaller, filter: EventFil
 	return row;
 }
 export async function openEventSource(caller: EventCaller, filter: EventFilter) {
-	const row = await authorizeEventSource(caller, filter),
-		basin = createS2Basin();
+	const row = await authorizeEventSource(caller, filter);
+	const source = describeSource(row);
+	if (source.kind === "swarm") return { row, source, backend: swarmEventBackend(source) };
+	const basin = createS2Basin();
 	await provisionConversationSource(row, basin);
-	const source = describeSource(row),
-		backend = s2Backend(basin, source);
-	return { row, source, backend };
+	return { row, source, backend: s2Backend(basin, source) };
 }
 export function sourceFilter(source: SourceDescriptor): EventFilter {
 	return {
@@ -66,7 +67,7 @@ export function sourceFilter(source: SourceDescriptor): EventFilter {
 		generation: source.generation,
 	};
 }
-/** Canonical records are filtered using their historical audience and current access, never copied into PG. */
+/** Delivery records are filtered using their historical audience and current access. */
 export function projectAgentEvent(caller: EventCaller, source: SourceDescriptor, row: StoredRecord): AgentEvent[] {
 	const decoded = decodeRecord(source, row);
 	if (decoded.type === "message") {

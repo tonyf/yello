@@ -9,7 +9,7 @@ import { type EventCaller, projectAgentEvent } from "./store";
 
 const encoder = new TextEncoder();
 let activeReaders = 0;
-/** Pull-driven S2 follow with bounded batches, idle authorization checks, and no PostgreSQL wakeup loop. */
+/** Pull-driven event delivery with bounded batches and idle authorization checks. */
 export function createAgentEventStream(input: {
 	after: SeqNum;
 	source: SourceDescriptor;
@@ -69,7 +69,7 @@ export function createAgentEventStream(input: {
 						);
 						if (!next) break;
 						if (next.done) {
-							if (!signal.aborted) throw new Error("S2 follow ended");
+							if (!signal.aborted) throw new Error("Event follow ended");
 							break;
 						}
 						if (!rows.length) deadline = Date.now() + (input.batchMs ?? 10);

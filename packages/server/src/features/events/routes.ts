@@ -3,6 +3,7 @@ import { db } from "@server/db";
 import * as s from "@server/db/schema";
 import { assertReadablePosition } from "@server/features/streams/backend";
 import { StreamError } from "@server/features/streams/errors";
+import { swarmEventBackend } from "@server/features/swarms/event-backend";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import type { EventRouteDestination, EventRouteRegistration } from "@server/protocol/events";
 import { sameSource } from "@server/protocol/streams";
@@ -118,8 +119,9 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 			if (occupied) throw conflict();
 			// Commit the approval boundary with the reservation. A crash can leave neither
 			// committed, or both committed, but never a reservation whose tail drifts on retry.
-			const start = input.startNextSeqNum ?? (await backend.tail(signal));
-			await assertReadablePosition(backend, start, signal);
+			const approvalBackend = source.kind === "swarm" ? swarmEventBackend(source, tx) : backend;
+			const start = input.startNextSeqNum ?? (await approvalBackend.tail(signal));
+			await assertReadablePosition(approvalBackend, start, signal);
 			signal?.throwIfAborted();
 			const [created] = await tx
 				.insert(s.agentEventRoute)

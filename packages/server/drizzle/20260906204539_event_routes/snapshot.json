@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "02a38b09-2a60-4268-bd78-eaddbad8457a",
+  "id": "6727ff40-2d6b-40d4-8c9a-80bab22d5254",
   "prevIds": [
-    "96a0b88c-4724-4103-84cc-e188927d70cb"
+    "94307192-f4e2-4c88-a51f-a2a06cd06816"
   ],
   "ddl": [
     {
@@ -194,13 +194,13 @@
     },
     {
       "isRlsEnabled": false,
-      "name": "swarm_notification_read",
+      "name": "swarm_post",
       "entityType": "tables",
       "schema": "public"
     },
     {
       "isRlsEnabled": false,
-      "name": "swarm_post",
+      "name": "swarm_event",
       "entityType": "tables",
       "schema": "public"
     },
@@ -4036,71 +4036,6 @@
       "name": "id",
       "entityType": "columns",
       "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "sourceId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "notificationId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "recipientKey",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "readAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "gen_random_uuid()",
-      "generated": null,
-      "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
       "table": "swarm_post"
     },
     {
@@ -4206,6 +4141,71 @@
       "entityType": "columns",
       "schema": "public",
       "table": "swarm_post"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sourceId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "swarm_event"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "seqNum",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "swarm_event"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "eventId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "swarm_event"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "body",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "swarm_event"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "createdAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "swarm_event"
     },
     {
       "type": "text",
@@ -5895,41 +5895,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "sourceId",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "recipientKey",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "notificationId",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "swarm_notification_read_recipient_uidx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "swarmId",
           "isExpression": false,
           "asc": true,
@@ -5967,6 +5932,34 @@
       "entityType": "indexes",
       "schema": "public",
       "table": "swarm_post"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "sourceId",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "eventId",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "swarm_event_operation_uidx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "swarm_event"
     },
     {
       "nameExplicit": false,
@@ -7053,23 +7046,6 @@
     {
       "nameExplicit": false,
       "columns": [
-        "sourceId"
-      ],
-      "schemaTo": "public",
-      "tableTo": "conversation_source",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "swarm_notification_read_sourceId_conversation_source_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "swarm_notification_read"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
         "swarmId"
       ],
       "schemaTo": "public",
@@ -7134,6 +7110,34 @@
       "entityType": "fks",
       "schema": "public",
       "table": "swarm_post"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "sourceId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "conversation_source",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "swarm_event_sourceId_conversation_source_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "swarm_event"
+    },
+    {
+      "columns": [
+        "sourceId",
+        "seqNum"
+      ],
+      "nameExplicit": false,
+      "name": "swarm_event_pkey",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "swarm_event"
     },
     {
       "columns": [
@@ -7443,16 +7447,6 @@
       "name": "swarm_notification_pkey",
       "schema": "public",
       "table": "swarm_notification",
-      "entityType": "pks"
-    },
-    {
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "name": "swarm_notification_read_pkey",
-      "schema": "public",
-      "table": "swarm_notification_read",
       "entityType": "pks"
     },
     {

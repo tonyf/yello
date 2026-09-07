@@ -74,7 +74,7 @@ beforeEach(async () => {
 	await db.insert(s.swarmMember).values({ swarmId, agentProfileId: agentB });
 	await db.insert(s.conversationSource).values([
 		{ id: source.generation, chatId, mode: "s2" },
-		{ id: swarmSource.generation, swarmId, mode: "s2" },
+		{ id: swarmSource.generation, swarmId, mode: "postgres" },
 	]);
 });
 
@@ -433,4 +433,48 @@ it("rejects a tampered v2 envelope before emitting references or hydrating conte
 	} finally {
 		vi.unstubAllEnvs();
 	}
+});
+
+it("delivers PostgreSQL board events and hydrates the referenced brief revision", async () => {
+	process.env.YELLO_E2E_LOCAL_S2 = "1";
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+	const { writeSwarm } = await import("@server/features/swarms/store");
+	const { readEventRecord, openEventSource } = await import("./store");
+	const { createAgentEventStream } = await import("./stream");
+	await writeSwarm(
+		swarmId,
+		{ userId, agentId: null },
+		{ kind: "brief", body: "First goal", revision: 0, clientOperationId: "brief-1" },
+	);
+	await writeSwarm(
+		swarmId,
+		{ userId, agentId: null },
+		{ kind: "brief", body: "Revised goal", revision: 1, clientOperationId: "brief-2" },
+	);
+	const page = await readAgentEvents(caller, "0", { swarmId });
+	expect(page).toMatchObject({
+		source: swarmSource,
+		fromSeqNum: "0",
+		nextSeqNum: "2",
+		events: [{ kind: "board.brief" }, { kind: "board.brief" }],
+	});
+	expect(await readEventRecord(caller, "0", { swarmId })).toMatchObject({
+		content: { brief: { body: "First goal", revision: 1 } },
+	});
+	expect(log.rows).toHaveLength(0);
+	const opened = await openEventSource(caller, { swarmId });
+	const abort = new AbortController();
+	const stream = createAgentEventStream({
+		source: opened.source,
+		after: "0",
+		signal: abort.signal,
+		follow: opened.backend.follow.bind(opened.backend),
+		authorize: async () => caller,
+	});
+	const reader = stream.getReader();
+	const batch = await reader.read();
+	expect(new TextDecoder().decode(batch.value)).toContain('"kind":"board.brief"');
+	await reader.cancel();
+	await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, agentB));
+	await expect(readEventRecord(caller, "0", { swarmId })).rejects.toMatchObject({ status: 404 });
 });

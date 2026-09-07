@@ -286,3 +286,151 @@ describe("canonical source checkpoints", () => {
 		expect((await db.select().from(s.agentEventRoute))[0]?.lastSeenAt).toEqual(before);
 	});
 });
+
+it("refreshes hasMore after a bounded read races with new appends", async () => {
+	await append("initial");
+	const read = log.read.bind(log);
+	log.read = async (from, count) => {
+		if (count === 100) for (let i = 0; i < 105; i++) await append(`racing-${i}`);
+		return read(from, count);
+	};
+	const page = await readAgentEvents(caller, "0", { chatId, generation: source.generation });
+	expect(page).toMatchObject({ nextSeqNum: "100", hasMore: true });
+});
+it("cancels an approval boundary read and releases the reservation transaction", async () => {
+	const abort = new AbortController();
+	let started!: () => void;
+	const ready = new Promise<void>((resolve) => {
+		started = resolve;
+	});
+	const original = log.tail.bind(log);
+	log.tail = async (signal?: AbortSignal) => {
+		started();
+		return new Promise<string>((_resolve, reject) => {
+			if (!signal) {
+				reject(new Error("Missing cancellation signal"));
+				return;
+			}
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		});
+	};
+	const input = routeInput({ startNextSeqNum: undefined });
+	const attempt = registerEventRoute(caller, input, abort.signal);
+	const rejected = expect(attempt).rejects.toThrow();
+	await ready;
+	abort.abort();
+	await rejected;
+	expect(await listEventRoutes(caller)).toEqual([]);
+	log.tail = original;
+	await expect(registerEventRoute(caller, input)).resolves.toMatchObject({ active: true });
+});
+it("normalizes uppercase destination UUIDs before saving or retrying approval", async () => {
+	const { EventRouteRegistrationInput } = await import("@server/schemas/events");
+	const raw = routeInput({ hostId: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", id: crypto.randomUUID().toUpperCase() });
+	const normalized = EventRouteRegistrationInput.parse(raw);
+	const first = await registerEventRoute(caller, normalized);
+	expect(await registerEventRoute(caller, EventRouteRegistrationInput.parse(raw))).toEqual(first);
+	expect(first.hostId).toBe(raw.hostId.toLowerCase());
+});
+
+vi.mock("@server/features/auth/auth", () => ({ auth: { api: { revokeAgent: async () => Response.json({}) } } }));
+it("releases old routes on a persistent runtime replacement and rejects stale registration", async () => {
+	const { bindPersistentAgentRuntime } = await import("@server/features/agents/agent-runtime-binding");
+	const now = new Date();
+	const oldRuntime = crypto.randomUUID(),
+		newRuntime = crypto.randomUUID();
+	await db
+		.insert(s.agentHost)
+		.values({ id: caller.authHostId, name: "host", userId, status: "active", createdAt: now, updatedAt: now });
+	await db.insert(s.agentAuth).values(
+		[oldRuntime, newRuntime].map((id) => ({
+			id,
+			name: "runtime",
+			userId,
+			hostId: caller.authHostId,
+			status: "active",
+			mode: "delegated",
+			publicKey: `key-${id}`,
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
+	await db.update(s.agentProfile).set({ agentAuthId: oldRuntime }).where(eq(s.agentProfile.id, agentB));
+	const oldCaller = { ...caller, authRuntimeId: oldRuntime };
+	await registerEventRoute(oldCaller, routeInput());
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ABCD-1234"));
+	await db.insert(s.approvalRequest).values({
+		id: crypto.randomUUID(),
+		method: "device_authorization",
+		agentId: newRuntime,
+		status: "approved",
+		userCodeHash: Buffer.from(digest).toString("base64url"),
+		bindingMessage: 'Bind this runtime to persistent profile "agent-1".',
+		interval: 5,
+		expiresAt: new Date(Date.now() + 60000),
+		createdAt: now,
+		updatedAt: now,
+	});
+	expect(
+		await bindPersistentAgentRuntime({
+			targetAgentId: agentB,
+			agentId: newRuntime,
+			userCode: "ABCD-1234",
+			userId,
+			headers: new Headers(),
+		}),
+	).toMatchObject({ ok: true });
+	expect(await listEventRoutes(caller)).toEqual([]);
+	await expect(registerEventRoute(oldCaller, routeInput())).rejects.toMatchObject({ status: 403 });
+	await expect(registerEventRoute({ ...caller, authRuntimeId: newRuntime }, routeInput())).resolves.toMatchObject({
+		active: true,
+	});
+});
+
+it("rejects a tampered v2 envelope before emitting references or hydrating content", async () => {
+	const { signConversationRecord } = await import("@server/features/chat/chat-message");
+	const { readEventRecord } = await import("./store");
+	const { createAgentEventStream } = await import("./stream");
+	vi.stubEnv("YELLO_E2E_LOCAL_S2", "1");
+	try {
+		await append("signed");
+		const row = log.rows[0];
+		if (!row) throw new Error("Missing record");
+		const message = JSON.parse(row.body);
+		const fields = {
+			version: 2,
+			source,
+			kind: "chat.message",
+			eventId: message.clientMessageId,
+			operation: { key: "operation", requestDigest: "digest", digestKeyId: "key" },
+			actor: { userId, agentId: agentA, displayName: "Sender" },
+			audience: { userIds: [userId] },
+			notify: { userIds: [userId], agentIds: [agentB] },
+			createdAt: row.timestamp,
+			payload: { message, revealGrantIds: [] },
+		};
+		const envelope = { ...fields, signature: await signConversationRecord(fields) };
+		envelope.audience.userIds = [];
+		row.body = JSON.stringify(envelope);
+		await expect(readAgentEvents(caller, "0", { chatId, generation: source.generation })).rejects.toMatchObject({
+			code: "stream_format_error",
+		});
+		await expect(readEventRecord(caller, "0", { chatId, generation: source.generation })).rejects.toMatchObject({
+			code: "stream_format_error",
+		});
+		const reader = createAgentEventStream({
+			source,
+			after: "0",
+			signal: new AbortController().signal,
+			follow: (from, signal) => log.follow(from, signal),
+			authorize: async () => caller,
+			batchMs: 0,
+		}).getReader();
+		const output = new TextDecoder().decode((await reader.read()).value);
+		expect(output).toContain('"code":"stream_format_error"');
+		expect(output).not.toContain("yello.events");
+		expect((await reader.read()).done).toBe(true);
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

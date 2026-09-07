@@ -1,7 +1,7 @@
 import { db } from "@server/db";
 import { assertReadablePosition, type StoredRecord, s2Backend } from "@server/features/streams/backend";
 import { StreamError } from "@server/features/streams/errors";
-import { decodeRecord } from "@server/features/streams/records";
+import { decodeRecord, verifyRecord } from "@server/features/streams/records";
 import {
 	assertSourceMode,
 	describeSource,
@@ -14,7 +14,14 @@ import type { AgentEvent, AgentEventPage } from "@server/protocol/events";
 import { compareSeqNum, nextSeqNum, type SeqNum, type SourceDescriptor, sameSource } from "@server/protocol/streams";
 import { HTTPException } from "hono/http-exception";
 
-export type EventCaller = { userId: string; agentId: string; authHostId?: string; chats: boolean; swarms: boolean };
+export type EventCaller = {
+	userId: string;
+	agentId: string;
+	authHostId?: string;
+	authRuntimeId?: string;
+	chats: boolean;
+	swarms: boolean;
+};
 export type EventFilter = { chatId?: string; swarmId?: string; generation?: string };
 export async function authorizeEventSource(caller: EventCaller, filter: EventFilter) {
 	if (Boolean(filter.chatId) === Boolean(filter.swarmId))
@@ -118,8 +125,10 @@ export async function readAgentEvents(
 	for (const row of rows) {
 		if (row.seqNum !== next)
 			throw new StreamError("cursor_expired", "History required by this checkpoint is unavailable.", 409);
+		await verifyRecord(source, row);
 		next = nextSeqNum(row.seqNum);
 	}
+	const currentTail = await backend.tail(signal);
 	const fresh = await authorizeEventSource(caller, sourceFilter(source));
 	if (!sameSource(source, describeSource(fresh)))
 		throw new StreamError("source_generation_mismatch", "Conversation generation changed.", 409);
@@ -129,7 +138,7 @@ export async function readAgentEvents(
 		fromSeqNum: from,
 		nextSeqNum: next,
 		events: rows.flatMap((row) => projectAgentEvent(caller, source, row)),
-		hasMore: compareSeqNum(next, tail) < 0,
+		hasMore: compareSeqNum(next, currentTail) < 0,
 	};
 }
 
@@ -144,6 +153,7 @@ export async function readEventRecord(
 	await assertReadablePosition(backend, position, signal);
 	const row = (await backend.read(position, 1, signal))[0];
 	if (!row || row.seqNum !== position) throw new HTTPException(404);
+	await verifyRecord(source, row);
 	await authorizeEventSource(caller, sourceFilter(source));
 	const event = projectAgentEvent(caller, source, row)[0];
 	if (!event) throw new HTTPException(404);

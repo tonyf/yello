@@ -55,7 +55,8 @@ function conflict() {
 }
 
 /** Serialized reservation is global across API instances and every machine. Retries are idempotent. */
-export async function registerEventRoute(caller: EventCaller, input: EventRouteRegistration) {
+export async function registerEventRoute(caller: EventCaller, input: EventRouteRegistration, signal?: AbortSignal) {
+	signal?.throwIfAborted();
 	if (!caller.authHostId) throw new HTTPException(403, { message: "An authenticated host is required." });
 	const authHostId = caller.authHostId;
 	const { source, backend } = await openEventSource(caller, sourceFilter(input.source));
@@ -70,7 +71,18 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 				`session:${caller.userId}:${input.hostId}:${input.harness}:${input.sessionId}`,
 			].sort();
 			for (const key of lockKeys) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
-			const [existing] = await tx.select().from(s.agentEventRoute).where(eq(s.agentEventRoute.id, input.id));
+			signal?.throwIfAborted();
+			if (caller.authRuntimeId) {
+				const profile = await tx.query.agentProfile.findFirst({
+					where: { id: { eq: caller.agentId }, agentAuthId: { eq: caller.authRuntimeId } },
+				});
+				if (!profile) throw new HTTPException(403, { message: "Agent runtime binding changed." });
+			}
+			const [existing] = await tx
+				.select()
+				.from(s.agentEventRoute)
+				.where(eq(s.agentEventRoute.id, input.id))
+				.for("update");
 			if (existing) {
 				assertRegistration(existing, caller, input);
 				await tx
@@ -106,8 +118,9 @@ export async function registerEventRoute(caller: EventCaller, input: EventRouteR
 			if (occupied) throw conflict();
 			// Commit the approval boundary with the reservation. A crash can leave neither
 			// committed, or both committed, but never a reservation whose tail drifts on retry.
-			const start = input.startNextSeqNum ?? (await backend.tail());
-			await assertReadablePosition(backend, start);
+			const start = input.startNextSeqNum ?? (await backend.tail(signal));
+			await assertReadablePosition(backend, start, signal);
+			signal?.throwIfAborted();
 			const [created] = await tx
 				.insert(s.agentEventRoute)
 				.values({

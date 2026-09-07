@@ -125,3 +125,24 @@ describe("S2 gateway streams", () => {
 		expect((await reader.read()).done).toBe(true);
 	});
 });
+
+it("marks a byte-limited batch as incomplete even below the record limit", async () => {
+	const log = new MemoryStream();
+	for (let i = 0; i < 20; i++) {
+		const value = JSON.parse(message(i));
+		value.content = "x".repeat(100000);
+		await log.append(JSON.stringify(value), String(i));
+	}
+	const reader = createAgentEventStream({
+		source,
+		after: "0",
+		signal: new AbortController().signal,
+		follow: (from, signal) => log.follow(from, signal),
+		authorize: async () => caller,
+		batchMs: 1000,
+	}).getReader();
+	const first = page((await reader.read()).value);
+	expect(first.events.length).toBeLessThan(20);
+	expect(first.hasMore).toBe(true);
+	await reader.cancel();
+});

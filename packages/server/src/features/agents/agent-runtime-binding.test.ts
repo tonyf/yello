@@ -140,6 +140,8 @@ describe("agent runtime lifecycle", () => {
 		mocks.select.mockReturnValue({ from: () => ({ where: () => ({ for: async () => [runtime] }) }) });
 		mocks.transaction.mockImplementation(async (operation) =>
 			operation({
+				execute: async () => {},
+				update: mocks.update,
 				select: mocks.select,
 				insert: mocks.insert,
 				query: { agentProfile: { findFirst: mocks.agentProfileFindFirst } },

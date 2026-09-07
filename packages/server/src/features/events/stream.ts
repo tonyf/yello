@@ -1,6 +1,7 @@
 import type { StoredRecord } from "@server/features/streams/backend";
 import { expiredCursor, StreamError } from "@server/features/streams/errors";
 import { streamMetric } from "@server/features/streams/metrics";
+import { verifyRecord } from "@server/features/streams/records";
 import type { AgentEventPage } from "@server/protocol/events";
 import { nextSeqNum, type SeqNum, type SourceDescriptor } from "@server/protocol/streams";
 import { HTTPException } from "hono/http-exception";
@@ -59,6 +60,7 @@ export function createAgentEventStream(input: {
 					}
 					await input.authorize();
 					const rows: StoredRecord[] = [];
+					let limited = false;
 					let bytes = 0,
 						deadline = 0;
 					while (rows.length < 100 && bytes < 1024 * 1024) {
@@ -73,13 +75,17 @@ export function createAgentEventStream(input: {
 						if (!rows.length) deadline = Date.now() + (input.batchMs ?? 10);
 						rows.push(next.value);
 						bytes += Buffer.byteLength(next.value.body);
-						if (Date.now() >= deadline) break;
+						if (Date.now() >= deadline) {
+							limited = true;
+							break;
+						}
 					}
 					if (stopped || signal.aborted) {
 						stop();
 						controller.close();
 						return;
 					}
+					for (const row of rows) await verifyRecord(input.source, row);
 					const caller = await input.authorize();
 					let next = cursor;
 					for (const row of rows) {
@@ -92,7 +98,7 @@ export function createAgentEventStream(input: {
 						fromSeqNum: cursor,
 						nextSeqNum: next,
 						events: rows.flatMap((row) => projectAgentEvent(caller, input.source, row)),
-						hasMore: rows.length === 100,
+						hasMore: limited || rows.length === 100 || bytes >= 1024 * 1024,
 					};
 					streamMetric("gateway.scanned_bytes", bytes);
 					streamMetric("gateway.scanned_records", rows.length);

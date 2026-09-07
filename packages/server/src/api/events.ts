@@ -33,11 +33,19 @@ import { describeRoute, resolver, validator } from "hono-openapi";
 
 const app = new Hono<{ Variables: AgentAuthType }>()
 	.use("*", requireAuth, requireAgent)
-	.use("*", rateLimit({ name: "agent-events", limit: 120, windowSeconds: 60 }))
+	.use(
+		"*",
+		rateLimit({
+			name: "agent-events",
+			limit: 120,
+			windowSeconds: 60,
+			keyFn: (c) => `agent:${c.get("agent").id}:${c.get("agentSession").agent.id}`,
+		}),
+	)
 
 	.post("/routes", validator("json", EventRouteRegistrationInput), async (c) => {
 		const caller = eventCaller(c.get("agentSession"), c.get("agent").id);
-		return c.json(await registerEventRoute(caller, c.req.valid("json")));
+		return c.json(await registerEventRoute(caller, c.req.valid("json"), c.req.raw.signal));
 	})
 	.get("/routes", async (c) =>
 		c.json({ routes: await listEventRoutes(eventCaller(c.get("agentSession"), c.get("agent").id)) }),
@@ -150,7 +158,14 @@ function eventCaller(session: AgentAuthType["agentSession"], agentId: string): E
 	const chats = agentHasCapability(session.agent, "chats:read");
 	const swarms = agentHasCapability(session.agent, "swarms:read");
 	if (!chats && !swarms) throw new HTTPException(403, { message: "Requires chats:read or swarms:read" });
-	return { agentId, userId: session.userId ?? "", authHostId: session.agent.hostId, chats, swarms };
+	return {
+		agentId,
+		userId: session.userId ?? "",
+		authHostId: session.agent.hostId,
+		authRuntimeId: session.agent.id,
+		chats,
+		swarms,
+	};
 }
 
 export default new Hono<{ Variables: AgentAuthType }>().route("/v2", app).route("/", app);

@@ -10,7 +10,7 @@ import {
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 type ApproveDeviceRuntimeInput = {
 	headers: Headers;
@@ -318,20 +318,29 @@ export async function bindPersistentAgentRuntime(
 	if (target.agentAuthId === approved.runtime.id) return { ok: true, profile: target };
 
 	try {
-		const [updated] = await db
-			.update(schema.agentProfile)
-			.set({ agentAuthId: approved.runtime.id, updatedAt: new Date() })
-			.where(
-				and(
-					eq(schema.agentProfile.id, target.id),
-					eq(schema.agentProfile.userId, input.userId),
-					eq(schema.agentProfile.kind, "persistent"),
-					target.agentAuthId
-						? eq(schema.agentProfile.agentAuthId, target.agentAuthId)
-						: isNull(schema.agentProfile.agentAuthId),
-				),
-			)
-			.returning();
+		const updated = await db.transaction(async (tx) => {
+			await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent:${target.id}`}, 0))`);
+			const [updated] = await tx
+				.update(schema.agentProfile)
+				.set({ agentAuthId: approved.runtime.id, updatedAt: new Date() })
+				.where(
+					and(
+						eq(schema.agentProfile.id, target.id),
+						eq(schema.agentProfile.userId, input.userId),
+						eq(schema.agentProfile.kind, "persistent"),
+						target.agentAuthId
+							? eq(schema.agentProfile.agentAuthId, target.agentAuthId)
+							: isNull(schema.agentProfile.agentAuthId),
+					),
+				)
+				.returning();
+			if (updated)
+				await tx
+					.update(schema.agentEventRoute)
+					.set({ active: false })
+					.where(and(eq(schema.agentEventRoute.agentId, target.id), eq(schema.agentEventRoute.active, true)));
+			return updated;
+		});
 
 		if (!updated) return lifecycleFailure("binding_conflict", "Agent binding changed; try again", 409);
 		if (target.agentAuthId) await revokePreviousRuntime(input, target.agentAuthId);

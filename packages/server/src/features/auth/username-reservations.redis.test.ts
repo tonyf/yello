@@ -1,0 +1,323 @@
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ redis: null as unknown, taken: false, auth: vi.fn(), findClaim: vi.fn() }));
+vi.mock("@server/infra/redis", () => ({ getRedisClient: () => mocks.redis }));
+vi.mock("@server/db", () => ({
+	db: {
+		query: { user: { findFirst: mocks.findClaim } },
+		select: () => ({
+			from: () => ({ where: () => ({ limit: async () => (mocks.taken ? [{ id: "taken" }] : []) }) }),
+		}),
+	},
+}));
+vi.mock("@server/features/auth/auth", () => ({ auth: { handler: (request: Request) => mocks.auth(request) } }));
+
+import routes from "@server/api/username-reservations";
+import {
+	currentReservation,
+	guardUsernameClaim,
+	reserveUsername,
+	usernameAvailable,
+	withUsernameClaim,
+} from "./username-reservations";
+
+const hasRedis = spawnSync("redis-server", ["--version"]).status === 0;
+describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
+	let server: ChildProcess;
+	let directory: string;
+	let socket: string;
+	function send(command: string, args: string[] = []) {
+		return JSON.parse(
+			execFileSync("redis-cli", ["-s", socket, "--json", command, ...args], {
+				encoding: "utf8",
+				stdio: ["ignore", "pipe", "ignore"],
+			}),
+		);
+	}
+	beforeAll(async () => {
+		directory = mkdtempSync(join(tmpdir(), "yello-reserve-"));
+		socket = join(directory, "redis.sock");
+		server = spawn("redis-server", ["--port", "0", "--unixsocket", socket, "--save", "", "--appendonly", "no"], {
+			stdio: "ignore",
+		});
+		for (let i = 0; i < 100; i++) {
+			try {
+				if (send("PING") === "PONG") break;
+			} catch {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+		}
+		mocks.redis = {
+			send: async (command: string, args: string[]) => send(command, args),
+			get: async (key: string) => send("GET", [key]),
+			del: async (key: string) => send("DEL", [key]),
+		};
+	});
+	afterAll(() => {
+		server?.kill();
+		rmSync(directory, { recursive: true, force: true });
+	});
+	beforeEach(() => {
+		send("FLUSHDB");
+		mocks.taken = false;
+		mocks.auth.mockReset();
+		mocks.findClaim.mockReset();
+		mocks.findClaim.mockResolvedValue({ id: "new" });
+		mocks.auth.mockResolvedValue(Response.json({ user: { id: "new" } }));
+	});
+
+	test("only one concurrent reservation wins and both keys expire after five minutes", async () => {
+		const results = await Promise.allSettled([reserveUsername("tonyf", "alice"), reserveUsername("tonyf", "bob")]);
+		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+		expect(await usernameAvailable("tonyf")).toBe(false);
+		expect(send("TTL", ["username-reservation:handle:tonyf"])).toBeGreaterThan(298);
+		expect(send("TTL", ["username-reservation:handle:tonyf"])).toBeLessThanOrEqual(300);
+	});
+	test("taken names cannot be reserved and leave no locks behind", async () => {
+		mocks.taken = true;
+		await expect(reserveUsername("tonyf", "alice")).rejects.toMatchObject({ status: 409 });
+		expect(send("DBSIZE")).toBe(0);
+	});
+	test("normal signup and organization claims respect reservations", async () => {
+		await reserveUsername("tonyf", "alice");
+		for (const [path, body] of [
+			["sign-up/email", { username: "TonyF" }],
+			["sign-up/email", { displayUsername: "TonyF" }],
+			["update-user", { username: "tonyf" }],
+			["organization/create", { slug: "tonyf" }],
+			["organization/update", { data: { slug: "tonyf" } }],
+		] as const) {
+			await expect(
+				guardUsernameClaim(
+					new Request(`https://yello.test/api/auth/${path}`, { method: "POST", body: JSON.stringify(body) }),
+					mocks.auth,
+				),
+			).rejects.toMatchObject({ status: 409 });
+		}
+		expect(mocks.auth).not.toHaveBeenCalled();
+	});
+	test("form signup uses the same reservation guard as the real auth parser", async () => {
+		const { betterAuth } = await import("better-auth");
+		const { memoryAdapter } = await import("better-auth/adapters/memory");
+		const { username } = await import("better-auth/plugins");
+		const { usernamePluginOptions } = await import("@server/protocol/username");
+		const database = { user: [], session: [], account: [], verification: [] };
+		const realAuth = betterAuth({
+			baseURL: "https://yello.test",
+			secret: "reservation-regression-test-secret-123456789",
+			database: memoryAdapter(database),
+			emailAndPassword: { enabled: true },
+			plugins: [username(usernamePluginOptions)],
+		});
+		const request = (handle: string, field = "username") =>
+			new Request("https://yello.test/api/auth/sign-up/email", {
+				method: "POST",
+				headers: { Origin: "https://yello.test" },
+				body: new URLSearchParams({
+					name: "Test",
+					email: `${handle}@example.com`,
+					password: "long-password-123",
+					[field]: handle,
+				}),
+			});
+		await reserveUsername("reserved", "owner");
+		for (const field of ["username", "displayUsername"]) {
+			await expect(guardUsernameClaim(request("reserved", field), (r) => realAuth.handler(r))).rejects.toMatchObject(
+				{ status: 409 },
+			);
+		}
+		expect(database.user).toHaveLength(0);
+		const response = await guardUsernameClaim(request("available"), (r) => realAuth.handler(r));
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ user: { username: "available" } });
+		expect(database.user).toHaveLength(1);
+		expect(await currentReservation("owner")).not.toBeNull();
+	});
+
+	test("duplicate form fields cannot hide the username auth will use", async () => {
+		await reserveUsername("reserved", "owner");
+		const body = new URLSearchParams([
+			["username", "available"],
+			["username", "reserved"],
+		]);
+		await expect(
+			guardUsernameClaim(
+				new Request("https://yello.test/api/auth/sign-up/email", { method: "POST", body }),
+				mocks.auth,
+			),
+		).rejects.toMatchObject({ status: 409 });
+		expect(mocks.auth).not.toHaveBeenCalled();
+	});
+
+	test("a different requested name is rejected while the original reservation stays valid", async () => {
+		const reservation = await reserveUsername("alice", "owner");
+		const post = (username: string) =>
+			routes.request("/", {
+				method: "POST",
+				headers: { Cookie: "yello_username_reservation=owner", "Content-Type": "application/json" },
+				body: JSON.stringify({ username }),
+			});
+		const response = await post("bob");
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			code: "ACTIVE_RESERVATION",
+			error: expect.stringContaining("@alice"),
+		});
+		expect(await currentReservation("owner")).toEqual(reservation);
+		expect(await usernameAvailable("bob")).toBe(true);
+		const repeat = await post("alice");
+		expect(repeat.status).toBe(200);
+		expect(await repeat.json()).toEqual(reservation);
+	});
+
+	test("admin creation protects data.username even when a decoy field is supplied", async () => {
+		await reserveUsername("reserved", "owner");
+		await expect(
+			guardUsernameClaim(
+				new Request("https://yello.test/api/auth/admin/create-user", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ username: "decoy", data: { username: "reserved" } }),
+				}),
+				mocks.auth,
+			),
+		).rejects.toMatchObject({ status: 409 });
+		expect(mocks.auth).not.toHaveBeenCalled();
+		expect(await usernameAvailable("decoy")).toBe(true);
+	});
+
+	test("synthetic duplicate-email success preserves the original reservation TTL", async () => {
+		const { betterAuth } = await import("better-auth");
+		const { memoryAdapter } = await import("better-auth/adapters/memory");
+		const { username } = await import("better-auth/plugins");
+		const { usernamePluginOptions } = await import("@server/protocol/username");
+		const database = { user: [] as { id: string; username: string }[], session: [], account: [], verification: [] };
+		const realAuth = betterAuth({
+			baseURL: "https://yello.test",
+			secret: "reservation-regression-test-secret-123456789",
+			database: memoryAdapter(database),
+			emailAndPassword: { enabled: true, requireEmailVerification: true },
+			plugins: [username(usernamePluginOptions)],
+		});
+		const signup = (handle: string, email: string) =>
+			realAuth.handler(
+				new Request("https://yello.test/api/auth/sign-up/email", {
+					method: "POST",
+					headers: { "Content-Type": "application/json", Origin: "https://yello.test" },
+					body: JSON.stringify({ name: "Test", email, password: "long-password-123", username: handle }),
+				}),
+			);
+		mocks.findClaim.mockImplementation(async ({ where }) =>
+			database.user.find((user) => user.id === where.id.eq && user.username === where.username.eq),
+		);
+		expect((await signup("original", "existing@example.com")).status).toBe(200);
+		const reservation = await reserveUsername("reserved", "owner");
+		const response = await withUsernameClaim("reserved", () => signup("reserved", "existing@example.com"), "owner");
+		expect(response.status).toBe(200);
+		const synthetic = await response.json();
+		expect(synthetic.user.username).toBe("reserved");
+		expect(database.user.map((user) => user.username)).toEqual(["original"]);
+		expect(mocks.findClaim).toHaveBeenCalledWith({
+			where: { id: { eq: synthetic.user.id }, username: { eq: "reserved" } },
+			columns: { id: true },
+		});
+		expect(await currentReservation("owner")).toEqual(reservation);
+		const beforeTtlRead = Date.now();
+		expect(send("PTTL", ["username-reservation:handle:reserved"])).toBeLessThanOrEqual(
+			reservation.expiresAt - beforeTtlRead,
+		);
+		expect(await usernameAvailable("reserved")).toBe(false);
+		const created = await withUsernameClaim("reserved", () => signup("reserved", "new@example.com"), "owner");
+		expect(created.status).toBe(200);
+		expect(database.user.map((user) => user.username)).toContain("reserved");
+		expect(await currentReservation("owner")).toBeNull();
+	});
+
+	test("a normal claim blocks reservations until its database write completes", async () => {
+		await withUsernameClaim("tonyf", async () => {
+			await expect(reserveUsername("tonyf", "alice")).rejects.toMatchObject({ status: 409 });
+			mocks.taken = true;
+			return Response.json({ ok: true });
+		});
+		expect(await usernameAvailable("tonyf")).toBe(false);
+	});
+	test("only the owner can claim, and failed signup preserves the original deadline", async () => {
+		const reservation = await reserveUsername("tonyf", "alice");
+		await expect(withUsernameClaim("tonyf", mocks.auth, "bob")).rejects.toMatchObject({ status: 410 });
+		await withUsernameClaim("tonyf", async () => Response.json({ error: "invalid email" }, { status: 400 }), "alice");
+		expect(await currentReservation("alice")).toEqual(reservation);
+		await withUsernameClaim("tonyf", mocks.auth, "alice");
+		expect(await currentReservation("alice")).toBeNull();
+		expect(send("DBSIZE")).toBe(0);
+	});
+	test("expired tokens cannot claim a new owner's reservation", async () => {
+		await reserveUsername("tonyf", "alice");
+		send("PEXPIRE", ["username-reservation:handle:tonyf", "1"]);
+		send("PEXPIRE", ["username-reservation:token:alice", "1"]);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		await reserveUsername("tonyf", "bob");
+		await expect(withUsernameClaim("tonyf", mocks.auth, "alice")).rejects.toMatchObject({ status: 410 });
+		expect(await currentReservation("bob")).not.toBeNull();
+	});
+	test("public endpoints validate input, set a private cookie, and bind signup to its reserved name", async () => {
+		expect((await routes.request("/availability?username=-bad")).status).toBe(400);
+		const response = await routes.request("/", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ username: "TonyF" }),
+		});
+		expect(response.status).toBe(201);
+		const cookie = response.headers.get("set-cookie") as string;
+		expect(cookie).toContain("HttpOnly");
+		expect(cookie).toContain("Max-Age=300");
+		const result = await routes.request("/signup", {
+			method: "POST",
+			headers: { Cookie: cookie.split(";")[0], "Content-Type": "application/json" },
+			body: JSON.stringify({
+				name: "Tony Francis",
+				email: "tony@example.com",
+				password: "longpassword",
+				username: "someoneelse",
+			}),
+		});
+		expect(result.status).toBe(200);
+		expect(await mocks.auth.mock.calls[0][0].json()).toMatchObject({ name: "Tony Francis", username: "tonyf" });
+	});
+	test("reservation errors are JSON and never reach signup", async () => {
+		await reserveUsername("tonyf", "alice");
+		const response = await routes.request("/", { method: "POST", body: JSON.stringify({ username: "tonyf" }) });
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({ error: expect.stringContaining("no longer available") });
+		expect(mocks.auth).not.toHaveBeenCalled();
+	});
+	test("Redis failure fails closed instead of allowing an unprotected claim", async () => {
+		const redis = mocks.redis;
+		try {
+			mocks.redis = null;
+			await expect(withUsernameClaim("tonyf", mocks.auth)).rejects.toMatchObject({ status: 503 });
+			const response = await routes.request("/availability?username=tonyf");
+			expect(response.status).toBe(503);
+			expect(await response.json()).toMatchObject({ error: expect.stringContaining("temporarily unavailable") });
+			expect(mocks.auth).not.toHaveBeenCalled();
+		} finally {
+			mocks.redis = redis;
+		}
+	});
+
+	test("missing reservations and cross-origin requests are rejected", async () => {
+		expect((await routes.request("/current")).status).toBe(410);
+		expect(
+			(
+				await routes.request("/", {
+					method: "POST",
+					headers: { Origin: "https://evil.example" },
+					body: JSON.stringify({ username: "tonyf" }),
+				})
+			).status,
+		).toBe(403);
+	});
+});

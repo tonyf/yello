@@ -1,0 +1,110 @@
+import { auth } from "@server/features/auth/auth";
+import {
+	currentReservation,
+	RESERVATION_COOKIE,
+	RESERVATION_SECONDS,
+	reserveUsername,
+	usernameAvailable,
+	withUsernameClaim,
+} from "@server/features/auth/username-reservations";
+import { getWebUrl } from "@server/infra/portless";
+import { rateLimit } from "@server/infra/rate-limit";
+import { Username } from "@server/protocol/username";
+import { Hono } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+
+const signup = z.object({
+	name: z.string().trim().min(1).max(200),
+	email: z.email(),
+	password: z.string().min(8).max(128),
+});
+const routes = new Hono()
+	.onError((error, c) => {
+		if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
+		return c.json({ error: "Username reservations are temporarily unavailable. Try again shortly." }, 503);
+	})
+	.use("*", async (c, next) => {
+		c.header("Cache-Control", "no-store");
+		const origin = c.req.header("origin");
+		if (origin && origin !== new URL(getWebUrl()).origin && origin !== new URL(c.req.url).origin) {
+			return c.json({ error: "This request must come from Yello." }, 403);
+		}
+		await next();
+	})
+	.use("*", rateLimit({ name: "username-availability", limit: 60, windowSeconds: 60 }))
+	.get("/availability", async (c) => {
+		const parsed = Username.safeParse(c.req.query("username"));
+		if (!parsed.success)
+			return c.json({ error: "Use 3–32 letters, numbers, or hyphens. Start and end with a letter or number." }, 400);
+		const ownReservation = await currentReservation(getCookie(c, RESERVATION_COOKIE));
+		const reserved = ownReservation?.username === parsed.data;
+		return c.json({ username: parsed.data, available: reserved || (await usernameAvailable(parsed.data)), reserved });
+	})
+	.get("/current", async (c) => {
+		const reservation = await currentReservation(getCookie(c, RESERVATION_COOKIE));
+		if (!reservation)
+			return c.json({ error: "Your reservation expired. Reserve your username again to continue." }, 410);
+		return c.json(reservation);
+	})
+	.post("/", rateLimit({ name: "username-reserve", limit: 5, windowSeconds: 300 }), async (c) => {
+		const body = await c.req.json().catch(() => null);
+		const parsed = Username.safeParse(body?.username);
+		if (!parsed.success)
+			return c.json({ error: "Enter a valid username using 3–32 letters, numbers, or hyphens." }, 400);
+		const existingToken = getCookie(c, RESERVATION_COOKIE);
+		const existing = await currentReservation(existingToken);
+		if (existing) {
+			if (existing.username !== parsed.data)
+				return c.json(
+					{
+						code: "ACTIVE_RESERVATION",
+						error: `You already reserved @${existing.username}. Continue signup, or wait for the reservation to expire before choosing another username.`,
+					},
+					409,
+				);
+			return c.json(existing);
+		}
+		const token = crypto.randomUUID() + crypto.randomUUID();
+		const reservation = await reserveUsername(parsed.data, token);
+		setCookie(c, RESERVATION_COOKIE, token, {
+			httpOnly: true,
+			secure: process.env.NODE_ENV === "production" || new URL(c.req.url).protocol === "https:",
+			sameSite: "Lax",
+			path: "/api/username-reservations",
+			maxAge: RESERVATION_SECONDS,
+		});
+		return c.json(reservation, 201);
+	})
+	.post("/signup", rateLimit({ name: "reserved-signup", limit: 10, windowSeconds: 300 }), async (c) => {
+		const parsed = signup.safeParse(await c.req.json().catch(() => null));
+		if (!parsed.success)
+			return c.json({ error: "Enter your name, a valid email, and a password with 8–128 characters." }, 400);
+		const token = getCookie(c, RESERVATION_COOKIE);
+		const reservation = await currentReservation(token);
+		if (!reservation || !token)
+			return c.json({ error: "Your reservation expired. Reserve your username again to continue." }, 410);
+		return withUsernameClaim(
+			reservation.username,
+			() => {
+				const headers = new Headers(c.req.raw.headers);
+				headers.set("Content-Type", "application/json");
+				headers.delete("content-length");
+				const url = new URL("/api/auth/sign-up/email", c.req.url);
+				return auth.handler(
+					new Request(url, {
+						method: "POST",
+						headers,
+						body: JSON.stringify({
+							...parsed.data,
+							username: reservation.username,
+							callbackURL: "/onboarding?step=cli",
+						}),
+					}),
+				);
+			},
+			token,
+		);
+	});
+export default routes;

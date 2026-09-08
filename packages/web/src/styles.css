@@ -955,3 +955,5 @@ html.dark .yello-landing {
   --tw-prose-th-borders: var(--border);
   --tw-prose-td-borders: var(--border);
 }
+
+/* The printed card keeps its Yello palette; lighting and depth belong to the live page. */

@@ -1,41 +1,20 @@
-const adjectives = [
-	"bright",
-	"calm",
-	"clever",
-	"cozy",
-	"curious",
-	"gentle",
-	"happy",
-	"kind",
-	"lively",
-	"lucky",
-	"mellow",
-	"nimble",
-	"quiet",
-	"sunny",
-	"vivid",
-	"witty",
-];
-const nouns = [
-	"badger",
-	"comet",
-	"finch",
-	"fox",
-	"heron",
-	"maple",
-	"otter",
-	"panda",
-	"robin",
-	"sparrow",
-	"willow",
-	"wren",
-];
+/** First name plus the next name's initial, restricted to handle characters. */
+export function usernameFromName(name: string) {
+	const [first = "", next = ""] = name
+		.trim()
+		.toLowerCase()
+		.normalize("NFKD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.split(/\s+/)
+		.map((part) => part.replace(/[^a-z0-9]/g, ""));
+	return `${first.slice(0, 31)}${next.slice(0, 1)}`;
+}
 
-/** A readable suggestion; the server still checks availability when saving. */
-export function generateUsername(previous = "") {
-	const random = crypto.getRandomValues(new Uint32Array(3));
-	const stem = `${adjectives[random[0] % adjectives.length]}-${nouns[random[1] % nouns.length]}`;
-	const suffix = 10000 + (random[2] % 90000);
-	const suggestion = `${stem}-${suffix}`;
-	return suggestion === previous ? `${stem}-${suffix === 99999 ? 10000 : suffix + 1}` : suggestion;
+/** Add two random digits; the server still checks availability when saving. */
+export function generateUsername(name: string, previous = "") {
+	const stem = usernameFromName(name).slice(0, 30);
+	if (!stem) return "";
+	const suffix = 10 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90);
+	const suggestion = `${stem}${suffix}`;
+	return suggestion === previous ? `${stem}${suffix === 99 ? 10 : suffix + 1}` : suggestion;
 }

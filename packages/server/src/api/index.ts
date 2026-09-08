@@ -1,6 +1,8 @@
 import { type AuthType, auth, setupAuth } from "@server/features/auth";
+import { guardUsernameClaim } from "@server/features/auth/username-reservations";
 import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { openAPIRouteHandler } from "hono-openapi";
 import agents from "./agents";
 import billing from "./billing";
@@ -13,9 +15,18 @@ import profiles from "./profiles";
 import swarmBoard from "./swarm-board";
 import swarmInvitations from "./swarm-invitations";
 import swarms from "./swarms";
+import usernameReservations from "./username-reservations";
 
 const routes = new Hono<{ Variables: AuthType }>({ strict: false })
-	.all("/auth/*", (c) => auth.handler(c.req.raw))
+	.route("/username-reservations", usernameReservations)
+	.all("/auth/*", async (c) => {
+		try {
+			return await guardUsernameClaim(c.req.raw, (request) => auth.handler(request));
+		} catch (error) {
+			if (error instanceof HTTPException) return c.json({ message: error.message }, error.status);
+			throw error;
+		}
+	})
 	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/agents", agents)

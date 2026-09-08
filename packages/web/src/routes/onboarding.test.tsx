@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
+
 const mocks = vi.hoisted(() => ({ updateUser: vi.fn(), invalidate: vi.fn(), replace: vi.fn() }));
 vi.mock("@/lib/auth-client", () => ({
 	authClient: { updateUser: mocks.updateUser },
@@ -11,6 +12,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 	Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("@/components/wordmark", () => ({ Wordmark: () => <span>Yello</span> }));
+
 import { ProfileOnboarding } from "./onboarding";
 
 beforeEach(() => {
@@ -84,10 +86,12 @@ test("prefills a suggestion, supports refresh, and leaves the name alone", async
 	const user = userEvent.setup();
 	const field = screen.getByLabelText("Username") as HTMLInputElement;
 	const first = field.value;
-	expect(first).toMatch(/^[a-z]+-[a-z]+-\d{5}$/);
+	expect(first).toBe("alice");
 	expect(screen.getByPlaceholderText("Your name")).toHaveValue("Alice");
 	await user.click(screen.getByRole("button", { name: "Generate another username" }));
-	expect(field.value).not.toBe(first);
+	expect(field.value).toMatch(/^alice\d{2}$/);
+	await user.click(screen.getByRole("button", { name: "Generate another username" }));
+	expect(field.value).toMatch(/^alice\d{2}$/);
 	expect(screen.getByLabelText("Name")).toHaveValue("Alice");
 	expect(mocks.updateUser).not.toHaveBeenCalled();
 	await user.clear(field);
@@ -98,4 +102,38 @@ test("prefills a suggestion, supports refresh, and leaves the name alone", async
 test("preserves an existing username instead of generating over it", () => {
 	render(<ProfileOnboarding user={{ name: "", username: "existing-handle" }} destination="/dashboard" />);
 	expect(screen.getByLabelText("Username")).toHaveValue("existing-handle");
+});
+
+test("focuses the name and builds the username as each character is typed", async () => {
+	render(<ProfileOnboarding user={{ name: "" }} destination="/dashboard" />);
+	const user = userEvent.setup();
+	const name = screen.getByLabelText("Name");
+	const username = screen.getByLabelText("Username");
+	expect(name).toHaveFocus();
+	expect(username).toHaveValue("");
+	for (const [character, expected] of [
+		["T", "t"],
+		["o", "to"],
+		["n", "ton"],
+		["y", "tony"],
+		[" ", "tony"],
+		["F", "tonyf"],
+		["rancis", "tonyf"],
+	]) {
+		await user.keyboard(character);
+		expect(username).toHaveValue(expected);
+	}
+	await user.clear(name);
+	expect(username).toHaveValue("");
+	await user.type(name, "José O’Neill");
+	expect(username).toHaveValue("joseo");
+});
+
+test("preserves custom usernames when the name changes", async () => {
+	render(<ProfileOnboarding user={{ name: "Tony Francis" }} destination="/dashboard" />);
+	const user = userEvent.setup();
+	await user.clear(screen.getByLabelText("Username"));
+	await user.type(screen.getByLabelText("Username"), "custom-handle");
+	await user.type(screen.getByLabelText("Name"), " Jr");
+	expect(screen.getByLabelText("Username")).toHaveValue("custom-handle");
 });

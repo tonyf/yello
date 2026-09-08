@@ -1,17 +1,17 @@
-import { RefreshCw } from "lucide-react";
-import { generateUsername } from "@/lib/auth/generate-username";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { CLISetup } from "@/components/auth/cli-setup";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { CLISetup } from "@/components/auth/cli-setup";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Wordmark } from "@/components/wordmark";
-import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
+import { generateUsername, usernameFromName } from "@/lib/auth/generate-username";
 import { needsProfile, profileDestination, profileNextURL } from "@/lib/auth/profile-onboarding";
+import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 
 export const Route = createFileRoute("/onboarding")({
 	validateSearch: (search: Record<string, unknown>) => ({
@@ -53,8 +53,12 @@ export function ProfileOnboarding({
 	user: { name?: string | null; username?: string | null };
 	destination: string;
 }) {
+	const focusName = useCallback((input: HTMLInputElement | null) => input?.focus(), []);
 	const [name, setName] = useState(user.name ?? "");
-	const [username, setUsername] = useState(() => user.username || generateUsername());
+	const [customUsername, setCustomUsername] = useState<string | null>(user.username || null);
+	const [usernameSuffix, setUsernameSuffix] = useState("");
+	const usernameStem = usernameFromName(name).slice(0, usernameSuffix ? 30 : 32);
+	const username = customUsername ?? (usernameStem ? `${usernameStem}${usernameSuffix}` : "");
 	const [pending, setPending] = useState(false);
 	const submitting = useRef(false);
 	const [error, setError] = useState("");
@@ -112,6 +116,7 @@ export function ProfileOnboarding({
 									placeholder="Your name"
 									name="name"
 									autoComplete="name"
+									ref={focusName}
 									required
 									value={name}
 									disabled={pending}
@@ -135,7 +140,7 @@ export function ProfileOnboarding({
 										value={username}
 										disabled={pending}
 										onChange={(event) => {
-											setUsername(event.target.value.toLowerCase());
+											setCustomUsername(event.target.value.toLowerCase());
 											setError("");
 										}}
 										aria-describedby="username-description"
@@ -145,9 +150,10 @@ export function ProfileOnboarding({
 											size="icon-xs"
 											aria-label="Generate another username"
 											title="Generate another username"
-											disabled={pending}
+											disabled={pending || !usernameStem}
 											onClick={() => {
-												setUsername(generateUsername(username));
+												setUsernameSuffix(generateUsername(name, username).slice(-2));
+												setCustomUsername(null);
 												setError("");
 											}}
 										>

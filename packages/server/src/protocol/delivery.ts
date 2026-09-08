@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const MAX_DELIVERY_REFERENCES = 32;
+
 export const DeliveryIdentity = z.strictObject({ identityId: z.uuid(), runtimeId: z.uuid() });
 export type DeliveryIdentity = z.infer<typeof DeliveryIdentity>;
 
@@ -22,7 +24,7 @@ export const DeliveryBatch = z.strictObject({
 	start: DeliveryPosition,
 	end: DeliveryPosition,
 	tail: DeliveryPosition,
-	messages: z.array(DeliveryReference).max(32),
+	messages: z.array(DeliveryReference).max(MAX_DELIVERY_REFERENCES),
 });
 export type DeliverySource = z.infer<typeof DeliverySource>;
 export type DeliveryCursor = z.infer<typeof DeliveryCursor>;

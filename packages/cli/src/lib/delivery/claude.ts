@@ -1,6 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CLAUDE_REOFFER_INTERVAL_MS, MAX_CLAUDE_OFFERS } from "./constants";
 import { DELIVERY_INSTRUCTIONS, deliveryContent } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativeEvent, Pending, Receipt, Recovery } from "./types";
@@ -118,16 +119,19 @@ export class ClaudeAdapter implements NativeAdapter {
 		}
 	}
 
-	async reconcile(pending: Pending): Promise<Recovery> {
+	async reconcile(pending: Pending, beforeSubmit = async () => true): Promise<Recovery> {
 		if (!this.initialized)
 			throw new DeliveryFailure("Waiting for Claude channel initialization.", "claude_not_initialized", "retry");
-		if (this.offered?.id === pending.id && this.offered.count >= 3)
+		if (this.offered?.id === pending.id && this.offered.count >= MAX_CLAUDE_OFFERS)
 			throw new DeliveryFailure(
 				"No receipt after three channel notifications. Check that Yello channels are enabled, then reconnect or acknowledge the event.",
 				"receipt_overdue",
 				"uncertain",
 			);
-		if (this.offered?.id !== pending.id || this.now() - this.offered.at >= 60_000) await this.submit(pending);
+		if (this.offered?.id !== pending.id || this.now() - this.offered.at >= CLAUDE_REOFFER_INTERVAL_MS) {
+			if (!(await beforeSubmit())) return { status: "unknown" };
+			await this.submit(pending);
+		}
 		return { status: "accepted", receipt: { harness: "claude" } };
 	}
 	async close() {

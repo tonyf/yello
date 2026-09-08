@@ -794,3 +794,51 @@ test("socket symlink cycles fail with a bounded error", () => {
 		"too many symbolic links",
 	);
 });
+
+test("a pending batch keeps verified status ready while stream consumption is paused", async () => {
+	const f = await fixture();
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", join(f.root, "absent.sock")]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = selected.result.data.delivery.receiverId as string;
+	const owner = f.store.acquire(id);
+	cleanup.push(owner.release);
+	f.store.initialized(id, Date.now() - 90_000);
+	f.store.connected(id, "live", Date.now());
+	f.store.ensureProbe(id);
+	const probe = f.store.pending(id);
+	if (!probe) throw new Error("Expected readiness probe");
+	f.store.transition(id, probe.id, "submitting");
+	f.store.acknowledge(id, probe.id);
+	const source = { chatId: crypto.randomUUID(), generation: new Date().toISOString(), position: "0" };
+	f.store.streamSource(id, source);
+	f.store.enqueue(
+		id,
+		[
+			{
+				source: { chatId: source.chatId, generation: source.generation },
+				start: "0",
+				end: "1",
+				tail: "1",
+				messages: [
+					{
+						position: "0",
+						messageId: "pending-message",
+						fromAgentId: f.profiles[1].id,
+						toAgentId: f.profiles[0].id,
+						createdAt: source.generation,
+					},
+				],
+			},
+		],
+		Date.now(),
+	);
+	const pending = f.store.pending(id);
+	if (!pending) throw new Error("Expected message");
+	f.store.transition(id, pending.id, "accepted", { harness: "codex", turnId: "pending-turn" });
+	expect((await f.run(["agent", "status"])).result.data.delivery.state).toBe("ready");
+	f.store.status(id, { state: "needs_attention", code: "receipt_overdue" });
+	expect((await f.run(["agent", "status"])).result.data.delivery.state).toBe("needs_attention");
+	f.store.acknowledge(id, pending.id);
+	f.store.status(id, { state: "listening" });
+	expect((await f.run(["agent", "status"])).result.data.delivery.state).toBe("verifying");
+});

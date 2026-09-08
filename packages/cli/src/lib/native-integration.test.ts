@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { ReceiverStore } from "./delivery/store";
-import { contextHook, installNative } from "./native-integration";
+import { CLAUDE_CONTEXT_PERMISSIONS, contextHook, installNative } from "./native-integration";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -80,7 +80,7 @@ test("installation is repeatable and preserves unrelated handlers and settings",
 	writeFileSync(
 		path,
 		JSON.stringify({
-			permissions: { deny: ["Bash(rm *)"] },
+			permissions: { deny: ["Bash(rm *)"], ask: ["Bash(git push:*)"], allow: ["Bash(git status:*)"] },
 			hooks: { PreToolUse: [{ matcher: "Bash", hooks: [other] }] },
 		}),
 	);
@@ -89,7 +89,11 @@ test("installation is repeatable and preserves unrelated handlers and settings",
 	installNative("claude", path);
 	expect(readFileSync(path, "utf8")).toBe(first);
 	const config = JSON.parse(first);
-	expect(config.permissions).toEqual({ deny: ["Bash(rm *)"] });
+	expect(config.permissions).toEqual({
+		deny: ["Bash(rm *)"],
+		ask: ["Bash(git push:*)"],
+		allow: ["Bash(git status:*)", ...CLAUDE_CONTEXT_PERMISSIONS],
+	});
 	expect(config.hooks.PreToolUse[0].hooks).toEqual([other]);
 	expect(config.hooks.PermissionRequest).toBeUndefined();
 });

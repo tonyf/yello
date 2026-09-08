@@ -8,6 +8,7 @@ import {
 	type DeliveryStreamRequest,
 } from "@yellobook/server/delivery-protocol";
 import type { SessionAssignment } from "@/lib/session-types";
+import { MAX_QUEUED_BATCHES, MAX_RETAINED_RECEIPTS, RECEIVER_SCHEMA_VERSION } from "./constants";
 import { DeliveryFailure } from "./errors";
 import { processIdentity } from "./process-identity";
 import {
@@ -30,6 +31,7 @@ type ReceiverRow = {
 };
 type SourceRow = { chat_id: string; generation: string; position: string };
 
+/** Owns the shared receiver/session schema. Public db permits atomic operations across its views. */
 export class ReceiverStore {
 	readonly db: Database;
 	constructor(path: string) {
@@ -40,14 +42,17 @@ export class ReceiverStore {
 			"PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
 		);
 		try {
+			if (
+				this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ===
+				RECEIVER_SCHEMA_VERSION
+			)
+				return;
 			this.db
 				.transaction(() => {
 					const version =
 						this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-					if (
-						version !== 6 &&
-						(version !== 0 || this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get())
-					)
+					if (version === RECEIVER_SCHEMA_VERSION) return; // Another opener may have initialized it while we waited.
+					if (version !== 0 || this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get())
 						throw new DeliveryFailure(
 							"This delivery database uses an unsupported schema. Use a fresh YELLO_CONFIG_DIR and authorize your identities again.",
 							"delivery_version_unsupported",
@@ -80,7 +85,7 @@ export class ReceiverStore {
 				CREATE TABLE IF NOT EXISTS native_lifecycle (parent_pid INTEGER PRIMARY KEY, context_key TEXT NOT NULL);
 				CREATE TABLE IF NOT EXISTS invalid_native_context (context_key TEXT PRIMARY KEY);
 				CREATE TABLE IF NOT EXISTS native_child (context_key TEXT PRIMARY KEY, parent_context_key TEXT NOT NULL);
-				PRAGMA user_version=6;`);
+				PRAGMA user_version=${RECEIVER_SCHEMA_VERSION};`);
 				})
 				.immediate();
 		} catch (error) {
@@ -130,6 +135,22 @@ export class ReceiverStore {
 			)
 			.get(endpointKey(this.get(id).receiver.endpoint), id);
 		return row ? { pid: row.pid, running: processIdentity(row.pid) === row.process_start } : null;
+	}
+	/** Stop only a disabled standalone Codex worker, after checking its kernel identity again. */
+	stopWorker(id: string) {
+		const state = this.get(id);
+		if (state.enabled || state.receiver.endpoint.harness !== "codex") return;
+		const lock = this.db
+			.query<{ pid: number; process_start: string }, [string]>(
+				"SELECT pid,process_start FROM worker_lock WHERE receiver_id=?",
+			)
+			.get(id);
+		if (!lock || lock.pid === process.pid || processIdentity(lock.pid) !== lock.process_start) return;
+		try {
+			process.kill(lock.pid, "SIGTERM");
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+		}
 	}
 	status(id: string, status: ReceiverStatus) {
 		this.db.query("UPDATE receiver SET status=? WHERE id=?").run(JSON.stringify(status), id);
@@ -316,7 +337,7 @@ export class ReceiverStore {
 			);
 		return receiver;
 	}
-	private registerSource(id: string, source: DeliveryCursor) {
+	streamSource(id: string, source: DeliveryCursor) {
 		const existing = this.db
 			.query<SourceRow, [string, string]>("SELECT * FROM source WHERE receiver_id=? AND chat_id=?")
 			.get(id, source.chatId);
@@ -363,9 +384,6 @@ export class ReceiverStore {
 			.all(id)
 			.map((source) => ({ chatId: source.chat_id, generation: source.generation, position: source.position }));
 	}
-	streamSource(id: string, source: DeliveryCursor) {
-		this.registerSource(id, source);
-	}
 	initialized(id: string, now: number) {
 		this.db.query("UPDATE receiver SET initial_done=1,scan_at=? WHERE id=?").run(now, id);
 	}
@@ -375,7 +393,7 @@ export class ReceiverStore {
 			.transaction(() => {
 				if (this.pending(id))
 					throw new DeliveryFailure("Receiver already has queued batches", "receiver_queue_busy", "stop");
-				if (batches.length > 8)
+				if (batches.length > MAX_QUEUED_BATCHES)
 					throw new DeliveryFailure("Too many delivery batches", "delivery_protocol_error", "stop");
 				const receiver = this.get(id).receiver;
 				const seen = new Set<string>();
@@ -598,9 +616,9 @@ export class ReceiverStore {
 		if (this.get(id).enabled) this.status(id, { state: this.pending(id) ? "queued" : "listening" });
 		this.db
 			.query(
-				"DELETE FROM receipt WHERE receiver_id=? AND batch_id NOT IN (SELECT batch_id FROM receipt WHERE receiver_id=? ORDER BY rowid DESC LIMIT 1000)",
+				"DELETE FROM receipt WHERE receiver_id=? AND batch_id NOT IN (SELECT batch_id FROM receipt WHERE receiver_id=? ORDER BY rowid DESC LIMIT ?)",
 			)
-			.run(id, id);
+			.run(id, id, MAX_RETAINED_RECEIPTS);
 	}
 	private recordReceipt(pending: Pending, now: number) {
 		const id = pending.receiverId;

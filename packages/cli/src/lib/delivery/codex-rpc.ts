@@ -1,6 +1,7 @@
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CODEX_RPC_TIMEOUT_MS, MAX_CODEX_RESPONSE_BYTES } from "./constants";
 import { DeliveryFailure } from "./errors";
 
 export class CodexRpcError extends DeliveryFailure {
@@ -24,6 +25,7 @@ export class CodexRpc implements CodexConnection {
 	private readonly pending = new Map<number, Waiting>();
 	private sequence = 0;
 	private closed = false;
+	private removeAbortListener?: () => void;
 	private constructor(
 		private readonly socket: WebSocket,
 		private readonly timeoutMs: number,
@@ -33,13 +35,15 @@ export class CodexRpc implements CodexConnection {
 		path: string,
 		notify: (method: string, params: unknown) => void,
 		disconnected: () => void,
-		timeoutMs = 15_000,
+		timeoutMs = CODEX_RPC_TIMEOUT_MS,
+		signal?: AbortSignal,
 	) {
 		// A private alias avoids Bun interpreting %, #, or ? in a Unix socket path as URL syntax.
 		const directory = await mkdtemp(join(tmpdir(), "yello-codex-"));
 		const alias = join(directory, "control.sock");
 		let rpc: CodexRpc | undefined;
 		try {
+			signal?.throwIfAborted();
 			await symlink(path, alias);
 			// Bun's Unix transport option is absent from the bundled DOM declaration.
 			const UnixWebSocket = WebSocket as unknown as {
@@ -48,6 +52,13 @@ export class CodexRpc implements CodexConnection {
 			const socket = new UnixWebSocket(`ws+unix://${alias}`, { perMessageDeflate: false });
 			rpc = new CodexRpc(socket, timeoutMs);
 			const connection = rpc;
+			const cancel = () => connection.close();
+			signal?.addEventListener("abort", cancel, { once: true });
+			rpc.removeAbortListener = () => signal?.removeEventListener("abort", cancel);
+			if (signal?.aborted) {
+				cancel();
+				signal.throwIfAborted();
+			}
 			socket.addEventListener("message", (event) => connection.receive(event.data, notify));
 			socket.addEventListener("close", () => {
 				connection.fail();
@@ -61,13 +72,17 @@ export class CodexRpc implements CodexConnection {
 					socket.removeEventListener("open", opened);
 					socket.removeEventListener("close", failed);
 					socket.removeEventListener("error", failed);
+					signal?.removeEventListener("abort", cancelled);
 					error ? reject(error) : resolve();
 				};
 				const opened = () => finish();
 				const failed = () => finish(new Error("Codex socket unavailable"));
+				const cancelled = () => finish(new Error("Codex connection cancelled"));
 				socket.addEventListener("open", opened);
 				socket.addEventListener("close", failed);
 				socket.addEventListener("error", failed);
+				signal?.addEventListener("abort", cancelled, { once: true });
+				if (signal?.aborted) cancelled();
 			});
 			const initialization = await rpc.request<{ userAgent?: string }>("initialize", {
 				clientInfo: { name: "yello_delivery", version: "0.2.0" },
@@ -104,7 +119,7 @@ export class CodexRpc implements CodexConnection {
 	}
 
 	private receive(data: unknown, notify: (method: string, params: unknown) => void) {
-		if (typeof data !== "string" || Buffer.byteLength(data) > 4 * 1024 * 1024) {
+		if (typeof data !== "string" || Buffer.byteLength(data) > MAX_CODEX_RESPONSE_BYTES) {
 			this.close();
 			return;
 		}
@@ -128,6 +143,7 @@ export class CodexRpc implements CodexConnection {
 
 	private fail() {
 		this.closed = true;
+		this.removeAbortListener?.();
 		for (const waiting of this.pending.values()) {
 			clearTimeout(waiting.timer);
 			waiting.reject(new DeliveryFailure("Codex connection closed.", "codex_unavailable", "retry"));

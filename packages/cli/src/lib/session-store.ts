@@ -1,7 +1,9 @@
+import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CliError } from "@/lib/json-output";
+import { RECEIVER_SCHEMA_VERSION } from "./delivery/constants";
 import { ReceiverStore } from "./delivery/store";
 import { type Endpoint, endpointKey, type Receiver } from "./delivery/types";
 import { type SessionContext, supportsAutomaticDelivery } from "./session-context";
@@ -22,29 +24,58 @@ export function sessionDatabasePath() {
 	return join(process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello"), "delivery", "receivers.sqlite");
 }
 
+/** Read assignments without schema writes; each get observes commits made during awaited auth work. */
+export function openSessionAssignmentReader(path = sessionDatabasePath()) {
+	let db: Database | undefined;
+	return {
+		get(contextKey: string, serverUrl: string): SessionAssignment | null {
+			if (!db) {
+				if (!existsSync(path)) return null;
+				db = new Database(path, { readonly: true, strict: true });
+				db.exec("PRAGMA busy_timeout=5000");
+				if (
+					db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version !==
+					RECEIVER_SCHEMA_VERSION
+				)
+					throw new CliError(
+						"This delivery database uses an unsupported schema. Use a fresh YELLO_CONFIG_DIR and authorize your identities again.",
+						"delivery_version_unsupported",
+					);
+			}
+			return readAssignment(db, contextKey, serverUrl);
+		},
+		close() {
+			db?.close();
+		},
+	};
+}
+
 export function readSessionAssignment(contextKey: string, serverUrl: string): SessionAssignment | null {
-	const path = sessionDatabasePath();
-	if (!existsSync(path)) return null;
-	const store = new SessionStore(new ReceiverStore(path));
+	const reader = openSessionAssignmentReader();
 	try {
-		return store.get(contextKey, serverUrl);
+		return reader.get(contextKey, serverUrl);
 	} finally {
-		store.close();
+		reader.close();
 	}
 }
 
+function readAssignment(db: Database, contextKey: string, serverUrl: string): SessionAssignment | null {
+	const row = db
+		.query<{ config: string }, [string, string]>(
+			"SELECT config FROM session_assignment WHERE context_key=? AND server_url=?",
+		)
+		.get(contextKey, serverUrl);
+	return row ? (JSON.parse(row.config) as SessionAssignment) : null;
+}
+
+/** Assignment view over ReceiverStore's schema; shares its connection and transaction boundary. */
 export class SessionStore {
 	constructor(readonly receivers: ReceiverStore) {}
 	close() {
 		this.receivers.close();
 	}
 	get(contextKey: string, serverUrl: string): SessionAssignment | null {
-		const row = this.receivers.db
-			.query<{ config: string }, [string, string]>(
-				"SELECT config FROM session_assignment WHERE context_key=? AND server_url=?",
-			)
-			.get(contextKey, serverUrl);
-		return row ? (JSON.parse(row.config) as SessionAssignment) : null;
+		return readAssignment(this.receivers.db, contextKey, serverUrl);
 	}
 	private save(assignment: SessionAssignment) {
 		this.receivers.db

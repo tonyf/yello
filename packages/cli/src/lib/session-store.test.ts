@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ReceiverStore } from "./delivery/store";
 import { claudeContext, codexContext } from "./session-context";
-import { SessionStore } from "./session-store";
+import { openSessionAssignmentReader, SessionStore } from "./session-store";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -245,5 +245,24 @@ test("an active endpoint permits staging another server paused but not enabling 
 		expect(store.receivers.get(other.receiverId).enabled).toBe(false);
 	} finally {
 		worker.release();
+	}
+});
+
+test("assignment reads share a read-only connection and observe revisions committed after auth awaits", () => {
+	const { store, selection, root } = fixture();
+	const first = store.select({ ...selection, preference: "manual" });
+	const reader = openSessionAssignmentReader(join(root, "receivers.sqlite"));
+	try {
+		store.receivers.db.exec("BEGIN IMMEDIATE");
+		try {
+			expect(reader.get(selection.context.key, selection.serverUrl)?.revision).toBe(first.revision);
+		} finally {
+			store.receivers.db.exec("ROLLBACK");
+		}
+		const next = store.select({ ...selection, preference: "manual", identityId: "b", runtimeId: "runtime-b" });
+		expect(reader.get(selection.context.key, selection.serverUrl)?.revision).toBe(next.revision);
+		expect(next.revision).not.toBe(first.revision);
+	} finally {
+		reader.close();
 	}
 });

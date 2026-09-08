@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { DeliveryBatch, DeliveryCursor } from "@yellobook/server/delivery-protocol";
 import { codexContext } from "../session-context";
 import { SessionStore } from "../session-store";
-import { ReceiverEngine } from "./engine";
+import { ReceiverEngine, runReceiver } from "./engine";
 import { DeliveryFailure } from "./errors";
 import { ReceiverStore } from "./store";
 import type { DeliveryClient, NativeAdapter, Receiver, Recovery } from "./types";
@@ -374,6 +374,10 @@ test("review: an unrelated live process cannot preserve a stale receiver lock", 
 		// Preserve the original owner's metadata, but its numeric PID now identifies somebody else.
 		store.db.query("UPDATE worker_lock SET pid=? WHERE owner=?").run(unrelated.pid, original.owner);
 		expect(store.worker(config.id)?.running ?? false).toBe(false);
+		store.disable(config.id);
+		store.stopWorker(config.id);
+		expect(unrelated.exitCode).toBeNull();
+		store.enable(config.id);
 		const recovered = store.acquire(config.id);
 		try {
 			expect(store.assertWorker(config.id, recovered.owner)).toBe(true);
@@ -384,5 +388,126 @@ test("review: an unrelated live process cannot preserve a stale receiver lock", 
 		original.release();
 		unrelated.kill();
 		await unrelated.exited;
+	}
+});
+
+test("an hour awaiting acknowledgement performs 120 periodic checks, not 3600", async () => {
+	const f = fixture();
+	let checks = 0;
+	f.client.check = async () => {
+		checks++;
+	};
+	await f.engine.tick();
+	const submittedAt = f.store.pending(f.config.id)?.submittedAt;
+	checks = 0;
+	for (let second = 0; second < 3600; second++) {
+		f.advance(1000);
+		await f.engine.tick();
+	}
+	expect(checks).toBe(120);
+	expect(f.submitted()).toBe(1);
+	expect(f.store.pending(f.config.id)?.submittedAt).toBe(submittedAt);
+});
+
+test.each([false, true])("native waiting with generation=%s checks authorization on a cadence", async (generation) => {
+	const f = fixture();
+	let checks = 0;
+	f.client.check = async () => {
+		checks++;
+	};
+	f.adapter.ready = async () => false;
+	let connectionGeneration = generation ? "connection" : undefined;
+	Object.defineProperty(f.adapter, "connectionGeneration", { get: () => connectionGeneration });
+	for (let second = 0; second < 60; second++) {
+		await f.engine.tick();
+		f.advance(1000);
+	}
+	expect(checks).toBe(2);
+	expect(f.submitted()).toBe(0);
+	connectionGeneration = "connection";
+	f.adapter.ready = async () => true;
+	f.client.check = async () => {
+		throw new DeliveryFailure("Revoked before submit", "revoked", "stop");
+	};
+	await f.engine.tick();
+	expect(f.submitted()).toBe(0);
+	expect(f.store.get(f.config.id).enabled).toBe(false);
+});
+
+test("a native reoffer authorizes freshly even within the periodic interval", async () => {
+	const f = fixture();
+	await f.engine.tick();
+	let offers = 0;
+	f.adapter.reconcile = async (_pending, beforeSubmit) => {
+		if (await beforeSubmit?.()) offers++;
+		return { status: "accepted", receipt: { harness: "claude" } };
+	};
+	f.client.check = async () => {
+		throw new DeliveryFailure("Revoked before reoffer", "revoked", "stop");
+	};
+	f.advance(1000);
+	await f.engine.tick();
+	expect(offers).toBe(0);
+	expect(f.store.get(f.config.id).enabled).toBe(false);
+	expect(f.store.pending(f.config.id)?.phase).toBe("accepted");
+});
+
+test("a programming TypeError stops dispatch instead of retrying", async () => {
+	const f = fixture();
+	f.adapter.ready = async () => {
+		throw new TypeError("Invalid internal state");
+	};
+	await f.engine.tick();
+	expect(f.store.get(f.config.id)).toMatchObject({
+		enabled: false,
+		status: { state: "needs_attention", code: "delivery_failed" },
+	});
+	expect(f.store.pending(f.config.id)?.phase).toBe("prepared");
+});
+
+test.each([
+	"retry",
+	"stop",
+] as const)("a definite %s Codex rejection restores the unsent batch", async (disposition) => {
+	const f = fixture();
+	f.adapter.submit = async () => {
+		throw new DeliveryFailure("Rejected", "codex_rejected", disposition);
+	};
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.phase).toBe("prepared");
+	expect(f.store.get(f.config.id).enabled).toBe(disposition === "retry");
+	expect(position(f.store, f.config.id)).toBe("0");
+});
+
+test("shutdown cancels an in-flight HTTP check without waiting for its timeout", async () => {
+	const f = fixture();
+	let rejectCheck: ((error: Error) => void) | undefined;
+	f.client.check = () =>
+		new Promise((_, reject) => {
+			rejectCheck = reject;
+		});
+	f.client.close = () => rejectCheck?.(new DOMException("Cancelled", "AbortError"));
+	const abort = new AbortController();
+	const running = runReceiver(f.engine, () => true, abort.signal);
+	while (!rejectCheck) await Bun.sleep(1);
+	abort.abort();
+	await running;
+	expect(f.submitted()).toBe(0);
+});
+
+test("opening an initialized receiver database does not wait for a writer", () => {
+	const f = fixture();
+	f.store.db.exec("BEGIN IMMEDIATE");
+	try {
+		const started = Date.now();
+		const reader = new ReceiverStore(f.path);
+		try {
+			expect(reader.get(f.config.id).receiver.id).toBe(f.config.id);
+		} finally {
+			reader.close();
+		}
+		expect(Date.now() - started).toBeLessThan(1000);
+	} finally {
+		f.store.db.exec("ROLLBACK");
 	}
 });

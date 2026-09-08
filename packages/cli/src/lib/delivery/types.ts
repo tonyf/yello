@@ -58,7 +58,8 @@ export interface NativeAdapter {
 	/** Only connection maintenance may reuse readiness; submissions request a fresh check. */
 	ready(maxAgeMs?: number): Promise<boolean>;
 	submit(envelope: NativeEvent): Promise<Receipt>;
-	reconcile(pending: Pending): Promise<Recovery>;
+	/** Reoffers must authorize again and confirm assignment ownership immediately before submission. */
+	reconcile(pending: Pending, beforeSubmit?: () => Promise<boolean>): Promise<Recovery>;
 	close(): Promise<void>;
 }
 export type ReceiverStatus = { state: string; message?: string; code?: string; retryAt?: number };

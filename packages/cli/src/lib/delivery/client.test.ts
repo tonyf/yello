@@ -224,3 +224,30 @@ test("accepts a maximum-size frame whose CRLF delimiter spans chunks", async () 
 	);
 	await f.value.check();
 });
+
+test.each(["fetch", "body"])("%s I/O failures are explicitly retryable", async (boundary) => {
+	const f = client(() => {
+		if (boundary === "fetch") throw new TypeError("Network disconnected");
+		return new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.error(new TypeError("Body disconnected"));
+				},
+			}),
+			{ headers: { "content-type": "text/event-stream" } },
+		);
+	});
+	await expect(f.value.check()).rejects.toMatchObject({ disposition: "retry", code: "delivery_disconnected" });
+});
+
+test.each([
+	["garbage", 0],
+	["1e308", 0],
+	["", 0],
+	["-3", 0],
+	["2.5", 2500],
+	["Thu, 01 Jan 1970 00:00:00 GMT", 0],
+] as const)("Retry-After %s produces %s milliseconds", async (header, delay) => {
+	const f = client(() => Response.json({}, { status: 429, headers: { "retry-after": header } }));
+	await expect(f.value.check()).rejects.toMatchObject({ retryAfterMs: delay });
+});

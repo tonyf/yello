@@ -42,12 +42,22 @@ async function fixture() {
 	const requests: string[] = [];
 	let replaced = false;
 	let unavailable = false;
+	let blocked = false;
+	let blockedRequests = 0;
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
 		async fetch(request) {
 			const path = new URL(request.url).pathname;
 			requests.push(path);
+			if (path === "/api/delivery/stream" && blocked) {
+				blockedRequests++;
+				return new Promise<Response>((resolve) =>
+					request.signal.addEventListener("abort", () => resolve(new Response(null, { status: 503 })), {
+						once: true,
+					}),
+				);
+			}
 			if (unavailable) return new Response("Temporarily unavailable", { status: 503 });
 			const token = request.headers.get("authorization")?.split(" ")[1];
 			if (token) subjects.push(JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub);
@@ -120,6 +130,10 @@ async function fixture() {
 		requests,
 		storage,
 		savedCredentials,
+		block: (value: boolean) => {
+			blocked = value;
+		},
+		blockedRequests: () => blockedRequests,
 		unavailable: (value: boolean) => {
 			unavailable = value;
 		},
@@ -361,4 +375,99 @@ test("explicit resolution requires a disabled receiver and an exited worker; res
 	expect(f.store.get(receiver.id).enabled).toBe(true);
 	expect(f.store.pending(receiver.id)).toBeNull();
 	expect(f.store.checkpoints(receiver.id)[0].position).toBe("1");
+});
+
+test("pausing Claude interrupts a blocked handshake and keeps its MCP channel alive", async () => {
+	const f = await fixture();
+	const receiver = f.receiver("blocked-session");
+	f.block(true);
+	const [command, ...args] = invocation();
+	const transport = new StdioClientTransport({
+		command,
+		args: [...args, "hook", "channel"],
+		env: {
+			YELLO_CONFIG_DIR: f.root,
+			YELLO_SENTRY_DSN: "",
+			CLAUDE_CODE_SESSION_ID: "blocked-session",
+			YELLO_SERVER_URL: receiver.serverUrl,
+		},
+		stderr: "pipe",
+	});
+	const client = new Client({ name: "blocked-channel-test", version: "1" });
+	cleanup.push(() => client.close());
+	let notifications = 0;
+	client.fallbackNotificationHandler = async () => {
+		notifications++;
+	};
+	await client.connect(transport);
+	await until(() => f.blockedRequests() > 0);
+	const sessions = new SessionStore(f.store);
+	const started = Date.now();
+	sessions.setPreference(receiver.assignment.contextKey, receiver.serverUrl, "paused");
+	await until(() => !f.store.worker(receiver.id)?.running);
+	expect(Date.now() - started).toBeLessThan(2000);
+	expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("acknowledge_batch");
+	expect(f.store.pending(receiver.id)?.phase).toBe("prepared");
+	f.block(false);
+	sessions.setPreference(receiver.assignment.contextKey, receiver.serverUrl, "auto");
+	await until(() => notifications > 0);
+	expect(f.store.worker(receiver.id)?.running).toBe(true);
+});
+
+test.each([
+	"initialize",
+	"thread/list",
+	"thread/read",
+])("identity-switch shutdown cancels a blocked Codex %s request", async (blockedMethod) => {
+	const f = await fixture();
+	const socketPath = join(f.root, "blocked.sock");
+	let blocked = false;
+	const server = Bun.serve({
+		unix: socketPath,
+		fetch(request, server) {
+			if (server.upgrade(request)) return;
+			return new Response(null, { status: 400 });
+		},
+		websocket: {
+			message(socket, data) {
+				const message = JSON.parse(String(data));
+				if (message.id === undefined) return;
+				if (message.method === blockedMethod) {
+					blocked = true;
+					return;
+				}
+				const result = message.method === "thread/list" ? { data: [{ id: "blocked-task" }], nextCursor: null } : {};
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+			},
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	const receiver = f.receiver("blocked-task", { harness: "codex", threadId: "blocked-task", socketPath });
+	const child = Bun.spawn([...invocation(), "delivery", "run", "--receiver", receiver.id], {
+		env: { ...process.env, YELLO_CONFIG_DIR: f.root, YELLO_SENTRY_DSN: "" },
+		stdout: "ignore",
+		stderr: "pipe",
+	});
+	cleanup.push(async () => {
+		if (child.exitCode === null) child.kill();
+		await child.exited;
+	});
+	await until(() => blocked);
+	const sessions = new SessionStore(f.store);
+	const selection = {
+		context: codexContext("blocked-task"),
+		serverUrl: receiver.serverUrl,
+		identityId: peerId,
+		runtimeId: crypto.randomUUID(),
+		handle: "owner/other",
+		preference: "manual" as const,
+	};
+	expect(sessions.select(selection).state).toBe("switching");
+	const started = Date.now();
+	f.store.stopWorker(receiver.id);
+	await until(() => child.exitCode !== null);
+	expect(Date.now() - started).toBeLessThan(2000);
+	expect(f.store.worker(receiver.id)).toBeNull();
+	expect(sessions.select(selection).identityId).toBe(peerId);
+	expect(f.store.pending(receiver.id)?.phase).toBe("prepared");
 });

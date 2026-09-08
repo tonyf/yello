@@ -1,4 +1,5 @@
 import { type CodexConnection, CodexRpc, CodexRpcError } from "./codex-rpc";
+import { CODEX_ACTIVE_DELIVERY_MIN_VERSION, MAX_RETAINED_RECEIPTS } from "./constants";
 import { deliveryContent } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativeEvent, Pending, Receipt, Recovery } from "./types";
@@ -34,6 +35,7 @@ type Page<T> = { data: T[]; nextCursor: string | null };
 type Connect = (
 	notify: (method: string, params: unknown) => void,
 	disconnected: () => void,
+	signal: AbortSignal,
 ) => Promise<CodexConnection>;
 const sourceKinds = [
 	"cli",
@@ -53,6 +55,7 @@ export class CodexAdapter implements NativeAdapter {
 	private connection: CodexConnection | undefined;
 	private readonly completed = new Map<string, string>();
 	private archived = false;
+	private abort = new AbortController();
 	private readiness?: { at: number; ready: boolean };
 	constructor(
 		private readonly threadId: string,
@@ -78,7 +81,9 @@ export class CodexAdapter implements NativeAdapter {
 	}
 
 	static forSocket(threadId: string, socketPath: string) {
-		return new CodexAdapter(threadId, (notify, disconnected) => CodexRpc.connect(socketPath, notify, disconnected));
+		return new CodexAdapter(threadId, (notify, disconnected, signal) =>
+			CodexRpc.connect(socketPath, notify, disconnected, undefined, signal),
+		);
 	}
 
 	private notify = (method: string, value: unknown) => {
@@ -93,18 +98,27 @@ export class CodexAdapter implements NativeAdapter {
 		if (method === "thread/archived") this.archived = true;
 		if (method !== "turn/completed" || !params.turn) return;
 		this.completed.set(params.turn.id, params.turn.status);
-		if (this.completed.size > 1000) this.completed.delete(this.completed.keys().next().value as string);
+		if (this.completed.size > MAX_RETAINED_RECEIPTS)
+			this.completed.delete(this.completed.keys().next().value as string);
 	};
 
 	private async rpc() {
+		const signal = this.abort.signal;
+		signal.throwIfAborted();
 		if (this.archived) throw new DeliveryFailure("The Codex task is archived.", "codex_archived", "stop");
 		if (this.connection) return this.connection;
-		const rpc = await this.connect(this.notify, () => {
-			this.connection = undefined;
-			this.connectionGeneration = undefined;
-			this.readiness = undefined;
-		});
+		const rpc = await this.connect(
+			this.notify,
+			() => {
+				this.connection = undefined;
+				this.connectionGeneration = undefined;
+				this.readiness = undefined;
+			},
+			signal,
+		);
 		try {
+			signal.throwIfAborted();
+			this.connection = rpc; // close() must also cancel attach/resume requests.
 			await this.requireExisting(rpc);
 			// Resume attaches this client to the existing task's notifications without changing task settings.
 			await rpc.request("thread/resume", { threadId: this.threadId, excludeTurns: true });
@@ -112,6 +126,7 @@ export class CodexAdapter implements NativeAdapter {
 			this.connectionGeneration = crypto.randomUUID();
 			return rpc;
 		} catch (error) {
+			this.connection = undefined;
 			rpc.close();
 			throw error;
 		}
@@ -152,7 +167,7 @@ export class CodexAdapter implements NativeAdapter {
 			throw new DeliveryFailure("Codex returned a different task.", "codex_task_mismatch", "stop");
 		assertCodexDestination(thread);
 		if (thread.status.type === "idle" || thread.status.type === "active") {
-			const ready = thread.status.type === "idle" || rpc.serverVersion === "0.153.4";
+			const ready = thread.status.type === "idle" || supportsActiveDelivery(rpc.serverVersion);
 			this.readiness = { at: this.now(), ready };
 			return ready;
 		}
@@ -235,6 +250,8 @@ export class CodexAdapter implements NativeAdapter {
 	}
 
 	async close() {
+		this.abort.abort();
+		this.abort = new AbortController();
 		this.connection?.close();
 		this.connection = undefined;
 		this.connectionGeneration = undefined;
@@ -264,4 +281,14 @@ function matches(turn: Turn, pending: Pending) {
 			return false;
 		}
 	});
+}
+
+function supportsActiveDelivery(version?: string) {
+	if (!version || !/^\d+\.\d+\.\d+$/.test(version)) return false;
+	const actual = version.split(".").map(Number);
+	const minimum = CODEX_ACTIVE_DELIVERY_MIN_VERSION.split(".").map(Number);
+	for (let index = 0; index < minimum.length; index++) {
+		if (actual[index] !== minimum[index]) return actual[index] > minimum[index];
+	}
+	return true;
 }

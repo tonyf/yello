@@ -58,6 +58,8 @@ function registerContext(sessions: SessionStore, harness: Harness, input: HookIn
 	if (harness === "codex" && input.hook_event_name === "SubagentStart")
 		sessions.receivers.registerNativeChild(context.key, codexContext(requireNativeId(input.session_id)).key);
 	if (harness === "claude" && input.hook_event_name === "SessionStart") {
+		// Claude Code also supplies its process-start session ID to hooks. SessionStart input is authoritative after /clear.
+		// https://code.claude.com/docs/en/env-vars#claude-code-session-id
 		const previous = process.env.CLAUDE_CODE_SESSION_ID;
 		sessions.receivers.registerNativeContext(
 			context.key,
@@ -100,7 +102,18 @@ export async function nativeHook(harness: Harness, input: HookInput) {
 
 type Handler = { type?: string; command?: string; [key: string]: unknown };
 type Group = { hooks: Handler[]; [key: string]: unknown };
-type Configuration = { hooks?: Record<string, Group[]>; [key: string]: unknown };
+type Configuration = {
+	hooks?: Record<string, Group[]>;
+	permissions?: { allow?: string[]; [key: string]: unknown };
+	[key: string]: unknown;
+};
+// Claude evaluates each rewritten shell subcommand. Permit only the hook's environment
+// setup so existing rules still decide the original command; never return permissionDecision: allow.
+export const CLAUDE_CONTEXT_PERMISSIONS = [
+	"Bash(export CLAUDE_CODE_SESSION_ID=*)",
+	"Bash(export YELLO_NATIVE_CONTEXT=*)",
+	"Bash(unset CODEX_THREAD_ID YELLO_AGENT_SESSION)",
+];
 function readConfiguration(path: string): Configuration {
 	const config = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
 	if (
@@ -157,6 +170,7 @@ export function installNative(harness: Harness, configPath?: string) {
 			{ ...(event === "PreToolUse" ? { matcher: "Bash" } : {}), hooks: [{ type: "command", command, timeout: 10 }] },
 		];
 	}
+	if (harness === "claude") configureContextPermissions(config);
 	const content = `${JSON.stringify({ ...config, hooks }, null, 2)}\n`;
 	mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
 	const temp = `${target}.${crypto.randomUUID()}.tmp`;
@@ -171,4 +185,13 @@ export function installNative(harness: Harness, configPath?: string) {
 				? "Review and trust these hooks in Codex /hooks, then resume the existing task. A reachable app-server control socket is required for automatic delivery."
 				: "Restart or resume Claude to load the context hooks. agent use will provide the exact command to attach its session channel; channel access depends on native version and organization policy.",
 	};
+}
+
+function configureContextPermissions(config: Configuration) {
+	if (config.permissions && (typeof config.permissions !== "object" || Array.isArray(config.permissions)))
+		throw new CliError("Invalid native permissions configuration.", "native_config_invalid");
+	const allow = config.permissions?.allow ?? [];
+	if (!Array.isArray(allow) || allow.some((rule) => typeof rule !== "string"))
+		throw new CliError("Invalid native permission allow rules.", "native_config_invalid");
+	config.permissions = { ...config.permissions, allow: [...new Set([...allow, ...CLAUDE_CONTEXT_PERMISSIONS])] };
 }

@@ -5,6 +5,7 @@ import { YelloApi } from "@/lib/api";
 import { createAgentAuthClient } from "@/lib/runtime";
 import { HttpDeliveryClient } from "./client";
 import { CodexAdapter } from "./codex";
+import { MAX_DELIVERY_REFERENCES } from "./constants";
 import { ReceiverEngine, runReceiver } from "./engine";
 import { DeliveryFailure, failureDisposition } from "./errors";
 import { ReceiverStore } from "./store";
@@ -42,7 +43,7 @@ export async function readBatch(receiver: Receiver, pending: Pending) {
 		await runtime.client.validate(cursor); // Recheck membership and source generation before fetching bodies.
 		const start = Number(pending.batch.start);
 		const count = Number(BigInt(pending.batch.end) - BigInt(pending.batch.start));
-		if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || count > 32)
+		if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || count > MAX_DELIVERY_REFERENCES)
 			throw new DeliveryFailure(
 				"This batch exceeds the existing chat reader's numeric range.",
 				"position_unsupported",
@@ -87,7 +88,11 @@ function acquireCodexReceiver(store: ReceiverStore, id: string) {
 export async function serveReceiver(store: ReceiverStore, id: string) {
 	const { receiver, lock } = acquireCodexReceiver(store, id);
 	const abort = new AbortController();
-	const stop = () => abort.abort();
+	const stop = () => {
+		abort.abort();
+		runtime?.client.close();
+		void adapter?.close();
+	};
 	process.once("SIGINT", stop);
 	process.once("SIGTERM", stop);
 	let runtime: Awaited<ReturnType<typeof credentials>> | undefined;

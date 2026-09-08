@@ -167,14 +167,24 @@ describe("Codex native adapter", () => {
 		f.setDestination({ canAcceptDirectInput: false });
 		await expect(f.adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported" });
 	});
-	test("only the verified native version can queue into a busy task", async () => {
+	test.each([
+		["0.153.4", true],
+		["0.153.5", true],
+		["0.154.0", true],
+		["1.0.0", true],
+		["0.153.3", false],
+		["0.99.0", false],
+		["0.154.0-alpha.1", false],
+		["unknown", false],
+	] as const)("active delivery on native version %s is %s", async (version, supported) => {
 		const f = fakeCodex();
 		f.setStatus("active");
-		f.setVersion("0.153.4");
+		f.setVersion(version);
+		expect(await f.adapter.ready()).toBe(supported);
+		f.setStatus("idle");
 		expect(await f.adapter.ready()).toBe(true);
-		f.setVersion("0.153.5");
-		expect(await f.adapter.ready()).toBe(false);
 	});
+
 	test("a completed turn cannot substitute for explicit receipt on an assigned receiver", async () => {
 		const f = fakeCodex();
 		await f.adapter.ready();

@@ -8,7 +8,7 @@ import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAg
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
-import { readSessionAssignment } from "@/lib/session-store";
+import { openSessionAssignmentReader } from "@/lib/session-store";
 import type { SessionAssignment } from "@/lib/session-types";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
@@ -114,17 +114,12 @@ async function assignmentBinding(storage: FileAgentStorage, serverUrl: string, a
 	};
 }
 
-function validateAssignment(
-	assignment: SessionAssignment | null,
-	agent: AgentSelf,
-	target: AgentTarget,
-	serverUrl: string,
-) {
+function validateAssignment(assignment: SessionAssignment | null, agent: AgentSelf, current: SessionAssignment | null) {
 	if (!assignment) return;
 	if (
 		agent.id !== assignment.identityId ||
 		agent.agentAuthId !== assignment.runtimeId ||
-		readSessionAssignment(target.key, serverUrl)?.revision !== assignment.revision
+		current?.revision !== assignment.revision
 	)
 		throw new CliError(
 			"The session assignment changed during identity lookup. Retry the command.",
@@ -136,10 +131,23 @@ export async function requireAgentRuntime(
 	callbacks: AgentAuthCallbacks = {},
 	explicitTarget?: AgentTarget,
 ): Promise<AgentRuntime> {
+	const assignments = openSessionAssignmentReader();
+	try {
+		return await loadAgentRuntime(assignments, callbacks, explicitTarget);
+	} finally {
+		assignments.close();
+	}
+}
+
+async function loadAgentRuntime(
+	assignments: ReturnType<typeof openSessionAssignmentReader>,
+	callbacks: AgentAuthCallbacks,
+	explicitTarget?: AgentTarget,
+): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const target = explicitTarget ?? resolveAgentTarget();
-	const assignment = target.kind === "agent-session" ? readSessionAssignment(target.key, serverUrl) : null;
+	const assignment = target.kind === "agent-session" ? assignments.get(target.key, serverUrl) : null;
 	const selected = await assignmentBinding(storage, serverUrl, assignment);
 	const binding = selected?.binding ?? requireSavedBinding(storage, serverUrl, target);
 
@@ -171,7 +179,8 @@ export async function requireAgentRuntime(
 
 	try {
 		assertSavedAgentIdentity(target, binding, agent);
-		validateAssignment(assignment, agent, target, serverUrl);
+		// Keep the post-auth revision fence; reuse the read-only connection, not a stale snapshot.
+		validateAssignment(assignment, agent, assignment ? assignments.get(target.key, serverUrl) : null);
 		const refreshTarget = selected?.target ?? target;
 		storage.refreshIdentity(refreshTarget, serverUrl, binding, {
 			handle: agent.handle,

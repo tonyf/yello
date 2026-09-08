@@ -1,6 +1,7 @@
 import type { AgentAuthClient } from "@auth/agent";
 import { type DeliveryCursor, DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { FRAME_DECODE_CHUNK_BYTES, HTTP_TIMEOUT_MS, MAX_ERROR_RESPONSE_BYTES, MAX_FRAME_BYTES } from "./constants";
 import { DeliveryFailure, sourceRecovery } from "./errors";
 import type { DeliveryClient, Receiver } from "./types";
 
@@ -67,7 +68,7 @@ export class HttpDeliveryClient implements DeliveryClient {
 		try {
 			timer = setTimeout(
 				() => abort.abort(new DOMException("Delivery connection timed out", "TimeoutError")),
-				20_000,
+				HTTP_TIMEOUT_MS,
 			);
 			const { token } = await this.auth.signJwt({
 				agentId: this.receiver.runtimeId,
@@ -83,7 +84,7 @@ export class HttpDeliveryClient implements DeliveryClient {
 					"content-type": "application/json",
 				},
 				body: JSON.stringify(request),
-			});
+			}).catch(transportFailure);
 			if (!response.ok) throw responseFailure(response, await boundedJson(response));
 			clearTimeout(timer);
 			if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream") || !response.body)
@@ -183,7 +184,6 @@ class StreamValidator {
 }
 
 function parseFrame(frame: string): unknown | undefined {
-	if (Buffer.byteLength(frame) > 64 * 1024) throw protocolFailure("Delivery event exceeds the size limit");
 	const data = frame
 		.split(/\r?\n/)
 		.filter((line) => line.startsWith("data:"))
@@ -203,23 +203,28 @@ class FrameDecoder {
 	*push(chunk: Uint8Array): Generator<unknown> {
 		// HTTP may coalesce any number of valid frames. Bound decoding work and the
 		// unfinished frame, then yield lazily instead of queueing every parsed event.
-		for (let offset = 0; offset < chunk.byteLength; offset += 8192) {
+		for (let offset = 0; offset < chunk.byteLength; offset += FRAME_DECODE_CHUNK_BYTES) {
 			try {
-				this.buffer += this.decoder.decode(chunk.subarray(offset, offset + 8192), { stream: true });
+				this.buffer += this.decoder.decode(chunk.subarray(offset, offset + FRAME_DECODE_CHUNK_BYTES), {
+					stream: true,
+				});
 			} catch {
 				throw protocolFailure("Delivery event is not UTF-8");
 			}
 			let boundary = this.buffer.match(/\r?\n\r?\n/);
 			while (boundary) {
 				const index = boundary.index ?? 0;
-				const frame = parseFrame(this.buffer.slice(0, index));
+				const text = this.buffer.slice(0, index);
+				if (Buffer.byteLength(text) > MAX_FRAME_BYTES)
+					throw protocolFailure("Delivery event exceeds the size limit");
+				const frame = parseFrame(text);
 				this.buffer = this.buffer.slice(index + boundary[0].length);
 				if (frame !== undefined) yield frame;
 				boundary = this.buffer.match(/\r?\n\r?\n/);
 			}
 			// Exclude only a possible delimiter suffix from the unfinished frame limit.
 			const suffix = this.buffer.match(/(?:\r\n\r|\r\n|\n\r|\r|\n)$/)?.[0].length ?? 0;
-			if (Buffer.byteLength(this.buffer) - suffix > 64 * 1024)
+			if (Buffer.byteLength(this.buffer) - suffix > MAX_FRAME_BYTES)
 				throw protocolFailure("Delivery event exceeds the size limit");
 		}
 	}
@@ -228,10 +233,10 @@ class FrameDecoder {
 async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>, abort: AbortController) {
 	const timer = setTimeout(
 		() => abort.abort(new DOMException("Delivery heartbeat timed out", "TimeoutError")),
-		20_000,
+		HTTP_TIMEOUT_MS,
 	);
 	try {
-		return await reader.read();
+		return await reader.read().catch(transportFailure);
 	} finally {
 		clearTimeout(timer);
 	}
@@ -256,10 +261,10 @@ async function boundedJson(response: Response): Promise<unknown> {
 	let size = 0;
 	try {
 		while (true) {
-			const { done, value } = await reader.read();
+			const { done, value } = await reader.read().catch(transportFailure);
 			if (done) break;
 			size += value.byteLength;
-			if (size > 256 * 1024)
+			if (size > MAX_ERROR_RESPONSE_BYTES)
 				throw new DeliveryFailure("Delivery response exceeds the size limit", "delivery_protocol_error", "stop");
 			chunks.push(value);
 		}
@@ -279,15 +284,25 @@ function responseFailure(response: Response, value: unknown) {
 	const error = (value && typeof value === "object" ? value : {}) as { error?: unknown; message?: unknown };
 	const retry = [408, 425, 429].includes(response.status) || response.status >= 500;
 	const retryHeader = response.headers.get("retry-after");
-	const seconds = Number(retryHeader);
-	const retryAfter =
-		retryHeader && Number.isFinite(seconds)
-			? seconds * 1000
-			: Math.max(0, Date.parse(retryHeader ?? "") - Date.now());
+	let retryAfter = 0;
+	if (retryHeader?.trim()) {
+		const milliseconds = Number(retryHeader) * 1000;
+		if (Number.isFinite(milliseconds)) retryAfter = Math.max(0, milliseconds);
+		else {
+			const date = Date.parse(retryHeader);
+			if (Number.isFinite(date)) retryAfter = Math.max(0, date - Date.now());
+		}
+	}
 	return new DeliveryFailure(
 		typeof error.message === "string" ? error.message : `Delivery API returned ${response.status}`,
 		typeof error.error === "string" ? error.error : "delivery_http_error",
 		retry ? "retry" : "stop",
-		Number.isFinite(retryAfter) ? retryAfter : 0,
+		retryAfter,
 	);
+}
+
+/** Only fetch/body I/O enters this boundary; decoder and engine bugs remain terminal. */
+function transportFailure(error: unknown): never {
+	if (error instanceof DeliveryFailure) throw error;
+	throw new DeliveryFailure(error instanceof Error ? error.message : String(error), "delivery_disconnected", "retry");
 }

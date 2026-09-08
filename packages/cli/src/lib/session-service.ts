@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { FileAgentStorage } from "./agent-storage";
 import { HttpDeliveryClient } from "./delivery/client";
 import { CodexAdapter } from "./delivery/codex";
+import { STATUS_SCAN_MAX_AGE_MS } from "./delivery/constants";
 import { failureDisposition } from "./delivery/errors";
 import { claudeConfiguration, startCodexWorker } from "./delivery/setup";
 import type { Endpoint, Receiver } from "./delivery/types";
@@ -212,6 +213,7 @@ export async function selectAuthorized(
 	};
 	let setup = sessions.selectForSetup(selection);
 	let { assignment } = setup;
+	if (assignment.state === "switching" && assignment.receiverId) sessions.receivers.stopWorker(assignment.receiverId);
 	// Dispatch fences itself on the durable switching state. Wait only for worker release, never model receipt.
 	for (let attempt = 0; assignment.state === "switching" && attempt < 20; attempt++) {
 		await Bun.sleep(100);
@@ -265,7 +267,7 @@ function deliveryState(
 		assignment.state === "active" &&
 		state?.enabled &&
 		state.initialDone &&
-		state.scanAt > Date.now() - 60_000 &&
+		(evidence.pending || state.scanAt > Date.now() - STATUS_SCAN_MAX_AGE_MS) &&
 		connection.verifiedAt
 	)
 		return "ready";

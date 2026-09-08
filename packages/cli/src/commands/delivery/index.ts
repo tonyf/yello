@@ -61,10 +61,17 @@ const forgetSource = define({
 	args: {
 		receiver: receiverArg,
 		chat: { type: "string", required: true, description: "Affected chat ID from delivery status checkpoints" },
+		"reset-to-tail": {
+			type: "boolean",
+			description: "Skip this chat's existing history by resetting its checkpoint to the current tail",
+		},
 	},
 	run: ({ values }) =>
 		withStore(async (store) =>
-			printSuccess("delivery.forget-source", await forgetUnavailableSource(store, values.receiver, values.chat)),
+			printSuccess(
+				"delivery.forget-source",
+				await forgetUnavailableSource(store, values.receiver, values.chat, values["reset-to-tail"]),
+			),
 		),
 });
 const revisionArg = {

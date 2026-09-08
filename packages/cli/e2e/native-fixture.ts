@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
+import type { DeliveryCursor } from "@yellobook/server/delivery-protocol";
 import { FileAgentStorage } from "../src/lib/agent-storage";
 import { ReceiverStore } from "../src/lib/delivery/store";
 import { fixtureDeliveryStream } from "./delivery-stream-fixture";
@@ -42,6 +43,7 @@ async function deliveryResponse(
 	chats: FixtureChat[],
 	beforeDeliverySources?: () => Promise<void>,
 	beforeReply?: (message: { chatId: string; content: string; clientMessageId: string }) => Promise<void>,
+	readFailure?: (cursor: DeliveryCursor) => string | undefined,
 ) {
 	const identity = { identityId: identityId, runtimeId };
 	const sources = chats.filter((chat) => chat.identityId === identityId);
@@ -57,6 +59,7 @@ async function deliveryResponse(
 				),
 			undefined,
 			beforeDeliverySources,
+			readFailure,
 		);
 
 	const chat = sources.find((chat) => path === `/api/chats/${chat.chatId}/messages`);
@@ -88,6 +91,7 @@ export async function createNativeFixture(
 	root: string,
 	options: {
 		beforeDeliverySources?: () => Promise<void>;
+		readFailure?: (cursor: DeliveryCursor) => string | undefined;
 		beforeReply?: (message: { chatId: string; content: string; clientMessageId: string }) => Promise<void>;
 	} = {},
 ) {
@@ -155,6 +159,7 @@ export async function createNativeFixture(
 				chats,
 				options.beforeDeliverySources,
 				options.beforeReply,
+				options.readFailure,
 			);
 		},
 	});

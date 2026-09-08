@@ -54,8 +54,6 @@ export class CodexAdapter implements NativeAdapter {
 	private readonly completed = new Map<string, string>();
 	private archived = false;
 	private readiness?: { at: number; ready: boolean };
-	private inspectedAt = 0;
-	private lastRecovery: Recovery = { status: "unknown" };
 	constructor(
 		private readonly threadId: string,
 		private readonly connect: Connect,
@@ -105,7 +103,6 @@ export class CodexAdapter implements NativeAdapter {
 			this.connection = undefined;
 			this.connectionGeneration = undefined;
 			this.readiness = undefined;
-			this.inspectedAt = 0;
 		});
 		try {
 			await this.requireExisting(rpc);
@@ -171,7 +168,6 @@ export class CodexAdapter implements NativeAdapter {
 				toolOutput: { name: "yello_events", namespace: "yello", output: deliveryContent(envelope) },
 			});
 			if (!turn?.id) throw new Error("Codex returned no turn receipt");
-			this.inspectedAt = 0;
 			return { harness: "codex", turnId: turn.id };
 		} catch (error) {
 			if (error instanceof CodexRpcError) {
@@ -191,14 +187,9 @@ export class CodexAdapter implements NativeAdapter {
 			if (status) return this.outcome(pending.receipt.turnId, status, !!pending.assignmentRevision);
 			if (pending.assignmentRevision) return { status: "accepted", receipt: pending.receipt };
 		}
-		if (this.now() - this.inspectedAt < 5000) return this.lastRecovery;
 		const rpc = await this.rpc();
 		const found = await this.findTurn(rpc, pending);
-		this.lastRecovery = found
-			? this.outcome(found.id, found.status, !!pending.assignmentRevision)
-			: { status: "unknown" };
-		this.inspectedAt = this.now();
-		return this.lastRecovery;
+		return found ? this.outcome(found.id, found.status, !!pending.assignmentRevision) : { status: "unknown" };
 	}
 
 	private outcome(turnId: string, status: string, explicitReceipt: boolean): Recovery {

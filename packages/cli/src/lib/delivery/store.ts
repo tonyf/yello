@@ -119,8 +119,9 @@ export class ReceiverStore {
 		this.db.exec("DROP TABLE worker_lock");
 	}
 
-	create(receiver: Receiver) {
+	create(receiver: Receiver, enabled = true) {
 		if (
+			enabled &&
 			this.db.query("SELECT 1 FROM receiver WHERE endpoint_key=? AND enabled=1").get(endpointKey(receiver.endpoint))
 		)
 			throw new DeliveryFailure(
@@ -129,8 +130,8 @@ export class ReceiverStore {
 				"stop",
 			);
 		this.db
-			.query("INSERT INTO receiver(id,endpoint_key,config) VALUES (?,?,?)")
-			.run(receiver.id, endpointKey(receiver.endpoint), JSON.stringify(receiver));
+			.query("INSERT INTO receiver(id,endpoint_key,config,enabled) VALUES (?,?,?,?)")
+			.run(receiver.id, endpointKey(receiver.endpoint), JSON.stringify(receiver), Number(enabled));
 	}
 	get(id: string) {
 		const row = this.db.query<ReceiverRow, [string]>("SELECT * FROM receiver WHERE id=?").get(id);
@@ -202,7 +203,7 @@ export class ReceiverStore {
 			lock.release();
 		}
 	}
-	forgetSource(id: string, cursor: DeliveryCursor, revision?: string) {
+	forgetSource(id: string, cursor: DeliveryCursor, revision?: string, replacement?: DeliveryCursor) {
 		const lock = this.acquire(id);
 		try {
 			return this.db
@@ -231,8 +232,14 @@ export class ReceiverStore {
 							"DELETE FROM inbox WHERE receiver_id=? AND json_extract(envelope,'$.batch.source.chatId')=? AND phase='prepared'",
 						)
 						.run(id, cursor.chatId).changes;
-					this.db.query("DELETE FROM source WHERE receiver_id=? AND chat_id=?").run(id, cursor.chatId);
-					return { removedBatches };
+					if (replacement) {
+						if (replacement.chatId !== cursor.chatId)
+							throw new DeliveryFailure("Recovery returned another chat.", "source_changed", "stop");
+						this.db
+							.query("UPDATE source SET generation=?,position=?,checked_at=? WHERE receiver_id=? AND chat_id=?")
+							.run(replacement.generation, replacement.position, Date.now(), id, cursor.chatId);
+					} else this.db.query("DELETE FROM source WHERE receiver_id=? AND chat_id=?").run(id, cursor.chatId);
+					return { removedBatches, ...(replacement ? { checkpoint: replacement } : {}) };
 				})
 				.immediate();
 		} finally {

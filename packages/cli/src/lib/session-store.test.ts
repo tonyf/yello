@@ -199,3 +199,22 @@ test("switching a paused server does not wait for another server's endpoint work
 		worker.release();
 	}
 });
+
+test("an active endpoint permits staging another server paused but not enabling it", () => {
+	const { store, selection } = fixture();
+	const first = store.select(selection);
+	if (!first.receiverId) throw new Error("Expected receiver");
+	const worker = store.receivers.acquire(first.receiverId);
+	try {
+		const otherSelection = { ...selection, serverUrl: "https://other.test", preference: "paused" as const };
+		const other = store.select(otherSelection);
+		if (!other.receiverId) throw new Error("Expected paused receiver");
+		expect(store.receivers.get(other.receiverId).enabled).toBe(false);
+		expect(store.receivers.assertWorker(first.receiverId, worker.owner)).toBe(true);
+		expect(() => store.select({ ...otherSelection, preference: "auto" })).toThrow();
+		expect(store.get(selection.context.key, otherSelection.serverUrl)).toEqual(other);
+		expect(store.receivers.get(other.receiverId).enabled).toBe(false);
+	} finally {
+		worker.release();
+	}
+});

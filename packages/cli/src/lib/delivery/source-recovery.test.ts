@@ -13,10 +13,10 @@ afterEach(async () => {
 	for (const close of cleanup.splice(0).reverse()) await close();
 });
 const entry = resolve(import.meta.dir, "../../index.ts");
-async function fixture() {
+async function fixture(options?: Parameters<typeof createNativeFixture>[1]) {
 	const root = mkdtempSync("/tmp/yello-source-recovery-");
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-	const f = await createNativeFixture(root);
+	const f = await createNativeFixture(root, options);
 	cleanup.push(f.close);
 	const context = claudeContext("source-recovery");
 	const sessions = new SessionStore(f.store);
@@ -110,6 +110,17 @@ test.each([
 	f.store.transition(f.id, pending.id, "submitting");
 	if (phase === "accepted") f.store.transition(f.id, pending.id, phase, { harness: "claude" });
 	f.store.disable(f.id);
+	const reset = await f.run([
+		"delivery",
+		"forget-source",
+		"--receiver",
+		f.id,
+		"--chat",
+		f.cursor.chatId,
+		"--reset-to-tail",
+	]);
+	expect(reset.code).not.toBe(0);
+	expect(f.store.pending(f.id)).toMatchObject({ id: pending.id, phase });
 	f.chats.splice(0, 1);
 	const result = await f.forget();
 	expect(result.code).not.toBe(0);
@@ -199,4 +210,67 @@ test("source recovery preserves checkpoints when the delivery server is unavaila
 	f.store.disable(id);
 	expect((await f.forget(id)).code).not.toBe(0);
 	expect(f.store.checkpoints(id)).toEqual([f.cursor]);
+});
+
+test("explicit source recovery retires a missing backing stream", async () => {
+	const f = await fixture({
+		beforeDeliverySources: async () => {
+			throw new Error("source_missing");
+		},
+	});
+	const result = await f.forget();
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.store.checkpoints(f.id)).toEqual([]);
+});
+
+test.each([
+	"source_gap",
+	"source_record_invalid",
+])("explicit tail reset recovers %s that metadata validation cannot detect", async (code) => {
+	const f = await fixture({ readFailure: (cursor) => (BigInt(cursor.position) < 3n ? code : undefined) });
+	f.chats[0].messages = Array.from({ length: 3 }, () => ({ id: crypto.randomUUID(), content: "Old history" }));
+	const retained = { ...f.cursor, chatId: crypto.randomUUID(), position: "7" };
+	f.chats.push({
+		...f.chats[0],
+		chatId: retained.chatId,
+		messages: Array.from({ length: 7 }, () => ({ id: crypto.randomUUID(), content: "Retained" })),
+	});
+	f.store.streamSource(f.id, retained);
+	const auth = createAgentAuthClient(f.storage, {}, f.serverUrl);
+	const client = new HttpDeliveryClient(f.store.get(f.id).receiver, auth);
+	try {
+		await client.validate(f.cursor); // A source event is metadata, not proof that history is readable.
+		let failed: unknown;
+		try {
+			for await (const _ of client.subscribe(f.store.subscriptionRequest(f.id))) {
+				/* Read through the source metadata. */
+			}
+		} catch (error) {
+			failed = error;
+		}
+		expect(failed).toMatchObject({ code });
+		expect((await f.forget()).result.error.code).toBe("receiver_source_available");
+		expect(f.store.checkpoints(f.id)).toContainEqual(f.cursor);
+		const result = await f.run([
+			"delivery",
+			"forget-source",
+			"--receiver",
+			f.id,
+			"--chat",
+			f.cursor.chatId,
+			"--reset-to-tail",
+		]);
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.result.data.checkpoint).toEqual({ ...f.cursor, position: "3" });
+		expect(f.store.checkpoints(f.id)).toContainEqual(retained);
+		f.chats[0].messages.push({ id: crypto.randomUUID(), content: "After recovery" });
+		for await (const event of client.subscribe(f.store.subscriptionRequest(f.id))) {
+			if (event.type !== "batch") continue;
+			expect(event.batch).toMatchObject({ start: "3", end: "4" });
+			break;
+		}
+	} finally {
+		client.close();
+		auth.destroy();
+	}
 });

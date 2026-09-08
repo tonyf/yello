@@ -12,6 +12,7 @@ export async function fixtureDeliveryStream(
 	snapshot: () => DeliveryBatch[],
 	failure: () => string | undefined = () => undefined,
 	beforeSources?: () => Promise<void>,
+	readFailure?: (cursor: DeliveryCursor) => string | undefined,
 ) {
 	const input = (await request.json()) as DeliveryStreamRequest;
 	const abort = new AbortController();
@@ -46,6 +47,8 @@ export async function fixtureDeliveryStream(
 				cursors.set(cursor.chatId, cursor);
 				yield { type: "source", source: cursor };
 			}
+			const code = readFailure?.(cursor);
+			if (code) throw new Error(code);
 			if (cursor.position === batch.end) continue;
 			yield {
 				type: "batch",

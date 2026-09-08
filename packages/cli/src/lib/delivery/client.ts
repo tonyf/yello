@@ -1,7 +1,7 @@
 import type { AgentAuthClient } from "@auth/agent";
 import { type DeliveryCursor, DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
 import { normalizeServerUrl } from "@/lib/server-url";
-import { DeliveryFailure } from "./errors";
+import { DeliveryFailure, sourceRecovery } from "./errors";
 import type { DeliveryClient, Receiver } from "./types";
 
 /** Runtime-scoped SSE connections; durable progress always comes from the receiver journal. */
@@ -39,6 +39,20 @@ export class HttpDeliveryClient implements DeliveryClient {
 				if (event.type === "source" && event.source.chatId === cursor.chatId) return;
 			}
 			throw protocolFailure("The subscription omitted the captured chat");
+		} finally {
+			await events.return(undefined);
+		}
+	}
+
+	/** Capture only the requested chat's current tail; never infer it from an earlier stream failure. */
+	async tail(chatId: string): Promise<DeliveryCursor> {
+		const events = this.subscribe({ start: "tail", checkpoints: [] });
+		try {
+			for await (const event of events) {
+				if (event.type === "source" && event.source.chatId === chatId) return event.source;
+				if (event.type === "initialized") break;
+			}
+			throw new DeliveryFailure("This chat is unavailable to the assigned identity.", "source_unauthorized", "stop");
 		} finally {
 			await events.return(undefined);
 		}
@@ -83,12 +97,9 @@ export class HttpDeliveryClient implements DeliveryClient {
 				"retry",
 			);
 		} catch (error) {
-			if (
-				error instanceof DeliveryFailure &&
-				["source_unauthorized", "source_changed", "source_rewound"].includes(error.code)
-			)
+			if (error instanceof DeliveryFailure && sourceRecovery.has(error.code))
 				throw new DeliveryFailure(
-					`${error.message}. Inspect saved chats with yello delivery status --receiver ${this.receiver.id}. Pause the receiver, then use yello delivery forget-source --receiver ${this.receiver.id} --chat <affected-chat-id> before resuming. Submitted batches must be resolved first.`,
+					`${error.message}. Inspect saved chats with yello delivery status --receiver ${this.receiver.id}. Pause the receiver, then use yello delivery forget-source --receiver ${this.receiver.id} --chat <affected-chat-id>${sourceRecovery.get(error.code) === "tail" ? " --reset-to-tail (skips existing history)" : ""} before resuming. Submitted batches must be resolved first.`,
 					error.code,
 					error.disposition,
 					error.retryAfterMs,

@@ -176,7 +176,7 @@ export class SessionStore {
 			createdAt: Date.now(),
 			assignment: { contextKey: assignment.context.key, revision: assignment.revision },
 		};
-		this.receivers.create(receiver);
+		this.receivers.create(receiver, assignment.preference === "auto");
 		this.receivers.db.query("INSERT INTO assignment_receiver VALUES (?,?,?,?,?)").run(...index, receiver.id);
 		return receiver.id;
 	}

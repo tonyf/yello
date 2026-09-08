@@ -22,3 +22,13 @@ export function failureDisposition(error: unknown): DeliveryFailure["disposition
 export function retryDelay(attempt: number, minimum = 0, random = Math.random) {
 	return Math.max(minimum, Math.min(30_000, 500 * 2 ** Math.min(attempt, 6)) * (0.75 + random() * 0.5));
 }
+
+/** Terminal source failures have two explicit recovery choices; transport/auth failures have neither. */
+export const sourceRecovery = new Map<string, "forget" | "tail">([
+	["source_unauthorized", "forget"],
+	["source_missing", "forget"],
+	["source_changed", "forget"],
+	["source_rewound", "forget"],
+	["source_gap", "tail"],
+	["source_record_invalid", "tail"],
+]);

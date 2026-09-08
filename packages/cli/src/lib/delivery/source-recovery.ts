@@ -1,10 +1,10 @@
 import { resolveSessionContext } from "@/lib/session-context";
-import { DeliveryFailure } from "./errors";
+import { DeliveryFailure, sourceRecovery } from "./errors";
 import { credentials } from "./runtime";
 import type { ReceiverStore } from "./store";
 
 /** Explicitly retire one unavailable or invalid chat checkpoint without resetting the receiver's other checkpoints. */
-export async function forgetUnavailableSource(store: ReceiverStore, id: string, chatId: string) {
+export async function forgetUnavailableSource(store: ReceiverStore, id: string, chatId: string, resetToTail = false) {
 	const receiver = store.assertAssigned(id);
 	if (receiver.assignment && resolveSessionContext().key !== receiver.assignment.contextKey)
 		throw new DeliveryFailure(
@@ -25,19 +25,19 @@ export async function forgetUnavailableSource(store: ReceiverStore, id: string, 
 	try {
 		// HTTP errors can precede the identity handshake, so establish the captured identity first.
 		await runtime.client.check();
+		if (resetToTail) {
+			const tail = await runtime.client.tail(chatId);
+			return { receiverId: id, chatId, ...store.forgetSource(id, cursor, receiver.assignment?.revision, tail) };
+		}
 		try {
 			await runtime.client.validate(cursor);
 		} catch (error) {
-			if (
-				!(error instanceof DeliveryFailure) ||
-				!["source_unauthorized", "source_changed", "source_rewound"].includes(error.code)
-			)
-				throw error;
+			if (!(error instanceof DeliveryFailure) || sourceRecovery.get(error.code) !== "forget") throw error;
 			const result = store.forgetSource(id, cursor, receiver.assignment?.revision);
 			return { receiverId: id, chatId, ...result };
 		}
 		throw new DeliveryFailure(
-			"The chat is still available. Its saved checkpoint has been retained.",
+			"The chat is still available. Its saved checkpoint has been retained. To recover unreadable history by skipping it, explicitly use --reset-to-tail.",
 			"receiver_source_available",
 			"stop",
 		);

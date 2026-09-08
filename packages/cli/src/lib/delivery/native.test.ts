@@ -452,3 +452,47 @@ test("review: idle delivery does not repeatedly read an unchanged Codex task", a
 	// Allow a bounded periodic check; prohibit one RPC for every engine tick.
 	expect(count() - before).toBeLessThanOrEqual(2);
 });
+
+test.each([
+	undefined,
+	"revision",
+])("recovery cannot reuse another batch's outcome (assignment %s)", async (assignmentRevision) => {
+	const f = fakeCodex();
+	const first = { ...submitting, assignmentRevision };
+	f.setTurns([
+		{
+			id: "first-turn",
+			status: "completed",
+			items: [
+				{ type: "functionCallOutput", name: "yello_events", namespace: "yello", output: deliveryContent(first) },
+			],
+		},
+	]);
+	expect((await f.adapter.reconcile(first)).status).toBe(assignmentRevision ? "accepted" : "acknowledged");
+	for (const next of [
+		{ ...first, id: "batch-2" },
+		{ ...first, receiverId: "receiver-2" },
+		{ ...first, assignmentRevision: "new-revision" },
+	])
+		expect(await f.adapter.reconcile(next)).toEqual({ status: "unknown" });
+});
+
+test("recovery sees a newly persisted outcome after an earlier unknown result", async () => {
+	const f = fakeCodex();
+	expect(await f.adapter.reconcile(submitting)).toEqual({ status: "unknown" });
+	f.setTurns([
+		{
+			id: "new-turn",
+			status: "completed",
+			items: [
+				{
+					type: "functionCallOutput",
+					name: "yello_events",
+					namespace: "yello",
+					output: deliveryContent(submitting),
+				},
+			],
+		},
+	]);
+	expect(await f.adapter.reconcile(submitting)).toEqual({ status: "acknowledged" });
+});

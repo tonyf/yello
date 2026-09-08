@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DeliveryBatch, DeliveryCursor } from "@yellobook/server/delivery-protocol";
+import { codexContext } from "../session-context";
+import { SessionStore } from "../session-store";
 import { ReceiverEngine } from "./engine";
 import { DeliveryFailure } from "./errors";
 import { ReceiverStore } from "./store";
@@ -22,17 +24,17 @@ const source: DeliveryCursor = {
 	generation: "2026-09-07T00:00:00.000Z",
 	position: "0",
 };
-function receiver(threadId = "thread-a"): Receiver {
-	return {
-		id: crypto.randomUUID(),
+function receiver(store: ReceiverStore, threadId = "thread-a"): Receiver {
+	const assignment = new SessionStore(store).select({
+		context: codexContext(threadId),
 		serverUrl: "https://yello.test",
 		runtimeId,
 		identityId,
 		handle: "owner/agent",
 		endpoint: { harness: "codex", threadId, socketPath: "/tmp/control.sock" },
-		createdAt: 10_000,
-		replay: false,
-	};
+	});
+	if (!assignment.receiverId) throw new Error("Expected assigned receiver");
+	return store.get(assignment.receiverId).receiver;
 }
 function batch(start = "0", end = "1"): DeliveryBatch {
 	return {
@@ -60,15 +62,20 @@ function position(store: ReceiverStore, id: string, chatId = source.chatId) {
 }
 function fixture() {
 	const { store, path } = storage();
-	const config = receiver();
-	store.create(config);
+	const config = receiver(store);
 	store.streamSource(config.id, source);
 	store.initialized(config.id, 10_000);
+	store.connected(config.id, "connection", 10_000);
+	store.ensureProbe(config.id, 10_000);
+	const probe = store.pending(config.id);
+	if (!probe) throw new Error("Expected probe");
+	store.transition(config.id, probe.id, "submitting", undefined, 10_000);
+	store.acknowledge(config.id, probe.id, 10_000);
 	store.enqueue(config.id, [batch()], 10_000);
 	const lease = store.acquire(config.id);
 	let time = 10_000;
 	let submitted = 0;
-	let recovery: Recovery = { status: "acknowledged" };
+	let recovery: Recovery = { status: "accepted", receipt: { harness: "codex", turnId: "turn-1" } };
 	const client: DeliveryClient = {
 		check: async () => {},
 		subscribe: async function* () {
@@ -77,6 +84,7 @@ function fixture() {
 		close: () => {},
 	};
 	const adapter: NativeAdapter = {
+		connectionGeneration: "connection",
 		ready: async () => true,
 		submit: async () => {
 			submitted++;
@@ -115,10 +123,9 @@ function fixture() {
 describe("receiver journal and dispatch invariants", () => {
 	test("sessions sharing a runtime have independent acknowledgements", () => {
 		const { store } = storage();
-		const a = receiver();
-		const b = receiver("thread-b");
+		const a = receiver(store);
+		const b = receiver(store, "thread-b");
 		for (const config of [a, b]) {
-			store.create(config);
 			store.streamSource(config.id, source);
 			store.initialized(config.id, 10_000);
 			store.enqueue(config.id, [batch()], 10_000);
@@ -136,8 +143,7 @@ describe("receiver journal and dispatch invariants", () => {
 	});
 	test("persists an initialization baseline before completion and preserves it on reconnect", () => {
 		const { store } = storage();
-		const config = receiver();
-		store.create(config);
+		const config = receiver(store);
 		store.streamSource(config.id, { ...source, position: "10" });
 		expect(store.get(config.id).initialDone).toBe(false);
 		expect(store.checkpoints(config.id)).toEqual([{ ...source, position: "10" }]);
@@ -147,8 +153,7 @@ describe("receiver journal and dispatch invariants", () => {
 	});
 	test("an interrupted empty discovery resumes from zero for chats created during the disconnect", () => {
 		const { store } = storage();
-		const config = receiver();
-		store.create(config);
+		const config = receiver(store);
 		expect(store.subscriptionRequest(config.id)).toEqual({ start: "tail", checkpoints: [] });
 		store.streamOpened(config.id, 10_000);
 		expect(store.get(config.id).initialDone).toBe(false);
@@ -156,8 +161,7 @@ describe("receiver journal and dispatch invariants", () => {
 	});
 	test("rejects a changed generation without overwriting its checkpoint", () => {
 		const { store } = storage();
-		const config = receiver();
-		store.create(config);
+		const config = receiver(store);
 		store.streamSource(config.id, source);
 		expect(() => store.streamSource(config.id, { ...source, generation: "2026-09-08T00:00:00.000Z" })).toThrow(
 			"recreated",
@@ -166,8 +170,7 @@ describe("receiver journal and dispatch invariants", () => {
 	});
 	test("bounds the durable queue", () => {
 		const { store } = storage();
-		const config = receiver();
-		store.create(config);
+		const config = receiver(store);
 		const sources = Array.from({ length: 9 }, () => ({ ...source, chatId: crypto.randomUUID() }));
 		for (const item of sources) store.streamSource(config.id, item);
 		expect(() =>
@@ -181,8 +184,7 @@ describe("receiver journal and dispatch invariants", () => {
 	});
 	test("rejects the wrong recipient without consuming a range", () => {
 		const { store } = storage();
-		const config = receiver();
-		store.create(config);
+		const config = receiver(store);
 		store.streamSource(config.id, source);
 		store.initialized(config.id, 10_000);
 		const invalid = batch();
@@ -214,8 +216,14 @@ describe("receiver journal and dispatch invariants", () => {
 		expect(f.store.pending(f.config.id)?.phase).toBe("prepared");
 		f.advance(1000);
 		await f.engine.tick();
+		const probe = f.store.pending(f.config.id);
+		if (!probe || probe.kind !== "probe") throw new Error("Expected reconnect probe");
+		f.store.acknowledge(f.config.id, probe.id);
+		await f.engine.tick();
 		expect(f.store.pending(f.config.id)?.id).toBe(id);
-		expect(calls).toBe(2);
+		expect(calls).toBe(3);
+		if (!id) throw new Error("Expected batch");
+		f.store.acknowledge(f.config.id, id);
 		await f.engine.tick();
 		expect(position(f.store, f.config.id)).toBe("1");
 		expect(f.store.pending(f.config.id)).toBeNull();
@@ -234,7 +242,9 @@ describe("receiver journal and dispatch invariants", () => {
 		await f.engine.tick();
 		expect(calls).toBe(1);
 		expect(position(f.store, f.config.id)).toBe("0");
-		f.recover({ status: "acknowledged" });
+		const pending = f.store.pending(f.config.id);
+		if (!pending) throw new Error("Expected pending event");
+		f.store.acknowledge(f.config.id, pending.id);
 		f.advance(31_000);
 		await f.engine.tick();
 		expect(calls).toBe(1);
@@ -276,8 +286,7 @@ describe("receiver journal and dispatch invariants", () => {
 
 test("excludes a live worker process and recovers its durable lock after a crash", async () => {
 	const { store, path } = storage();
-	const config = receiver();
-	store.create(config);
+	const config = receiver(store);
 	const module = new URL("./store.ts", import.meta.url).pathname;
 	const script = `import { ReceiverStore } from ${JSON.stringify(module)};
 		const store = new ReceiverStore(${JSON.stringify(path)});
@@ -335,21 +344,6 @@ test("receipt deadline survives reopening the journal and does not reset during 
 	expect(reopened.get(f.config.id).status.code).toBe("receipt_overdue");
 });
 
-test("legacy accepted events get one durable receipt deadline on recovery", async () => {
-	const f = fixture();
-	await f.engine.tick();
-	f.store.db.query("UPDATE inbox SET submitted_at=NULL WHERE receiver_id=?").run(f.config.id);
-	f.advance(180_000);
-	f.recover({ status: "accepted", receipt: { harness: "codex", turnId: "turn-1" } });
-	await f.engine.tick();
-	expect(f.store.pending(f.config.id)?.submittedAt).toBe(190_000);
-	expect(f.store.get(f.config.id).status.state).toBe("awaiting_acknowledgement");
-	f.advance(120_001);
-	await f.engine.tick();
-	expect(f.store.pending(f.config.id)?.submittedAt).toBe(190_000);
-	expect(f.store.get(f.config.id).status.code).toBe("receipt_overdue");
-});
-
 test("a proven absent submission starts a new receipt deadline on retry", async () => {
 	const f = fixture();
 	const pending = f.store.pending(f.config.id);
@@ -370,8 +364,7 @@ test("a proven absent submission starts a new receipt deadline on retry", async 
 // Review r3953449479: simulate PID reuse without relying on the OS to recycle a chosen PID.
 test("review: an unrelated live process cannot preserve a stale receiver lock", async () => {
 	const { store } = storage();
-	const config = receiver();
-	store.create(config);
+	const config = receiver(store);
 	const original = store.acquire(config.id);
 	const unrelated = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
 		stdout: "ignore",

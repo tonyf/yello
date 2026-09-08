@@ -25,7 +25,6 @@ type ReceiverRow = {
 	config: string;
 	enabled: number;
 	initial_done: number;
-	scan_after: string | null;
 	scan_at: number;
 	status: string;
 };
@@ -45,28 +44,30 @@ export class ReceiverStore {
 				.transaction(() => {
 					const version =
 						this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-					if (version > 5)
+					if (
+						version !== 6 &&
+						(version !== 0 || this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get())
+					)
 						throw new DeliveryFailure(
-							"This delivery database requires a newer Yello CLI.",
+							"This delivery database uses an unsupported schema. Use a fresh YELLO_CONFIG_DIR and authorize your identities again.",
 							"delivery_version_unsupported",
 							"stop",
 						);
-					this.upgradeWorkerLocks(version);
 					this.db.exec(`CREATE TABLE IF NOT EXISTS receiver (
 			 id TEXT PRIMARY KEY, endpoint_key TEXT NOT NULL, config TEXT NOT NULL,
 			 enabled INTEGER NOT NULL DEFAULT 1, initial_done INTEGER NOT NULL DEFAULT 0,
-			 scan_after TEXT, scan_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '{"state":"starting"}');
+			 scan_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '{"state":"starting"}');
 			CREATE UNIQUE INDEX IF NOT EXISTS receiver_enabled_endpoint ON receiver(endpoint_key) WHERE enabled=1;
 			CREATE TABLE IF NOT EXISTS source (
 			 receiver_id TEXT NOT NULL REFERENCES receiver(id), chat_id TEXT NOT NULL, generation TEXT NOT NULL,
 			 position TEXT NOT NULL, checked_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(receiver_id, chat_id));
 			CREATE TABLE IF NOT EXISTS inbox (
 			 id TEXT PRIMARY KEY, receiver_id TEXT NOT NULL REFERENCES receiver(id), envelope TEXT NOT NULL,
-			 phase TEXT NOT NULL CHECK(phase IN ('prepared','submitting','accepted')), receipt TEXT);
+			 phase TEXT NOT NULL CHECK(phase IN ('prepared','submitting','accepted')), receipt TEXT, submitted_at INTEGER);
 			CREATE TABLE IF NOT EXISTS receipt (
 			 receiver_id TEXT NOT NULL REFERENCES receiver(id), batch_id TEXT NOT NULL, acknowledged_at INTEGER NOT NULL,
 			 PRIMARY KEY(receiver_id, batch_id));
-			CREATE TABLE IF NOT EXISTS worker_lock (endpoint_key TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL, protocol INTEGER NOT NULL, process_start TEXT NOT NULL, receiver_id TEXT NOT NULL REFERENCES receiver(id));
+			CREATE TABLE IF NOT EXISTS worker_lock (endpoint_key TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL, process_start TEXT NOT NULL, receiver_id TEXT NOT NULL REFERENCES receiver(id));
 			CREATE TABLE IF NOT EXISTS reply_lock (receiver_id TEXT PRIMARY KEY REFERENCES receiver(id), owner TEXT NOT NULL, pid INTEGER NOT NULL, process_start TEXT NOT NULL);
 			CREATE TABLE IF NOT EXISTS session_assignment (
 			context_key TEXT NOT NULL, server_url TEXT NOT NULL, config TEXT NOT NULL,
@@ -79,14 +80,7 @@ export class ReceiverStore {
 				CREATE TABLE IF NOT EXISTS native_lifecycle (parent_pid INTEGER PRIMARY KEY, context_key TEXT NOT NULL);
 				CREATE TABLE IF NOT EXISTS invalid_native_context (context_key TEXT PRIMARY KEY);
 				CREATE TABLE IF NOT EXISTS native_child (context_key TEXT PRIMARY KEY, parent_context_key TEXT NOT NULL);
-				PRAGMA user_version=5;`);
-					if (
-						!this.db
-							.query<{ name: string }, []>("PRAGMA table_info(inbox)")
-							.all()
-							.some((column) => column.name === "submitted_at")
-					)
-						this.db.exec("ALTER TABLE inbox ADD COLUMN submitted_at INTEGER");
+				PRAGMA user_version=6;`);
 				})
 				.immediate();
 		} catch (error) {
@@ -96,27 +90,6 @@ export class ReceiverStore {
 	}
 	close() {
 		this.db.close();
-	}
-	private upgradeWorkerLocks(version: number) {
-		if (version >= 5 || !this.db.query("SELECT 1 FROM sqlite_master WHERE name='worker_lock'").get()) return;
-		const live =
-			version >= 4
-				? this.db
-						.query<{ pid: number; process_start: string }, []>("SELECT pid,process_start FROM worker_lock")
-						.all()
-						.filter(({ pid, process_start }) => processIdentity(pid) === process_start)
-				: this.db
-						.query<{ pid: number }, []>("SELECT pid FROM worker_lock")
-						.all()
-						.filter(({ pid }) => processAlive(pid));
-		if (live.length)
-			throw new DeliveryFailure(
-				`Stop existing delivery workers before upgrading local session storage. Legacy lock PIDs: ${live.map(({ pid }) => pid).join(", ")}. ${version < 4 ? "Their original process identities were not recorded; if ownership is unclear, restart the host and retry." : "Wait for these workers to exit, then retry."}`,
-				"delivery_upgrade_required",
-				"stop",
-			);
-		// Older workers omit receiver_id on INSERT and cannot acquire this schema.
-		this.db.exec("DROP TABLE worker_lock");
 	}
 
 	create(receiver: Receiver, enabled = true) {
@@ -140,7 +113,6 @@ export class ReceiverStore {
 			receiver: JSON.parse(row.config) as Receiver,
 			enabled: Boolean(row.enabled),
 			initialDone: Boolean(row.initial_done),
-			scanAfter: row.scan_after,
 			scanAt: row.scan_at,
 			status: JSON.parse(row.status) as ReceiverStatus,
 		};
@@ -193,7 +165,7 @@ export class ReceiverStore {
 					this.assertNoReply(id);
 					if (action === "retry") this.transition(id, batchId, "prepared");
 					else if (pending.kind === "probe") {
-						if (pending.assignmentRevision) this.assertAssigned(id, pending.assignmentRevision);
+						this.assertAssigned(id, pending.assignmentRevision);
 						// Explicit offline resolution retires the probe, but cannot verify a connection.
 						this.completeReceipt(pending, Date.now());
 					} else this.acknowledge(id, batchId);
@@ -262,7 +234,7 @@ export class ReceiverStore {
 					throw new DeliveryFailure("A worker already owns this native session", "receiver_locked", "stop");
 				this.db
 					.query(
-						"INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,protocol,process_start,receiver_id) VALUES (?,?,?,5,?,?)",
+						"INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,process_start,receiver_id) VALUES (?,?,?,?,?)",
 					)
 					.run(key, owner, process.pid, started, id);
 			})
@@ -320,7 +292,7 @@ export class ReceiverStore {
 	}
 	/** Selection and dispatch share SQLite transactions; a former assignment can't submit after a switch. */
 	isAssigned(receiver: Receiver): boolean {
-		if (!receiver.assignment) return true;
+		if (!receiver.assignment) return false;
 		const row = this.db
 			.query<{ config: string }, [string, string]>(
 				"SELECT config FROM session_assignment WHERE context_key=? AND server_url=?",
@@ -335,7 +307,7 @@ export class ReceiverStore {
 	}
 	assertAssigned(id: string, revision?: string) {
 		const { receiver } = this.get(id);
-		if (!this.isAssigned(receiver) || (revision !== undefined && receiver.assignment?.revision !== revision))
+		if (!this.isAssigned(receiver) || (revision !== undefined && receiver.assignment.revision !== revision))
 			throw new DeliveryFailure(
 				"This delivery belongs to an earlier session assignment. Inspect agent status.",
 				"assignment_changed",
@@ -394,7 +366,7 @@ export class ReceiverStore {
 		this.registerSource(id, source);
 	}
 	initialized(id: string, now: number) {
-		this.db.query("UPDATE receiver SET initial_done=1,scan_after=NULL,scan_at=? WHERE id=?").run(now, id);
+		this.db.query("UPDATE receiver SET initial_done=1,scan_at=? WHERE id=?").run(now, id);
 	}
 
 	enqueue(id: string, batches: DeliveryBatch[], now: number) {
@@ -428,7 +400,7 @@ export class ReceiverStore {
 			identityId: receiver.identityId,
 			createdAt: now,
 			batch,
-			...(receiver.assignment ? { assignmentRevision: receiver.assignment.revision } : {}),
+			assignmentRevision: receiver.assignment.revision,
 		};
 		this.db
 			.query("INSERT INTO inbox(id,receiver_id,envelope,phase) VALUES (?,?,?,'prepared')")
@@ -529,7 +501,7 @@ export class ReceiverStore {
 			.transaction(() => {
 				const receiver = this.assertAssigned(id);
 				const connection = this.connection(id);
-				if (!receiver.assignment || !connection?.active || connection.verifiedAt) return;
+				if (!connection?.active || connection.verifiedAt) return;
 				const pending = this.pending(id);
 				if (pending && (pending.kind === "probe" || pending.phase !== "prepared")) return;
 				const probe: NativeEvent = {
@@ -609,7 +581,7 @@ export class ReceiverStore {
 						"receiver_batch_mismatch",
 						"stop",
 					);
-				if (pending.assignmentRevision) this.assertAssigned(id, pending.assignmentRevision);
+				this.assertAssigned(id, pending.assignmentRevision);
 				this.assertNoReply(id);
 				this.recordReceipt(pending, now);
 				this.completeReceipt(pending, now);
@@ -640,14 +612,5 @@ export class ReceiverStore {
 		if (!connection?.active || connection.generation !== pending.connectionGeneration)
 			throw new DeliveryFailure("This probe belongs to an old native connection.", "connection_changed", "stop");
 		this.saveConnection(id, { ...connection, verifiedAt: now });
-	}
-}
-
-function processAlive(pid: number) {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return !(error instanceof Error && "code" in error && error.code === "ESRCH");
 	}
 }

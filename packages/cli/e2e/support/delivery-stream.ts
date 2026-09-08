@@ -35,6 +35,7 @@ class Subscription {
 				handle: agent.username,
 				createdAt: Date.now(),
 				replay: false,
+				assignment: { contextKey: "stream-test", revision: "revision" },
 				endpoint: { harness: "claude", sessionId: crypto.randomUUID() },
 			},
 			this.auth,

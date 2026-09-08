@@ -19,6 +19,7 @@ afterEach(async () => {
 	for (const close of cleanup.splice(0).reverse()) await close();
 });
 const envelope: Envelope = {
+	assignmentRevision: "revision",
 	id: "batch-1",
 	receiverId: "receiver-1",
 	identityId: "identity-1",
@@ -210,15 +211,15 @@ describe("Codex native adapter", () => {
 			toolOutput: { name: "yello_events", namespace: "yello", output: deliveryContent(envelope) },
 		});
 	});
-	test("completion notifications acknowledge only the accepted turn in the selected task", async () => {
+	test("completion notifications retain acceptance until explicit acknowledgement", async () => {
 		const f = fakeCodex();
 		await f.adapter.ready();
 		f.notify("turn/completed", { threadId: "other", turn: { id: "turn-1", status: "completed" } });
 		f.setTurns([{ id: "turn-1", status: "inProgress", items: [] }]);
 		expect(await f.adapter.reconcile(accepted)).toEqual({ status: "accepted", receipt: accepted.receipt });
 		f.notify("turn/completed", { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } });
-		expect(await f.adapter.reconcile(accepted)).toEqual({ status: "acknowledged" });
-		expect(f.pages()).toBe(1);
+		expect(await f.adapter.reconcile(accepted)).toEqual({ status: "accepted", receipt: accepted.receipt });
+		expect(f.pages()).toBe(0);
 	});
 	test("recovers an ambiguous submission by its persisted marker without resending", async () => {
 		const f = fakeCodex();
@@ -236,7 +237,10 @@ describe("Codex native adapter", () => {
 				],
 			},
 		]);
-		expect(await f.adapter.reconcile(submitting)).toEqual({ status: "acknowledged" });
+		expect(await f.adapter.reconcile(submitting)).toEqual({
+			status: "accepted",
+			receipt: { harness: "codex", turnId: "recovered-turn" },
+		});
 		expect(f.requests.some((r) => r.method === "turn/start")).toBe(false);
 	});
 	test("missing markers and markers for another receiver stay uncertain", async () => {
@@ -274,7 +278,8 @@ describe("Codex native adapter", () => {
 	});
 	test("failed native turns require explicit resolution", async () => {
 		const f = fakeCodex();
-		f.setTurns([{ id: "turn-1", status: "failed", items: [] }]);
+		await f.adapter.ready();
+		f.notify("turn/completed", { threadId: "thread-1", turn: { id: "turn-1", status: "failed" } });
 		await expect(f.adapter.reconcile(accepted)).rejects.toMatchObject({
 			code: "codex_turn_incomplete",
 			disposition: "stop",
@@ -453,12 +458,9 @@ test("review: idle delivery does not repeatedly read an unchanged Codex task", a
 	expect(count() - before).toBeLessThanOrEqual(2);
 });
 
-test.each([
-	undefined,
-	"revision",
-])("recovery cannot reuse another batch's outcome (assignment %s)", async (assignmentRevision) => {
+test("recovery cannot reuse another batch's outcome", async () => {
 	const f = fakeCodex();
-	const first = { ...submitting, assignmentRevision };
+	const first = submitting;
 	f.setTurns([
 		{
 			id: "first-turn",
@@ -468,7 +470,7 @@ test.each([
 			],
 		},
 	]);
-	expect((await f.adapter.reconcile(first)).status).toBe(assignmentRevision ? "accepted" : "acknowledged");
+	expect((await f.adapter.reconcile(first)).status).toBe("accepted");
 	for (const next of [
 		{ ...first, id: "batch-2" },
 		{ ...first, receiverId: "receiver-2" },
@@ -494,5 +496,37 @@ test("recovery sees a newly persisted outcome after an earlier unknown result", 
 			],
 		},
 	]);
-	expect(await f.adapter.reconcile(submitting)).toEqual({ status: "acknowledged" });
+	expect(await f.adapter.reconcile(submitting)).toEqual({
+		status: "accepted",
+		receipt: { harness: "codex", turnId: "new-turn" },
+	});
+});
+
+test.each([
+	-32601, -32602,
+])("recovery uses the documented full-history read when pagination is unavailable (%i)", async (code) => {
+	const f = fakeCodex();
+	f.setTurns([
+		{
+			id: "found-turn",
+			status: "completed",
+			items: [
+				{ type: "functionCallOutput", name: "yello_events", namespace: "yello", output: deliveryContent(envelope) },
+			],
+		},
+	]);
+	const request = f.rpc.request.bind(f.rpc);
+	f.rpc.request = async <T>(method: string, params: unknown): Promise<T> => {
+		if (method === "thread/turns/list") throw new CodexRpcError(code, "Unsupported history request");
+		return request<T>(method, params);
+	};
+	expect(await f.adapter.reconcile(submitting)).toEqual({
+		status: "accepted",
+		receipt: { harness: "codex", turnId: "found-turn" },
+	});
+	expect(
+		f.requests.filter(
+			({ method, params }) => method === "thread/read" && (params as { includeTurns?: boolean }).includeTurns,
+		),
+	).toHaveLength(1);
 });

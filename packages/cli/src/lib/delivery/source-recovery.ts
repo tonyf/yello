@@ -6,7 +6,7 @@ import type { ReceiverStore } from "./store";
 /** Explicitly retire one unavailable or invalid chat checkpoint without resetting the receiver's other checkpoints. */
 export async function forgetUnavailableSource(store: ReceiverStore, id: string, chatId: string, resetToTail = false) {
 	const receiver = store.assertAssigned(id);
-	if (receiver.assignment && resolveSessionContext().key !== receiver.assignment.contextKey)
+	if (resolveSessionContext().key !== receiver.assignment.contextKey)
 		throw new DeliveryFailure(
 			"This receiver belongs to another execution context.",
 			"receiver_session_mismatch",
@@ -27,13 +27,13 @@ export async function forgetUnavailableSource(store: ReceiverStore, id: string, 
 		await runtime.client.check();
 		if (resetToTail) {
 			const tail = await runtime.client.tail(chatId);
-			return { receiverId: id, chatId, ...store.forgetSource(id, cursor, receiver.assignment?.revision, tail) };
+			return { receiverId: id, chatId, ...store.forgetSource(id, cursor, receiver.assignment.revision, tail) };
 		}
 		try {
 			await runtime.client.validate(cursor);
 		} catch (error) {
 			if (!(error instanceof DeliveryFailure) || sourceRecovery.get(error.code) !== "forget") throw error;
-			const result = store.forgetSource(id, cursor, receiver.assignment?.revision);
+			const result = store.forgetSource(id, cursor, receiver.assignment.revision);
 			return { receiverId: id, chatId, ...result };
 		}
 		throw new DeliveryFailure(

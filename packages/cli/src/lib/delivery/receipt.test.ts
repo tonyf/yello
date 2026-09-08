@@ -6,7 +6,6 @@ import { codexContext } from "@/lib/session-context";
 import { SessionStore } from "@/lib/session-store";
 import { validateAction } from "./actions";
 import { ReceiverEngine } from "./engine";
-import { processIdentity } from "./process-identity";
 import { ReceiverStore } from "./store";
 import type { DeliveryClient, NativeAdapter, NativeEvent } from "./types";
 
@@ -164,39 +163,6 @@ test("stale action selectors cannot follow a switched assignment or another cont
 	expect(() => validateAction(f.store, f.id, selector, f.context)).toThrow("earlier session assignment");
 });
 
-test.each([
-	0, 3, 4,
-])("migration from schema %i rejects live workers atomically and fences older binaries", (version) => {
-	const root = mkdtempSync("/tmp/yello-migration-");
-	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-	const path = join(root, "legacy.sqlite");
-	const legacy = new Database(path);
-	cleanup.push(() => legacy.close());
-	legacy.exec(
-		"CREATE TABLE worker_lock(endpoint_key TEXT PRIMARY KEY,owner TEXT,pid INTEGER,protocol INTEGER NOT NULL)",
-	);
-	legacy.exec(`PRAGMA user_version=${version}`);
-	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?,3)").run(process.pid);
-	if (version === 4) {
-		legacy.exec("ALTER TABLE worker_lock ADD COLUMN process_start TEXT");
-		legacy.query("UPDATE worker_lock SET process_start=?").run(processIdentity(process.pid));
-	}
-	expect(() => new ReceiverStore(path)).toThrow("Stop existing delivery workers");
-	expect(legacy.query("SELECT name FROM sqlite_master WHERE name='session_assignment'").get()).toBeNull();
-	expect(legacy.query("PRAGMA user_version").get()).toEqual({ user_version: version });
-	legacy.exec("DELETE FROM worker_lock");
-	const migrated = new ReceiverStore(path);
-	try {
-		expect(() =>
-			legacy.exec(
-				"INSERT INTO worker_lock(endpoint_key,owner,pid,protocol,process_start) VALUES ('endpoint','old',1,4,'old')",
-			),
-		).toThrow("NOT NULL");
-	} finally {
-		migrated.close();
-	}
-});
-
 test("a transport reconnect preserves the native connection's receipt proof", async () => {
 	const f = fixture();
 	await f.engine.tick();
@@ -245,20 +211,24 @@ test.each([
 	expect(f.store.connection(f.id)?.verifiedAt).toBeNumber();
 });
 
-test("migration reclaims a schema-4 lock whose process identity no longer matches", () => {
-	const root = mkdtempSync("/tmp/yello-stale-lock-upgrade-");
+test.each([0, 3, 4, 5, 7])("rejects existing schema %i without modifying it", (version) => {
+	const root = mkdtempSync("/tmp/yello-schema-");
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-	const path = join(root, "legacy.sqlite");
-	const legacy = new Database(path);
-	cleanup.push(() => legacy.close());
-	legacy.exec(
-		"CREATE TABLE worker_lock(endpoint_key TEXT PRIMARY KEY,owner TEXT,pid INTEGER,protocol INTEGER,process_start TEXT); PRAGMA user_version=4;",
+	const path = join(root, "receivers.sqlite");
+	const db = new Database(path);
+	cleanup.push(() => db.close());
+	db.exec(
+		`CREATE TABLE retained(value TEXT); INSERT INTO retained VALUES ('preserve'); PRAGMA user_version=${version}`,
 	);
-	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?,4,'different-process')").run(process.pid);
-	const store = new ReceiverStore(path);
-	try {
-		expect(store.db.query("SELECT * FROM worker_lock").all()).toEqual([]);
-	} finally {
-		store.close();
-	}
+	expect(() => new ReceiverStore(path)).toThrow("unsupported schema");
+	expect(db.query("SELECT * FROM retained").all()).toEqual([{ value: "preserve" }]);
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: version });
+	expect(db.query("SELECT name FROM sqlite_master WHERE name='receiver'").get()).toBeNull();
+});
+
+test("a receiver without assignment metadata cannot dispatch or authorize actions", () => {
+	const f = fixture();
+	f.store.db.query("UPDATE receiver SET config=json_remove(config,'$.assignment') WHERE id=?").run(f.id);
+	expect(f.store.assertWorker(f.id, f.lock.owner)).toBe(false);
+	expect(() => validateAction(f.store, f.id, {}, f.context)).toThrow("earlier session assignment");
 });

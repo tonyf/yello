@@ -203,66 +203,6 @@ export class SessionStore {
 			})
 			.immediate();
 	}
-	/** Verified old mappings are imported once; absence of a receiver never opts a context into delivery. */
-	importLegacy(selection: Omit<Selection, "preference" | "endpoint" | "replay">): SessionAssignment {
-		return this.receivers.db
-			.transaction(() => {
-				const existing = this.get(selection.context.key, selection.serverUrl);
-				if (existing) return existing;
-				const old = this.matchLegacy(selection);
-				const assignment: SessionAssignment = {
-					...selection,
-					revision: crypto.randomUUID(),
-					preference: old ? (old.enabled ? "auto" : "paused") : "manual",
-					receiverId: old?.receiver.id ?? null,
-					state: "active",
-					createdAt: Date.now(),
-					updatedAt: Date.now(),
-				};
-				if (old) this.importReceiver(assignment, old.receiver);
-				this.save(assignment);
-				return assignment;
-			})
-			.immediate();
-	}
-	private matchLegacy(selection: Pick<Selection, "context" | "serverUrl" | "identityId" | "runtimeId">) {
-		const candidates = this.receivers
-			.list()
-			.filter(
-				({ receiver }) =>
-					receiver.serverUrl === selection.serverUrl && endpointMatches(selection.context, receiver.endpoint),
-			);
-		if (
-			candidates.some(
-				({ receiver }) =>
-					receiver.identityId !== selection.identityId || receiver.runtimeId !== selection.runtimeId,
-			)
-		)
-			throw new CliError(
-				"The existing receiver and context credentials disagree. Inspect and disable the legacy receiver before selecting an identity.",
-				"session_migration_conflict",
-			);
-		if (candidates.length > 1)
-			throw new CliError(
-				"Several receivers match this context. Inspect delivery status before selecting an identity.",
-				"session_migration_conflict",
-			);
-		return candidates[0];
-	}
-	private importReceiver(assignment: SessionAssignment, old: Receiver) {
-		if (this.receivers.worker(old.id)?.running)
-			throw new CliError("Stop the existing receiver before importing its assignment.", "delivery_upgrade_required");
-		const receiver = { ...old, assignment: { contextKey: assignment.context.key, revision: assignment.revision } };
-		this.receivers.db.query("UPDATE receiver SET config=? WHERE id=?").run(JSON.stringify(receiver), receiver.id);
-		this.receivers.db
-			.query(
-				"UPDATE inbox SET envelope=json_set(envelope,'$.assignmentRevision',?) WHERE receiver_id=? AND phase='prepared'",
-			)
-			.run(assignment.revision, receiver.id);
-		this.receivers.db
-			.query("INSERT INTO assignment_receiver VALUES (?,?,?,?,?)")
-			.run(assignment.context.key, assignment.serverUrl, assignment.identityId, assignment.runtimeId, receiver.id);
-	}
 }
 
 export function endpointMatches(context: SessionContext, endpoint: Endpoint) {

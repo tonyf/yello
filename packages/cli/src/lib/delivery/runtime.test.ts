@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { DeliveryBatch } from "@yellobook/server/delivery-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
-import { claudeContext } from "@/lib/session-context";
+import { claudeContext, codexContext } from "@/lib/session-context";
 import { SessionStore } from "@/lib/session-store";
 import { fixtureDeliveryStream } from "../../../e2e/delivery-stream-fixture";
 import { ReceiverStore } from "./store";
@@ -96,28 +96,17 @@ async function fixture() {
 	const store = new ReceiverStore(join(root, "delivery", "receivers.sqlite"));
 	cleanup.push(() => store.close());
 	function receiver(sessionId: string, endpoint?: Endpoint) {
-		let config: Receiver = {
-			id: crypto.randomUUID(),
+		const target = endpoint ?? { harness: "claude" as const, sessionId };
+		const assignment = new SessionStore(store).select({
+			context: target.harness === "claude" ? claudeContext(target.sessionId) : codexContext(target.threadId),
+			serverUrl,
 			identityId,
 			runtimeId,
-			serverUrl,
 			handle: "owner/agent",
-			endpoint: endpoint ?? { harness: "claude", sessionId },
-			replay: false,
-			createdAt: Date.now(),
-		};
-		if (config.endpoint.harness === "claude") {
-			const assignment = new SessionStore(store).select({
-				context: claudeContext(sessionId),
-				serverUrl,
-				identityId,
-				runtimeId,
-				handle: config.handle,
-				endpoint: config.endpoint,
-			});
-			if (!assignment.receiverId) throw new Error("Missing fixture receiver");
-			config = store.get(assignment.receiverId).receiver;
-		} else store.create(config);
+			endpoint: target,
+		});
+		if (!assignment.receiverId) throw new Error("Missing fixture receiver");
+		const config = store.get(assignment.receiverId).receiver;
 		store.streamSource(config.id, { ...batch.source, position: "0" });
 		store.initialized(config.id, Date.now());
 		store.enqueue(config.id, [batch], Date.now());
@@ -284,16 +273,51 @@ test.each([false, true])("a real Codex worker delivers and acknowledges after st
 		expect(f.store.get(receiver.id).status.state).toBe("retrying");
 		f.unavailable(false);
 	}
-	await until(() => submitted.length === 1);
-	expect(f.store.pending(receiver.id)).not.toBeNull();
-	nativeSocket?.send(
-		JSON.stringify({
-			method: "turn/completed",
-			params: { threadId: "existing-task", turn: { id: "native-turn", status: "completed" } },
-		}),
-	);
+	for (const kind of ["probe", "messages"] as const) {
+		await until(() => f.store.pending(receiver.id)?.phase === "accepted");
+		const pending = f.store.pending(receiver.id);
+		if (!pending) throw new Error("Expected pending event");
+		expect(pending.kind ?? "messages").toBe(kind);
+		nativeSocket?.send(
+			JSON.stringify({
+				method: "turn/completed",
+				params: { threadId: "existing-task", turn: { id: "native-turn", status: "completed" } },
+			}),
+		);
+		// Completion is not receipt: retain the event until an explicit CLI acknowledgement.
+		await Bun.sleep(150);
+		expect(f.store.pending(receiver.id)?.id).toBe(pending.id);
+		const args = [
+			"delivery",
+			"ack",
+			"--receiver",
+			receiver.id,
+			"--batch",
+			pending.id,
+			"--revision",
+			pending.assignmentRevision,
+		];
+		if (pending.kind === "probe") args.push("--connection", pending.connectionGeneration);
+		const ack = Bun.spawn([...invocation(), ...args], {
+			env: {
+				...process.env,
+				YELLO_CONFIG_DIR: f.root,
+				YELLO_NATIVE_CONTEXT: "codex:existing-task",
+				CODEX_THREAD_ID: "existing-task",
+				YELLO_SENTRY_DSN: "",
+			},
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [code, output, error] = await Promise.all([
+			ack.exited,
+			new Response(ack.stdout).text(),
+			new Response(ack.stderr).text(),
+		]);
+		expect(code, output + error).toBe(0);
+	}
 	await until(() => f.store.pending(receiver.id) === null);
-	expect(submitted).toHaveLength(1);
+	expect(submitted).toHaveLength(2);
 	child.kill("SIGTERM");
 	await child.exited;
 	expect(await new Response(child.stdout).text()).toBe("");

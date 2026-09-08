@@ -16,7 +16,6 @@ type Actions = {
 export class ClaudeAdapter implements NativeAdapter {
 	readonly server: Server;
 	connectionGeneration?: string;
-	assignmentRevision?: string;
 	private initialized = false;
 	private offered: { id: string; at: number; count: number } | undefined;
 	constructor(
@@ -92,11 +91,7 @@ export class ClaudeAdapter implements NativeAdapter {
 			await this.server.notification({
 				method: "notifications/claude/channel",
 				params: {
-					content: deliveryContent(
-						envelope.assignmentRevision || !this.assignmentRevision
-							? envelope
-							: { ...envelope, assignmentRevision: this.assignmentRevision },
-					),
+					content: deliveryContent(envelope),
 					meta: {
 						batch_id: envelope.id,
 						receiver_id: envelope.receiverId,
@@ -104,7 +99,7 @@ export class ClaudeAdapter implements NativeAdapter {
 						...(envelope.kind === "probe"
 							? { connection_generation: envelope.connectionGeneration }
 							: { chat_id: envelope.batch.source.chatId }),
-						...(envelope.assignmentRevision ? { assignment_revision: envelope.assignmentRevision } : {}),
+						assignment_revision: envelope.assignmentRevision,
 					},
 				},
 			});

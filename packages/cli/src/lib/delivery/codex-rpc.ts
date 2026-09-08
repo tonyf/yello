@@ -1,6 +1,6 @@
-import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DeliveryFailure } from "./errors";
 
 export class CodexRpcError extends DeliveryFailure {
@@ -16,22 +16,6 @@ export interface CodexConnection {
 	readonly serverVersion?: string;
 	request<T>(method: string, params: unknown): Promise<T>;
 	close(): void;
-}
-
-export async function codexSocketPath(path?: string) {
-	const target =
-		path ?? join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "app-server-control/app-server-control.sock");
-	if (!isAbsolute(target))
-		throw new DeliveryFailure("Codex socket must be an absolute path.", "codex_socket_invalid", "stop");
-	try {
-		return await realpath(target);
-	} catch {
-		throw new DeliveryFailure(
-			"Existing Codex control socket is unavailable. Open Codex before enabling delivery.",
-			"codex_unavailable",
-			"retry",
-		);
-	}
 }
 
 /** Only connects to an existing app server. Never starts a model or another server. */

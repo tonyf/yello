@@ -33,7 +33,7 @@ export class ReceiverEngine {
 				const delay = await this.collect();
 				if (!this.store.get(this.receiverId).initialDone) return delay;
 			}
-			if (state.receiver.assignment && !(await this.connect())) return 1000;
+			if (!(await this.connect())) return 1000;
 			const pending = this.store.pending(this.receiverId);
 			const delay = pending ? await this.deliver(pending) : await this.collect();
 			this.attempts = 0;
@@ -123,19 +123,15 @@ export class ReceiverEngine {
 		await this.client.check();
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
 		const recovery = await this.adapter.reconcile(pending).catch((error: unknown) => {
-			if (this.store.pending(this.receiverId)?.id !== pending.id) return { status: "acknowledged" as const };
+			if (this.store.pending(this.receiverId)?.id !== pending.id) return { status: "unknown" as const };
 			throw error;
 		});
 		if (this.store.pending(this.receiverId)?.id !== pending.id) return 0;
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
-		if (recovery.status === "acknowledged") {
-			this.store.acknowledge(this.receiverId, pending.id, this.now());
-			this.store.status(this.receiverId, { state: "listening" });
-			return 0;
-		}
 		if (recovery.status === "accepted") {
-			// Older journal entries adopt one durable deadline when acceptance is recovered.
-			const submittedAt = pending.submittedAt ?? this.now();
+			const submittedAt = pending.submittedAt;
+			if (submittedAt === undefined)
+				throw new DeliveryFailure("Submitted event has no receipt deadline.", "delivery_journal_invalid", "stop");
 			if (!this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt, submittedAt, this.owner))
 				return 0;
 			this.store.status(

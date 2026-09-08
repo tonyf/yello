@@ -76,7 +76,8 @@ const forgetSource = define({
 });
 const revisionArg = {
 	type: "string",
-	description: "Assignment revision from the event (required for assigned receivers)",
+	required: true,
+	description: "Assignment revision from the event",
 } as const;
 const read = define({
 	name: "read",

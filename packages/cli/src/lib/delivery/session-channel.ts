@@ -103,7 +103,6 @@ export async function serveSessionChannel() {
 			const assignment = eligibleAssignment(sessions, context.key, serverUrl);
 			if (attached && attached.revision !== assignment?.revision) release();
 			if (assignment && !attached) attached = await attachReceiver(sessions, assignment, adapter);
-			adapter.assignmentRevision = attached?.revision;
 			const delay = attached ? await attached.engine.tick() : 500;
 			await Bun.sleep(Math.max(50, Math.min(delay, 1000)));
 		}

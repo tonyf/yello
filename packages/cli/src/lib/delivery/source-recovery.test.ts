@@ -198,14 +198,18 @@ test("source recovery preserves checkpoints when the delivery server is unavaila
 		fetch: () => new Response("Unavailable", { status: 503 }),
 	});
 	cleanup.push(() => unavailable.stop(true));
-	const id = crypto.randomUUID();
-	f.store.create({
-		...f.store.get(f.id).receiver,
-		id,
-		assignment: undefined,
+	const original = f.store.get(f.id).receiver;
+	const assignment = new SessionStore(f.store).select({
+		context: claudeContext("source-recovery"),
 		serverUrl: unavailable.url.origin,
-		endpoint: { harness: "claude", sessionId: "offline" },
+		identityId: original.identityId,
+		runtimeId: original.runtimeId,
+		handle: original.handle,
+		endpoint: original.endpoint,
+		preference: "paused",
 	});
+	const id = assignment.receiverId;
+	if (!id) throw new Error("Expected receiver");
 	f.store.streamSource(id, f.cursor);
 	f.store.disable(id);
 	expect((await f.forget(id)).code).not.toBe(0);

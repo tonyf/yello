@@ -106,30 +106,6 @@ test("different contexts and servers keep independent assignments; manual childr
 	expect(otherServer.serverUrl).toBe("https://other.test");
 });
 
-test("import preserves disabled legacy queues and does not enable contexts without receivers", () => {
-	const { store, selection } = fixture();
-	store.receivers.create({
-		id: "legacy",
-		serverUrl: selection.serverUrl,
-		identityId: selection.identityId,
-		runtimeId: selection.runtimeId,
-		handle: selection.handle,
-		endpoint: selection.endpoint,
-		replay: false,
-		createdAt: 0,
-	});
-	store.receivers.disable("legacy");
-	store.receivers.db.query("INSERT INTO source VALUES (?,?,?,?,?)").run("legacy", "chat", "generation", "42", 0);
-	const imported = store.importLegacy(selection);
-	expect(imported.preference).toBe("paused");
-	expect(imported.receiverId).toBe("legacy");
-	expect(store.importLegacy(selection)).toEqual(imported);
-	const manual = store.importLegacy({ ...selection, context: codexContext("another") });
-	expect(manual.preference).toBe("manual");
-	expect(manual.receiverId).toBeNull();
-	expect(store.receivers.checkpoints("legacy")[0].position).toBe("42");
-});
-
 test("selection reserves initialization before another process can attach or initialize", () => {
 	const { root, store, selection } = fixture();
 	const peer = new SessionStore(new ReceiverStore(join(root, "receivers.sqlite")));

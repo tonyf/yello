@@ -6,21 +6,19 @@ import type { ReceiverStore } from "./store";
 
 export function validateAction(store: ReceiverStore, id: string, selector: ReceiptSelector, context?: SessionContext) {
 	const receiver = store.assertAssigned(id, selector.revision);
-	if (receiver.assignment) {
-		const caller = context ?? resolveSessionContext();
-		if (
-			selector.receiverId !== id ||
-			selector.revision !== receiver.assignment.revision ||
-			caller.key !== receiver.assignment.contextKey
-		)
-			throw new DeliveryFailure(
-				"The event does not belong to this context and assignment. Inspect agent status.",
-				"assignment_changed",
-				"stop",
-			);
-		if (selector.connectionGeneration && store.connection(id)?.generation !== selector.connectionGeneration)
-			throw new DeliveryFailure("This receipt belongs to an old native connection.", "connection_changed", "stop");
-	}
+	const caller = context ?? resolveSessionContext();
+	if (
+		selector.receiverId !== id ||
+		selector.revision !== receiver.assignment.revision ||
+		caller.key !== receiver.assignment.contextKey
+	)
+		throw new DeliveryFailure(
+			"The event does not belong to this context and assignment. Inspect agent status.",
+			"assignment_changed",
+			"stop",
+		);
+	if (selector.connectionGeneration && store.connection(id)?.generation !== selector.connectionGeneration)
+		throw new DeliveryFailure("This receipt belongs to an old native connection.", "connection_changed", "stop");
 	return receiver;
 }
 

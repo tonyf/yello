@@ -10,7 +10,7 @@ import { selectedAgentHandle } from "./identity";
 import { CliError } from "./json-output";
 import { type AgentRuntime, getServerUrl, requireAgentRuntime, requireNamedAgentRuntime } from "./runtime";
 import { resolveSessionContext, type SessionContext, supportsAutomaticDelivery } from "./session-context";
-import { endpointMatches, openSessions, type SessionStore } from "./session-store";
+import { openSessions, type SessionStore } from "./session-store";
 import type { ReceivePreference, SessionAssignment } from "./session-types";
 
 export function receivePreference(value?: string): ReceivePreference | undefined {
@@ -98,36 +98,6 @@ async function preflightEndpoint(endpoint: Endpoint | undefined, preference: Rec
 		await CodexAdapter.preflight(endpoint.threadId, endpoint.socketPath);
 	} catch (error) {
 		if (!(error instanceof CliError) || error.code !== "codex_unavailable") throw error;
-	}
-}
-
-function adoptLegacy(sessions: SessionStore, context: SessionContext, runtime: AgentRuntime) {
-	if (sessions.get(context.key, runtime.serverUrl)) return;
-	const legacy = sessions.receivers
-		.list()
-		.filter(
-			({ receiver }) =>
-				!receiver.assignment &&
-				receiver.serverUrl === runtime.serverUrl &&
-				endpointMatches(context, receiver.endpoint),
-		);
-	if (
-		legacy.some(
-			({ receiver }) => receiver.identityId === runtime.agent.id && receiver.runtimeId === runtime.authAgentId,
-		)
-	) {
-		sessions.importLegacy({
-			context,
-			serverUrl: runtime.serverUrl,
-			identityId: runtime.agent.id,
-			runtimeId: runtime.authAgentId,
-			handle: runtime.agent.handle,
-		});
-	} else if (legacy.some(({ enabled }) => enabled)) {
-		throw new CliError(
-			"Disable the existing legacy receiver before selecting another identity.",
-			"session_migration_conflict",
-		);
 	}
 }
 
@@ -224,7 +194,6 @@ export async function selectAuthorized(
 		handle: runtime.agent.handle,
 		...options,
 	};
-	if (options.endpoint) adoptLegacy(sessions, context, runtime);
 	let setup = sessions.selectForSetup(selection);
 	let { assignment } = setup;
 	// Dispatch fences itself on the durable switching state. Wait only for worker release, never model receipt.
@@ -335,16 +304,6 @@ export async function changeReceiverPreference(id: string, preference: "auto" | 
 	const sessions = openSessions();
 	try {
 		const receiver = sessions.receivers.assertAssigned(id);
-		if (!receiver.assignment) {
-			if (preference === "paused") {
-				sessions.receivers.disable(id);
-				return { receiverId: id, preference };
-			}
-			throw new CliError(
-				"Select this receiver's identity with agent use to migrate its session before resuming.",
-				"session_migration_required",
-			);
-		}
 		const context = resolveSessionContext();
 		if (context.key !== receiver.assignment.contextKey)
 			throw new CliError("This receiver belongs to another execution context.", "receiver_session_mismatch");

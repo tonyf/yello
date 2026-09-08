@@ -184,16 +184,15 @@ export class CodexAdapter implements NativeAdapter {
 	async reconcile(pending: Pending): Promise<Recovery> {
 		if (pending.phase === "accepted" && pending.receipt.harness === "codex") {
 			const status = this.completed.get(pending.receipt.turnId);
-			if (status) return this.outcome(pending.receipt.turnId, status, !!pending.assignmentRevision);
-			if (pending.assignmentRevision) return { status: "accepted", receipt: pending.receipt };
+			if (status) return this.outcome(pending.receipt.turnId, status);
+			return { status: "accepted", receipt: pending.receipt };
 		}
 		const rpc = await this.rpc();
 		const found = await this.findTurn(rpc, pending);
-		return found ? this.outcome(found.id, found.status, !!pending.assignmentRevision) : { status: "unknown" };
+		return found ? this.outcome(found.id, found.status) : { status: "unknown" };
 	}
 
-	private outcome(turnId: string, status: string, explicitReceipt: boolean): Recovery {
-		if (status === "completed" && !explicitReceipt) return { status: "acknowledged" };
+	private outcome(turnId: string, status: string): Recovery {
 		if (status === "inProgress" || status === "completed")
 			return { status: "accepted", receipt: { harness: "codex", turnId } };
 		throw new DeliveryFailure(
@@ -218,6 +217,8 @@ export class CodexAdapter implements NativeAdapter {
 			} catch (error) {
 				if (!(error instanceof CodexRpcError) || (error.rpcCode !== -32601 && error.rpcCode !== -32602))
 					throw error;
+				// Full-history reads remain documented; use one bounded response if pagination is unsupported.
+				// https://learn.chatgpt.com/docs/app-server
 				const { thread } = await rpc.request<{ thread: Thread }>("thread/read", {
 					threadId: this.threadId,
 					includeTurns: true,
@@ -242,13 +243,6 @@ export class CodexAdapter implements NativeAdapter {
 }
 
 function matches(turn: Turn, pending: Pending) {
-	if (
-		!pending.assignmentRevision &&
-		pending.phase === "accepted" &&
-		pending.receipt.harness === "codex" &&
-		turn.id === pending.receipt.turnId
-	)
-		return true;
 	return turn.items.some((item) => {
 		if (
 			item.type !== "functionCallOutput" ||

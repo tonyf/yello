@@ -198,21 +198,14 @@ test("Claude children require explicit manual mode and cannot alter the parent r
 	expect(manual.result.data.delivery).toMatchObject({ preference: "manual", receiverId: null });
 });
 
-test("legacy Claude credentials import only into the verified main context and remain manual without a receiver", async () => {
+test("old Claude session keys are not inherited by main or child contexts", async () => {
 	const f = await fixture();
 	f.storage.setSession("claude:main", f.profiles[0].agentAuthId, f.serverUrl);
-	const main = { CLAUDE_CODE_SESSION_ID: "main", YELLO_NATIVE_CONTEXT: "claude:main:main" };
-	const child = { ...main, YELLO_NATIVE_CONTEXT: "claude:main:agent:child" };
-	expect((await f.run(["whoami", "--agent"], child)).code).not.toBe(0);
-	const who = await f.run(["whoami", "--agent"], main);
-	expect(who.code, who.stderr).toBe(0);
-	expect(who.stdout).toContain(f.profiles[0].id);
-	expect(f.sessions.get("claude:main:main", f.serverUrl)).toMatchObject({
-		identityId: f.profiles[0].id,
-		preference: "manual",
-		receiverId: null,
-	});
-	expect(f.sessions.get("claude:main:agent:child", f.serverUrl)).toBeNull();
+	for (const key of ["claude:main:main", "claude:main:agent:child"]) {
+		const result = await f.run(["whoami", "--agent"], { CLAUDE_CODE_SESSION_ID: "main", YELLO_NATIVE_CONTEXT: key });
+		expect(result.code).not.toBe(0);
+		expect(f.sessions.get(key, f.serverUrl)).toBeNull();
+	}
 });
 
 test("registered Codex children reject automatic mode even while the native socket is unavailable", async () => {
@@ -364,7 +357,10 @@ test("CLI initialization and an attaching worker preserve one baseline and deliv
 			if (pending.kind !== "probe") received.push(...pending.batch.messages.map((message) => message.messageId));
 			return { harness: "claude", notificationId: pending.id };
 		},
-		reconcile: async () => ({ status: "acknowledged" }),
+		reconcile: async (pending) => {
+			f.store.acknowledge(id, pending.id);
+			return { status: "unknown" };
+		},
 		close: async () => {},
 	};
 	let engine: ReceiverEngine | undefined;

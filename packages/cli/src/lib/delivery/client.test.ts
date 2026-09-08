@@ -4,6 +4,7 @@ import { HttpDeliveryClient } from "./client";
 import type { Receiver } from "./types";
 
 const receiver: Receiver = {
+	assignment: { contextKey: "codex:thread", revision: "revision" },
 	id: "00000000-0000-4000-8000-000000000001",
 	runtimeId: "00000000-0000-4000-8000-000000000002",
 	identityId: "00000000-0000-4000-8000-000000000003",

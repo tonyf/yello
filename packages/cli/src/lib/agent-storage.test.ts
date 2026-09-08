@@ -146,7 +146,7 @@ describe("agent credential storage", () => {
 		}
 	});
 
-	test("migrates an early v2 harness-only binding without overwriting another server", () => {
+	test("ignores old harness-only bindings", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-session-migration-"));
 		const file = join(root, "agent-auth-v2", "state.json");
 		try {
@@ -160,10 +160,10 @@ describe("agent credential storage", () => {
 
 			storage.setSession("default", "agent-b", "https://b.example");
 			expect(storage.getSession("default", "https://b.example")?.agentId).toBe("agent-b");
-			expect(storage.getSession("default", "https://a.example")?.agentId).toBe("agent-a");
+			expect(storage.getSession("default", "https://a.example")).toBeNull();
 			const migrated = JSON.parse(readFileSync(file, "utf8")).sessions as Record<string, unknown>;
-			expect(migrated.default).toBeUndefined();
-			expect(migrated[sessionBindingKey("default", "https://a.example")]).toBeDefined();
+			expect(migrated.default).toBeDefined();
+			expect(migrated[sessionBindingKey("default", "https://a.example")]).toBeUndefined();
 			expect(migrated[sessionBindingKey("default", "https://b.example")]).toBeDefined();
 		} finally {
 			rmSync(root, { recursive: true, force: true });
@@ -299,44 +299,37 @@ test("a delayed registration cannot overwrite an identity committed by another h
 	}
 });
 
-for (const legacy of [false, true]) {
-	test(`metadata refresh does not invalidate authorization (legacy: ${legacy})`, async () => {
-		const root = mkdtempSync(join(tmpdir(), "yello-revision-"));
-		try {
-			const storage = new FileAgentStorage(join(root, "state.json"));
-			const server = "https://example.test";
-			const target = {
-				kind: "named-agent" as const,
-				selected: { owner: "alice", username: "worker", handle: "alice/worker" },
-				key: "identity:alice/worker",
-				source: "identity" as const,
-			};
-			for (const id of ["old", "new"]) await storage.setAgentConnection(id, await fixtureConnection(id));
-			storage.setIdentity("alice/worker", "old", server, { profileId: "profile-worker" });
-			if (legacy) {
-				const state = JSON.parse(readFileSync(storage.file, "utf8"));
-				delete state.sessions[sessionBindingKey(target.key, server)].assignmentRevision;
-				writeFileSync(storage.file, JSON.stringify(state));
-			}
-			const expected = storage.getIdentity("alice/worker", server);
-			if (!expected) throw new Error("Missing binding");
-			storage.stageRegistration(target.key, "new", server);
-			await Bun.sleep(2);
-			storage.refreshIdentity(target, server, expected, {
-				handle: "alice/worker",
-				profileId: "profile-worker",
-				name: "Updated",
-			});
-			storage.commitRegistration(target.key, "new", server, expected, {
-				expected,
-				value: { handle: "alice/worker", profileId: "profile-worker" },
-			});
-			expect(storage.getIdentity("alice/worker", server)?.agentId).toBe("new");
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-}
+test("metadata refresh does not invalidate authorization", async () => {
+	const root = mkdtempSync(join(tmpdir(), "yello-revision-"));
+	try {
+		const storage = new FileAgentStorage(join(root, "state.json"));
+		const server = "https://example.test";
+		const target = {
+			kind: "named-agent" as const,
+			selected: { owner: "alice", username: "worker", handle: "alice/worker" },
+			key: "identity:alice/worker",
+			source: "identity" as const,
+		};
+		for (const id of ["old", "new"]) await storage.setAgentConnection(id, await fixtureConnection(id));
+		storage.setIdentity("alice/worker", "old", server, { profileId: "profile-worker" });
+		const expected = storage.getIdentity("alice/worker", server);
+		if (!expected) throw new Error("Missing binding");
+		storage.stageRegistration(target.key, "new", server);
+		await Bun.sleep(2);
+		storage.refreshIdentity(target, server, expected, {
+			handle: "alice/worker",
+			profileId: "profile-worker",
+			name: "Updated",
+		});
+		storage.commitRegistration(target.key, "new", server, expected, {
+			expected,
+			value: { handle: "alice/worker", profileId: "profile-worker" },
+		});
+		expect(storage.getIdentity("alice/worker", server)?.agentId).toBe("new");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 
 test("reassigning the same runtime still invalidates an older authorization snapshot", async () => {
 	const root = mkdtempSync(join(tmpdir(), "yello-reassign-"));

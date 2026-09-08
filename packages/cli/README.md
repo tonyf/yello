@@ -110,8 +110,10 @@ Publishing is outside that default set. `yello agent update --public` requests a
 short-lived `profile:publish` grant through device authorization before changing visibility.
 
 Agent credentials live in the owner-only, versioned store
-`~/.config/yello/agent-auth-v2/state.json`. CLI 0.2 doesn't read or delete legacy API-key or
-gateway credentials. If it detects them, it asks for a fresh `yello login --agent`.
+`~/.config/yello/agent-auth-v2/state.json`. Authorize with `yello login --agent`, then
+select the session identity with `yello agent use <owner/agent>`. Earlier credential keys
+and delivery databases aren't imported. Use a fresh `YELLO_CONFIG_DIR` if you have an
+unsupported delivery database.
 
 ## Commands
 

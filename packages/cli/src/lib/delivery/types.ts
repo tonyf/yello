@@ -13,7 +13,7 @@ export type Receiver = {
 	endpoint: Endpoint;
 	createdAt: number;
 	replay: boolean;
-	assignment?: AssignmentReference;
+	assignment: AssignmentReference;
 };
 export type Envelope = {
 	kind?: "messages";
@@ -22,7 +22,7 @@ export type Envelope = {
 	identityId: string;
 	createdAt: number;
 	batch: DeliveryBatch;
-	assignmentRevision?: string;
+	assignmentRevision: string;
 };
 export type Probe = {
 	kind: "probe";
@@ -46,10 +46,7 @@ export type Pending = NativeEvent & { submittedAt?: number } & (
 		| { phase: "prepared" | "submitting" }
 		| { phase: "accepted"; receipt: Receipt }
 	);
-export type Recovery =
-	| { status: "acknowledged" }
-	| { status: "accepted"; receipt: Receipt }
-	| { status: "absent" | "unknown" };
+export type Recovery = { status: "accepted"; receipt: Receipt } | { status: "absent" | "unknown" };
 
 export interface DeliveryClient {
 	check(): Promise<void>;

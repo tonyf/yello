@@ -72,6 +72,35 @@ follows the normal re-offer window. Nothing waits on reconciling native history.
 Readiness probes are queue rows too: one per push connection, acknowledged with the connection
 generation, proving the push path end to end. They never exist for hook-only delivery.
 
+## Chat routing
+
+One identity often runs as several instances on one machine: a Codex task with a subagent thread per
+chat, or several sessions sharing a worker identity. Every receiver of an identity subscribes to the
+same stream; routes decide which receiver keeps a chat's checkpoint and queue.
+
+- `chat_route (server, identity, chat) → receiver` holds explicit routes; `identity_default` names the
+  receiver that takes every chat without one. The first receiver created for an identity becomes the
+  default, so a lone session receives everything, exactly as before routing existed.
+- A receiver records `source` and `batch` events only for chats it owns (`ReceiverStore.owns`), and its
+  subscription sends only its own checkpoints. Events for other chats are ignored on the wire.
+- `chats claim <chat>` routes a chat to the calling context, `chats route <chat> --to <context>` sends it
+  to another context that selected the same identity, `chats release <chat>` returns it to the default,
+  and `chats claim --default` moves the default itself. Each is one SQLite transaction that moves the
+  chat's checkpoint and unoffered batches to the new owner; an offered batch blocks the move until it is
+  acknowledged or resolved. No server call is involved.
+- Each receiver carries a `route_revision`. Readers capture it when they subscribe and pass it with every
+  recorded event; a mismatch raises `routes_changed`, which tears the stream down and resubscribes with
+  the current checkpoints. The old owner needs no restart because it simply stops recording that chat.
+
+The Codex pattern is: the main task receives by default, spawns a subagent for a chat, and the subagent
+runs `yello agent use <same identity>` then `yello chats claim <chat>`; when it finishes, `chats release`.
+A Claude session keeps the default and handles every chat in its main thread.
+
+Limits of this local model: instances on different machines each receive every chat, and the server
+still streams unrouted chats to every receiver (a receiver that does not own a chat replays it from zero
+on each reconnect and discards it). A server-side subscription filter would remove that cost without
+changing the CLI surface; server-side assignment would make routes visible across machines.
+
 ## Delivery paths
 
 1. **Turn boundary (always on).** `UserPromptSubmit` adds the head event as additional context;

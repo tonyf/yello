@@ -145,8 +145,9 @@ async function initializeJournal(
 	initialization?: ReturnType<SessionStore["select"]>["initialization"],
 ) {
 	if (!initialization || store.get(receiver.id).initialDone) return client.check();
+	const routeRevision = store.get(receiver.id).routeRevision;
 	for await (const event of client.subscribe(store.subscriptionRequest(receiver.id))) {
-		if (!store.recordStreamEvent(receiver.id, initialization.owner, event, Date.now(), revision))
+		if (!store.recordStreamEvent(receiver.id, initialization.owner, event, Date.now(), revision, routeRevision))
 			throw new CliError("Delivery setup was paused or its assignment changed.", "assignment_changed");
 		if (event.type === "initialized") return;
 	}
@@ -213,6 +214,17 @@ async function connectNative(store: SessionStore["receivers"], receiver: Receive
 		await Bun.sleep(50);
 }
 
+/** Which of the identity's chats this receiver handles: the default set, plus explicit routes to it. */
+export function routedChats(store: SessionStore["receivers"], receiver: Receiver) {
+	return {
+		default: store.defaultReceiver(receiver.serverUrl, receiver.identityId) === receiver.id,
+		routed: store
+			.routes(receiver.serverUrl, receiver.identityId)
+			.filter((route) => route.receiverId === receiver.id)
+			.map((route) => route.chatId),
+	};
+}
+
 export async function sessionStatus(
 	sessions: SessionStore,
 	context = resolveSessionContext(),
@@ -239,7 +251,6 @@ export async function sessionStatus(
 		head: id ? store.head(id) : null,
 		now: Date.now(),
 	};
-	const { state, worker, connection, head } = evidence;
 	return {
 		context,
 		serverUrl,
@@ -251,20 +262,27 @@ export async function sessionStatus(
 			revision: assignment.revision,
 			...(credentials ? {} : { code: "missing_credentials" }),
 		},
-		delivery: {
-			preference: assignment.preference,
-			state: deliveryState(evidence),
-			receiverId: id,
-			hooksInstalled: evidence.hooksInstalled,
-			connection,
-			head,
-			worker,
-			queued: id ? store.depth(id) : 0,
-			...(state?.status.code ? { code: state.status.code, message: state.status.message } : {}),
-			...(state?.receiver.endpoint.harness === "claude" && assignment.preference === "auto" && !worker?.running
-				? claudeConfiguration(state.receiver, false)
-				: {}),
-		},
+		delivery: describeDelivery(store, evidence),
+	};
+}
+
+function describeDelivery(store: SessionStore["receivers"], evidence: DeliveryEvidence) {
+	const { assignment, state, worker, connection, head } = evidence;
+	const id = assignment.receiverId;
+	const channel =
+		state?.receiver.endpoint.harness === "claude" && assignment.preference === "auto" && !worker?.running;
+	return {
+		preference: assignment.preference,
+		state: deliveryState(evidence),
+		receiverId: id,
+		hooksInstalled: evidence.hooksInstalled,
+		connection,
+		head,
+		worker,
+		queued: id ? store.depth(id) : 0,
+		...(state ? { chats: routedChats(store, state.receiver) } : {}),
+		...(state?.status.code ? { code: state.status.code, message: state.status.message } : {}),
+		...(channel && state ? claudeConfiguration(state.receiver, false) : {}),
 	};
 }
 

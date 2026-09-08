@@ -27,6 +27,7 @@ async function readUntilIdle(
 	client: DeliveryClient,
 	now: () => number,
 ) {
+	const routeRevision = store.get(id).routeRevision;
 	const events = client.subscribe(store.subscriptionRequest(id));
 	const started = now();
 	let initialized = false;
@@ -39,7 +40,7 @@ async function readUntilIdle(
 			const next = await Promise.race([events.next(), quiet]);
 			clearTimeout(idle);
 			if (next === "idle" || next.done) return;
-			if (!store.recordStreamEvent(id, owner, next.value, now())) return;
+			if (!store.recordStreamEvent(id, owner, next.value, now(), undefined, routeRevision)) return;
 			initialized ||= next.value.type === "initialized";
 		}
 	} finally {

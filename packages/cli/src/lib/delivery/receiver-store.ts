@@ -19,7 +19,14 @@ import {
 	type ReceiverStatus,
 } from "./types";
 
-type ReceiverRow = { config: string; enabled: number; initial_done: number; scan_at: number; status: string };
+type ReceiverRow = {
+	config: string;
+	enabled: number;
+	initial_done: number;
+	scan_at: number;
+	status: string;
+	route_revision: number;
+};
 type SourceRow = { chat_id: string; generation: string; position: string };
 type InboxRow = {
 	envelope: string;
@@ -42,7 +49,10 @@ export type ReceiverState = {
 	initialDone: boolean;
 	scanAt: number;
 	status: ReceiverStatus;
+	/** Bumped whenever this receiver gains or loses a chat; a stream subscribed under an older value resubscribes. */
+	routeRevision: number;
 };
+export type ChatRoute = { chatId: string; receiverId: string };
 
 const mismatch = () =>
 	new DeliveryFailure("Batch does not belong to this receiver's queue.", "receiver_batch_mismatch", "stop");
@@ -64,6 +74,10 @@ export class ReceiverStore {
 		this.db
 			.query("INSERT INTO receiver(id,endpoint_key,config,enabled) VALUES (?,?,?,?)")
 			.run(receiver.id, endpointKey(receiver.endpoint), JSON.stringify(receiver), Number(enabled));
+		// The first receiver of an identity on this machine takes every chat that is not routed elsewhere.
+		this.db
+			.query("INSERT OR IGNORE INTO identity_default VALUES (?,?,?)")
+			.run(receiver.serverUrl, receiver.identityId, receiver.id);
 	}
 	/** One enabled receiver per native endpoint; the partial unique index is the last line of defence. */
 	private assertEndpointFree(receiver: Receiver) {
@@ -86,6 +100,7 @@ export class ReceiverStore {
 			initialDone: Boolean(row.initial_done),
 			scanAt: row.scan_at,
 			status: JSON.parse(row.status) as ReceiverStatus,
+			routeRevision: row.route_revision,
 		};
 	}
 	list() {
@@ -132,6 +147,124 @@ export class ReceiverStore {
 		return receiver;
 	}
 
+	// Chat routing: one identity's chats can be split across its receivers on this machine.
+
+	defaultReceiver(serverUrl: string, identityId: string) {
+		return (
+			this.db
+				.query<{ receiver_id: string }, [string, string]>(
+					"SELECT receiver_id FROM identity_default WHERE server_url=? AND identity_id=?",
+				)
+				.get(serverUrl, identityId)?.receiver_id ?? null
+		);
+	}
+	/** Explicit routes for the receiver's identity, across all of its receivers. */
+	routes(serverUrl: string, identityId: string): ChatRoute[] {
+		return this.db
+			.query<{ chat_id: string; receiver_id: string }, [string, string]>(
+				"SELECT chat_id,receiver_id FROM chat_route WHERE server_url=? AND identity_id=? ORDER BY chat_id",
+			)
+			.all(serverUrl, identityId)
+			.map((row) => ({ chatId: row.chat_id, receiverId: row.receiver_id }));
+	}
+	/** The receiver that handles a chat: its explicit route, else the identity's default. */
+	owner(receiver: Receiver, chatId: string) {
+		const route = this.db
+			.query<{ receiver_id: string }, [string, string, string]>(
+				"SELECT receiver_id FROM chat_route WHERE server_url=? AND identity_id=? AND chat_id=?",
+			)
+			.get(receiver.serverUrl, receiver.identityId, chatId);
+		return route?.receiver_id ?? this.defaultReceiver(receiver.serverUrl, receiver.identityId);
+	}
+	owns(receiver: Receiver, chatId: string) {
+		return this.owner(receiver, chatId) === receiver.id;
+	}
+	/**
+	 * Hand one chat to another receiver of the same identity (or back to the default when `to` is null).
+	 * The checkpoint and unoffered batches move in the same transaction; an offered batch blocks the move.
+	 */
+	routeChat(fromAny: string, chatId: string, to: string | null) {
+		return this.transaction(() => {
+			const { receiver } = this.get(fromAny);
+			const target = to ?? this.defaultReceiver(receiver.serverUrl, receiver.identityId);
+			if (!target)
+				throw new DeliveryFailure("This identity has no default receiver.", "route_target_missing", "stop");
+			const destination = this.get(target).receiver;
+			if (destination.serverUrl !== receiver.serverUrl || destination.identityId !== receiver.identityId)
+				throw new DeliveryFailure(
+					"Chats can only be routed between receivers of one identity.",
+					"identity_mismatch",
+					"stop",
+				);
+			const current = this.owner(receiver, chatId);
+			const moved = current && current !== target ? this.transfer(chatId, current, destination) : 0;
+			if (to)
+				this.db
+					.query("INSERT OR REPLACE INTO chat_route VALUES (?,?,?,?)")
+					.run(receiver.serverUrl, receiver.identityId, chatId, to);
+			else
+				this.db
+					.query("DELETE FROM chat_route WHERE server_url=? AND identity_id=? AND chat_id=?")
+					.run(receiver.serverUrl, receiver.identityId, chatId);
+			this.bumpRoutes([current, target]);
+			return { chatId, from: current, to: target, movedBatches: moved };
+		});
+	}
+	/** Make a receiver the identity's default; chats without an explicit route follow it. */
+	setDefault(id: string) {
+		return this.transaction(() => {
+			const { receiver } = this.get(id);
+			const previous = this.defaultReceiver(receiver.serverUrl, receiver.identityId);
+			if (previous === id) return { receiverId: id, movedChats: 0 };
+			let movedChats = 0;
+			if (previous) {
+				const routed = new Set(this.routes(receiver.serverUrl, receiver.identityId).map((route) => route.chatId));
+				for (const chatId of this.chatsOf(previous)) {
+					if (routed.has(chatId)) continue;
+					this.transfer(chatId, previous, receiver);
+					movedChats++;
+				}
+			}
+			this.db
+				.query("INSERT OR REPLACE INTO identity_default VALUES (?,?,?)")
+				.run(receiver.serverUrl, receiver.identityId, id);
+			this.bumpRoutes([previous, id]);
+			return { receiverId: id, movedChats };
+		});
+	}
+	/** Chats a receiver currently holds journal rows for. */
+	private chatsOf(id: string) {
+		const sources = this.db
+			.query<{ chat_id: string }, [string]>("SELECT chat_id FROM source WHERE receiver_id=?")
+			.all(id);
+		const queued = this.db
+			.query<{ chat_id: string }, [string]>(
+				"SELECT DISTINCT json_extract(envelope,'$.batch.source.chatId') AS chat_id FROM inbox WHERE receiver_id=? AND json_extract(envelope,'$.kind')='messages'",
+			)
+			.all(id);
+		return new Set([...sources, ...queued].map((row) => row.chat_id));
+	}
+	private transfer(chatId: string, from: string, to: Receiver) {
+		const chatFilter = "receiver_id=? AND json_extract(envelope,'$.batch.source.chatId')=?";
+		if (this.db.query(`SELECT 1 FROM inbox WHERE ${chatFilter} AND phase='offered'`).get(from, chatId))
+			throw new DeliveryFailure(
+				"Acknowledge or resolve the offered batch before moving its chat.",
+				"receiver_batch_pending",
+				"stop",
+			);
+		this.db.query("DELETE FROM source WHERE receiver_id=? AND chat_id=?").run(to.id, chatId);
+		this.db.query("UPDATE source SET receiver_id=? WHERE receiver_id=? AND chat_id=?").run(to.id, from, chatId);
+		return this.db
+			.query(
+				`UPDATE inbox SET receiver_id=?, envelope=json_set(envelope,'$.receiverId',?,'$.assignmentRevision',?) WHERE ${chatFilter}`,
+			)
+			.run(to.id, to.id, to.assignment.revision, from, chatId).changes;
+	}
+	private bumpRoutes(ids: (string | null)[]) {
+		for (const id of new Set(ids))
+			if (id) this.db.query("UPDATE receiver SET route_revision=route_revision+1 WHERE id=?").run(id);
+	}
+
 	// Stream checkpoints
 
 	checkpoints(id: string): DeliveryCursor[] {
@@ -146,17 +279,34 @@ export class ReceiverStore {
 		const resuming = state.initialDone || state.scanAt > 0 || checkpoints.length > 0;
 		return { start: resuming ? "resume" : state.receiver.replay ? "replay" : "tail", checkpoints };
 	}
-	/** Ownership and assignment are checked in the same transaction as stream progress. */
-	recordStreamEvent(id: string, owner: string, event: DeliveryStreamEvent, now: number, revision?: string) {
+	/**
+	 * Ownership, assignment, and routing are checked in the same transaction as stream progress. Chats routed
+	 * elsewhere are skipped; a route change since the stream subscribed asks the reader to resubscribe.
+	 */
+	recordStreamEvent(
+		id: string,
+		owner: string,
+		event: DeliveryStreamEvent,
+		now: number,
+		revision?: string,
+		routeRevision?: number,
+	) {
 		return this.transaction(() => {
 			if (!this.assertWorker(id, owner)) return false;
-			this.assertAssigned(id, revision);
+			const receiver = this.assertAssigned(id, revision);
+			if (routeRevision !== undefined && this.get(id).routeRevision !== routeRevision)
+				throw new DeliveryFailure(
+					"Chat routes changed; resubscribing with the current checkpoints.",
+					"routes_changed",
+					"retry",
+				);
 			// Even an empty initial discovery must resume conservatively after an interrupted handshake.
 			if (event.type === "hello")
 				this.db.query("UPDATE receiver SET scan_at=? WHERE id=? AND scan_at=0").run(now, id);
-			if (event.type === "source") this.registerSource(id, event.source);
+			if (event.type === "source" && this.owns(receiver, event.source.chatId)) this.registerSource(id, event.source);
 			if (event.type === "initialized") this.db.query("UPDATE receiver SET initial_done=1 WHERE id=?").run(id);
-			if (event.type === "batch") this.enqueue(id, [event.batch], now);
+			if (event.type === "batch" && this.owns(receiver, event.batch.source.chatId))
+				this.enqueue(id, [event.batch], now);
 			this.db.query("UPDATE receiver SET scan_at=? WHERE id=?").run(now, id);
 			return true;
 		});

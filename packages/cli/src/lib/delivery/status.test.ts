@@ -42,6 +42,7 @@ function state(overrides: Partial<ReceiverState> = {}): ReceiverState {
 		},
 		enabled: true,
 		initialDone: true,
+		routeRevision: 0,
 		scanAt: NOW - 1_000,
 		status: { state: "listening" },
 		...overrides,

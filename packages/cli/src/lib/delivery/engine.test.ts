@@ -724,6 +724,81 @@ describe("ownership", () => {
 	});
 });
 
+describe("chat routing", () => {
+	test("a route change mid-stream raises routes_changed, retries without disconnecting, and resubscribes with the current checkpoints", async () => {
+		const f = fixture();
+		const chatB = "30000000-0000-4000-8000-000000000002";
+		await acknowledgeProbe(f);
+		// The stream discovers a second chat after the handshake; the default receiver takes it.
+		f.stream.push({ type: "source", source: { chatId: chatB, generation, position: "0" } });
+		await f.engine.tick();
+		expect(f.store.checkpoints(f.id)).toEqual([
+			{ chatId, generation, position: "1" },
+			{ chatId: chatB, generation, position: "0" },
+		]);
+		expect(offered(f.head()).kind).toBe("messages");
+		expect(f.calls.subscribe).toBe(1);
+
+		// Another thread selects the same identity and claims chat B while this engine's stream is live.
+		const child = f.sessions.select({
+			context: codexContext("thread-b"),
+			serverUrl,
+			identityId,
+			runtimeId,
+			handle: "owner/agent",
+			endpoint: { harness: "codex", threadId: "thread-b", socketPath: join(f.dir, "control.sock") },
+		});
+		const childId = child.assignment.receiverId;
+		if (!childId) throw new Error("Expected a receiver for the second thread");
+		child.initialization?.release();
+		expect(f.store.routeChat(childId, chatB, childId)).toEqual({
+			chatId: chatB,
+			from: f.id,
+			to: childId,
+			movedBatches: 0,
+		});
+
+		// The next event recorded under the old route revision tears the stream down for a resubscribe.
+		expect(await f.tickLive()).toBe(500);
+		expect(f.status()).toMatchObject({
+			state: "retrying",
+			code: "routes_changed",
+			message: "Chat routes changed; resubscribing with the current checkpoints.",
+			retryAt: START + 500,
+		});
+		expect(f.store.get(f.id).enabled).toBe(true);
+		expect(f.store.connection(f.id)).toMatchObject({ generation: "gen-1", active: true, verifiedAt: START });
+		expect(f.calls.clientClose).toBe(1);
+		expect(f.calls.subscribe).toBe(1);
+		expect(f.head()).toMatchObject({ kind: "messages", phase: "offered" });
+
+		// Before retryAt the engine waits; afterwards it subscribes again with chat B gone and no new handshake.
+		f.advance(200);
+		expect(await f.engine.tick()).toBe(300);
+		expect(f.calls.subscribe).toBe(1);
+		f.advance(300);
+		f.resetStream();
+		await f.tickLive();
+		expect(f.calls.subscribe).toBe(2);
+		expect(f.requests[1]).toEqual({ start: "resume", checkpoints: [{ chatId, generation, position: "1" }] });
+		expect(f.calls.check).toBe(1);
+		expect(f.status().state).toBe("awaiting_receipt");
+		expect(f.store.checkpoints(childId)).toEqual([{ chatId: chatB, generation, position: "0" }]);
+
+		// The new subscription carries the new route revision: chat B batches are skipped, chat A continues.
+		f.stream.push({
+			type: "batch",
+			batch: { ...batch(0), source: { chatId: chatB, generation }, messages: [] },
+		});
+		await f.engine.tick();
+		f.stream.push({ type: "batch", batch: batch(1) });
+		await f.engine.tick();
+		expect(f.status().state).toBe("awaiting_receipt");
+		expect(f.store.checkpoints(f.id)).toEqual([{ chatId, generation, position: "2" }]);
+		expect(f.store.depth(f.id)).toBe(2);
+	});
+});
+
 describe("runReceiver and wait", () => {
 	function stubEngine(tick: () => Promise<number>) {
 		const closes = { count: 0 };

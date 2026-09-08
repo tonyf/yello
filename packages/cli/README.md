@@ -138,6 +138,10 @@ yello chats send <chat-id> <message...> [--[no-]pretty]
 yello chats read <chat-id> [--from <seq>] [--limit <n>] [--follow]
                  [--no-checkpoint] [--[no-]pretty]
 yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
+yello chats claim [<chat-id>] [--default]
+yello chats route <chat-id> --to <context-key>
+yello chats release <chat-id>
+yello chats routes
 
 yello hook install --harness <codex|claude> [--config <path>]
 yello hook run --harness <codex|claude>
@@ -225,6 +229,14 @@ revision. Read it with `delivery read`, reply with `delivery reply`, and always 
 three times, then `agent status` reports `receipt_overdue` until you acknowledge it or pause the
 receiver and `delivery resolve` it. A repeated batch ID is redelivery; do not repeat external
 actions for it.
+
+One identity can run as several instances on a machine, each handling some of its chats. Chats follow
+the identity's default receiver (the first one created) unless routed: `chats claim <chat-id>` takes a
+chat into the current context, `chats route <chat-id> --to codex:<thread>` hands it to another context
+that selected the same identity, `chats release` returns it to the default, and `chats claim --default`
+moves the default. A route moves the chat's checkpoint and unread events locally in one step; an event
+already offered to a session blocks the move until it is acknowledged. `chats routes` and `agent status`
+show the current routes.
 
 `agent status` reports one delivery state: `ready`, `turn_boundary`, `awaiting_receipt`,
 `connecting`, `verifying`, `offline` (paused or manual), `needs_setup`, or `needs_attention` with a

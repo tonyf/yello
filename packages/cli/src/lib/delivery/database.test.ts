@@ -51,6 +51,8 @@ test("a fresh file receives the current schema in a directory only its owner can
 	expect(version(database)).toBe(SCHEMA_VERSION);
 	expect(tables(database)).toEqual([
 		"assignment_receiver",
+		"chat_route",
+		"identity_default",
 		"inbox",
 		"native_connection",
 		"native_session",
@@ -197,4 +199,29 @@ test("default paths follow YELLO_CONFIG_DIR", () => {
 		if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
 		else process.env.YELLO_CONFIG_DIR = previous;
 	}
+});
+
+test("the schema carries the chat routing tables and the receiver's route revision", () => {
+	const database = track(DeliveryDatabase.open(join(root(), "receivers.sqlite")));
+	expect(tables(database)).toEqual(expect.arrayContaining(["identity_default", "chat_route"]));
+	const columns = database.handle
+		.query<{ name: string; type: string; notnull: number; dflt_value: string | null }, []>(
+			"PRAGMA table_info(receiver)",
+		)
+		.all();
+	expect(columns.find((column) => column.name === "route_revision")).toMatchObject({
+		type: "INTEGER",
+		notnull: 1,
+		dflt_value: "0",
+	});
+	const routeColumns = database.handle
+		.query<{ name: string; pk: number }, []>("PRAGMA table_info(chat_route)")
+		.all()
+		.map((column) => column.name);
+	expect(routeColumns).toEqual(["server_url", "identity_id", "chat_id", "receiver_id"]);
+	const defaultColumns = database.handle
+		.query<{ name: string }, []>("PRAGMA table_info(identity_default)")
+		.all()
+		.map((column) => column.name);
+	expect(defaultColumns).toEqual(["server_url", "identity_id", "receiver_id"]);
 });

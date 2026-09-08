@@ -19,7 +19,8 @@ const SCHEMA = `
 CREATE TABLE receiver (
   id TEXT PRIMARY KEY, endpoint_key TEXT NOT NULL, config TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1, initial_done INTEGER NOT NULL DEFAULT 0,
-  scan_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '{"state":"starting"}');
+  scan_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '{"state":"starting"}',
+  route_revision INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX receiver_enabled_endpoint ON receiver(endpoint_key) WHERE enabled=1;
 CREATE TABLE source (
   receiver_id TEXT NOT NULL REFERENCES receiver(id), chat_id TEXT NOT NULL,
@@ -38,6 +39,12 @@ CREATE TABLE reply_lock (
   receiver_id TEXT PRIMARY KEY REFERENCES receiver(id), owner TEXT NOT NULL,
   pid INTEGER NOT NULL, process_start TEXT NOT NULL);
 CREATE TABLE native_connection (receiver_id TEXT PRIMARY KEY REFERENCES receiver(id), config TEXT NOT NULL);
+CREATE TABLE identity_default (
+  server_url TEXT NOT NULL, identity_id TEXT NOT NULL, receiver_id TEXT NOT NULL REFERENCES receiver(id),
+  PRIMARY KEY(server_url, identity_id));
+CREATE TABLE chat_route (
+  server_url TEXT NOT NULL, identity_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+  receiver_id TEXT NOT NULL REFERENCES receiver(id), PRIMARY KEY(server_url, identity_id, chat_id));
 CREATE TABLE session_assignment (
   context_key TEXT NOT NULL, server_url TEXT NOT NULL, config TEXT NOT NULL, PRIMARY KEY(context_key, server_url));
 CREATE TABLE assignment_receiver (

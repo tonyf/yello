@@ -14,6 +14,7 @@ type Next = { event: IteratorResult<DeliveryStreamEvent> } | { error: unknown };
 export class ReceiverEngine {
 	private attempts = 0;
 	private lastState?: string;
+	private routeRevision?: number;
 	private stream?: AsyncGenerator<DeliveryStreamEvent>;
 	private next?: Promise<Next>;
 	constructor(
@@ -60,7 +61,10 @@ export class ReceiverEngine {
 	/** Pull at most one stream event; the read is bounded so a quiet stream never blocks native work. */
 	private async collect() {
 		if (this.store.depth(this.receiverId) >= QUEUE_LIMIT) return false;
-		this.stream ??= this.client.subscribe(this.store.subscriptionRequest(this.receiverId));
+		if (!this.stream) {
+			this.routeRevision = this.store.get(this.receiverId).routeRevision;
+			this.stream = this.client.subscribe(this.store.subscriptionRequest(this.receiverId));
+		}
 		this.next ??= this.stream.next().then(
 			(event) => ({ event }),
 			(error: unknown) => ({ error }),
@@ -77,7 +81,15 @@ export class ReceiverEngine {
 		this.next = undefined;
 		if ("error" in result) throw result.error;
 		if (result.event.done) throw transportFailure("Delivery stream ended");
-		if (!this.store.recordStreamEvent(this.receiverId, this.owner, result.event.value, this.now())) {
+		const recorded = this.store.recordStreamEvent(
+			this.receiverId,
+			this.owner,
+			result.event.value,
+			this.now(),
+			undefined,
+			this.routeRevision,
+		);
+		if (!recorded) {
 			this.close();
 			return false;
 		}
@@ -142,7 +154,7 @@ export class ReceiverEngine {
 		if (!this.store.ownsWorker(this.receiverId, this.owner)) return TICK_IDLE_MS;
 		const code = failureCode(error);
 		const message = failureMessage(error);
-		if (!["delivery_disconnected", "request_timeout", "reply_in_progress"].includes(code))
+		if (!["delivery_disconnected", "request_timeout", "reply_in_progress", "routes_changed"].includes(code))
 			this.store.disconnect(this.receiverId);
 		if (disposition(error) === "stop") {
 			this.store.disable(this.receiverId, { state: "needs_attention", code, message });

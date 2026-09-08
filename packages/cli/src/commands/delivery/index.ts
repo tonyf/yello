@@ -7,7 +7,7 @@ import { ReceiverStore } from "@/lib/delivery/receiver-store";
 import { serveReceiver } from "@/lib/delivery/runtime";
 import { forgetUnavailableSource } from "@/lib/delivery/source-recovery";
 import { printSuccess } from "@/lib/json-output";
-import { changeReceiverPreference } from "@/lib/session-service";
+import { changeReceiverPreference, routedChats } from "@/lib/session-service";
 
 const receiverArg = { type: "string", required: true, description: "Local receiver ID" } as const;
 const batchArg = { type: "string", required: true, description: "Batch ID from the event" } as const;
@@ -37,6 +37,7 @@ const status = define({
 					worker: store.worker(state.receiver.id),
 					connection: store.connection(state.receiver.id),
 					checkpoints: store.checkpoints(state.receiver.id),
+					chats: routedChats(store, state.receiver),
 				})),
 			),
 		),

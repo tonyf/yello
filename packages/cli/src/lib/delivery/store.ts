@@ -219,12 +219,12 @@ export class ReceiverStore {
 		}
 	}
 	acquire(id: string) {
-		const key = endpointKey(this.get(id).receiver.endpoint);
 		const owner = crypto.randomUUID();
 		const started = processIdentity(process.pid);
 		if (!started) throw new DeliveryFailure("Current worker is unavailable.", "worker_identity_unavailable", "stop");
-		this.db
+		const key = this.db
 			.transaction(() => {
+				const key = endpointKey(this.get(id).receiver.endpoint);
 				const lock = this.db
 					.query<{ pid: number; process_start: string }, [string]>(
 						"SELECT pid,process_start FROM worker_lock WHERE endpoint_key=?",
@@ -237,6 +237,7 @@ export class ReceiverStore {
 						"INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,process_start,receiver_id) VALUES (?,?,?,?,?)",
 					)
 					.run(key, owner, process.pid, started, id);
+				return key;
 			})
 			.immediate();
 		return {

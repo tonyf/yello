@@ -82,6 +82,35 @@ function batch(cursor: DeliveryCursor, identityId: string): DeliveryBatch {
 	};
 }
 
+test.each(["received", "retry"] as const)("batch resolution %s requires the owning context", async (action) => {
+	const f = await fixture();
+	f.store.enqueue(f.id, [batch(f.cursor, f.profiles[0].id)], Date.now());
+	const pending = f.store.pending(f.id);
+	if (!pending) throw new Error("Missing batch");
+	f.store.enable(f.id);
+	f.store.transition(f.id, pending.id, "submitting");
+	f.store.disable(f.id);
+	const args = ["delivery", "resolve", "--receiver", f.id, "--batch", pending.id, "--action", action];
+	for (const context of [
+		{ CLAUDE_CODE_SESSION_ID: "sibling", YELLO_NATIVE_CONTEXT: "claude:sibling:main" },
+		{ CLAUDE_CODE_SESSION_ID: "", YELLO_NATIVE_CONTEXT: "" },
+	]) {
+		const denied = await f.run(args, context);
+		expect(denied.code).not.toBe(0);
+		expect(f.store.pending(f.id)).toMatchObject({ id: pending.id, phase: "submitting" });
+		expect(f.store.checkpoints(f.id)).toEqual([f.cursor]);
+	}
+	const resolved = await f.run(args);
+	expect(resolved.code, resolved.stderr).toBe(0);
+	if (action === "received") {
+		expect(f.store.pending(f.id)).toBeNull();
+		expect(f.store.checkpoints(f.id)[0].position).toBe("1");
+	} else {
+		expect(f.store.pending(f.id)?.phase).toBe("prepared");
+		expect(f.store.checkpoints(f.id)).toEqual([f.cursor]);
+	}
+});
+
 test("explicit source recovery removes only the unavailable chat's unsent batch and checkpoint", async () => {
 	const f = await fixture();
 	const retained = { ...f.cursor, chatId: crypto.randomUUID(), position: "7" };

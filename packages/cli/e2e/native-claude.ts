@@ -9,7 +9,12 @@ if (process.env.YELLO_RUN_NATIVE_E2E !== "1")
 const root = mkdtempSync(join(tmpdir(), "yello-native-claude-"));
 const binary = join(root, "yello");
 copyFileSync(resolve(import.meta.dir, "../dist/yello"), binary);
-const fixture = await createNativeFixture(join(root, "state"));
+const replies: string[] = [];
+const fixture = await createNativeFixture(join(root, "state"), {
+	beforeReply: async ({ clientMessageId }) => {
+		replies.push(clientMessageId);
+	},
+});
 const cwd = join(root, "cwd");
 mkdirSync(cwd);
 const env = {
@@ -45,13 +50,11 @@ const report: Record<string, unknown> = {
 function context(sessionId: string) {
 	return { CLAUDE_CODE_SESSION_ID: sessionId, YELLO_NATIVE_CONTEXT: `claude:${sessionId}:main` };
 }
-async function launchSession() {
-	const sessionId = crypto.randomUUID();
+async function launchSession(sessionId = crypto.randomUUID(), resume = false) {
 	const setup = await cli(["agent", "use", fixture.profiles[0].handle], context(sessionId));
 	const args = [
 		"claude",
-		"--session-id",
-		sessionId,
+		...(resume ? ["--resume", sessionId] : ["--session-id", sessionId]),
 		"--setting-sources",
 		"",
 		"--settings",
@@ -66,9 +69,9 @@ async function launchSession() {
 		"--tools",
 		"Bash",
 		"--allowedTools",
-		"mcp__yello__acknowledge_batch,mcp__yello__read_batch",
+		"Bash,mcp__yello__acknowledge_batch,mcp__yello__read_batch",
 		"--append-system-prompt",
-		"This is a disposable local receipt fixture. Acknowledge every Yello probe with all its selectors. Read and acknowledge each fixture message; do not send messages or take external actions.",
+		`This is a disposable local receipt fixture. Acknowledge every Yello probe with all its selectors. Read each fixture message, then use its replyCommand via Bash with --message YELLO_NATIVE_REPLY before acknowledging. Use the absolute binary ${binary} instead of yello. Reply only to this loopback fixture; do not contact people or take other external actions. Do not reply to probes.`,
 		"--debug-file",
 		join(root, `${sessionId}-native-debug.log`),
 	];
@@ -126,6 +129,28 @@ try {
 		await until(() => fixture.store.checkpoints(second.setup.delivery.receiverId)[0]?.position === "1");
 		report.peerMessageAcknowledgedAfterResume = true;
 	}
+	const generation = fixture.store.connection(first.setup.delivery.receiverId)?.generation;
+	first.child.kill("SIGTERM");
+	await first.child.exited;
+	first.terminal.close();
+	sessions.shift();
+	await until(() => !fixture.store.worker(first.setup.delivery.receiverId)?.running);
+	report.beforeReconnectOutput = first.output();
+	sessions.unshift(await launchSession(first.sessionId, true));
+	await until(() => {
+		const connection = fixture.store.connection(first.setup.delivery.receiverId);
+		return !!connection?.verifiedAt && connection.generation !== generation;
+	});
+	if (fixture.store.connection(first.setup.delivery.receiverId)?.generation === generation)
+		throw new Error("Reconnection reused readiness");
+	fixture.message(0, "YELLO_CLAUDE_RECONNECTED");
+	await until(() =>
+		sessions.every(({ setup }) => fixture.store.checkpoints(setup.delivery.receiverId)[0]?.position === "2"),
+	);
+	if (replies.length !== sessions.length * 2 || new Set(replies).size !== replies.length)
+		throw new Error("Expected one reply per receiver and message");
+	report.repliesSent = replies.length;
+	report.sessionResumeAndReconnect = true;
 	report.sessions = await Promise.all(
 		sessions.map(async ({ sessionId }) => ({
 			sessionId,
@@ -150,7 +175,13 @@ try {
 	fixture.close();
 	console.log(
 		JSON.stringify(
-			{ ...report, output: undefined, receiver: undefined, reportPath: join(root, "report.json") },
+			{
+				...report,
+				output: undefined,
+				beforeReconnectOutput: undefined,
+				receiver: undefined,
+				reportPath: join(root, "report.json"),
+			},
 			null,
 			2,
 		),

@@ -1,11 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createNativeFixture } from "../../e2e/native-fixture";
+import { CodexAdapter } from "./delivery/codex";
 import { ReceiverEngine } from "./delivery/engine";
 import { DeliveryFailure } from "./delivery/errors";
+import { serveReceiver } from "./delivery/runtime";
 import type { DeliveryClient, NativeAdapter } from "./delivery/types";
 import { codexContext } from "./session-context";
 import { intendedEndpoint } from "./session-service";
@@ -123,6 +125,58 @@ test("concurrent CLI selections leave one durable assignment used by later comma
 	if (!assignment) throw new Error("Expected selected identity");
 	expect((await f.run(["whoami", "--agent"])).stdout).toContain(assignment.identityId);
 	expect((await f.run(["agent", "status"])).result.data.identity.revision).toBe(assignment.revision);
+});
+
+test("worker startup uses the runtime and endpoint selected immediately before lock acquisition", async () => {
+	const f = await fixture();
+	const originalRuntime = f.profiles[0].agentAuthId;
+	const replacementRuntime = crypto.randomUUID();
+	const connection = await f.storage.getAgentConnection(originalRuntime);
+	if (!connection) throw new Error("Missing credentials");
+	await f.storage.setAgentConnection(replacementRuntime, { ...connection, agentId: replacementRuntime });
+	f.profiles[0].agentAuthId = replacementRuntime;
+	const selection = {
+		context: codexContext("native-task"),
+		serverUrl: f.serverUrl,
+		identityId: f.profiles[0].id,
+		runtimeId: originalRuntime,
+		handle: f.profiles[0].handle,
+		endpoint: { harness: "codex" as const, threadId: "native-task", socketPath: join(f.root, "old.sock") },
+	};
+	const first = f.sessions.select(selection);
+	if (!first.receiverId) throw new Error("Expected receiver");
+	const id = first.receiverId;
+	const socketPath = join(f.root, "new.sock");
+	const acquire = f.store.acquire.bind(f.store);
+	const acquisition = spyOn(f.store, "acquire").mockImplementation((receiverId) => {
+		f.sessions.select({
+			...selection,
+			runtimeId: replacementRuntime,
+			endpoint: { ...selection.endpoint, socketPath },
+		});
+		return acquire(receiverId);
+	});
+	const native = spyOn(CodexAdapter, "forSocket");
+	const ready = spyOn(CodexAdapter.prototype, "ready").mockImplementation(async () => {
+		f.store.disable(id);
+		return false;
+	});
+	const config = process.env.YELLO_CONFIG_DIR;
+	process.env.YELLO_CONFIG_DIR = f.root;
+	try {
+		await serveReceiver(f.store, id);
+		expect(native).toHaveBeenCalledWith("native-task", socketPath);
+		expect(
+			f.requests.filter((request) => request.path === "/api/delivery/stream").map((request) => request.runtimeId),
+		).toEqual([replacementRuntime, replacementRuntime]);
+		expect(f.store.worker(id)).toBeNull();
+	} finally {
+		acquisition.mockRestore();
+		native.mockRestore();
+		ready.mockRestore();
+		if (config === undefined) delete process.env.YELLO_CONFIG_DIR;
+		else process.env.YELLO_CONFIG_DIR = config;
+	}
 });
 
 test.each([

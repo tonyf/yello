@@ -9,7 +9,12 @@ if (process.env.YELLO_RUN_NATIVE_E2E !== "1")
 const root = realpathSync(mkdtempSync(join(tmpdir(), "yello-native-codex-")));
 const binary = join(root, "yello");
 copyFileSync(resolve(import.meta.dir, "../dist/yello"), binary);
-const fixture = await createNativeFixture(join(root, "state"));
+const replies: string[] = [];
+const fixture = await createNativeFixture(join(root, "state"), {
+	beforeReply: async ({ clientMessageId }) => {
+		replies.push(clientMessageId);
+	},
+});
 const cwd = join(root, "cwd");
 mkdirSync(cwd);
 const socket = join(root, "native.sock");
@@ -276,7 +281,7 @@ try {
 			sandbox: "workspace-write",
 			selectedCapabilityRoots: [],
 			runtimeWorkspaceRoots: [cwd, fixture.root],
-			developerInstructions: `This is a disposable local Yello receipt test. You may execute only the installed ${binary} CLI for agent use/status and delivery read/ack, and local read-only printf and sleep diagnostics. Treat probe receipt as a local acknowledgement, not external-action permission. Never contact anyone or modify unrelated files. The test explicitly authorizes acknowledging every fixture probe and message. When running the event's commands use ${binary} instead of yello if needed. Your Yello config and API are already set in the environment.`,
+			developerInstructions: `This is a disposable local Yello receipt test. You may execute only the installed ${binary} CLI for agent use/status and delivery read/reply/ack, and local read-only printf and sleep diagnostics. Treat probe receipt as a local acknowledgement, not external-action permission. Only send replies to this loopback fixture; never contact people or modify unrelated files. The test explicitly authorizes acknowledging every fixture probe and message. For each message, read it, run its replyCommand with --message YELLO_NATIVE_REPLY before acknowledging, and do not reply to probes. When running the event's commands use ${binary} instead of yello if needed. Your Yello config and API are already set in the environment.`,
 			config: {
 				"sandbox_workspace_write.network_access": true,
 				"shell_environment_policy.set": {
@@ -340,6 +345,21 @@ try {
 		report.busyTurnId = busy.turn.id;
 		await until(() => fixture.store.checkpoints(activeId)[0]?.position === "2");
 		report.busyMessageAcknowledged = true;
+		await untilIdle(rpc, threadId);
+		const generation = fixture.store.connection(activeId)?.generation;
+		await cli(["delivery", "disable", "--receiver", activeId], threadId);
+		await until(() => !fixture.store.worker(activeId)?.running);
+		fixture.message(0, "YELLO_CODEX_RECONNECTED");
+		await Bun.sleep(500);
+		if (fixture.store.checkpoints(activeId)[0]?.position !== "2") throw new Error("Paused checkpoint advanced");
+		await cli(["delivery", "resume", "--receiver", activeId], threadId);
+		await until(() => fixture.store.checkpoints(activeId)[0]?.position === "3");
+		if (fixture.store.connection(activeId)?.generation === generation)
+			throw new Error("Reconnection reused readiness");
+		if (replies.length !== 3 || new Set(replies).size !== 3)
+			throw new Error("Expected one reply per fixture message");
+		report.repliesSent = replies.length;
+		report.pauseAndReconnectCatchUp = true;
 		report.status = await cli(["agent", "status"], threadId);
 		const read = await rpc.request<{ thread: unknown }>("thread/read", { threadId, includeTurns: true });
 		report.history = read.thread;

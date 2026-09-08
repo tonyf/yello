@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { cliInvocation, shellQuote, startCodexWorker } from "./delivery/setup";
@@ -125,6 +125,15 @@ function removeOwnedHooks(config: Configuration, marker: string) {
 	return hooks;
 }
 
+function configurationTarget(path: string) {
+	let target = path;
+	for (let depth = 0; depth < 40; depth++) {
+		if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return target;
+		target = resolve(dirname(target), readlinkSync(target));
+	}
+	throw new CliError("The native configuration has too many symbolic links.", "native_config_invalid");
+}
+
 export function installNative(harness: Harness, configPath?: string) {
 	if (process.platform === "win32")
 		throw new CliError(
@@ -137,7 +146,8 @@ export function installNative(harness: Harness, configPath?: string) {
 				? join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "hooks.json")
 				: join(homedir(), ".claude", "settings.json")),
 	);
-	const config = readConfiguration(path);
+	const target = configurationTarget(path);
+	const config = readConfiguration(target);
 	const marker = ` # yello-native:${harness}`;
 	const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")}${marker}`;
 	const hooks = removeOwnedHooks(config, marker);
@@ -148,10 +158,10 @@ export function installNative(harness: Harness, configPath?: string) {
 		];
 	}
 	const content = `${JSON.stringify({ ...config, hooks }, null, 2)}\n`;
-	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	const temp = `${path}.${crypto.randomUUID()}.tmp`;
+	mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+	const temp = `${target}.${crypto.randomUUID()}.tmp`;
 	writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
-	renameSync(temp, path);
+	renameSync(temp, target);
 	return {
 		harness,
 		configPath: path,

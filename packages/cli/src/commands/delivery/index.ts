@@ -6,6 +6,7 @@ import { openReceivers, serveReceiver } from "@/lib/delivery/runtime";
 import { forgetUnavailableSource } from "@/lib/delivery/source-recovery";
 import type { ReceiverStore } from "@/lib/delivery/store";
 import { printSuccess } from "@/lib/json-output";
+import { resolveSessionContext } from "@/lib/session-context";
 import { changeReceiverPreference } from "@/lib/session-service";
 
 const receiverArg = { type: "string", required: true, description: "Local receiver ID" } as const;
@@ -154,6 +155,12 @@ const resolve = define({
 		withStore((store) => {
 			if (values.action !== "received" && values.action !== "retry")
 				throw new DeliveryFailure("Use --action received or retry.", "invalid_arguments", "stop");
+			if (resolveSessionContext().key !== store.assertAssigned(values.receiver).assignment.contextKey)
+				throw new DeliveryFailure(
+					"This receiver belongs to another execution context.",
+					"receiver_session_mismatch",
+					"stop",
+				);
 			store.resolve(values.receiver, values.batch, values.action);
 			printSuccess("delivery.resolve", {
 				receiverId: values.receiver,

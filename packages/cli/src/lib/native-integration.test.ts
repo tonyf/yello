@@ -1,5 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	lstatSync,
+	mkdtempSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ReceiverStore } from "./delivery/store";
 import { contextHook, installNative } from "./native-integration";
@@ -83,6 +92,40 @@ test("installation is repeatable and preserves unrelated handlers and settings",
 	expect(config.permissions).toEqual({ deny: ["Bash(rm *)"] });
 	expect(config.hooks.PreToolUse[0].hooks).toEqual([other]);
 	expect(config.hooks.PermissionRequest).toBeUndefined();
+});
+
+test.each(["codex", "claude"] as const)("%s installation updates the target of a configuration symlink", (harness) => {
+	const root = directory();
+	const target = join(root, "managed.json");
+	const path = join(root, "settings.json");
+	writeFileSync(target, JSON.stringify({ custom: "preserved", hooks: {} }));
+	symlinkSync("managed.json", path);
+	installNative(harness, path);
+	expect(lstatSync(path).isSymbolicLink()).toBe(true);
+	expect(readlinkSync(path)).toBe("managed.json");
+	const first = readFileSync(target, "utf8");
+	expect(JSON.parse(first).custom).toBe("preserved");
+	expect(JSON.parse(first).hooks.SessionStart).toHaveLength(1);
+	installNative(harness, path);
+	expect(readFileSync(target, "utf8")).toBe(first);
+});
+
+test("configuration symlink chains retain dangling targets and reject cycles without replacement", () => {
+	const root = directory();
+	const path = join(root, "settings.json");
+	const middle = join(root, "middle.json");
+	const target = join(root, "missing", "managed.json");
+	symlinkSync("middle.json", path);
+	symlinkSync("missing/managed.json", middle);
+	installNative("claude", path);
+	expect(lstatSync(path).isSymbolicLink()).toBe(true);
+	expect(lstatSync(middle).isSymbolicLink()).toBe(true);
+	expect(JSON.parse(readFileSync(target, "utf8")).hooks.SessionStart).toHaveLength(1);
+	rmSync(middle);
+	symlinkSync("settings.json", middle);
+	expect(() => installNative("claude", path)).toThrow("too many symbolic links");
+	expect(readlinkSync(path)).toBe("middle.json");
+	expect(readlinkSync(middle)).toBe("settings.json");
 });
 
 test("clear invalidates a previous main channel until the new session reconnects", () => {

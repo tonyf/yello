@@ -68,12 +68,24 @@ export async function readBatch(receiver: Receiver, pending: Pending) {
 	}
 }
 
-export async function serveReceiver(store: ReceiverStore, id: string) {
-	const { receiver, enabled } = store.get(id);
-	if (!enabled) throw new DeliveryFailure("Receiver is disabled. Resume it first.", "receiver_disabled", "stop");
-	if (receiver.endpoint.harness !== "codex")
-		throw new DeliveryFailure("Use hook channel for Claude sessions.", "receiver_harness_mismatch", "stop");
+function acquireCodexReceiver(store: ReceiverStore, id: string) {
 	const lock = store.acquire(id);
+	try {
+		// Selection can replace runtime credentials or the endpoint until ownership is acquired.
+		const { receiver, enabled } = store.get(id);
+		store.assertAssigned(id, receiver.assignment.revision);
+		if (!enabled) throw new DeliveryFailure("Receiver is disabled. Resume it first.", "receiver_disabled", "stop");
+		if (receiver.endpoint.harness !== "codex")
+			throw new DeliveryFailure("Use hook channel for Claude sessions.", "receiver_harness_mismatch", "stop");
+		return { receiver: { ...receiver, endpoint: receiver.endpoint }, lock };
+	} catch (error) {
+		lock.release();
+		throw error;
+	}
+}
+
+export async function serveReceiver(store: ReceiverStore, id: string) {
+	const { receiver, lock } = acquireCodexReceiver(store, id);
 	const abort = new AbortController();
 	const stop = () => abort.abort();
 	process.once("SIGINT", stop);

@@ -10,7 +10,7 @@ usage documentation lives in [packages/docs](../packages/docs/content/docs).
 - [Native session delivery design](design/native-session-delivery.md): scope,
   protocol limits, compatibility, and rollout constraints.
 - [Identity and native delivery implementation plan](design/identity-session-delivery-plan.md):
-  planned session assignments, native setup, verified readiness, migration, and tests.
+  session assignments, native setup, verified readiness, storage, and tests.
 
 ## Swarms
 

@@ -181,15 +181,15 @@ context once and carry its source and native relationship through each command.
 
 Update [identity resolution](../../packages/cli/src/lib/identity.ts) and the
 context-selection portion of [agent storage](../../packages/cli/src/lib/agent-storage.ts).
-Keep authentication records and credential operations intact. Provide migration
-errors for inherited aliases and conflicting Codex/Claude variables, including
+Keep authentication records and credential operations intact. Reject inherited aliases
+and conflicting Codex/Claude variables, including
 the case where one harness launches another.
 
 **Acceptance:** simultaneous parents and children in one directory resolve the
 intended distinct contexts. Missing or conflicting metadata can't select another
 agent's identity. Explicit named commands and provisioning retries still work.
 
-### 3. Add authoritative assignments and local migration
+### 3. Add authoritative assignments
 
 Extend [the receiver store](../../packages/cli/src/lib/delivery/store.ts) with
 versioned assignment and transition records. Store the context key, stable
@@ -201,19 +201,13 @@ assignment before consulting the existing credential store. Capture one identity
 and runtime for the duration of a command. Never change credentials halfway
 through an operation because another process changes the assignment.
 
-Import existing context mappings and receivers only when their server, context,
-identity, and runtime agree. Preserve receiver IDs, pending batches, checkpoints,
-and disabled preferences. Leave ambiguous `default` mappings and mismatches for
-explicit selection. Mark absent native receipt evidence as unverified.
-Import a context with no existing receiver in manual mode. An upgrade must not
-subscribe a previously inactive context to automatic delivery.
+Require the current local storage format. Reject earlier schemas without migrating or
+deleting them. Don't import prior context keys or unassigned receivers. Create each
+assignment through explicit identity selection and preserve checkpoints and receive
+preferences within the current schema. Keep authentication workflow records separate
+from the authority for active assignments.
 
-Make migration transactional and repeatable. Require compatible worker versions;
-stop existing workers before adopting their state. Keep authentication workflow
-records separate from the new authority for active assignments. Retain old data
-for inspection without allowing two independent writers to select active identity.
-
-**Acceptance:** interruption and repeated migration preserve queues and choices.
+**Acceptance:** unsupported schemas fail before writing application state.
 Concurrent processes can't create conflicting assignments or dispatch with a
 stale credential reference. No remote bind, revoke, or ownership call occurs.
 
@@ -268,8 +262,8 @@ completion alone no longer substitutes for the new receipt contract.
 
 Persist receipt and checkpoint advancement together. Make repeated receipt calls
 idempotent. Reject acknowledgments for another receiver, revision, or batch.
-Preserve legacy acknowledgment semantics for already-submitted legacy batches
-until they're resolved; a storage upgrade must not fabricate new model receipts.
+Use one explicit acknowledgement contract for every event. Native turn completion
+can establish acceptance but never advances a checkpoint.
 
 Bound outstanding submissions and redelivery. Retry the same immutable batch ID.
 Retain uncertain submissions for reconciliation instead of starting new
@@ -337,17 +331,15 @@ and delivery guides, and bundled agent skill after behavior passes validation.
 Publish one normal setup flow and explicit recovery paths. State the Claude child
 limit and remaining version constraints wherever automatic delivery is promised.
 
-Release the compatible CLI and native integrations together. Import existing
-receivers without opting paused sessions back in. Verify the delivery API is
-available before activating receivers. This rollout doesn't require a server
-schema change.
+Release the CLI and native integrations together. Require fresh local storage when
+the existing format is unsupported. Verify the delivery API before activating
+receivers. This rollout doesn't require a server schema change.
 
-For rollback, pause new workers and disconnect their native integrations while
-retaining state. Don't run an older CLI against a newer local storage format.
-Use a version-aware export or restore procedure that preserves post-upgrade
-receipts; restoring an old checkpoint can repeat already handled work.
+Before changing builds, pause workers and disconnect native integrations. Keep
+each journal with a build that supports its format. Restoring earlier checkpoints
+can repeat already handled work; no cross-version import or restore is provided.
 
-**Acceptance:** release evidence covers both harnesses, migration, package
+**Acceptance:** release evidence covers both harnesses, schema rejection, package
 installation, and recovery. No documentation implies independent Claude child
 wake-ups or support for an untested Codex subagent path.
 
@@ -369,7 +361,7 @@ and process tests independent of live accounts and model access.
 | Worker crash and lost native response | Retain immutable batches, recover uncertain acceptance, and avoid advancing without a valid receipt. |
 | Credential revocation or runtime replacement | Existing authorization checks stop delivery; no automatic rebind or replacement identity. |
 | New chats, replay, and retention gaps | Discover future chats, preserve replay choices, and report unavailable ranges without skipping them. |
-| Legacy migration and mixed worker versions | Preserve identity, progress, and preferences; reject incompatible concurrent workers. |
+| Unsupported local storage | Reject incompatible schemas without modifying their application state; require explicit setup in fresh storage. |
 | Installed CLI and plugin | Hooks and channel entry points work with packaged paths, supported shells, and normal permission rules. |
 
 Run CLI tests, type checks, lint, and relevant build checks for each implementation

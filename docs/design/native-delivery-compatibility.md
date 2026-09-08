@@ -57,7 +57,7 @@ results are local tests, distinct from the native model runs above.
 | Native lifecycle | New connection generations require new probes. Pauses survive repeated setup. A changed Claude session invalidates the old channel until reconnection. |
 | Receipt recovery | RPC acceptance and turn completion don't advance assigned-receiver checkpoints. Explicit receipts do. Early acknowledgements and reconciliation races can't resurrect pending work or stale error status. |
 | Authentication | Current assignment credentials govern login, logout, authorization failure, and delivery. Existing revocation and runtime binding semantics remain intact. |
-| Migration | Local schema migration is transactional, rejects future versions and active incompatible workers, preserves queues and pauses, and doesn't automatically enable legacy contexts without receivers. Legacy Claude main mappings can't select a child identity. |
+| Storage formats | The initial build tested migration. That support was removed on September 8; see the current storage contract below. |
 | Source recovery | Existing tests cover new chat discovery, replay, retention gaps, immutable batches, lost native responses, and worker recovery. |
 | Hook shell behavior | Compound commands, quoting, indirect shell calls, working directory, extra tool fields, and exit status survive context rewriting. Installation preserves unrelated settings and is repeatable. |
 
@@ -155,3 +155,25 @@ the existing model access.
 This run required no application changes. Native sessions and disposable test
 services were stopped afterward. These results don't expand support to native
 children, headless Claude, other harness versions, or other platforms.
+
+## Current storage contract
+
+On September 8, compatibility with prior Yello storage formats was removed. Schema 6
+requires assigned receivers. Earlier schemas are rejected without migration or deletion.
+Prior Claude session keys and harness-only credential keys aren't imported. Every
+message and probe requires explicit acknowledgement; adapters can't advance checkpoints
+from turn completion. Credential metadata refresh uses assignment revisions rather
+than timestamps as a replacement check.
+
+The full CLI suite passed 308 PR tests, with three opt-in entries skipped. Typecheck,
+lint, npm bundle compilation, and standalone compilation passed. A Linux run passed
+99 delivery and session store tests. The final retained history fallback passed all
+24 native adapter tests on both macOS and Linux. Native model and live-server checks
+above weren't rerun for this cleanup.
+
+The Codex history fallback remains supported. The [current app-server docs](https://learn.chatgpt.com/docs/app-server)
+document both `thread/turns/list` and `thread/read` with `includeTurns`. The schema generated
+from Codex 0.153.4 marks full-history hydration deprecated specifically for paginated
+threads. This doesn't establish that full-history reads are obsolete for every thread.
+Recovery therefore retains the bounded fallback, and focused tests verify that it
+establishes acceptance without acknowledging the event.

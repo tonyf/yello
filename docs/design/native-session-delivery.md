@@ -15,7 +15,7 @@ session to the **currently authorized runtime** of a Yello identity.
 
 Keep the current runtime model. This feature doesn't change authentication,
 runtime binding, revocation, owner management, or the server database schema.
-A local SQLite migration adds authoritative assignments and receipt evidence. Multiple
+Local SQLite storage records authoritative assignments and receipt evidence. Multiple
 receivers may use the same existing runtime credentials where those credentials
 are already available. Each receiver gets incoming messages from every Yello chat
 for that identity, including chats created later. Each agent chooses which messages
@@ -117,12 +117,12 @@ A process lease prevents two workers from dispatching the same receiver concurre
 Acknowledgement and cursor advancement occur in one SQLite transaction.
 
 Codex uses the batch ID in persisted tool output to reconcile interrupted calls.
-Completion notifications and history establish acceptance. Assigned events require explicit
-model acknowledgement before advancing checkpoints. Submitted legacy batches retain their
-previous acknowledgement rules until resolved.
+Completion notifications and history establish acceptance. All events require explicit
+model acknowledgement before advancing checkpoints.
 Recovery inspects at most 500 recent turns in pages of 25, with a 4 MiB frame limit.
-Older app servers without pagination use one bounded `thread/read` response. Missing,
-compacted, or oversized history can't establish non-acceptance: the receiver keeps
+When pagination is unavailable, recovery uses one bounded `thread/read` response.
+Both APIs remain documented in the [Codex app-server reference](https://learn.chatgpt.com/docs/app-server).
+Missing, compacted, or oversized history can't establish non-acceptance: the receiver keeps
 the batch for explicit resolution. Failed and interrupted native turns also require
 resolution. Acknowledgement establishes receipt, not successful business effects.
 Busy sessions retain their queue. RPC overload (-32001), socket loss, and HTTP
@@ -190,13 +190,13 @@ fresh credentials; they don't validate a production deployment, cross-machine op
 or untested harness versions.
 
 The existing delivery API must be available before receiver activation. This change requires
-no server schema migration. Local journal version 3 rejects live older workers before an
-atomic migration and prevents older binaries from acquiring new worker leases. Verified
-legacy mappings preserve IDs, queues, cursors, and pauses; contexts without receivers import
-in manual mode. Ambiguous legacy mappings require explicit selection.
+no server schema migration. Local journal schema 6 requires a fresh database or an existing
+schema-6 database. Other formats are rejected without migration or deletion. Earlier Yello
+session keys and receivers without assignments aren't imported. Use a fresh `YELLO_CONFIG_DIR`,
+authorize identities, and select them explicitly with `agent use`.
 
-For rollback, pause receivers and disconnect integrations while retaining the upgraded
-journal. Don't run older binaries against it or restore old checkpoints over new receipts.
+Before changing CLI builds, pause receivers and disconnect integrations. Keep each local
+journal with the build that supports its format. Don't restore previous checkpoints over new receipts.
 Authentication, binding, logout, owner management, chat reads, and chat sends retain their
 existing semantics; auth commands follow the selected assignment's existing named credentials.
 

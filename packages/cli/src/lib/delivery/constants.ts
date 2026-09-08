@@ -80,3 +80,26 @@ export const CODEX_THREAD_LIST_LIMIT = 100;
 
 // Keep database time available after native I/O completes.
 export const SETTLEMENT_BUDGET_MS = 1000;
+// Leave time for both worker signals, channel release, baseline, and final database writes.
+export const SESSION_COMMAND_BUDGET_MS =
+	WORKER_STOP_WAIT_MS +
+	WORKER_KILL_WAIT_MS +
+	CHANNEL_STOP_WAIT_MS +
+	CATCH_UP_STOP_MAX_MS +
+	SETTLEMENT_BUDGET_MS +
+	OUTPUT_RESERVE_MS;
+// Quiescence signals workers, while other owners finish their own in-flight writes.
+const PASSIVE_QUIESCE_STAGES = [{ signal: null, wait: CHANNEL_STOP_WAIT_MS }] as const;
+export const QUIESCE_STAGES = {
+	worker: [
+		{ signal: "SIGTERM", wait: WORKER_STOP_WAIT_MS },
+		{ signal: "SIGKILL", wait: WORKER_KILL_WAIT_MS },
+	],
+	channel: PASSIVE_QUIESCE_STAGES,
+	hook: PASSIVE_QUIESCE_STAGES,
+	maintenance: PASSIVE_QUIESCE_STAGES,
+} as const;
+// Native identifiers use the portable harness character set and its 128-character bound.
+export const NATIVE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+// Explicit session keys count Unicode scalar values instead of UTF-16 code units.
+export const EXPLICIT_SESSION_KEY_MAX_SCALARS = 256;

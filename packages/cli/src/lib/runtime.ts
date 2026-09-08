@@ -8,6 +8,11 @@ import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAg
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { SESSION_COMMAND_BUDGET_MS } from "./delivery/constants";
+import { DeliveryDatabase } from "./delivery/database";
+import { Journal } from "./delivery/journal";
+import type { AssignmentRow } from "./delivery/types";
+import { assignedAgent } from "./session-auth";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
 
@@ -34,6 +39,7 @@ export type AgentRuntime = {
 	api: YelloApi;
 	authAgentId: string;
 	agent: AgentSelf;
+	assignment?: AssignmentRow;
 };
 
 export type AgentAuthCallbacks = {
@@ -86,10 +92,14 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 }
 
-export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
-	const serverUrl = getServerUrl();
+export async function requireAgentRuntime(
+	callbacks: AgentAuthCallbacks = {},
+	explicitTarget?: AgentTarget,
+): Promise<AgentRuntime> {
+	let serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget();
+	const { target, assignment } = assignedAgent(explicitTarget ?? resolveAgentTarget(), serverUrl, storage);
+	serverUrl = assignment?.server_url ?? serverUrl;
 	const binding = requireSavedBinding(storage, serverUrl, target);
 
 	const connection = await storage.getAgentConnection(binding.agentId);
@@ -120,6 +130,28 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 
 	try {
 		assertSavedAgentIdentity(target, binding, agent);
+		if (assignment) {
+			const database = DeliveryDatabase.open({ mode: "read" });
+			try {
+				const current = new Journal(database).assignment(
+					assignment.context_key,
+					performance.now() + SESSION_COMMAND_BUDGET_MS,
+				);
+				if (
+					current?.state !== assignment.state ||
+					current.revision !== assignment.revision ||
+					current.server_url !== serverUrl ||
+					agent.id !== assignment.identity_id ||
+					agent.agentAuthId !== assignment.runtime_id
+				)
+					throw new CliError(
+						"Assignment changed during identity lookup. Retry the command.",
+						"assignment_changed",
+					);
+			} finally {
+				database.close();
+			}
+		}
 		storage.refreshIdentity(target, serverUrl, binding, {
 			handle: agent.handle,
 			name: agent.name,
@@ -137,7 +169,16 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		api,
 		authAgentId: binding.agentId,
 		agent,
+		...(assignment ? { assignment } : {}),
 	};
+}
+
+export async function requireNamedAgentRuntime(handle: string): Promise<AgentRuntime> {
+	const selected = parseAgentHandle(handle);
+	return requireAgentRuntime(
+		{},
+		{ kind: "named-agent", key: `identity:${selected.handle}`, source: "identity", selected },
+	);
 }
 
 /** Run one authenticated operation and always release the Agent Auth client. */

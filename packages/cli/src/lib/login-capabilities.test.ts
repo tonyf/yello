@@ -57,7 +57,9 @@ describe("login capability diagnostics", () => {
 					endpoints: { capabilities: "/capability/list" },
 				}),
 				listCapabilities: async () => {
-					throw new AgentAuthSDKError(unsafeCode as unknown as string, `Database response: ${privateText}`, 502);
+					const error = new AgentAuthSDKError("malformed", `Database response: ${privateText}`, 502);
+					Object.defineProperty(error, "code", { value: unsafeCode });
+					throw error;
 				},
 			});
 

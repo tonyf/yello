@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import type { AgentAuthClient } from "@auth/agent";
+import { afterEach, describe, expect, test } from "bun:test";
+import { AgentAuthClient } from "@auth/agent";
 import { isTransientError, parseRetryAfter, YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 
@@ -7,12 +7,12 @@ describe("agent API client", () => {
 	test("uses the injected fetch transport and narrowly scopes normal and streaming JWTs", async () => {
 		const signed: unknown[] = [];
 		const requests: Array<{ url: string; authorization: string | null; internalScope: string | null }> = [];
-		const auth = {
-			signJwt: async (options: unknown) => {
-				signed.push(options);
-				return { token: "signed-token", expiresAt: Date.now() + 60_000 };
-			},
-		} as unknown as AgentAuthClient;
+		const auth = new AgentAuthClient();
+		afterEach(() => auth.destroy());
+		auth.signJwt = async (options) => {
+			signed.push(options);
+			return { token: "signed-token", expiresAt: Date.now() + 60_000, expires_in: 60 };
+		};
 		const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const request = new Request(input, init);
 			requests.push({

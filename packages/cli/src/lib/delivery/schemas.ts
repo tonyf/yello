@@ -61,3 +61,20 @@ export const DeliveryHttpError = z
 		chatId: z.string().optional().catch(undefined),
 	})
 	.catch({});
+
+// Read-only status inspection uses the same event groups the hook installer will write.
+export const HookConfiguration = z.object({
+	hooks: z
+		.record(
+			z.string(),
+			z.array(
+				z.object({ hooks: z.array(z.object({ type: z.string().optional(), command: z.string().optional() })) }),
+			),
+		)
+		.optional(),
+});
+// Package 4 records explicit hook config locations here.
+export const HookLocations = z.object({
+	codex: z.object({ configPath: z.string() }).optional(),
+	claude: z.object({ configPath: z.string() }).optional(),
+});

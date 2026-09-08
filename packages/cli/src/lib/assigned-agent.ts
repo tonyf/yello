@@ -1,4 +1,3 @@
-import type { AgentLoginResult } from "@/commands/login";
 import { isAgentAuthenticationRace, waitForProfile, waitForReadiness } from "@/lib/agent-readiness";
 import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage, type ProvisioningAttempt, resolveSessionKey } from "@/lib/agent-storage";
@@ -6,6 +5,7 @@ import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-usern
 import { YelloApi } from "@/lib/api";
 import { acquireBootstrapLease, bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
+import type { AgentLoginResult } from "@/lib/login";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { recoveryCommand } from "@/lib/recovery-command";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";

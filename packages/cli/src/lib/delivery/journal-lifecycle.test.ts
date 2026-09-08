@@ -240,8 +240,6 @@ test("PID reuse has a distinct binding key", () => {
 	expect(j.binding(100, "old", deadline())?.context_key).toBe("claude:old");
 });
 
-test.todo("§11.3 quiesce sends SIGTERM then SIGKILL and awaits channel release (package 3)", () => {});
-test.todo("§13 read-only commands derive pending status without finalizing (package 3)", () => {});
 test.todo("§12.3 stale Claude environment cannot deliver without a registry binding (package 4)", () => {});
 
 test("channel tool writes recheck their captured binding and epoch inside the transaction", () => {

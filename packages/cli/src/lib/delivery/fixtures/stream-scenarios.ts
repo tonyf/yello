@@ -9,16 +9,25 @@ export function streamResponse(events: DeliveryStreamEvent[]) {
 }
 export function controlledStream(prefix = "") {
 	let controller: ReadableStreamDefaultController<Uint8Array>;
+	let closed = false;
 	const body = new ReadableStream<Uint8Array>({
 		start(value) {
 			controller = value;
 			if (prefix) value.enqueue(new TextEncoder().encode(prefix));
 		},
+		cancel() {
+			closed = true;
+		},
 	});
 	return {
 		response: new Response(body, { headers: SSE_HEADERS }),
-		send: (text: string) => controller.enqueue(new TextEncoder().encode(text)),
-		end: () => controller.close(),
+		send: (text: string) => {
+			if (!closed) controller.enqueue(new TextEncoder().encode(text));
+		},
+		end: () => {
+			if (!closed) controller.close();
+			closed = true;
+		},
 	};
 }
 export function chunkedResponse(chunks: Uint8Array[]) {

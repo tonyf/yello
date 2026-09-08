@@ -218,6 +218,13 @@ export class Journal {
 			(tx) => tx.run("DELETE FROM endpoint_lock WHERE endpoint_key=? AND owner=?", key, owner) > 0,
 		);
 	}
+	endpointLock(key: string, deadline: number) {
+		return this.database.transaction(
+			deadline,
+			(tx) => tx.get<EndpointLockRow>("SELECT * FROM endpoint_lock WHERE endpoint_key=?", key),
+			"read",
+		);
+	}
 	acquireReply(selector: Selector, now: number, deadline: number, fences?: Fences) {
 		return this.database.transaction(deadline, (tx) => locks.acquireReply(tx, selector, now, fences));
 	}

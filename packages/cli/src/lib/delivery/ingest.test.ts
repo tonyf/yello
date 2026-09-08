@@ -467,3 +467,21 @@ test.each(["chats:list", "chats:read"])("fake API rejects a signed token missing
 		api.close();
 	}
 });
+
+test("initial assignment attempt stops at initialized without consuming a post-baseline batch", async () => {
+	const { journal: j } = fixture();
+	const r = selected(j);
+	const a = attempt(j, r);
+	const value = new DeliveryClient(
+		r,
+		async () => "token",
+		fakeFetch(() => streamResponse([hello, source, initialized, { type: "batch", batch: batch() }])),
+	);
+	expect(await runAttempt(j, value, r.id, a, { deadline: deadline(), untilInitialized: true })).toEqual({
+		kind: "complete",
+		recorded: 3,
+	});
+	expect(j.receiver(r.id, deadline()).baseline_at).not.toBeNull();
+	expect(j.inbox(r.id, deadline())).toEqual([]);
+	expect(j.checkpoints(r.id, deadline()).checkpoints).toEqual([source.source]);
+});

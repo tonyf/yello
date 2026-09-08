@@ -6,6 +6,7 @@ import { cli, define, isArgsValidationError, isCommandNotFoundError } from "guns
 import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
+import deliveryCommand from "@/commands/delivery";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import onboardCommand from "@/commands/onboard";
@@ -19,6 +20,7 @@ import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
 import { selectAgent } from "@/lib/runtime";
+import { setAssignmentReadOnly } from "@/lib/session-auth";
 import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
@@ -30,6 +32,7 @@ const commands = {
 	profile: profileCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
+	delivery: deliveryCommand,
 	swarm: swarmCommand,
 	onboard: onboardCommand,
 	skill: skillCommand,
@@ -65,6 +68,18 @@ try {
 	const identity = extractIdentityArg(argv);
 	argv = normalizeUpdateVersionArg(identity.argv);
 	selectAgent(identity.handle);
+	setAssignmentReadOnly(
+		argv[0] === "whoami" ||
+			[
+				"chats list",
+				"chats read",
+				"chats permissions",
+				"connections list",
+				"swarm list",
+				"swarm show",
+				"swarm peers",
+			].includes(argv.slice(0, 2).join(" ")),
+	);
 	assertNoBooleanInlineValues(argv, { subCommands: commands });
 	await cli(argv, entry, {
 		...meta,

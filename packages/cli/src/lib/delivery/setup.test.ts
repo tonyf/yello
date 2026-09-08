@@ -1,0 +1,113 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { deadline, selected } from "./fixtures/journal";
+import { authorize, lifecycleFixture } from "./fixtures/lifecycle";
+import { claudeConfiguration, cliInvocation, shellQuote, startCodexWorker } from "./setup";
+import { hooksStatus } from "./status";
+
+test("Claude config writer pins only the config directory, uses session path and mode 0600", () => {
+	const f = lifecycleFixture("claude:one");
+	const r = selected(f.journal, f.context, { endpoint: { harness: "claude", sessionId: "one" } });
+	const result = claudeConfiguration(r);
+	if (!result) throw new Error("Expected Claude config");
+	expect(result.configPath).toBe(join(f.configDir, "delivery", "claude", "one.json"));
+	expect(statSync(result.configPath).mode & 0o777).toBe(0o600);
+	const [command, ...args] = cliInvocation();
+	expect(JSON.parse(readFileSync(result.configPath, "utf8"))).toEqual({
+		mcpServers: {
+			yello: { type: "stdio", command, args: [...args, "hook", "channel"], env: { YELLO_CONFIG_DIR: f.configDir } },
+		},
+	});
+	expect(result.resumeCommand).toContain("'--dangerously-load-development-channels' 'server:yello'");
+});
+
+test("Codex worker spawn checks current eligibility conditions and refuses a live worker", async () => {
+	const f = lifecycleFixture();
+	const path = join(f.configDir, "control.sock");
+	writeFileSync(path, "");
+	const r = selected(f.journal, f.context, { endpoint: { harness: "codex", threadId: "one", socketPath: path } });
+	const lock = f.journal.acquireEndpoint(r.id, r.assignment_revision, "worker", Date.now(), deadline());
+	expect(
+		await startCodexWorker(
+			f.journal,
+			f.journal.receiver(r.id, deadline()),
+			f.journal.assignment(r.context_key, deadline()),
+			deadline(),
+		),
+	).toBeNull();
+	f.journal.releaseEndpoint(r.endpoint_key, lock.owner, deadline());
+	for (const update of [
+		"UPDATE assignment SET preference='paused'",
+		"UPDATE receiver SET enabled=0",
+		"UPDATE receiver SET push_unsupported=1",
+	]) {
+		f.raw.query(update).run();
+		expect(
+			await startCodexWorker(
+				f.journal,
+				f.journal.receiver(r.id, deadline()),
+				f.journal.assignment(r.context_key, deadline()),
+				deadline(),
+			),
+		).toBeNull();
+		f.raw.query("UPDATE assignment SET preference='auto'").run();
+		f.raw.query("UPDATE receiver SET enabled=1,push_unsupported=0").run();
+	}
+	expect(existsSync(join(f.configDir, "delivery", `${r.id}.log`))).toBe(false);
+});
+
+test("eligible worker spawns the registered run command detached and truncates its log", async () => {
+	const f = lifecycleFixture();
+	await authorize(f.storage);
+	const path = join(f.configDir, "control.sock");
+	writeFileSync(path, "");
+	const r = selected(f.journal, f.context, { endpoint: { harness: "codex", threadId: "one", socketPath: path } });
+	const logPath = join(f.configDir, "delivery", `${r.id}.log`);
+	writeFileSync(logPath, "old-log");
+	const argv = process.argv[1];
+	process.argv[1] = join(import.meta.dir, "../../index.ts");
+	try {
+		const result = await startCodexWorker(
+			f.journal,
+			f.journal.receiver(r.id, deadline()),
+			f.journal.assignment(r.context_key, deadline()),
+			deadline(),
+		);
+		expect(result).toMatchObject({ pid: expect.any(Number), logPath });
+		const workerLogWaitMs = 3000;
+		const workerLogPollMs = 10;
+		const stopAt = performance.now() + workerLogWaitMs;
+		while (!readFileSync(logPath, "utf8").includes("not implemented") && performance.now() < stopAt)
+			await Bun.sleep(workerLogPollMs);
+		expect(readFileSync(logPath, "utf8")).not.toContain("old-log");
+		expect(readFileSync(logPath, "utf8")).toContain("not implemented");
+		expect(statSync(logPath).mode & 0o777).toBe(0o600);
+	} finally {
+		if (argv !== undefined) process.argv[1] = argv;
+	}
+});
+
+test("read-only hook evidence requires every exact current-CLI handler and honors registered config path", () => {
+	const f = lifecycleFixture();
+	const configPath = join(f.configDir, "custom-hooks.json");
+	writeFileSync(join(f.configDir, "delivery", "hooks.json"), JSON.stringify({ codex: { configPath } }));
+	const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", "codex"].map(shellQuote).join(" ")} # yello-native:codex`;
+	const hooks = Object.fromEntries(
+		["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "Stop"].map((event) => [
+			event,
+			[{ hooks: [{ type: "command", command }] }],
+		]),
+	);
+	writeFileSync(configPath, JSON.stringify({ hooks }));
+	expect(hooksStatus("codex")).toEqual({ installed: true, configPath });
+	delete hooks.SubagentStop;
+	writeFileSync(configPath, JSON.stringify({ hooks }));
+	expect(hooksStatus("codex").installed).toBe(false);
+	hooks.SubagentStop = [
+		{ hooks: [{ type: "command", command: "exec other hook run --harness codex # yello-native:codex" }] },
+	];
+	writeFileSync(configPath, JSON.stringify({ hooks }));
+	expect(hooksStatus("codex").installed).toBe(false);
+	mkdirSync(join(f.configDir, "codex"));
+});

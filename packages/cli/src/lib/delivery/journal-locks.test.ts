@@ -36,3 +36,23 @@ test("unknown process identity is treated as a live endpoint holder", () => {
 	);
 	expect(j.statusInputs(deadline())[0]?.lock?.alive).toBe("unknown");
 });
+
+test("endpointLock reads the exact owner row and observes owner-token release", () => {
+	const { journal: j } = fixture();
+	const r = selected(j);
+	expect(j.endpointLock(r.endpoint_key, deadline())).toBeNull();
+	const lock = j.acquireEndpoint(r.id, r.assignment_revision, "maintenance", 1, deadline());
+	expect(j.endpointLock(r.endpoint_key, deadline())).toMatchObject({
+		owner: lock.owner,
+		receiver_id: r.id,
+		role: "maintenance",
+	});
+	expect(j.releaseEndpoint(r.endpoint_key, "wrong", deadline())).toBe(false);
+	expect(j.endpointLock(r.endpoint_key, deadline())).toMatchObject({
+		owner: lock.owner,
+		receiver_id: r.id,
+		role: "maintenance",
+	});
+	expect(j.releaseEndpoint(r.endpoint_key, lock.owner, deadline())).toBe(true);
+	expect(j.endpointLock(r.endpoint_key, deadline())).toBeNull();
+});

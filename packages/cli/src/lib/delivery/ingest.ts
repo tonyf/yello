@@ -41,7 +41,13 @@ export async function reconcileTransport(
 export type AttemptOutcome =
 	| { kind: "complete" | "cancelled"; recorded: number }
 	| { kind: "failure"; failure: DeliveryFailure; recorded: number };
-export type AttemptOptions = { deadline: number; signal?: AbortSignal; idleMs?: number; maxMs?: number };
+export type AttemptOptions = {
+	deadline: number;
+	signal?: AbortSignal;
+	idleMs?: number;
+	maxMs?: number;
+	untilInitialized?: boolean;
+};
 export async function runAttempt(
 	journal: Journal,
 	client: StreamClient,
@@ -49,7 +55,7 @@ export async function runAttempt(
 	fences: Fences & { owner: string },
 	options: AttemptOptions,
 ): Promise<AttemptOutcome> {
-	const { deadline, signal, idleMs, maxMs = Infinity } = options;
+	const { deadline, signal, idleMs, maxMs = Infinity, untilInitialized = false } = options;
 	const stopAt = Math.min(deadline, performance.now() + maxMs);
 	const abort = new AbortController();
 	const combined = AbortSignal.any([abort.signal, ...[signal].filter((value) => value !== undefined)]);
@@ -67,6 +73,10 @@ export async function runAttempt(
 	let initialized = false;
 	const activity = (event: DeliveryStreamEvent) => {
 		initialized ||= event.type === "initialized";
+		if (untilInitialized && initialized) {
+			finish();
+			return;
+		}
 		if (!initialized || !Number.isFinite(idleMs)) return;
 		clearTimeout(idleTimer);
 		idleTimer = setTimeout(finish, idleMs);
@@ -95,7 +105,12 @@ export async function runAttempt(
 				journal.record(receiverId, attempt, event, Date.now(), deadline);
 			} catch (error) {
 				// Keep exactly this event and suspend reads until a receipt frees capacity.
-				if (!(error instanceof DeliveryFailure) || error.code !== "receiver_queue_full") throw error;
+				switch (true) {
+					case error instanceof DeliveryFailure && error.code === "receiver_queue_full":
+						break;
+					default:
+						throw error;
+				}
 				await new Promise<void>((resolve) => {
 					const done = () => {
 						clearTimeout(wait);
@@ -109,6 +124,7 @@ export async function runAttempt(
 			}
 			recorded++;
 			activity(event);
+			combined.throwIfAborted();
 			next = await subscription.next();
 		}
 		throw new DeliveryFailure("Delivery stream disconnected.", "delivery_disconnected", "retry");

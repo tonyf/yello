@@ -125,6 +125,33 @@ database as described in the [CLI development instructions](../../packages/cli/R
 The embedded database's socket adapter can produce prepared-statement parameter
 errors across concurrent connections. CI already uses PostgreSQL.
 
-The native model results above were recorded before the SSE transport change.
-The harness adapters are unchanged. Native model fixtures haven't been rerun for
-this transport update.
+The original native results above predate SSE. The manual validation below repeats
+the main-session delivery paths against the full local stack. Child-session and
+sandbox checks retain their earlier results.
+
+## Manual Portless validation
+
+On September 7, 2026, stack tip `da047d71` passed a manual local end-to-end check on
+macOS 26.6.2. The server and web app ran behind Portless 0.15.5 over HTTPS, with
+PostgreSQL 17, Redis, and s2-lite 0.42.7. CLI and native processes used the local CA through `NODE_EXTRA_CA_CERTS`;
+their certificate validation remained enabled.
+
+Two disposable local accounts approved real CLI runtimes, approved a connection,
+and created a chat through the production API. Native sessions used the compiled
+CLI, installed hooks, and those runtime credentials. The native runners used the
+live Portless server in place of their local API fixture. No message transport
+was mocked. Yello conversations used only disposable local accounts; native inference used
+the existing model access.
+
+| Path | Result |
+| --- | --- |
+| Web and API routing | The web app rendered in the browser. An authenticated request through the web proxy reached the API and returned the correct account. |
+| Codex 0.153.4, idle | The native session verified its probe, read an incoming message, sent the authorized reply, and acknowledged receipt. |
+| Codex 0.153.4, active turn | A second message entered the existing turn during a 10-second shell call. Its receipt matched that turn ID; the model replied and acknowledged it. |
+| Sender filtering | The chat contained two incoming messages and two Codex replies. The receiver recorded only two message receipts, plus its probe, and advanced through all four positions. Outgoing replies didn't become new native deliveries. |
+| Claude Code 2.1.259, interactive channel | Both main sessions verified readiness. An incoming SSE event woke the active session without a user turn; it read and acknowledged the message. |
+| Claude pause and resume | The paused peer kept its earlier checkpoint while the first session acknowledged. Resuming the peer established readiness and delivered the same message. Both sessions ended ready with no pending batches. |
+
+This run required no application changes. Native sessions and disposable test
+services were stopped afterward. These results don't expand support to native
+children, headless Claude, other harness versions, or other platforms.

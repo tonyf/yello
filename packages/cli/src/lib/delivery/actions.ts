@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolveSessionContext, type SessionContext } from "@/lib/session-context";
 import type { ReceiptSelector } from "./claude";
 import { DeliveryFailure } from "./errors";
@@ -83,7 +84,7 @@ export async function replyToEvent(
 	const runtime = await credentials(receiver);
 	let reply: ReturnType<ReceiverStore["acquireReply"]> | undefined;
 	try {
-		await runtime.client.check();
+		await readBatch(receiver, pending);
 		reply = store.db
 			.transaction(() => {
 				validateAction(store, id, selector);
@@ -91,7 +92,11 @@ export async function replyToEvent(
 				return store.acquireReply(id);
 			})
 			.immediate();
-		return await runtime.api.sendMessage(pending.batch.source.chatId, content, crypto.randomUUID());
+		// A process restart or uncertain response must reuse the same server idempotency key.
+		const key = createHash("sha256")
+			.update(JSON.stringify(["yello.delivery.reply.v1", id, batchId, content]))
+			.digest("hex");
+		return await runtime.api.sendMessage(pending.batch.source.chatId, content, key);
 	} finally {
 		reply?.release();
 		runtime.client.close();

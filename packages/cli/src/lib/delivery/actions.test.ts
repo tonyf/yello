@@ -39,6 +39,7 @@ async function fixture(options: Parameters<typeof createNativeFixture>[1]) {
 	const assignment = sessions.select(selection);
 	if (!assignment.receiverId) throw new Error("Expected receiver");
 	const id = assignment.receiverId;
+	f.chats[0].messages.push({ id: "incoming", content: "Trigger" });
 	const source = { chatId: f.chats[0].chatId, generation: f.chats[0].generation };
 	f.store.streamSource(id, { ...source, position: "0" });
 	f.store.enqueue(
@@ -65,7 +66,7 @@ async function fixture(options: Parameters<typeof createNativeFixture>[1]) {
 	const pending = f.store.pending(id);
 	if (!pending) throw new Error("Expected batch");
 	f.store.transition(id, pending.id, "submitting");
-	const startReply = () => {
+	const startReply = (content = "Reply") => {
 		const child = Bun.spawn(
 			[
 				process.execPath,
@@ -79,7 +80,7 @@ async function fixture(options: Parameters<typeof createNativeFixture>[1]) {
 				"--revision",
 				assignment.revision,
 				"--message",
-				"Reply",
+				content,
 			],
 			{
 				cwd: root,
@@ -153,3 +154,42 @@ test("a crashed reply process releases its reservation without advancing the bat
 	expect(f.store.pending(f.id)?.id).toBe(f.pending.id);
 	expect(f.store.acknowledge(f.id, f.pending.id)).toBe(true);
 });
+
+test("a reply retried after losing the accepted response reuses its key across processes", async () => {
+	const accepted = gate();
+	const keys: string[] = [];
+	const f = await fixture({
+		beforeReply: async ({ clientMessageId }) => {
+			keys.push(clientMessageId);
+			if (keys.length === 1) await accepted.wait();
+		},
+	});
+	const first = f.startReply();
+	await accepted.entered;
+	first.child.kill("SIGKILL");
+	await first.child.exited;
+	accepted.release();
+	const [code, , stderr] = await f.startReply().result;
+	expect(code, stderr).toBe(0);
+	expect(keys).toHaveLength(2);
+	expect(keys[1]).toBe(keys[0]);
+	const [otherCode] = await f.startReply("Another reply").result;
+	expect(otherCode).toBe(0);
+	expect(keys[2]).not.toBe(keys[0]);
+	expect(f.store.pending(f.id)?.id).toBe(f.pending.id);
+});
+
+for (const change of ["generation", "message"] as const) {
+	test(`reply rejects a changed ${change} before sending`, async () => {
+		const f = await fixture({});
+		if (change === "generation") f.chats[0].generation = "2026-09-08T00:00:00.000Z";
+		else f.chats[0].messages[0].id = "replacement";
+		const [code, , stderr] = await f.startReply().result;
+		expect(code).not.toBe(0);
+		expect(stderr).toContain("source_changed");
+		expect(f.requests.filter((request) => request.method === "POST" && request.path.endsWith("/messages"))).toEqual(
+			[],
+		);
+		expect(f.store.pending(f.id)?.id).toBe(f.pending.id);
+	});
+}

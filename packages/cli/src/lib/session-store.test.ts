@@ -81,6 +81,59 @@ test("an uncertain submitted batch blocks identity switching without changing th
 	expect(store.receivers.get(first.receiverId).enabled).toBe(true);
 });
 
+test("runtime rotation preserves the identity's prepared batch and checkpoints after fencing its worker", () => {
+	const { store, selection } = fixture();
+	const first = store.select(selection);
+	if (!first.receiverId) throw new Error("Expected receiver");
+	const id = first.receiverId;
+	store.receivers.db.query("INSERT INTO source VALUES (?,?,?,?,?)").run(id, "chat", "generation", "42", 0);
+	store.receivers.db.query("UPDATE receiver SET initial_done=1 WHERE id=?").run(id);
+	store.receivers.db.query("INSERT INTO inbox(id,receiver_id,envelope,phase) VALUES (?,?,?,?)").run(
+		"pending",
+		id,
+		JSON.stringify({
+			id: "pending",
+			receiverId: id,
+			assignmentRevision: first.revision,
+			kind: "messages",
+			batch: { start: "42", end: "43" },
+		}),
+		"prepared",
+	);
+	const worker = store.receivers.acquire(id);
+	const rotated = { ...selection, runtimeId: "rotated" };
+	expect(store.select(rotated).state).toBe("switching");
+	expect(store.receivers.assertWorker(id, worker.owner)).toBe(false);
+	worker.release();
+	const next = store.selectForSetup(rotated);
+	expect(next.initialization).toBeUndefined();
+	expect(next.assignment.receiverId).toBe(id);
+	expect(next.assignment.revision).not.toBe(first.revision);
+	expect(store.receivers.get(id).receiver.runtimeId).toBe("rotated");
+	expect(store.receivers.checkpoints(id)[0].position).toBe("42");
+	expect(store.receivers.pending(id)).toMatchObject({
+		id: "pending",
+		assignmentRevision: next.assignment.revision,
+		batch: { start: "42", end: "43" },
+	});
+	expect(() => store.receivers.assertAssigned(id, first.revision)).toThrow("earlier session assignment");
+	expect(store.select(rotated).receiverId).toBe(id);
+	store.select({ ...selection, identityId: "b", runtimeId: "other", handle: "owner/b" });
+	expect(store.select({ ...selection, runtimeId: "rotated-again" }).receiverId).toBe(id);
+	expect(store.receivers.checkpoints(id)[0].position).toBe("42");
+});
+
+test("runtime rotation refuses an uncertain submitted batch", () => {
+	const { store, selection } = fixture();
+	const first = store.select(selection);
+	if (!first.receiverId) throw new Error("Expected receiver");
+	store.receivers.db
+		.query("INSERT INTO inbox(id,receiver_id,envelope,phase) VALUES (?,?,?,?)")
+		.run("pending", first.receiverId, JSON.stringify({ id: "pending", receiverId: first.receiverId }), "submitting");
+	expect(() => store.select({ ...selection, runtimeId: "rotated" })).toThrow("current identity remains selected");
+	expect(store.get(selection.context.key, selection.serverUrl)).toEqual(first);
+});
+
 test("different contexts and servers keep independent assignments; manual children cannot claim the root receiver", () => {
 	const { store, selection } = fixture();
 	const root = {

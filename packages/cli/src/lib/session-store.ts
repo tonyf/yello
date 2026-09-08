@@ -136,13 +136,28 @@ export class SessionStore {
 			assignment.identityId,
 			assignment.runtimeId,
 		] as const;
-		const old = this.receivers.db
-			.query<{ receiver_id: string }, [string, string, string, string]>(
-				"SELECT receiver_id FROM assignment_receiver WHERE context_key=? AND server_url=? AND identity_id=? AND runtime_id=?",
+		const matches = this.receivers.db
+			.query<{ receiver_id: string }, [string, string, string]>(
+				"SELECT receiver_id FROM assignment_receiver WHERE context_key=? AND server_url=? AND identity_id=?",
 			)
-			.get(...index);
+			.all(assignment.context.key, assignment.serverUrl, assignment.identityId);
+		if (matches.length > 1)
+			throw new CliError(
+				"Multiple delivery journals exist for this identity. Resolve their progress before selecting it.",
+				"identity_switch_pending",
+			);
+		const old = matches[0];
 		if (old) {
 			const { receiver } = this.receivers.get(old.receiver_id);
+			if (receiver.runtimeId !== assignment.runtimeId) {
+				this.receivers.assertNoReply(receiver.id);
+				const pending = this.receivers.pending(receiver.id);
+				if (this.receivers.worker(receiver.id)?.running || (pending && pending.phase !== "prepared"))
+					throw new CliError(
+						"Stop the previous receiver and receive or resolve its pending batch before rotating credentials.",
+						"identity_switch_pending",
+					);
+			}
 			if (endpointKey(receiver.endpoint) !== endpointKey(endpoint) && this.receivers.worker(receiver.id)?.running)
 				throw new CliError(
 					"The previous native endpoint is still connected. Stop its receiver before reconnecting.",
@@ -150,6 +165,7 @@ export class SessionStore {
 				);
 			const updated = {
 				...receiver,
+				runtimeId: assignment.runtimeId,
 				endpoint,
 				handle: assignment.handle,
 				assignment: { contextKey: assignment.context.key, revision: assignment.revision },
@@ -163,6 +179,8 @@ export class SessionStore {
 					"UPDATE inbox SET envelope=json_set(envelope,'$.assignmentRevision',?) WHERE receiver_id=? AND phase='prepared'",
 				)
 				.run(assignment.revision, receiver.id);
+			this.receivers.db.query("DELETE FROM assignment_receiver WHERE receiver_id=?").run(receiver.id);
+			this.receivers.db.query("INSERT INTO assignment_receiver VALUES (?,?,?,?,?)").run(...index, receiver.id);
 			return receiver.id;
 		}
 		const receiver: Receiver = {

@@ -178,7 +178,6 @@ threads. This doesn't establish that full-history reads are obsolete for every t
 Recovery therefore retains the bounded fallback, and focused tests verify that it
 establishes acceptance without acknowledging the event.
 
-
 ## September 8 review fixes
 
 Credential rotation now preserves the same identity's prepared batches and checkpoints.
@@ -191,3 +190,30 @@ entries skipped. After the first-discovery fix, all 55 affected workflow tests p
 with 349 assertions. Typecheck, lint, npm compilation, and standalone compilation passed.
 Five compiled-process tests also passed before the first-discovery fix. These results
 use local fixtures; the live-model and live-server runs above weren't repeated.
+
+
+## Final candidate validation
+
+Candidate `9a76b7de` adds owning-context validation to explicit batch resolution,
+loads worker credentials and endpoints after acquiring the receiver lock, and preserves
+symlinked native configuration files. Targeted regressions cover sibling and absent
+contexts, credential and endpoint rotation at worker startup, and configuration
+symlinks, chains, and cycles. No further feature or compatibility changes were added.
+
+The full CLI suite passed 321 PR tests with three opt-in entries skipped. Typecheck,
+lint, npm compilation, and standalone compilation passed. The native checks below use
+that compiled candidate, fresh local credentials, and a loopback delivery API.
+
+Claude Code 2.1.259 passed idle receipt, four model-issued replies, explicit acknowledgements,
+independent checkpoints, pause/resume catch-up, and reconnection after resuming the
+same session. Reconnection required a new readiness generation.
+
+Codex 0.153.4 passed idle and active-turn receipt, three model-issued replies, explicit
+acknowledgements, pause/resume catch-up, and a fresh readiness generation after worker
+reconnection. The existing native sandbox-denial check also passed with hook rewriting
+observed. The first validation attempt used `agent use` without an explicit resume,
+which preserved the pause as designed. The corrected test uses `delivery resume` and
+passed without further product-code changes.
+
+These runs validate the current native integration against a local fixture. Earlier
+Portless and live-server evidence remains separate; this is not a production deployment test.

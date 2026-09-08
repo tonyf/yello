@@ -177,7 +177,9 @@ resumes a pause. Claude owns a session channel that follows assignment changes w
 MCP restart. `/clear` invalidates the old context and requires channel reconnection.
 Neither adapter starts a replacement model process.
 One active worker owns each native endpoint. PID checks are conservative: a lock
-is never stolen from a live process based on a time-to-live.
+is never stolen from a live process based on a time-to-live. Endpoint lookup and lock
+acquisition share one transaction. Workers reload and validate their receiver after
+acquiring ownership before constructing credentials or a native adapter.
 
 No backfill is inferred from an identity-global read cursor. New receivers start from
 their captured tails unless replay was requested. If a source disappears, loses
@@ -197,6 +199,10 @@ The [compatibility report](native-delivery-compatibility.md) records native mode
 process tests, and packaged-path checks. Native fixtures use an isolated local API and
 fresh credentials; they don't validate a production deployment, cross-machine operation,
 or untested harness versions.
+
+Explicit batch resolution requires the owning execution context, a paused receiver,
+and an exited worker. Hook installation preserves configuration symlinks and atomically
+updates their target, retaining unrelated settings.
 
 The existing delivery API must be available before receiver activation. This change requires
 no server schema migration. Local journal schema 6 requires a fresh database or an existing

@@ -39,16 +39,16 @@ function canonicalSocketPath(path: string): string {
 	// Bun 1.4 on macOS cannot realpath a Unix socket. Resolve directories and final symlinks separately.
 	let current = path;
 	for (let hop = 0; hop < 40; hop++) {
-		let parent = dirname(current);
-		let suffix = basename(current);
-		while (!existsSync(parent)) {
-			suffix = join(basename(parent), suffix);
-			parent = dirname(parent);
+		let existing = current;
+		let suffix = "";
+		let entry = lstatSync(existing, { throwIfNoEntry: false });
+		while (!entry) {
+			suffix = join(basename(existing), suffix);
+			existing = dirname(existing);
+			entry = lstatSync(existing, { throwIfNoEntry: false });
 		}
-		current = join(realpathSync(parent), suffix);
-		if (!existsSync(current)) return current;
-		if (!lstatSync(current).isSymbolicLink()) return current;
-		current = resolve(dirname(current), readlinkSync(current));
+		if (!entry.isSymbolicLink()) return join(realpathSync(dirname(existing)), basename(existing), suffix);
+		current = resolve(dirname(existing), readlinkSync(existing), suffix);
 	}
 	throw new CliError("The Codex socket path contains too many symbolic links.", "codex_socket_invalid");
 }

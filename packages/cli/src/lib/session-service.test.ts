@@ -663,3 +663,26 @@ test("absent socket paths resolve symlinked parents to one endpoint", () => {
 		intendedEndpoint(context, join(root, "missing", "control.sock")),
 	);
 });
+
+test("dangling socket symlinks resolve absolute targets, relative targets, and chains", () => {
+	const root = mkdtempSync("/tmp/yello-dangling-socket-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const context = codexContext("same-task");
+	const target = join(root, "missing", "control.sock");
+	symlinkSync(target, join(root, "absolute.sock"));
+	symlinkSync("missing/control.sock", join(root, "relative.sock"));
+	symlinkSync("relative.sock", join(root, "chain.sock"));
+	symlinkSync("missing", join(root, "directory"), "dir");
+	for (const alias of ["absolute.sock", "relative.sock", "chain.sock", "directory/control.sock"])
+		expect(intendedEndpoint(context, join(root, alias))).toEqual(intendedEndpoint(context, target));
+});
+
+test("socket symlink cycles fail with a bounded error", () => {
+	const root = mkdtempSync("/tmp/yello-cyclic-socket-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	symlinkSync("second.sock", join(root, "first.sock"));
+	symlinkSync("first.sock", join(root, "second.sock"));
+	expect(() => intendedEndpoint(codexContext("same-task"), join(root, "first.sock"))).toThrow(
+		"too many symbolic links",
+	);
+});

@@ -1,6 +1,6 @@
 # Native delivery compatibility report
 
-Validation date: September 7, 2026. Scope: the local session assignment implementation
+Validation date: September 8, 2026. Scope: the local session assignment implementation
 following baseline `3ca3e48c`. These results cover a development build; no package
 has been published or deployed.
 
@@ -26,8 +26,9 @@ access. No test sends a message through a person's Yello account.
 | Claude Code 2.1.259, Bash context hook and native permission denial | Passed | Hook rewriting retained the tool input. Claude's native policy denied the fixture Bash write; no file was created. The hook returned no permission decision. |
 | Claude Code 2.1.259, headless run with MCP connected | Unverified receipt | The MCP transport connected, but the model didn't acknowledge the channel probe. Status never became `ready`. This launch mode isn't covered by the automatic delivery support claim. |
 
-Codex busy-turn delivery is enabled only for the tested `0.153.4` version.
-Other versions use idle delivery. A task ID alone doesn't establish a reachable
+Codex busy-turn delivery uses `0.153.4` as its minimum stable version. Newer stable
+versions use the same protocol path; older or unrecognized versions wait for idle.
+Real-model validation currently covers `0.153.4`, with version-comparison tests covering upgrades. A task ID alone doesn't establish a reachable
 app-server endpoint. Codex multi-agent v2 children and Claude Agent children
 require `--receive manual`; their identities remain independent.
 
@@ -217,3 +218,44 @@ passed without further product-code changes.
 
 These runs validate the current native integration against a local fixture. Earlier
 Portless and live-server evidence remains separate; this is not a production deployment test.
+
+## Receiver hardening validation — September 8, 2026
+
+Candidate `c2274b06` passed 351 PR CLI tests, with three opt-in entries skipped, plus
+28 server delivery tests. Typechecks, CLI lint, the standalone build, and the npm build
+passed. Rebasing onto the latest main changed three onboarding documentation files;
+the tested implementation stayed identical. CI caught an inherited spelling failure in
+that onboarding prose; replacing “walkthrough” with “setup” cleared the local prose gate.
+
+| Boundary | Verified behavior |
+| --- | --- |
+| Authorization cadence | An hour awaiting acknowledgement performs 120 periodic handshakes. New submissions and reoffers still authorize freshly. |
+| Definite rejection and unexpected errors | Terminal Codex RPC rejection restores `prepared`; unknown outcomes retain submission evidence. An engine `TypeError` stops dispatch. Fetch and body-read errors retry. |
+| Process cancellation | Real Codex workers stop during blocked initialize, list, and read RPCs. A paused Claude receiver cancels a blocked HTTP handshake while its MCP channel remains available and resumes delivery. |
+| Assignment storage | Reopening an initialized database doesn't wait for a concurrent writer. A shared read-only assignment connection observes subsequent committed revisions. |
+| Pending status | An acknowledged native connection stays ready while a pending batch pauses stream consumption. An overdue receipt still needs attention. |
+| Stream bounds | Complete and unfinished oversized frames fail; coalesced valid frames and split maximum-size delimiters pass. |
+| Version policy | Stable Codex versions from 0.153.4 onward use active-turn delivery. Older, unknown, and prerelease versions fall back to idle. Later stable versions have protocol tests, not real-model validation. |
+
+The compiled Codex 0.153.4 run passed probe receipt, idle and active-turn delivery, three
+model-issued replies, pause/resume catch-up, and the native sandbox denial check.
+Two Claude Code 2.1.259 sessions passed independent receipts, four model-issued replies,
+pause/resume, and explicit session reconnect with a new verified generation.
+
+A separate native Claude permission run first reproduced the original regression:
+`Bash(git status:*)` failed after hook rewriting. The updated installer adds only:
+
+- `Bash(export CLAUDE_CODE_SESSION_ID=*)`
+- `Bash(export YELLO_NATIVE_CONTEXT=*)`
+- `Bash(unset CODEX_THREAD_ID YELLO_AGENT_SESSION)`
+
+After installation, the native test passed `git status` and a fixture command allowed by
+an explicit prefix rule. An explicit deny rule still blocked that same fixture command
+with a different argument, and an unapproved write remained blocked. The hook continues
+to omit `permissionDecision`; it doesn't grant blanket Bash approval.
+[Claude permission matching](https://code.claude.com/docs/en/permissions#bash)
+
+Current [Claude environment documentation](https://code.claude.com/docs/en/env-vars)
+lists `CLAUDE_CODE_SESSION_ID` for Bash, hooks, and stdio MCP servers. Its value in an MCP
+process remains tied to startup, so `/clear` still requires reconnecting the channel.
+The channel now reports that it must be started by Claude Code when that value is missing.

@@ -210,12 +210,14 @@ yello agent status
 Review and trust Codex hooks in `/hooks`. Codex requires its running app-server control
 socket. Claude returns a configuration file and the exact command to resume the same
 session with its channel enabled. Start or resume the native session to load its hooks.
-Channel availability depends on native version and organization policy.
+Channel availability depends on native version and organization policy. Claude installation
+adds three narrow rules for the hook's environment setup; existing Bash command rules still apply.
 
 Selection returns before receipt verification. A native probe must be acknowledged
 before status becomes `ready`. An open transport or completed model turn doesn't prove
-receipt. Supported contexts are Codex 0.153.4 main tasks and interactive Claude Code
-2.1.259 main sessions on the tested macOS setup. Native children require explicit
+receipt. Real-model validation covers Codex 0.153.4 main tasks and interactive Claude Code
+2.1.259 main sessions on macOS. Stable Codex versions at or above 0.153.4 use active-turn
+delivery; older or unrecognized versions wait for idle. Native children require explicit
 `--receive manual`; select an identity in each child.
 
 Every enabled receiver gets incoming messages from all chats for the selected identity,

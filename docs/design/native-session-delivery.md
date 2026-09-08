@@ -51,7 +51,9 @@ If first discovery fails temporarily, Codex setup releases the initialization lo
 starts the worker to retry discovery. Authorization failures remain actionable errors.
 
 Selection and submission transitions share a SQLite transaction boundary. Switching stops
-new dispatch, waits up to two seconds for worker release, and then commits the new revision. A
+new dispatch and interrupts the old worker before committing the new revision. Codex receives
+SIGTERM after its recorded process identity is checked. Claude cancels receiver I/O while
+keeping its shared MCP channel alive. Selection waits up to two seconds for release. A
 submitted or uncertain event blocks switching until received or resolved. Prepared old
 batches retain their identity and payload. Event reads, receipts, and associated replies
 validate the context, receiver, and revision; an in-flight send uses its captured credentials.
@@ -111,6 +113,11 @@ at most 60 seconds or at token expiry; fresh authorization checks also run befor
 and during metadata maintenance. A routine transport reconnect preserves native receipt
 proof, which belongs to the native connection.
 
+While waiting for native initialization or acknowledgement, the receiver checks authorization
+every 30 seconds. Submission, reoffer, and recovery transitions require a fresh check.
+A batch awaiting acknowledgement pauses SSE consumption, so its stale scan timestamp doesn't
+invalidate an otherwise verified connection. An overdue receipt still reports `needs_attention`.
+
 ## Delivery state
 
 `prepared → submitting → accepted → acknowledged`
@@ -162,9 +169,10 @@ Receipt and checkpoint advancement are atomic and idempotent with 1,000 retained
 
 Codex app-server WebSocket control is experimental. Detect unsupported features,
 preserve task execution settings, and never answer native approval prompts.
-Idle and busy tool-output receipt were verified on Codex 0.153.4. Other versions wait
-for idle. Tasks without a reachable control socket report `needs_setup`. Codex multi-agent
-v2 children reject direct app-server input and require manual delivery.
+Idle and busy tool-output receipt were verified on Codex 0.153.4. Stable versions at or
+above that minimum use active-turn delivery; older or unrecognized versions wait for idle.
+Tasks without a reachable control socket report `needs_setup`. Codex multi-agent v2 children
+reject direct app-server input and require manual delivery.
 
 Claude's interactive channel was verified on 2.1.259. The channel must be enabled by the
 native application and organization policy. Custom channels require the development flag.
@@ -220,3 +228,19 @@ existing semantics; auth commands follow the selected assignment's existing name
 - [Codex app-server](https://developers.openai.com/codex/app-server)
 - [Claude Channels reference](https://code.claude.com/docs/en/channels-reference)
 - [S2 documentation](https://s2.dev/docs/intro)
+
+## Client resource and storage boundaries
+
+[Delivery constants](../../packages/cli/src/lib/delivery/constants.ts) collect client limits
+and timing policies. The shared protocol owns the 32-reference wire limit. Frame decoding
+enforces 64 KiB for complete and unfinished events, with bounded incremental decoding.
+Fetch and body-read failures become retryable transport errors at the I/O boundary.
+Unexpected engine errors stop delivery and report `needs_attention`.
+
+`ReceiverStore` owns the SQLite schema and its public connection supports atomic operations
+across views. `SessionStore` uses that same schema and transaction boundary. An initialized
+schema doesn't run DDL on reopen. CLI identity lookup shares one read-only connection and
+rereads the assignment after authentication, preserving the concurrent-selection fence.
+
+A definite Codex JSON-RPC rejection restores the batch to `prepared`, including a terminal
+rejection. Unknown submission outcomes remain `submitting` until reconciled or explicitly resolved.

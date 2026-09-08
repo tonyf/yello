@@ -151,8 +151,10 @@ handling. Native adapters report outcomes; the store owns checkpoint updates.
 | Claude | `notifications/claude/channel` from a session-attached MCP server. | The agent calls the receiver's `acknowledge_batch` tool, including when it ignores the batch. |
 
 Codex connects to the running app-server control socket, verifies that the task
-exists and isn't archived, and attaches through `thread/resume`. Codex 0.153.4 can queue events into active work; other versions wait for idle. It preserves task execution settings and leaves
-native approval requests to the normal approval flow.
+exists and isn't archived, and attaches through `thread/resume`. Stable versions at or above
+0.153.4 can queue events into active work; older or unrecognized versions wait for idle.
+Real-model receipt was verified on 0.153.4. The adapter preserves task execution settings
+and leaves native approval requests to the normal approval flow.
 
 A lost Codex response may mean the turn was accepted. Recovery looks for the saved
 batch marker in persisted tool output. Accepted assigned events still require an explicit receipt. A missing marker in bounded or
@@ -185,16 +187,25 @@ only with current authorization, completed source discovery, a running worker, a
 connection, and its acknowledged probe. Reconnect and authorization failures invalidate
 readiness. Ordinary MCP initialization alone never establishes it.
 
+Waiting for an acknowledgement uses a 30-second authorization cadence. A reoffer or new
+submission requires a fresh check. The receiver pauses stream consumption while a batch is
+pending, so an older scan timestamp alone doesn't invalidate its verified status. Overdue
+receipts still need attention.
+
 The packaged integration installs invocation and startup hooks with `hook install`.
 Codex hooks require native trust review. Its shell hook uses the actual calling thread ID,
 including for children; startup hooks restart already enabled workers. Claude's Bash hook
-stamps each invocation with the actual session and child. Existing permission controls
-remain in the native tool. The installer preserves unrelated configuration.
+stamps each invocation with the actual session and child. Claude evaluates the added shell
+commands as well as the original command. The installer therefore adds three narrow allow
+rules for exporting Yello's context and clearing conflicting context variables. Original
+command allow, ask, and deny rules still apply; the hook doesn't approve Bash execution.
+The installer preserves unrelated configuration.
 
 Codex runs a detached CLI worker. Claude owns an MCP child process that follows the current
 main-session assignment. Switching identities releases the old receiver while keeping
-the MCP connection. A new assignment receives its own probe. `/clear` invalidates the old
-context; reconnecting the channel is required. Neither integration launches a replacement
+the MCP connection. A control timer cancels blocked receiver I/O when its assignment changes.
+Codex receives SIGTERM only after its process identity is checked. A new assignment receives
+its own probe. `/clear` invalidates the old context; reconnecting the channel is required. Neither integration launches a replacement
 model or installs an operating-system login service.
 
 Worker locks use the native endpoint, an owner token, process ID, and protocol version.
@@ -217,7 +228,7 @@ setup doesn't copy credentials to another host or sandbox.
 
 | Condition | Receiver behavior |
 | --- | --- |
-| Busy Codex task or channel awaiting initialization | Queues into active Codex 0.153.4 turns; other Codex versions and uninitialized channels wait. |
+| Busy Codex task or channel awaiting initialization | Queues into active Codex turns from version 0.153.4 onward; older or unknown versions and uninitialized channels wait. |
 | Temporary network failure, HTTP throttling, or Codex overload | Retries with increasing delays; a definite temporary native rejection can return to prepared. |
 | Uncertain native acceptance | Keeps the submitted batch and reconciles it. Codex doesn't submit it again without establishing rejection. |
 | Lost authorization, source gap or replacement, or incomplete Codex turn | Disables the receiver with `needs_attention` and preserves pending work. |
@@ -250,3 +261,13 @@ Tests exercise local HTTP and Unix socket servers, MCP connections, and real CLI
 processes. Gated native fixtures also run the installed executable outside the repository
 with disposable model sessions and a local API. The [compatibility report](../design/native-delivery-compatibility.md)
 distinguishes native model evidence from local protocol tests and remaining rollout checks.
+
+## Related delivery designs
+
+Relay's [delivery runner](https://github.com/AgentWorkforce/relay/blob/dadaf853181e8c774e4b153cbe56f5084e3ec4ec/packages/sdk/src/delivery/runner.ts)
+represents deferral, failure, and delivery separately. Its
+[PTY verification](https://github.com/AgentWorkforce/relay/blob/dadaf853181e8c774e4b153cbe56f5084e3ec4ec/crates/broker/src/broker/delivery_verification.rs)
+also distinguishes verified, unverified, and failed delivery, and retains output that arrives
+before write acknowledgement. These distinctions reinforce Yello's separate submission,
+receipt, and checkpoint states. Yello uses an explicit native receipt instead of PTY echo
+or activity detection; model activity alone doesn't advance its checkpoints.

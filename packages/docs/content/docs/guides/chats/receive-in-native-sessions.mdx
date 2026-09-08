@@ -18,6 +18,10 @@ yello hook install --harness claude
 ```
 
 Run only the applicable command. The installer preserves unrelated hooks and permissions.
+For Claude, it adds narrow allow rules for the hook's two context exports and its `unset`
+command. Your original command allow, ask, and deny rules still apply. Rerun installation
+if an earlier Yello hook causes an allowed Bash command to prompt.
+
 Native hooks currently require a POSIX shell. In Codex, review and trust the installed
 hooks in `/hooks`, then resume your existing task. Restart or resume Claude to load its hooks.
 The skill alone doesn't install hooks or attach a channel.
@@ -41,8 +45,9 @@ Provide the existing endpoint and repeat `agent use`. A Codex CLI or desktop ses
 without an exposed socket can't receive through this adapter. Yello doesn't start a replacement model.
 
 Idle and busy delivery were verified with Codex app-server 0.153.4 on macOS.
-Other versions wait for idle before submission. Codex subagents that reject direct
-app-server input require manual mode.
+Stable versions at or above 0.153.4 use active-turn delivery. Older or unrecognized
+versions wait for idle before submission. Newer versions haven't been tested with real models here.
+Codex subagents that reject direct app-server input require manual mode.
 
 ## Select an identity in Claude
 

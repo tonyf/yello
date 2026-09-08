@@ -269,7 +269,7 @@ function deliveryState(
 	const { state, worker, connection } = evidence;
 	if (state?.status.state === "needs_attention" || state?.status.state === "needs_setup") return state.status.state;
 	if (!worker?.running) return "offline";
-	if (!connection?.active) return "connecting";
+	if (!connection?.active || state?.status.state === "retrying") return "connecting";
 	if (
 		assignment.state === "active" &&
 		state?.enabled &&

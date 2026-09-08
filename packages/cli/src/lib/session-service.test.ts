@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createNativeFixture } from "../../e2e/native-fixture";
 import { ReceiverEngine } from "./delivery/engine";
+import { DeliveryFailure } from "./delivery/errors";
 import type { DeliveryClient, NativeAdapter } from "./delivery/types";
 import { codexContext } from "./session-context";
 import { intendedEndpoint } from "./session-service";
@@ -471,6 +472,51 @@ test("review: a validated heartbeat keeps a verified receiver ready after its in
 	expect(f.store.recordStreamEvent(id, owner.owner, { type: "heartbeat" }, Date.now())).toBe(true);
 	const status = await f.run(["agent", "status"]);
 	expect(status.result.data.delivery.state).toBe("ready");
+});
+
+// Review r3953777043: native receipt proof survives a transport retry, but stream readiness does not.
+test.each(["delivery_reconnect", "delivery_disconnected"])("agent status is not ready during %s", async (code) => {
+	const f = await fixture();
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", join(f.root, "absent.sock")]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = selected.result.data.delivery.receiverId as string;
+	const owner = f.store.acquire(id);
+	cleanup.push(owner.release);
+	f.store.initialized(id, Date.now());
+	f.store.connected(id, "live", Date.now());
+	f.store.ensureProbe(id);
+	const probe = f.store.pending(id);
+	if (!probe) throw new Error("Expected readiness probe");
+	f.store.transition(id, probe.id, "submitting");
+	f.store.acknowledge(id, probe.id);
+	const client: DeliveryClient = {
+		check: async () => {},
+		close() {},
+		async *subscribe() {
+			yield { type: "heartbeat" };
+			throw new DeliveryFailure("Reconnect stream", code, "retry");
+		},
+	};
+	const adapter: NativeAdapter = {
+		connectionGeneration: "live",
+		ready: async () => true,
+		submit: async () => {
+			throw new Error("No pending delivery expected");
+		},
+		reconcile: async () => ({ status: "unknown" }),
+		close: async () => {},
+	};
+	const engine = new ReceiverEngine(f.store, id, owner.owner, client, adapter);
+	cleanup.push(() => engine.close());
+	await engine.tick();
+	expect((await f.run(["agent", "status"])).result.data.delivery.state).toBe("ready");
+	await engine.tick();
+	expect(f.store.get(id).status.state).toBe("retrying");
+	expect(f.store.connection(id)).toMatchObject({ active: true });
+	expect(f.store.connection(id)?.verifiedAt).toBeTruthy();
+	expect((await f.run(["agent", "status"])).result.data.delivery.state).toBe("connecting");
+	f.store.recordStreamEvent(id, owner.owner, { type: "heartbeat" }, Date.now());
+	expect((await f.run(["agent", "status"])).result.data.delivery.state).toBe("ready");
 });
 
 // Review r3953355393: handles may change while the stable identity/runtime pair stays the same.

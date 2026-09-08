@@ -15,8 +15,6 @@ type HookInput = {
 	hook_event_name?: string;
 	session_id?: string;
 	agent_id?: string;
-	tool_name?: string;
-	tool_input?: Record<string, unknown>;
 	stop_hook_active?: boolean;
 };
 
@@ -26,15 +24,13 @@ export function nativeHarness(value: string): Harness {
 }
 
 /**
- * Hook layout per harness. Both harnesses expose the session ID to shell commands themselves, so only Claude
- * subagents need a stamp: their Bash commands share the main session's environment. The stamp is one
- * `export` line, and the installer allows exactly that line so existing Bash permission rules keep matching.
+ * Hook layout. Both harnesses expose the session ID to shell commands themselves, and subagents act as their
+ * parent, so no tool call is ever rewritten and no permission rule is needed.
  */
 const EVENTS: Record<Harness, string[]> = {
 	codex: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"],
-	claude: ["SessionStart", "SubagentStart", "PreToolUse", "UserPromptSubmit", "Stop"],
+	claude: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"],
 };
-export const CLAUDE_STAMP_RULE = "Bash(export YELLO_NATIVE_CONTEXT=*)";
 
 export function defaultConfigPath(harness: Harness) {
 	return harness === "codex"
@@ -105,13 +101,6 @@ export function installNative(harness: Harness, configPath?: string) {
 			{ ...(event === "PreToolUse" ? { matcher: "Bash" } : {}), hooks: [{ type: "command", command, timeout: 10 }] },
 		];
 	const next: Configuration = { ...config, hooks };
-	if (harness === "claude") {
-		const allow = config.permissions?.allow ?? [];
-		next.permissions = {
-			...config.permissions,
-			allow: allow.includes(CLAUDE_STAMP_RULE) ? allow : [...allow, CLAUDE_STAMP_RULE],
-		};
-	}
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	const temp = `${path}.${crypto.randomUUID()}.tmp`;
 	writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, flag: "wx" });
@@ -128,38 +117,17 @@ export function installNative(harness: Harness, configPath?: string) {
 	};
 }
 
-/** Claude subagent Bash calls are stamped; everything else passes through untouched. */
-export function contextHook(harness: Harness, input: HookInput) {
-	if (harness !== "claude" || input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash" || !input.agent_id)
-		return {};
-	if (typeof input.tool_input?.command !== "string")
-		throw new CliError("Native Bash hook is missing its command.", "invalid_hook_input");
-	const context = claudeContext(requireNativeId(input.session_id), requireNativeId(input.agent_id));
-	return {
-		hookSpecificOutput: {
-			hookEventName: "PreToolUse",
-			updatedInput: {
-				...input.tool_input,
-				command: `export YELLO_NATIVE_CONTEXT=${shellQuote(context.key)}\n${input.tool_input.command}`,
-			},
-		},
-	};
-}
-
 function hookContext(harness: Harness, input: HookInput) {
 	const sessionId = requireNativeId(input.session_id);
-	if (harness === "claude")
-		return claudeContext(sessionId, input.agent_id ? requireNativeId(input.agent_id) : undefined);
+	if (harness === "claude") return claudeContext(sessionId);
 	return codexContext(input.hook_event_name === "SubagentStart" ? requireNativeId(input.agent_id) : sessionId);
 }
 
-function registerChild(sessions: SessionStore, harness: Harness, input: HookInput, contextKey: string) {
-	const sessionId = requireNativeId(input.session_id);
-	sessions.registerNativeChild(
-		contextKey,
-		harness === "claude" ? claudeContext(sessionId).key : codexContext(sessionId).key,
-	);
-	return `Yello context ${contextKey} is a native child and is unassigned. It cannot be woken automatically; select an identity with yello agent use <owner/agent> --receive manual if this subagent needs one.`;
+/** Claude subagents share the main session; Codex subagents are threads of their own. Neither is registered. */
+function subagentContext(harness: Harness, contextKey: string) {
+	if (harness === "claude")
+		return `Yello context ${contextKey} is shared with this subagent: yello commands act as the main session's identity, and only the main session receives messages.`;
+	return `Yello context ${contextKey} belongs to this Codex subagent thread and is unassigned. Select existing authorized credentials with yello agent use <owner/agent> if it needs one; messages arrive at its turn boundaries.`;
 }
 
 /** Claude reuses one process across /clear; the receiver of the session that ended is told why it is idle. */
@@ -179,12 +147,13 @@ async function resumeCodexWorker(sessions: SessionStore, assignment: SessionAssi
 	if (assignment.state !== "active" || assignment.preference !== "auto" || !assignment.receiverId) return;
 	const state = sessions.receivers.get(assignment.receiverId);
 	const socketPath = state.receiver.endpoint.harness === "codex" ? state.receiver.endpoint.socketPath : undefined;
-	if (!state.enabled || !socketPath || !existsSync(socketPath)) return;
+	if (!state.enabled || !socketPath || !existsSync(socketPath) || state.status.code === "codex_push_unsupported")
+		return;
 	if (!sessions.receivers.worker(assignment.receiverId)?.running) await startCodexWorker(assignment.receiverId);
 }
 
 async function lifecycle(sessions: SessionStore, harness: Harness, input: HookInput, contextKey: string) {
-	if (input.hook_event_name === "SubagentStart") return registerChild(sessions, harness, input, contextKey);
+	if (input.hook_event_name === "SubagentStart") return subagentContext(harness, contextKey);
 	if (harness === "claude") registerClaudeSession(sessions, contextKey);
 	const assignment = sessions.get(contextKey, getServerUrl());
 	if (assignment) await resumeCodexWorker(sessions, assignment);
@@ -195,6 +164,8 @@ async function lifecycle(sessions: SessionStore, harness: Harness, input: HookIn
 
 async function boundary(sessions: SessionStore, harness: Harness, input: HookInput, event: BoundaryEvent) {
 	const context = hookContext(harness, input);
+	// A Claude subagent shares the main session's context, but only the main session's turns carry events.
+	if (harness === "claude" && input.agent_id) return {};
 	const eligible = eligibleReceiver(sessions, context, getServerUrl());
 	if (!eligible) return {};
 	const store = sessions.receivers;
@@ -224,7 +195,6 @@ async function boundary(sessions: SessionStore, harness: Harness, input: HookInp
 
 export async function nativeHook(harness: Harness, input: HookInput) {
 	const event = input.hook_event_name;
-	if (event === "PreToolUse") return contextHook(harness, input);
 	if (event !== "SessionStart" && event !== "SubagentStart" && event !== "UserPromptSubmit" && event !== "Stop")
 		return {};
 	const sessions = openSessions();

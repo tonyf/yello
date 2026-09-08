@@ -3,7 +3,7 @@ import { DeliveryDatabase, databasePath } from "./delivery/database";
 import { ReceiverStore } from "./delivery/receiver-store";
 import { type Endpoint, endpointKey, type Receiver } from "./delivery/types";
 import { CliError } from "./json-output";
-import { type SessionContext, supportsAutomaticDelivery } from "./session-context";
+import type { SessionContext } from "./session-context";
 import type { ReceivePreference, SessionAssignment } from "./session-types";
 
 export type Selection = {
@@ -93,7 +93,7 @@ export class SessionStore {
 				"The native endpoint must belong to the exact calling context. Use --receive manual when unsupported.",
 				"receiver_session_mismatch",
 			);
-		if (preference === "auto" && (!selection.endpoint || this.isNativeChild(selection.context.key)))
+		if (preference === "auto" && !selection.endpoint)
 			throw new CliError(
 				"This context has no native delivery target. Use --receive manual.",
 				"delivery_unsupported",
@@ -214,17 +214,10 @@ export class SessionStore {
 		const current = this.nativeSession(harnessPid);
 		return current === null || current === contextKey;
 	}
-	registerNativeChild(contextKey: string, parentContextKey: string) {
-		this.db.query("INSERT OR REPLACE INTO native_child VALUES (?,?)").run(contextKey, parentContextKey);
-	}
-	isNativeChild(contextKey: string) {
-		return !!this.db.query("SELECT 1 FROM native_child WHERE context_key=?").get(contextKey);
-	}
 }
 
 export function endpointMatches(context: SessionContext, endpoint: Endpoint) {
 	return (
-		supportsAutomaticDelivery(context) &&
 		context.harness !== "standalone" &&
 		endpoint.harness === context.harness &&
 		(endpoint.harness === "codex" ? endpoint.threadId : endpoint.sessionId) === context.sessionId

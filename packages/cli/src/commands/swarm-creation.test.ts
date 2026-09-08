@@ -219,7 +219,6 @@ async function fixture(
 				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_NATIVE_CONTEXT: "",
 				YELLO_AGENT_SESSION: session,
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: serverUrl,

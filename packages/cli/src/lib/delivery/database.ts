@@ -44,7 +44,6 @@ CREATE TABLE assignment_receiver (
   context_key TEXT NOT NULL, server_url TEXT NOT NULL, identity_id TEXT NOT NULL,
   receiver_id TEXT NOT NULL REFERENCES receiver(id), PRIMARY KEY(context_key, server_url, identity_id));
 CREATE TABLE native_session (harness_pid INTEGER PRIMARY KEY, context_key TEXT NOT NULL);
-CREATE TABLE native_child (context_key TEXT PRIMARY KEY, parent_context_key TEXT NOT NULL);
 PRAGMA user_version=${SCHEMA_VERSION};`;
 
 /**

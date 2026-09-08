@@ -89,6 +89,11 @@ export async function serveReceiver(store: ReceiverStore, id: string) {
 		// A lost lock means another worker now serves this endpoint; leave quietly.
 		await runReceiver(engine, () => store.get(id).enabled && store.ownsWorker(id, lock.owner), abort.signal);
 	} catch (error) {
+		if (error instanceof DeliveryFailure && error.code === "delivery_unsupported") {
+			// A Codex subagent thread cannot accept pushed input; hooks keep serving it at turn boundaries.
+			store.status(id, { state: "idle", code: "codex_push_unsupported", message: error.message });
+			return;
+		}
 		const status = { state: "needs_attention", message: failureMessage(error) };
 		if (disposition(error) === "stop") store.disable(id, status);
 		else store.status(id, status);

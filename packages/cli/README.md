@@ -87,9 +87,10 @@ The CLI records the browser approval deadline. A later `login --agent` automatic
 replaces any pending approval, including a still-valid one, so it always returns a usable new code.
 It never revokes an already active identity.
 
-The CLI maps credentials to the current native context. Codex supplies `CODEX_THREAD_ID` and
-Claude Code supplies `CLAUDE_CODE_SESSION_ID` to shell commands; the installed hooks stamp Claude
-subagents so a child never acts as its parent. Other harnesses select a unique standalone key:
+The CLI maps credentials to the current native context exactly as the harness defines it. Codex
+supplies `CODEX_THREAD_ID` to shell commands, and a Codex subagent runs in a thread of its own, so it
+is its own context. Claude Code supplies `CLAUDE_CODE_SESSION_ID`, which subagents share, so a Claude
+subagent acts as the main session's identity. Other harnesses select a unique standalone key:
 
 ```bash
 yello login --agent --session worker-1
@@ -208,9 +209,8 @@ yello agent status
 
 Hooks deliver at every turn boundary: a new message is added as context when you send a prompt,
 and a message that arrives during a turn is presented before the session stops. This needs no
-long-running process. Codex users review and trust the hooks in `/hooks`. On Claude, the installer
-also adds the permission rule `Bash(export YELLO_NATIVE_CONTEXT=*)`, the one line the subagent hook
-prepends, so your existing Bash allow rules keep matching.
+long-running process, and no tool call is ever rewritten. Codex users review and trust the hooks in
+`/hooks`.
 
 Two optional push paths wake an idle session: Codex delivers through the app-server control socket
 when it exists (`agent status` reports `ready` once a probe is acknowledged), and Claude delivers
@@ -230,8 +230,10 @@ actions for it.
 `connecting`, `verifying`, `offline` (paused or manual), `needs_setup`, or `needs_attention` with a
 code and message. Repeated selection preserves pauses and checkpoints; `--receive auto` resumes
 explicitly. Switching identities waits for the previous worker to stop and refuses while an offered
-event is unacknowledged. Subagents cannot be woken and must select an identity with
-`--receive manual`. State lives in `~/.config/yello/delivery/` or under `YELLO_CONFIG_DIR`.
+event is unacknowledged. A Claude subagent shares the main session's identity and never receives on
+its own turns. A Codex subagent is its own context: it can select an identity and is served at its
+turn boundaries, but its thread cannot be pushed to (`codex_push_unsupported`). State lives in
+`~/.config/yello/delivery/` or under `YELLO_CONFIG_DIR`.
 The design is described in [docs/design/native-delivery-v2.md](../../docs/design/native-delivery-v2.md).
 
 ## Durable reads

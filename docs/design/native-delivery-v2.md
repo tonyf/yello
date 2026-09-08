@@ -38,17 +38,18 @@ never expose the handle. All limits and cadences live in `delivery/constants.ts`
 
 | Environment | Context key |
 | --- | --- |
-| `YELLO_NATIVE_CONTEXT` (stamped by the Claude subagent hook) | as stamped |
 | `CODEX_THREAD_ID` | `codex:<thread>` |
 | `CLAUDE_CODE_SESSION_ID` | `claude:<session>:main` |
 | `YELLO_AGENT_SESSION` (standalone harnesses) | `explicit:<key>` |
 
 Both harnesses set their session variable for shell commands (verified on Codex 0.153 and Claude Code
-2.1.259; neither documents it). Claude subagent Bash commands share the main session's variables, so
-the installed `PreToolUse` hook prepends one `export YELLO_NATIVE_CONTEXT=…` line to subagent commands
-only. The installer also adds the permission rule `Bash(export YELLO_NATIVE_CONTEXT=*)` so existing
-Bash allow rules keep matching; rewriting every command without that rule makes Claude prompt for
-each one. `YELLO_AGENT_SESSION` inside a native context is an error, never a silent choice.
+2.1.259; neither documents it). Contexts follow the harness exactly and the CLI adds no mapping and
+rewrites no tool call. A Claude subagent shares the main session's variable, so it is the same context
+and identity; its own turn boundaries never carry events, only the main session's do. A Codex subagent
+runs in a thread of its own, so it is its own context: it can select an identity and is served at its
+turn boundaries, but the app server refuses direct input to such threads, so its worker steps aside
+with `codex_push_unsupported` and no push path is attempted again. `YELLO_AGENT_SESSION` inside a native
+context is an error, never a silent choice.
 
 ## Queue and receipt model
 
@@ -119,7 +120,7 @@ is never mistaken for the original holder and abandoned locks are reclaimed with
 ## What v2 removed from v1
 
 - Per-second server handshakes while awaiting receipt.
-- Rewriting every Claude Bash command.
+- Rewriting any Claude Bash command, and any notion of a child context mapped to its parent.
 - The `submitting` phase and native-history reconciliation; redelivery is bounded and contractual.
 - A hard-coded app-server version string.
 - Schema work on every database open; commands read assignments through a read-only handle.

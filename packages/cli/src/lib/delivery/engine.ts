@@ -138,6 +138,7 @@ export class ReceiverEngine {
 	private failed(error: unknown) {
 		this.close();
 		this.lastState = undefined;
+		if (error instanceof DeliveryFailure && error.code === "delivery_unsupported") throw error; // the worker steps aside
 		if (!this.store.ownsWorker(this.receiverId, this.owner)) return TICK_IDLE_MS;
 		const code = failureCode(error);
 		const message = failureMessage(error);

@@ -142,6 +142,23 @@ describe("eligibleReceiver", () => {
 		expect(eligibleReceiver(f.sessions, f.context, serverUrl)).toBeNull();
 	});
 
+	test("a Codex subagent thread is served at its own boundaries only, also after its push path was refused", () => {
+		const subagent = codexContext("thread-sub");
+		const f = fixture({
+			context: subagent,
+			endpoint: { harness: "codex", threadId: "thread-sub", socketPath: join(tmpdir(), "control.sock") },
+		});
+		expect(eligibleReceiver(f.sessions, subagent, serverUrl)?.receiverId).toBe(f.id);
+		expect(eligibleReceiver(f.sessions, codexContext("thread-a"), serverUrl)).toBeNull();
+		// The worker stepped aside because the app server refuses pushed input; the receiver stays enabled and
+		// hooks keep offering at the thread's turn boundaries.
+		f.store.status(f.id, { state: "idle", code: "codex_push_unsupported", message: "refused" });
+		expect(f.store.get(f.id).enabled).toBe(true);
+		expect(eligibleReceiver(f.sessions, subagent, serverUrl)?.receiverId).toBe(f.id);
+		expect(offerAtBoundary(f.store, f.id, "UserPromptSubmit", false, START)).not.toBeNull();
+		expect(f.status()).toEqual({ state: "awaiting_receipt" });
+	});
+
 	test("a Claude context is served only while its main session is current for the harness PID", () => {
 		setEnv("CLAUDE_PID", "4242");
 		const context = claudeContext("session-1");

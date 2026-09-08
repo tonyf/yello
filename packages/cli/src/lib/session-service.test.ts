@@ -16,11 +16,11 @@ import type { DeliveryBatch } from "@yellobook/server/delivery-protocol";
 import { fixtureDeliveryStream } from "../../e2e/delivery-stream-fixture";
 import { FileAgentStorage } from "./agent-storage";
 import { writeAssignment } from "./delivery/assignments";
-import { CATCH_UP_IDLE_MS, CATCH_UP_MAX_MS } from "./delivery/constants";
+import { CATCH_UP_IDLE_MS, CATCH_UP_MAX_MS, WORKER_START_WAIT_MS } from "./delivery/constants";
 import { installNative } from "./native-integration";
 import { requireAgentRuntime } from "./runtime";
 import { assignedAuthTarget } from "./session-auth";
-import { claudeContext, codexContext, resolveSessionContext } from "./session-context";
+import { claudeContext, codexContext, resolveSessionContext, supportsAutomaticDelivery } from "./session-context";
 import { changeReceiverPreference, intendedEndpoint, receivePreference, sessionStatus } from "./session-service";
 import { openSessions } from "./session-store";
 
@@ -38,7 +38,6 @@ const ENVIRONMENT = [
 	"YELLO_SERVER_URL",
 	"YELLO_SENTRY_DSN",
 	"YELLO_AGENT_SESSION",
-	"YELLO_NATIVE_CONTEXT",
 	"CODEX_THREAD_ID",
 	"CODEX_HOME",
 	"CLAUDE_CODE_SESSION_ID",
@@ -267,7 +266,6 @@ async function createFixture(options: FixtureOptions = {}) {
 		YELLO_SERVER_URL: serverUrl,
 		YELLO_SENTRY_DSN: "",
 		YELLO_AGENT_SESSION: "",
-		YELLO_NATIVE_CONTEXT: "",
 		CODEX_THREAD_ID: "",
 		CLAUDE_CODE_SESSION_ID: "",
 		CLAUDE_PID: "",
@@ -359,18 +357,26 @@ test("receivePreference accepts the three modes and rejects anything else", () =
 	expect(() => receivePreference("sometimes")).toThrow("Use --receive auto, paused, or manual.");
 });
 
-test("intendedEndpoint follows the context: Claude main sessions, Codex tasks, and nothing for children or standalone", () => {
+test("intendedEndpoint follows the context: every Codex thread and Claude session has one, standalone contexts none", () => {
 	const root = mkdtempSync(join(tmpdir(), "yello-endpoint-"));
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
 	useEnvironment({ CODEX_HOME: root });
 	expect(intendedEndpoint(claudeContext("main"))).toEqual({ harness: "claude", sessionId: "main" });
-	expect(intendedEndpoint(claudeContext("main", "child"))).toBeUndefined();
 	expect(intendedEndpoint(resolveSessionContext("standalone"))).toBeUndefined();
-	expect(intendedEndpoint(codexContext("task"))).toEqual({
+	expect(intendedEndpoint(resolveSessionContext(undefined, { YELLO_AGENT_SESSION: "worker-1" }))).toBeUndefined();
+	const socketPath = join(realpathSync(root), "app-server-control", "app-server-control.sock");
+	expect(intendedEndpoint(codexContext("task"))).toEqual({ harness: "codex", threadId: "task", socketPath });
+	// A Codex subagent runs in a thread of its own, so it is a context with an endpoint of its own; a Claude
+	// subagent shares the main session's variable, so it resolves to the main session's context and endpoint.
+	expect(intendedEndpoint(codexContext("subagent-task"))).toEqual({
 		harness: "codex",
-		threadId: "task",
-		socketPath: join(realpathSync(root), "app-server-control", "app-server-control.sock"),
+		threadId: "subagent-task",
+		socketPath,
 	});
+	expect(resolveSessionContext(undefined, { CLAUDE_CODE_SESSION_ID: "main" })).toEqual(claudeContext("main"));
+	for (const context of [claudeContext("main"), codexContext("task"), codexContext("subagent-task")])
+		expect(supportsAutomaticDelivery(context)).toBe(true);
+	expect(supportsAutomaticDelivery(resolveSessionContext("standalone"))).toBe(false);
 	expect(() => intendedEndpoint(codexContext("task"), "relative/control.sock")).toThrow("absolute path");
 });
 
@@ -877,31 +883,163 @@ test("a receiver that belongs to another context is refused", async () => {
 	await expect(changeReceiverPreference(id, "paused")).rejects.toMatchObject({ code: "assignment_changed" });
 });
 
-test("Codex children and Claude subagents cannot receive automatically", async () => {
+async function until(check: () => boolean, timeoutMs = 8000) {
+	const deadline = Date.now() + timeoutMs;
+	while (!check() && Date.now() < deadline) await Bun.sleep(25);
+	expect(check()).toBe(true);
+}
+
+/**
+ * A fake Codex app server on a Unix socket serving one task that refuses direct input, the shape of a
+ * subagent thread. `thread/list` shows a plain task so a worker connects; `thread/read` reveals the refusal.
+ */
+function subagentAppServer(threadId: string) {
+	// Unix socket paths are limited to about 100 bytes, so the socket lives in the OS temp directory.
+	const directory = mkdtempSync(join(tmpdir(), "yello-subagent-"));
+	cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+	const path = join(directory, "control.sock");
+	const received: string[] = [];
+	const results: Record<string, unknown> = {
+		initialize: { userAgent: "codex-app-server/0.153.4 (darwin)" },
+		"thread/list": { data: [{ id: threadId }], nextCursor: null },
+		"thread/resume": {},
+		"thread/read": {
+			thread: { id: threadId, status: { type: "idle" }, parentThreadId: "parent-task", canAcceptDirectInput: false },
+		},
+	};
+	const server = Bun.serve({
+		unix: path,
+		fetch(request, server) {
+			if (server.upgrade(request)) return undefined as unknown as Response;
+			return new Response("bad", { status: 400 });
+		},
+		websocket: {
+			message(socket, data) {
+				const message = JSON.parse(String(data)) as { id?: unknown; method: string };
+				received.push(message.method);
+				if (message.id === undefined) return; // notifications such as "initialized" get no answer
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: results[message.method] ?? {} }));
+			},
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	return { path, received, connects: () => received.filter((method) => method === "initialize").length };
+}
+
+test("a Codex subagent thread selects an identity with automatic delivery although its app server refuses pushed input", async () => {
 	const f = await createFixture();
+	const context = { CODEX_THREAD_ID: "subagent-task" };
+	const server = subagentAppServer("subagent-task");
+	// Preflight sees the refusal and tolerates it: the identity is selected and its receiver is created enabled.
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", server.path], context);
+	expect(selected.code, selected.stderr).toBe(0);
+	expect(server.received.slice(0, 3)).toEqual(["initialize", "initialized", "thread/read"]);
+	const first = status(selected);
+	expect(first.identity).toMatchObject({ state: "active", id: f.profiles[0].id, handle: f.profiles[0].handle });
+	expect(first.delivery.preference).toBe("auto");
+	const id = first.delivery.receiverId;
+	if (!id) throw new Error("Expected a receiver");
 	const store = f.sessions();
-	store.registerNativeChild("codex:native-task", "codex:parent-task");
-	const child = await f.run(["agent", "use", f.profiles[0].handle]);
-	expect(child.code).not.toBe(0);
-	expect(child.error?.code).toBe("delivery_unsupported");
-	expect(store.get("codex:native-task", f.serverUrl)).toBeNull();
-	expect((await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"])).code).toBe(0);
-	const claude = { CLAUDE_CODE_SESSION_ID: "main", YELLO_NATIVE_CONTEXT: "claude:main:agent:child" };
-	const subagent = await f.run(["agent", "use", f.profiles[0].handle], claude);
-	expect(subagent.error?.code).toBe("delivery_unsupported");
-	const manual = await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"], claude);
+	expect(store.get("codex:subagent-task", f.serverUrl)).toMatchObject({
+		receiverId: id,
+		preference: "auto",
+		state: "active",
+	});
+	// The worker agent use started meets the same refusal, records it, and exits without disabling the receiver.
+	await until(() => store.receivers.get(id).status.code === "codex_push_unsupported");
+	await until(() => store.receivers.worker(id) === null);
+	expect(store.receivers.get(id)).toMatchObject({
+		enabled: true,
+		status: { state: "idle", code: "codex_push_unsupported" },
+	});
+	expect(server.received).not.toContain("turn/start");
+	const reported = await f.run(["agent", "status"], context);
+	expect(reported.code, reported.stderr).toBe(0);
+	expect(status(reported).delivery).toMatchObject({
+		preference: "auto",
+		state: "needs_setup",
+		code: "codex_push_unsupported",
+		receiverId: id,
+	});
+	// SessionStart does not restart a worker that stepped aside; no push path is attempted again.
+	const connects = server.connects();
+	const started = await f.run(
+		["hook", "run", "--harness", "codex"],
+		context,
+		JSON.stringify({ hook_event_name: "SessionStart", session_id: "subagent-task" }),
+	);
+	expect(started.code, started.stderr).toBe(0);
+	expect(JSON.parse(started.stdout).hookSpecificOutput.additionalContext).toContain(f.profiles[0].handle);
+	await Bun.sleep(WORKER_START_WAIT_MS);
+	expect(store.receivers.worker(id)).toBeNull();
+	expect(server.connects()).toBe(connects);
+	// The thread is still served at its own turn boundaries.
+	const incoming = f.message(0, "to the subagent thread");
+	const prompt = await f.run(
+		["hook", "run", "--harness", "codex"],
+		context,
+		JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "subagent-task" }),
+	);
+	expect(prompt.code, prompt.stderr).toBe(0);
+	expect(JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext).toContain(incoming.id);
+	expect(store.receivers.head(id)).toMatchObject({ phase: "offered", offer: { via: "hook" } });
+	expect(server.received).not.toContain("turn/start");
+}, 20_000);
+
+test("a Claude subagent shares the main session's context; only main-session turns carry events; standalone needs manual", async () => {
+	const f = await createFixture();
+	const claude = { CLAUDE_CODE_SESSION_ID: "main" };
+	const selected = await f.run(["agent", "use", f.profiles[0].handle], claude);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = status(selected).delivery.receiverId;
+	if (!id) throw new Error("Expected a receiver");
+	const store = f.sessions();
+	// The subagent hook reports the shared context; nothing is registered or assigned for the subagent itself.
+	const spawned = await f.run(
+		["hook", "run", "--harness", "claude"],
+		claude,
+		JSON.stringify({ hook_event_name: "SubagentStart", session_id: "main", agent_id: "sub-1" }),
+	);
+	expect(spawned.code, spawned.stderr).toBe(0);
+	expect(JSON.parse(spawned.stdout).hookSpecificOutput.additionalContext).toContain(
+		"Yello context claude:main:main is shared with this subagent",
+	);
+	expect(store.receivers.list()).toHaveLength(1);
+	// The subagent's own boundaries carry nothing, even with a message waiting; the main session's do.
+	const incoming = f.message(0, "for the main session");
+	const subagentStop = await f.run(
+		["hook", "run", "--harness", "claude"],
+		claude,
+		JSON.stringify({ hook_event_name: "Stop", session_id: "main", agent_id: "sub-1" }),
+	);
+	expect(subagentStop.code, subagentStop.stderr).toBe(0);
+	expect(JSON.parse(subagentStop.stdout)).toEqual({});
+	expect(store.receivers.head(id)).toBeNull();
+	const mainStop = await f.run(
+		["hook", "run", "--harness", "claude"],
+		claude,
+		JSON.stringify({ hook_event_name: "Stop", session_id: "main" }),
+	);
+	expect(mainStop.code, mainStop.stderr).toBe(0);
+	const output = JSON.parse(mainStop.stdout) as { decision?: string; reason?: string };
+	expect(output.decision).toBe("block");
+	expect(output.reason).toContain(incoming.id);
+	expect(store.receivers.head(id)).toMatchObject({ phase: "offered", offer: { via: "hook", event: "Stop" } });
+	// Commands from the subagent act as the main session: the same context, identity, and receiver.
+	expect(status(await f.run(["agent", "status"], claude)).identity).toMatchObject({ id: f.profiles[0].id });
+	expect(store.get("claude:main:main", f.serverUrl)?.receiverId).toBe(id);
+	// A standalone context has no native endpoint: automatic delivery is refused and manual selection works.
+	const standalone = { YELLO_AGENT_SESSION: "worker-1" };
+	const refused = await f.run(["agent", "use", f.profiles[0].handle], standalone);
+	expect(refused.code).not.toBe(0);
+	expect(refused.error?.code).toBe("delivery_unsupported");
+	expect(store.get("explicit:worker-1", f.serverUrl)).toBeNull();
+	const manual = await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"], standalone);
 	expect(manual.code, manual.stderr).toBe(0);
 	expect(status(manual).delivery).toMatchObject({ preference: "manual", receiverId: null });
-	expect(store.receivers.list()).toEqual([]);
-	// A standalone context has no native endpoint either.
-	const standalone = await f.run(["agent", "use", f.profiles[0].handle], { YELLO_AGENT_SESSION: "worker-1" });
-	expect(standalone.error?.code).toBe("delivery_unsupported");
-	expect(
-		(await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"], { YELLO_AGENT_SESSION: "worker-1" }))
-			.code,
-	).toBe(0);
 	expect(store.get("explicit:worker-1", f.serverUrl)?.receiverId).toBeNull();
-});
+	expect(store.receivers.list()).toHaveLength(1);
+}, 20_000);
 
 // Hooks
 
@@ -922,28 +1060,19 @@ test("hook install is idempotent and preserves unrelated settings", async () => 
 		harness: "claude",
 		configPath: settings,
 		state: "installed",
-		events: ["SessionStart", "SubagentStart", "PreToolUse", "UserPromptSubmit", "Stop"],
+		events: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"],
 	});
 	const second = await f.run(["hook", "install", "--harness", "claude", "--config", settings]);
 	expect(second.code, second.stderr).toBe(0);
 	const config = JSON.parse(readFileSync(settings, "utf8"));
 	expect(config.theme).toBe("dark");
-	expect(config.permissions).toEqual({
-		allow: ["Bash(ls:*)", "Bash(export YELLO_NATIVE_CONTEXT=*)"],
-		deny: ["Bash(rm:*)"],
-	});
-	expect(Object.keys(config.hooks).sort()).toEqual([
-		"PreToolUse",
-		"SessionStart",
-		"Stop",
-		"SubagentStart",
-		"UserPromptSubmit",
-	]);
+	// Both harnesses expose the session ID to shell commands themselves: no tool call is rewritten and no
+	// permission rule is added.
+	expect(config.permissions).toEqual({ allow: ["Bash(ls:*)"], deny: ["Bash(rm:*)"] });
+	expect(Object.keys(config.hooks).sort()).toEqual(["SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]);
 	const command = `exec '${process.execPath}' '${entry}' 'hook' 'run' '--harness' 'claude' # yello-native:claude`;
-	for (const event of ["SessionStart", "SubagentStart", "PreToolUse", "UserPromptSubmit"])
-		expect(config.hooks[event]).toEqual([
-			{ ...(event === "PreToolUse" ? { matcher: "Bash" } : {}), hooks: [{ type: "command", command, timeout: 10 }] },
-		]);
+	for (const event of ["SessionStart", "SubagentStart", "UserPromptSubmit"])
+		expect(config.hooks[event]).toEqual([{ hooks: [{ type: "command", command, timeout: 10 }] }]);
 	expect(config.hooks.Stop).toEqual([
 		{ hooks: [{ type: "command", command: "echo done" }] },
 		{ hooks: [{ type: "command", command, timeout: 10 }] },

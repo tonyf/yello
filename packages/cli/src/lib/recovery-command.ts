@@ -19,6 +19,6 @@ export function recoveryCommand(
 	const session =
 		agentSession === undefined
 			? ""
-			: ` CODEX_THREAD_ID= CLAUDE_CODE_SESSION_ID= YELLO_NATIVE_CONTEXT= YELLO_AGENT_SESSION=${shellWord(agentSession)}`;
+			: ` CODEX_THREAD_ID= CLAUDE_CODE_SESSION_ID= YELLO_AGENT_SESSION=${shellWord(agentSession)}`;
 	return `YELLO_SERVER_URL=${shellWord(serverUrl)} YELLO_CONFIG_DIR=${shellWord(configDir)}${session} yello ${args.map(shellWord).join(" ")}`;
 }

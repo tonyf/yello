@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DeliveryBatch, DeliveryStreamEvent } from "@yellobook/server/delivery-protocol";
 import { MAX_OFFERS, REOFFER_MS } from "./delivery/constants";
 import { DeliveryDatabase, databasePath } from "./delivery/database";
 import type { Endpoint } from "./delivery/types";
-import { CLAUDE_STAMP_RULE, contextHook, hooksInstalled, installNative, nativeHook } from "./native-integration";
+import { hooksInstalled, installNative, nativeHook } from "./native-integration";
 import { claudeContext, codexContext, type SessionContext } from "./session-context";
 import { SessionStore } from "./session-store";
 
@@ -50,18 +50,13 @@ function configDirectory() {
 
 /** Hook outputs are unions; tests read them through one loose shape. */
 type HookResult = {
-	hookSpecificOutput?: {
-		hookEventName?: string;
-		additionalContext?: string;
-		updatedInput?: Record<string, unknown> & { command?: string };
-	};
+	hookSpecificOutput?: { hookEventName?: string; additionalContext?: string };
 	decision?: string;
 	reason?: string;
 };
 const hook = async (harness: "codex" | "claude", input: Parameters<typeof nativeHook>[1]) =>
 	(await nativeHook(harness, input)) as HookResult;
-const stamp = (harness: "codex" | "claude", input: Parameters<typeof contextHook>[1]) =>
-	contextHook(harness, input) as HookResult;
+const NATIVE_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"];
 
 function readConfig(path: string) {
 	return JSON.parse(readFileSync(path, "utf8"));
@@ -80,13 +75,16 @@ function ownedGroups(config: { hooks?: Record<string, Group[]> }, harness: "code
 }
 
 describe("installNative", () => {
-	test("Codex install writes one owned handler for each documented event and no permissions", () => {
-		const path = join(directory(), "hooks.json");
-		const result = installNative("codex", path);
-		expect(result).toMatchObject({ harness: "codex", configPath: path, state: "installed" });
-		expect(result.events).toEqual(["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"]);
+	test.each([
+		"codex",
+		"claude",
+	] as const)("%s install writes one owned handler for each lifecycle and boundary event and nothing else", (harness) => {
+		const path = join(directory(), harness === "codex" ? "hooks.json" : "settings.json");
+		const result = installNative(harness, path);
+		expect(result).toMatchObject({ harness, configPath: path, state: "installed" });
+		expect(result.events).toEqual(NATIVE_EVENTS);
 		const config = readConfig(path);
-		expect(Object.keys(config.hooks).sort()).toEqual(["SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]);
+		expect(Object.keys(config.hooks).sort()).toEqual([...NATIVE_EVENTS].sort());
 		for (const event of result.events) {
 			expect(config.hooks[event]).toHaveLength(1);
 			const [group] = config.hooks[event];
@@ -95,38 +93,17 @@ describe("installNative", () => {
 			const [handler] = group.hooks;
 			expect(handler).toMatchObject({ type: "command", timeout: 10 });
 			expect(handler.command.startsWith("exec ")).toBe(true);
-			expect(handler.command.endsWith(" # yello-native:codex")).toBe(true);
-			expect(handler.command).toContain("'hook' 'run' '--harness' 'codex'");
+			expect(handler.command.endsWith(` # yello-native:${harness}`)).toBe(true);
+			expect(handler.command).toContain(`'hook' 'run' '--harness' '${harness}'`);
 		}
+		// Subagents act as their parent, so no tool call is rewritten and no permission rule is needed.
 		expect(config.hooks.PreToolUse).toBeUndefined();
 		expect(config.permissions).toBeUndefined();
+		expect(JSON.stringify(config)).not.toContain("YELLO_NATIVE_CONTEXT");
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 	});
 
-	test("Claude install adds PreToolUse with a Bash matcher and the stamp permission rule", () => {
-		const path = join(directory(), "settings.json");
-		const result = installNative("claude", path);
-		expect(result.events).toEqual(["SessionStart", "SubagentStart", "PreToolUse", "UserPromptSubmit", "Stop"]);
-		const config = readConfig(path);
-		expect(Object.keys(config.hooks).sort()).toEqual([
-			"PreToolUse",
-			"SessionStart",
-			"Stop",
-			"SubagentStart",
-			"UserPromptSubmit",
-		]);
-		expect(config.hooks.PreToolUse).toEqual([
-			{ matcher: "Bash", hooks: [expect.objectContaining({ type: "command", timeout: 10 })] },
-		]);
-		expect(config.hooks.PreToolUse[0].hooks[0].command).toContain("'--harness' 'claude'");
-		expect(config.hooks.PreToolUse[0].hooks[0].command.endsWith(" # yello-native:claude")).toBe(true);
-		for (const event of ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"])
-			expect(config.hooks[event][0]).not.toHaveProperty("matcher");
-		expect(config.permissions).toEqual({ allow: [CLAUDE_STAMP_RULE] });
-		expect(CLAUDE_STAMP_RULE).toBe("Bash(export YELLO_NATIVE_CONTEXT=*)");
-	});
-
-	test("reinstalling is idempotent: no duplicate handlers or permission rules", () => {
+	test("reinstalling is idempotent: no duplicate handlers", () => {
 		const path = join(directory(), "settings.json");
 		installNative("claude", path);
 		const first = readFileSync(path, "utf8");
@@ -134,19 +111,20 @@ describe("installNative", () => {
 		installNative("claude", path);
 		expect(readFileSync(path, "utf8")).toBe(first);
 		const config = readConfig(path);
+		expect(Object.keys(ownedGroups(config, "claude")).sort()).toEqual([...NATIVE_EVENTS].sort());
 		for (const groups of Object.values(ownedGroups(config, "claude"))) expect(groups).toHaveLength(1);
-		expect(config.permissions.allow.filter((rule: string) => rule === CLAUDE_STAMP_RULE)).toHaveLength(1);
 	});
 
 	test("preserves unrelated hooks, matchers, permissions, and top-level settings", () => {
 		const path = join(directory(), "settings.json");
 		const keep = { type: "command", command: "echo keep-me", timeout: 2 };
 		const stale = { type: "command", command: "exec /old/yello hook run # yello-native:claude" };
+		const permissions = { allow: ["Bash(ls *)", "Bash(export YELLO_NATIVE_CONTEXT=*)"], deny: ["Bash(rm *)"] };
 		writeFileSync(
 			path,
 			JSON.stringify({
 				model: "opus",
-				permissions: { allow: ["Bash(ls *)", CLAUDE_STAMP_RULE], deny: ["Bash(rm *)"] },
+				permissions,
 				hooks: {
 					PreToolUse: [
 						{ matcher: "Bash", hooks: [keep, stale] },
@@ -160,20 +138,20 @@ describe("installNative", () => {
 		installNative("claude", path);
 		const config = readConfig(path);
 		expect(config.model).toBe("opus");
-		expect(config.permissions).toEqual({ allow: ["Bash(ls *)", CLAUDE_STAMP_RULE], deny: ["Bash(rm *)"] });
+		// Permissions are the user's: an old stamp rule is neither required nor removed.
+		expect(config.permissions).toEqual(permissions);
 		expect(config.hooks.Notification).toEqual([{ hooks: [keep] }]);
-		// The unrelated Bash handler stays in its original group; the stale owned handlers are gone.
-		expect(config.hooks.PreToolUse[0]).toEqual({ matcher: "Bash", hooks: [keep] });
-		expect(config.hooks.PreToolUse).toHaveLength(2);
-		expect(config.hooks.PreToolUse[1].matcher).toBe("Bash");
+		// The unrelated Bash handler stays in its original group; stale owned handlers (and a group left
+		// empty by their removal) are gone, and no PreToolUse handler is installed in their place.
+		expect(config.hooks.PreToolUse).toEqual([{ matcher: "Bash", hooks: [keep] }]);
 		expect(config.hooks.Stop[0]).toEqual({ hooks: [keep] });
 		expect(config.hooks.Stop).toHaveLength(2);
 		const commands = JSON.stringify(config.hooks);
 		expect(commands).not.toContain("/old/yello");
-		expect(commands.split("# yello-native:claude").length - 1).toBe(5);
+		expect(commands.split("# yello-native:claude").length - 1).toBe(NATIVE_EVENTS.length);
 	});
 
-	test("Codex install never touches permissions, and both harnesses can share one file", () => {
+	test("neither harness touches permissions, and both can share one file", () => {
 		const path = join(directory(), "hooks.json");
 		writeFileSync(path, JSON.stringify({ permissions: { allow: ["Bash(ls *)"] } }));
 		installNative("codex", path);
@@ -181,21 +159,10 @@ describe("installNative", () => {
 		installNative("claude", path);
 		installNative("codex", path);
 		const config = readConfig(path);
-		expect(Object.keys(ownedGroups(config, "codex")).sort()).toEqual([
-			"SessionStart",
-			"Stop",
-			"SubagentStart",
-			"UserPromptSubmit",
-		]);
-		expect(Object.keys(ownedGroups(config, "claude")).sort()).toEqual([
-			"PreToolUse",
-			"SessionStart",
-			"Stop",
-			"SubagentStart",
-			"UserPromptSubmit",
-		]);
-		expect(config.hooks.Stop).toHaveLength(2);
-		expect(config.permissions.allow).toEqual(["Bash(ls *)", CLAUDE_STAMP_RULE]);
+		expect(Object.keys(ownedGroups(config, "codex")).sort()).toEqual([...NATIVE_EVENTS].sort());
+		expect(Object.keys(ownedGroups(config, "claude")).sort()).toEqual([...NATIVE_EVENTS].sort());
+		for (const event of NATIVE_EVENTS) expect(config.hooks[event]).toHaveLength(2);
+		expect(config.permissions).toEqual({ allow: ["Bash(ls *)"] });
 	});
 
 	test("creates the parent directory and rejects configurations that are not hook maps", () => {
@@ -226,75 +193,6 @@ describe("hooksInstalled", () => {
 		expect(hooksInstalled("claude", path)).toBe(false);
 		writeFileSync(path, JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: "echo other" }] }] } }));
 		expect(hooksInstalled("claude", path)).toBe(false);
-	});
-});
-
-describe("contextHook", () => {
-	const bash = (extra: Record<string, unknown>) => ({
-		hook_event_name: "PreToolUse",
-		session_id: "session-1",
-		tool_name: "Bash",
-		tool_input: { command: "echo hi", description: "say hi", timeout: 4000 },
-		...extra,
-	});
-
-	test("stamps Claude subagent Bash commands with exactly one export line and no permission decision", () => {
-		const result = stamp("claude", bash({ agent_id: "child-1" }));
-		expect(result).toEqual({
-			hookSpecificOutput: {
-				hookEventName: "PreToolUse",
-				updatedInput: {
-					command: "export YELLO_NATIVE_CONTEXT='claude:session-1:agent:child-1'\necho hi",
-					description: "say hi",
-					timeout: 4000,
-				},
-			},
-		});
-		expect(JSON.stringify(result)).not.toContain("permissionDecision");
-		const command = result.hookSpecificOutput?.updatedInput?.command ?? "";
-		expect(command.split("\n").filter((line) => line.startsWith("export YELLO_NATIVE_CONTEXT="))).toHaveLength(1);
-		expect(command.split("\n")[0]).toMatch(/^export YELLO_NATIVE_CONTEXT='[^']*'$/);
-	});
-
-	test("the stamped command runs in a real shell with quoting, cwd, and exit status intact", async () => {
-		const root = directory();
-		const result = stamp(
-			"claude",
-			bash({
-				agent_id: "child",
-				tool_input: {
-					command:
-						'printf \'%s\\n\' "$YELLO_NATIVE_CONTEXT"; sh -c \'printf "%s\\n" "$YELLO_NATIVE_CONTEXT"\'; pwd; exit 7',
-				},
-			}),
-		);
-		const command = result.hookSpecificOutput?.updatedInput?.command;
-		if (!command) throw new Error("Expected a stamped command");
-		const child = Bun.spawn(["/bin/sh", "-c", command], {
-			cwd: root,
-			env: { ...process.env, CLAUDE_CODE_SESSION_ID: "session-1", YELLO_AGENT_SESSION: "old" },
-			stdout: "pipe",
-		});
-		expect(await child.exited).toBe(7);
-		expect(await new Response(child.stdout).text()).toBe(
-			`claude:session-1:agent:child\nclaude:session-1:agent:child\n${realpathSync(root)}\n`,
-		);
-	});
-
-	test("main-agent Claude commands, Codex commands, and non-Bash tools pass through untouched", () => {
-		expect(stamp("claude", bash({}))).toEqual({});
-		expect(stamp("claude", bash({ agent_id: "" }))).toEqual({});
-		expect(stamp("codex", bash({ agent_id: "child-1" }))).toEqual({});
-		expect(stamp("claude", bash({ agent_id: "child-1", tool_name: "Write" }))).toEqual({});
-		expect(stamp("claude", bash({ agent_id: "child-1", hook_event_name: "PostToolUse" }))).toEqual({});
-	});
-
-	test("rejects a stamped call without a command or with unsafe IDs", () => {
-		expect(() => stamp("claude", bash({ agent_id: "child-1", tool_input: {} }))).toThrow("missing its command");
-		expect(() => stamp("claude", bash({ agent_id: "bad id" }))).toThrow("valid native session or agent ID");
-		expect(() => stamp("claude", bash({ agent_id: "child", session_id: "x'y" }))).toThrow(
-			"valid native session or agent ID",
-		);
 	});
 });
 
@@ -344,6 +242,19 @@ function holdLock(store: SessionStore["receivers"], id: string) {
 	return lock;
 }
 
+/** Row counts of every non-empty table, so a test can assert that a hook wrote nothing at all. */
+function rowCounts(sessions: SessionStore) {
+	const handle = sessions.database.handle;
+	const counts: Record<string, number> = {};
+	for (const { name } of handle
+		.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+		.all()) {
+		const n = handle.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${name}"`).get()?.n ?? 0;
+		if (n) counts[name] = n;
+	}
+	return counts;
+}
+
 describe("nativeHook lifecycle", () => {
 	test("Codex SessionStart without an assignment reports the context as unassigned", async () => {
 		configDirectory();
@@ -367,56 +278,58 @@ describe("nativeHook lifecycle", () => {
 		expect(text).toContain("receive preference auto");
 	});
 
-	test("SubagentStart registers a native child that is unassigned and cannot receive automatically", async () => {
+	test("Codex SubagentStart describes the subagent thread as its own unassigned context and writes nothing", async () => {
 		const dir = configDirectory();
 		const result = await hook("codex", {
 			hook_event_name: "SubagentStart",
 			session_id: "parent-thread",
 			agent_id: "child-thread",
 		});
+		expect(result.hookSpecificOutput?.hookEventName).toBe("SubagentStart");
 		const text = result.hookSpecificOutput?.additionalContext ?? "";
-		expect(text).toContain("Yello context codex:child-thread is a native child and is unassigned");
-		expect(text).toContain("--receive manual");
+		expect(text).toContain(
+			"Yello context codex:child-thread belongs to this Codex subagent thread and is unassigned",
+		);
+		expect(text).toContain("yello agent use <owner/agent>");
+		expect(text).toContain("turn boundaries");
+		expect(text).not.toContain("parent-thread");
 		const sessions = new SessionStore(DeliveryDatabase.open(databasePath()));
 		cleanups.push(() => sessions.close());
-		expect(sessions.isNativeChild("codex:child-thread")).toBe(true);
-		expect(sessions.isNativeChild("codex:parent-thread")).toBe(false);
-		expect(() =>
-			sessions.select({
-				context: codexContext("child-thread"),
-				serverUrl,
-				identityId,
-				runtimeId,
-				handle: "owner/agent",
-				endpoint: { harness: "codex", threadId: "child-thread", socketPath: join(dir, "x.sock") },
-			}),
-		).toThrow("no native delivery target");
-		expect(
-			sessions.select({
-				context: codexContext("child-thread"),
-				serverUrl,
-				identityId,
-				runtimeId,
-				handle: "owner/agent",
-				preference: "manual",
-			}).assignment.preference,
-		).toBe("manual");
+		expect(rowCounts(sessions)).toEqual({});
+		expect(sessions.get("codex:child-thread", serverUrl)).toBeNull();
+		expect(sessions.get("codex:parent-thread", serverUrl)).toBeNull();
+		// The thread is an ordinary Codex context: it can select an identity with automatic delivery.
+		const { assignment, initialization } = sessions.select({
+			context: codexContext("child-thread"),
+			serverUrl,
+			identityId,
+			runtimeId,
+			handle: "owner/agent",
+			endpoint: { harness: "codex", threadId: "child-thread", socketPath: join(dir, "x.sock") },
+		});
+		initialization?.release();
+		expect(assignment).toMatchObject({ state: "active", preference: "auto" });
+		expect(assignment.receiverId).toBeTruthy();
 	});
 
-	test("Claude SubagentStart registers the agent context as a child of the main session", async () => {
+	test("Claude SubagentStart describes the shared main context and registers nothing", async () => {
 		configDirectory();
+		setEnv("CLAUDE_PID", "4242");
 		const result = await hook("claude", {
 			hook_event_name: "SubagentStart",
 			session_id: "session-1",
 			agent_id: "agent-1",
 		});
-		expect(result.hookSpecificOutput?.additionalContext).toContain(
-			"claude:session-1:agent:agent-1 is a native child",
-		);
+		expect(result.hookSpecificOutput?.hookEventName).toBe("SubagentStart");
+		const text = result.hookSpecificOutput?.additionalContext ?? "";
+		expect(text).toContain("Yello context claude:session-1:main is shared with this subagent");
+		expect(text).toContain("main session's identity");
+		expect(text).toContain("only the main session receives messages");
+		expect(text).not.toContain("agent-1");
 		const sessions = new SessionStore(DeliveryDatabase.open(databasePath()));
 		cleanups.push(() => sessions.close());
-		expect(sessions.isNativeChild("claude:session-1:agent:agent-1")).toBe(true);
-		expect(sessions.isNativeChild("claude:session-1:main")).toBe(false);
+		expect(rowCounts(sessions)).toEqual({});
+		expect(sessions.nativeSession(4242)).toBeNull();
 	});
 
 	test("Claude SessionStart registers the native session for CLAUDE_PID and a later session supersedes it", async () => {
@@ -441,29 +354,38 @@ describe("nativeHook lifecycle", () => {
 		expect(sessions.nativeSession(5151)).toBe(claudeContext("session-3").key);
 	});
 
-	test("unknown events return an empty response and PreToolUse routes to the context hook", async () => {
+	test("PreToolUse and unknown events return an empty response for both harnesses", async () => {
 		configDirectory();
 		expect(await hook("codex", { hook_event_name: "Notification", session_id: "t" })).toEqual({});
 		expect(await hook("claude", { hook_event_name: "PostToolUse", session_id: "s", agent_id: "a" })).toEqual({});
 		expect(await hook("claude", {})).toEqual({});
-		const stamped = await hook("claude", {
-			hook_event_name: "PreToolUse",
-			session_id: "s",
-			agent_id: "a",
-			tool_name: "Bash",
-			tool_input: { command: "true" },
-		});
-		expect(stamped.hookSpecificOutput?.updatedInput?.command).toBe(
-			"export YELLO_NATIVE_CONTEXT='claude:s:agent:a'\ntrue",
-		);
+		for (const harness of ["codex", "claude"] as const)
+			expect(
+				await hook(harness, {
+					hook_event_name: "PreToolUse",
+					session_id: "s",
+					agent_id: "a",
+					tool_name: "Bash",
+					tool_input: { command: "true" },
+				} as Parameters<typeof nativeHook>[1]),
+			).toEqual({});
 	});
 
-	test("rejects hook input without a safe session ID", async () => {
+	test("rejects hook input without a safe session or agent ID", async () => {
 		configDirectory();
 		await expect(hook("codex", { hook_event_name: "SessionStart" })).rejects.toThrow(
 			"valid native session or agent ID",
 		);
 		await expect(hook("codex", { hook_event_name: "Stop", session_id: "bad id" })).rejects.toThrow(
+			"valid native session or agent ID",
+		);
+		await expect(hook("codex", { hook_event_name: "SubagentStart", session_id: "parent" })).rejects.toThrow(
+			"valid native session or agent ID",
+		);
+		await expect(
+			hook("codex", { hook_event_name: "SubagentStart", session_id: "parent", agent_id: "bad id" }),
+		).rejects.toThrow("valid native session or agent ID");
+		await expect(hook("claude", { hook_event_name: "SubagentStart", agent_id: "a" })).rejects.toThrow(
 			"valid native session or agent ID",
 		);
 	});
@@ -570,6 +492,45 @@ describe("nativeHook turn boundary", () => {
 		const result = await hook("claude", { hook_event_name: "UserPromptSubmit", session_id: "session-1" });
 		expect(result.hookSpecificOutput?.additionalContext).toContain('"type":"yello.delivery"');
 		expect(store.head(id)?.phase).toBe("offered");
+	});
+
+	test("a Claude subagent's turn boundaries carry nothing and leave the main session's head queued", async () => {
+		const dir = configDirectory();
+		setEnv("CLAUDE_PID", "4242");
+		const context = claudeContext("session-1");
+		const { sessions, store, id } = assigned(dir, context, { harness: "claude", sessionId: "session-1" });
+		holdLock(store, id);
+		sessions.registerNativeSession(4242, context.key);
+		expect(store.head(id)?.phase).toBe("queued");
+		const subagent = { session_id: "session-1", agent_id: "agent-1" };
+		expect(await hook("claude", { hook_event_name: "UserPromptSubmit", ...subagent })).toEqual({});
+		expect(await hook("claude", { hook_event_name: "Stop", ...subagent })).toEqual({});
+		expect(await hook("claude", { hook_event_name: "Stop", ...subagent, stop_hook_active: true })).toEqual({});
+		expect(store.head(id)?.phase).toBe("queued");
+		expect(store.head(id)?.offers).toBe(0);
+		expect(store.get(id).status).not.toEqual({ state: "awaiting_receipt" });
+		// The main session's next boundary offers the same head, so nothing was consumed by the subagent.
+		const result = await hook("claude", { hook_event_name: "UserPromptSubmit", session_id: "session-1" });
+		expect(result.hookSpecificOutput?.additionalContext).toContain('"type":"yello.delivery"');
+		expect(store.head(id)).toMatchObject({ phase: "offered", offers: 1, offer: { via: "hook" } });
+	});
+
+	test("a Codex boundary serves the session_id thread whether or not an agent_id is present", async () => {
+		const dir = configDirectory();
+		const context = codexContext("child-thread");
+		const { store, id } = assigned(dir, context, {
+			harness: "codex",
+			threadId: "child-thread",
+			socketPath: join(dir, "x.sock"),
+		});
+		holdLock(store, id);
+		const result = await hook("codex", {
+			hook_event_name: "UserPromptSubmit",
+			session_id: "child-thread",
+			agent_id: "child-thread",
+		});
+		expect(result.hookSpecificOutput?.additionalContext).toContain('"type":"yello.delivery"');
+		expect(store.head(id)).toMatchObject({ phase: "offered", offers: 1, offer: { via: "hook" } });
 	});
 
 	test("an overdue head after MAX_OFFERS yields nothing and marks the receiver for attention", async () => {

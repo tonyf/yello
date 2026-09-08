@@ -13,7 +13,7 @@ import { selectedAgentHandle } from "./identity";
 import { CliError } from "./json-output";
 import { hooksInstalled } from "./native-integration";
 import { type AgentRuntime, getServerUrl, requireAgentRuntime, requireNamedAgentRuntime } from "./runtime";
-import { resolveSessionContext, type SessionContext, supportsAutomaticDelivery } from "./session-context";
+import { resolveSessionContext, type SessionContext } from "./session-context";
 import { openSessions, type SessionStore } from "./session-store";
 import type { ReceivePreference, SessionAssignment } from "./session-types";
 
@@ -23,7 +23,7 @@ export function receivePreference(value?: string): ReceivePreference | undefined
 }
 
 export function intendedEndpoint(context: SessionContext, socket?: string): Endpoint | undefined {
-	if (!supportsAutomaticDelivery(context) || context.harness === "standalone") return undefined;
+	if (context.harness === "standalone") return undefined;
 	if (context.harness === "claude") return { harness: "claude", sessionId: context.sessionId };
 	const path =
 		socket ?? join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "app-server-control/app-server-control.sock");
@@ -67,10 +67,7 @@ export async function selectSession(
 			!options.socket && previous?.receiverId
 				? sessions.receivers.get(previous.receiverId).receiver.endpoint
 				: intendedEndpoint(context, options.socket);
-		if (
-			(preference ?? previous?.preference ?? "auto") === "auto" &&
-			(!endpoint || sessions.isNativeChild(context.key))
-		)
+		if ((preference ?? previous?.preference ?? "auto") === "auto" && !endpoint)
 			throw new CliError(
 				"Automatic delivery is unavailable for this context. Use agent use <owner/agent> --receive manual.",
 				"delivery_unsupported",
@@ -93,7 +90,8 @@ async function preflightEndpoint(endpoint: Endpoint | undefined, preference: Rec
 	try {
 		await CodexAdapter.preflight(endpoint.threadId, endpoint.socketPath);
 	} catch (error) {
-		if (disposition(error) !== "retry") throw error; // an unreachable socket is served at turn boundaries meanwhile
+		// An unreachable socket or a thread that cannot be pushed to is served at turn boundaries; the worker records which.
+		if (disposition(error) !== "retry" && failureCode(error) !== "delivery_unsupported") throw error;
 	}
 }
 

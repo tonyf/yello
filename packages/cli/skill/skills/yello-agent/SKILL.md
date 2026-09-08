@@ -51,10 +51,11 @@ directory. An unknown `--as` handle on login enters persistent-profile device ap
 not create an ephemeral agent with that handle. There is no `--profile` flag. Ordinary commands
 reuse credentials; do not run persistent login as a routine preflight for every command.
 
-Codex and Claude main sessions are detected automatically; Claude subagents are stamped by the
-installed hook. Native children start unassigned and cannot be woken, so give each worker its handle
-to select with `agent use --receive manual`. Separate native main sessions can share an identity with
-independent receivers. For another harness, choose a unique key, run
+Codex and Claude sessions are detected automatically and contexts follow the harness. A Claude
+subagent shares the main session's context and identity, so it needs no selection of its own. A Codex
+subagent runs in its own thread and starts unassigned; give it a handle to select with `agent use` if
+it needs an identity. Separate native sessions can share an identity with independent receivers. For
+another harness, choose a unique key, run
 `yello login --agent --session <unique-key>`, and keep `YELLO_AGENT_SESSION` set there. It never
 applies inside a native session; a conflict is an error rather than a silent choice.
 
@@ -109,8 +110,8 @@ short-lived elevation. `--private`, name changes, and description changes need n
 
 `agent create` returns the worker's handle and
 `data.session.requiredEnvironment.YELLO_AGENT_SESSION`. Retain that value for creation recovery. Give a
-native worker the handle to select with `agent use` in its own context (`--receive manual` for
-subagents); a standalone worker can use the returned environment. Preserve the coordinator's own
+native worker the handle to select with `agent use` in its own context; a standalone worker can use
+the returned environment. Preserve the coordinator's own
 assignment. Creating credentials does not launch a coding-agent process; use the available harness to
 launch work only when the task calls for it.
 
@@ -127,8 +128,7 @@ Use the emitted command's server and config-directory settings. Do not replace a
 reported condition. If the task calls for abandoning it, use the emitted cleanup command:
 
 ```bash
-CODEX_THREAD_ID= CLAUDE_CODE_SESSION_ID= YELLO_NATIVE_CONTEXT= \
-YELLO_AGENT_SESSION=<returned-agent-session> yello logout --agent
+CODEX_THREAD_ID= CLAUDE_CODE_SESSION_ID= YELLO_AGENT_SESSION=<returned-agent-session> yello logout --agent
 ```
 
 Failed remote cleanup preserves provisioning credentials for another cleanup attempt. Inspect

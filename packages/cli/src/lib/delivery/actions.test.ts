@@ -158,11 +158,10 @@ test("without an explicit context the caller's environment must resolve to the a
 	f.store.offered(f.id, first, { via: "hook", at: T0 + 20 });
 	const saved = { ...process.env };
 	cleanup.push(() => {
-		for (const name of ["YELLO_NATIVE_CONTEXT", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "YELLO_AGENT_SESSION"])
+		for (const name of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "YELLO_AGENT_SESSION"])
 			if (saved[name] === undefined) delete process.env[name];
 			else process.env[name] = saved[name];
 	});
-	delete process.env.YELLO_NATIVE_CONTEXT;
 	delete process.env.CLAUDE_CODE_SESSION_ID;
 	delete process.env.YELLO_AGENT_SESSION;
 	delete process.env.CODEX_THREAD_ID;

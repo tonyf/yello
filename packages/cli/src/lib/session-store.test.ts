@@ -416,36 +416,43 @@ test("the endpoint must belong to the calling context", () => {
 	const main = claudeContext("session-1");
 	expect(endpointMatches(main, claude)).toBe(true);
 	expect(endpointMatches(main, { harness: "claude", sessionId: "session-2" })).toBe(false);
-	expect(endpointMatches(claudeContext("session-1", "agent-1"), claude)).toBe(false);
 	expect(endpointMatches(codexContext("thread-a"), selection.endpoint as Endpoint)).toBe(true);
+	expect(endpointMatches(codexContext("thread-b"), selection.endpoint as Endpoint)).toBe(false);
 	expect(endpointMatches(codexContext("thread-a"), claude)).toBe(false);
+	expect(endpointMatches({ key: "explicit:tool", harness: "standalone", source: "flag" }, claude)).toBe(false);
 	const chosen = store.select({ ...selection, context: main, endpoint: claude });
 	expect(chosen.assignment.receiverId).not.toBeNull();
 	expect(store.receivers.get(receiverOf(store, { ...selection, context: main })).receiver.endpoint).toEqual(claude);
 	chosen.initialization?.release();
-	expect(
-		code(() => store.select({ ...selection, context: claudeContext("session-1", "agent-1"), endpoint: claude })),
-	).toBe("receiver_session_mismatch");
-	expect(
-		code(() => store.select({ ...selection, context: claudeContext("session-1", "agent-1"), endpoint: undefined })),
-	).toBe("delivery_unsupported");
 });
 
-test("child contexts are served by hand only", () => {
-	const { store, selection } = fixture();
-	const child = codexContext("thread-child");
-	const endpoint: Endpoint = { harness: "codex", threadId: "thread-child", socketPath: "/tmp/child.sock" };
-	expect(store.isNativeChild(child.key)).toBe(false);
-	store.registerNativeChild(child.key, selection.context.key);
-	expect(store.isNativeChild(child.key)).toBe(true);
-	expect(store.isNativeChild(selection.context.key)).toBe(false);
-	expect(code(() => store.select({ ...selection, context: child, endpoint }))).toBe("delivery_unsupported");
-	expect(store.get(child.key, serverUrl)).toBeNull();
-	const manual = store.select({ ...selection, context: child, endpoint, preference: "manual" });
-	expect(manual.assignment).toMatchObject({ preference: "manual", receiverId: null });
-	expect(code(() => store.setPreference(child.key, serverUrl, "auto"))).toBe("delivery_setup_required");
-	store.registerNativeChild(child.key, "codex:another-parent");
-	expect(store.isNativeChild(child.key)).toBe(true);
+test("a Codex subagent thread is an ordinary context that selects with automatic delivery", () => {
+	const { store, selection, directory } = fixture();
+	// Nothing in the store distinguishes a subagent thread from its parent: the endpoint is the thread itself and
+	// only the app server decides, at push time, whether it accepts input (the worker records codex_push_unsupported).
+	const subagent = codexContext("thread-child");
+	const endpoint: Endpoint = { harness: "codex", threadId: "thread-child", socketPath: join(directory, "codex.sock") };
+	const { assignment, initialization } = store.select({ ...selection, context: subagent, endpoint });
+	expect(assignment).toMatchObject({ context: subagent, preference: "auto", state: "active" });
+	expect(assignment.receiverId).not.toBeNull();
+	expect(initialization).toBeDefined();
+	initialization?.release();
+	const id = receiverOf(store, { ...selection, context: subagent });
+	expect(store.receivers.get(id)).toMatchObject({ enabled: true, receiver: { endpoint } });
+	// The parent thread keeps an assignment and receiver of its own on the same socket.
+	const parent = store.select(selection);
+	parent.initialization?.release();
+	expect(parent.assignment.receiverId).not.toBe(id);
+	expect(store.get(selection.context.key, serverUrl)?.identityId).toBe(selection.identityId);
+	expect(store.receivers.list()).toHaveLength(2);
+	// Each thread's endpoint belongs to that thread alone.
+	expect(code(() => store.select({ ...selection, context: subagent }))).toBe("receiver_session_mismatch");
+	expect(code(() => store.select({ ...selection, endpoint }))).toBe("receiver_session_mismatch");
+	// A worker that finds the thread refuses pushed input records why without disabling the receiver.
+	store.receivers.status(id, { state: "idle", code: "codex_push_unsupported", message: "refused" });
+	expect(store.receivers.get(id)).toMatchObject({ enabled: true, status: { code: "codex_push_unsupported" } });
+	expect(store.setPreference(subagent.key, serverUrl, "auto").receiverId).toBe(id);
+	expect(store.receivers.get(id).enabled).toBe(true);
 });
 
 test("the most recently registered main session is current for a harness process", () => {

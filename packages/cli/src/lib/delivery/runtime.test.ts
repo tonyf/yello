@@ -26,7 +26,6 @@ const ENVIRONMENT = [
 	"YELLO_CONFIG_DIR",
 	"YELLO_SERVER_URL",
 	"YELLO_AGENT_SESSION",
-	"YELLO_NATIVE_CONTEXT",
 	"CODEX_THREAD_ID",
 	"CODEX_HOME",
 	"CLAUDE_CODE_SESSION_ID",
@@ -229,7 +228,6 @@ async function createFixture() {
 		YELLO_SERVER_URL: serverUrl,
 		YELLO_SENTRY_DSN: "",
 		YELLO_AGENT_SESSION: "",
-		YELLO_NATIVE_CONTEXT: "",
 		CODEX_THREAD_ID: "",
 		CLAUDE_CODE_SESSION_ID: "",
 		CLAUDE_PID: "",
@@ -508,6 +506,88 @@ test("selecting another identity signals the running Codex worker, which exits b
 	const stale = await f.run(["delivery", "run", "--receiver", id]);
 	expect(stale.code).not.toBe(0);
 	expect(stale.error?.code).toBe("receiver_disabled");
+});
+
+/**
+ * A fake Codex app server on a Unix socket serving one task that refuses direct input, the shape of a
+ * subagent thread. `thread/list` shows a plain task so the worker connects; `thread/read` reveals the refusal.
+ */
+function subagentAppServer(threadId: string, path: string) {
+	const received: string[] = [];
+	const results: Record<string, unknown> = {
+		initialize: { userAgent: "codex-app-server/0.153.4 (darwin)" },
+		"thread/list": { data: [{ id: threadId }], nextCursor: null },
+		"thread/resume": {},
+		"thread/read": {
+			thread: { id: threadId, status: { type: "idle" }, parentThreadId: "parent-task", canAcceptDirectInput: false },
+		},
+	};
+	const server = Bun.serve({
+		unix: path,
+		fetch(request, server) {
+			if (server.upgrade(request)) return undefined as unknown as Response;
+			return new Response("bad", { status: 400 });
+		},
+		websocket: {
+			message(socket, data) {
+				const message = JSON.parse(String(data)) as { id?: unknown; method: string };
+				received.push(message.method);
+				if (message.id === undefined) return; // notifications such as "initialized" get no answer
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: results[message.method] ?? {} }));
+			},
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	return { received };
+}
+
+test("a Codex worker whose task refuses direct input steps aside with codex_push_unsupported and leaves the receiver enabled", async () => {
+	const f = await createFixture();
+	const context = { CODEX_THREAD_ID: "subagent-task" };
+	// Unix socket paths are limited to about 100 bytes, so the socket lives in the OS temp directory.
+	const directory = mkdtempSync(join(tmpdir(), "yello-subagent-"));
+	cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+	const socket = join(directory, "control.sock");
+	// Select before the server listens so agent use starts no detached worker; the worker under test is spawned here.
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", socket], context);
+	expect(selected.code, selected.stderr).toBe(0);
+	expect((selected.data as { delivery: { code: string } }).delivery.code).toBe("codex_socket_unavailable");
+	const id = (selected.data as { delivery: { receiverId: string } }).delivery.receiverId;
+	expect(f.store.receivers.worker(id)).toBeNull();
+	const { received } = subagentAppServer("subagent-task", socket);
+
+	const worker = f.spawn(["delivery", "run", "--receiver", id]);
+	const [code, [stdout, stderr]] = await Promise.all([worker.child.exited, worker.output]);
+	expect(code, stderr).toBe(0);
+	expect(stdout).toBe("");
+	expect(stderr).toBe("");
+	expect(received).toContain("thread/read");
+	expect(received).not.toContain("turn/start");
+	expect(f.store.receivers.worker(id)).toBeNull();
+	expect(f.store.receivers.get(id)).toMatchObject({
+		enabled: true,
+		status: { state: "idle", code: "codex_push_unsupported" },
+	});
+	expect(f.store.receivers.get(id).status.message).toContain("subagent");
+	useEnvironment({
+		YELLO_CONFIG_DIR: f.root,
+		YELLO_SERVER_URL: f.serverUrl,
+		CODEX_HOME: join(f.root, "codex-home"),
+		CODEX_THREAD_ID: "subagent-task",
+	});
+	expect((await sessionStatus(f.store)).delivery).toMatchObject({
+		preference: "auto",
+		state: "needs_setup",
+		code: "codex_push_unsupported",
+		receiverId: id,
+		worker: null,
+	});
+	// The receiver was not disabled: a later run is admitted and reaches the same conclusion, never receiver_disabled.
+	const again = await f.run(["delivery", "run", "--receiver", id]);
+	expect(again.code, again.stderr).toBe(0);
+	expect(again.stdout).toBe("");
+	expect(f.store.receivers.get(id)).toMatchObject({ enabled: true, status: { code: "codex_push_unsupported" } });
+	expect(received.filter((method) => method === "initialize")).toHaveLength(2);
 });
 
 test("the Claude channel survives an identity switch and pushes a probe for the new identity", async () => {

@@ -52,7 +52,6 @@ test("a fresh file receives the current schema in a directory only its owner can
 	expect(tables(database)).toEqual([
 		"assignment_receiver",
 		"inbox",
-		"native_child",
 		"native_connection",
 		"native_session",
 		"receipt",

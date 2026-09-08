@@ -388,3 +388,67 @@ test("CLI initialization and an attaching worker preserve one baseline and deliv
 		await selecting;
 	}
 });
+
+test("agent use rejects stale success when a competing selection leaves the assignment switching", async () => {
+	const sources = Promise.withResolvers<void>();
+	const f = await fixture({ beforeDeliverySources: () => sources.promise });
+	const context = { CLAUDE_CODE_SESSION_ID: "switch-race", YELLO_NATIVE_CONTEXT: "claude:switch-race:main" };
+	const first = f.run(["agent", "use", f.profiles[0].handle], context);
+	cleanup.push(async () => {
+		sources.resolve();
+		await first;
+	});
+	await until(() => f.store.list().some((state) => state.scanAt > 0));
+	const second = await f.run(["agent", "use", f.profiles[1].handle, "--receive", "manual"], context);
+	expect(second.result.error.code).toBe("identity_switch_pending");
+	expect(f.sessions.get(context.YELLO_NATIVE_CONTEXT, f.serverUrl)?.state).toBe("switching");
+	sources.resolve();
+	const result = await first;
+	expect(result.code).not.toBe(0);
+	expect(result.result.error.code).toBe("identity_switch_pending");
+	const retried = await f.run(["agent", "use", f.profiles[1].handle, "--receive", "manual"], context);
+	expect(retried.code, retried.stderr).toBe(0);
+	expect(retried.result.data.identity.id).toBe(f.profiles[1].id);
+});
+
+test("agent use returns the durable receive preference after a concurrent pause", async () => {
+	const sources = Promise.withResolvers<void>();
+	const f = await fixture({ beforeDeliverySources: () => sources.promise });
+	const context = { CLAUDE_CODE_SESSION_ID: "pause-race", YELLO_NATIVE_CONTEXT: "claude:pause-race:main" };
+	const first = f.run(["agent", "use", f.profiles[0].handle], context);
+	cleanup.push(async () => {
+		sources.resolve();
+		await first;
+	});
+	await until(() => f.store.list().some((state) => state.scanAt > 0));
+	const assignment = f.sessions.get(context.YELLO_NATIVE_CONTEXT, f.serverUrl);
+	if (!assignment?.receiverId) throw new Error("Expected assigned receiver");
+	expect((await f.run(["delivery", "disable", "--receiver", assignment.receiverId], context)).code).toBe(0);
+	sources.resolve();
+	const result = await first;
+	expect(result.code, result.stderr).toBe(0);
+	expect(result.result.data.delivery.preference).toBe("paused");
+	expect(result.result.data.delivery.state).toBe("offline");
+});
+
+test("CLI offline probe resolution clears the event and allows identity switching", async () => {
+	const f = await fixture();
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", join(f.root, "absent.sock")]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = selected.result.data.delivery.receiverId as string;
+	f.store.connected(id, "disconnected-probe", Date.now());
+	f.store.ensureProbe(id);
+	const probe = f.store.pending(id);
+	if (!probe) throw new Error("Expected readiness probe");
+	f.store.transition(id, probe.id, "accepted", { harness: "codex", turnId: "fixture-turn" });
+	const checkpoints = f.store.checkpoints(id);
+	expect((await f.run(["delivery", "disable", "--receiver", id])).code).toBe(0);
+	const resolved = await f.run(["delivery", "resolve", "--receiver", id, "--batch", probe.id, "--action", "received"]);
+	expect(resolved.code, resolved.stderr).toBe(0);
+	expect(f.store.pending(id)).toBeNull();
+	expect(f.store.checkpoints(id)).toEqual(checkpoints);
+	expect(f.store.connection(id)?.verifiedAt).toBeUndefined();
+	const switched = await f.run(["agent", "use", f.profiles[1].handle, "--receive", "manual"]);
+	expect(switched.code, switched.stderr).toBe(0);
+	expect(switched.result.data.identity.id).toBe(f.profiles[1].id);
+});

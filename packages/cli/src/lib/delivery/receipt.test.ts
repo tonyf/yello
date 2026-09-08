@@ -195,3 +195,40 @@ test("a transport reconnect preserves the native connection's receipt proof", as
 	expect(f.store.connection(f.id)?.active).toBe(true);
 	expect(f.events).toHaveLength(1);
 });
+
+test.each([
+	"submitting",
+	"accepted",
+] as const)("offline resolution retires a %s probe without verifying readiness", async (phase) => {
+	const f = fixture();
+	await f.engine.tick();
+	const probe = f.events[0];
+	if (phase === "submitting") f.store.transition(f.id, probe.id, "submitting");
+	const checkpoints = f.store.checkpoints(f.id);
+	f.store.disable(f.id);
+	f.lock.release();
+	expect(() => f.store.acknowledge(f.id, probe.id)).toThrow("old native connection");
+	f.store.resolve(f.id, probe.id, "received");
+	expect(f.store.pending(f.id)).toBeNull();
+	expect(f.store.checkpoints(f.id)).toEqual(checkpoints);
+	expect(f.store.connection(f.id)).toMatchObject({ active: false });
+	expect(f.store.connection(f.id)?.verifiedAt).toBeUndefined();
+	expect(f.store.acknowledge(f.id, probe.id)).toBe(false); // Completion survives without native receipt proof.
+	const other = f.sessions.select({
+		...f.selection,
+		identityId: "identity-two",
+		runtimeId: "runtime-two",
+		preference: "manual",
+	});
+	expect(other.identityId).toBe("identity-two");
+	f.sessions.select({ ...f.selection, preference: "auto" });
+	f.store.connected(f.id, "fresh-connection", Date.now());
+	f.store.ensureProbe(f.id);
+	const fresh = f.store.pending(f.id);
+	if (!fresh) throw new Error("Expected fresh readiness probe");
+	expect(fresh.id).not.toBe(probe.id);
+	expect(f.store.connection(f.id)?.verifiedAt).toBeUndefined();
+	f.store.transition(f.id, fresh.id, "submitting");
+	f.store.acknowledge(f.id, fresh.id);
+	expect(f.store.connection(f.id)?.verifiedAt).toBeNumber();
+});

@@ -237,9 +237,12 @@ export async function selectAuthorized(
 	} finally {
 		setup.initialization?.release();
 	}
-	if (sessions.get(context.key, runtime.serverUrl)?.revision !== assignment.revision)
+	const current = sessions.get(context.key, runtime.serverUrl);
+	if (current?.revision !== assignment.revision)
 		throw new CliError("The assignment changed during setup. Inspect agent status.", "assignment_changed");
-	return assignment;
+	if (current.state === "switching")
+		throw new CliError("Complete the pending identity switch with agent use.", "identity_switch_pending");
+	return current;
 }
 
 function deliveryEvidence(sessions: SessionStore, id: string | null) {

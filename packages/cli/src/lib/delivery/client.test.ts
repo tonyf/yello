@@ -113,3 +113,113 @@ function response(events: unknown[]) {
 		headers: { "content-type": "text/event-stream" },
 	});
 }
+
+function burst() {
+	const source = { chatId: crypto.randomUUID(), generation: "2026-09-07T00:00:00.000Z" };
+	return [
+		{ type: "hello", identityId: receiver.identityId, runtimeId: receiver.runtimeId },
+		{ type: "source", source: { ...source, position: "0" } },
+		{ type: "initialized" },
+		...Array.from({ length: 2000 }, (_, index) => ({
+			type: "batch",
+			batch: { source, start: String(index), end: String(index + 1), tail: "2000", messages: [] },
+		})),
+	];
+}
+
+test("accepts a coalesced chunk larger than 256 KiB without losing event order", async () => {
+	const expected = burst();
+	const wire = expected.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+	expect(Buffer.byteLength(wire)).toBeGreaterThan(256 * 1024);
+	const f = client(
+		() =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode(wire));
+						controller.close();
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+	);
+	const stream = f.value.subscribe({ start: "resume", checkpoints: [] });
+	try {
+		const observed = [];
+		for (const _ of expected) observed.push((await stream.next()).value);
+		expect(observed).toEqual(expected);
+	} finally {
+		await stream.return(undefined);
+	}
+});
+
+test("delayed consumption of a real HTTP burst preserves every batch", async () => {
+	const expected = burst();
+	const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => response(expected) });
+	const value = new HttpDeliveryClient({ ...receiver, serverUrl: server.url.origin }, {
+		signJwt: async () => ({ token: "fixture" }),
+	} as unknown as Pick<AgentAuthClient, "signJwt">);
+	const stream = value.subscribe({ start: "resume", checkpoints: [] });
+	try {
+		const observed = [(await stream.next()).value];
+		await Bun.sleep(1000); // Let HTTP buffer/coalesce while the receiver handles its pending receipt.
+		for (let index = 1; index < expected.length; index++) observed.push((await stream.next()).value);
+		expect(observed).toEqual(expected);
+	} finally {
+		value.close();
+		await stream.return(undefined);
+		server.stop(true);
+	}
+});
+
+test.each([
+	"complete",
+	"unfinished",
+])("rejects an invalid %s frame after yielding earlier valid events", async (kind) => {
+	const hello = { type: "hello", identityId: receiver.identityId, runtimeId: receiver.runtimeId };
+	const prefix = new TextEncoder().encode(`data: ${JSON.stringify(hello)}\n\n`);
+	const invalid = new TextEncoder().encode(`data: ${"x".repeat(64 * 1024 - 5)}${kind === "complete" ? "\n\n" : ""}`);
+	const wire = new Uint8Array(prefix.length + invalid.length);
+	wire.set(prefix);
+	wire.set(invalid, prefix.length);
+	const f = client(() => new Response(wire, { headers: { "content-type": "text/event-stream" } }));
+	const stream = f.value.subscribe({ start: "resume", checkpoints: [] });
+	try {
+		expect((await stream.next()).value).toEqual(hello);
+		await expect(stream.next()).rejects.toMatchObject({ code: "delivery_protocol_error", disposition: "stop" });
+	} finally {
+		await stream.return(undefined);
+	}
+});
+
+test("rejects malformed UTF-8 within a frame", async () => {
+	const f = client(
+		() =>
+			new Response(new Uint8Array([100, 97, 116, 97, 58, 32, 255, 10, 10]), {
+				headers: { "content-type": "text/event-stream" },
+			}),
+	);
+	await expect(f.value.check()).rejects.toMatchObject({ code: "delivery_protocol_error", disposition: "stop" });
+});
+
+test("accepts a maximum-size frame whose CRLF delimiter spans chunks", async () => {
+	const hello = { type: "hello", identityId: receiver.identityId, runtimeId: receiver.runtimeId };
+	const data = `\ndata: ${JSON.stringify(hello)}`;
+	const frame = `:${" ".repeat(64 * 1024 - Buffer.byteLength(data) - 1)}${data}`;
+	expect(Buffer.byteLength(frame)).toBe(64 * 1024);
+	const chunks = [`${frame}\r\n\r`, "\n"];
+	const f = client(
+		() =>
+			new Response(
+				new ReadableStream({
+					pull(controller) {
+						const chunk = chunks.shift();
+						if (chunk === undefined) controller.close();
+						else controller.enqueue(new TextEncoder().encode(chunk));
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			),
+	);
+	await f.value.check();
+});

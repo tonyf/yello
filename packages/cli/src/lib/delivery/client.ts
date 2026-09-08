@@ -177,24 +177,28 @@ function parseFrame(frame: string): unknown | undefined {
 class FrameDecoder {
 	private readonly decoder = new TextDecoder("utf-8", { fatal: true });
 	private buffer = "";
-	push(chunk: Uint8Array): unknown[] {
-		if (chunk.byteLength > 256 * 1024) throw protocolFailure("Delivery chunk exceeds the size limit");
-		try {
-			this.buffer += this.decoder.decode(chunk, { stream: true });
-		} catch {
-			throw protocolFailure("Delivery event is not UTF-8");
+	*push(chunk: Uint8Array): Generator<unknown> {
+		// HTTP may coalesce any number of valid frames. Bound decoding work and the
+		// unfinished frame, then yield lazily instead of queueing every parsed event.
+		for (let offset = 0; offset < chunk.byteLength; offset += 8192) {
+			try {
+				this.buffer += this.decoder.decode(chunk.subarray(offset, offset + 8192), { stream: true });
+			} catch {
+				throw protocolFailure("Delivery event is not UTF-8");
+			}
+			let boundary = this.buffer.match(/\r?\n\r?\n/);
+			while (boundary) {
+				const index = boundary.index ?? 0;
+				const frame = parseFrame(this.buffer.slice(0, index));
+				this.buffer = this.buffer.slice(index + boundary[0].length);
+				if (frame !== undefined) yield frame;
+				boundary = this.buffer.match(/\r?\n\r?\n/);
+			}
+			// Exclude only a possible delimiter suffix from the unfinished frame limit.
+			const suffix = this.buffer.match(/(?:\r\n\r|\r\n|\n\r|\r|\n)$/)?.[0].length ?? 0;
+			if (Buffer.byteLength(this.buffer) - suffix > 64 * 1024)
+				throw protocolFailure("Delivery event exceeds the size limit");
 		}
-		const frames: unknown[] = [];
-		let boundary = this.buffer.match(/\r?\n\r?\n/);
-		while (boundary) {
-			const index = boundary.index ?? 0;
-			const frame = parseFrame(this.buffer.slice(0, index));
-			this.buffer = this.buffer.slice(index + boundary[0].length);
-			if (frame !== undefined) frames.push(frame);
-			boundary = this.buffer.match(/\r?\n\r?\n/);
-		}
-		if (Buffer.byteLength(this.buffer) > 64 * 1024) throw protocolFailure("Delivery event exceeds the size limit");
-		return frames;
 	}
 }
 

@@ -154,15 +154,29 @@ export class ReceiverStore {
 			throw new DeliveryFailure("Disable the receiver before resolving a batch.", "receiver_enabled", "stop");
 		const lock = this.acquire(id);
 		try {
-			const pending = this.pending(id);
-			if (!pending || pending.id !== batchId || pending.phase === "prepared")
-				throw new DeliveryFailure(
-					"Only the pending submitted batch can be resolved.",
-					"receiver_batch_mismatch",
-					"stop",
-				);
-			if (action === "received") this.acknowledge(id, batchId);
-			else this.transition(id, batchId, "prepared");
+			this.db
+				.transaction(() => {
+					if (this.get(id).enabled)
+						throw new DeliveryFailure(
+							"Disable the receiver before resolving a batch.",
+							"receiver_enabled",
+							"stop",
+						);
+					const pending = this.pending(id);
+					if (!pending || pending.id !== batchId || pending.phase === "prepared")
+						throw new DeliveryFailure(
+							"Only the pending submitted batch can be resolved.",
+							"receiver_batch_mismatch",
+							"stop",
+						);
+					if (action === "retry") this.transition(id, batchId, "prepared");
+					else if (pending.kind === "probe") {
+						if (pending.assignmentRevision) this.assertAssigned(id, pending.assignmentRevision);
+						// Explicit offline resolution retires the probe, but cannot verify a connection.
+						this.completeReceipt(pending, Date.now());
+					} else this.acknowledge(id, batchId);
+				})
+				.immediate();
 		} finally {
 			lock.release();
 		}
@@ -473,17 +487,22 @@ export class ReceiverStore {
 					);
 				if (pending.assignmentRevision) this.assertAssigned(id, pending.assignmentRevision);
 				this.recordReceipt(pending, now);
-				this.db.query("DELETE FROM inbox WHERE receiver_id=? AND id=?").run(id, batchId);
-				this.db.query("INSERT INTO receipt VALUES (?,?,?)").run(id, batchId, now);
-				if (this.get(id).enabled) this.status(id, { state: this.pending(id) ? "queued" : "listening" });
-				this.db
-					.query(
-						"DELETE FROM receipt WHERE receiver_id=? AND batch_id NOT IN (SELECT batch_id FROM receipt WHERE receiver_id=? ORDER BY rowid DESC LIMIT 1000)",
-					)
-					.run(id, id);
+				this.completeReceipt(pending, now);
 				return true;
 			})
 			.immediate();
+	}
+	private completeReceipt(pending: Pending, now: number) {
+		const id = pending.receiverId;
+		const batchId = pending.id;
+		this.db.query("DELETE FROM inbox WHERE receiver_id=? AND id=?").run(id, batchId);
+		this.db.query("INSERT INTO receipt VALUES (?,?,?)").run(id, batchId, now);
+		if (this.get(id).enabled) this.status(id, { state: this.pending(id) ? "queued" : "listening" });
+		this.db
+			.query(
+				"DELETE FROM receipt WHERE receiver_id=? AND batch_id NOT IN (SELECT batch_id FROM receipt WHERE receiver_id=? ORDER BY rowid DESC LIMIT 1000)",
+			)
+			.run(id, id);
 	}
 	private recordReceipt(pending: Pending, now: number) {
 		const id = pending.receiverId;

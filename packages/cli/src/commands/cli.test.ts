@@ -2768,13 +2768,16 @@ test.each([
 	["resolve", ["--receiver", "r", "--batch", "b", "--action", "received"]],
 	["forget-source", ["--receiver", "r", "--chat", "chat"]],
 	["run", ["--receiver", "r"]],
-] satisfies [string, string[]][])("package 4 delivery %s stub prints not_implemented", async (command, args) => {
-	const result = await runCli(["delivery", command, ...args]);
+] satisfies [string, string[]][])("delivery %s validates the receiver before acting", async (command, args) => {
+	const result = await runCli(["delivery", command, ...args], {
+		CODEX_THREAD_ID: "one",
+		YELLO_CONFIG_DIR: fixtureDir(),
+	});
 	expect(result.exitCode).toBe(1);
 	expect(JSON.parse(result.stderr)).toEqual({
 		formatVersion: 2,
 		ok: false,
-		error: { code: "not_implemented", message: `Delivery ${command} is not implemented yet.` },
+		error: { code: "receiver_not_found", message: "Receiver was not found." },
 	});
 	expect(result.stdout).toBe("");
 });

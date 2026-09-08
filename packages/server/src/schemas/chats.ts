@@ -91,6 +91,7 @@ export const ChatAppendMessagesRequest = z.strictObject({
 });
 
 export const ChatAppendMessagesResponse = z.object({
+	duplicate: z.boolean(),
 	message: z.object({
 		chatId: z.uuid(),
 		fromAgentId: z.uuid(),

@@ -63,18 +63,38 @@ export const DeliveryHttpError = z
 	.catch({});
 
 // Read-only status inspection uses the same event groups the hook installer will write.
-export const HookConfiguration = z.object({
+export const HookConfiguration = z.looseObject({
 	hooks: z
 		.record(
 			z.string(),
 			z.array(
-				z.object({ hooks: z.array(z.object({ type: z.string().optional(), command: z.string().optional() })) }),
+				z.looseObject({
+					hooks: z.array(z.looseObject({ type: z.string().optional(), command: z.string().optional() })),
+				}),
 			),
 		)
 		.optional(),
 });
-// Package 4 records explicit hook config locations here.
 export const HookLocations = z.object({
 	codex: z.object({ configPath: z.string() }).optional(),
 	claude: z.object({ configPath: z.string() }).optional(),
 });
+
+export const MessageHistory = z.object({ data: z.array(z.unknown()).catch([]) }).catch({ data: [] });
+export const HistoryRecord = z.object({
+	seqNum: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+	body: z.string(),
+});
+export const ReplyResult = z.object({ message: z.object({ clientMessageId: z.string() }), duplicate: z.boolean() });
+export const ActionHttpError = z.looseObject({
+	error: z.string().optional().catch(undefined),
+	message: z.string().optional().catch(undefined),
+});
+export const NativeHookInput = z.object({
+	hook_event_name: z.enum(["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "Stop"]),
+	session_id: z.string(),
+	agent_id: z.string().optional(),
+	stop_hook_active: z.boolean().optional(),
+});
+export const NativeHarness = z.enum(["codex", "claude"]);
+export const ResolveAction = z.enum(["received", "retry"]);

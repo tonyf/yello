@@ -5,7 +5,7 @@ import {
 	MAX_DELIVERY_SOURCES,
 } from "@yellobook/server/delivery-protocol";
 import { DeliveryClient } from "./client";
-import { ID_BYTES, QUEUE_LIMIT } from "./constants";
+import { ID_BYTES, OUTPUT_RESERVE_MS, QUEUE_LIMIT } from "./constants";
 import { DeliveryFailure } from "./errors";
 import { fakeYelloApi } from "./fixtures/fake-yello-api";
 import {
@@ -293,7 +293,9 @@ test("idle and maximum catch-up budgets close pending reads without a failure", 
 		async () => "token",
 		fakeFetch(() => controlledStream(wire([hello, source, initialized])).response),
 	);
-	expect(await runAttempt(j, value, r.id, a, { deadline: deadline(), idleMs: 15, maxMs: 100 })).toMatchObject({
+	expect(
+		await runAttempt(j, value, r.id, a, { deadline: deadline(), idleMs: 15, maxMs: OUTPUT_RESERVE_MS + 100 }),
+	).toMatchObject({
 		kind: "complete",
 		recorded: 3,
 	});
@@ -302,7 +304,7 @@ test("idle and maximum catch-up budgets close pending reads without a failure", 
 		async () => "token",
 		fakeFetch(() => controlledStream().response),
 	);
-	expect(await runAttempt(j, silent, r.id, a, { deadline: deadline(), maxMs: 15 })).toMatchObject({
+	expect(await runAttempt(j, silent, r.id, a, { deadline: deadline(), maxMs: OUTPUT_RESERVE_MS + 15 })).toMatchObject({
 		kind: "complete",
 	});
 });

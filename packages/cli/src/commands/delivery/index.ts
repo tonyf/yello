@@ -1,9 +1,15 @@
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { DeliveryActions } from "@/lib/delivery/actions";
 import { SESSION_COMMAND_BUDGET_MS } from "@/lib/delivery/constants";
 import { DeliveryDatabase } from "@/lib/delivery/database";
+import { Journal } from "@/lib/delivery/journal";
+import { ResolveAction } from "@/lib/delivery/schemas";
+import { recoverSource, resolveBatch } from "@/lib/delivery/source-recovery";
 import { deliveryStatus } from "@/lib/delivery/status";
+import { serveReceiver } from "@/lib/delivery/worker";
 import { CliError, printSuccess } from "@/lib/json-output";
+import { resolveSessionContext } from "@/lib/session-context";
 import { changeReceiverPreference } from "@/lib/session-service";
 
 const status = define({
@@ -57,10 +63,24 @@ const read = define({
 		batch: { type: "string", required: true },
 		revision: { type: "string", required: true },
 	},
-	run: ({ rest, positionals, commandPath }) => {
+	run: async ({ values, rest, positionals, commandPath }) => {
 		if (rest.length || positionals.length > commandPath.length)
 			throw new CliError("Unexpected positional arguments.", "invalid_arguments");
-		throw new CliError("Delivery read is not implemented yet.", "not_implemented");
+		const { receiver, batch, revision } = values;
+		const database = DeliveryDatabase.open({ mode: "write" });
+		try {
+			printSuccess(
+				"delivery.read",
+				await new DeliveryActions(new Journal(database)).read({
+					contextKey: resolveSessionContext().key,
+					receiverId: receiver,
+					batchId: batch,
+					revision,
+				}),
+			);
+		} finally {
+			database.close();
+		}
 	},
 });
 const ack = define({
@@ -72,10 +92,25 @@ const ack = define({
 		revision: { type: "string", required: true },
 		connection: { type: "string" },
 	},
-	run: ({ rest, positionals, commandPath }) => {
+	run: async ({ values, rest, positionals, commandPath }) => {
 		if (rest.length || positionals.length > commandPath.length)
 			throw new CliError("Unexpected positional arguments.", "invalid_arguments");
-		throw new CliError("Delivery ack is not implemented yet.", "not_implemented");
+		const { receiver, batch, revision, connection } = values;
+		const database = DeliveryDatabase.open({ mode: "write" });
+		try {
+			printSuccess(
+				"delivery.ack",
+				await new DeliveryActions(new Journal(database)).ack({
+					contextKey: resolveSessionContext().key,
+					receiverId: receiver,
+					batchId: batch,
+					revision,
+					connectionGeneration: connection,
+				}),
+			);
+		} finally {
+			database.close();
+		}
 	},
 });
 const reply = define({
@@ -87,10 +122,22 @@ const reply = define({
 		revision: { type: "string", required: true },
 		message: { type: "string", required: true },
 	},
-	run: ({ rest, positionals, commandPath }) => {
+	run: async ({ values, rest, positionals, commandPath }) => {
 		if (rest.length || positionals.length > commandPath.length)
 			throw new CliError("Unexpected positional arguments.", "invalid_arguments");
-		throw new CliError("Delivery reply is not implemented yet.", "not_implemented");
+		const { receiver, batch, revision, message } = values;
+		const database = DeliveryDatabase.open({ mode: "write" });
+		try {
+			printSuccess(
+				"delivery.reply",
+				await new DeliveryActions(new Journal(database)).reply(
+					{ contextKey: resolveSessionContext().key, receiverId: receiver, batchId: batch, revision },
+					message,
+				),
+			);
+		} finally {
+			database.close();
+		}
 	},
 });
 const resolve = define({
@@ -101,10 +148,25 @@ const resolve = define({
 		batch: { type: "string", required: true },
 		action: { type: "string", required: true, description: "received or retry" },
 	},
-	run: ({ rest, positionals, commandPath }) => {
+	run: async ({ values, rest, positionals, commandPath }) => {
 		if (rest.length || positionals.length > commandPath.length)
 			throw new CliError("Unexpected positional arguments.", "invalid_arguments");
-		throw new CliError("Delivery resolve is not implemented yet.", "not_implemented");
+		const { receiver, batch, action } = values;
+		const parsed = ResolveAction.safeParse(action);
+		if (!parsed.success) throw new CliError("Action must be received or retry.", "invalid_arguments");
+		const database = DeliveryDatabase.open({ mode: "write" });
+		try {
+			printSuccess(
+				"delivery.resolve",
+				resolveBatch(new Journal(database), {
+					receiverId: receiver,
+					batchId: batch,
+					action: parsed.data,
+				}),
+			);
+		} finally {
+			database.close();
+		}
 	},
 });
 const forgetSource = define({
@@ -115,20 +177,30 @@ const forgetSource = define({
 		chat: { type: "string", required: true },
 		"reset-to-tail": { type: "boolean", default: false },
 	},
-	run: ({ rest, positionals, commandPath }) => {
+	run: async ({ values, rest, positionals, commandPath }) => {
 		if (rest.length || positionals.length > commandPath.length)
 			throw new CliError("Unexpected positional arguments.", "invalid_arguments");
-		throw new CliError("Delivery forget-source is not implemented yet.", "not_implemented");
+		const { receiver, chat, "reset-to-tail": resetToTail } = values;
+		const database = DeliveryDatabase.open({ mode: "write" });
+		try {
+			printSuccess(
+				"delivery.forget-source",
+				await recoverSource(new Journal(database), { receiverId: receiver, chatId: chat, resetToTail }),
+			);
+		} finally {
+			database.close();
+		}
 	},
 });
 const run = define({
 	name: "run",
 	description: "Run a Codex receiver in the foreground",
 	args: { receiver: { type: "string", required: true } },
-	run: ({ rest, positionals, commandPath }) => {
+	run: async ({ values, rest, positionals, commandPath }) => {
 		if (rest.length || positionals.length > commandPath.length)
 			throw new CliError("Unexpected positional arguments.", "invalid_arguments");
-		throw new CliError("Delivery run is not implemented yet.", "not_implemented");
+		const { receiver } = values;
+		await serveReceiver(receiver);
 	},
 });
 export default defineGroup({

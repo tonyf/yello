@@ -258,3 +258,133 @@ test("a recent continuation pin stays inside the normal receipt history window",
 	expect(j.receipts(r.id, deadline())).toHaveLength(RECEIPT_HISTORY);
 	expect(j.ack(selector(r, offer.batchId), 10002, deadline()).advanced).toBe(false);
 });
+
+test("acquireWorker captures the selected revision atomically and ownerState rejects every stale fence", () => {
+	const f = fixture();
+	const r = selected(f.journal);
+	const lock = f.journal.acquireWorker(r.id, Date.now(), deadline());
+	expect(lock.assignment.revision).toBe(r.assignment_revision);
+	const captured = { ...fences(r), owner: lock.owner };
+	expect(f.journal.ownerState(r.id, captured, deadline()).lock?.owner).toBe(lock.owner);
+	for (const stale of [
+		{ owner: "other" },
+		{ assignmentRevision: "other" },
+		{ endpointEpoch: r.endpoint_epoch + 1 },
+		{ routeRevision: r.route_revision + 1 },
+	])
+		expect(() => f.journal.ownerState(r.id, { ...captured, ...stale }, deadline())).toThrow();
+	expect(() => f.journal.acquireWorker(r.id, Date.now(), deadline())).toThrow(
+		expect.objectContaining({ code: "receiver_locked" }),
+	);
+});
+
+test("SessionStart restarts stopped push through an epoch change without writing the connection row", () => {
+	const f = fixture();
+	const r = selected(f.journal);
+	const a = attempt(f.journal, r);
+	const connection = f.journal.connect(r.id, a, "codex", Date.now(), deadline());
+	f.journal.pushUnsupported(r.id, a, true, deadline());
+	f.journal.failure(
+		r.id,
+		a,
+		{
+			code: "codex_push_unsupported",
+			message: "Unsupported",
+			subsystem: "push",
+			endpointEpoch: r.endpoint_epoch,
+			at: Date.now(),
+		},
+		true,
+		deadline(),
+	);
+	f.journal.restartPush(r.id, a, deadline());
+	expect(f.journal.receiver(r.id, deadline())).toMatchObject({
+		endpoint_epoch: r.endpoint_epoch + 1,
+		push_unsupported: 0,
+		failure: null,
+	});
+	expect(f.journal.connection(r.id, deadline())).toEqual(connection);
+	expect(() => f.journal.restartPush(r.id, a, deadline())).toThrow(expect.objectContaining({ code: "owner_stale" }));
+});
+
+test("SessionStart does not clear receipt_overdue or another subsystem's failure", () => {
+	for (const [code, subsystem] of [
+		["receipt_overdue", "push"],
+		["source_missing", "ingest"],
+	] as const) {
+		const f = fixture();
+		const r = selected(f.journal);
+		const a = attempt(f.journal, r);
+		f.journal.failure(
+			r.id,
+			a,
+			{ code, subsystem, message: "Keep", endpointEpoch: r.endpoint_epoch, at: Date.now() },
+			false,
+			deadline(),
+		);
+		const before = f.journal.receiver(r.id, deadline());
+		f.journal.restartPush(r.id, a, deadline());
+		expect(f.journal.receiver(r.id, deadline())).toEqual({ ...before, endpoint_epoch: before.endpoint_epoch + 1 });
+	}
+});
+
+test("receipt_overdue survives unrelated failure writes until ack or resolve", () => {
+	const f = fixture();
+	const r = selected(f.journal);
+	const a = attempt(f.journal, r);
+	f.journal.failure(
+		r.id,
+		a,
+		{ code: "receipt_overdue", message: "Overdue", subsystem: "push", endpointEpoch: r.endpoint_epoch, at: 1 },
+		false,
+		deadline(),
+	);
+	f.journal.failure(
+		r.id,
+		a,
+		{ code: "source_missing", message: "Missing", subsystem: "ingest", endpointEpoch: r.endpoint_epoch, at: 2 },
+		true,
+		deadline(),
+	);
+	expect(f.journal.receiver(r.id, deadline())).toMatchObject({
+		enabled: 0,
+		failure: { code: "receipt_overdue", at: 1 },
+	});
+});
+
+test("unsupportedPush records capability and failure atomically under the captured owner", () => {
+	const f = fixture();
+	const r = selected(f.journal);
+	const a = attempt(f.journal, r);
+	expect(() => f.journal.unsupportedPush(r.id, { ...a, owner: "old" }, "Unsupported", 1, deadline())).toThrow();
+	expect(f.journal.receiver(r.id, deadline())).toMatchObject({ push_unsupported: 0, failure: null });
+	f.journal.unsupportedPush(r.id, a, "Unsupported", 1, deadline());
+	expect(f.journal.receiver(r.id, deadline())).toMatchObject({
+		push_unsupported: 1,
+		failure: { code: "codex_push_unsupported", at: 1 },
+	});
+});
+
+test("SessionStart renews an epoch after ingestion replaced and cleared the push diagnostic", () => {
+	const f = fixture();
+	const r = selected(f.journal);
+	const a = attempt(f.journal, r);
+	f.journal.failure(
+		r.id,
+		a,
+		{ code: "codex_protocol_error", message: "Stopped", subsystem: "push", endpointEpoch: r.endpoint_epoch, at: 1 },
+		true,
+		deadline(),
+	);
+	f.journal.failure(
+		r.id,
+		a,
+		{ code: "delivery_unavailable", message: "Retry", subsystem: "ingest", endpointEpoch: r.endpoint_epoch, at: 2 },
+		false,
+		deadline(),
+	);
+	f.journal.progress(r.id, a, "ingest", deadline());
+	expect(f.journal.receiver(r.id, deadline()).failure).toBeNull();
+	f.journal.restartPush(r.id, a, deadline());
+	expect(f.journal.receiver(r.id, deadline()).endpoint_epoch).toBe(r.endpoint_epoch + 1);
+});

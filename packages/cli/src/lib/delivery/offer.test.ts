@@ -293,3 +293,22 @@ test.each([
 		expect(after).toMatchObject({ phase: "offered", offers: 2, offer: { uncertain: true } });
 	else expect(after).toMatchObject({ probe_offers: 2, probe: { uncertain: true } });
 });
+
+test("a changed parent after readiness cannot reserve a message", async () => {
+	const f = connected();
+	const adapter = new ControlledAdapter(f.journal);
+	await expect(
+		present(f.journal, f.r.id, {
+			kind: "message",
+			receiver: f.r,
+			fences: f.a,
+			adapter,
+			deadline: deadline(),
+			beforeReserve: () => {
+				throw new Error("Parent changed");
+			},
+		}),
+	).rejects.toThrow("Parent changed");
+	expect(f.journal.head(f.r.id, deadline())?.phase).toBe("queued");
+	expect(adapter.submitted).toEqual([]);
+});

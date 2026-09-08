@@ -4,7 +4,7 @@ import {
 	type DeliveryStreamRequest,
 	MAX_DELIVERY_SOURCES,
 } from "@yellobook/server/delivery-protocol";
-import type { DeliveryDatabase } from "./database";
+import type { DeliveryDatabase, JournalTransaction } from "./database";
 import { DeliveryFailure } from "./errors";
 import * as connections from "./journal-connections";
 import * as ingest from "./journal-ingest";
@@ -88,6 +88,24 @@ export class Journal {
 	}
 	receiver(id: string, deadline: number) {
 		return this.database.transaction(deadline, (tx) => receiver(tx, id), "read");
+	}
+	ownerState(id: string, fences: Fences, deadline: number) {
+		return this.database.transaction(deadline, (tx) => assertFences(tx, id, fences), "read");
+	}
+	acquireWorker(id: string, now: number, deadline: number) {
+		return this.database.transaction(deadline, (tx) =>
+			locks.acquireEndpoint(tx, id, receiver(tx, id).assignment_revision, "worker", now),
+		);
+	}
+	restartPush(id: string, fences: Fences, deadline: number) {
+		return this.database.transaction(deadline, (tx) => {
+			assertFences(tx, id, fences);
+			// Diagnostics can be replaced by ingestion while the push task stays stopped.
+			tx.run(
+				"UPDATE receiver SET endpoint_epoch=endpoint_epoch+1,push_unsupported=0,failure=CASE WHEN json_extract(failure,'$.subsystem')='push' AND json_extract(failure,'$.code')<>'receipt_overdue' THEN NULL ELSE failure END WHERE id=?",
+				id,
+			);
+		});
 	}
 	head(id: string, deadline: number) {
 		return this.database.transaction(deadline, (tx) => queueHead(tx, id) ?? null, "read");
@@ -228,6 +246,21 @@ export class Journal {
 	acquireReply(selector: Selector, now: number, deadline: number, fences?: Fences) {
 		return this.database.transaction(deadline, (tx) => locks.acquireReply(tx, selector, now, fences));
 	}
+
+	finishReply(selector: Selector, owner: string, fences: Fences, deadline: number) {
+		return this.database.transaction(deadline, (tx) => {
+			const released = tx.run(
+				"DELETE FROM reply_lock WHERE receiver_id=? AND batch_id=? AND owner=?",
+				selector.receiverId,
+				selector.batchId,
+				owner,
+			);
+			if (!released) throw new DeliveryFailure("Reply ownership changed.", "owner_stale", "stop");
+			validateSelector(tx, selector);
+			assertFences(tx, selector.receiverId, fences);
+			selectedHead(tx, selector);
+		});
+	}
 	releaseReply(id: string, batchId: string, owner: string, deadline: number) {
 		return this.database.transaction(
 			deadline,
@@ -257,6 +290,23 @@ export class Journal {
 	}
 	validateRecovery(selector: Selector, deadline: number) {
 		return this.database.transaction(deadline, (tx) => validateRecovery(tx, selector), "read");
+	}
+
+	unsupportedPush(id: string, fences: Fences, message: string, now: number, deadline: number) {
+		return this.database.transaction(deadline, (tx) => {
+			const { receiver: r } = assertFences(tx, id, fences);
+			const failure: Failure =
+				r.failure?.code === "receipt_overdue"
+					? r.failure
+					: {
+							code: "codex_push_unsupported",
+							message,
+							subsystem: "push",
+							endpointEpoch: r.endpoint_epoch,
+							at: now,
+						};
+			tx.run("UPDATE receiver SET push_unsupported=1,failure=? WHERE id=?", JSON.stringify(failure), id);
+		});
 	}
 	pushUnsupported(id: string, fences: Fences, unsupported: boolean, deadline: number) {
 		return this.database.transaction(deadline, (tx) => {
@@ -306,7 +356,8 @@ export class Journal {
 			const { receiver: r } = assertFences(tx, id, fences);
 			if (failure.endpointEpoch !== r.endpoint_epoch)
 				throw new DeliveryFailure("Failure belongs to an old endpoint.", "owner_stale", "stop");
-			tx.run("UPDATE receiver SET failure=? WHERE id=?", JSON.stringify(failure), id);
+			if (r.failure?.code !== "receipt_overdue")
+				tx.run("UPDATE receiver SET failure=? WHERE id=?", JSON.stringify(failure), id);
 			if (stop && failure.subsystem === "ingest") tx.run("UPDATE receiver SET enabled=0 WHERE id=?", id);
 			if (stop && failure.subsystem === "push")
 				tx.run(
@@ -340,36 +391,56 @@ export class Journal {
 		fences: Fences,
 		deadline: number,
 	) {
+		return this.database.transaction(deadline, (tx) => this.replaceSource(tx, id, cursor, replacement, fences));
+	}
+	recoverSource(
+		selector: Selector,
+		cursor: DeliveryCursor,
+		replacement: DeliveryCursor | null,
+		fences: Fences,
+		deadline: number,
+	) {
 		return this.database.transaction(deadline, (tx) => {
-			const { receiver: r, lock } = assertFences(tx, id, fences);
-			if (r.enabled)
-				throw new DeliveryFailure("Disable the receiver before forgetting a source.", "receiver_enabled", "stop");
-			if (lock?.role !== "maintenance")
-				throw new DeliveryFailure("Source recovery requires the maintenance lock.", "receiver_locked", "stop");
-
-			const saved = tx.get<SourceRow>("SELECT * FROM source WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
-			if (
-				!saved ||
-				saved.generation !== cursor.generation ||
-				saved.position !== cursor.position ||
-				(replacement && replacement.chatId !== cursor.chatId)
-			)
-				throw new DeliveryFailure("Source changed during recovery.", "source_changed", "stop");
-			if (tx.get("SELECT 1 FROM inbox WHERE receiver_id=? AND chat_id=? AND phase='offered'", id, cursor.chatId))
-				throw new DeliveryFailure("Source has an outstanding offer.", "receiver_batch_pending", "stop");
-			assertNoReply(tx, id);
-			const removed = tx.run("DELETE FROM inbox WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
-			tx.run("DELETE FROM source WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
-			if (replacement)
-				tx.run(
-					"INSERT INTO source VALUES (?,?,?,?)",
-					id,
-					replacement.chatId,
-					replacement.generation,
-					replacement.position,
-				);
-			return { removedBatches: removed };
+			const { orphaned } = validateRecovery(tx, selector);
+			const result = this.replaceSource(tx, selector.receiverId, cursor, replacement, fences);
+			return { ...result, orphaned };
 		});
+	}
+	private replaceSource(
+		tx: JournalTransaction,
+		id: string,
+		cursor: DeliveryCursor,
+		replacement: DeliveryCursor | null,
+		fences: Fences,
+	) {
+		const { receiver: r, lock } = assertFences(tx, id, fences);
+		if (r.enabled)
+			throw new DeliveryFailure("Disable the receiver before forgetting a source.", "receiver_enabled", "stop");
+		if (lock?.role !== "maintenance")
+			throw new DeliveryFailure("Source recovery requires the maintenance lock.", "receiver_locked", "stop");
+
+		const saved = tx.get<SourceRow>("SELECT * FROM source WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
+		if (
+			!saved ||
+			saved.generation !== cursor.generation ||
+			saved.position !== cursor.position ||
+			(replacement && replacement.chatId !== cursor.chatId)
+		)
+			throw new DeliveryFailure("Source changed during recovery.", "source_changed", "stop");
+		if (tx.get("SELECT 1 FROM inbox WHERE receiver_id=? AND chat_id=? AND phase='offered'", id, cursor.chatId))
+			throw new DeliveryFailure("Source has an outstanding offer.", "receiver_batch_pending", "stop");
+		assertNoReply(tx, id);
+		const removed = tx.run("DELETE FROM inbox WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
+		tx.run("DELETE FROM source WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
+		if (replacement)
+			tx.run(
+				"INSERT INTO source VALUES (?,?,?,?)",
+				id,
+				replacement.chatId,
+				replacement.generation,
+				replacement.position,
+			);
+		return { removedBatches: removed };
 	}
 	statusInputs(deadline: number) {
 		return this.database.transaction(

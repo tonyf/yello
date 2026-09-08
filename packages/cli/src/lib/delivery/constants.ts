@@ -103,3 +103,27 @@ export const QUIESCE_STAGES = {
 export const NATIVE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 // Explicit session keys count Unicode scalar values instead of UTF-16 code units.
 export const EXPLICIT_SESSION_KEY_MAX_SCALARS = 256;
+// Allow native calls to finish while preserving settlement and output budgets.
+export const ENGINE_OPERATION_BUDGET_MS = CODEX_RPC_TIMEOUT_MS + SETTLEMENT_BUDGET_MS + OUTPUT_RESERVE_MS;
+// Bound native configuration symlink traversal.
+export const MAX_NATIVE_SYMLINK_HOPS = 40;
+// Harness command handlers have a watchdog beyond the hook's own budget.
+export const NATIVE_HOOK_TIMEOUT_SECONDS = 10;
+
+// Clamp long-lived attempt timers to the JavaScript runtime limit.
+export const MAX_TIMER_DELAY_MS = 2147483647;
+
+// Multiply backoff after each consecutive failure.
+export const RETRY_FACTOR = 2;
+// Bound exponentiation before applying the retry ceiling.
+export const RETRY_EXPONENT_MAX = 6;
+// Start jitter at three quarters of the exponential delay.
+export const RETRY_JITTER_MIN = 0.75;
+// Spread jitter across half the exponential delay.
+export const RETRY_JITTER_SPAN = 0.5;
+// Bound process fixture observations.
+export const RUNTIME_TEST_TIMEOUT_MS = 8000;
+// Pace process fixture observations.
+export const RUNTIME_TEST_POLL_MS = 20;
+// Provision stream attempts for process fixture lifetimes.
+export const RUNTIME_TEST_STREAM_ATTEMPTS = 64;

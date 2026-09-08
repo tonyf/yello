@@ -181,8 +181,9 @@ describe("durable chat message idempotency", () => {
 		const harness = createHarness();
 		const [first, second] = await Promise.all([harness.send(input()), harness.send(input())]);
 
-		expect(first).toEqual(second);
-		expect(await harness.send(input())).toEqual(first);
+		expect({ ...first, duplicate: true }).toEqual({ ...second, duplicate: true });
+		expect([first.duplicate, second.duplicate].sort()).toEqual([false, true]);
+		expect(await harness.send(input())).toEqual({ ...first, duplicate: true });
 		expect(harness.counts()).toEqual({
 			appendCount: 1,
 			buildCount: 1,
@@ -198,6 +199,7 @@ describe("durable chat message idempotency", () => {
 		await expect(harness.send(input())).rejects.toThrow("append acknowledgement was lost");
 		await expect(harness.send(input())).resolves.toMatchObject({
 			message: { clientMessageId: `key-a:${chatId}:${fromAgentId}:client-1` },
+			duplicate: true,
 		});
 		expect(harness.counts()).toEqual({
 			appendCount: 1,
@@ -228,7 +230,7 @@ describe("durable chat message idempotency", () => {
 
 		harness.rotateDerivationKey();
 
-		await expect(harness.send(input())).resolves.toEqual(original);
+		await expect(harness.send(input())).resolves.toEqual({ ...original, duplicate: true });
 		expect(harness.counts()).toEqual({
 			appendCount: 1,
 			buildCount: 1,

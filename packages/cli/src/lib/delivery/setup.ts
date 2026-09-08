@@ -1,5 +1,15 @@
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	existsSync,
+	ftruncateSync,
+	mkdirSync,
+	openSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { requireNativeId } from "../session-context";
 import { CLI_DISTRIBUTION } from "../version";
@@ -45,7 +55,8 @@ export async function startCodexWorker(
 	const directory = join(configDirectory(), "delivery");
 	mkdirSync(directory, { recursive: true, mode: 0o700 });
 	const logPath = join(directory, `${id}.log`);
-	const log = openSync(logPath, "w", 0o600);
+	const log = openSync(logPath, "a", 0o600);
+	ftruncateSync(log, 0);
 	chmodSync(logPath, 0o600);
 	try {
 		const [command, ...args] = cliInvocation();

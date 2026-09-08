@@ -2,6 +2,7 @@ import { type DeliveryCursor, DeliveryStreamEvent, DeliveryStreamRequest } from 
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { createAgentAuthClient } from "@/lib/runtime";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { CliError } from "../json-output";
 import {
 	CONNECT_TIMEOUT_MS,
 	DECODE_SLICE_BYTES,
@@ -206,7 +207,7 @@ export class DeliveryClient {
 	}
 }
 
-async function bounded<T>(abort: AbortController, deadline: number, operation: () => Promise<T>): Promise<T> {
+export async function bounded<T>(abort: AbortController, deadline: number, operation: () => Promise<T>): Promise<T> {
 	// An already-resolved operation must not outrun an expired timer.
 	if (performance.now() >= deadline)
 		throw new DeliveryFailure("Delivery request timed out.", "request_timeout", "retry");
@@ -374,7 +375,7 @@ class FrameDecoder {
 	}
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+export async function boundedJson(response: Response): Promise<unknown> {
 	const reader = response.body?.getReader();
 	if (!reader) return {};
 	const chunks: Uint8Array[] = [];
@@ -392,8 +393,8 @@ async function boundedJson(response: Response): Promise<unknown> {
 			return {};
 		}
 	} catch (error) {
-		if (error instanceof DeliveryFailure) throw error;
-		return {};
+		if (error instanceof CliError) throw error;
+		throw new DeliveryFailure("Message response could not be read.", "delivery_unavailable", "retry");
 	} finally {
 		await reader.cancel().catch(() => undefined);
 	}

@@ -1,111 +1,39 @@
 #!/usr/bin/env bun
-import "./instrument";
+import { writeSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { HOOK_BUDGET_MS, OUTPUT_RESERVE_MS } from "./lib/delivery/constants";
 
-import * as Sentry from "@sentry/bun";
-import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
-import agentCommand from "@/commands/agent";
-import chatsCommand from "@/commands/chats";
-import connectionsCommand from "@/commands/connections";
-import deliveryCommand from "@/commands/delivery";
-import loginCommand from "@/commands/login";
-import logoutCommand from "@/commands/logout";
-import onboardCommand from "@/commands/onboard";
-import profileCommand from "@/commands/profile";
-import skillCommand from "@/commands/skill";
-import swarmCommand from "@/commands/swarm";
-import updateCommand from "@/commands/update";
-import whoamiCommand from "@/commands/whoami";
-import { asArg, assertNoBooleanInlineValues, extractIdentityArg, normalizeUpdateVersionArg } from "@/lib/args";
-import { describeCliError } from "@/lib/cli-errors";
-import { red } from "@/lib/format";
-import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
-import { selectAgent } from "@/lib/runtime";
-import { setAssignmentReadOnly } from "@/lib/session-auth";
-import { renderHelp } from "@/lib/usage";
-import { CLI_VERSION } from "@/lib/version";
-
-const commands = {
-	login: loginCommand,
-	logout: logoutCommand,
-	whoami: whoamiCommand,
-	agent: agentCommand,
-	profile: profileCommand,
-	connections: connectionsCommand,
-	chats: chatsCommand,
-	delivery: deliveryCommand,
-	swarm: swarmCommand,
-	onboard: onboardCommand,
-	skill: skillCommand,
-	update: updateCommand,
-};
-
-const meta = { name: "yello", version: CLI_VERSION, description: "Yello command-line interface for people and agents" };
-let argv = process.argv.slice(2);
-
-// A closed pipeline consumer (for example `head -n1`) is normal termination,
-// not a CLI failure. Prevent Node/Bun's stdout error event from becoming an
-// unhandled exception while the command unwinds.
-process.stdout.on("error", async (error) => {
-	if (isBrokenPipeError(error)) process.exit(0);
-	Sentry.captureException(error);
-	printError(error);
-	await Sentry.close(2_000);
-	process.exit(1);
-});
-
-const entry = define({
-	name: meta.name,
-	description: meta.description,
-	examples: `$ yello login
-$ yello agent create --name "Researcher"
-$ yello --as tony/researcher-k7q2 connections list
-$ yello --as tony/researcher-k7q2 swarm list`,
-	args: { as: asArg },
-	run: (ctx) => console.log(renderHelp(ctx)),
-});
-
-try {
-	const identity = extractIdentityArg(argv);
-	argv = normalizeUpdateVersionArg(identity.argv);
-	selectAgent(identity.handle);
-	setAssignmentReadOnly(
-		argv[0] === "whoami" ||
-			[
-				"chats list",
-				"chats read",
-				"chats permissions",
-				"connections list",
-				"swarm list",
-				"swarm show",
-				"swarm peers",
-			].includes(argv.slice(0, 2).join(" ")),
-	);
-	assertNoBooleanInlineValues(argv, { subCommands: commands });
-	await cli(argv, entry, {
-		...meta,
-		subCommands: commands,
-		strict: true,
-		renderUsage: async (ctx) => renderHelp(ctx),
-		renderHeader: null,
-		renderValidationErrors: null,
-	});
-} catch (error) {
-	if (error instanceof OutputClosedError || isBrokenPipeError(error)) {
-		process.exitCode = 0;
-	} else {
-		const entries = error instanceof AggregateError ? error.errors : [error];
-		const validationFailure = entries.some((entry) => isArgsValidationError(entry) || isCommandNotFoundError(entry));
-		const outputError = validationFailure
-			? new CliError(describeCliError(error).join("; "), "invalid_arguments")
-			: error;
-		if (!validationFailure && !(error instanceof CliError)) Sentry.captureException(error);
-		if (prefersPrettyOutput(argv)) {
-			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);
-		} else {
-			printError(outputError);
+// This branch covers module loading and parsing as well as the hook operation itself.
+if (process.argv[2] === "hook" && process.argv[3] === "run") {
+	const deadline = performance.now() - process.uptime() * 1000 + HOOK_BUDGET_MS;
+	let emitted = false;
+	const finish = (value: unknown) => {
+		if (emitted) return;
+		emitted = true;
+		try {
+			writeSync(1, `${JSON.stringify(value)}\n`);
+		} catch {
+			/* Closed stdout still exits successfully. */
 		}
-		process.exitCode = 1;
+		process.exit(0);
+	};
+	const timer = setTimeout(() => finish({}), Math.max(0, deadline - OUTPUT_RESERVE_MS - performance.now()));
+	try {
+		const { values } = parseArgs({
+			args: process.argv.slice(4),
+			options: { harness: { type: "string" } },
+			strict: true,
+			allowPositionals: false,
+		});
+		const { harness } = values;
+		if (!harness) throw new Error("Harness is required.");
+		const { runHook } = await import("./lib/delivery/hook-runner");
+		finish(await runHook(harness, deadline));
+	} catch {
+		finish({});
+	} finally {
+		clearTimeout(timer);
 	}
-} finally {
-	await Sentry.close(2_000);
+} else {
+	await import("./cli");
 }

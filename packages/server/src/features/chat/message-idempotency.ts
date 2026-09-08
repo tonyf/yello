@@ -171,14 +171,14 @@ async function resolveDelivery<Basin>(
 
 	if (delivery.append) {
 		const message = await dependencies.load(input.basin, input, delivery.append.start.seqNum);
-		return { value: { message, append: delivery.append } };
+		return { value: { message, append: delivery.append, duplicate: true } };
 	}
 
 	if (!delivery.message || delivery.expectedSeqNum === null) {
 		throw new Error("Chat message delivery was not hydrated");
 	}
 
-	const append = await appendOrRecover(
+	const { append, duplicate } = await appendOrRecover(
 		dependencies,
 		input.basin,
 		input.chatId,
@@ -188,7 +188,7 @@ async function resolveDelivery<Basin>(
 	await dependencies.markRevealsDelivered(delivery.pendingRevealGrantIds, transaction);
 
 	return {
-		value: { message: delivery.message, append },
+		value: { message: delivery.message, append, duplicate },
 		patch: {
 			append,
 			completedAt: new Date(),
@@ -204,18 +204,18 @@ async function appendOrRecover<Basin>(
 	chatId: string,
 	message: ChatMessageRecord,
 	initialExpectedSeqNum: number,
-): Promise<ChatAppendResult["append"]> {
+): Promise<Pick<ChatAppendResult, "append" | "duplicate">> {
 	let expectedSeqNum = initialExpectedSeqNum;
 
 	for (;;) {
 		try {
-			return await dependencies.append(basin, chatId, message, expectedSeqNum);
+			return { append: await dependencies.append(basin, chatId, message, expectedSeqNum), duplicate: false };
 		} catch (error) {
 			const actualSeqNum = dependencies.getSequenceMismatch(error);
 			if (actualSeqNum === null) throw error;
 
 			const recovered = await dependencies.recover(basin, chatId, message, expectedSeqNum, actualSeqNum);
-			if (recovered) return recovered;
+			if (recovered) return { append: recovered, duplicate: true };
 
 			expectedSeqNum = actualSeqNum;
 		}

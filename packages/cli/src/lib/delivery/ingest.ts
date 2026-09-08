@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DeliveryStreamEvent } from "@yellobook/server/delivery-protocol";
 import type { StreamClient, StreamOptions, Subscription } from "./client";
-import { ID_BYTES, TICK_IDLE_MS } from "./constants";
+import { ID_BYTES, MAX_TIMER_DELAY_MS, TICK_IDLE_MS } from "./constants";
 import { DeliveryFailure } from "./errors";
 import type { Journal } from "./journal";
 import type { Attempt, Fences } from "./types";
@@ -43,6 +43,7 @@ export type AttemptOutcome =
 	| { kind: "failure"; failure: DeliveryFailure; recorded: number };
 export type AttemptOptions = {
 	deadline: number;
+	journalDeadline?: () => number;
 	signal?: AbortSignal;
 	idleMs?: number;
 	maxMs?: number;
@@ -56,7 +57,9 @@ export async function runAttempt(
 	options: AttemptOptions,
 ): Promise<AttemptOutcome> {
 	const { deadline, signal, idleMs, maxMs = Infinity, untilInitialized = false } = options;
+	// Long-lived owners renew statement budgets without imposing a subscription lifetime.
 	const stopAt = Math.min(deadline, performance.now() + maxMs);
+	const { journalDeadline = () => stopAt } = options;
 	const abort = new AbortController();
 	const combined = AbortSignal.any([abort.signal, ...[signal].filter((value) => value !== undefined)]);
 	let subscription: Subscription | undefined;
@@ -67,7 +70,7 @@ export async function runAttempt(
 		boundedCompletion = true;
 		abort.abort();
 	};
-	const timer = setTimeout(finish, Math.max(0, stopAt - performance.now()));
+	const timer = setTimeout(finish, Math.min(MAX_TIMER_DELAY_MS, Math.max(0, stopAt - performance.now())));
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	// Activity only arms a timer after initialization during finite catch-up.
 	let initialized = false;
@@ -82,9 +85,12 @@ export async function runAttempt(
 		idleTimer = setTimeout(finish, idleMs);
 	};
 	try {
-		if (journal.receiver(receiverId, deadline).baseline_at !== null)
-			await reconcileTransport(journal, client, receiverId, fences, { deadline, signal: combined });
-		const request = journal.checkpoints(receiverId, deadline);
+		if (journal.receiver(receiverId, journalDeadline()).baseline_at !== null)
+			await reconcileTransport(journal, client, receiverId, fences, {
+				deadline: journalDeadline(),
+				signal: combined,
+			});
+		const request = journal.checkpoints(receiverId, journalDeadline());
 		const { owner, assignmentRevision, endpointEpoch, routeRevision, binding, bindingRevision } = fences;
 		const attempt: Attempt = {
 			owner,
@@ -97,12 +103,15 @@ export async function runAttempt(
 			requested: request.checkpoints,
 			staged: new Map(),
 		};
-		subscription = client.subscribe(request, { deadline: stopAt, signal: combined });
+		subscription = client.subscribe(request, {
+			deadline: stopAt,
+			signal: combined,
+		});
 		for (let next = await subscription.next(); !next.done; ) {
 			const event = next.value;
 			combined.throwIfAborted();
 			try {
-				journal.record(receiverId, attempt, event, Date.now(), deadline);
+				journal.record(receiverId, attempt, event, Date.now(), journalDeadline());
 			} catch (error) {
 				// Keep exactly this event and suspend reads until a receipt frees capacity.
 				switch (true) {
@@ -163,8 +172,8 @@ export async function runAttempt(
 		].includes(failure.code):
 			return { kind: "failure", recorded, failure };
 	}
-	const receiver = journal.receiver(receiverId, deadline);
-	const routes = journal.routes(receiver.server_url, receiver.identity_id, deadline);
+	const receiver = journal.receiver(receiverId, journalDeadline());
+	const routes = journal.routes(receiver.server_url, receiver.identity_id, journalDeadline());
 	const { chatId } = failure;
 	const owner = routes.routes.find((route) => route.chat_id === chatId)?.receiver_id ?? routes.default;
 	// Owned checkpoints need explicit recovery and cannot be refreshed from a tail handshake.

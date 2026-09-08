@@ -240,8 +240,6 @@ test("PID reuse has a distinct binding key", () => {
 	expect(j.binding(100, "old", deadline())?.context_key).toBe("claude:old");
 });
 
-test.todo("§12.3 stale Claude environment cannot deliver without a registry binding (package 4)", () => {});
-
 test("channel tool writes recheck their captured binding and epoch inside the transaction", () => {
 	const { journal: j } = fixture();
 	const r = selected(j, "claude:old", { endpoint: { harness: "claude", sessionId: "old" } });

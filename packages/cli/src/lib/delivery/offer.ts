@@ -24,6 +24,7 @@ export type Presenter = {
 	deadline: number;
 	now?: number;
 	signal?: AbortSignal;
+	beforeReserve?: () => void;
 } & ({ kind: "message"; receiver: Pick<ReceiverRow, "identity_id"> } | { kind: "probe" });
 export type ReserveOptions = {
 	receiver: Pick<ReceiverRow, "identity_id">;
@@ -66,6 +67,9 @@ export async function present(journal: Journal, receiverId: string, presenter: P
 	const nativeDeadline = deadline - OUTPUT_RESERVE_MS - SETTLEMENT_BUDGET_MS;
 	// Preflight cannot consume the database budget needed to settle a later write.
 	if (!(await adapter.ready(undefined, { signal, deadline: nativeDeadline }))) return null;
+	// Readiness can yield across a reparenting or cancellation, before a durable reservation exists.
+	signal?.throwIfAborted();
+	presenter.beforeReserve?.();
 
 	let reserved:
 		| { kind: "message"; reservation: NonNullable<ReturnType<typeof reserve>>; presentation: NativePresentation }

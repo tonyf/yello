@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deadline, selected } from "./fixtures/journal";
 import { authorize, lifecycleFixture } from "./fixtures/lifecycle";
+import { until } from "./fixtures/runtime";
 import { claudeConfiguration, cliInvocation, shellQuote, startCodexWorker } from "./setup";
 import { hooksStatus } from "./status";
 
@@ -78,10 +79,14 @@ test("eligible worker spawns the registered run command detached and truncates i
 		const workerLogWaitMs = 3000;
 		const workerLogPollMs = 10;
 		const stopAt = performance.now() + workerLogWaitMs;
-		while (!readFileSync(logPath, "utf8").includes("not implemented") && performance.now() < stopAt)
+		while (f.journal.receiver(r.id, deadline()).enabled && performance.now() < stopAt)
 			await Bun.sleep(workerLogPollMs);
 		expect(readFileSync(logPath, "utf8")).not.toContain("old-log");
-		expect(readFileSync(logPath, "utf8")).toContain("not implemented");
+		expect(f.journal.receiver(r.id, deadline())).toMatchObject({
+			enabled: 0,
+			failure: { code: "delivery_unauthorized" },
+		});
+		expect(f.journal.endpointLock(r.endpoint_key, deadline())).toBeNull();
 		expect(statSync(logPath).mode & 0o777).toBe(0o600);
 	} finally {
 		if (argv !== undefined) process.argv[1] = argv;
@@ -110,4 +115,33 @@ test("read-only hook evidence requires every exact current-CLI handler and honor
 	writeFileSync(configPath, JSON.stringify({ hooks }));
 	expect(hooksStatus("codex").installed).toBe(false);
 	mkdirSync(join(f.configDir, "codex"));
+});
+
+test("the inherited worker log descriptor appends after external truncation without a sparse prefix", async () => {
+	const f = lifecycleFixture();
+	const socketPath = join(f.configDir, "socket");
+	writeFileSync(socketPath, "");
+	const r = selected(f.journal, f.context, { endpoint: { harness: "codex", threadId: "one", socketPath } });
+	const argv = process.argv[1];
+	process.argv[1] = join(import.meta.dir, "fixtures/log-writer.ts");
+	let pid: number | undefined;
+	try {
+		const result = await startCodexWorker(f.journal, r, f.journal.assignment(r.context_key, deadline()), deadline());
+		if (!result) throw new Error("No worker");
+		pid = result.pid;
+		await until(() => existsSync(join(f.configDir, "log-ready")));
+		expect(readFileSync(result.logPath, "utf8")).toBe("before");
+		truncateSync(result.logPath);
+		writeFileSync(join(f.configDir, "log-release"), "release");
+		await until(() => existsSync(join(f.configDir, "log-done")));
+		expect(readFileSync(result.logPath, "utf8")).toBe("after");
+		expect(statSync(result.logPath).size).toBe(5);
+	} finally {
+		if (argv !== undefined) process.argv[1] = argv;
+		if (pid) {
+			try {
+				process.kill(pid, "SIGTERM");
+			} catch {}
+		}
+	}
 });

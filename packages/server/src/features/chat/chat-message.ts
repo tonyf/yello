@@ -16,6 +16,7 @@ export type ChatStreamPosition = {
 };
 
 export type ChatAppendResult = {
+	duplicate: boolean;
 	message: ChatMessageRecord;
 	append: {
 		start: ChatStreamPosition;

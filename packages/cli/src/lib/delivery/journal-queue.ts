@@ -28,7 +28,7 @@ export function reserve(
 	tx: JournalTransaction,
 	input: ReserveInput,
 	now: number,
-): (Reservation & { content: string }) | null {
+): (Reservation & { content: string; chat_id: string }) | null {
 	const { receiverId, fences, via, event, continuation, render } = input;
 	const { receiver: r, assignment: a } = assertFences(tx, receiverId, fences);
 	if (a?.preference !== "auto" || !r.enabled) return null;
@@ -90,6 +90,7 @@ export function reserve(
 	return {
 		receiverId,
 		batchId: head.id,
+		chat_id: head.chat_id,
 		offer,
 		fences: { ...fences },
 		previous: { phase: head.phase, offers: head.offers, offer: head.offer },

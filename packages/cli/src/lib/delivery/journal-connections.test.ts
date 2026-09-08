@@ -57,7 +57,3 @@ test("probe exhaustion never blocks message reservations or adds probes to inbox
 		),
 	).not.toBeNull();
 });
-
-test.todo("§9 hook adapters never present probes (package 2)", () => {});
-
-test.todo("package 2: classify native RPC -32001 as a definitive probe rejection", () => {});

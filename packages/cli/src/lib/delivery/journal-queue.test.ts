@@ -277,9 +277,6 @@ test("continuation allows acknowledged batches, refuses an unacknowledged head, 
 	).not.toBeNull();
 });
 
-test.todo("§8.2 fake adapter observes reservation at submit (package 2)", () => {});
-test.todo("§17 compact envelope fallback uses exact final carrier (package 2)", () => {});
-
 test("manual receivers can resolve queued rows under a maintenance lock", () => {
 	const { journal: j, r, a } = queued();
 	const t = transition(j, r, "preference", { preference: "manual" });
@@ -307,4 +304,14 @@ test("orphaned Claude recovery permits another Claude context only without a liv
 	expect(() => j.validateRecovery({ ...selector(r, "unused"), contextKey: "claude:new" }, deadline())).toThrow(
 		expect.objectContaining({ code: "receiver_context_mismatch" }),
 	);
+});
+
+test("reserve returns the selected head chat_id with its durable reservation", () => {
+	const { journal: j, r } = queued();
+	const reservation = j.reserve(
+		{ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" },
+		20,
+		deadline(),
+	);
+	expect(reservation).toMatchObject({ chat_id: chatId, batchId: j.head(r.id, deadline())?.id, content: "content" });
 });

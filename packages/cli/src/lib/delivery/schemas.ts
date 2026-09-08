@@ -44,3 +44,20 @@ export const Transition = z.object({
 	startedAt: z.number(),
 });
 export const Batch = DeliveryBatch;
+
+// MCP selectors are parsed before callbacks perform binding-aware actions.
+export const ReadBatchInput = z.strictObject({
+	receiverId: z.string().min(1),
+	batchId: z.string().min(1),
+	revision: z.string().min(1),
+});
+export const AcknowledgeBatchInput = ReadBatchInput.extend({ connectionGeneration: z.string().min(1).optional() });
+
+// Malformed fields in an HTTP error body must not erase independently valid server facts.
+export const DeliveryHttpError = z
+	.object({
+		error: z.string().optional().catch(undefined),
+		message: z.string().optional().catch(undefined),
+		chatId: z.string().optional().catch(undefined),
+	})
+	.catch({});

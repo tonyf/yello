@@ -75,3 +75,8 @@ export const CODEX_REJECTION_CODES = [-32600, -32602, -32001] as const;
 export const ID_BYTES = 16;
 // Batch IDs retain 128 bits of the SHA-256 digest in hexadecimal.
 export const BATCH_ID_HEX_LENGTH = 32;
+// Bound app-server discovery pages and each requested page.
+export const CODEX_THREAD_LIST_LIMIT = 100;
+
+// Keep database time available after native I/O completes.
+export const SETTLEMENT_BUDGET_MS = 1000;

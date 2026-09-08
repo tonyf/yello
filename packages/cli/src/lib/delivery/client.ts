@@ -1,259 +1,377 @@
-import type { AgentAuthClient } from "@auth/agent";
-import {
-	type DeliveryCursor,
-	type DeliveryIdentity,
-	DeliveryStreamEvent,
-	DeliveryStreamRequest,
-} from "@yellobook/server/delivery-protocol";
+import { type DeliveryCursor, DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
+import { FileAgentStorage } from "@/lib/agent-storage";
+import { createAgentAuthClient } from "@/lib/runtime";
 import { normalizeServerUrl } from "@/lib/server-url";
-import { DECODE_SLICE_BYTES, MAX_ERROR_BODY_BYTES, MAX_FRAME_BYTES, STREAM_TIMEOUT_MS } from "./constants";
-import { DeliveryFailure } from "./errors";
+import {
+	CONNECT_TIMEOUT_MS,
+	DECODE_SLICE_BYTES,
+	MAX_ERROR_BODY_BYTES,
+	MAX_FRAME_BYTES,
+	RETRY_MAX_MS,
+	STREAM_TIMEOUT_MS,
+} from "./constants";
+import { DeliveryFailure, type Disposition, FAILURE_DISPOSITIONS } from "./errors";
+import { DeliveryHttpError } from "./schemas";
+import type { ReceiverRow } from "./types";
 
-/** Runtime-scoped SSE connections. Durable progress always comes from the receiver journal. */
-export class HttpDeliveryClient {
-	private readonly origin: string;
+export type StreamOptions = { signal?: AbortSignal; deadline?: number };
+export type Subscription = AsyncIterableIterator<DeliveryStreamEvent> & { close(): void };
+export type StreamClient = Pick<DeliveryClient, "subscribe" | "handshake">;
+export type Credentials = () => Promise<string>;
+
+export class DeliveryClient {
 	private readonly connections = new Set<AbortController>();
 	constructor(
-		private readonly receiver: DeliveryIdentity & { id: string; serverUrl: string },
-		private readonly auth: Pick<AgentAuthClient, "signJwt">,
+		private readonly receiver: Pick<ReceiverRow, "id" | "server_url" | "runtime_id">,
+		private readonly credentials: Credentials = async () => {
+			const storage = new FileAgentStorage();
+			if (!(await storage.getAgentConnection(receiver.runtime_id)))
+				throw new DeliveryFailure(
+					"The receiver's runtime credentials are unavailable.",
+					"delivery_unauthorized",
+					"stop",
+				);
+			const auth = createAgentAuthClient(storage, {}, receiver.server_url);
+			try {
+				const { token } = await auth.signJwt({
+					agentId: receiver.runtime_id,
+					capabilities: ["chats:list", "chats:read"],
+				});
+				return token;
+			} finally {
+				auth.destroy();
+			}
+		},
 		private readonly fetcher: typeof fetch = fetch,
-	) {
-		this.origin = normalizeServerUrl(receiver.serverUrl);
-	}
+	) {}
 
 	close() {
 		for (const abort of this.connections) abort.abort();
-		this.connections.clear();
 	}
 
-	/** One authorized handshake proves the runtime still identifies the receiver's identity. */
-	async check() {
-		const events = this.subscribe({ start: "resume", checkpoints: [] });
-		try {
-			await events.next();
-		} finally {
-			await events.return(undefined);
-		}
+	subscribe(input: DeliveryStreamRequest, options: StreamOptions = {}): Subscription {
+		const abort = new AbortController();
+		const cancel = () => abort.abort(options.signal?.reason);
+		options.signal?.addEventListener("abort", cancel, { once: true });
+		if (options.signal?.aborted) cancel();
+		this.connections.add(abort);
+		const cleanup = () => {
+			abort.signal.removeEventListener("abort", cleanup);
+			abort.abort();
+			options.signal?.removeEventListener("abort", cancel);
+			this.connections.delete(abort);
+		};
+		abort.signal.addEventListener("abort", cleanup, { once: true });
+		if (abort.signal.aborted) cleanup();
+		const iterator = this.events(input, options.deadline, abort);
+		let pending = false;
+		return {
+			[Symbol.asyncIterator]() {
+				return this;
+			},
+			next: async () => {
+				// Concurrent reads would queue invisible work behind the caller's retained event.
+				if (pending)
+					throw new DeliveryFailure(
+						"Only one stream read may be outstanding.",
+						"stream_contract_violation",
+						"stop",
+					);
+				pending = true;
+				try {
+					const result = await iterator.next();
+					if (result.done) cleanup();
+					return result;
+				} catch (error) {
+					cleanup();
+					if (!(error instanceof DeliveryFailure))
+						throw new DeliveryFailure("Delivery attempt failed.", "internal_error", "stop");
+					const recoveryHints: Record<string, string> = {
+						source_unauthorized: "",
+						source_missing: "",
+						source_changed: "",
+						source_rewound: "",
+						source_gap: " --reset-to-tail",
+					};
+					if (error.chatId && Object.hasOwn(recoveryHints, error.code))
+						throw new DeliveryFailure(
+							`${error.message} Run yello delivery forget-source --receiver ${this.receiver.id} --chat ${error.chatId}${recoveryHints[error.code]}.`,
+							error.code,
+							error.disposition,
+							error.retryAfterMs,
+							error.chatId,
+						);
+					throw error;
+				} finally {
+					pending = false;
+				}
+			},
+			return: async () => {
+				cleanup();
+				return iterator.return(undefined);
+			},
+			close: () => {
+				cleanup();
+			},
+		};
 	}
 
-	/** Revalidate a captured source before and after fetching its body through the chat API. */
-	async validate(cursor: DeliveryCursor) {
-		const events = this.subscribe({ start: "resume", checkpoints: [cursor] });
-		try {
-			for await (const event of events) if (event.type === "source" && event.source.chatId === cursor.chatId) return;
-			throw protocolFailure("The subscription omitted the captured chat");
-		} finally {
-			await events.return(undefined);
-		}
-	}
-
-	/** Capture only the requested chat's current tail; never infer it from an earlier stream failure. */
-	async tail(chatId: string): Promise<DeliveryCursor> {
-		const events = this.subscribe({ start: "tail", checkpoints: [] });
+	async handshake(request: DeliveryStreamRequest, options: StreamOptions = {}) {
+		const events = this.subscribe(request, options);
+		let hello: Extract<DeliveryStreamEvent, { type: "hello" }> | undefined;
+		const sources: DeliveryCursor[] = [];
 		try {
 			for await (const event of events) {
-				if (event.type === "source" && event.source.chatId === chatId) return event.source;
-				if (event.type === "initialized") break;
+				if (event.type === "hello") hello = event;
+				if (event.type === "source") sources.push(event.source);
+				if (event.type === "initialized" && hello) return { hello, sources };
 			}
-			throw new DeliveryFailure("This chat is unavailable to the assigned identity.", "source_unauthorized", "stop");
+			throw new DeliveryFailure("Incomplete delivery handshake.", "stream_contract_violation", "stop");
 		} finally {
-			await events.return(undefined);
+			events.close();
+			await events.return?.();
 		}
 	}
 
-	async *subscribe(input: DeliveryStreamRequest): AsyncGenerator<DeliveryStreamEvent> {
-		const request = DeliveryStreamRequest.parse(input);
-		const abort = new AbortController();
-		this.connections.add(abort);
+	private async *events(
+		input: DeliveryStreamRequest,
+		deadline: number | undefined,
+		abort: AbortController,
+	): AsyncGenerator<DeliveryStreamEvent> {
 		let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 		try {
-			const response = await withDeadline(abort, "Delivery connection timed out", async () => {
-				const { token } = await this.auth.signJwt({
-					agentId: this.receiver.runtimeId,
-					capabilities: ["chats:list", "chats:read"],
-				});
-				const response = await this.fetcher(`${this.origin}/api/delivery/stream`, {
-					method: "POST",
-					redirect: "manual",
-					signal: abort.signal,
-					headers: {
-						authorization: `Bearer ${token}`,
-						accept: "text/event-stream",
-						"content-type": "application/json",
-					},
-					body: JSON.stringify(request),
-				}).catch((error: unknown) => {
-					throw transportFailure(`Delivery connection failed: ${error instanceof Error ? error.message : error}`);
-				});
-				if (!response.ok) throw responseFailure(response, await boundedJson(response));
-				return response;
-			});
-			if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream") || !response.body)
-				throw protocolFailure("Expected a delivery event stream");
-			reader = response.body.getReader();
-			const validator = new StreamValidator(this.receiver, request);
-			for await (const frame of frames(reader, abort)) yield validator.accept(frame);
-			throw transportFailure("Delivery stream disconnected; reconnect from saved checkpoints");
-		} catch (error) {
-			throw error instanceof DeliveryFailure && sourceRecovery.has(error.code)
-				? withRecoveryHint(error, this.receiver.id)
-				: error;
+			const parsed = DeliveryStreamRequest.safeParse(input);
+			if (!parsed.success)
+				throw new DeliveryFailure("Invalid subscription request.", "stream_contract_violation", "stop");
+			const response = await bounded(
+				abort,
+				Math.min(deadline ?? Infinity, performance.now() + CONNECT_TIMEOUT_MS),
+				async () => {
+					const token = await this.credentials();
+					return this.fetcher(`${normalizeServerUrl(this.receiver.server_url)}/api/delivery/stream`, {
+						method: "POST",
+						redirect: "manual",
+						signal: abort.signal,
+						headers: {
+							authorization: `Bearer ${token}`,
+							accept: "text/event-stream",
+							"content-type": "application/json",
+						},
+						body: JSON.stringify(parsed.data),
+					}).catch(() => {
+						throw new DeliveryFailure("Delivery connection failed.", "delivery_unavailable", "retry");
+					});
+				},
+			);
+			if (response.ok) {
+				if (
+					response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream" ||
+					!response.body
+				)
+					throw new DeliveryFailure("Expected a delivery event stream.", "stream_contract_violation", "stop");
+				reader = response.body.getReader();
+				yield* new FrameDecoder().read(reader, abort, deadline ?? Infinity);
+				return;
+			}
+			const value = await bounded(
+				abort,
+				Math.min(deadline ?? Infinity, performance.now() + CONNECT_TIMEOUT_MS),
+				() => boundedJson(response),
+			);
+			const { status } = response;
+			const retry = [408, 425, 429].includes(status) || status >= 500;
+			const fallbacks: Record<number, "delivery_unauthorized" | "delivery_capacity_exceeded"> = {
+				401: "delivery_unauthorized",
+				422: "delivery_capacity_exceeded",
+			};
+			const fallback = fallbacks[status] ?? (retry ? "delivery_unavailable" : "delivery_forbidden");
+			const {
+				error: code = fallback,
+				message = `Delivery API returned ${status}.`,
+				chatId,
+			} = DeliveryHttpError.parse(value);
+			const dispositions: Readonly<Record<string, Disposition>> = FAILURE_DISPOSITIONS;
+			throw new DeliveryFailure(
+				message,
+				code,
+				(Object.hasOwn(dispositions, code) ? dispositions[code] : undefined) ?? FAILURE_DISPOSITIONS[fallback],
+				retryAfterMs(response.headers.get("retry-after")),
+				chatId,
+			);
 		} finally {
 			abort.abort();
 			this.connections.delete(abort);
-			await reader?.cancel().catch(() => {});
+			await reader?.cancel().catch(() => undefined);
 		}
 	}
 }
 
-function withRecoveryHint(error: DeliveryFailure, receiverId: string) {
-	const tail = sourceRecovery.get(error.code) === "tail" ? " --reset-to-tail (skips existing history)" : "";
-	return new DeliveryFailure(
-		`${error.message}. Inspect saved chats with yello delivery status --receiver ${receiverId}. Pause the receiver, then use yello delivery forget-source --receiver ${receiverId} --chat <affected-chat-id>${tail} before resuming.`,
-		error.code,
-		error.disposition,
-		error.retryAfterMs,
-	);
-}
+async function bounded<T>(abort: AbortController, deadline: number, operation: () => Promise<T>): Promise<T> {
+	// An already-resolved operation must not outrun an expired timer.
+	if (performance.now() >= deadline)
+		throw new DeliveryFailure("Delivery request timed out.", "request_timeout", "retry");
 
-async function withDeadline<T>(abort: AbortController, message: string, operation: () => Promise<T>) {
-	const timer = setTimeout(() => abort.abort(transportFailure(message, "request_timeout")), STREAM_TIMEOUT_MS);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let cancel: () => void = () => {};
 	try {
-		return await operation();
-	} catch (error) {
-		throw abort.signal.aborted && abort.signal.reason instanceof DeliveryFailure ? abort.signal.reason : error;
+		const result = await Promise.race([
+			new Promise<never>((_, reject) => {
+				cancel = () =>
+					reject(
+						abort.signal.reason instanceof DeliveryFailure
+							? abort.signal.reason
+							: new DeliveryFailure("Delivery stream closed.", "delivery_disconnected", "retry"),
+					);
+				abort.signal.addEventListener("abort", cancel, { once: true });
+				timer = setTimeout(
+					() => abort.abort(new DeliveryFailure("Delivery request timed out.", "request_timeout", "retry")),
+					Math.max(0, deadline - performance.now()),
+				);
+				if (abort.signal.aborted) cancel();
+			}),
+			Promise.resolve().then(() => {
+				if (abort.signal.aborted) throw abort.signal.reason;
+				if (performance.now() >= deadline)
+					throw new DeliveryFailure("Delivery request timed out.", "request_timeout", "retry");
+				return operation();
+			}),
+		]);
+		if (performance.now() >= deadline)
+			throw new DeliveryFailure("Delivery request timed out.", "request_timeout", "retry");
+		return result;
 	} finally {
 		clearTimeout(timer);
+		abort.signal.removeEventListener("abort", cancel);
 	}
 }
 
-/** Enforces the handshake, source, and batch contract of one subscription. */
 class StreamValidator {
-	private first = true;
-	private initialized = false;
-	private readonly requested: Map<string, DeliveryCursor>;
-	private readonly known = new Map<string, DeliveryCursor>();
-	constructor(
-		private readonly receiver: DeliveryIdentity,
-		request: DeliveryStreamRequest,
-	) {
-		this.requested = new Map(request.checkpoints.map((cursor) => [cursor.chatId, cursor]));
-	}
+	private static readonly allowed = {
+		hello: ["hello"],
+		sources: ["source", "initialized"],
+		initialized: ["source", "batch", "heartbeat"],
+	};
+	private stage: "hello" | "sources" | "initialized" = "hello";
+	private readonly known = new Set<string>();
 	accept(frame: unknown): DeliveryStreamEvent {
 		const parsed = DeliveryStreamEvent.safeParse(frame);
-		if (!parsed.success) throw protocolFailure("Invalid delivery event");
+		if (!parsed.success) throw new DeliveryFailure("Invalid delivery event.", "stream_contract_violation", "stop");
+
 		const event = parsed.data;
-		if (event.type === "error")
-			throw new DeliveryFailure(event.message, event.code, event.retryable ? "retry" : "stop");
-		this.handshake(event);
+		// Terminal server errors preserve known dispositions and unknown-code retry hints.
+		if (event.type === "error") {
+			const dispositions: Readonly<Record<string, Disposition>> = FAILURE_DISPOSITIONS;
+			throw new DeliveryFailure(
+				event.message,
+				event.code,
+				(Object.hasOwn(dispositions, event.code) ? dispositions[event.code] : undefined) ??
+					(event.retryable ? "retry" : "stop"),
+				event.code === "delivery_reconnect" ? 0 : undefined,
+				event.chatId,
+			);
+		}
+
+		// Sources may be discovered after initialization. Every other stage has one accepted grammar.
+		if (!StreamValidator.allowed[this.stage].includes(event.type))
+			throw new DeliveryFailure("Invalid delivery event order.", "stream_contract_violation", "stop");
+
 		switch (event.type) {
+			case "hello":
+				this.stage = "sources";
+				break;
 			case "source":
-				this.source(event.source);
+				this.known.add(event.source.chatId);
 				break;
 			case "initialized":
-				if (this.initialized || this.requested.size)
-					throw protocolFailure("Delivery initialization omitted saved sources");
-				this.initialized = true;
-				break;
-			case "batch":
-				this.batch(event.batch);
+				this.stage = "initialized";
 				break;
 		}
-		return event;
-	}
-	private handshake(event: DeliveryStreamEvent) {
-		if (!this.first) {
-			if (event.type === "hello") throw protocolFailure("Repeated delivery handshake");
-			return;
-		}
-		if (event.type !== "hello") throw protocolFailure("Delivery stream omitted its identity handshake");
-		if (event.identityId !== this.receiver.identityId || event.runtimeId !== this.receiver.runtimeId)
-			throw new DeliveryFailure(
-				"Receiver credentials now identify a different runtime or identity",
-				"receiver_identity_changed",
-				"stop",
-			);
-		this.first = false;
-	}
-	private source(source: DeliveryCursor) {
-		if (this.known.has(source.chatId)) throw protocolFailure("Repeated source in delivery stream");
-		const saved = this.requested.get(source.chatId);
-		if (saved && (saved.generation !== source.generation || saved.position !== source.position))
-			throw protocolFailure("Delivery source does not match its saved checkpoint");
-		this.known.set(source.chatId, source);
-		this.requested.delete(source.chatId);
-	}
-	private batch(batch: Extract<DeliveryStreamEvent, { type: "batch" }>["batch"]) {
-		const source = this.known.get(batch.source.chatId);
+		if (event.type !== "batch") return event;
+
+		// A batch must follow its source and advance exactly one record.
+		const { batch } = event;
 		if (
-			!this.initialized ||
-			!source ||
-			source.generation !== batch.source.generation ||
-			source.position !== batch.start
+			!this.known.has(batch.source.chatId) ||
+			BigInt(batch.end) !== BigInt(batch.start) + 1n ||
+			batch.messages.length > 1
 		)
-			throw protocolFailure("Delivery batch does not continue its source checkpoint");
-		if (BigInt(batch.end) <= BigInt(batch.start) || BigInt(batch.tail) < BigInt(batch.end))
-			throw protocolFailure("Delivery batch has an invalid scanned range");
-		this.known.set(source.chatId, { ...source, position: batch.end });
+			throw new DeliveryFailure("Invalid single-record delivery batch.", "stream_contract_violation", "stop");
+		return event;
 	}
 }
 
 function parseFrame(frame: string): unknown | undefined {
-	const data = frame
-		.split(/\r?\n/)
+	const lines = frame.split(/\r?\n/);
+	const data = lines
 		.filter((line) => line.startsWith("data:"))
 		.map((line) => line.slice(5).replace(/^ /, ""))
 		.join("\n");
 	if (!data) return undefined;
 	try {
-		return JSON.parse(data);
+		const value: unknown = JSON.parse(data);
+		const event = lines
+			.filter((line) => line.startsWith("event:"))
+			.at(-1)
+			?.slice(6)
+			.replace(/^ /, "");
+		if (!value || typeof value !== "object" || !("type" in value) || event !== value.type)
+			throw new Error("Event mismatch");
+		return value;
 	} catch {
-		throw protocolFailure("Invalid delivery event JSON");
+		throw new DeliveryFailure("Invalid delivery event JSON or event name.", "stream_contract_violation", "stop");
 	}
 }
 
-/** Splits transport chunks into SSE frames lazily, bounding both decode work and the unfinished frame. */
 class FrameDecoder {
 	private readonly decoder = new TextDecoder("utf-8", { fatal: true });
 	private buffer = "";
+	private bufferedBytes = 0;
+	async *read(reader: ReadableStreamDefaultReader<Uint8Array>, abort: AbortController, deadline: number) {
+		const validator = new StreamValidator();
+		let expires = Math.min(deadline, performance.now() + CONNECT_TIMEOUT_MS);
+		while (!abort.signal.aborted) {
+			const chunk = await bounded(abort, expires, () =>
+				reader.read().catch(() => {
+					throw new DeliveryFailure("Delivery stream read failed.", "delivery_disconnected", "retry");
+				}),
+			);
+			if (chunk.done) throw new DeliveryFailure("Delivery stream disconnected.", "delivery_disconnected", "retry");
+			for (const frame of this.push(chunk.value)) {
+				// Buffered data remains subject to the caller's absolute deadline.
+				if (performance.now() >= deadline)
+					throw new DeliveryFailure("Delivery request timed out.", "request_timeout", "retry");
+				const event = validator.accept(frame);
+				// Only a data frame proves liveness. Comments and partial data retain the old deadline.
+				expires = Math.min(deadline, performance.now() + STREAM_TIMEOUT_MS);
+				yield event;
+			}
+		}
+		throw new DeliveryFailure("Delivery stream closed.", "delivery_disconnected", "retry");
+	}
+
 	*push(chunk: Uint8Array): Generator<unknown> {
 		for (let offset = 0; offset < chunk.byteLength; offset += DECODE_SLICE_BYTES) {
+			const slice = chunk.subarray(offset, offset + DECODE_SLICE_BYTES);
+			this.bufferedBytes += slice.byteLength;
 			try {
-				this.buffer += this.decoder.decode(chunk.subarray(offset, offset + DECODE_SLICE_BYTES), { stream: true });
+				this.buffer += this.decoder.decode(slice, { stream: true });
 			} catch {
-				throw protocolFailure("Delivery event is not UTF-8");
+				throw new DeliveryFailure("Delivery event is not UTF-8.", "stream_contract_violation", "stop");
 			}
 			for (let boundary = this.buffer.match(/\r?\n\r?\n/); boundary; boundary = this.buffer.match(/\r?\n\r?\n/)) {
 				const index = boundary.index ?? 0;
+				if (Buffer.byteLength(this.buffer.slice(0, index)) > MAX_FRAME_BYTES)
+					throw new DeliveryFailure("Delivery frame exceeds the limit.", "stream_frame_too_large", "stop");
 				const frame = parseFrame(this.buffer.slice(0, index));
+				this.bufferedBytes -= Buffer.byteLength(this.buffer.slice(0, index + boundary[0].length));
 				this.buffer = this.buffer.slice(index + boundary[0].length);
 				if (frame !== undefined) yield frame;
 			}
-			// Exclude only a possible delimiter suffix from the unfinished-frame limit.
 			const suffix = this.buffer.match(/(?:\r\n\r|\r\n|\n\r|\r|\n)$/)?.[0].length ?? 0;
-			if (Buffer.byteLength(this.buffer) - suffix > MAX_FRAME_BYTES)
-				throw protocolFailure("Delivery event exceeds the size limit");
+			if (this.bufferedBytes - suffix > MAX_FRAME_BYTES)
+				throw new DeliveryFailure("Delivery frame exceeds the limit.", "stream_frame_too_large", "stop");
 		}
 	}
-}
-
-async function* frames(
-	reader: ReadableStreamDefaultReader<Uint8Array>,
-	abort: AbortController,
-): AsyncGenerator<unknown> {
-	const decoder = new FrameDecoder();
-	while (!abort.signal.aborted) {
-		const chunk = await withDeadline(abort, "Delivery heartbeat timed out", () =>
-			reader.read().catch((error: unknown) => {
-				throw transportFailure(`Delivery stream read failed: ${error instanceof Error ? error.message : error}`);
-			}),
-		);
-		if (chunk.done) return;
-		yield* decoder.push(chunk.value);
-	}
-	throw abort.signal.reason instanceof DeliveryFailure
-		? abort.signal.reason
-		: transportFailure("Delivery stream closed");
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
@@ -264,7 +382,8 @@ async function boundedJson(response: Response): Promise<unknown> {
 	try {
 		for (let read = await reader.read(); !read.done; read = await reader.read()) {
 			size += read.value.byteLength;
-			if (size > MAX_ERROR_BODY_BYTES) throw protocolFailure("Delivery response exceeds the size limit");
+			if (size > MAX_ERROR_BODY_BYTES)
+				throw new DeliveryFailure("Delivery error body exceeds the limit.", "stream_frame_too_large", "stop");
 			chunks.push(read.value);
 		}
 		try {
@@ -272,38 +391,17 @@ async function boundedJson(response: Response): Promise<unknown> {
 		} catch {
 			return {};
 		}
+	} catch (error) {
+		if (error instanceof DeliveryFailure) throw error;
+		return {};
 	} finally {
 		await reader.cancel().catch(() => undefined);
 	}
 }
 
-function retryAfterMs(header: string | null) {
-	if (!header) return 0;
+export function retryAfterMs(header: string | null, now = Date.now()): number | undefined {
+	if (!header?.trim()) return undefined;
 	const seconds = Number(header);
-	if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-	const at = Date.parse(header);
-	return Number.isFinite(at) ? Math.max(0, at - Date.now()) : 0;
+	const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now;
+	return Number.isFinite(delay) ? Math.min(RETRY_MAX_MS, Math.max(0, delay)) : undefined;
 }
-
-function responseFailure(response: Response, value: unknown) {
-	const body = (value && typeof value === "object" ? value : {}) as { error?: unknown; message?: unknown };
-	const retry = [408, 425, 429].includes(response.status) || response.status >= 500;
-	return new DeliveryFailure(
-		typeof body.message === "string" ? body.message : `Delivery API returned ${response.status}`,
-		typeof body.error === "string" ? body.error : "delivery_http_error",
-		retry ? "retry" : "stop",
-		retryAfterMs(response.headers.get("retry-after")),
-	);
-}
-
-const protocolFailure = (message: string) => new DeliveryFailure(message, "delivery_protocol_error", "stop");
-const transportFailure = (message: string, code = "delivery_disconnected") =>
-	new DeliveryFailure(message, code, "retry");
-export const sourceRecovery = new Map<string, "forget" | "tail">([
-	["source_unauthorized", "forget"],
-	["source_missing", "forget"],
-	["source_changed", "forget"],
-	["source_rewound", "forget"],
-	["source_gap", "tail"],
-	["source_record_invalid", "tail"],
-]);

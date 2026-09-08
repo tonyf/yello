@@ -175,3 +175,27 @@ test("paused initialization rejects late writes and a new owner resumes the part
 	resumed.initialization.release();
 	expect(store.selectForSetup(selection).initialization).toBeUndefined();
 });
+
+test("switching a paused server does not wait for another server's endpoint worker", () => {
+	const { store, selection } = fixture();
+	const first = store.select({ ...selection, preference: "paused" });
+	const other = store.select({ ...selection, serverUrl: "https://other.test" });
+	if (!first.receiverId || !other.receiverId) throw new Error("Expected receivers");
+	const firstId = first.receiverId;
+	const worker = store.receivers.acquire(other.receiverId);
+	try {
+		expect(store.receivers.worker(first.receiverId)).toBeNull();
+		expect(() => store.receivers.acquire(firstId)).toThrow("already owns");
+		const next = store.select({
+			...selection,
+			identityId: "b",
+			runtimeId: "runtime-b",
+			handle: "owner/b",
+			preference: "manual",
+		});
+		expect(next).toMatchObject({ state: "active", identityId: "b" });
+		expect(store.receivers.assertWorker(other.receiverId, worker.owner)).toBe(true);
+	} finally {
+		worker.release();
+	}
+});

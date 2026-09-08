@@ -41,6 +41,7 @@ async function deliveryResponse(
 	runtimeId: string,
 	chats: FixtureChat[],
 	beforeDeliverySources?: () => Promise<void>,
+	beforeReply?: (message: { chatId: string; content: string; clientMessageId: string }) => Promise<void>,
 ) {
 	const identity = { identityId: identityId, runtimeId };
 	const sources = chats.filter((chat) => chat.identityId === identityId);
@@ -59,6 +60,11 @@ async function deliveryResponse(
 		);
 
 	const chat = sources.find((chat) => path === `/api/chats/${chat.chatId}/messages`);
+	if (chat && request.method === "POST") {
+		const message = (await request.json()) as { content: string; clientMessageId: string };
+		await beforeReply?.({ chatId: chat.chatId, ...message });
+		return Response.json({ id: message.clientMessageId });
+	}
 	if (chat && request.method === "GET")
 		return Response.json({
 			data: chat.messages.map((message, seqNum) => ({
@@ -78,7 +84,13 @@ async function deliveryResponse(
 }
 
 /** Loopback-only API with freshly generated credentials. Native tests never use a person's Yello account. */
-export async function createNativeFixture(root: string, options: { beforeDeliverySources?: () => Promise<void> } = {}) {
+export async function createNativeFixture(
+	root: string,
+	options: {
+		beforeDeliverySources?: () => Promise<void>;
+		beforeReply?: (message: { chatId: string; content: string; clientMessageId: string }) => Promise<void>;
+	} = {},
+) {
 	const profiles = ["one", "two"].map((name) => ({
 		id: crypto.randomUUID(),
 		agentAuthId: crypto.randomUUID(),
@@ -135,7 +147,15 @@ export async function createNativeFixture(root: string, options: { beforeDeliver
 					),
 				});
 			if (path === "/api/agents/self") return Response.json(profile);
-			return deliveryResponse(request, path, profile.id, runtimeId, chats, options.beforeDeliverySources);
+			return deliveryResponse(
+				request,
+				path,
+				profile.id,
+				runtimeId,
+				chats,
+				options.beforeDeliverySources,
+				options.beforeReply,
+			);
 		},
 	});
 	const serverUrl = server.url.origin;

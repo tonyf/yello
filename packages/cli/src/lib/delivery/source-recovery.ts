@@ -3,7 +3,7 @@ import { DeliveryFailure } from "./errors";
 import { credentials } from "./runtime";
 import type { ReceiverStore } from "./store";
 
-/** Explicitly retire one unavailable chat without resetting the receiver's other checkpoints. */
+/** Explicitly retire one unavailable or invalid chat checkpoint without resetting the receiver's other checkpoints. */
 export async function forgetUnavailableSource(store: ReceiverStore, id: string, chatId: string) {
 	const receiver = store.assertAssigned(id);
 	if (receiver.assignment && resolveSessionContext().key !== receiver.assignment.contextKey)
@@ -28,7 +28,11 @@ export async function forgetUnavailableSource(store: ReceiverStore, id: string, 
 		try {
 			await runtime.client.validate(cursor);
 		} catch (error) {
-			if (!(error instanceof DeliveryFailure) || error.code !== "source_unauthorized") throw error;
+			if (
+				!(error instanceof DeliveryFailure) ||
+				!["source_unauthorized", "source_changed", "source_rewound"].includes(error.code)
+			)
+				throw error;
 			const result = store.forgetSource(id, cursor, receiver.assignment?.revision);
 			return { receiverId: id, chatId, ...result };
 		}

@@ -57,10 +57,10 @@ const resume = define({
 });
 const forgetSource = define({
 	name: "forget-source",
-	description: "Remove an unavailable chat's checkpoint and unsent batches from a paused receiver",
+	description: "Remove an unavailable or invalid chat checkpoint and its unsent batches from a paused receiver",
 	args: {
 		receiver: receiverArg,
-		chat: { type: "string", required: true, description: "Unavailable chat ID from delivery status checkpoints" },
+		chat: { type: "string", required: true, description: "Affected chat ID from delivery status checkpoints" },
 	},
 	run: ({ values }) =>
 		withStore(async (store) =>

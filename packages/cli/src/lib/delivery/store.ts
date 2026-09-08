@@ -45,26 +45,13 @@ export class ReceiverStore {
 				.transaction(() => {
 					const version =
 						this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-					if (version > 4)
+					if (version > 5)
 						throw new DeliveryFailure(
 							"This delivery database requires a newer Yello CLI.",
 							"delivery_version_unsupported",
 							"stop",
 						);
-					if (version < 4 && this.db.query("SELECT 1 FROM sqlite_master WHERE name='worker_lock'").get()) {
-						const live = this.db
-							.query<{ pid: number }, []>("SELECT pid FROM worker_lock")
-							.all()
-							.filter(({ pid }) => processAlive(pid));
-						if (live.length)
-							throw new DeliveryFailure(
-								`Stop existing delivery workers before upgrading local session storage. Legacy lock PIDs: ${live.map(({ pid }) => pid).join(", ")}. Their original process identities were not recorded; if ownership is unclear, restart the host and retry.`,
-								"delivery_upgrade_required",
-								"stop",
-							);
-						// Older workers omit process_start on INSERT and cannot acquire this schema.
-						this.db.exec("DROP TABLE worker_lock");
-					}
+					this.upgradeWorkerLocks(version);
 					this.db.exec(`CREATE TABLE IF NOT EXISTS receiver (
 			 id TEXT PRIMARY KEY, endpoint_key TEXT NOT NULL, config TEXT NOT NULL,
 			 enabled INTEGER NOT NULL DEFAULT 1, initial_done INTEGER NOT NULL DEFAULT 0,
@@ -79,7 +66,9 @@ export class ReceiverStore {
 			CREATE TABLE IF NOT EXISTS receipt (
 			 receiver_id TEXT NOT NULL REFERENCES receiver(id), batch_id TEXT NOT NULL, acknowledged_at INTEGER NOT NULL,
 			 PRIMARY KEY(receiver_id, batch_id));
-			CREATE TABLE IF NOT EXISTS worker_lock (endpoint_key TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL, protocol INTEGER NOT NULL, process_start TEXT NOT NULL);CREATE TABLE IF NOT EXISTS session_assignment (
+			CREATE TABLE IF NOT EXISTS worker_lock (endpoint_key TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL, protocol INTEGER NOT NULL, process_start TEXT NOT NULL, receiver_id TEXT NOT NULL REFERENCES receiver(id));
+			CREATE TABLE IF NOT EXISTS reply_lock (receiver_id TEXT PRIMARY KEY REFERENCES receiver(id), owner TEXT NOT NULL, pid INTEGER NOT NULL, process_start TEXT NOT NULL);
+			CREATE TABLE IF NOT EXISTS session_assignment (
 			context_key TEXT NOT NULL, server_url TEXT NOT NULL, config TEXT NOT NULL,
 			PRIMARY KEY(context_key,server_url));
 			CREATE TABLE IF NOT EXISTS assignment_receiver (
@@ -90,7 +79,7 @@ export class ReceiverStore {
 				CREATE TABLE IF NOT EXISTS native_lifecycle (parent_pid INTEGER PRIMARY KEY, context_key TEXT NOT NULL);
 				CREATE TABLE IF NOT EXISTS invalid_native_context (context_key TEXT PRIMARY KEY);
 				CREATE TABLE IF NOT EXISTS native_child (context_key TEXT PRIMARY KEY, parent_context_key TEXT NOT NULL);
-				PRAGMA user_version=4;`);
+				PRAGMA user_version=5;`);
 					if (
 						!this.db
 							.query<{ name: string }, []>("PRAGMA table_info(inbox)")
@@ -108,6 +97,28 @@ export class ReceiverStore {
 	close() {
 		this.db.close();
 	}
+	private upgradeWorkerLocks(version: number) {
+		if (version >= 5 || !this.db.query("SELECT 1 FROM sqlite_master WHERE name='worker_lock'").get()) return;
+		const live =
+			version >= 4
+				? this.db
+						.query<{ pid: number; process_start: string }, []>("SELECT pid,process_start FROM worker_lock")
+						.all()
+						.filter(({ pid, process_start }) => processIdentity(pid) === process_start)
+				: this.db
+						.query<{ pid: number }, []>("SELECT pid FROM worker_lock")
+						.all()
+						.filter(({ pid }) => processAlive(pid));
+		if (live.length)
+			throw new DeliveryFailure(
+				`Stop existing delivery workers before upgrading local session storage. Legacy lock PIDs: ${live.map(({ pid }) => pid).join(", ")}. ${version < 4 ? "Their original process identities were not recorded; if ownership is unclear, restart the host and retry." : "Wait for these workers to exit, then retry."}`,
+				"delivery_upgrade_required",
+				"stop",
+			);
+		// Older workers omit receiver_id on INSERT and cannot acquire this schema.
+		this.db.exec("DROP TABLE worker_lock");
+	}
+
 	create(receiver: Receiver) {
 		if (
 			this.db.query("SELECT 1 FROM receiver WHERE endpoint_key=? AND enabled=1").get(endpointKey(receiver.endpoint))
@@ -141,10 +152,10 @@ export class ReceiverStore {
 	}
 	worker(id: string) {
 		const row = this.db
-			.query<{ pid: number; process_start: string }, [string]>(
-				"SELECT pid,process_start FROM worker_lock WHERE endpoint_key=?",
+			.query<{ pid: number; process_start: string }, [string, string]>(
+				"SELECT pid,process_start FROM worker_lock WHERE endpoint_key=? AND receiver_id=?",
 			)
-			.get(endpointKey(this.get(id).receiver.endpoint));
+			.get(endpointKey(this.get(id).receiver.endpoint), id);
 		return row ? { pid: row.pid, running: processIdentity(row.pid) === row.process_start } : null;
 	}
 	status(id: string, status: ReceiverStatus) {
@@ -178,6 +189,7 @@ export class ReceiverStore {
 							"receiver_batch_mismatch",
 							"stop",
 						);
+					this.assertNoReply(id);
 					if (action === "retry") this.transition(id, batchId, "prepared");
 					else if (pending.kind === "probe") {
 						if (pending.assignmentRevision) this.assertAssigned(id, pending.assignmentRevision);
@@ -198,6 +210,7 @@ export class ReceiverStore {
 					if (this.get(id).enabled)
 						throw new DeliveryFailure("Pause delivery before forgetting a source.", "receiver_enabled", "stop");
 					this.assertAssigned(id, revision);
+					this.assertNoReply(id);
 					const saved = this.checkpoints(id).find((source) => source.chatId === cursor.chatId);
 					if (!saved || saved.position !== cursor.position || saved.generation !== cursor.generation)
 						throw new DeliveryFailure("The saved source changed during recovery.", "source_changed", "stop");
@@ -242,9 +255,9 @@ export class ReceiverStore {
 					throw new DeliveryFailure("A worker already owns this native session", "receiver_locked", "stop");
 				this.db
 					.query(
-						"INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,protocol,process_start) VALUES (?,?,?,4,?)",
+						"INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,protocol,process_start,receiver_id) VALUES (?,?,?,5,?,?)",
 					)
-					.run(key, owner, process.pid, started);
+					.run(key, owner, process.pid, started, id);
 			})
 			.immediate();
 		return {
@@ -256,9 +269,42 @@ export class ReceiverStore {
 	}
 	ownsWorker(id: string, owner: string) {
 		return !!this.db
-			.query("SELECT 1 FROM worker_lock WHERE endpoint_key=? AND owner=? AND pid=?")
-			.get(endpointKey(this.get(id).receiver.endpoint), owner, process.pid);
+			.query("SELECT 1 FROM worker_lock WHERE endpoint_key=? AND owner=? AND pid=? AND receiver_id=?")
+			.get(endpointKey(this.get(id).receiver.endpoint), owner, process.pid, id);
 	}
+	assertNoReply(id: string) {
+		const reply = this.db
+			.query<{ owner: string; pid: number; process_start: string }, [string]>(
+				"SELECT owner,pid,process_start FROM reply_lock WHERE receiver_id=?",
+			)
+			.get(id);
+		if (!reply) return;
+		if (processIdentity(reply.pid) === reply.process_start)
+			throw new DeliveryFailure(
+				"A reply is still in progress. Wait for it before acknowledging, resolving, or switching identities.",
+				"reply_in_progress",
+				"retry",
+			);
+		this.db.query("DELETE FROM reply_lock WHERE receiver_id=? AND owner=?").run(id, reply.owner);
+	}
+	acquireReply(id: string) {
+		const owner = crypto.randomUUID();
+		const started = processIdentity(process.pid);
+		if (!started)
+			throw new DeliveryFailure("Current reply process is unavailable.", "worker_identity_unavailable", "stop");
+		this.db
+			.transaction(() => {
+				this.assertNoReply(id);
+				this.db.query("INSERT INTO reply_lock VALUES (?,?,?,?)").run(id, owner, process.pid, started);
+			})
+			.immediate();
+		return {
+			release: () => {
+				this.db.query("DELETE FROM reply_lock WHERE receiver_id=? AND owner=?").run(id, owner);
+			},
+		};
+	}
+
 	assertWorker(id: string, owner: string) {
 		const config = this.get(id);
 		if (!this.ownsWorker(id, owner))
@@ -557,6 +603,7 @@ export class ReceiverStore {
 						"stop",
 					);
 				if (pending.assignmentRevision) this.assertAssigned(id, pending.assignmentRevision);
+				this.assertNoReply(id);
 				this.recordReceipt(pending, now);
 				this.completeReceipt(pending, now);
 				return true;

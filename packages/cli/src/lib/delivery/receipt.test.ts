@@ -6,6 +6,7 @@ import { codexContext } from "@/lib/session-context";
 import { SessionStore } from "@/lib/session-store";
 import { validateAction } from "./actions";
 import { ReceiverEngine } from "./engine";
+import { processIdentity } from "./process-identity";
 import { ReceiverStore } from "./store";
 import type { DeliveryClient, NativeAdapter, NativeEvent } from "./types";
 
@@ -163,7 +164,9 @@ test("stale action selectors cannot follow a switched assignment or another cont
 	expect(() => validateAction(f.store, f.id, selector, f.context)).toThrow("earlier session assignment");
 });
 
-test.each([0, 3])("migration from schema %i rejects live workers atomically and fences older binaries", (version) => {
+test.each([
+	0, 3, 4,
+])("migration from schema %i rejects live workers atomically and fences older binaries", (version) => {
 	const root = mkdtempSync("/tmp/yello-migration-");
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
 	const path = join(root, "legacy.sqlite");
@@ -174,6 +177,10 @@ test.each([0, 3])("migration from schema %i rejects live workers atomically and 
 	);
 	legacy.exec(`PRAGMA user_version=${version}`);
 	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?,3)").run(process.pid);
+	if (version === 4) {
+		legacy.exec("ALTER TABLE worker_lock ADD COLUMN process_start TEXT");
+		legacy.query("UPDATE worker_lock SET process_start=?").run(processIdentity(process.pid));
+	}
 	expect(() => new ReceiverStore(path)).toThrow("Stop existing delivery workers");
 	expect(legacy.query("SELECT name FROM sqlite_master WHERE name='session_assignment'").get()).toBeNull();
 	expect(legacy.query("PRAGMA user_version").get()).toEqual({ user_version: version });
@@ -181,7 +188,9 @@ test.each([0, 3])("migration from schema %i rejects live workers atomically and 
 	const migrated = new ReceiverStore(path);
 	try {
 		expect(() =>
-			legacy.exec("INSERT INTO worker_lock(endpoint_key,owner,pid,protocol) VALUES ('endpoint','old',1,3)"),
+			legacy.exec(
+				"INSERT INTO worker_lock(endpoint_key,owner,pid,protocol,process_start) VALUES ('endpoint','old',1,4,'old')",
+			),
 		).toThrow("NOT NULL");
 	} finally {
 		migrated.close();
@@ -234,4 +243,22 @@ test.each([
 	f.store.transition(f.id, fresh.id, "submitting");
 	f.store.acknowledge(f.id, fresh.id);
 	expect(f.store.connection(f.id)?.verifiedAt).toBeNumber();
+});
+
+test("migration reclaims a schema-4 lock whose process identity no longer matches", () => {
+	const root = mkdtempSync("/tmp/yello-stale-lock-upgrade-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const path = join(root, "legacy.sqlite");
+	const legacy = new Database(path);
+	cleanup.push(() => legacy.close());
+	legacy.exec(
+		"CREATE TABLE worker_lock(endpoint_key TEXT PRIMARY KEY,owner TEXT,pid INTEGER,protocol INTEGER,process_start TEXT); PRAGMA user_version=4;",
+	);
+	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?,4,'different-process')").run(process.pid);
+	const store = new ReceiverStore(path);
+	try {
+		expect(store.db.query("SELECT * FROM worker_lock").all()).toEqual([]);
+	} finally {
+		store.close();
+	}
 });

@@ -649,3 +649,17 @@ test.each(["login", "logout"])("assigned %s ignores completed provisioning for a
 	expect(f.storage.getProvisioning(key, f.serverUrl)).toEqual(original);
 	expect(await f.storage.getAgentConnection(f.profiles[0].agentAuthId)).not.toBeNull();
 });
+
+test("absent socket paths resolve symlinked parents to one endpoint", () => {
+	const root = mkdtempSync("/tmp/yello-absent-socket-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const alias = join(root, "alias");
+	symlinkSync(root, alias, "dir");
+	const context = codexContext("same-task");
+	expect(intendedEndpoint(context, join(alias, "control.sock"))).toEqual(
+		intendedEndpoint(context, join(root, "control.sock")),
+	);
+	expect(intendedEndpoint(context, join(alias, "missing", "control.sock"))).toEqual(
+		intendedEndpoint(context, join(root, "missing", "control.sock")),
+	);
+});

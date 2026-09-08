@@ -83,11 +83,19 @@ export async function replyToEvent(
 	if (pending.kind === "probe")
 		throw new DeliveryFailure("A readiness probe has no chat to reply to.", "invalid_arguments", "stop");
 	const runtime = await credentials(receiver);
+	let reply: ReturnType<ReceiverStore["acquireReply"]> | undefined;
 	try {
 		await runtime.client.check();
-		validateAction(store, id, selector);
+		reply = store.db
+			.transaction(() => {
+				validateAction(store, id, selector);
+				requirePending(store, id, batchId);
+				return store.acquireReply(id);
+			})
+			.immediate();
 		return await runtime.api.sendMessage(pending.batch.source.chatId, content, crypto.randomUUID());
 	} finally {
+		reply?.release();
 		runtime.client.close();
 		runtime.auth.destroy();
 	}

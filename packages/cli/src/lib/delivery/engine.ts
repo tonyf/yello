@@ -168,7 +168,10 @@ export class ReceiverEngine {
 		const disposition = failureDisposition(error);
 		const message = error instanceof Error ? error.message : String(error);
 		const code = error instanceof DeliveryFailure ? error.code : "delivery_failed";
-		if (disposition !== "uncertain" && !["delivery_reconnect", "delivery_disconnected"].includes(code))
+		if (
+			disposition !== "uncertain" &&
+			!["delivery_reconnect", "delivery_disconnected", "reply_in_progress"].includes(code)
+		)
 			this.store.disconnect(this.receiverId);
 		if (disposition === "stop") {
 			this.store.disable(this.receiverId, { state: "needs_attention", code, message });

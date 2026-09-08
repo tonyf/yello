@@ -83,9 +83,12 @@ export class HttpDeliveryClient implements DeliveryClient {
 				"retry",
 			);
 		} catch (error) {
-			if (error instanceof DeliveryFailure && error.code === "source_unauthorized")
+			if (
+				error instanceof DeliveryFailure &&
+				["source_unauthorized", "source_changed", "source_rewound"].includes(error.code)
+			)
 				throw new DeliveryFailure(
-					`${error.message}. Inspect saved chats with yello delivery status --receiver ${this.receiver.id}. Pause the receiver, then use yello delivery forget-source --receiver ${this.receiver.id} --chat <removed-chat-id> before resuming. Submitted batches must be resolved first.`,
+					`${error.message}. Inspect saved chats with yello delivery status --receiver ${this.receiver.id}. Pause the receiver, then use yello delivery forget-source --receiver ${this.receiver.id} --chat <affected-chat-id> before resuming. Submitted batches must be resolved first.`,
 					error.code,
 					error.disposition,
 					error.retryAfterMs,

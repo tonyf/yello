@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import type { DeliveryBatch, DeliveryCursor } from "@yellobook/server/delivery-protocol";
 import { createNativeFixture } from "../../../e2e/native-fixture";
+import { createAgentAuthClient } from "../runtime";
 import { claudeContext } from "../session-context";
 import { SessionStore } from "../session-store";
+import { HttpDeliveryClient } from "./client";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -147,11 +149,34 @@ test("source recovery preserves checkpoints when runtime authorization fails", a
 	expect(f.store.checkpoints(f.id)).toEqual([f.cursor]);
 });
 
-test("source recovery retains a checkpoint when the stream generation changed", async () => {
+test.each(["generation", "position"])("explicit source recovery retires an invalid %s", async (invalid) => {
 	const f = await fixture();
-	f.chats[0].generation = "2026-01-01T00:00:00.000Z";
-	expect((await f.forget()).result.error.code).toBe("source_changed");
-	expect(f.store.checkpoints(f.id)).toEqual([f.cursor]);
+	const retained = { ...f.cursor, chatId: crypto.randomUUID(), position: "7" };
+	f.chats.push({
+		...f.chats[0],
+		chatId: retained.chatId,
+		messages: Array.from({ length: 7 }, () => ({ id: crypto.randomUUID(), content: "Retained" })),
+	});
+	f.store.streamSource(f.id, retained);
+	if (invalid === "generation") f.chats[0].generation = "2026-01-01T00:00:00.000Z";
+	else f.store.db.query("UPDATE source SET position='7' WHERE receiver_id=? AND chat_id=?").run(f.id, f.cursor.chatId);
+	const result = await f.forget();
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.store.checkpoints(f.id)).toEqual([retained]);
+	const auth = createAgentAuthClient(f.storage, {}, f.serverUrl);
+	const client = new HttpDeliveryClient(f.store.get(f.id).receiver, auth);
+	const sources: DeliveryCursor[] = [];
+	try {
+		for await (const event of client.subscribe(f.store.subscriptionRequest(f.id))) {
+			if (event.type === "source") sources.push(event.source);
+			if (event.type === "initialized") break;
+		}
+	} finally {
+		client.close();
+		auth.destroy();
+	}
+	expect(sources).toContainEqual(retained);
+	expect(sources).toContainEqual({ chatId: f.cursor.chatId, generation: f.chats[0].generation, position: "0" });
 });
 
 test("source recovery preserves checkpoints when the delivery server is unavailable", async () => {

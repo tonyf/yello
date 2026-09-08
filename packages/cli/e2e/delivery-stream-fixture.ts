@@ -23,6 +23,7 @@ export async function fixtureDeliveryStream(
 		const code = failure();
 		if (code) throw new Error(code);
 		if (source && batch && source.generation !== batch.source.generation) throw new Error("source_changed");
+		if (source && batch && BigInt(source.position) > BigInt(batch.tail)) throw new Error("source_rewound");
 	}
 	async function* initialize(): AsyncGenerator<DeliveryStreamEvent> {
 		const available = snapshot();

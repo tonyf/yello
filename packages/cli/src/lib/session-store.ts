@@ -104,6 +104,7 @@ export class SessionStore {
 	}
 	private stopPrevious(previous: SessionAssignment): SessionAssignment | null {
 		if (!previous.receiverId) return null;
+		this.receivers.assertNoReply(previous.receiverId);
 		const pending = this.receivers.pending(previous.receiverId);
 		if (pending && pending.phase !== "prepared")
 			throw new CliError(

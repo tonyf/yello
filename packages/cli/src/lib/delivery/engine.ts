@@ -120,11 +120,11 @@ export class ReceiverEngine {
 	private async offer(head: Queued) {
 		if (head.phase === "offered") {
 			const overdue = this.now() - head.offeredAt >= REOFFER_MS;
-			if (!this.adapter.failed(head.offer) && !overdue) {
+			if (!overdue) {
 				this.setState("awaiting_receipt");
 				return TICK_IDLE_MS;
 			}
-			if (overdue && head.offers >= MAX_OFFERS) {
+			if (head.offers >= MAX_OFFERS) {
 				this.lastState = "needs_attention";
 				this.store.status(this.receiverId, {
 					state: "needs_attention",

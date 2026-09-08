@@ -464,18 +464,17 @@ describe("nativeHook turn boundary", () => {
 			{},
 		);
 		expect(store.head(id)?.offers).toBe(1);
-		// After the model acknowledges, the next queued event is offered even with stop_hook_active.
+		// Acknowledging must not turn the backlog into an endless chain of Stop continuations.
 		expect(store.acknowledge(id, head.id, NOW)).toBe(true);
 		const next = await hook("codex", {
 			hook_event_name: "Stop",
 			session_id: "thread-1",
 			stop_hook_active: true,
 		});
-		expect(next.decision).toBe("block");
-		expect(JSON.parse((next.reason ?? "").slice((next.reason ?? "").indexOf("\n") + 1))).toMatchObject({
-			start: "1",
-			end: "2",
-		});
+		expect(next).toEqual({});
+		expect(store.head(id)).toMatchObject({ phase: "queued", offers: 0 });
+		const prompt = await hook("codex", { hook_event_name: "UserPromptSubmit", session_id: "thread-1" });
+		expect(JSON.parse(prompt.hookSpecificOutput?.additionalContext ?? "")).toMatchObject({ start: "1", end: "2" });
 		expect(store.head(id)?.id).not.toBe(head.id);
 	});
 

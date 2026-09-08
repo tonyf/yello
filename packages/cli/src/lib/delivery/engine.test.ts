@@ -120,7 +120,6 @@ function fixture(options: { batches?: number } = {}) {
 	const submitted: NativeEvent[] = [];
 	let checkImpl: () => Promise<void> = async () => {};
 	let submitImpl: (event: NativeEvent) => Promise<Offer> = async () => ({ via: "codex", at: now(), turnId: "turn" });
-	let failedImpl: (offer: Offer) => boolean = () => false;
 	let readyImpl: () => Promise<boolean> = async () => true;
 	const client: DeliveryClient = {
 		check: () => {
@@ -144,7 +143,6 @@ function fixture(options: { batches?: number } = {}) {
 			submitted.push(event);
 			return submitImpl(event);
 		},
-		failed: (offer) => failedImpl(offer),
 		close: async () => {},
 	};
 	const engine = new ReceiverEngine(store, id, lock.owner, client, adapter, now, () => 0.5);
@@ -177,9 +175,6 @@ function fixture(options: { batches?: number } = {}) {
 		},
 		onSubmit: (impl: (event: NativeEvent) => Promise<Offer>) => {
 			submitImpl = impl;
-		},
-		onFailed: (impl: (offer: Offer) => boolean) => {
-			failedImpl = impl;
 		},
 		onReady: (impl: () => Promise<boolean>) => {
 			readyImpl = impl;
@@ -277,7 +272,6 @@ describe("connect and offer", () => {
 			submit: async () => {
 				throw new Error("must not submit");
 			},
-			failed: () => false,
 			close: async () => {},
 		};
 		const engine = new ReceiverEngine(sessions.receivers, id, lock.owner, client, adapter, () => START);
@@ -444,37 +438,6 @@ describe("re-offer and receipt", () => {
 		expect(next.id).not.toBe(stuck.id);
 		expect(next.offers).toBe(1);
 		expect(f.status().state).toBe("awaiting_receipt");
-	});
-
-	test("native evidence that the offer was lost requeues the head immediately", async () => {
-		const f = fixture();
-		await acknowledgeProbe(f);
-		await f.tickLive();
-		const before = offered(f.head());
-		f.onFailed((offer) => offer.turnId === "turn");
-		f.advance(5_000);
-		expect(await f.tickLive()).toBe(0);
-		expect(f.head()).toMatchObject({ id: before.id, phase: "queued", offers: 1 });
-		f.onFailed(() => false);
-		await f.tickLive();
-		expect(f.head()).toMatchObject({ id: before.id, phase: "offered", offers: 2, offeredAt: START + 5_000 });
-		expect(f.calls.submit).toBe(3);
-	});
-
-	test("evidence of loss after MAX_OFFERS is still honored within the window", async () => {
-		const f = fixture();
-		await acknowledgeProbe(f);
-		await f.tickLive();
-		for (let offer = 1; offer < MAX_OFFERS; offer++) {
-			f.advance(REOFFER_MS);
-			await f.tickLive();
-			await f.tickLive();
-		}
-		expect(offered(f.head()).offers).toBe(MAX_OFFERS);
-		f.onFailed(() => true);
-		expect(await f.tickLive()).toBe(0);
-		expect(f.head()?.phase).toBe("queued");
-		expect(f.status().code).not.toBe("receipt_overdue");
 	});
 });
 

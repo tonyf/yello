@@ -44,7 +44,6 @@ export const WORKER_LOG_LIMIT_BYTES = 1024 * 1024;
 
 /** Codex app-server. */
 export const CODEX_RPC_TIMEOUT_MS = 15_000;
-export const CODEX_PREFLIGHT_TIMEOUT_MS = 3_000;
 export const CODEX_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 /** The oldest app-server release verified to accept `turn/start` with `toolOutput` during an active turn. */
 export const CODEX_ACTIVE_TURN_MIN_VERSION = "0.153.4";

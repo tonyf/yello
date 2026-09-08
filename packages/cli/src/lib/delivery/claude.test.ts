@@ -88,7 +88,6 @@ describe("capabilities", () => {
 		expect(f.client.getInstructions()).toContain("acknowledge_batch");
 		expect(await f.adapter.ready()).toBe(true);
 		expect(f.adapter.connectionGeneration).toMatch(/^[0-9a-f-]{36}$/);
-		expect(f.adapter.failed()).toBe(false);
 	});
 	test("is not ready and refuses submissions before Claude initializes", async () => {
 		const f = await claudeFixture({ connect: false });

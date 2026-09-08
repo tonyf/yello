@@ -24,13 +24,10 @@ export function nativeHarness(value: string): Harness {
 }
 
 /**
- * Hook layout. Both harnesses expose the session ID to shell commands themselves, and subagents act as their
- * parent, so no tool call is ever rewritten and no permission rule is needed.
+ * Both harnesses expose the session ID to shell commands themselves. Claude subagents share their
+ * parent context; Codex subagents have their own threads. No tool call rewriting is needed.
  */
-const EVENTS: Record<Harness, string[]> = {
-	codex: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"],
-	claude: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"],
-};
+const EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"];
 
 export function defaultConfigPath(harness: Harness) {
 	return harness === "codex"
@@ -95,11 +92,8 @@ export function installNative(harness: Harness, configPath?: string) {
 	const config = readConfiguration(path);
 	const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")}${marker(harness)}`;
 	const hooks = withoutOwnedHooks(config, harness);
-	for (const event of EVENTS[harness])
-		hooks[event] = [
-			...(hooks[event] ?? []),
-			{ ...(event === "PreToolUse" ? { matcher: "Bash" } : {}), hooks: [{ type: "command", command, timeout: 10 }] },
-		];
+	for (const event of EVENTS)
+		hooks[event] = [...(hooks[event] ?? []), { hooks: [{ type: "command", command, timeout: 10 }] }];
 	const next: Configuration = { ...config, hooks };
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	const temp = `${path}.${crypto.randomUUID()}.tmp`;
@@ -109,7 +103,7 @@ export function installNative(harness: Harness, configPath?: string) {
 		harness,
 		configPath: path,
 		state: "installed",
-		events: EVENTS[harness],
+		events: EVENTS,
 		message:
 			harness === "codex"
 				? "Review and trust these hooks in Codex /hooks, then resume the task. Messages arrive at each prompt and turn end; a reachable app-server control socket adds wake-ups while idle."

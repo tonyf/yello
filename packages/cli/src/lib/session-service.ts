@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { FileAgentStorage } from "./agent-storage";
 import { HttpDeliveryClient } from "./delivery/client";
-import { CodexAdapter } from "./delivery/codex";
 import { WORKER_START_WAIT_MS, WORKER_STOP_WAIT_MS } from "./delivery/constants";
 import { DeliveryFailure, disposition, failureCode, failureMessage } from "./delivery/errors";
 import { claudeConfiguration, startCodexWorker } from "./delivery/setup";
@@ -85,24 +84,12 @@ export async function selectSession(
 	}
 }
 
-async function preflightEndpoint(endpoint: Endpoint | undefined, preference: ReceivePreference) {
-	if (preference !== "auto" || endpoint?.harness !== "codex" || !existsSync(endpoint.socketPath)) return;
-	try {
-		await CodexAdapter.preflight(endpoint.threadId, endpoint.socketPath);
-	} catch (error) {
-		// An unreachable socket or a thread that cannot be pushed to is served at turn boundaries; the worker records which.
-		if (disposition(error) !== "retry" && failureCode(error) !== "delivery_unsupported") throw error;
-	}
-}
-
 export async function selectAuthorized(
 	sessions: SessionStore,
 	context: SessionContext,
 	runtime: AgentRuntime,
 	options: SelectionOptions,
 ) {
-	const preference = options.preference ?? sessions.get(context.key, runtime.serverUrl)?.preference ?? "auto";
-	await preflightEndpoint(options.endpoint, preference);
 	const selection = {
 		context,
 		serverUrl: runtime.serverUrl,

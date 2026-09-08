@@ -64,10 +64,10 @@ Queue rows have two phases:
 
 Only the head is ever offered. An offer that is not acknowledged within `REOFFER_MS` (2 minutes) is
 offered again, up to `MAX_OFFERS` (3); after that the receiver reports `receipt_overdue` and waits for
-a person to `ack` or `resolve`. Native evidence that an offer was lost (a failed or interrupted Codex
-turn) triggers an immediate re-offer. A Codex JSON-RPC error means the turn never started, so the row
-stays `queued`; a transport failure after the request was written records an uncertain offer and
-follows the normal re-offer window. Nothing waits on reconciling native history.
+a person to `ack` or `resolve`. Failed or interrupted turns use the same receipt window and offer limit:
+a turn failure does not prove the model never read the event. A Codex JSON-RPC error means the turn never
+started, so the row stays `queued`; a transport failure after the request was written records an uncertain
+offer and follows the normal re-offer window. Nothing waits on reconciling native history.
 
 Readiness probes are queue rows too: one per push connection, acknowledged with the connection
 generation, proving the push path end to end. They never exist for hook-only delivery.

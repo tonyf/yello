@@ -370,25 +370,6 @@ describe("submit", () => {
 	});
 });
 
-describe("failed", () => {
-	test("reports a lost offer only from a failed or interrupted completion of its turn", async () => {
-		const f = fakeCodex();
-		const offer = await f.adapter.submit(envelope);
-		expect(f.adapter.failed(offer)).toBe(false);
-		f.notify("turn/completed", { threadId: "other", turn: { id: "turn-1", status: "failed" } });
-		expect(f.adapter.failed(offer)).toBe(false);
-		f.notify("turn/completed", { threadId: THREAD, turn: { id: "turn-1", status: "completed" } });
-		expect(f.adapter.failed(offer)).toBe(false);
-		f.notify("turn/completed", { threadId: THREAD, turn: { id: "turn-1", status: "failed" } });
-		expect(f.adapter.failed(offer)).toBe(true);
-		f.notify("turn/completed", { threadId: THREAD, turn: { id: "turn-1", status: "interrupted" } });
-		expect(f.adapter.failed(offer)).toBe(true);
-		expect(f.adapter.failed({ via: "codex", at: 0, turnId: "turn-2" })).toBe(false);
-		expect(f.adapter.failed({ via: "codex", at: 0, uncertain: true })).toBe(false);
-		expect(f.adapter.failed({ via: "hook", at: 0 })).toBe(false);
-	});
-});
-
 describe("archived", () => {
 	test("an archive notification stops readiness and submission", async () => {
 		const f = fakeCodex();

@@ -1,12 +1,12 @@
 import type { SessionContext } from "@/lib/session-context";
 import { harnessPid } from "@/lib/session-context";
 import type { SessionStore } from "@/lib/session-store";
-import { CATCH_UP_IDLE_MS, CATCH_UP_MAX_MS, MAX_OFFERS, REOFFER_MS } from "./constants";
+import { CATCH_UP_IDLE_MS, CATCH_UP_MAX_MS, MAX_OFFERS, QUEUE_LIMIT, REOFFER_MS } from "./constants";
 import { deliveryContent } from "./envelope";
 import { DeliveryFailure, disposition, failureCode, failureMessage } from "./errors";
 import type { ReceiverStore } from "./receiver-store";
 import { credentials } from "./runtime";
-import type { DeliveryClient, Queued } from "./types";
+import type { DeliveryClient } from "./types";
 
 export type BoundaryEvent = "UserPromptSubmit" | "Stop";
 
@@ -20,7 +20,7 @@ export function eligibleReceiver(sessions: SessionStore, context: SessionContext
 }
 
 /** Read stream events into the journal until the stream is idle after initialization or the deadline passes. */
-async function readUntilIdle(
+export async function readUntilIdle(
 	store: ReceiverStore,
 	id: string,
 	owner: string,
@@ -29,13 +29,15 @@ async function readUntilIdle(
 ) {
 	const routeRevision = store.get(id).routeRevision;
 	const events = client.subscribe(store.subscriptionRequest(id));
-	const started = now();
+	const deadline = now() + CATCH_UP_MAX_MS;
 	let initialized = false;
 	let idle: ReturnType<typeof setTimeout> | undefined;
 	try {
-		while (now() - started < CATCH_UP_MAX_MS) {
+		while (store.depth(id) < QUEUE_LIMIT) {
+			const remaining = deadline - now();
+			if (remaining <= 0) return;
 			const quiet = new Promise<"idle">((resolve) => {
-				idle = setTimeout(() => resolve("idle"), initialized ? CATCH_UP_IDLE_MS : CATCH_UP_MAX_MS);
+				idle = setTimeout(() => resolve("idle"), initialized ? Math.min(CATCH_UP_IDLE_MS, remaining) : remaining);
 			});
 			const next = await Promise.race([events.next(), quiet]);
 			clearTimeout(idle);
@@ -79,12 +81,6 @@ export async function catchUp(store: ReceiverStore, id: string, now: () => numbe
 	}
 }
 
-function shouldOffer(head: Queued, event: BoundaryEvent, stopHookActive: boolean, now: number) {
-	if (head.phase === "queued") return true;
-	if (event === "Stop" && stopHookActive) return false;
-	return now - head.offeredAt >= REOFFER_MS && head.offers < MAX_OFFERS;
-}
-
 /** Present the queue head to the native session through the hook, and record the offer. */
 export function offerAtBoundary(
 	store: ReceiverStore,
@@ -93,9 +89,11 @@ export function offerAtBoundary(
 	stopHookActive: boolean,
 	now: number,
 ): string | null {
+	if (event === "Stop" && stopHookActive) return null;
 	const head = store.head(id);
 	if (!head) return null;
-	if (head.phase === "offered" && head.offers >= MAX_OFFERS && now - head.offeredAt >= REOFFER_MS) {
+	if (head.phase === "offered" && now - head.offeredAt < REOFFER_MS) return null;
+	if (head.phase === "offered" && head.offers >= MAX_OFFERS) {
 		store.status(id, {
 			state: "needs_attention",
 			code: "receipt_overdue",
@@ -103,7 +101,6 @@ export function offerAtBoundary(
 		});
 		return null;
 	}
-	if (!shouldOffer(head, event, stopHookActive, now)) return null;
 	if (!store.offered(id, head.id, { via: "hook", at: now, event })) return null;
 	store.status(id, { state: "awaiting_receipt" });
 	return deliveryContent(head);

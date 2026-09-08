@@ -1,5 +1,5 @@
 import { type CodexConnection, CodexRpc, CodexRpcError, type Notify } from "./codex-rpc";
-import { CODEX_ACTIVE_TURN_MIN_VERSION, CODEX_PREFLIGHT_TIMEOUT_MS } from "./constants";
+import { CODEX_ACTIVE_TURN_MIN_VERSION } from "./constants";
 import { deliveryContent } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativeEvent, Offer } from "./types";
@@ -54,7 +54,6 @@ export function supportsActiveTurnDelivery(serverVersion: string | undefined) {
 export class CodexAdapter implements NativeAdapter {
 	connectionGeneration?: string;
 	private connection: CodexConnection | undefined;
-	private readonly turns = new Map<string, string>();
 	private archived = false;
 	private readiness?: { at: number; ready: boolean };
 	constructor(
@@ -67,33 +66,11 @@ export class CodexAdapter implements NativeAdapter {
 		return new CodexAdapter(threadId, (notify, disconnected) => CodexRpc.connect(socketPath, notify, disconnected));
 	}
 
-	/** Cheap selection-time check that the task exists and can accept input; never starts anything. */
-	static async preflight(threadId: string, socketPath: string) {
-		const rpc = await CodexRpc.connect(
-			socketPath,
-			() => {},
-			() => {},
-			CODEX_PREFLIGHT_TIMEOUT_MS,
-		);
-		try {
-			const { thread } = await rpc.request<{ thread: Thread }>("thread/read", { threadId, includeTurns: false });
-			if (thread.id !== threadId)
-				throw new DeliveryFailure("Codex returned a different task.", "codex_task_mismatch", "stop");
-			assertCodexDestination(thread);
-		} finally {
-			rpc.close();
-		}
-	}
-
 	private notify: Notify = (method, value) => {
-		const params = value as { threadId?: string; turn?: Turn } | undefined;
+		const params = value as { threadId?: string } | undefined;
 		if (params?.threadId !== this.threadId) return;
 		this.readiness = undefined;
 		if (method === "thread/archived") this.archived = true;
-		if (method === "turn/completed" && params.turn) {
-			this.turns.set(params.turn.id, params.turn.status);
-			if (this.turns.size > 1000) this.turns.delete(this.turns.keys().next().value as string);
-		}
 	};
 
 	private async rpc() {
@@ -180,11 +157,6 @@ export class CodexAdapter implements NativeAdapter {
 		}
 		if (!turn?.id) throw new DeliveryFailure("Codex returned no turn receipt.", "codex_rejected", "stop");
 		return { via: "codex", at: this.now(), turnId: turn.id };
-	}
-
-	failed(offer: Offer) {
-		const status = offer.turnId ? this.turns.get(offer.turnId) : undefined;
-		return status === "failed" || status === "interrupted";
 	}
 
 	async close() {

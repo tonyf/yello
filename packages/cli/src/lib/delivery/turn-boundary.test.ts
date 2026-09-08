@@ -5,10 +5,10 @@ import { join } from "node:path";
 import type { DeliveryBatch, DeliveryStreamEvent } from "@yellobook/server/delivery-protocol";
 import { claudeContext, codexContext, type SessionContext } from "@/lib/session-context";
 import { SessionStore } from "@/lib/session-store";
-import { MAX_OFFERS, REOFFER_MS } from "./constants";
+import { CATCH_UP_MAX_MS, MAX_OFFERS, QUEUE_LIMIT, REOFFER_MS } from "./constants";
 import { DeliveryDatabase } from "./database";
-import { catchUp, eligibleReceiver, offerAtBoundary } from "./turn-boundary";
-import type { Endpoint, Queued } from "./types";
+import { catchUp, eligibleReceiver, offerAtBoundary, readUntilIdle } from "./turn-boundary";
+import type { DeliveryClient, Endpoint, Queued } from "./types";
 
 const identityId = "10000000-0000-4000-8000-000000000001";
 const runtimeId = "20000000-0000-4000-8000-000000000001";
@@ -200,6 +200,62 @@ describe("catchUp", () => {
 	});
 });
 
+describe("readUntilIdle", () => {
+	test.each([
+		QUEUE_LIMIT - 1,
+		QUEUE_LIMIT,
+	])("bounds a catch-up starting with %i batches and resumes without skipping", async (count) => {
+		const f = fixture({ batches: count });
+		const lock = f.store.acquire(f.id, "hook");
+		cleanups.push(() => lock.release());
+		let reads = 0;
+		let closed = 0;
+		const client: DeliveryClient = {
+			check: async () => {},
+			close: () => {
+				closed++;
+			},
+			async *subscribe(request) {
+				let index = Number(request.checkpoints[0]?.position);
+				while (true) {
+					reads++;
+					yield { type: "batch", batch: batch(index++) };
+				}
+			},
+		};
+		await readUntilIdle(f.store, f.id, lock.owner, client, () => START);
+		expect(f.store.depth(f.id)).toBe(QUEUE_LIMIT);
+		expect(reads).toBe(QUEUE_LIMIT - count);
+		expect(closed).toBe(1);
+		offerAtBoundary(f.store, f.id, "UserPromptSubmit", false, START);
+		f.store.acknowledge(f.id, offered(f.head()).id, START);
+		await readUntilIdle(f.store, f.id, lock.owner, client, () => START);
+		expect(f.store.depth(f.id)).toBe(QUEUE_LIMIT);
+		expect(f.store.checkpoints(f.id)[0]?.position).toBe(String(QUEUE_LIMIT + 1));
+	});
+
+	test.each([false, true])("caps the next read at the remaining deadline (initialized: %s)", async (initialized) => {
+		const f = fixture();
+		const lock = f.store.acquire(f.id, "hook");
+		cleanups.push(() => lock.release());
+		let now = START;
+		let release = () => {};
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const client: DeliveryClient = {
+			check: async () => {},
+			close: release,
+			async *subscribe() {
+				now += CATCH_UP_MAX_MS - 1;
+				yield initialized ? { type: "initialized" } : { type: "hello", identityId, runtimeId };
+				await pending;
+			},
+		};
+		await readUntilIdle(f.store, f.id, lock.owner, client, () => now);
+	}, 500);
+});
+
 describe("offerAtBoundary", () => {
 	test("returns null for an empty queue", () => {
 		const f = fixture({ batches: 0 });
@@ -265,10 +321,11 @@ describe("offerAtBoundary", () => {
 		expect(offered(f.head()).offers).toBe(2);
 	});
 
-	test("Stop with stop_hook_active still offers a head that was never presented", () => {
+	test("Stop with stop_hook_active leaves a new head queued until the next prompt", () => {
 		const f = fixture();
-		expect(offerAtBoundary(f.store, f.id, "Stop", true, START)).not.toBeNull();
-		expect(offered(f.head()).offer.event).toBe("Stop");
+		expect(offerAtBoundary(f.store, f.id, "Stop", true, START)).toBeNull();
+		expect(f.head()).toMatchObject({ phase: "queued", offers: 0 });
+		expect(offerAtBoundary(f.store, f.id, "UserPromptSubmit", true, START)).not.toBeNull();
 	});
 
 	test("after MAX_OFFERS the receiver reports receipt_overdue and offers nothing more", () => {

@@ -131,9 +131,6 @@ export class ClaudeAdapter implements NativeAdapter {
 		}
 		return { via: "claude", at: this.now() };
 	}
-	failed() {
-		return false;
-	}
 	async close() {
 		this.initialized = false;
 		this.connectionGeneration = undefined;

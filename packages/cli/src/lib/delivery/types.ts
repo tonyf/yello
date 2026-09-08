@@ -67,8 +67,6 @@ export interface NativeAdapter {
 	ready(maxAgeMs?: number): Promise<boolean>;
 	/** Resolves once the session has the event, or throws a classified DeliveryFailure. */
 	submit(event: NativeEvent): Promise<Offer>;
-	/** Native evidence, from notifications already received, that an offer will never be read. */
-	failed(offer: Offer): boolean;
 	close(): Promise<void>;
 }
 

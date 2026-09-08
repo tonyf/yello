@@ -930,10 +930,9 @@ test("a Codex subagent thread selects an identity with automatic delivery althou
 	const f = await createFixture();
 	const context = { CODEX_THREAD_ID: "subagent-task" };
 	const server = subagentAppServer("subagent-task");
-	// Preflight sees the refusal and tolerates it: the identity is selected and its receiver is created enabled.
+	// Identity selection does not depend on optional push support.
 	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", server.path], context);
 	expect(selected.code, selected.stderr).toBe(0);
-	expect(server.received.slice(0, 3)).toEqual(["initialize", "initialized", "thread/read"]);
 	const first = status(selected);
 	expect(first.identity).toMatchObject({ state: "active", id: f.profiles[0].id, handle: f.profiles[0].handle });
 	expect(first.delivery.preference).toBe("auto");
@@ -945,7 +944,7 @@ test("a Codex subagent thread selects an identity with automatic delivery althou
 		preference: "auto",
 		state: "active",
 	});
-	// The worker agent use started meets the same refusal, records it, and exits without disabling the receiver.
+	// The worker checks push support once, records the refusal, and leaves the receiver enabled.
 	await until(() => store.receivers.get(id).status.code === "codex_push_unsupported");
 	await until(() => store.receivers.worker(id) === null);
 	expect(store.receivers.get(id)).toMatchObject({
@@ -963,6 +962,7 @@ test("a Codex subagent thread selects an identity with automatic delivery althou
 	});
 	// SessionStart does not restart a worker that stepped aside; no push path is attempted again.
 	const connects = server.connects();
+	expect(connects).toBe(1);
 	const started = await f.run(
 		["hook", "run", "--harness", "codex"],
 		context,

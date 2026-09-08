@@ -25,21 +25,18 @@ export async function forgetUnavailableSource(store: ReceiverStore, id: string, 
 	try {
 		// HTTP errors can precede the identity handshake, so establish the captured identity first.
 		await runtime.client.check();
-		let unavailable = false;
 		try {
 			await runtime.client.validate(cursor);
 		} catch (error) {
 			if (!(error instanceof DeliveryFailure) || error.code !== "source_unauthorized") throw error;
-			unavailable = true;
+			const result = store.forgetSource(id, cursor, receiver.assignment?.revision);
+			return { receiverId: id, chatId, ...result };
 		}
-		if (!unavailable)
-			throw new DeliveryFailure(
-				"The chat is still available. Its saved checkpoint has been retained.",
-				"receiver_source_available",
-				"stop",
-			);
-		const result = store.forgetSource(id, cursor, receiver.assignment?.revision);
-		return { receiverId: id, chatId, ...result };
+		throw new DeliveryFailure(
+			"The chat is still available. Its saved checkpoint has been retained.",
+			"receiver_source_available",
+			"stop",
+		);
 	} finally {
 		runtime.client.close();
 		runtime.auth.destroy();

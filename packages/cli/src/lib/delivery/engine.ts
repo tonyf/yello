@@ -134,9 +134,22 @@ export class ReceiverEngine {
 			return 0;
 		}
 		if (recovery.status === "accepted") {
-			if (!this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt, this.now(), this.owner))
+			// Older journal entries adopt one durable deadline when acceptance is recovered.
+			const submittedAt = pending.submittedAt ?? this.now();
+			if (!this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt, submittedAt, this.owner))
 				return 0;
-			return this.waitForReceipt(pending);
+			this.store.status(
+				this.receiverId,
+				this.now() - submittedAt > 120_000
+					? {
+							state: "needs_attention",
+							code: "receipt_overdue",
+							message:
+								"Native receipt is overdue. Inspect the event and acknowledge it, or resolve the pending delivery before switching identities.",
+						}
+					: { state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement" },
+			);
+			return 1000;
 		}
 		if (recovery.status === "absent" && pending.phase === "submitting") {
 			this.store.transition(this.receiverId, pending.id, "prepared", undefined, this.now(), this.owner);
@@ -147,25 +160,6 @@ export class ReceiverEngine {
 			"delivery_outcome_unknown",
 			"uncertain",
 		);
-	}
-
-	private waitForReceipt(pending: Pending) {
-		const current = this.store.pending(this.receiverId);
-		if (!current || current.id !== pending.id) return 0;
-		if (current.submittedAt === undefined)
-			throw new DeliveryFailure("Submitted event has no timestamp", "receiver_state_invalid", "stop");
-		this.store.status(
-			this.receiverId,
-			this.now() - current.submittedAt > 120_000
-				? {
-						state: "needs_attention",
-						code: "receipt_overdue",
-						message:
-							"Native receipt is overdue. Inspect the event and acknowledge it, or resolve the pending delivery before switching identities.",
-					}
-				: { state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement" },
-		);
-		return 1000;
 	}
 
 	private failed(error: unknown) {

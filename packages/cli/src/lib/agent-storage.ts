@@ -22,9 +22,10 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { resolveSessionContext } from "@/lib/session-context";
 
 type SessionBinding = {
-	assignmentRevision?: string;
+	assignmentRevision: string;
 	agentId: string;
 	serverUrl: string;
 	handle?: string;
@@ -85,19 +86,9 @@ function agentStateFile(): string {
 	return join(configDir(), "agent-auth-v2", "state.json");
 }
 
-export function hasLegacyCredentials(): boolean {
-	return existsSync(join(configDir(), "agent-auth")) || existsSync(join(configDir(), "session.json"));
-}
-
 export function resolveSessionKey(explicit?: string): { key: string; source: string } {
-	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
-	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
-	if (process.env.CODEX_THREAD_ID?.trim())
-		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
-	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
-		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
-	}
-	return { key: "default", source: "default" };
+	const context = resolveSessionContext(explicit);
+	return { key: context.key, source: context.harness === "standalone" ? context.source : context.harness };
 }
 
 /** Stable, collision-safe index for one harness identity at one server origin. */
@@ -253,7 +244,12 @@ export class FileAgentStorage implements Storage {
 				next.provisioning = { ...state.provisioning, [target.key]: { ...attempt, agentId } };
 				next.registrations = {
 					...state.registrations,
-					[target.key]: { agentId, serverUrl: target.serverUrl, updatedAt: new Date().toISOString() },
+					[target.key]: {
+						agentId,
+						serverUrl: target.serverUrl,
+						assignmentRevision: crypto.randomUUID(),
+						updatedAt: new Date().toISOString(),
+					},
 				};
 			}
 			return next;
@@ -335,33 +331,13 @@ export class FileAgentStorage implements Storage {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		const sessions = this.read().sessions;
 		const binding = sessions[storageKey];
-		if (binding?.serverUrl === serverUrl) return binding;
-
-		// Early v2 stores keyed only by the harness session. Migrate a matching
-		// entry under the update lock without overwriting a concurrent winner.
-		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
-		let migrated: SessionBinding | null = null;
-		this.update((state) => {
-			const current = state.sessions[storageKey];
-			if (current?.serverUrl === serverUrl) {
-				migrated = current;
-				return state;
-			}
-			const legacy = state.sessions[sessionKey];
-			if (legacy?.serverUrl !== serverUrl) return state;
-			const next = { ...state.sessions, [storageKey]: legacy };
-			delete next[sessionKey];
-			migrated = legacy;
-			return { ...state, sessions: next };
-		});
-		return migrated;
+		return binding?.serverUrl === serverUrl ? binding : null;
 	}
 
 	setSession(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
 			const sessions = { ...state.sessions };
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			sessions[storageKey] = {
 				agentId,
 				serverUrl,
@@ -428,7 +404,7 @@ export class FileAgentStorage implements Storage {
 				...identity,
 				agentId: expected.agentId,
 				serverUrl,
-				assignmentRevision: assignmentRevision(indexed) ?? assignmentRevision(current),
+				assignmentRevision: indexed?.assignmentRevision ?? current.assignmentRevision,
 				updatedAt: new Date().toISOString(),
 			};
 			return { ...state, sessions };
@@ -542,7 +518,6 @@ export class FileAgentStorage implements Storage {
 					updatedAt: new Date().toISOString(),
 				};
 			}
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			const provisioning = { ...state.provisioning };
 			const attempt = provisioning[storageKey];
 			if (attempt?.agentId === agentId) provisioning[storageKey] = { ...attempt, phase: "complete" };
@@ -570,7 +545,6 @@ export class FileAgentStorage implements Storage {
 		this.update((state) => {
 			const sessions = { ...state.sessions };
 			delete sessions[storageKey];
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			return { ...state, sessions };
 		});
 	}
@@ -619,10 +593,6 @@ function normalizeState(parsed: Partial<AgentState>): AgentState {
 	};
 }
 
-function assignmentRevision(binding: SessionBinding | null | undefined): string | undefined {
-	return binding?.assignmentRevision ?? binding?.updatedAt;
-}
-
 function sameAssignment(a: SessionBinding | null | undefined, b: SessionBinding | null | undefined): boolean {
-	return a?.agentId === b?.agentId && assignmentRevision(a) === assignmentRevision(b);
+	return a?.agentId === b?.agentId && a?.assignmentRevision === b?.assignmentRevision;
 }

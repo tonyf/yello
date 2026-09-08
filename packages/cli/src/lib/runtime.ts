@@ -1,13 +1,15 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials } from "@/lib/agent-storage";
+import { FileAgentStorage } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { readSessionAssignment } from "@/lib/session-store";
+import type { SessionAssignment } from "@/lib/session-types";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
 
@@ -34,6 +36,7 @@ export type AgentRuntime = {
 	api: YelloApi;
 	authAgentId: string;
 	agent: AgentSelf;
+	assignment?: SessionAssignment;
 };
 
 export type AgentAuthCallbacks = {
@@ -77,20 +80,68 @@ function requireSavedBinding(
 			{ handle: selectedAgent.handle, available },
 		);
 	}
-	if (hasLegacyCredentials()) {
-		throw new CliError(
-			"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
-			"legacy_credentials",
-		);
-	}
 	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 }
 
-export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
+async function assignmentBinding(storage: FileAgentStorage, serverUrl: string, assignment: SessionAssignment | null) {
+	if (!assignment) return null;
+	if (assignment.state === "switching")
+		throw new CliError(
+			"Complete the pending identity switch with agent use before running agent commands.",
+			"identity_switch_pending",
+		);
+	if (!(await storage.getAgentConnection(assignment.runtimeId)))
+		throw new CliError(
+			"The assigned agent is logged out. Run agent use or login to authorize it again.",
+			"not_authenticated",
+		);
+	const catalog = storage
+		.listIdentities(serverUrl)
+		.find((record) => record.profileId === assignment.identityId && record.agentId === assignment.runtimeId);
+	if (!catalog)
+		throw new CliError(
+			"The assigned runtime's identity record is unavailable or changed. Inspect agent status and select authorized credentials with agent use.",
+			"identity_mismatch",
+		);
+	return {
+		binding: catalog,
+		target: {
+			kind: "named-agent",
+			key: `identity:${catalog.handle}`,
+			source: "identity",
+			selected: parseAgentHandle(catalog.handle),
+		} as AgentTarget,
+	};
+}
+
+function validateAssignment(
+	assignment: SessionAssignment | null,
+	agent: AgentSelf,
+	target: AgentTarget,
+	serverUrl: string,
+) {
+	if (!assignment) return;
+	if (
+		agent.id !== assignment.identityId ||
+		agent.agentAuthId !== assignment.runtimeId ||
+		readSessionAssignment(target.key, serverUrl)?.revision !== assignment.revision
+	)
+		throw new CliError(
+			"The session assignment changed during identity lookup. Retry the command.",
+			"assignment_changed",
+		);
+}
+
+export async function requireAgentRuntime(
+	callbacks: AgentAuthCallbacks = {},
+	explicitTarget?: AgentTarget,
+): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget();
-	const binding = requireSavedBinding(storage, serverUrl, target);
+	const target = explicitTarget ?? resolveAgentTarget();
+	const assignment = target.kind === "agent-session" ? readSessionAssignment(target.key, serverUrl) : null;
+	const selected = await assignmentBinding(storage, serverUrl, assignment);
+	const binding = selected?.binding ?? requireSavedBinding(storage, serverUrl, target);
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
@@ -120,7 +171,9 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 
 	try {
 		assertSavedAgentIdentity(target, binding, agent);
-		storage.refreshIdentity(target, serverUrl, binding, {
+		validateAssignment(assignment, agent, target, serverUrl);
+		const refreshTarget = selected?.target ?? target;
+		storage.refreshIdentity(refreshTarget, serverUrl, binding, {
 			handle: agent.handle,
 			name: agent.name,
 			kind: agent.kind,
@@ -137,7 +190,16 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		api,
 		authAgentId: binding.agentId,
 		agent,
+		...(assignment ? { assignment } : {}),
 	};
+}
+
+export async function requireNamedAgentRuntime(handle: string): Promise<AgentRuntime> {
+	const selected = parseAgentHandle(handle);
+	return requireAgentRuntime(
+		{},
+		{ kind: "named-agent", key: `identity:${selected.handle}`, source: "identity", selected },
+	);
 }
 
 /** Run one authenticated operation and always release the Agent Auth client. */

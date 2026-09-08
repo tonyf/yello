@@ -6,6 +6,8 @@ import { cli, define, isArgsValidationError, isCommandNotFoundError } from "guns
 import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
+import deliveryCommand from "@/commands/delivery";
+import hookCommand from "@/commands/hook";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import onboardCommand from "@/commands/onboard";
@@ -30,6 +32,8 @@ const commands = {
 	profile: profileCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
+	delivery: deliveryCommand,
+	hook: hookCommand,
 	swarm: swarmCommand,
 	onboard: onboardCommand,
 	skill: skillCommand,

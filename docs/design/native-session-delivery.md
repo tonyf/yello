@@ -41,8 +41,14 @@ with an actionable delivery state. Named `--as` commands leave the assignment un
 
 First activation captures each existing chat's tail before native setup. `--replay` starts
 from zero. Messages after those captured positions survive setup, and newly discovered
-chats start from zero. Progress belongs to each context, identity, and runtime. Switching
+chats start from zero. Progress belongs to each context, server, and identity. Switching
 back reuses that identity's progress without copying another identity's checkpoints.
+Credential rotation updates the receiver's runtime while retaining its prepared batches
+and checkpoints. The previous worker must stop, and submitted batches must be received
+or resolved before the rotation completes.
+
+If first discovery fails temporarily, Codex setup releases the initialization lock and
+starts the worker to retry discovery. Authorization failures remain actionable errors.
 
 Selection and submission transitions share a SQLite transaction boundary. Switching stops
 new dispatch, waits up to two seconds for worker release, and then commits the new revision. A
@@ -135,7 +141,10 @@ they ignore the message. While connected, an unacknowledged batch is offered aga
 at most three times, at least one minute apart. Overdue receipt remains visible.
 Claude notification delivery is at least once. Neither
 adapter guarantees that external actions happen exactly once or that one session
-has exclusive responsibility for a message.
+has exclusive responsibility for a message. Yello replies revalidate the captured source
+and message references before sending. Repeating a reply for the same batch and content
+uses the same server idempotency key, including after a process crash or lost response.
+Different content produces a separate reply.
 
 ## Authorization and compatibility
 

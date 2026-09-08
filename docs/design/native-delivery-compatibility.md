@@ -177,3 +177,17 @@ from Codex 0.153.4 marks full-history hydration deprecated specifically for pagi
 threads. This doesn't establish that full-history reads are obsolete for every thread.
 Recovery therefore retains the bounded fallback, and focused tests verify that it
 establishes acceptance without acknowledging the event.
+
+
+## September 8 review fixes
+
+Credential rotation now preserves the same identity's prepared batches and checkpoints.
+Reply retries use a stable key across processes, and replies validate the captured source
+and message references before sending. Temporary first-discovery failures start the
+Codex worker's retry loop; authorization failures don't start a retrying worker.
+
+After the first three fixes, the full CLI suite passed 313 PR tests with three opt-in
+entries skipped. After the first-discovery fix, all 55 affected workflow tests passed
+with 349 assertions. Typecheck, lint, npm compilation, and standalone compilation passed.
+Five compiled-process tests also passed before the first-discovery fix. These results
+use local fixtures; the live-model and live-server runs above weren't repeated.

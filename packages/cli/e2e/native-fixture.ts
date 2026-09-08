@@ -40,16 +40,22 @@ async function deliveryResponse(
 	identityId: string,
 	runtimeId: string,
 	chats: FixtureChat[],
+	beforeDeliverySources?: () => Promise<void>,
 ) {
 	const identity = { identityId: identityId, runtimeId };
 	const sources = chats.filter((chat) => chat.identityId === identityId);
 	if (path === "/api/delivery/stream")
-		return fixtureDeliveryStream(request, identity, () =>
-			fixtureBatches(
-				sources.map((chat) => ({ chatId: chat.chatId, generation: chat.generation, position: "0" })),
-				sources,
-				identityId,
-			),
+		return fixtureDeliveryStream(
+			request,
+			identity,
+			() =>
+				fixtureBatches(
+					sources.map((chat) => ({ chatId: chat.chatId, generation: chat.generation, position: "0" })),
+					sources,
+					identityId,
+				),
+			undefined,
+			beforeDeliverySources,
 		);
 
 	const chat = sources.find((chat) => path === `/api/chats/${chat.chatId}/messages`);
@@ -72,7 +78,7 @@ async function deliveryResponse(
 }
 
 /** Loopback-only API with freshly generated credentials. Native tests never use a person's Yello account. */
-export async function createNativeFixture(root: string) {
+export async function createNativeFixture(root: string, options: { beforeDeliverySources?: () => Promise<void> } = {}) {
 	const profiles = ["one", "two"].map((name) => ({
 		id: crypto.randomUUID(),
 		agentAuthId: crypto.randomUUID(),
@@ -129,7 +135,7 @@ export async function createNativeFixture(root: string) {
 					),
 				});
 			if (path === "/api/agents/self") return Response.json(profile);
-			return deliveryResponse(request, path, profile.id, runtimeId, chats);
+			return deliveryResponse(request, path, profile.id, runtimeId, chats, options.beforeDeliverySources);
 		},
 	});
 	const serverUrl = server.url.origin;

@@ -11,6 +11,7 @@ export async function fixtureDeliveryStream(
 	identity: { identityId: string; runtimeId: string },
 	snapshot: () => DeliveryBatch[],
 	failure: () => string | undefined = () => undefined,
+	beforeSources?: () => Promise<void>,
 ) {
 	const input = (await request.json()) as DeliveryStreamRequest;
 	const abort = new AbortController();
@@ -67,6 +68,7 @@ export async function fixtureDeliveryStream(
 	async function* events(): AsyncGenerator<DeliveryStreamEvent> {
 		try {
 			yield { type: "hello", ...identity };
+			await beforeSources?.();
 			yield* initialize();
 			yield { type: "initialized" };
 			while (!abort.signal.aborted) {

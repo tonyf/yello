@@ -79,16 +79,10 @@ export class ReceiverEngine {
 		this.nextEvent = undefined;
 		if ("error" in result) throw result.error;
 		if (result.event.done) throw new DeliveryFailure("Delivery stream ended", "delivery_disconnected", "retry");
-		if (!this.store.assertWorker(this.receiverId, this.owner)) {
+		if (!this.store.recordStreamEvent(this.receiverId, this.owner, result.event.value, this.now())) {
 			this.close();
 			return 1000;
 		}
-		const event = result.event.value;
-		if (event.type === "hello") this.store.streamOpened(this.receiverId, this.now());
-		if (event.type === "source") this.store.streamSource(this.receiverId, event.source);
-		if (event.type === "initialized") this.store.initialized(this.receiverId, this.now());
-		if (event.type === "batch") this.store.enqueue(this.receiverId, [event.batch], this.now());
-		this.store.status(this.receiverId, { state: this.store.pending(this.receiverId) ? "queued" : "listening" });
 		return 0;
 	}
 

@@ -55,6 +55,24 @@ export class SessionStore {
 	select(selection: Selection): SessionAssignment {
 		return this.receivers.db.transaction(() => this.selectLocked(selection)).immediate();
 	}
+	/** Publish the assignment and claim initial discovery atomically, before a channel can attach. */
+	selectForSetup(selection: Selection) {
+		return this.receivers.db
+			.transaction(() => {
+				const assignment = this.selectLocked(selection);
+				const id = assignment.receiverId;
+				const initialization =
+					assignment.state === "active" &&
+					assignment.preference === "auto" &&
+					id &&
+					!this.receivers.get(id).initialDone &&
+					!this.receivers.worker(id)?.running
+						? this.receivers.acquire(id)
+						: undefined;
+				return { assignment, initialization };
+			})
+			.immediate();
+	}
 	private selectLocked(selection: Selection): SessionAssignment {
 		assertEndpointMatches(selection);
 		const previous = this.get(selection.context.key, selection.serverUrl);

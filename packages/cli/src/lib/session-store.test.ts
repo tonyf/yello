@@ -129,3 +129,49 @@ test("import preserves disabled legacy queues and does not enable contexts witho
 	expect(manual.receiverId).toBeNull();
 	expect(store.receivers.checkpoints("legacy")[0].position).toBe("42");
 });
+
+test("selection reserves initialization before another process can attach or initialize", () => {
+	const { root, store, selection } = fixture();
+	const peer = new SessionStore(new ReceiverStore(join(root, "receivers.sqlite")));
+	cleanup.push(() => peer.close());
+	const setup = store.selectForSetup(selection);
+	const id = setup.assignment.receiverId;
+	if (!id || !setup.initialization) throw new Error("Expected initialization ownership");
+	cleanup.push(setup.initialization.release);
+	expect(peer.get(selection.context.key, selection.serverUrl)?.receiverId).toBe(id);
+	expect(() => peer.receivers.acquire(id)).toThrow("already owns");
+	const concurrent = peer.selectForSetup(selection);
+	expect(concurrent.assignment.revision).toBe(setup.assignment.revision);
+	expect(concurrent.initialization).toBeUndefined();
+	expect(peer.receivers.get(id).enabled).toBe(true);
+	setup.initialization.release();
+	const worker = peer.receivers.acquire(id);
+	cleanup.push(worker.release);
+	// A retrying CLI must also defer when a background worker already owns discovery.
+	expect(store.selectForSetup(selection).initialization).toBeUndefined();
+});
+
+test("paused initialization rejects late writes and a new owner resumes the partial baseline", () => {
+	const { store, selection } = fixture();
+	const setup = store.selectForSetup(selection);
+	const id = setup.assignment.receiverId;
+	if (!id || !setup.initialization) throw new Error("Expected initialization ownership");
+	cleanup.push(setup.initialization.release);
+	const owner = setup.initialization.owner;
+	const source = { chatId: crypto.randomUUID(), generation: "2026-09-07T00:00:00.000Z", position: "7" };
+	store.receivers.recordStreamEvent(id, owner, { type: "hello", identityId: "a", runtimeId: "runtime-a" }, 100);
+	store.receivers.recordStreamEvent(id, owner, { type: "source", source }, 100);
+	store.setPreference(selection.context.key, selection.serverUrl, "paused");
+	expect(store.receivers.recordStreamEvent(id, owner, { type: "initialized" }, 101)).toBe(false);
+	expect(store.receivers.get(id).initialDone).toBe(false);
+	setup.initialization.release();
+	const resumed = store.selectForSetup({ ...selection, preference: "auto" });
+	if (!resumed.initialization) throw new Error("Expected recovered ownership");
+	cleanup.push(resumed.initialization.release);
+	expect(store.receivers.subscriptionRequest(id)).toEqual({ start: "resume", checkpoints: [source] });
+	expect(() => store.receivers.recordStreamEvent(id, owner, { type: "initialized" }, 102)).toThrow("no longer owns");
+	expect(store.receivers.recordStreamEvent(id, resumed.initialization.owner, { type: "initialized" }, 103)).toBe(true);
+	expect(store.receivers.checkpoints(id)).toEqual([source]);
+	resumed.initialization.release();
+	expect(store.selectForSetup(selection).initialization).toBeUndefined();
+});

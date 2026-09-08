@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createNativeFixture } from "../../e2e/native-fixture";
+import { ReceiverEngine } from "./delivery/engine";
+import type { DeliveryClient, NativeAdapter } from "./delivery/types";
 import { codexContext } from "./session-context";
 import { intendedEndpoint } from "./session-service";
 import { SessionStore } from "./session-store";
@@ -13,10 +15,10 @@ afterEach(async () => {
 	for (const close of cleanup.splice(0).reverse()) await close();
 });
 const entry = resolve(import.meta.dir, "../index.ts");
-async function fixture() {
+async function fixture(options?: Parameters<typeof createNativeFixture>[1]) {
 	const root = mkdtempSync("/tmp/yello-session-process-");
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-	const f = await createNativeFixture(root);
+	const f = await createNativeFixture(root, options);
 	cleanup.push(f.close);
 	const env = {
 		...process.env,
@@ -301,4 +303,88 @@ test("the session-owned MCP channel verifies receipt, switches identities withou
 	f.store.registerNativeContext("claude:new:main", 999, "claude:main:main");
 	await until(() => f.store.worker(String(events[2].receiverId)) === null);
 	expect(await acknowledge(events[2])).toHaveProperty("isError", true);
+});
+
+test("CLI initialization and an attaching worker preserve one baseline and deliver the next message", async () => {
+	const sources = Promise.withResolvers<void>();
+	const f = await fixture({ beforeDeliverySources: () => sources.promise });
+	f.message(0, "history before selection");
+	const context = { CLAUDE_CODE_SESSION_ID: "initializing", YELLO_NATIVE_CONTEXT: "claude:initializing:main" };
+	const selecting = f.run(["agent", "use", f.profiles[0].handle], context);
+	cleanup.push(async () => {
+		sources.resolve();
+		await selecting;
+	});
+	await until(() => f.store.list().some((state) => state.scanAt > 0));
+	const assignment = f.sessions.get(context.YELLO_NATIVE_CONTEXT, f.serverUrl);
+	if (!assignment?.receiverId) throw new Error("Expected selected receiver");
+	const id = assignment.receiverId;
+	let lock: ReturnType<typeof f.store.acquire> | undefined;
+	try {
+		lock = f.store.acquire(id);
+	} catch (error) {
+		// An ownership fence makes the attaching worker wait for the initializer.
+		if (!(error instanceof Error) || !("code" in error) || error.code !== "receiver_locked") throw error;
+	}
+	const received: string[] = [];
+	const client: DeliveryClient = {
+		check: async () => {},
+		close: () => {},
+		async *subscribe(request) {
+			const chat = f.chats[0];
+			const source = { chatId: chat.chatId, generation: chat.generation };
+			const start = request.checkpoints[0]?.position ?? (request.start === "tail" ? "1" : "0");
+			yield { type: "hello", identityId: assignment.identityId, runtimeId: assignment.runtimeId };
+			yield { type: "source", source: { ...source, position: start } };
+			yield { type: "initialized" };
+			yield {
+				type: "batch",
+				batch: {
+					source,
+					start,
+					end: "2",
+					tail: "2",
+					messages: ["history", "new-message"].slice(Number(start)).map((messageId, index) => ({
+						position: String(Number(start) + index),
+						messageId,
+						fromAgentId: f.profiles[1].id,
+						toAgentId: assignment.identityId,
+						createdAt: chat.generation,
+					})),
+				},
+			};
+			while (true) yield { type: "heartbeat" };
+		},
+	};
+	const adapter: NativeAdapter = {
+		connectionGeneration: "regression-connection",
+		ready: async () => true,
+		submit: async (pending) => {
+			if (pending.kind !== "probe") received.push(...pending.batch.messages.map((message) => message.messageId));
+			return { harness: "claude", notificationId: pending.id };
+		},
+		reconcile: async () => ({ status: "acknowledged" }),
+		close: async () => {},
+	};
+	let engine: ReceiverEngine | undefined;
+	try {
+		if (lock) {
+			engine = new ReceiverEngine(f.store, id, lock.owner, client, adapter);
+			await engine.tick(); // Worker starts resume while the CLI's tail baseline is withheld.
+		}
+		sources.resolve();
+		const selected = await selecting;
+		expect(selected.code, selected.stderr).toBe(0);
+		expect(f.store.checkpoints(id)[0]?.position).toBe("1");
+		lock ??= f.store.acquire(id);
+		engine ??= new ReceiverEngine(f.store, id, lock.owner, client, adapter);
+		for (let tick = 0; tick < 20 && f.store.get(id).enabled && !received.length; tick++) await engine.tick();
+		expect(f.store.get(id).enabled).toBe(true);
+		expect(received).toEqual(["new-message"]);
+	} finally {
+		sources.resolve();
+		engine?.close();
+		lock?.release();
+		await selecting;
+	}
 });

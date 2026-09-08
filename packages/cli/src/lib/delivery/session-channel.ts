@@ -49,10 +49,11 @@ async function attachReceiver(
 		runtime?.client.close();
 		runtime?.auth.destroy();
 		lock?.release();
-		store.status(assignment.receiverId, {
-			state: "needs_attention",
-			message: error instanceof Error ? error.message : String(error),
-		});
+		if (!(error instanceof DeliveryFailure && error.code === "receiver_locked"))
+			store.status(assignment.receiverId, {
+				state: "needs_attention",
+				message: error instanceof Error ? error.message : String(error),
+			});
 		await Bun.sleep(1000);
 	}
 }

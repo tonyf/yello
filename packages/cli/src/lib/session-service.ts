@@ -152,37 +152,44 @@ async function connectNative(sessions: SessionStore, receiver: Receiver) {
 	for (let attempt = 0; attempt < 10 && !store.worker(receiver.id)?.running; attempt++) await Bun.sleep(100);
 }
 
-async function initializeDelivery(sessions: SessionStore, assignment: SessionAssignment, client: HttpDeliveryClient) {
+async function initializeDelivery(
+	sessions: SessionStore,
+	assignment: SessionAssignment,
+	client: HttpDeliveryClient,
+	owner?: string,
+) {
 	if (!assignment.receiverId) return;
 	const store = sessions.receivers;
 	const { receiver } = store.get(assignment.receiverId);
-	if (store.get(receiver.id).initialDone) {
+	if (!owner || store.get(receiver.id).initialDone) {
 		await client.check();
 		return;
 	}
 	for await (const event of client.subscribe(store.subscriptionRequest(receiver.id))) {
-		store.assertAssigned(receiver.id, assignment.revision);
-		if (event.type === "hello") store.streamOpened(receiver.id, Date.now());
-		if (event.type === "source") store.streamSource(receiver.id, event.source);
-		if (event.type === "initialized") {
-			store.initialized(receiver.id, Date.now());
-			break;
-		}
+		if (!store.recordStreamEvent(receiver.id, owner, event, Date.now(), assignment.revision))
+			throw new CliError("Delivery setup was paused or its assignment changed.", "assignment_changed");
+		if (event.type === "initialized") break;
 	}
 }
 
-async function setupDelivery(sessions: SessionStore, assignment: SessionAssignment, runtime: AgentRuntime) {
+async function setupDelivery(
+	sessions: SessionStore,
+	assignment: SessionAssignment,
+	runtime: AgentRuntime,
+	initialization?: ReturnType<SessionStore["selectForSetup"]>["initialization"],
+) {
 	if (assignment.preference !== "auto" || !assignment.receiverId) return;
 	const store = sessions.receivers;
 	const receiver = store.get(assignment.receiverId).receiver;
 	const client = new HttpDeliveryClient(receiver, runtime.auth);
 	try {
-		await initializeDelivery(sessions, assignment, client);
+		await initializeDelivery(sessions, assignment, client, initialization?.owner);
+		initialization?.release();
 		store.assertAssigned(receiver.id, assignment.revision);
 		await connectNative(sessions, receiver);
 	} catch (error) {
 		// Identity remains committed when native setup fails.
-		if (store.isAssigned(receiver)) {
+		if (store.isAssigned(receiver) && store.get(receiver.id).enabled) {
 			store.disconnect(receiver.id);
 			store.status(receiver.id, {
 				state: "needs_attention",
@@ -212,18 +219,24 @@ export async function selectAuthorized(
 		...options,
 	};
 	if (options.endpoint) adoptLegacy(sessions, context, runtime);
-	let assignment = sessions.select(selection);
+	let setup = sessions.selectForSetup(selection);
+	let { assignment } = setup;
 	// Dispatch fences itself on the durable switching state. Wait only for worker release, never model receipt.
 	for (let attempt = 0; assignment.state === "switching" && attempt < 20; attempt++) {
 		await Bun.sleep(100);
-		assignment = sessions.select(selection);
+		setup = sessions.selectForSetup(selection);
+		assignment = setup.assignment;
 	}
 	if (assignment.state === "switching")
 		throw new CliError(
 			"The previous delivery worker is stopping. Retry agent use to finish the identity switch.",
 			"identity_switch_pending",
 		);
-	await setupDelivery(sessions, assignment, runtime);
+	try {
+		await setupDelivery(sessions, assignment, runtime, setup.initialization);
+	} finally {
+		setup.initialization?.release();
+	}
 	if (sessions.get(context.key, runtime.serverUrl)?.revision !== assignment.revision)
 		throw new CliError("The assignment changed during setup. Inspect agent status.", "assignment_changed");
 	return assignment;

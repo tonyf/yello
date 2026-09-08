@@ -1,7 +1,12 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DeliveryBatch, type DeliveryCursor, type DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
+import {
+	DeliveryBatch,
+	type DeliveryCursor,
+	type DeliveryStreamEvent,
+	type DeliveryStreamRequest,
+} from "@yellobook/server/delivery-protocol";
 import type { SessionAssignment } from "@/lib/session-types";
 import { DeliveryFailure } from "./errors";
 import {
@@ -238,6 +243,21 @@ export class ReceiverStore {
 		const checkpoints = this.checkpoints(id);
 		const resuming = state.initialDone || state.scanAt > 0 || checkpoints.length > 0;
 		return { start: resuming ? "resume" : state.receiver.replay ? "replay" : "tail", checkpoints };
+	}
+	/** Ownership and assignment are checked in the same transaction as stream progress. */
+	recordStreamEvent(id: string, owner: string, event: DeliveryStreamEvent, now: number, revision?: string) {
+		return this.db
+			.transaction(() => {
+				if (!this.assertWorker(id, owner)) return false;
+				this.assertAssigned(id, revision);
+				if (event.type === "hello") this.streamOpened(id, now);
+				if (event.type === "source") this.streamSource(id, event.source);
+				if (event.type === "initialized") this.initialized(id, now);
+				if (event.type === "batch") this.enqueue(id, [event.batch], now);
+				this.status(id, { state: this.pending(id) ? "queued" : "listening" });
+				return true;
+			})
+			.immediate();
 	}
 	streamOpened(id: string, now: number) {
 		// Even an empty initial discovery must resume conservatively after an interrupted handshake.

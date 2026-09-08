@@ -42,11 +42,10 @@ export class CodexRpc implements CodexConnection {
 		let rpc: CodexRpc | undefined;
 		try {
 			await symlink(path, alias);
-			// Bun's Unix transport option is absent from the bundled DOM declaration.
-			const UnixWebSocket = WebSocket as unknown as new (
-				url: string,
-				options: { perMessageDeflate: boolean },
-			) => WebSocket;
+			// Bun supports this overload, but TypeScript selects the narrower DOM constructor.
+			const UnixWebSocket = WebSocket as typeof WebSocket & {
+				new (url: string, options: Bun.WebSocketOptions): WebSocket;
+			};
 			const socket = new UnixWebSocket(`ws+unix://${alias}`, { perMessageDeflate: false });
 			const connection = new CodexRpc(socket, timeoutMs);
 			rpc = connection;

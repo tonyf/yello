@@ -204,6 +204,7 @@ CREATE TABLE claude_binding (
   context_key TEXT NOT NULL, binding_revision INTEGER NOT NULL,
   registered_by_start TEXT NOT NULL,      -- process start time of the hook that registered it
   registered_at INTEGER NOT NULL, PRIMARY KEY (pid, process_start));
+CREATE INDEX binding_context ON claude_binding (context_key);
 
 CREATE TABLE receiver (
   id TEXT PRIMARY KEY, server_url TEXT NOT NULL, identity_id TEXT NOT NULL, context_key TEXT NOT NULL,
@@ -237,6 +238,7 @@ CREATE TABLE inbox (
   offer TEXT, created_at INTEGER NOT NULL,
   PRIMARY KEY (receiver_id, id), CHECK ((phase='offered') = (offer IS NOT NULL)));
 CREATE UNIQUE INDEX inbox_order ON inbox (receiver_id, seq);
+CREATE INDEX inbox_chat ON inbox (receiver_id, chat_id, seq);
 
 CREATE TABLE receipt (
   receiver_id TEXT NOT NULL REFERENCES receiver(id) ON DELETE CASCADE,
@@ -244,6 +246,8 @@ CREATE TABLE receipt (
   start TEXT NOT NULL, end TEXT NOT NULL, digest TEXT NOT NULL,
   at INTEGER NOT NULL, via TEXT NOT NULL CHECK (via IN ('ack','resolve')),
   PRIMARY KEY (receiver_id, batch_id));
+CREATE INDEX receipt_history ON receipt (receiver_id, at, batch_id);
+CREATE INDEX receipt_chat ON receipt (receiver_id, chat_id);
 
 CREATE TABLE connection (
   receiver_id TEXT PRIMARY KEY REFERENCES receiver(id) ON DELETE CASCADE,
@@ -256,6 +260,7 @@ CREATE TABLE connection (
 CREATE TABLE continuation (               -- Stop/SubagentStop chains, keyed by context (§12.5)
   context_key TEXT PRIMARY KEY, chain_id TEXT NOT NULL, blocks INTEGER NOT NULL,
   last_receiver_id TEXT NOT NULL, last_batch_id TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX continuation_receipt ON continuation (last_receiver_id, last_batch_id);
 
 CREATE TABLE endpoint_lock (
   endpoint_key TEXT PRIMARY KEY, receiver_id TEXT NOT NULL,

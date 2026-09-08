@@ -197,3 +197,16 @@ describe("multiplexed subscriptions", () => {
 		expect(() => validateSources([], [{ chatId: "missing", generation, position: "0" }])).toThrow("unavailable");
 	});
 });
+
+it("attributes unauthorized checkpoints to the first missing chat", () => {
+	expect(() =>
+		validateSources(
+			["allowed"],
+			[
+				{ chatId: "allowed", generation, position: "0" },
+				{ chatId: "first", generation, position: "0" },
+				{ chatId: "second", generation, position: "0" },
+			],
+		),
+	).toThrow(expect.objectContaining({ code: "source_unauthorized", chatId: "first" }));
+});

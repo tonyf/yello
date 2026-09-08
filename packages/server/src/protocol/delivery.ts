@@ -47,7 +47,13 @@ export const DeliveryStreamEvent = z.discriminatedUnion("type", [
 	z.strictObject({ type: z.literal("initialized") }),
 	z.strictObject({ type: z.literal("batch"), batch: DeliveryBatch }),
 	z.strictObject({ type: z.literal("heartbeat") }),
-	z.strictObject({ type: z.literal("error"), code: z.string(), message: z.string(), retryable: z.boolean() }),
+	z.strictObject({
+		type: z.literal("error"),
+		code: z.string(),
+		message: z.string(),
+		retryable: z.boolean(),
+		chatId: z.uuid().optional(),
+	}),
 ]);
 export type DeliveryStreamRequest = z.infer<typeof DeliveryStreamRequest>;
 export type DeliveryStreamEvent = z.infer<typeof DeliveryStreamEvent>;

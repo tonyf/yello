@@ -1,52 +1,77 @@
-/** Every protocol limit and cadence used by native delivery, in one reviewable place. */
-
-/** Local journal schema. Any other version is refused without migration or deletion. */
-export const SCHEMA_VERSION = 7;
-
-/** SSE frame and unfinished-frame limit; the server caps chat records at 1 MiB but events are references only. */
-export const MAX_FRAME_BYTES = 64 * 1024;
-/** Error bodies read from non-stream responses. */
-export const MAX_ERROR_BODY_BYTES = 256 * 1024;
-/** Connection establishment and heartbeat gap before a stream is treated as dead. */
-export const STREAM_TIMEOUT_MS = 20_000;
-/** Decode transport chunks in slices so one coalesced read cannot block for long. */
+// Refuse journals from any other schema.
+export const SCHEMA_VERSION = 8;
+// Bound each SSE frame.
+export const MAX_FRAME_BYTES = 65536;
+// Bound HTTP error bodies.
+export const MAX_ERROR_BODY_BYTES = 262144;
+// Bound synchronous decoding work.
 export const DECODE_SLICE_BYTES = 8192;
-
-/** Prepared batches retained locally before the stream is paused (each server batch is one chat record). */
+// Bound connection establishment.
+export const CONNECT_TIMEOUT_MS = 10000;
+// Bound stream silence.
+export const STREAM_TIMEOUT_MS = 20000;
+// Require recent stream activity for readiness.
+export const STREAM_FRESH_MS = 60000;
+// Bound newly admitted message batches.
 export const QUEUE_LIMIT = 256;
-/** Server batches accepted from one stream event. */
-export const MAX_BATCHES_PER_EVENT = 8;
-/** Acknowledged batch IDs retained per receiver for idempotent repeat acknowledgements. */
+// Retain recent receipts plus continuation pins.
 export const RECEIPT_HISTORY = 1000;
-
-/** A native offer that is not acknowledged within this window is offered again. */
-export const REOFFER_MS = 120_000;
-/** Offers of one batch before the receiver reports `receipt_overdue` and waits for a person. */
+// Delay repeat presentation of an unanswered offer.
+export const REOFFER_MS = 120000;
+// Bound presentations before operator intervention.
 export const MAX_OFFERS = 3;
-/** Native readiness may be reused for maintenance for this long; submissions always re-check. */
-export const READINESS_MAX_AGE_MS = 5_000;
-/** Status is `ready` only while the stream produced an event this recently. */
-export const STREAM_FRESH_MS = 60_000;
-/** Bounded catch-up read performed by turn-boundary hooks when no worker owns the stream. */
-export const CATCH_UP_IDLE_MS = 750;
-export const CATCH_UP_MAX_MS = 4_000;
-
-/** Engine loop pacing. */
+// Bound Yello blocks in one Stop chain.
+export const MAX_CONTINUATIONS = 4;
+// Bound prompt catch-up.
+export const CATCH_UP_PROMPT_MAX_MS = 1500;
+// End prompt catch-up after quiet.
+export const CATCH_UP_PROMPT_IDLE_MS = 300;
+// Bound Stop catch-up.
+export const CATCH_UP_STOP_MAX_MS = 4000;
+// End Stop catch-up after quiet.
+export const CATCH_UP_STOP_IDLE_MS = 750;
+// Bound the complete hook operation.
+export const HOOK_BUDGET_MS = 7000;
+// Keep time for hook output.
+export const OUTPUT_RESERVE_MS = 500;
+// Bound hook stdin.
+export const MAX_HOOK_INPUT_BYTES = 1048576;
+// Bound the final carrier in UTF-16 code units.
+export const MAX_CONTENT_CHARS = 6000;
+// Pace idle supervision.
 export const TICK_IDLE_MS = 1000;
+// Pace active supervision.
 export const TICK_BUSY_MS = 100;
+// Start transient failure backoff.
 export const RETRY_BASE_MS = 500;
-export const RETRY_MAX_MS = 30_000;
-
-/** Worker stop and identity switch. */
-export const WORKER_STOP_WAIT_MS = 5_000;
-export const WORKER_START_WAIT_MS = 1_000;
-export const WORKER_LOG_LIMIT_BYTES = 1024 * 1024;
-
-/** Codex app-server. */
-export const CODEX_RPC_TIMEOUT_MS = 15_000;
-export const CODEX_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
-/** The oldest app-server release verified to accept `turn/start` with `toolOutput` during an active turn. */
+// Cap transient failure backoff.
+export const RETRY_MAX_MS = 30000;
+// Wait after terminating a worker.
+export const WORKER_STOP_WAIT_MS = 5000;
+// Wait after killing a worker.
+export const WORKER_KILL_WAIT_MS = 2000;
+// Wait for channel quiescence.
+export const CHANNEL_STOP_WAIT_MS = 3000;
+// Bound orphan worker lifetime.
+export const WORKER_ORPHAN_MS = 600000;
+// Bound worker log size.
+export const WORKER_LOG_LIMIT_BYTES = 1048576;
+// Delay abandoned transition recovery.
+export const TRANSITION_STALE_MS = 60000;
+// Bound cached adapter readiness.
+export const READINESS_MAX_AGE_MS = 5000;
+// Bound app-server RPC calls.
+export const CODEX_RPC_TIMEOUT_MS = 15000;
+// Bound app-server messages.
+export const CODEX_MAX_MESSAGE_BYTES = 4194304;
+// Oldest empirically verified active-turn support.
 export const CODEX_ACTIVE_TURN_MIN_VERSION = "0.153.4";
+// Extend only after the native gate passes.
+export const CODEX_TESTED_VERSIONS = [">=0.153.4 <0.154.0"] as const;
+// Empirically definitive turn/start rejections.
+export const CODEX_REJECTION_CODES = [-32600, -32602, -32001] as const;
 
-/** Hook input size. */
-export const MAX_HOOK_INPUT_BYTES = 1024 * 1024;
+// Random owner, offer, transition and connection tokens use 128 bits.
+export const ID_BYTES = 16;
+// Batch IDs retain 128 bits of the SHA-256 digest in hexadecimal.
+export const BATCH_ID_HEX_LENGTH = 32;

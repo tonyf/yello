@@ -28,7 +28,13 @@ function connectionLifetime(authorization: string | undefined) {
 
 function errorEvent(error: unknown): DeliveryStreamEvent {
 	if (error instanceof DeliveryError)
-		return { type: "error", code: error.code, message: error.message, retryable: error.status >= 500 };
+		return {
+			type: "error",
+			code: error.code,
+			message: error.message,
+			retryable: error.status >= 500,
+			chatId: error.chatId,
+		};
 	return {
 		type: "error",
 		code: "delivery_unavailable",
@@ -56,7 +62,8 @@ const app = new Hono<{ Variables: AgentAuthType & ChatStore }>()
 		requireAgentCapability("chats:list", false),
 	)
 	.onError((error, c) => {
-		if (error instanceof DeliveryError) return c.json({ error: error.code, message: error.message }, error.status);
+		if (error instanceof DeliveryError)
+			return c.json({ error: error.code, message: error.message, chatId: error.chatId }, error.status);
 		throw error;
 	})
 	.post(

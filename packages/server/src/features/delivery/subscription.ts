@@ -26,11 +26,13 @@ export function validateSources(ids: string[], checkpoints: DeliveryCursor[]) {
 			422,
 		);
 	const available = new Set(ids);
-	if (checkpoints.some((source) => !available.has(source.chatId)))
+	const unauthorized = checkpoints.find((source) => !available.has(source.chatId));
+	if (unauthorized)
 		throw new DeliveryError(
 			"source_unauthorized",
 			"A saved chat is unavailable or no longer belongs to this identity",
 			403,
+			unauthorized.chatId,
 		);
 }
 
@@ -163,7 +165,12 @@ export async function* subscriptionEvents(
 				continue;
 			}
 			if (event.result.done)
-				throw new DeliveryError("source_disconnected", "Chat stream ended; reconnect from saved checkpoints", 503);
+				throw new DeliveryError(
+					"source_disconnected",
+					"Chat stream ended; reconnect from saved checkpoints",
+					503,
+					event.id,
+				);
 			await deps.authorize();
 			signal.throwIfAborted();
 			const batch = event.result.value;

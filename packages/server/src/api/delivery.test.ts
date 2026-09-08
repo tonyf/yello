@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import type { PGlite } from "@electric-sql/pglite";
+import { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -33,7 +33,8 @@ import * as s from "@server/db/schema";
 import { DeliveryStreamEvent } from "@server/protocol/delivery";
 import delivery from "./delivery";
 
-const client = dbPool as unknown as PGlite;
+if (!(dbPool instanceof PGlite)) throw new Error("Expected the PGlite test database");
+const client = dbPool;
 const ownerId = "10000000-0000-4000-8000-000000000001";
 const runtimeId = "20000000-0000-4000-8000-000000000001";
 const identityId = "30000000-0000-4000-8000-000000000001";
@@ -195,9 +196,17 @@ describe("identity-scoped delivery SSE", () => {
 		expect(upstream.list).not.toHaveBeenCalled();
 	});
 	it("rejects unauthorized saved chats before any upstream read", async () => {
-		const response = await subscribe([{ chatId: crypto.randomUUID(), generation, position: "0" }]).response;
+		const chatId = crypto.randomUUID();
+		const response = await subscribe([{ chatId, generation, position: "0" }]).response;
 		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ error: "source_unauthorized", chatId });
 		expect(upstream.list).not.toHaveBeenCalled();
+	});
+	it("attributes SSE checkpoint validation errors to the failing chat", async () => {
+		const chatId = await addChat(1);
+		upstream.tail.mockResolvedValue({ tail: { seqNum: 0 } });
+		const events = await initial(subscribe([{ chatId, generation, position: "1" }]));
+		expect(events.at(-1)).toMatchObject({ type: "error", code: "source_rewound", retryable: false, chatId });
 	});
 	it.each([
 		"runtime",

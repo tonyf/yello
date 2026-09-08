@@ -1,4 +1,9 @@
-import type { NativeEvent } from "./types";
+import type { DeliveryBatch } from "@yellobook/server/delivery-protocol";
+
+type NativeEvent = { id: string; receiverId: string; identityId: string; assignmentRevision: string } & (
+	| { kind: "messages"; batch: DeliveryBatch }
+	| { kind: "probe"; connectionGeneration: string }
+);
 
 export const DELIVERY_INSTRUCTIONS =
 	"Yello has new messages for this identity. Multiple native sessions may receive the same messages. " +

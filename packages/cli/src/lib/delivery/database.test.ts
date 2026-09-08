@@ -1,227 +1,232 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SCHEMA_VERSION } from "./constants";
-import { DeliveryDatabase, databasePath, deliveryDirectory } from "./database";
-import { DeliveryFailure } from "./errors";
+import { OUTPUT_RESERVE_MS, SCHEMA_VERSION } from "./constants";
+import { DeliveryDatabase } from "./database";
 
-const cleanup: (() => void)[] = [];
+const cleanups: (() => void)[] = [];
 afterEach(() => {
-	for (const close of cleanup.splice(0).reverse()) close();
+	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
-
-function root() {
-	const directory = mkdtempSync(join(tmpdir(), "yello-delivery-db-"));
-	cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-	return directory;
+function fixture() {
+	const configDir = mkdtempSync(join(tmpdir(), "yello-v3-db-"));
+	cleanups.push(() => rmSync(configDir, { recursive: true, force: true }));
+	const db = DeliveryDatabase.open({ mode: "write", configDir });
+	db.transaction(deadline(), () => null);
+	cleanups.push(() => db.close());
+	return { configDir, db, path: join(configDir, "delivery", "journal.sqlite") };
 }
-function track<T extends { close(): void }>(database: T) {
-	cleanup.push(() => {
-		try {
-			database.close();
-		} catch {
-			/* already closed */
-		}
+const deadline = () => performance.now() + 5000;
+
+test("schema 8 has exactly the specified tables, constraints, WAL and secure permissions", () => {
+	const { db, path } = fixture();
+	db.transaction(deadline(), (tx) => {
+		expect(tx.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
+		expect(
+			tx.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").map((r) => r.name),
+		).toEqual([
+			"assignment",
+			"chat_route",
+			"claude_binding",
+			"connection",
+			"continuation",
+			"endpoint_lock",
+			"identity_default",
+			"inbox",
+			"receipt",
+			"receiver",
+			"reply_lock",
+			"source",
+			"transport_cursor",
+		]);
+		expect(tx.get<{ foreign_keys: number }>("PRAGMA foreign_keys")?.foreign_keys).toBe(1);
+		expect(tx.get<{ synchronous: number }>("PRAGMA synchronous")?.synchronous).toBe(2);
+		expect(tx.get<{ journal_mode: string }>("PRAGMA journal_mode")?.journal_mode).toBe("wal");
 	});
-	return database;
-}
-function version(database: DeliveryDatabase) {
-	return database.handle.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-}
-function tables(database: DeliveryDatabase) {
-	return database.handle
-		.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-		.all()
-		.map((row) => row.name);
-}
-function failure(operation: () => unknown) {
-	try {
-		operation();
-	} catch (error) {
-		return error;
-	}
-	throw new Error("Expected the operation to throw");
-}
-
-test("a fresh file receives the current schema in a directory only its owner can use", () => {
-	const path = join(root(), "nested", "delivery", "receivers.sqlite");
-	const database = track(DeliveryDatabase.open(path));
-	expect(version(database)).toBe(SCHEMA_VERSION);
-	expect(tables(database)).toEqual([
-		"assignment_receiver",
-		"chat_route",
-		"identity_default",
-		"inbox",
-		"native_connection",
-		"native_session",
-		"receipt",
-		"receiver",
-		"reply_lock",
-		"session_assignment",
-		"source",
-		"worker_lock",
-	]);
-	expect(statSync(path).mode & 0o777).toBe(0o600);
 	expect(statSync(join(path, "..")).mode & 0o777).toBe(0o700);
-	expect(database.readonly).toBe(false);
-	expect(database.handle.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
-});
-
-test("reopening keeps the version and the data without rebuilding the schema", () => {
-	const path = join(root(), "receivers.sqlite");
-	const first = DeliveryDatabase.open(path);
-	first.handle.query("INSERT INTO native_session VALUES (?,?)").run(41, "codex:thread");
-	first.close();
-	const second = track(DeliveryDatabase.open(path));
-	expect(version(second)).toBe(SCHEMA_VERSION);
-	expect(
-		second.handle
-			.query<{ context_key: string }, [number]>("SELECT context_key FROM native_session WHERE harness_pid=?")
-			.get(41)?.context_key,
-	).toBe("codex:thread");
-});
-
-test("a database from another schema version is refused without being altered", () => {
-	const path = join(root(), "receivers.sqlite");
-	const foreign = new Database(path, { create: true });
-	foreign.exec("CREATE TABLE legacy(id TEXT); PRAGMA user_version=3;");
-	foreign.close();
-	for (const open of [() => DeliveryDatabase.open(path), () => DeliveryDatabase.openReadOnly(path)]) {
-		const error = failure(open);
-		expect(error).toBeInstanceOf(DeliveryFailure);
-		expect((error as DeliveryFailure).code).toBe("delivery_version_unsupported");
-		expect((error as DeliveryFailure).disposition).toBe("stop");
-	}
-	const inspect = track(new Database(path, { readonly: true }));
-	expect(inspect.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(3);
-	expect(inspect.query("SELECT 1 FROM sqlite_master WHERE name='legacy'").get()).toBeTruthy();
-	expect(inspect.query("SELECT 1 FROM sqlite_master WHERE name='receiver'").get()).toBeNull();
-});
-
-test("a database with tables but no version stamp is refused", () => {
-	const path = join(root(), "receivers.sqlite");
-	const foreign = new Database(path, { create: true });
-	foreign.exec("CREATE TABLE receiver(id TEXT PRIMARY KEY);");
-	foreign.close();
-	expect((failure(() => DeliveryDatabase.open(path)) as DeliveryFailure).code).toBe("delivery_version_unsupported");
-	expect((failure(() => DeliveryDatabase.openReadOnly(path)) as DeliveryFailure).code).toBe(
-		"delivery_version_unsupported",
-	);
-});
-
-test("a newer schema version is refused too", () => {
-	const path = join(root(), "receivers.sqlite");
-	const created = DeliveryDatabase.open(path);
-	created.handle.exec(`PRAGMA user_version=${SCHEMA_VERSION + 1}`);
-	created.close();
-	expect((failure(() => DeliveryDatabase.open(path)) as DeliveryFailure).code).toBe("delivery_version_unsupported");
-});
-
-test("an empty pre-existing file is treated like a fresh database", () => {
-	const path = join(root(), "receivers.sqlite");
-	new Database(path, { create: true }).close();
-	const database = track(DeliveryDatabase.open(path));
-	expect(version(database)).toBe(SCHEMA_VERSION);
-	expect(tables(database)).toContain("receiver");
-});
-
-test("the read-only view is null when the file is missing and never creates it", () => {
-	const path = join(root(), "missing", "receivers.sqlite");
-	expect(DeliveryDatabase.openReadOnly(path)).toBeNull();
-	expect(existsSync(path)).toBe(false);
-	expect(existsSync(join(path, ".."))).toBe(false);
-});
-
-test("the read-only view reads assignments but refuses every write", () => {
-	const path = join(root(), "receivers.sqlite");
-	const writer = track(DeliveryDatabase.open(path));
-	writer.handle.query("INSERT INTO native_session VALUES (?,?)").run(7, "claude:s:main");
-	const opened = DeliveryDatabase.openReadOnly(path);
-	if (!opened) throw new Error("Expected a read-only database");
-	const reader = track(opened);
-	expect(reader.readonly).toBe(true);
-	expect(version(reader)).toBe(SCHEMA_VERSION);
-	expect(
-		reader.handle
-			.query<{ context_key: string }, [number]>("SELECT context_key FROM native_session WHERE harness_pid=?")
-			.get(7)?.context_key,
-	).toBe("claude:s:main");
-	expect(() => reader.handle.query("INSERT INTO native_session VALUES (?,?)").run(8, "codex:t")).toThrow(/readonly/i);
-	expect(() => reader.transaction(() => reader.handle.exec("DELETE FROM native_session"))).toThrow(/readonly/i);
-	expect(writer.handle.query<{ n: number }, []>("SELECT count(*) AS n FROM native_session").get()?.n).toBe(1);
-});
-
-test("transactions roll back on failure and nest as savepoints", () => {
-	const database = track(DeliveryDatabase.open(join(root(), "receivers.sqlite")));
-	const count = () => database.handle.query<{ n: number }, []>("SELECT count(*) AS n FROM native_session").get()?.n;
+	for (const suffix of ["", "-wal", "-shm"]) expect(statSync(path + suffix).mode & 0o777).toBe(0o600);
 	expect(() =>
-		database.transaction(() => {
-			database.handle.query("INSERT INTO native_session VALUES (?,?)").run(1, "codex:a");
+		db.transaction(deadline(), (tx) => tx.run("INSERT INTO source VALUES ('absent','chat','gen','0')")),
+	).toThrow();
+});
+
+test.each([1, 7, 9])("schema refusal preserves unsupported version %s", (version) => {
+	const f = fixture();
+	f.db.close();
+	const raw = new Database(f.path);
+	raw.exec(`PRAGMA user_version=${version}`);
+	raw.close();
+	for (const mode of ["read", "write"] as const)
+		expect(() => DeliveryDatabase.open({ mode, configDir: f.configDir }).transaction(deadline(), () => null)).toThrow(
+			expect.objectContaining({ code: "journal_schema_unsupported" }),
+		);
+	const check = new Database(f.path);
+	expect(check.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(version);
+	check.close();
+});
+
+test("unversioned populated write journal is refused and version-zero read is an empty view", () => {
+	const f = fixture();
+	f.db.close();
+	const raw = new Database(f.path);
+	raw.exec("PRAGMA user_version=0");
+	raw.close();
+	expect(() =>
+		DeliveryDatabase.open({ mode: "write", configDir: f.configDir }).transaction(deadline(), () => null),
+	).toThrow(expect.objectContaining({ code: "journal_schema_unsupported" }));
+	const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
+	read.transaction(deadline(), () => null);
+	expect(read.transaction(deadline(), (tx) => tx.all("SELECT * FROM receiver"))).toEqual([]);
+	read.close();
+});
+
+test("read-only open with no file is empty and never creates SQLite", () => {
+	const f = fixture();
+	f.db.close();
+	DeliveryDatabase.reset({ configDir: f.configDir, deadline: deadline() });
+	const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
+	read.transaction(deadline(), () => null);
+	expect(read.transaction(deadline(), (tx) => tx.all("SELECT * FROM assignment"))).toEqual([]);
+	expect(existsSync(f.path)).toBe(false);
+	read.close();
+});
+
+test("read-only handle refuses writes, and failed transactions roll back", () => {
+	const f = fixture();
+	const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
+	read.transaction(deadline(), () => null);
+	expect(() => read.transaction(deadline(), (tx) => tx.run("DELETE FROM receiver"))).toThrow();
+	read.close();
+	expect(() =>
+		f.db.transaction(deadline(), (tx) => {
+			tx.run("INSERT INTO continuation VALUES ('context','chain',1,'r','b',0)");
 			throw new Error("abort");
 		}),
-	).toThrow("abort");
-	expect(count()).toBe(0);
-	const result = database.transaction(() => {
-		database.handle.query("INSERT INTO native_session VALUES (?,?)").run(1, "codex:a");
-		expect(() =>
-			database.transaction(() => {
-				database.handle.query("INSERT INTO native_session VALUES (?,?)").run(2, "codex:b");
-				throw new Error("inner");
-			}),
-		).toThrow("inner");
-		return database.transaction(() => count());
+	).toThrow();
+	expect(f.db.transaction(deadline(), (tx) => tx.all("SELECT * FROM continuation"))).toEqual([]);
+});
+
+test("permissions are corrected on reopen", () => {
+	const f = fixture();
+	f.db.close();
+	chmodSync(f.path, 0o666);
+	chmodSync(join(f.path, ".."), 0o777);
+	const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
+	read.transaction(deadline(), () => null);
+	expect(statSync(f.path).mode & 0o777).toBe(0o600);
+	expect(statSync(join(f.path, "..")).mode & 0o777).toBe(0o700);
+	read.close();
+});
+
+test("deadline-bounded busy_timeout is recomputed before every statement and operation", () => {
+	const { db } = fixture();
+	const end = performance.now() + OUTPUT_RESERVE_MS + 400;
+	db.transaction(end, (tx) => {
+		const first = tx.get<{ timeout: number }>("PRAGMA busy_timeout")?.timeout ?? 0;
+		Bun.sleepSync(80);
+		const second = tx.get<{ timeout: number }>("PRAGMA busy_timeout")?.timeout ?? 0;
+		expect(second).toBeLessThan(first - 50);
 	});
-	expect(result).toBe(1);
-	expect(count()).toBe(1);
+	expect(() => db.transaction(performance.now() + OUTPUT_RESERVE_MS, () => null)).toThrow(
+		expect.objectContaining({ code: "journal_busy" }),
+	);
+	expect(
+		db.transaction(deadline(), (tx) => tx.get<{ timeout: number }>("PRAGMA busy_timeout")?.timeout),
+	).toBeGreaterThan(1000);
 });
 
-test("foreign keys are enforced on the writable handle", () => {
-	const database = track(DeliveryDatabase.open(join(root(), "receivers.sqlite")));
-	expect(() =>
-		database.handle.query("INSERT INTO source VALUES (?,?,?,?)").run("no-such-receiver", "chat", "gen", "0"),
-	).toThrow(/FOREIGN KEY/);
-});
-
-test("default paths follow YELLO_CONFIG_DIR", () => {
-	const previous = process.env.YELLO_CONFIG_DIR;
-	const directory = root();
-	process.env.YELLO_CONFIG_DIR = directory;
+test("a held SQLite writer respects the calling operation deadline", () => {
+	const f = fixture();
+	const writer = new Database(f.path);
+	writer.exec("BEGIN IMMEDIATE");
+	const start = performance.now();
 	try {
-		expect(deliveryDirectory()).toBe(join(directory, "delivery"));
-		expect(databasePath()).toBe(join(directory, "delivery", "receivers.sqlite"));
-		expect(DeliveryDatabase.openReadOnly()).toBeNull();
-		const database = track(DeliveryDatabase.open());
-		expect(existsSync(join(directory, "delivery", "receivers.sqlite"))).toBe(true);
-		expect(version(database)).toBe(SCHEMA_VERSION);
+		expect(() => f.db.transaction(start + OUTPUT_RESERVE_MS + 150, () => null)).toThrow(
+			expect.objectContaining({ code: "journal_busy" }),
+		);
 	} finally {
-		if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
-		else process.env.YELLO_CONFIG_DIR = previous;
+		writer.exec("ROLLBACK");
+		writer.close();
 	}
+	expect(performance.now() - start).toBeLessThan(1000);
 });
 
-test("the schema carries the chat routing tables and the receiver's route revision", () => {
-	const database = track(DeliveryDatabase.open(join(root(), "receivers.sqlite")));
-	expect(tables(database)).toEqual(expect.arrayContaining(["identity_default", "chat_route"]));
-	const columns = database.handle
-		.query<{ name: string; type: string; notnull: number; dflt_value: string | null }, []>(
-			"PRAGMA table_info(receiver)",
-		)
-		.all();
-	expect(columns.find((column) => column.name === "route_revision")).toMatchObject({
-		type: "INTEGER",
-		notnull: 1,
-		dflt_value: "0",
+test("interrupted reset marker refuses opens and the next reset removes files without interpreting schema", () => {
+	const f = fixture();
+	f.db.close();
+	writeFileSync(join(f.path, "..", "journal.reset"), "interrupted");
+	writeFileSync(f.path, "not SQLite");
+	expect(() =>
+		DeliveryDatabase.open({ mode: "read", configDir: f.configDir }).transaction(deadline(), () => null),
+	).toThrow("A reset was interrupted; run `yello delivery reset`");
+	expect(DeliveryDatabase.reset({ configDir: f.configDir, deadline: deadline() })).toEqual({ discarded: true });
+	for (const name of ["journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm", "journal.reset"])
+		expect(existsSync(join(f.path, "..", name))).toBe(false);
+	expect(existsSync(join(f.path, "..", "journal.lock"))).toBe(true);
+});
+
+test("shared flock lives until close and blocks reset across two real processes", async () => {
+	const f = fixture();
+	const script = `import {DeliveryDatabase} from ${JSON.stringify(join(import.meta.dir, "database.ts"))}; try {DeliveryDatabase.reset({configDir:process.argv[1],deadline:performance.now()+750});process.exit(2)} catch(e) {console.log(e.code)}`;
+	const child = Bun.spawn([process.execPath, "-e", script, f.configDir], { stdout: "pipe", stderr: "pipe" });
+	expect(await new Response(child.stdout).text()).toContain("receiver_locked");
+	expect(await child.exited).toBe(0);
+	expect(existsSync(f.path)).toBe(true);
+	f.db.close();
+	expect(DeliveryDatabase.reset({ configDir: f.configDir, deadline: deadline() })).toEqual({ discarded: true });
+});
+
+test("exclusive flock blocks new opens across two real processes", async () => {
+	const f = fixture();
+	f.db.close();
+	const script = `import {dlopen,FFIType} from 'bun:ffi';import {openSync,closeSync} from 'node:fs'; const lib=dlopen(process.platform==='darwin'?'/usr/lib/libSystem.B.dylib':'libc.so.6',{flock:{args:[FFIType.i32,FFIType.i32],returns:FFIType.i32}});const fd=openSync(process.argv[1],'a+');lib.symbols.flock(fd,2);console.log('locked');setTimeout(()=>{closeSync(fd)},900);`;
+	const child = Bun.spawn([process.execPath, "-e", script, join(f.path, "..", "journal.lock")], {
+		stdout: "pipe",
+		stderr: "pipe",
 	});
-	const routeColumns = database.handle
-		.query<{ name: string; pk: number }, []>("PRAGMA table_info(chat_route)")
-		.all()
-		.map((column) => column.name);
-	expect(routeColumns).toEqual(["server_url", "identity_id", "chat_id", "receiver_id"]);
-	const defaultColumns = database.handle
-		.query<{ name: string }, []>("PRAGMA table_info(identity_default)")
-		.all()
-		.map((column) => column.name);
-	expect(defaultColumns).toEqual(["server_url", "identity_id", "receiver_id"]);
+	const reader = child.stdout.getReader();
+	expect(new TextDecoder().decode((await reader.read()).value)).toContain("locked");
+	const start = performance.now();
+	const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
+	read.transaction(deadline(), () => null);
+	expect(performance.now() - start).toBeGreaterThan(500);
+	read.close();
+	expect(await child.exited).toBe(0);
+});
+
+test("deadline-free construction defers filesystem and SQLite work to the first operation deadline", () => {
+	const configDir = mkdtempSync(join(tmpdir(), "yello-first-deadline-"));
+	cleanups.push(() => rmSync(configDir, { recursive: true, force: true }));
+	const db = DeliveryDatabase.open({ mode: "write", configDir });
+	expect(existsSync(join(configDir, "delivery"))).toBe(false);
+	expect(() => db.transaction(performance.now() + OUTPUT_RESERVE_MS, () => null)).toThrow(
+		expect.objectContaining({ code: "journal_busy" }),
+	);
+	expect(existsSync(join(configDir, "delivery", "journal.sqlite"))).toBe(false);
+	db.close();
+});
+
+test("unclassified callback exceptions are internal_error without matching their message", () => {
+	const { db } = fixture();
+	expect(() =>
+		db.transaction(deadline(), () => {
+			throw new Error("SQLITE_BUSY permissions corruption");
+		}),
+	).toThrow(expect.objectContaining({ code: "internal_error" }));
+});
+
+test("reset classifies maintenance lock acquisition permission failures", () => {
+	const f = fixture();
+	f.db.close();
+	rmSync(join(f.configDir, "delivery"), { recursive: true });
+	chmodSync(f.configDir, 0o500);
+	try {
+		expect(() => DeliveryDatabase.reset({ configDir: f.configDir, deadline: deadline() })).toThrow(
+			expect.objectContaining({ code: "journal_unavailable" }),
+		);
+	} finally {
+		chmodSync(f.configDir, 0o700);
+	}
 });

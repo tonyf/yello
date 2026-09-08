@@ -74,7 +74,29 @@ export function processIdentity(pid: number): string | null {
 	if (exited(pid)) return null;
 	throw new DeliveryFailure(
 		"Cannot verify delivery worker process identity on this host.",
-		"worker_identity_unavailable",
+		"harness_pid_unavailable",
 		"stop",
 	);
+}
+
+/** An unverifiable holder retains its lock. Only positive evidence of death permits reclaim. */
+export function processOutcome(pid: number, processStart: string): "alive" | "dead" | "unknown" {
+	try {
+		const current = processIdentity(pid);
+		return current === processStart ? "alive" : "dead";
+	} catch {
+		return "unknown";
+	}
+}
+
+/** Kernel clocks are integers, not lexicographically sortable identity strings. */
+export function compareProcessStart(left: string, right: string): number {
+	const numeric = (start: string) => {
+		const parts = start.split(":");
+		if (parts[0] === "darwin") return BigInt(parts[1] ?? "") * 1_000_000n + BigInt(parts[2] ?? "");
+		return BigInt(parts.at(-1) ?? "");
+	};
+	const a = numeric(left);
+	const b = numeric(right);
+	return a < b ? -1 : a > b ? 1 : 0;
 }

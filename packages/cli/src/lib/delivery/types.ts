@@ -1,77 +1,183 @@
-import type { DeliveryBatch, DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
-
-export type Endpoint =
-	| { harness: "codex"; threadId: string; socketPath: string }
-	| { harness: "claude"; sessionId: string };
-
-/** One durable journal: checkpoints, queue, and receipts for one identity in one native context. */
-export type Receiver = {
-	id: string;
-	serverUrl: string;
-	runtimeId: string;
-	identityId: string;
+import type { DeliveryBatch, DeliveryCursor } from "@yellobook/server/delivery-protocol";
+import type { z } from "zod";
+import type * as schemas from "./schemas";
+export type Endpoint = z.infer<typeof schemas.Endpoint>;
+export type Offer = z.infer<typeof schemas.Offer>;
+export type Failure = z.infer<typeof schemas.Failure>;
+export type Transition = z.infer<typeof schemas.Transition>;
+export type Preference = Transition["target"]["preference"];
+export type LockRole = "worker" | "channel" | "maintenance" | "hook";
+export type ProcessOutcome = "alive" | "dead" | "unknown";
+export type ReceiverState =
+	| "pending"
+	| "offline"
+	| "needs_attention"
+	| "awaiting_receipt"
+	| "ready"
+	| "connecting"
+	| "turn_boundary"
+	| "needs_setup";
+export type ReceiverStatus = {
+	state: ReceiverState;
+	code?: string;
+	message?: string;
+	lastFailure?: Failure;
+	reofferDue?: boolean;
+	pending?: { transitionId: string; ageMs: number };
+};
+export type AssignmentRow = {
+	context_key: string;
+	server_url: string;
+	revision: string;
+	identity_id: string;
+	runtime_id: string;
 	handle: string;
+	preference: Preference;
+	receiver_id: string | null;
+	updated_at: number;
+} & ({ state: "active"; transition: null } | { state: "transitioning"; transition: Transition });
+export type BindingRow = {
+	pid: number;
+	process_start: string;
+	context_key: string;
+	binding_revision: number;
+	registered_by_start: string;
+	registered_at: number;
+};
+export type ReceiverRow = {
+	id: string;
+	server_url: string;
+	identity_id: string;
+	context_key: string;
+	runtime_id: string;
+	handle: string;
+	assignment_revision: string;
 	endpoint: Endpoint;
-	createdAt: number;
-	replay: boolean;
-	assignment: { contextKey: string; revision: string };
+	endpoint_key: string;
+	endpoint_epoch: number;
+	enabled: 0 | 1;
+	baseline_at: number | null;
+	start_mode: "tail" | "replay";
+	route_revision: number;
+	next_seq: number;
+	scan_at: number | null;
+	failure: Failure | null;
+	push_unsupported: 0 | 1;
+	created_at: number;
 };
-
-export type Envelope = {
-	kind: "messages";
+export type SourceRow = { receiver_id: string; chat_id: string; generation: string; position: string };
+export type InboxRow = {
+	receiver_id: string;
 	id: string;
-	receiverId: string;
-	identityId: string;
-	createdAt: number;
+	seq: number;
+	chat_id: string;
+	generation: string;
+	start: string;
+	end: string;
+	digest: string;
 	batch: DeliveryBatch;
-	assignmentRevision: string;
+	offers: number;
+	created_at: number;
+} & ({ phase: "queued"; offer: null } | { phase: "offered"; offer: Offer });
+export type ReceiptRow = {
+	receiver_id: string;
+	batch_id: string;
+	chat_id: string;
+	generation: string;
+	start: string;
+	end: string;
+	digest: string;
+	at: number;
+	via: "ack" | "resolve";
 };
-export type Probe = {
-	kind: "probe";
-	id: string;
+export type ConnectionRow = {
+	receiver_id: string;
+	generation: string;
+	owner: string;
+	endpoint_epoch: number;
+	assignment_revision: string;
+	binding_revision: number | null;
+	path: "codex" | "claude";
+	active: 0 | 1;
+	connected_at: number;
+	probe_offers: number;
+	probe: Offer | null;
+	verified_at: number | null;
+};
+export type ContinuationRow = {
+	context_key: string;
+	chain_id: string;
+	blocks: number;
+	last_receiver_id: string;
+	last_batch_id: string;
+	updated_at: number;
+};
+export type EndpointLockRow = {
+	endpoint_key: string;
+	receiver_id: string;
+	role: LockRole;
+	owner: string;
+	pid: number;
+	process_start: string;
+	acquired_at: number;
+};
+export type ReplyLockRow = {
+	receiver_id: string;
+	batch_id: string;
+	owner: string;
+	pid: number;
+	process_start: string;
+	acquired_at: number;
+};
+export type RouteRow = { server_url: string; identity_id: string; chat_id: string; receiver_id: string };
+export type Fences = {
+	assignmentRevision: string;
+	endpointEpoch: number;
+	routeRevision: number;
+	owner?: string;
+	bindingRevision?: number;
+	binding?: { pid: number; processStart: string };
+	connectionGeneration?: string;
+};
+export type Attempt = Fences & {
+	attemptId: string;
+	owner: string;
+	requested: DeliveryCursor[];
+	staged: Map<string, DeliveryCursor>;
+};
+export type Selector = {
+	contextKey: string;
 	receiverId: string;
-	identityId: string;
-	createdAt: number;
-	assignmentRevision: string;
-	connectionGeneration: string;
+	batchId: string;
+	revision: string;
+	connectionGeneration?: string;
 };
-export type NativeEvent = Envelope | Probe;
-
-/** How a batch was last presented to the native session. Turn-boundary hooks are always available. */
-export type OfferPath = "codex" | "claude" | "hook";
-export type Offer = { via: OfferPath; at: number; turnId?: string; event?: string; uncertain?: boolean };
-
-/**
- * Queue phases. `queued` has not been shown to the native session since it was created or requeued.
- * `offered` was presented at least once and awaits explicit acknowledgement; repeats are redelivery.
- */
-export type Queued = NativeEvent & { offers: number } & (
-		| { phase: "queued" }
-		| { phase: "offered"; offer: Offer; offeredAt: number }
-	);
-
-export type ConnectionState = { generation: string; connectedAt: number; verifiedAt?: number; active: boolean };
-export type ReceiverStatus = { state: string; message?: string; code?: string; retryAt?: number };
-
-export interface DeliveryClient {
-	/** One authenticated handshake. Used when a native connection is (re)established, never as a keepalive. */
-	check(): Promise<void>;
-	subscribe(request: DeliveryStreamRequest): AsyncGenerator<DeliveryStreamEvent>;
-	close(): void;
-}
-
-/** A push path into the native session. Adapters never touch the journal. */
-export interface NativeAdapter {
-	readonly connectionGeneration?: string;
-	ready(maxAgeMs?: number): Promise<boolean>;
-	/** Resolves once the session has the event, or throws a classified DeliveryFailure. */
-	submit(event: NativeEvent): Promise<Offer>;
-	close(): Promise<void>;
-}
-
-/** Native endpoints, not identities, determine worker exclusivity. */
-export function endpointKey(endpoint: Endpoint) {
-	return endpoint.harness === "codex"
-		? JSON.stringify(["codex", endpoint.socketPath, endpoint.threadId])
-		: JSON.stringify(["claude", endpoint.sessionId]);
-}
+export type Reservation = {
+	receiverId: string;
+	batchId: string;
+	offer: Offer;
+	fences: Fences;
+	previous: Pick<InboxRow, "phase" | "offers" | "offer">;
+};
+export type ProbeReservation = {
+	receiverId: string;
+	offer: Offer;
+	fences: Fences;
+	previous: { probe: Offer | null; probe_offers: number };
+};
+export type Settlement = { kind: "success"; turnId?: string } | { kind: "uncertain" } | { kind: "rejected" };
+export type ReceiverView = {
+	id: string;
+	context: string;
+	serverUrl: string;
+	handle: string;
+	identityId: string;
+	enabled: boolean;
+	selected: boolean;
+	preference: Preference | null;
+	depth: number;
+	head?: { batchId: string; phase: InboxRow["phase"]; offers: number; offeredAt?: number };
+	lock?: { role: LockRole; pid: number; alive: ProcessOutcome };
+	connection?: { path: ConnectionRow["path"]; generation: string; verified: boolean };
+	hooks: { installed: boolean; configPath: string | null };
+} & ReceiverStatus;

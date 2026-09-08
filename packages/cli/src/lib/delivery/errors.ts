@@ -1,51 +1,92 @@
 import { CliError } from "@/lib/json-output";
-import { RETRY_BASE_MS, RETRY_MAX_MS } from "./constants";
-
-/**
- * `retry`: transient transport or native outage; the engine backs off and continues.
- * `stop`: the receiver is disabled with `needs_attention` until a person acts.
- */
-export type Disposition = "retry" | "stop";
-
+export type Disposition = "retry" | "stop" | "uncertain";
+export const FAILURE_DISPOSITIONS = {
+	delivery_disconnected: "retry",
+	delivery_reconnect: "retry",
+	delivery_unavailable: "retry",
+	request_timeout: "retry",
+	journal_busy: "retry",
+	receiver_queue_full: "retry",
+	routes_changed: "retry",
+	source_disconnected: "retry",
+	codex_unavailable: "retry",
+	"-32001": "retry",
+	delivery_unauthorized: "stop",
+	delivery_forbidden: "stop",
+	delivery_capacity_exceeded: "stop",
+	stream_contract_violation: "stop",
+	stream_frame_too_large: "stop",
+	source_unauthorized: "stop",
+	source_missing: "stop",
+	source_changed: "stop",
+	source_rewound: "stop",
+	source_gap: "stop",
+	source_record_invalid: "stop",
+	position_unsupported: "stop",
+	receiver_unauthorized: "stop",
+	receiver_capability_missing: "stop",
+	codex_rejected: "stop",
+	codex_protocol_error: "stop",
+	codex_thread_unavailable: "stop",
+	journal_unavailable: "stop",
+	owner_stale: "stop",
+	binding_changed: "stop",
+	content_too_large: "stop",
+	internal_error: "stop",
+} as const satisfies Record<string, Disposition>;
+export const CLI_ERROR_CODES = [
+	"session_context_conflict",
+	"session_context_required",
+	"invalid_session_context",
+	"unknown_identity",
+	"identity_switch_pending",
+	"assignment_changed",
+	"assignment_transitioning",
+	"receiver_not_found",
+	"receiver_context_mismatch",
+	"receiver_disabled",
+	"receiver_enabled",
+	"receiver_manual",
+	"receiver_batch_pending",
+	"reply_in_progress",
+	"reply_conflict",
+	"batch_mismatch",
+	"batch_unknown",
+	"batch_not_offered",
+	"endpoint_busy",
+	"receiver_locked",
+	"route_conflict",
+	"route_target_missing",
+	"identity_mismatch",
+	"replay_requires_new_receiver",
+	"journal_schema_unsupported",
+	"journal_unavailable",
+	"journal_busy",
+	"native_config_invalid",
+	"native_config_changed",
+	"native_platform_unsupported",
+	"invalid_hook_input",
+	"channel_unbound",
+	"harness_pid_unavailable",
+	"claude_session_changed",
+	"codex_push_unsupported",
+	"codex_untested_version",
+	"push_unverified",
+	"body_unavailable",
+	"delivery_unsupported",
+	"server_mismatch",
+	"receipt_overdue",
+] as const;
+export type DeliveryErrorCode = keyof typeof FAILURE_DISPOSITIONS | (typeof CLI_ERROR_CODES)[number];
+// Unknown structured server codes remain strings and retain their origin's classification.
 export class DeliveryFailure extends CliError {
 	constructor(
 		message: string,
 		code: string,
 		readonly disposition: Disposition,
-		readonly retryAfterMs = 0,
+		readonly retryAfterMs?: number,
+		readonly chatId?: string,
 	) {
 		super(message, code);
 	}
 }
-
-export const protocolFailure = (message: string) => new DeliveryFailure(message, "delivery_protocol_error", "stop");
-export const transportFailure = (message: string, code = "delivery_disconnected") =>
-	new DeliveryFailure(message, code, "retry");
-
-/** Failures are classified where they occur; anything unclassified stops the receiver so bugs surface. */
-export function disposition(error: unknown): Disposition {
-	return error instanceof DeliveryFailure ? error.disposition : "stop";
-}
-
-export function failureCode(error: unknown) {
-	return error instanceof CliError ? error.code : "delivery_failed";
-}
-
-export function failureMessage(error: unknown) {
-	return error instanceof Error ? error.message : String(error);
-}
-
-export function retryDelay(attempt: number, minimum = 0, random = Math.random) {
-	const base = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(attempt, 6));
-	return Math.max(minimum, base * (0.75 + random() * 0.5));
-}
-
-/** Terminal source failures have two explicit recovery choices; transport and auth failures have neither. */
-export const sourceRecovery = new Map<string, "forget" | "tail">([
-	["source_unauthorized", "forget"],
-	["source_missing", "forget"],
-	["source_changed", "forget"],
-	["source_rewound", "forget"],
-	["source_gap", "tail"],
-	["source_record_invalid", "tail"],
-]);

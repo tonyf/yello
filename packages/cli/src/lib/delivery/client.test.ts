@@ -1,20 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentAuthClient } from "@auth/agent";
-import { HttpDeliveryClient } from "./client";
+import { HttpDeliveryClient, sourceRecovery } from "./client";
 import { MAX_ERROR_BODY_BYTES, MAX_FRAME_BYTES, STREAM_TIMEOUT_MS } from "./constants";
-import { sourceRecovery } from "./errors";
-import type { Receiver } from "./types";
 
-const receiver: Receiver = {
-	assignment: { contextKey: "codex:thread", revision: "revision" },
+const receiver = {
 	id: "00000000-0000-4000-8000-000000000001",
 	runtimeId: "00000000-0000-4000-8000-000000000002",
 	identityId: "00000000-0000-4000-8000-000000000003",
 	serverUrl: "https://example.test",
-	handle: "owner/agent",
-	endpoint: { harness: "codex", threadId: "thread", socketPath: "/tmp/control.sock" },
-	replay: false,
-	createdAt: 1,
 };
 const hello = { type: "hello", identityId: receiver.identityId, runtimeId: receiver.runtimeId };
 const generation = "2026-09-07T00:00:00.000Z";
@@ -26,12 +19,12 @@ type Respond = (input: RequestInfo | URL, init?: RequestInit) => Response | Prom
 function client(respond: Respond) {
 	const scopes: unknown[] = [];
 	const requests: RequestInit[] = [];
-	const auth = {
+	const auth: Pick<AgentAuthClient, "signJwt"> = {
 		signJwt: async (scope: unknown) => {
 			scopes.push(scope);
-			return { token: "test-credential" };
+			return { token: "test-credential", expiresAt: Date.now() + 60000, expires_in: 60 };
 		},
-	} as unknown as Pick<AgentAuthClient, "signJwt">;
+	};
 	const fetcher = Object.assign(
 		async (input: RequestInfo | URL, init?: RequestInit) => {
 			if (init) requests.push(init);
@@ -72,8 +65,12 @@ function chunked(chunks: Uint8Array[]) {
 /** Runs `operation` with the stream deadline shortened so timeout classification is testable in milliseconds. */
 async function withShortDeadline<T>(operation: () => Promise<T>) {
 	const real = globalThis.setTimeout;
-	globalThis.setTimeout = ((handler: () => void, delay?: number, ...args: unknown[]) =>
-		real(handler, delay === STREAM_TIMEOUT_MS ? 20 : delay, ...args)) as unknown as typeof setTimeout;
+	globalThis.setTimeout = new Proxy(real, {
+		apply(target, thisArg, args) {
+			const [handler, delay, ...rest] = args;
+			return Reflect.apply(target, thisArg, [handler, delay === STREAM_TIMEOUT_MS ? 20 : delay, ...rest]);
+		},
+	});
 	try {
 		return await operation();
 	} finally {
@@ -280,9 +277,12 @@ describe("frames", () => {
 	test("delayed consumption of a real HTTP burst preserves every batch", async () => {
 		const expected = burst();
 		const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => sse(expected) });
-		const value = new HttpDeliveryClient({ ...receiver, serverUrl: server.url.origin }, {
-			signJwt: async () => ({ token: "fixture" }),
-		} as unknown as Pick<AgentAuthClient, "signJwt">);
+		const value = new HttpDeliveryClient(
+			{ ...receiver, serverUrl: server.url.origin },
+			{
+				signJwt: async () => ({ token: "fixture", expiresAt: Date.now() + 60000, expires_in: 60 }),
+			},
+		);
 		const stream = value.subscribe({ start: "resume", checkpoints: [] });
 		try {
 			const observed = [(await stream.next()).value];
@@ -553,3 +553,7 @@ describe("close", () => {
 		await f.value.check();
 	});
 });
+
+test.todo("package 2: preserve chatId and disposition in HTTP errors, SSE errors and recovery hints", () => {});
+test.todo("package 2: reconcile attributable unowned source_gap and resubscribe with retained owned checkpoints", () => {});
+test.todo("package 2: render recovery hints with the attributed chat and v3 status command", () => {});

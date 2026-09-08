@@ -1,16 +1,20 @@
 import type { AgentAuthClient } from "@auth/agent";
-import { type DeliveryCursor, DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
+import {
+	type DeliveryCursor,
+	type DeliveryIdentity,
+	DeliveryStreamEvent,
+	DeliveryStreamRequest,
+} from "@yellobook/server/delivery-protocol";
 import { normalizeServerUrl } from "@/lib/server-url";
 import { DECODE_SLICE_BYTES, MAX_ERROR_BODY_BYTES, MAX_FRAME_BYTES, STREAM_TIMEOUT_MS } from "./constants";
-import { DeliveryFailure, protocolFailure, sourceRecovery, transportFailure } from "./errors";
-import type { DeliveryClient, Receiver } from "./types";
+import { DeliveryFailure } from "./errors";
 
 /** Runtime-scoped SSE connections. Durable progress always comes from the receiver journal. */
-export class HttpDeliveryClient implements DeliveryClient {
+export class HttpDeliveryClient {
 	private readonly origin: string;
 	private readonly connections = new Set<AbortController>();
 	constructor(
-		private readonly receiver: Receiver,
+		private readonly receiver: DeliveryIdentity & { id: string; serverUrl: string },
 		private readonly auth: Pick<AgentAuthClient, "signJwt">,
 		private readonly fetcher: typeof fetch = fetch,
 	) {
@@ -130,7 +134,7 @@ class StreamValidator {
 	private readonly requested: Map<string, DeliveryCursor>;
 	private readonly known = new Map<string, DeliveryCursor>();
 	constructor(
-		private readonly receiver: Pick<Receiver, "identityId" | "runtimeId">,
+		private readonly receiver: DeliveryIdentity,
 		request: DeliveryStreamRequest,
 	) {
 		this.requested = new Map(request.checkpoints.map((cursor) => [cursor.chatId, cursor]));
@@ -291,3 +295,15 @@ function responseFailure(response: Response, value: unknown) {
 		retryAfterMs(response.headers.get("retry-after")),
 	);
 }
+
+const protocolFailure = (message: string) => new DeliveryFailure(message, "delivery_protocol_error", "stop");
+const transportFailure = (message: string, code = "delivery_disconnected") =>
+	new DeliveryFailure(message, code, "retry");
+export const sourceRecovery = new Map<string, "forget" | "tail">([
+	["source_unauthorized", "forget"],
+	["source_missing", "forget"],
+	["source_changed", "forget"],
+	["source_rewound", "forget"],
+	["source_gap", "tail"],
+	["source_record_invalid", "tail"],
+]);

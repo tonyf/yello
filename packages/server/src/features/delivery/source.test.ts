@@ -1,4 +1,4 @@
-import { type S2Basin, S2Error } from "@s2-dev/streamstore";
+import { type ReadRecord, type ReadSession, S2, S2Error } from "@s2-dev/streamstore";
 import type { DeliveryCursor } from "@server/protocol/delivery";
 import { describe, expect, it, vi } from "vitest";
 import { sdkPosition } from "./errors";
@@ -19,23 +19,48 @@ const message = (toAgentId = identityId) =>
 		contentSha256: "hash",
 		signature: { kid: "key", alg: "ES256", value: "signature", createdAt: "2026-09-07T01:00:00.000Z" },
 	});
+function session(records: { seqNum: number; body: string }[], cancel = vi.fn()): ReadSession {
+	const stream = new ReadableStream<ReadRecord>({
+		start(controller) {
+			for (const record of records)
+				controller.enqueue({ ...record, headers: [], timestamp: new Date(cursor.generation) });
+		},
+		cancel,
+	});
+	return Object.assign(stream, {
+		async *[Symbol.asyncIterator]() {
+			const reader = stream.getReader();
+			try {
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) return;
+					yield value;
+				}
+			} finally {
+				reader.releaseLock();
+			}
+		},
+		nextReadPosition: () => undefined,
+		lastObservedTail: () => undefined,
+		[Symbol.asyncDispose]: async () => {
+			await stream.cancel();
+		},
+	});
+}
 function fixture(records = [{ seqNum: 0, body: message() }]) {
-	const list = vi
-		.fn()
-		.mockResolvedValue({ streams: [{ name: `chats/${chatId}`, createdAt: new Date(cursor.generation) }] });
-	const checkTail = vi.fn().mockResolvedValue({ tail: { seqNum: records.length } });
+	const basin = new S2({ accessToken: "test-token" }).basin("test-basin");
+	const stream = basin.stream(`chats/${chatId}`);
+	const list = vi.spyOn(basin.streams, "list").mockResolvedValue({
+		streams: [{ name: `chats/${chatId}`, createdAt: new Date(cursor.generation) }],
+		hasMore: false,
+	});
+	const checkTail = vi
+		.spyOn(stream, "checkTail")
+		.mockResolvedValue({ tail: { seqNum: records.length, timestamp: new Date(cursor.generation) } });
 	const cancel = vi.fn();
-	const readSession = vi.fn().mockImplementation(
-		async () =>
-			new ReadableStream({
-				start(controller) {
-					for (const record of records) controller.enqueue(record);
-				},
-				cancel,
-			}),
-	);
-	const create = vi.fn().mockResolvedValue({});
-	const basin = { streams: { list, create }, stream: () => ({ readSession, checkTail }) } as unknown as S2Basin;
+	const readSession = vi.spyOn(stream, "readSession").mockImplementation(async () => session(records, cancel));
+	const create = vi.spyOn(basin.streams, "create").mockResolvedValue({ config: {} });
+	vi.spyOn(basin, "stream").mockReturnValue(stream);
 	return { basin, list, checkTail, readSession, create, cancel };
 }
 
@@ -56,26 +81,23 @@ describe("strict S2 read sessions", () => {
 	});
 	it("provisions never-written chats during discovery, but never repairs missing saved sources", async () => {
 		const f = fixture([]);
-		f.list.mockResolvedValueOnce({ streams: [] });
+		f.list.mockResolvedValueOnce({ streams: [], hasMore: false });
 		expect(await describeSource(f.basin, chatId, signal)).toEqual(cursor);
 		expect(f.create).toHaveBeenCalledOnce();
 		f.create.mockClear();
-		f.list.mockResolvedValue({ streams: [] });
-		await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({ code: "source_missing" });
+		f.list.mockResolvedValue({ streams: [], hasMore: false });
+		await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({ code: "source_missing", chatId });
 		expect(f.create).not.toHaveBeenCalled();
 	});
 	it("detects replacement between the initial check and the first streamed record", async () => {
 		const f = fixture();
 		f.readSession.mockImplementationOnce(async () => {
-			f.list.mockResolvedValue({ streams: [{ name: `chats/${chatId}`, createdAt: new Date() }] });
-			return new ReadableStream({
-				start(controller) {
-					controller.enqueue({ seqNum: 0, body: message() });
-				},
-			});
+			f.list.mockResolvedValue({ streams: [{ name: `chats/${chatId}`, createdAt: new Date() }], hasMore: false });
+			return session([{ seqNum: 0, body: message() }]);
 		});
 		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({
 			code: "source_changed",
+			chatId,
 		});
 	});
 	it.each([
@@ -84,12 +106,13 @@ describe("strict S2 read sessions", () => {
 		["wrong chat", { seqNum: 0, body: message().replace(chatId, peerId) }, "source_record_invalid"],
 	] as const)("rejects %s without advancing", async (_name, record, code) => {
 		const f = fixture([record]);
-		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({ code });
+		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({ code, chatId });
 	});
 	it("rejects rewound and unsafe resume positions", async () => {
 		const f = fixture();
 		await expect(validateSource(f.basin, { ...cursor, position: "2" }, signal)).rejects.toMatchObject({
 			code: "source_rewound",
+			chatId,
 		});
 		expect(() => sdkPosition("9007199254740993")).toThrow("supported SDK range");
 		expect(f.readSession).not.toHaveBeenCalled();
@@ -98,14 +121,16 @@ describe("strict S2 read sessions", () => {
 		const f = fixture();
 		f.list.mockResolvedValue({
 			streams: [{ name: `chats/${chatId}/other`, createdAt: new Date(cursor.generation) }],
+			hasMore: false,
 		});
-		await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({ code: "source_missing" });
+		await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({ code: "source_missing", chatId });
 	});
 	it("reports an upstream range error as terminal rather than retrying forever", async () => {
 		const f = fixture();
 		f.readSession.mockRejectedValue(new S2Error({ message: "Range unavailable", status: 416 }));
 		await expect(streamSource(f.basin, identityId, cursor, signal).next()).rejects.toMatchObject({
 			code: "source_gap",
+			chatId,
 			status: 410,
 		});
 	});
@@ -127,5 +152,38 @@ describe("strict S2 read sessions", () => {
 		const stream = streamSource(f.basin, identityId, cursor, signal);
 		expect((await stream.next()).value).toMatchObject({ end: "1", messages: [] });
 		await stream.return(undefined);
+	});
+});
+
+it("attributes discovery tail failures and unsafe positions to the source chat", async () => {
+	const f = fixture();
+	f.checkTail.mockRejectedValueOnce(new S2Error({ message: "Missing", status: 404 }));
+	await expect(describeSource(f.basin, chatId, signal)).rejects.toMatchObject({ code: "source_missing", chatId });
+	f.checkTail.mockResolvedValueOnce({
+		tail: { seqNum: Number.MAX_SAFE_INTEGER + 1, timestamp: new Date(cursor.generation) },
+	});
+	await expect(describeSource(f.basin, chatId, signal)).rejects.toMatchObject({
+		code: "position_unsupported",
+		chatId,
+	});
+});
+
+it.each([404, 503])("attributes discovery creation failures with status %s", async (status) => {
+	const f = fixture();
+	f.list.mockResolvedValueOnce({ streams: [], hasMore: false });
+	f.create.mockRejectedValueOnce(new S2Error({ message: "Unavailable", status }));
+	await expect(describeSource(f.basin, chatId, signal)).rejects.toMatchObject({
+		code: status === 404 ? "source_missing" : "delivery_unavailable",
+		chatId,
+		status: status === 404 ? 410 : 503,
+	});
+});
+it("attributes transient validation failures and keeps them retryable", async () => {
+	const f = fixture();
+	f.list.mockRejectedValueOnce(new S2Error({ message: "Unavailable", status: 503 }));
+	await expect(validateSource(f.basin, cursor, signal)).rejects.toMatchObject({
+		code: "delivery_unavailable",
+		chatId,
+		status: 503,
 	});
 });

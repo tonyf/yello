@@ -14,9 +14,10 @@ export function legacyAuthTarget(target: AgentTarget, serverUrl: string, storage
 
 /** Auth operations follow the selected identity using the existing named-identity workflow. */
 export function assignedAuthTarget(target: AgentTarget, serverUrl: string, storage: FileAgentStorage): AgentTarget {
-	if (target.kind !== "agent-session" || storage.getProvisioning(target.key, serverUrl)) return target;
+	if (target.kind !== "agent-session") return target;
 	const assignment = readSessionAssignment(target.key, serverUrl);
-	if (!assignment) return legacyAuthTarget(target, serverUrl, storage);
+	if (!assignment)
+		return storage.getProvisioning(target.key, serverUrl) ? target : legacyAuthTarget(target, serverUrl, storage);
 	if (assignment.state === "switching")
 		throw new CliError(
 			"Complete the pending identity switch before changing authorization.",

@@ -82,7 +82,6 @@ export async function serveReceiver(store: ReceiverStore, id: string) {
 	let adapter: NativeAdapter | undefined;
 	try {
 		runtime = await credentials(receiver);
-		await runtime.client.check();
 		adapter = CodexAdapter.forSocket(receiver.endpoint.threadId, receiver.endpoint.socketPath);
 		store.status(id, { state: "connecting" });
 		await runReceiver(

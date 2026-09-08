@@ -27,7 +27,7 @@ export class ClaudeAdapter implements NativeAdapter {
 			{ name: "yello", version: "0.2.0" },
 			{
 				capabilities: { experimental: { "claude/channel": {} }, tools: {} },
-				instructions: `${DELIVERY_INSTRUCTIONS} Use read_batch to fetch this receiver's pending messages. Call acknowledge_batch with the batchId after receiving a batch, even if irrelevant. Repeated batch IDs are redelivery; avoid repeating side effects.`,
+				instructions: `${DELIVERY_INSTRUCTIONS} Use read_batch to fetch this receiver's pending messages. Call acknowledge_batch with batchId, receiverId, and revision (the event's assignmentRevision) after receiving a batch, even if irrelevant. Readiness probes additionally require connectionGeneration from the event. Repeated batch IDs are redelivery; avoid repeating side effects.`,
 			},
 		);
 		this.server.oninitialized = () => {
@@ -146,10 +146,14 @@ const batchSchema = {
 	type: "object" as const,
 	properties: {
 		batchId: { type: "string", description: "batchId from the Yello channel event" },
-		receiverId: { type: "string" },
-		revision: { type: "string" },
-		connectionGeneration: { type: "string" },
+		receiverId: { type: "string", description: "receiverId from the Yello channel event" },
+		revision: { type: "string", description: "assignmentRevision from the Yello channel event" },
+		connectionGeneration: {
+			type: "string",
+			description:
+				"Required for readiness probes: copy connectionGeneration from the Yello channel event. Omit for message batches.",
+		},
 	},
-	required: ["batchId"],
+	required: ["batchId", "receiverId", "revision"],
 	additionalProperties: false,
 };

@@ -41,12 +41,14 @@ async function fixture() {
 	const subjects: string[] = [];
 	const requests: string[] = [];
 	let replaced = false;
+	let unavailable = false;
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
 		async fetch(request) {
 			const path = new URL(request.url).pathname;
 			requests.push(path);
+			if (unavailable) return new Response("Temporarily unavailable", { status: 503 });
 			const token = request.headers.get("authorization")?.split(" ")[1];
 			if (token) subjects.push(JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub);
 			if (path === "/api/delivery/stream")
@@ -129,6 +131,9 @@ async function fixture() {
 		requests,
 		storage,
 		savedCredentials,
+		unavailable: (value: boolean) => {
+			unavailable = value;
+		},
 		replace: () => {
 			replaced = true;
 		},
@@ -231,7 +236,7 @@ function invocation() {
 	return /\.[jt]s$/.test(entry) ? [process.execPath, entry] : [entry];
 }
 
-test("a real Codex worker sends to the existing socket and advances only on native completion", async () => {
+test.each([false, true])("a real Codex worker delivers and acknowledges after startup outage=%s", async (outage) => {
 	const f = await fixture();
 	const socketPath = join(f.root, "control.sock");
 	let nativeSocket: { send(data: string): unknown } | undefined;
@@ -263,6 +268,7 @@ test("a real Codex worker sends to the existing socket and advances only on nati
 	});
 	cleanup.push(() => server.stop(true));
 	const receiver = f.receiver("existing-task", { harness: "codex", threadId: "existing-task", socketPath });
+	f.unavailable(outage);
 	const child = Bun.spawn([...invocation(), "delivery", "run", "--receiver", receiver.id], {
 		env: { ...process.env, YELLO_CONFIG_DIR: f.root, YELLO_SENTRY_DSN: "" },
 		stdout: "pipe",
@@ -272,6 +278,12 @@ test("a real Codex worker sends to the existing socket and advances only on nati
 		child.kill();
 		await child.exited;
 	});
+	if (outage) {
+		await until(() => f.store.get(receiver.id).status.state === "retrying" || child.exitCode !== null);
+		expect(child.exitCode).toBeNull();
+		expect(f.store.get(receiver.id).status.state).toBe("retrying");
+		f.unavailable(false);
+	}
 	await until(() => submitted.length === 1);
 	expect(f.store.pending(receiver.id)).not.toBeNull();
 	nativeSocket?.send(

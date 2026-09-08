@@ -383,7 +383,15 @@ describe("Claude channel", () => {
 	});
 	test("scopes acknowledgements to the server's receiver and exposes read tools", async () => {
 		const f = await claudeFixture();
-		expect((await f.client.listTools()).tools.map((tool) => tool.name)).toEqual(["read_batch", "acknowledge_batch"]);
+		const tools = (await f.client.listTools()).tools;
+		expect(tools.map((tool) => tool.name)).toEqual(["read_batch", "acknowledge_batch"]);
+		for (const tool of tools) {
+			expect(tool.inputSchema.required).toEqual(["batchId", "receiverId", "revision"]);
+			expect(JSON.stringify(tool.inputSchema.properties?.revision)).toContain("assignmentRevision");
+			expect(JSON.stringify(tool.inputSchema.properties?.connectionGeneration)).toContain(
+				"Required for readiness probes",
+			);
+		}
 		expect(
 			await f.client.callTool({ name: "acknowledge_batch", arguments: { batchId: "another-receiver-batch" } }),
 		).toMatchObject({ isError: true });

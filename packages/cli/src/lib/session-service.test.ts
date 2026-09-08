@@ -620,3 +620,32 @@ test("review: a receiver can resume delivery for retained chats after explicitly
 	expect(await native.ack(event)).not.toHaveProperty("isError", true);
 	expect(f.store.checkpoints(native.id).find((cursor) => cursor.chatId === retained.chatId)?.position).toBe("2");
 });
+
+// Review r3953880881: a completed creation record cannot override a later explicit selection.
+test.each(["login", "logout"])("assigned %s ignores completed provisioning for another identity", async (command) => {
+	const f = await fixture();
+	const context = { YELLO_AGENT_SESSION: "created-worker" };
+	const key = "explicit:created-worker";
+	f.storage.setProvisioning(key, f.serverUrl, {
+		name: "Original",
+		username: "original",
+		phase: "complete",
+		agentId: f.profiles[0].agentAuthId,
+		identities: f.storage
+			.listIdentities(f.serverUrl)
+			.filter((identity) => identity.agentId === f.profiles[0].agentAuthId),
+	});
+	const original = f.storage.getProvisioning(key, f.serverUrl);
+	expect((await f.run(["agent", "use", f.profiles[1].handle, "--receive", "manual"], context)).code).toBe(0);
+	const result = await f.run([command, "--agent"], context);
+	expect(result.code, result.stderr).toBe(0);
+	if (command === "logout") {
+		expect(f.revoked.has(f.profiles[1].agentAuthId)).toBe(true);
+		expect(f.revoked.has(f.profiles[0].agentAuthId)).toBe(false);
+	} else {
+		expect(result.result.data.alreadyAuthorized).toBe(true);
+		expect(result.result.data.agent.id).toBe(f.profiles[1].id);
+	}
+	expect(f.storage.getProvisioning(key, f.serverUrl)).toEqual(original);
+	expect(await f.storage.getAgentConnection(f.profiles[0].agentAuthId)).not.toBeNull();
+});

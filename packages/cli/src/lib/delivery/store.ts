@@ -9,6 +9,7 @@ import {
 } from "@yellobook/server/delivery-protocol";
 import type { SessionAssignment } from "@/lib/session-types";
 import { DeliveryFailure } from "./errors";
+import { processIdentity } from "./process-identity";
 import {
 	type ConnectionState,
 	type Envelope,
@@ -44,25 +45,24 @@ export class ReceiverStore {
 				.transaction(() => {
 					const version =
 						this.db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-					if (version > 3)
+					if (version > 4)
 						throw new DeliveryFailure(
 							"This delivery database requires a newer Yello CLI.",
 							"delivery_version_unsupported",
 							"stop",
 						);
-					if (version < 3 && this.db.query("SELECT 1 FROM sqlite_master WHERE name='worker_lock'").get()) {
-						if (
-							this.db
-								.query<{ pid: number }, []>("SELECT pid FROM worker_lock")
-								.all()
-								.some(({ pid }) => processAlive(pid))
-						)
+					if (version < 4 && this.db.query("SELECT 1 FROM sqlite_master WHERE name='worker_lock'").get()) {
+						const live = this.db
+							.query<{ pid: number }, []>("SELECT pid FROM worker_lock")
+							.all()
+							.filter(({ pid }) => processAlive(pid));
+						if (live.length)
 							throw new DeliveryFailure(
-								"Stop existing delivery workers before upgrading local session storage.",
+								`Stop existing delivery workers before upgrading local session storage. Legacy lock PIDs: ${live.map(({ pid }) => pid).join(", ")}. Their original process identities were not recorded; if ownership is unclear, restart the host and retry.`,
 								"delivery_upgrade_required",
 								"stop",
 							);
-						// Old workers omit protocol on INSERT and cannot acquire this new schema.
+						// Older workers omit process_start on INSERT and cannot acquire this schema.
 						this.db.exec("DROP TABLE worker_lock");
 					}
 					this.db.exec(`CREATE TABLE IF NOT EXISTS receiver (
@@ -79,7 +79,7 @@ export class ReceiverStore {
 			CREATE TABLE IF NOT EXISTS receipt (
 			 receiver_id TEXT NOT NULL REFERENCES receiver(id), batch_id TEXT NOT NULL, acknowledged_at INTEGER NOT NULL,
 			 PRIMARY KEY(receiver_id, batch_id));
-			CREATE TABLE IF NOT EXISTS worker_lock (endpoint_key TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL, protocol INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS session_assignment (
+			CREATE TABLE IF NOT EXISTS worker_lock (endpoint_key TEXT PRIMARY KEY, owner TEXT NOT NULL, pid INTEGER NOT NULL, protocol INTEGER NOT NULL, process_start TEXT NOT NULL);CREATE TABLE IF NOT EXISTS session_assignment (
 			context_key TEXT NOT NULL, server_url TEXT NOT NULL, config TEXT NOT NULL,
 			PRIMARY KEY(context_key,server_url));
 			CREATE TABLE IF NOT EXISTS assignment_receiver (
@@ -90,7 +90,14 @@ export class ReceiverStore {
 				CREATE TABLE IF NOT EXISTS native_lifecycle (parent_pid INTEGER PRIMARY KEY, context_key TEXT NOT NULL);
 				CREATE TABLE IF NOT EXISTS invalid_native_context (context_key TEXT PRIMARY KEY);
 				CREATE TABLE IF NOT EXISTS native_child (context_key TEXT PRIMARY KEY, parent_context_key TEXT NOT NULL);
-				PRAGMA user_version=3;`);
+				PRAGMA user_version=4;`);
+					if (
+						!this.db
+							.query<{ name: string }, []>("PRAGMA table_info(inbox)")
+							.all()
+							.some((column) => column.name === "submitted_at")
+					)
+						this.db.exec("ALTER TABLE inbox ADD COLUMN submitted_at INTEGER");
 				})
 				.immediate();
 		} catch (error) {
@@ -134,9 +141,11 @@ export class ReceiverStore {
 	}
 	worker(id: string) {
 		const row = this.db
-			.query<{ pid: number }, [string]>("SELECT pid FROM worker_lock WHERE endpoint_key=?")
+			.query<{ pid: number; process_start: string }, [string]>(
+				"SELECT pid,process_start FROM worker_lock WHERE endpoint_key=?",
+			)
 			.get(endpointKey(this.get(id).receiver.endpoint));
-		return row ? { pid: row.pid, running: processAlive(row.pid) } : null;
+		return row ? { pid: row.pid, running: processIdentity(row.pid) === row.process_start } : null;
 	}
 	status(id: string, status: ReceiverStatus) {
 		this.db.query("UPDATE receiver SET status=? WHERE id=?").run(JSON.stringify(status), id);
@@ -181,19 +190,61 @@ export class ReceiverStore {
 			lock.release();
 		}
 	}
+	forgetSource(id: string, cursor: DeliveryCursor, revision?: string) {
+		const lock = this.acquire(id);
+		try {
+			return this.db
+				.transaction(() => {
+					if (this.get(id).enabled)
+						throw new DeliveryFailure("Pause delivery before forgetting a source.", "receiver_enabled", "stop");
+					this.assertAssigned(id, revision);
+					const saved = this.checkpoints(id).find((source) => source.chatId === cursor.chatId);
+					if (!saved || saved.position !== cursor.position || saved.generation !== cursor.generation)
+						throw new DeliveryFailure("The saved source changed during recovery.", "source_changed", "stop");
+					if (
+						this.db
+							.query(
+								"SELECT 1 FROM inbox WHERE receiver_id=? AND json_extract(envelope,'$.batch.source.chatId')=? AND phase!='prepared'",
+							)
+							.get(id, cursor.chatId)
+					)
+						throw new DeliveryFailure(
+							"Resolve the submitted batch before forgetting its source.",
+							"receiver_batch_pending",
+							"stop",
+						);
+					const removedBatches = this.db
+						.query(
+							"DELETE FROM inbox WHERE receiver_id=? AND json_extract(envelope,'$.batch.source.chatId')=? AND phase='prepared'",
+						)
+						.run(id, cursor.chatId).changes;
+					this.db.query("DELETE FROM source WHERE receiver_id=? AND chat_id=?").run(id, cursor.chatId);
+					return { removedBatches };
+				})
+				.immediate();
+		} finally {
+			lock.release();
+		}
+	}
 	acquire(id: string) {
 		const key = endpointKey(this.get(id).receiver.endpoint);
 		const owner = crypto.randomUUID();
+		const started = processIdentity(process.pid);
+		if (!started) throw new DeliveryFailure("Current worker is unavailable.", "worker_identity_unavailable", "stop");
 		this.db
 			.transaction(() => {
 				const lock = this.db
-					.query<{ pid: number }, [string]>("SELECT pid FROM worker_lock WHERE endpoint_key=?")
+					.query<{ pid: number; process_start: string }, [string]>(
+						"SELECT pid,process_start FROM worker_lock WHERE endpoint_key=?",
+					)
 					.get(key);
-				if (lock && processAlive(lock.pid))
+				if (lock && processIdentity(lock.pid) === lock.process_start)
 					throw new DeliveryFailure("A worker already owns this native session", "receiver_locked", "stop");
 				this.db
-					.query("INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,protocol) VALUES (?,?,?,3)")
-					.run(key, owner, process.pid);
+					.query(
+						"INSERT OR REPLACE INTO worker_lock(endpoint_key,owner,pid,protocol,process_start) VALUES (?,?,?,4,?)",
+					)
+					.run(key, owner, process.pid, started);
 			})
 			.immediate();
 		return {
@@ -203,12 +254,14 @@ export class ReceiverStore {
 			},
 		};
 	}
+	ownsWorker(id: string, owner: string) {
+		return !!this.db
+			.query("SELECT 1 FROM worker_lock WHERE endpoint_key=? AND owner=? AND pid=?")
+			.get(endpointKey(this.get(id).receiver.endpoint), owner, process.pid);
+	}
 	assertWorker(id: string, owner: string) {
 		const config = this.get(id);
-		const lock = this.db
-			.query<{ owner: string }, [string]>("SELECT owner FROM worker_lock WHERE endpoint_key=?")
-			.get(endpointKey(config.receiver.endpoint));
-		if (lock?.owner !== owner)
+		if (!this.ownsWorker(id, owner))
 			throw new DeliveryFailure("Worker no longer owns the native session", "receiver_locked", "stop");
 		return config.enabled && this.isAssigned(config.receiver);
 	}
@@ -268,6 +321,7 @@ export class ReceiverStore {
 				if (event.type === "source") this.streamSource(id, event.source);
 				if (event.type === "initialized") this.initialized(id, now);
 				if (event.type === "batch") this.enqueue(id, [event.batch], now);
+				this.db.query("UPDATE receiver SET scan_at=? WHERE id=?").run(now, id);
 				this.status(id, { state: this.pending(id) ? "queued" : "listening" });
 				return true;
 			})
@@ -443,23 +497,38 @@ export class ReceiverStore {
 
 	pending(id: string): Pending | null {
 		const row = this.db
-			.query<{ envelope: string; phase: Pending["phase"]; receipt: string | null }, [string]>(
+			.query<
+				{ envelope: string; phase: Pending["phase"]; receipt: string | null; submitted_at: number | null },
+				[string]
+			>(
 				"SELECT * FROM inbox WHERE receiver_id=? ORDER BY CASE WHEN phase!='prepared' THEN 0 WHEN json_extract(envelope,'$.kind')='probe' THEN 1 ELSE 2 END,rowid LIMIT 1",
 			)
 			.get(id);
 		if (!row) return null;
-		const envelope = JSON.parse(row.envelope) as NativeEvent;
+		const envelope = {
+			...(JSON.parse(row.envelope) as NativeEvent),
+			...(row.submitted_at !== null ? { submittedAt: row.submitted_at } : {}),
+		};
 		if (row.phase === "accepted") {
 			if (!row.receipt) throw new DeliveryFailure("Accepted batch has no receipt", "receiver_state_invalid", "stop");
 			return { ...envelope, phase: "accepted", receipt: JSON.parse(row.receipt) as Receipt };
 		}
 		return { ...envelope, phase: row.phase };
 	}
-	transition(id: string, batchId: string, phase: "prepared" | "submitting" | "accepted", receipt?: Receipt) {
+	transition(
+		id: string,
+		batchId: string,
+		phase: "prepared" | "submitting" | "accepted",
+		receipt?: Receipt,
+		now = Date.now(),
+		owner?: string,
+	) {
 		if (phase === "accepted" && !receipt)
 			throw new DeliveryFailure("A native receipt is required", "receiver_state_invalid", "stop");
 		return this.db
 			.transaction(() => {
+				if (owner && !this.ownsWorker(id, owner))
+					throw new DeliveryFailure("Worker no longer owns the native session", "receiver_locked", "stop");
 				if (phase === "submitting") {
 					this.assertAssigned(id);
 					if (!this.get(id).enabled)
@@ -467,8 +536,10 @@ export class ReceiverStore {
 				}
 				return (
 					this.db
-						.query("UPDATE inbox SET phase=?,receipt=? WHERE receiver_id=? AND id=?")
-						.run(phase, receipt ? JSON.stringify(receipt) : null, id, batchId).changes > 0
+						.query(
+							"UPDATE inbox SET phase=?,receipt=?,submitted_at=CASE WHEN ?='prepared' THEN NULL ELSE COALESCE(submitted_at,?) END WHERE receiver_id=? AND id=?",
+						)
+						.run(phase, receipt ? JSON.stringify(receipt) : null, phase, now, id, batchId).changes > 0
 				);
 			})
 			.immediate();

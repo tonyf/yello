@@ -47,7 +47,7 @@ export class ReceiverEngine {
 		if (!this.store.get(this.receiverId).initialDone) return true;
 		const previous = this.store.connection(this.receiverId);
 		if (!previous?.active) await this.client.check();
-		await this.adapter.ready();
+		await this.adapter.ready(5000);
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return false;
 		const generation = this.adapter.connectionGeneration;
 		if (!generation) {
@@ -94,10 +94,11 @@ export class ReceiverEngine {
 		}
 		await this.client.check();
 		if (!this.store.assertWorker(this.receiverId, this.owner)) return 1000;
-		if (!this.store.transition(this.receiverId, pending.id, "submitting")) return 0;
+		if (!this.store.transition(this.receiverId, pending.id, "submitting", undefined, this.now(), this.owner))
+			return 0;
 		try {
 			const receipt = await this.adapter.submit(pending);
-			if (!this.store.transition(this.receiverId, pending.id, "accepted", receipt)) return 0;
+			if (!this.store.transition(this.receiverId, pending.id, "accepted", receipt, this.now(), this.owner)) return 0;
 			this.store.status(this.receiverId, {
 				state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement",
 			});
@@ -105,7 +106,7 @@ export class ReceiverEngine {
 		} catch (error) {
 			if (this.store.pending(this.receiverId)?.id !== pending.id) return 0;
 			if (error instanceof DeliveryFailure && error.disposition === "retry") {
-				this.store.transition(this.receiverId, pending.id, "prepared");
+				this.store.transition(this.receiverId, pending.id, "prepared", undefined, this.now(), this.owner);
 				throw error;
 			}
 			if (error instanceof DeliveryFailure) throw error;
@@ -133,22 +134,12 @@ export class ReceiverEngine {
 			return 0;
 		}
 		if (recovery.status === "accepted") {
-			if (!this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt)) return 0;
-			this.store.status(
-				this.receiverId,
-				this.now() - pending.createdAt > 120_000
-					? {
-							state: "needs_attention",
-							code: "receipt_overdue",
-							message:
-								"Native receipt is overdue. Inspect the event and acknowledge it, or resolve the pending delivery before switching identities.",
-						}
-					: { state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement" },
-			);
-			return 1000;
+			if (!this.store.transition(this.receiverId, pending.id, "accepted", recovery.receipt, this.now(), this.owner))
+				return 0;
+			return this.waitForReceipt(pending);
 		}
 		if (recovery.status === "absent" && pending.phase === "submitting") {
-			this.store.transition(this.receiverId, pending.id, "prepared");
+			this.store.transition(this.receiverId, pending.id, "prepared", undefined, this.now(), this.owner);
 			return 0;
 		}
 		throw new DeliveryFailure(
@@ -158,8 +149,28 @@ export class ReceiverEngine {
 		);
 	}
 
+	private waitForReceipt(pending: Pending) {
+		const current = this.store.pending(this.receiverId);
+		if (!current || current.id !== pending.id) return 0;
+		if (current.submittedAt === undefined)
+			throw new DeliveryFailure("Submitted event has no timestamp", "receiver_state_invalid", "stop");
+		this.store.status(
+			this.receiverId,
+			this.now() - current.submittedAt > 120_000
+				? {
+						state: "needs_attention",
+						code: "receipt_overdue",
+						message:
+							"Native receipt is overdue. Inspect the event and acknowledge it, or resolve the pending delivery before switching identities.",
+					}
+				: { state: pending.kind === "probe" ? "verifying" : "awaiting_acknowledgement" },
+		);
+		return 1000;
+	}
+
 	private failed(error: unknown) {
 		this.close();
+		if (!this.store.ownsWorker(this.receiverId, this.owner)) return 1000;
 		const disposition = failureDisposition(error);
 		const message = error instanceof Error ? error.message : String(error);
 		const code = error instanceof DeliveryFailure ? error.code : "delivery_failed";

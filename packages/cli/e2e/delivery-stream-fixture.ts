@@ -25,7 +25,10 @@ export async function fixtureDeliveryStream(
 		if (source && batch && source.generation !== batch.source.generation) throw new Error("source_changed");
 	}
 	async function* initialize(): AsyncGenerator<DeliveryStreamEvent> {
-		for (const batch of snapshot()) {
+		const available = snapshot();
+		if (input.checkpoints.some((cursor) => !available.some((batch) => batch.source.chatId === cursor.chatId)))
+			throw new Error("source_unauthorized");
+		for (const batch of available) {
 			const saved = cursors.get(batch.source.chatId);
 			assertSource(saved, batch);
 			const source = saved ?? { ...batch.source, position: input.start === "tail" ? batch.tail : "0" };

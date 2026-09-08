@@ -66,7 +66,7 @@ test("an uncertain submitted batch blocks identity switching without changing th
 	const first = store.select(selection);
 	if (!first.receiverId) throw new Error("Expected a receiver");
 	store.receivers.db
-		.query("INSERT INTO inbox VALUES (?,?,?,?,?)")
+		.query("INSERT INTO inbox(id,receiver_id,envelope,phase,receipt) VALUES (?,?,?,?,?)")
 		.run(
 			"pending",
 			first.receiverId,

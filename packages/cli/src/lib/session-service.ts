@@ -8,7 +8,7 @@ import { claudeConfiguration, startCodexWorker } from "./delivery/setup";
 import type { Endpoint, Receiver } from "./delivery/types";
 import { selectedAgentHandle } from "./identity";
 import { CliError } from "./json-output";
-import { type AgentRuntime, getServerUrl, requireNamedAgentRuntime } from "./runtime";
+import { type AgentRuntime, getServerUrl, requireAgentRuntime, requireNamedAgentRuntime } from "./runtime";
 import { resolveSessionContext, type SessionContext, supportsAutomaticDelivery } from "./session-context";
 import { endpointMatches, openSessions, type SessionStore } from "./session-store";
 import type { ReceivePreference, SessionAssignment } from "./session-types";
@@ -345,7 +345,15 @@ export async function changeReceiverPreference(id: string, preference: "auto" | 
 		const assignment = sessions.get(context.key, receiver.serverUrl);
 		if (!assignment) throw new CliError("This context has no assigned identity.", "session_unassigned");
 		if (preference === "auto") {
-			const runtime = await requireNamedAgentRuntime(assignment.handle);
+			if (receiver.serverUrl !== getServerUrl())
+				throw new CliError(
+					"Set YELLO_SERVER_URL to this receiver's server before resuming delivery.",
+					"receiver_server_mismatch",
+				);
+			const runtime = await requireAgentRuntime(
+				{},
+				{ kind: "agent-session", key: context.key, source: context.source },
+			);
 			try {
 				if (runtime.agent.id !== assignment.identityId || runtime.authAgentId !== assignment.runtimeId)
 					throw new CliError(

@@ -452,3 +452,125 @@ test("CLI offline probe resolution clears the event and allows identity switchin
 	expect(switched.code, switched.stderr).toBe(0);
 	expect(switched.result.data.identity.id).toBe(f.profiles[1].id);
 });
+
+// Review r3953355391: valid live activity must keep status fresh between reconnects.
+test("review: a validated heartbeat keeps a verified receiver ready after its initial scan ages out", async () => {
+	const f = await fixture();
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", join(f.root, "absent.sock")]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = selected.result.data.delivery.receiverId as string;
+	const owner = f.store.acquire(id);
+	cleanup.push(owner.release);
+	f.store.initialized(id, Date.now() - 90_000);
+	f.store.connected(id, "live", Date.now());
+	f.store.ensureProbe(id);
+	const probe = f.store.pending(id);
+	if (!probe) throw new Error("Expected readiness probe");
+	f.store.transition(id, probe.id, "submitting");
+	f.store.acknowledge(id, probe.id);
+	expect(f.store.recordStreamEvent(id, owner.owner, { type: "heartbeat" }, Date.now())).toBe(true);
+	const status = await f.run(["agent", "status"]);
+	expect(status.result.data.delivery.state).toBe("ready");
+});
+
+// Review r3953355393: handles may change while the stable identity/runtime pair stays the same.
+test("review: resume follows a renamed identity after a normal lookup refreshes its catalog", async () => {
+	const f = await fixture();
+	const oldHandle = f.profiles[0].handle;
+	const selected = await f.run([
+		"agent",
+		"use",
+		oldHandle,
+		"--receive",
+		"paused",
+		"--socket",
+		join(f.root, "absent.sock"),
+	]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = selected.result.data.delivery.receiverId as string;
+	f.profiles[0].handle = "fixture/renamed";
+	expect((await f.run(["whoami", "--agent"])).code).toBe(0);
+	expect(f.storage.getIdentity(oldHandle, f.serverUrl)).toBeNull();
+	expect(f.sessions.get("codex:native-task", f.serverUrl)?.handle).toBe(oldHandle);
+	const resumed = await f.run(["delivery", "resume", "--receiver", id]);
+	expect(resumed.code, resumed.stderr).toBe(0);
+	expect(resumed.result.data.identity).toMatchObject({ id: f.profiles[0].id, runtimeId: f.profiles[0].agentAuthId });
+});
+
+test("resume rejects another configured server without changing the receiver's assignment", async () => {
+	const f = await fixture();
+	const selected = await f.run([
+		"agent",
+		"use",
+		f.profiles[0].handle,
+		"--receive",
+		"paused",
+		"--socket",
+		join(f.root, "absent.sock"),
+	]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = selected.result.data.delivery.receiverId as string;
+	const assignment = f.sessions.get("codex:native-task", f.serverUrl);
+	const result = await f.run(["delivery", "resume", "--receiver", id], {
+		CODEX_THREAD_ID: "native-task",
+		YELLO_SERVER_URL: "http://127.0.0.1:1",
+	});
+	expect(result.code).not.toBe(0);
+	expect(result.result.error.code).toBe("receiver_server_mismatch");
+	expect(f.sessions.get("codex:native-task", f.serverUrl)).toEqual(assignment);
+});
+
+// Review r3953449467: the first catalog entry for a profile need not be its assigned runtime.
+test.each([
+	"login",
+	"logout",
+])("review: assigned %s finds the matching runtime behind a stale alias", async (command) => {
+	const f = await fixture();
+	expect((await f.run(["agent", "use", f.profiles[0].handle, "--receive", "manual"])).code).toBe(0);
+	f.storage.setIdentity("fixture/aaa-stale", f.profiles[1].agentAuthId, f.serverUrl, { profileId: f.profiles[0].id });
+	expect(f.storage.listIdentities(f.serverUrl)[0].agentId).toBe(f.profiles[1].agentAuthId);
+	const result = await f.run([command, "--agent"]);
+	expect(result.code, result.stderr).toBe(0);
+	if (command === "logout") {
+		expect(f.revoked.has(f.profiles[0].agentAuthId)).toBe(true);
+		expect(f.revoked.has(f.profiles[1].agentAuthId)).toBe(false);
+	} else expect(result.result.data.alreadyAuthorized).toBe(true);
+});
+
+// Review r3953449473: one removed source must not prevent recovery of the remaining chats.
+test("review: a receiver can resume delivery for retained chats after explicitly forgetting a deleted saved chat", async () => {
+	const f = await fixture();
+	const retained = {
+		...f.chats[0],
+		chatId: crypto.randomUUID(),
+		messages: [{ id: crypto.randomUUID(), content: "already checkpointed history" }],
+	};
+	f.chats.push(retained);
+	const native = await channel(f, "deleted-source");
+	expect(f.store.checkpoints(native.id)).toHaveLength(2);
+	expect((await f.run(["delivery", "disable", "--receiver", native.id], native.context)).code).toBe(0);
+	await until(() => !f.store.worker(native.id)?.running);
+	const removedChatId = f.chats[0].chatId;
+	f.chats.splice(0, 1);
+	retained.messages.push({ id: crypto.randomUUID(), content: "message in surviving chat" });
+	const forgotten = await f.run(
+		["delivery", "forget-source", "--receiver", native.id, "--chat", removedChatId],
+		native.context,
+	);
+	expect(forgotten.code, forgotten.stderr).toBe(0);
+	expect(f.store.checkpoints(native.id)).toEqual([
+		{ chatId: retained.chatId, generation: retained.generation, position: "1" },
+	]);
+	const resumed = await f.run(["delivery", "resume", "--receiver", native.id], native.context);
+	expect(resumed.code, resumed.stderr).toBe(0);
+	await until(() => native.events.length >= 2 || !f.store.get(native.id).enabled);
+	if (native.events[1]?.type === "yello.probe")
+		expect(await native.ack(native.events[1])).not.toHaveProperty("isError", true);
+	await until(() => native.events.some((event) => event.type === "yello.delivery") || !f.store.get(native.id).enabled);
+	expect(f.store.get(native.id).enabled).toBe(true);
+	const event = native.events.find((event) => event.type === "yello.delivery");
+	expect(event).toBeDefined();
+	if (!event) throw new Error("Expected retained-chat delivery");
+	expect(await native.ack(event)).not.toHaveProperty("isError", true);
+	expect(f.store.checkpoints(native.id).find((cursor) => cursor.chatId === retained.chatId)?.position).toBe("2");
+});

@@ -22,13 +22,16 @@ export function assignedAuthTarget(target: AgentTarget, serverUrl: string, stora
 			"Complete the pending identity switch before changing authorization.",
 			"identity_switch_pending",
 		);
-	const saved = storage.listIdentities(serverUrl).find(({ profileId }) => profileId === assignment.identityId);
-	if (!saved)
+	const identities = storage.listIdentities(serverUrl);
+	const saved = identities.find(
+		({ profileId, agentId }) => profileId === assignment.identityId && agentId === assignment.runtimeId,
+	);
+	if (!identities.some(({ profileId }) => profileId === assignment.identityId))
 		throw new CliError(
 			"The assigned identity's credentials are unavailable. Authorize its current handle with --as, then run agent use.",
 			"missing_credentials",
 		);
-	if (saved.agentId !== assignment.runtimeId)
+	if (!saved)
 		throw new CliError(
 			"The identity now uses different runtime credentials. Run agent use to select them explicitly.",
 			"identity_mismatch",

@@ -42,7 +42,10 @@ export type ConnectionState = {
 	active: boolean;
 };
 export type Receipt = { harness: "codex"; turnId: string } | { harness: "claude" };
-export type Pending = NativeEvent & ({ phase: "prepared" | "submitting" } | { phase: "accepted"; receipt: Receipt });
+export type Pending = NativeEvent & { submittedAt?: number } & (
+		| { phase: "prepared" | "submitting" }
+		| { phase: "accepted"; receipt: Receipt }
+	);
 export type Recovery =
 	| { status: "acknowledged" }
 	| { status: "accepted"; receipt: Receipt }
@@ -55,7 +58,8 @@ export interface DeliveryClient {
 }
 export interface NativeAdapter {
 	readonly connectionGeneration?: string;
-	ready(): Promise<boolean>;
+	/** Only connection maintenance may reuse readiness; submissions request a fresh check. */
+	ready(maxAgeMs?: number): Promise<boolean>;
 	submit(envelope: NativeEvent): Promise<Receipt>;
 	reconcile(pending: Pending): Promise<Recovery>;
 	close(): Promise<void>;

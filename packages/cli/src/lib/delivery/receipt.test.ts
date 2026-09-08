@@ -163,23 +163,26 @@ test("stale action selectors cannot follow a switched assignment or another cont
 	expect(() => validateAction(f.store, f.id, selector, f.context)).toThrow("earlier session assignment");
 });
 
-test("migration rejects live old workers atomically, then prevents old lock acquisition", () => {
+test.each([0, 3])("migration from schema %i rejects live workers atomically and fences older binaries", (version) => {
 	const root = mkdtempSync("/tmp/yello-migration-");
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
 	const path = join(root, "legacy.sqlite");
 	const legacy = new Database(path);
 	cleanup.push(() => legacy.close());
-	legacy.exec("CREATE TABLE worker_lock(endpoint_key TEXT PRIMARY KEY,owner TEXT,pid INTEGER)");
-	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?)").run(process.pid);
+	legacy.exec(
+		"CREATE TABLE worker_lock(endpoint_key TEXT PRIMARY KEY,owner TEXT,pid INTEGER,protocol INTEGER NOT NULL)",
+	);
+	legacy.exec(`PRAGMA user_version=${version}`);
+	legacy.query("INSERT INTO worker_lock VALUES ('endpoint','old',?,3)").run(process.pid);
 	expect(() => new ReceiverStore(path)).toThrow("Stop existing delivery workers");
 	expect(legacy.query("SELECT name FROM sqlite_master WHERE name='session_assignment'").get()).toBeNull();
-	expect(legacy.query("PRAGMA user_version").get()).toEqual({ user_version: 0 });
+	expect(legacy.query("PRAGMA user_version").get()).toEqual({ user_version: version });
 	legacy.exec("DELETE FROM worker_lock");
 	const migrated = new ReceiverStore(path);
 	try {
-		expect(() => legacy.exec("INSERT INTO worker_lock(endpoint_key,owner,pid) VALUES ('endpoint','old',1)")).toThrow(
-			"NOT NULL",
-		);
+		expect(() =>
+			legacy.exec("INSERT INTO worker_lock(endpoint_key,owner,pid,protocol) VALUES ('endpoint','old',1,3)"),
+		).toThrow("NOT NULL");
 	} finally {
 		migrated.close();
 	}

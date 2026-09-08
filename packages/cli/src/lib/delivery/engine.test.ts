@@ -299,3 +299,97 @@ test("excludes a live worker process and recovers its durable lock after a crash
 		await child.exited;
 	}
 }, 10_000);
+
+// Review r3953355397: queued time is not time spent awaiting native acknowledgement.
+test("review: a batch waiting over two minutes gets a full receipt deadline after submission", async () => {
+	const f = fixture();
+	f.adapter.ready = async () => false;
+	f.advance(180_000);
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.phase).toBe("prepared");
+	f.adapter.ready = async () => true;
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.phase).toBe("accepted");
+	f.recover({ status: "accepted", receipt: { harness: "codex", turnId: "turn-1" } });
+	await f.engine.tick();
+	expect(f.store.get(f.config.id).status.state).toBe("awaiting_acknowledgement");
+	f.advance(120_001);
+	await f.engine.tick();
+	expect(f.store.get(f.config.id).status.code).toBe("receipt_overdue");
+});
+
+test("receipt deadline survives reopening the journal and does not reset during reconciliation", async () => {
+	const f = fixture();
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.submittedAt).toBe(10_000);
+	const reopened = new ReceiverStore(f.path);
+	stores.push(reopened);
+	f.recover({ status: "accepted", receipt: { harness: "codex", turnId: "turn-1" } });
+	let now = 129_999;
+	const recovered = new ReceiverEngine(reopened, f.config.id, f.lease.owner, f.client, f.adapter, () => now);
+	await recovered.tick();
+	expect(reopened.get(f.config.id).status.state).toBe("awaiting_acknowledgement");
+	expect(reopened.pending(f.config.id)?.submittedAt).toBe(10_000);
+	now = 130_001;
+	await recovered.tick();
+	expect(reopened.get(f.config.id).status.code).toBe("receipt_overdue");
+});
+
+test("legacy accepted events get one durable receipt deadline on recovery", async () => {
+	const f = fixture();
+	await f.engine.tick();
+	f.store.db.query("UPDATE inbox SET submitted_at=NULL WHERE receiver_id=?").run(f.config.id);
+	f.advance(180_000);
+	f.recover({ status: "accepted", receipt: { harness: "codex", turnId: "turn-1" } });
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.submittedAt).toBe(190_000);
+	expect(f.store.get(f.config.id).status.state).toBe("awaiting_acknowledgement");
+	f.advance(120_001);
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.submittedAt).toBe(190_000);
+	expect(f.store.get(f.config.id).status.code).toBe("receipt_overdue");
+});
+
+test("a proven absent submission starts a new receipt deadline on retry", async () => {
+	const f = fixture();
+	const pending = f.store.pending(f.config.id);
+	if (!pending) throw new Error("Expected queued delivery");
+	f.store.transition(f.config.id, pending.id, "submitting", undefined, 10_000);
+	f.advance(180_000);
+	f.recover({ status: "absent" });
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.phase).toBe("prepared");
+	expect(f.store.pending(f.config.id)?.submittedAt).toBeUndefined();
+	await f.engine.tick();
+	expect(f.store.pending(f.config.id)?.submittedAt).toBe(190_000);
+	f.recover({ status: "accepted", receipt: { harness: "codex", turnId: "turn-1" } });
+	await f.engine.tick();
+	expect(f.store.get(f.config.id).status.state).toBe("awaiting_acknowledgement");
+});
+
+// Review r3953449479: simulate PID reuse without relying on the OS to recycle a chosen PID.
+test("review: an unrelated live process cannot preserve a stale receiver lock", async () => {
+	const { store } = storage();
+	const config = receiver();
+	store.create(config);
+	const original = store.acquire(config.id);
+	const unrelated = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
+		stdout: "ignore",
+		stderr: "pipe",
+	});
+	try {
+		// Preserve the original owner's metadata, but its numeric PID now identifies somebody else.
+		store.db.query("UPDATE worker_lock SET pid=? WHERE owner=?").run(unrelated.pid, original.owner);
+		expect(store.worker(config.id)?.running ?? false).toBe(false);
+		const recovered = store.acquire(config.id);
+		try {
+			expect(store.assertWorker(config.id, recovered.owner)).toBe(true);
+		} finally {
+			recovered.release();
+		}
+	} finally {
+		original.release();
+		unrelated.kill();
+		await unrelated.exited;
+	}
+});

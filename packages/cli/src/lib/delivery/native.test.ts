@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { codexContext } from "../session-context";
+import { SessionStore } from "../session-store";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { type CodexConnection, CodexRpc, CodexRpcError } from "./codex-rpc";
+import { ReceiverEngine } from "./engine";
 import { deliveryContent } from "./envelope";
 import { DeliveryFailure } from "./errors";
+import { ReceiverStore } from "./store";
 import type { Envelope, Pending } from "./types";
 
 const cleanup: (() => unknown)[] = [];
@@ -41,6 +46,7 @@ function fakeCodex() {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let disconnected = () => {};
 	let status = "idle";
+	let now = 10_000;
 	let serverVersion: string | undefined;
 	let turns: unknown[] = [];
 	let submitError: Error | undefined;
@@ -75,11 +81,14 @@ function fakeCodex() {
 			disconnected = d;
 			return rpc;
 		},
-		() => 10_000,
+		() => now,
 	);
 	cleanup.push(() => adapter.close());
 	return {
 		adapter,
+		advance: (ms: number) => {
+			now += ms;
+		},
 		requests,
 		rpc,
 		setVersion: (value: string) => {
@@ -107,6 +116,56 @@ function fakeCodex() {
 }
 
 describe("Codex native adapter", () => {
+	test("cached maintenance checks expire and never replace fresh delivery checks", async () => {
+		const f = fakeCodex();
+		expect(await f.adapter.ready(5000)).toBe(true);
+		f.setStatus("active");
+		expect(await f.adapter.ready(5000)).toBe(true);
+		expect(await f.adapter.ready()).toBe(false);
+		f.setStatus("idle");
+		f.advance(5000);
+		expect(await f.adapter.ready(5000)).toBe(true);
+		expect(f.requests.filter(({ method }) => method === "thread/read")).toHaveLength(3);
+	});
+	test("thread notifications and connection changes invalidate maintenance readiness", async () => {
+		const f = fakeCodex();
+		await f.adapter.ready(5000);
+		f.setStatus("active");
+		f.notify("thread/status/changed", { threadId: "other" });
+		expect(await f.adapter.ready(5000)).toBe(true);
+		f.notify("thread/status/changed", { threadId: "thread-1" });
+		expect(await f.adapter.ready(5000)).toBe(false);
+		f.setStatus("idle");
+		f.disconnect();
+		expect(await f.adapter.ready(5000)).toBe(true);
+		await f.adapter.close();
+		f.setStatus("active");
+		expect(await f.adapter.ready(5000)).toBe(false);
+		f.notify("thread/archived", { threadId: "thread-1" });
+		await expect(f.adapter.ready(5000)).rejects.toMatchObject({ code: "codex_archived" });
+	});
+	test("streaming output keeps maintenance reads bounded while lifecycle changes refresh readiness", async () => {
+		const f = fakeCodex();
+		f.setStatus("active");
+		f.setVersion("0.153.4");
+		await f.adapter.ready(5000);
+		const reads = () => f.requests.filter(({ method }) => method === "thread/read").length;
+		for (let tick = 0; tick < 100; tick++) {
+			f.notify("item/agentMessage/delta", { threadId: "thread-1", delta: "text" });
+			f.notify("thread/tokenUsage/updated", { threadId: "thread-1" });
+			f.advance(100);
+			expect(await f.adapter.ready(5000)).toBe(true);
+		}
+		expect(reads()).toBe(3);
+		for (const method of ["turn/started", "turn/completed", "thread/status/changed", "thread/closed"]) {
+			const before = reads();
+			f.notify(method, { threadId: "thread-1" });
+			await f.adapter.ready(5000);
+			expect(reads()).toBe(before + 1);
+		}
+		f.setDestination({ canAcceptDirectInput: false });
+		await expect(f.adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported" });
+	});
 	test("only the verified native version can queue into a busy task", async () => {
 		const f = fakeCodex();
 		f.setStatus("active");
@@ -333,4 +392,55 @@ describe("Claude channel", () => {
 			content: [{ type: "text", text: JSON.stringify({ batchId: envelope.id }) }],
 		});
 	});
+});
+
+// Review r3953449470: measure real adapter RPCs during idle engine ticks.
+test("review: idle delivery does not repeatedly read an unchanged Codex task", async () => {
+	const native = fakeCodex();
+	const root = mkdtempSync("/tmp/yello-idle-review-");
+	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+	const store = new ReceiverStore(join(root, "receiver.sqlite"));
+	cleanup.push(() => store.close());
+	const sessions = new SessionStore(store);
+	const assignment = sessions.select({
+		context: codexContext("thread-1"),
+		serverUrl: "https://example.test",
+		identityId: "identity",
+		runtimeId: "runtime",
+		handle: "owner/agent",
+		endpoint: { harness: "codex", threadId: "thread-1", socketPath: "/tmp/fixture.sock" },
+	});
+	if (!assignment.receiverId) throw new Error("Expected receiver");
+	const id = assignment.receiverId;
+	store.initialized(id, Date.now());
+	const lock = store.acquire(id);
+	cleanup.push(lock.release);
+	const idle = Promise.withResolvers<void>();
+	const engine = new ReceiverEngine(
+		store,
+		id,
+		lock.owner,
+		{
+			check: async () => {},
+			close: () => idle.resolve(),
+			async *subscribe() {
+				await idle.promise;
+				yield { type: "heartbeat" };
+			},
+		},
+		native.adapter,
+	);
+	cleanup.push(() => engine.close());
+	await engine.tick();
+	const probe = store.pending(id);
+	if (!probe) throw new Error("Expected readiness probe");
+	store.acknowledge(id, probe.id);
+	const count = () => native.requests.filter((request) => request.method === "thread/read").length;
+	const before = count();
+	for (let tick = 0; tick < 10; tick++) {
+		const delay = await engine.tick();
+		await Bun.sleep(delay);
+	}
+	// Allow a bounded periodic check; prohibit one RPC for every engine tick.
+	expect(count() - before).toBeLessThanOrEqual(2);
 });

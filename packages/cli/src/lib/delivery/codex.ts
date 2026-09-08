@@ -53,6 +53,7 @@ export class CodexAdapter implements NativeAdapter {
 	private connection: CodexConnection | undefined;
 	private readonly completed = new Map<string, string>();
 	private archived = false;
+	private readiness?: { at: number; ready: boolean };
 	private inspectedAt = 0;
 	private lastRecovery: Recovery = { status: "unknown" };
 	constructor(
@@ -85,6 +86,12 @@ export class CodexAdapter implements NativeAdapter {
 	private notify = (method: string, value: unknown) => {
 		const params = value as { threadId?: string; turn?: Turn } | undefined;
 		if (params?.threadId !== this.threadId) return;
+		if (
+			["thread/status/changed", "thread/archived", "thread/closed", "turn/started", "turn/completed"].includes(
+				method,
+			)
+		)
+			this.readiness = undefined;
 		if (method === "thread/archived") this.archived = true;
 		if (method !== "turn/completed" || !params.turn) return;
 		this.completed.set(params.turn.id, params.turn.status);
@@ -97,6 +104,7 @@ export class CodexAdapter implements NativeAdapter {
 		const rpc = await this.connect(this.notify, () => {
 			this.connection = undefined;
 			this.connectionGeneration = undefined;
+			this.readiness = undefined;
 			this.inspectedAt = 0;
 		});
 		try {
@@ -136,8 +144,9 @@ export class CodexAdapter implements NativeAdapter {
 		);
 	}
 
-	async ready() {
+	async ready(maxAgeMs = 0) {
 		const rpc = await this.rpc();
+		if (this.readiness && this.now() - this.readiness.at < maxAgeMs) return this.readiness.ready;
 		const { thread } = await rpc.request<{ thread: Thread }>("thread/read", {
 			threadId: this.threadId,
 			includeTurns: false,
@@ -145,8 +154,11 @@ export class CodexAdapter implements NativeAdapter {
 		if (thread.id !== this.threadId)
 			throw new DeliveryFailure("Codex returned a different task.", "codex_task_mismatch", "stop");
 		assertCodexDestination(thread);
-		if (thread.status.type === "idle") return true;
-		if (thread.status.type === "active") return rpc.serverVersion === "0.153.4";
+		if (thread.status.type === "idle" || thread.status.type === "active") {
+			const ready = thread.status.type === "idle" || rpc.serverVersion === "0.153.4";
+			this.readiness = { at: this.now(), ready };
+			return ready;
+		}
 		throw new DeliveryFailure("Codex task is not available for delivery.", "codex_task_unavailable", "stop");
 	}
 
@@ -234,6 +246,7 @@ export class CodexAdapter implements NativeAdapter {
 		this.connection?.close();
 		this.connection = undefined;
 		this.connectionGeneration = undefined;
+		this.readiness = undefined;
 	}
 }
 

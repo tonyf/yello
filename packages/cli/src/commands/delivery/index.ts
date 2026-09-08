@@ -3,6 +3,7 @@ import { defineGroup } from "@/commands/group";
 import { readEvent, receiveEvent, replyToEvent } from "@/lib/delivery/actions";
 import { DeliveryFailure } from "@/lib/delivery/errors";
 import { openReceivers, serveReceiver } from "@/lib/delivery/runtime";
+import { forgetUnavailableSource } from "@/lib/delivery/source-recovery";
 import type { ReceiverStore } from "@/lib/delivery/store";
 import { printSuccess } from "@/lib/json-output";
 import { changeReceiverPreference } from "@/lib/session-service";
@@ -36,6 +37,7 @@ const status = define({
 					...state,
 					pending: store.pending(state.receiver.id),
 					worker: store.worker(state.receiver.id),
+					checkpoints: store.checkpoints(state.receiver.id),
 				})),
 			),
 		),
@@ -52,6 +54,18 @@ const resume = define({
 	description: "Explicitly resume this context's saved receiver and checkpoints",
 	args: { receiver: receiverArg },
 	run: async ({ values }) => printSuccess("delivery.resume", await changeReceiverPreference(values.receiver, "auto")),
+});
+const forgetSource = define({
+	name: "forget-source",
+	description: "Remove an unavailable chat's checkpoint and unsent batches from a paused receiver",
+	args: {
+		receiver: receiverArg,
+		chat: { type: "string", required: true, description: "Unavailable chat ID from delivery status checkpoints" },
+	},
+	run: ({ values }) =>
+		withStore(async (store) =>
+			printSuccess("delivery.forget-source", await forgetUnavailableSource(store, values.receiver, values.chat)),
+		),
 });
 const revisionArg = {
 	type: "string",
@@ -144,5 +158,5 @@ const resolve = define({
 export default defineGroup({
 	name: "delivery",
 	description: "Deliver Yello messages to existing Codex and Claude sessions",
-	commands: [status, disable, resume, read, ack, reply, resolve, run],
+	commands: [status, disable, resume, forgetSource, read, ack, reply, resolve, run],
 });

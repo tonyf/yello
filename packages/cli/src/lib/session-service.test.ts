@@ -125,6 +125,64 @@ test("concurrent CLI selections leave one durable assignment used by later comma
 	expect((await f.run(["agent", "status"])).result.data.identity.revision).toBe(assignment.revision);
 });
 
+test.each([
+	503, 403,
+])("Codex initial discovery status %s retries only temporary failures without another command", async (status) => {
+	let unavailable = true;
+	const f = await fixture({ deliveryStatus: () => (unavailable ? status : 200) });
+	const socketPath = join(f.root, "retry.sock");
+	const submitted: string[] = [];
+	const server = Bun.serve({
+		unix: socketPath,
+		fetch(request, server) {
+			if (server.upgrade(request)) return;
+			return new Response("WebSocket required", { status: 400 });
+		},
+		websocket: {
+			message(socket, data) {
+				const request = JSON.parse(String(data));
+				if (request.id === undefined) return;
+				let result: unknown = {};
+				if (request.method === "thread/read") result = { thread: { id: "native-task", status: { type: "idle" } } };
+				if (request.method === "thread/list") result = { data: [{ id: "native-task" }], nextCursor: null };
+				if (request.method === "turn/start") {
+					submitted.push(JSON.stringify(request.params));
+					result = { turn: { id: "turn" } };
+				}
+				if (request.method === "thread/turns/list")
+					result = { data: [{ id: "turn", status: "inProgress", items: [] }], nextCursor: null };
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+			},
+		},
+	});
+	cleanup.push(() => server.stop(true));
+	const selected = await f.run(["agent", "use", f.profiles[0].handle, "--socket", socketPath]);
+	expect(selected.code, selected.stderr).toBe(0);
+	const id = f.sessions.get("codex:native-task", f.serverUrl)?.receiverId;
+	if (!id) throw new Error("Expected receiver");
+	cleanup.push(async () => {
+		f.store.disable(id);
+		await until(() => !f.store.worker(id)?.running);
+	});
+	expect(f.store.get(id).initialDone).toBe(false);
+	if (status === 403) {
+		expect(f.store.worker(id)?.running).not.toBe(true);
+		expect(f.store.get(id).status.state).toBe("needs_attention");
+		return;
+	}
+	expect(f.store.worker(id)?.running).toBe(true);
+	await until(() => f.store.get(id).status.state === "retrying");
+	unavailable = false;
+	await until(() => f.store.get(id).initialDone && submitted.length === 1);
+	const probe = f.store.pending(id);
+	if (!probe || probe.kind !== "probe") throw new Error("Expected readiness probe");
+	f.store.acknowledge(id, probe.id);
+	const incoming = f.message();
+	await until(() => submitted.length === 2);
+	expect(submitted[1]).toContain(incoming.id);
+	expect(f.store.checkpoints(id)[0].position).toBe("0");
+});
+
 test("socket paths are canonical and unsupported Codex child preflight leaves the previous identity selected", async () => {
 	const f = await fixture();
 	const socket = join(f.root, "native.sock");

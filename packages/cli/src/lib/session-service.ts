@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { FileAgentStorage } from "./agent-storage";
 import { HttpDeliveryClient } from "./delivery/client";
 import { CodexAdapter } from "./delivery/codex";
+import { failureDisposition } from "./delivery/errors";
 import { claudeConfiguration, startCodexWorker } from "./delivery/setup";
 import type { Endpoint, Receiver } from "./delivery/types";
 import { selectedAgentHandle } from "./identity";
@@ -148,6 +149,14 @@ async function initializeDelivery(
 	}
 }
 
+function setupFailure(error: unknown) {
+	return {
+		state: "needs_attention",
+		code: error instanceof CliError ? error.code : "delivery_setup_failed",
+		message: error instanceof Error ? error.message : String(error),
+	};
+}
+
 async function setupDelivery(
 	sessions: SessionStore,
 	assignment: SessionAssignment,
@@ -165,14 +174,21 @@ async function setupDelivery(
 		await connectNative(sessions, receiver);
 	} catch (error) {
 		// Identity remains committed when native setup fails.
-		if (store.isAssigned(receiver) && store.get(receiver.id).enabled) {
-			store.disconnect(receiver.id);
-			store.status(receiver.id, {
-				state: "needs_attention",
-				code: error instanceof CliError ? error.code : "delivery_setup_failed",
-				message: error instanceof Error ? error.message : String(error),
-			});
+		if (!store.isAssigned(receiver) || !store.get(receiver.id).enabled) return;
+		let failure = error;
+		if (receiver.endpoint.harness === "codex" && failureDisposition(error) === "retry") {
+			// Hand initial discovery to the worker's retry loop without retaining the CLI's lock.
+			client.close();
+			initialization?.release();
+			try {
+				await connectNative(sessions, receiver);
+				return;
+			} catch (startupError) {
+				failure = startupError;
+			}
 		}
+		store.disconnect(receiver.id);
+		store.status(receiver.id, setupFailure(failure));
 	} finally {
 		client.close();
 	}

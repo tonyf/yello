@@ -44,10 +44,13 @@ async function deliveryResponse(
 	beforeDeliverySources?: () => Promise<void>,
 	beforeReply?: (message: { chatId: string; content: string; clientMessageId: string }) => Promise<void>,
 	readFailure?: (cursor: DeliveryCursor) => string | undefined,
+	deliveryStatus?: () => number,
 ) {
 	const identity = { identityId: identityId, runtimeId };
 	const sources = chats.filter((chat) => chat.identityId === identityId);
-	if (path === "/api/delivery/stream")
+	if (path === "/api/delivery/stream") {
+		const status = deliveryStatus?.() ?? 200;
+		if (status !== 200) return Response.json({ error: "Fixture delivery unavailable" }, { status });
 		return fixtureDeliveryStream(
 			request,
 			identity,
@@ -61,7 +64,7 @@ async function deliveryResponse(
 			beforeDeliverySources,
 			readFailure,
 		);
-
+	}
 	const chat = sources.find((chat) => path === `/api/chats/${chat.chatId}/messages`);
 	if (chat && request.method === "POST") {
 		const message = (await request.json()) as { content: string; clientMessageId: string };
@@ -91,6 +94,7 @@ export async function createNativeFixture(
 	root: string,
 	options: {
 		beforeDeliverySources?: () => Promise<void>;
+		deliveryStatus?: () => number;
 		readFailure?: (cursor: DeliveryCursor) => string | undefined;
 		beforeReply?: (message: { chatId: string; content: string; clientMessageId: string }) => Promise<void>;
 	} = {},
@@ -160,6 +164,7 @@ export async function createNativeFixture(
 				options.beforeDeliverySources,
 				options.beforeReply,
 				options.readFailure,
+				options.deliveryStatus,
 			);
 		},
 	});

@@ -927,13 +927,26 @@ describe("CLI 0.2 process contract", () => {
 	});
 
 	test("send requires the authenticated in-memory coordinator", async () => {
+		const serverUrl = await fixtureServer(() => json(profile()));
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
 		const result = await runCli(["chats", "send", "chat-1", "hello"], {
-			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
 			YELLO_DELIVERY_SOCKET: "",
 			YELLO_DELIVERY_TOKEN: "",
 		});
 		expect(result.exitCode).toBe(1);
 		expect(result.stderr).toContain("delivery_coordinator_required");
+	});
+	test("send rejects an unknown explicit identity before contacting the coordinator", async () => {
+		const result = await runCli(["--as", "alice/missing", "chats", "send", "chat-1", "hello"], {
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_DELIVERY_SOCKET: "/tmp/nonexistent-yello-test.sock",
+			YELLO_DELIVERY_TOKEN: "test-token",
+		});
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toContain("unknown_identity");
 	});
 	test("history reads use opaque cursors without ACKs or local delivery writes", async () => {
 		const paths: string[] = [];

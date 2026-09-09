@@ -23,6 +23,8 @@ Stream descriptors include an immutable incarnation/generation. Every reference 
 
 PostgreSQL may continue storing chat metadata, participant authorization, stream descriptors, and infrequent host/session ownership transitions. Message delivery progress is authoritative in S2. Local credential and harness configuration files are allowed; correctness must not depend on local delivery files. Optional caches are disposable and validated against stream generation.
 
+The session-management layer stores the selected server, profile, and authentication runtime in the local credential file. A coordinator pins that selection and the native destination's assignment revision. Changing either invalidates delivery until the coordinator is restarted. Local send and ACK commands resolve their selected identity and must match the coordinator's server, profile, and runtime. The native ACK command includes an explicit identity and server so the receiving shell resolves the same connection.
+
 ## 3. Application records
 
 All records have a version, chat ID, author identity, operation ID, and record type. Retain existing content validation and authorization/signature requirements. An operation ID identifies one immutable attempted append; reuse with different content is invalid.

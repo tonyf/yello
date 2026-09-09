@@ -1,11 +1,12 @@
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { deliveryIdentity } from "@/lib/delivery/identity";
 import { runNativeDelivery } from "@/lib/delivery/runner";
 import { CliError, printSuccess } from "@/lib/json-output";
-import { withAgentRuntime } from "@/lib/runtime";
+import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
 
 const chatArg = { type: "string" as const, required: true as const, description: "Chat ID" };
-export async function localDeliveryRequest(action: string, body: unknown) {
+export async function localDeliveryRequest(action: string, body: unknown, runtime?: AgentRuntime) {
 	const socket = process.env.YELLO_DELIVERY_SOCKET,
 		token = process.env.YELLO_DELIVERY_TOKEN;
 	if (!socket || !token)
@@ -13,11 +14,12 @@ export async function localDeliveryRequest(action: string, body: unknown) {
 			"Use the socket and token printed by yello delivery run or supplied in the native envelope.",
 			"delivery_coordinator_required",
 		);
+	runtime?.assertCurrent();
 	const response = await fetch(`http://localhost/${action}`, {
 		unix: socket,
 		method: "POST",
 		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-		body: JSON.stringify(body),
+		body: JSON.stringify({ identity: runtime ? deliveryIdentity(runtime) : undefined, payload: body }),
 		signal: AbortSignal.timeout(30000),
 	});
 	const result = await response.json();
@@ -50,7 +52,10 @@ const ack = define({
 		receipt: { type: "string", required: true },
 		reply: { type: "string" },
 	},
-	run: async ({ values }) => printSuccess("delivery.ack", await localDeliveryRequest("ack", values)),
+	run: ({ values }) =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.ack", await localDeliveryRequest("ack", values, runtime)),
+		),
 });
 const status = define({
 	name: "status",

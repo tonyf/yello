@@ -8,6 +8,7 @@ import type { AgentRuntime } from "@/lib/runtime";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
+import { assertDeliveryIdentity, deliveryIdentity, guardDeliveryContext } from "./identity";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
 export type DeliveryRunOptions = {
 	chat: string;
@@ -25,7 +26,7 @@ function errorResponse(error: unknown) {
 		);
 	return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409 });
 }
-function ipcHandler(coordinator: DeliveryCoordinator, token: string) {
+export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runtime: AgentRuntime) {
 	const actions: Record<string, (body: unknown) => unknown> = {
 		"/status": () => coordinator.status(),
 		"/ack": (body) => {
@@ -47,7 +48,8 @@ function ipcHandler(coordinator: DeliveryCoordinator, token: string) {
 			if (!handler) return new Response(null, { status: 404 });
 			const raw = await request.text();
 			if (raw.length > 1048576) throw new Error("request_too_large");
-			const body = JSON.parse(raw);
+			const { identity, payload: body } = JSON.parse(raw);
+			if (action !== "/status") assertDeliveryIdentity(deliveryIdentity(runtime), identity);
 			if (action !== "/status" && body.chat !== coordinator.chatId) throw new Error("wrong_chat");
 			return Response.json(await handler(body));
 		} catch (error) {
@@ -129,6 +131,8 @@ function createAdapter(options: DeliveryRunOptions, getCoordinator: () => Delive
 	});
 }
 export async function runNativeDelivery(runtime: AgentRuntime, options: DeliveryRunOptions) {
+	const assertCurrent = guardDeliveryContext(runtime, options.via, options.context);
+	assertCurrent();
 	const inspection = await runtime.api.inspectDelivery(options.chat);
 	if (
 		(inspection.owner || inspection.tail !== "0") &&
@@ -157,6 +161,7 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 	process.once("SIGTERM", stop);
 	try {
 		if (adapter instanceof CodexAdapter) await adapter.attach();
+		assertCurrent();
 		const owner = await runtime.api.claimWriter(options.chat, {
 			ownerId: crypto.randomUUID(),
 			context: `${options.via}:${options.context}`,
@@ -167,16 +172,23 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 		});
 		const socket = join(directory, "ipc.sock"),
 			token = randomBytes(32).toString("hex");
-		const prefix = `YELLO_DELIVERY_SOCKET=${socket} YELLO_DELIVERY_TOKEN=${token} yello delivery`;
+		const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+		const config = process.env.YELLO_CONFIG_DIR ? ` YELLO_CONFIG_DIR=${quote(process.env.YELLO_CONFIG_DIR)}` : "";
+		const prefix = `YELLO_DELIVERY_SOCKET=${socket} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} yello --as ${quote(runtime.agent.handle)} delivery`;
 		coordinator = new DeliveryCoordinator(
 			options.chat,
 			inspection,
 			{ ...owner.owner, nextPosition: owner.nextPosition },
-			(input) => runtime.api.appendOperation(options.chat, input),
+			(input) => {
+				assertCurrent();
+				return runtime.api.appendOperation(options.chat, input);
+			},
 			adapter,
 			prefix,
+			Date.now,
+			assertCurrent,
 		);
-		server = Bun.serve({ unix: socket, maxRequestBodySize: 1048576, fetch: ipcHandler(coordinator, token) });
+		server = Bun.serve({ unix: socket, maxRequestBodySize: 1048576, fetch: ipcHandler(coordinator, token, runtime) });
 		await chmod(socket, 0o600);
 		process.stderr.write(
 			`${prefix}\nWriter ${owner.owner.ownerId} active. Recovery: stop, inspect, and restart with --review-owner.\n`,

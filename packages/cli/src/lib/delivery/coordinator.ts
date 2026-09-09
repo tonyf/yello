@@ -37,6 +37,7 @@ export class DeliveryCoordinator {
 		private readonly adapter: NativeAdapter,
 		private readonly commandPrefix: string,
 		private readonly now = Date.now,
+		private readonly assertCurrent: () => void = () => {},
 	) {
 		this.watermark = inspection.receipt?.nextPosition ?? "0";
 		this.scanPosition = this.watermark;
@@ -114,7 +115,9 @@ export class DeliveryCoordinator {
 		const batch = this.batch;
 		if (!batch || batch.attempts >= 3 || (batch.attempts && this.now() - batch.lastAttempt < 120000)) return;
 		await this.serial(async () => {
+			this.assertCurrent();
 			if (this.batch !== batch || this.paused || !(await this.adapter.ready())) return;
+			this.assertCurrent();
 			batch.attempts++;
 			batch.lastAttempt = this.now();
 			// Set before native submission: an immediate native ACK is valid, and uncertainty permits replay.
@@ -130,6 +133,7 @@ export class DeliveryCoordinator {
 		});
 	}
 	read(batch: string, handle: string) {
+		this.assertCurrent();
 		if (!this.batch?.presented || this.batch.id !== batch || this.batch.handle !== handle)
 			throw new Error("invalid_receipt_handle");
 		return this.batch;
@@ -155,6 +159,7 @@ export class DeliveryCoordinator {
 		return this.serial(() => this.write(content));
 	}
 	private async write(content?: string, receipt?: AppendOperation["receipt"]) {
+		this.assertCurrent();
 		if (this.paused) throw new Error("writer_requires_inspection");
 		const operation: AppendOperation = {
 			ownerId: this.writer.ownerId,

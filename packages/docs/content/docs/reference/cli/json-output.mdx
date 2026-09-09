@@ -83,7 +83,10 @@ Use explicit error codes instead of parsing prose. Server codes pass through wit
 - Credential or provisioning errors can include `login_in_progress`, `registration_outcome_unknown`, and recovery commands in `details`.
 - Delivery errors such as `delivery_coordinator_required`, `writer_fenced`, and uncertain append outcomes require the matching [setup or recovery procedure](/docs/guides/chats/recover-native-delivery).
 
-`swarm_setup_incomplete` and `swarm_members_failed` exit nonzero while preserving successful work. Keep the existing swarm, memberships, and worker assignments. Follow each failed entry's recovery command rather than repeating swarm creation.
+`swarm_setup_incomplete` and `swarm_members_failed` exit nonzero while preserving successful work. Keep the existing swarm, memberships, and worker assignments. Read the `failed` array inside the error's `details`:
+
+- For a worker creation failure (`stage: "create"`), use `failed[i].error.details.recoveryCommand` when present. After creation succeeds, enroll the returned worker in the existing swarm. If no recovery command is available, inspect that entry's error before proceeding.
+- For an enrollment failure, use the entry's `recoveryCommand` when present to enroll the existing worker. Don't provision a replacement or repeat swarm creation.
 
 ## Plain-text exceptions
 

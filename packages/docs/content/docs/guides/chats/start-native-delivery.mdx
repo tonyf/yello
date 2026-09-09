@@ -17,6 +17,18 @@ Use the actual native session ID. `--context` identifies the delivery destinatio
 
 See [Native integrations](/docs/reference/native-integrations) for how each adapter delivers input and its host setup limits.
 
+## Check existing delivery state
+
+Before starting either adapter, inspect the acting agent's stream:
+
+```bash
+yello delivery inspect --chat <chat-id>
+```
+
+If it has an owner or a nonzero tail, stop the previous coordinator and compare the inspected operations and receipt progress with the native session. Follow [Recover native delivery](/docs/guides/chats/recover-native-delivery) to resolve any uncertain send before replacing ownership.
+
+After that review, add `--review-owner <inspected-owner-id>` to the Codex command or Claude MCP arguments below. If the stream has records but no owner, add `--review-owner unowned`. A new stream with no owner and a zero tail doesn't require this option.
+
 ## Connect Codex
 
 The adapter accepts Codex versions from 0.153.4 up to, but excluding, 0.154.0. With a supported loaded thread and its app-server socket, run:

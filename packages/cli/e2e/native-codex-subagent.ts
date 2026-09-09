@@ -155,11 +155,12 @@ try {
 			RpcThread.parse(await rpc?.request("thread/read", { threadId: thread.id, includeTurns: false })).thread.status
 				?.type === "idle",
 	);
+	// The transferred head counts as redelivery, so the child may acknowledge it; it must not be blocked twice.
 	f.assert(
 		"unacknowledged head is not reblocked",
 		f.query<{ blocks: number }>("SELECT blocks FROM continuation WHERE context_key = ?", held.context_key)[0]
 			?.blocks === 1 &&
-			f.query<{ offers: number }>("SELECT offers FROM inbox WHERE receiver_id = ?", held.id)[0]?.offers === 1,
+			(f.query<{ offers: number }>("SELECT offers FROM inbox WHERE receiver_id = ?", held.id)[0]?.offers ?? 1) === 1,
 	);
 	await f.assertMaximum("SubagentStop", child.id, f.history);
 	f.report.history = await rpc.request("thread/read", { threadId: thread.id, includeTurns: true });

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -34,6 +34,20 @@ test("checks availability without auth and reserves before navigating to signup"
 	expect(mocks.request).toHaveBeenCalledWith("/availability?username=tonyf", undefined, expect.any(AbortSignal));
 	await user.click(screen.getByRole("button", { name: "Reserve" }));
 	expect(mocks.request).toHaveBeenCalledWith("", { username: "tonyf" });
+	expect(mocks.navigate).toHaveBeenCalledWith({ to: "/reserve/signup" });
+});
+
+test("reserves the canonical handle when the input contains consecutive hyphens", async () => {
+	mocks.request.mockResolvedValue({ username: "foo-bar", available: true });
+	render(<ReserveUsernamePage />);
+	const user = userEvent.setup();
+	await user.type(screen.getByLabelText("Username"), "Foo--Bar");
+	await waitFor(() => expect(screen.getByRole("button", { name: "Reserve" })).toBeEnabled());
+	expect(mocks.request).toHaveBeenCalledWith("/availability?username=foo-bar", undefined, expect.any(AbortSignal));
+	fireEvent.change(screen.getByLabelText("Username"), { target: { value: "foo---bar" } });
+	await waitFor(() => expect(screen.getByRole("button", { name: "Reserve" })).toBeEnabled());
+	await user.click(screen.getByRole("button", { name: "Reserve" }));
+	expect(mocks.request).toHaveBeenCalledWith("", { username: "foo-bar" });
 	expect(mocks.navigate).toHaveBeenCalledWith({ to: "/reserve/signup" });
 });
 

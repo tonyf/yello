@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { normalizeUsername, Username } from "@yellobook/server/username";
 import { ArrowRight, AtSign, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -36,8 +37,8 @@ export function ReserveUsernamePage() {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [activeReservation, setActiveReservation] = useState(false);
-	const normalized = username.trim().toLowerCase();
-	const valid = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(normalized);
+	const normalized = normalizeUsername(username);
+	const valid = Username.safeParse(username).success && Username.safeParse(normalized).success;
 	const available = availability?.username === normalized && availability.available;
 
 	useEffect(() => {
@@ -46,7 +47,7 @@ export function ReserveUsernamePage() {
 		const timer = setTimeout(() => {
 			setChecking(true);
 			void reservationRequest<{ username: string; available: boolean; reserved?: boolean }>(
-				`/availability?username=${encodeURIComponent(normalized)}`,
+				`/availability?username=${encodeURIComponent(normalizeUsername(username))}`,
 				undefined,
 				controller.signal,
 			)
@@ -64,7 +65,7 @@ export function ReserveUsernamePage() {
 			clearTimeout(timer);
 			controller.abort();
 		};
-	}, [normalized, valid]);
+	}, [username, valid]);
 
 	async function reserve(event: React.FormEvent) {
 		event.preventDefault();

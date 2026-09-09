@@ -139,6 +139,58 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		expect(await (await check("org-name")).json()).toEqual({ available: false });
 	});
 
+	test("a second tab cannot replace an in-flight reservation's ownership cookie", async () => {
+		const reservation = await reserveUsername("first-name", "owner");
+		const started = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<Response>();
+		const claim = withUsernameClaim(
+			"first-name",
+			() => {
+				started.resolve();
+				return finish.promise;
+			},
+			"owner",
+		);
+		await started.promise;
+		try {
+			expect(await currentReservation("owner")).toEqual(reservation);
+			const response = await routes.request("https://yello.test/", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Cookie: "yello_username_reservation=owner" },
+				body: JSON.stringify({ username: "second-name" }),
+			});
+			expect(response.status).toBe(409);
+			expect(await response.json()).toMatchObject({ code: "ACTIVE_RESERVATION" });
+			expect(response.headers.get("Set-Cookie")).toBeNull();
+			expect(send("GET", ["username-reservation:handle:second-name"])).toBeNull();
+			await expect(withUsernameClaim("first-name", mocks.auth, "owner")).rejects.toMatchObject({ status: 409 });
+		} finally {
+			finish.resolve(Response.json({ error: "Try again" }, { status: 400 }));
+			await claim;
+		}
+		expect(await currentReservation("owner")).toEqual(reservation);
+		expect(send("PEXPIRETIME", ["username-reservation:handle:first-name"])).toBe(reservation.expiresAt);
+	});
+
+	test("organization availability checks reservations while preserving auth errors", async () => {
+		await reserveUsername("foo-bar", "owner");
+		const check = (slug: string) =>
+			guardUsernameClaim(
+				new Request("https://yello.test/api/auth/organization/check-slug", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ slug }),
+				}),
+				mocks.auth,
+			);
+		mocks.auth.mockImplementation(async () => Response.json({ status: true }));
+		expect(await (await check("foo-bar")).json()).toEqual({ status: false });
+		expect(await (await check("free-org")).json()).toEqual({ status: true });
+		const unauthorized = Response.json({ message: "Unauthorized" }, { status: 401 });
+		mocks.auth.mockResolvedValue(unauthorized);
+		expect(await check("foo-bar")).toBe(unauthorized);
+	});
+
 	test("taken names cannot be reserved and leave no locks behind", async () => {
 		mocks.taken = true;
 		await expect(reserveUsername("tonyf", "alice")).rejects.toMatchObject({ status: 409 });

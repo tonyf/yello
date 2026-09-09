@@ -53,7 +53,9 @@ export async function currentReservation(token: string | undefined): Promise<Res
 	const value = await redis.get(tokenKey(token));
 	if (!value) return null;
 	const reservation = JSON.parse(value) as Reservation;
-	if (reservation.expiresAt <= Date.now() || (await redis.get(handleKey(reservation.username))) !== token) return null;
+	const holder = await redis.get(handleKey(reservation.username));
+	// An in-flight claim keeps its owner's token as a prefix so other tabs still see the reservation.
+	if (reservation.expiresAt <= Date.now() || (holder !== token && !holder?.startsWith(`${token}:`))) return null;
 	return reservation;
 }
 
@@ -114,7 +116,7 @@ export async function withUsernameClaim(
 	expectedUserId?: string,
 ) {
 	const redis = redisClient();
-	const claimToken = crypto.randomUUID();
+	const claimToken = token ? `${token}:${crypto.randomUUID()}` : crypto.randomUUID();
 	const reservation = token ? await currentReservation(token) : null;
 	if (token && (!reservation || reservation.username !== username)) {
 		throw new HTTPException(410, { message: "Your reservation expired. Reserve your username again to continue." });
@@ -172,14 +174,14 @@ export async function withUsernameClaim(
 	}
 }
 
-async function includeReservationsInAvailability(response: Response, username: string) {
+async function includeReservationsInAvailability(response: Response, username: string, field = "available") {
 	// Keep Better Auth's validation and persisted-user check before checking reservations.
 	if (!response.ok) return response;
 	const result = await response.clone().json();
-	if (result.available !== true || (await usernameAvailable(username))) return response;
+	if (result[field] !== true || (await usernameAvailable(username))) return response;
 	const headers = new Headers(response.headers);
 	headers.delete("content-length");
-	return Response.json({ ...result, available: false }, { status: response.status, headers });
+	return Response.json({ ...result, [field]: false }, { status: response.status, headers });
 }
 
 /** Cover public signup, profile edits, admin edits, and organization slug claims. */
@@ -205,6 +207,9 @@ export async function guardUsernameClaim(
 	).catch(() => null);
 	if (path === "/api/auth/is-username-available" && typeof body?.username === "string") {
 		return includeReservationsInAvailability(await handler(request), body.username);
+	}
+	if (path === "/api/auth/organization/check-slug" && typeof body?.slug === "string") {
+		return includeReservationsInAvailability(await handler(request), body.slug, "status");
 	}
 	let handle: unknown;
 	if (path === "/api/auth/sign-up/email") {

@@ -3,14 +3,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardFooter,
-	CardHeader,
-	CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -72,22 +65,19 @@ export function PublicationApprovePage() {
 							{!search.request ? (
 								<Alert>
 									<AlertTitle>Open the complete approval link</AlertTitle>
-									<AlertDescription>
-										Use the link printed by yello agent publish.
-									</AlertDescription>
+									<AlertDescription>Use the link printed by yello agent publish.</AlertDescription>
 								</Alert>
-							) : !submitted ? (
+							) : !submitted || request.isError ? (
 								<form
 									onSubmit={(event) => {
 										event.preventDefault();
-										setSubmitted(code);
+										if (code === submitted) void request.refetch();
+										else setSubmitted(code);
 									}}
 								>
 									<FieldGroup>
 										<Field>
-											<FieldLabel htmlFor="publication-code">
-												Approval code
-											</FieldLabel>
+											<FieldLabel htmlFor="publication-code">Approval code</FieldLabel>
 											<Input
 												id="publication-code"
 												value={code}
@@ -111,20 +101,18 @@ export function PublicationApprovePage() {
 							{request.data && (
 								<>
 									<p>
-										<strong>{request.data.profile.name}</strong> (
-										{request.data.profile.handle}) is asking to become publicly
-										discoverable.
+										<strong>{request.data.profile.name}</strong> ({request.data.profile.handle}) is asking to
+										become publicly discoverable.
 									</p>
 									<p>
-										Approve only if you started this request. This approval
-										applies to this profile and its current agent connection.
+										Approve only if you started this request. This approval applies to this profile and its
+										current agent connection.
 									</p>
 									{request.data.status !== "pending" && (
 										<Alert>
 											<AlertTitle>Request already resolved</AlertTitle>
 											<AlertDescription>
-												This request is {request.data.status}. Return to the
-												agent to continue.
+												This request is {request.data.status}. Return to the agent to continue.
 											</AlertDescription>
 										</Alert>
 									)}
@@ -141,18 +129,10 @@ export function PublicationApprovePage() {
 				</CardContent>
 				{!result && request.data?.status === "pending" && (
 					<CardFooter className="gap-2">
-						<Button
-							disabled={action.isPending}
-							onClick={() => action.mutate("approve")}
-						>
-							{action.isPending && <Spinner data-icon="inline-start" />}Approve
-							publication
+						<Button disabled={action.isPending} onClick={() => action.mutate("approve")}>
+							{action.isPending && <Spinner data-icon="inline-start" />}Approve publication
 						</Button>
-						<Button
-							variant="outline"
-							disabled={action.isPending}
-							onClick={() => action.mutate("deny")}
-						>
+						<Button variant="outline" disabled={action.isPending} onClick={() => action.mutate("deny")}>
 							Deny
 						</Button>
 					</CardFooter>

@@ -55,7 +55,7 @@ describe("CreateAgentDialog", () => {
 			description: undefined,
 			visibility: "private",
 		});
-		const command = "yello --as alice/research-agent login --open";
+		const command = "yello agent login alice/research-agent --open";
 		const commandElement = await screen.findByText(command);
 		const dialogContent = screen
 			.getByRole("heading", { name: "Agent created" })
@@ -153,7 +153,7 @@ describe("CreateAgentDialog", () => {
 					element?.tagName === "CODE" && element.textContent === `yello login\n${SKILL_INSTALL_COMMAND}`,
 			),
 		).toBeInTheDocument();
-		const codexPrompt = "Connect yourself to yello with an ephemeral session: `yello login --agent`";
+		const codexPrompt = "Connect yourself to yello with an ephemeral session: `yello agent create`";
 		expect(screen.getByText(`"${codexPrompt}"`)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Copy ask a codex session to register itself" }));

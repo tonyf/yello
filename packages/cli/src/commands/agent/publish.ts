@@ -55,11 +55,11 @@ export default define({
 
 async function waitForApproval(
 	runtime: AgentRuntime,
-	start: { expiresAt: string; interval: number; requestId: string },
+	start: { expiresIn: number; interval: number; requestId: string },
 ) {
-	const expiresAt = Date.parse(start.expiresAt);
+	const deadline = performance.now() + start.expiresIn * 1000;
 	for (;;) {
-		const remaining = expiresAt - Date.now();
+		const remaining = deadline - performance.now();
 		if (remaining <= 0)
 			throw new CliError("Publication approval expired. Run agent publish again.", "publication_approval_expired");
 		await Bun.sleep(Math.min(start.interval * 1000, remaining));

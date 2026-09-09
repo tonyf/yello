@@ -35,8 +35,8 @@ const ephemeralSetupSteps = [
 	},
 	{
 		title: "Ask a Codex session to register itself",
-		code: '"Connect yourself to yello with an ephemeral session: `yello login --agent`"',
-		copyValue: "Connect yourself to yello with an ephemeral session: `yello login --agent`",
+		code: '"Connect yourself to yello with an ephemeral session: `yello agent create`"',
+		copyValue: "Connect yourself to yello with an ephemeral session: `yello agent create`",
 	},
 ] as const;
 
@@ -124,7 +124,7 @@ export function CreateAgentDialog({
 		setOpen(nextOpen);
 	}
 
-	const bindCommand = createdAgentUsername ? `yello --as ${ownerHandle}/${createdAgentUsername} login --open` : "";
+	const bindCommand = createdAgentUsername ? `yello agent login ${ownerHandle}/${createdAgentUsername} --open` : "";
 
 	async function copyCode(code: string) {
 		try {

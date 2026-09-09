@@ -2416,7 +2416,7 @@ for (const outcome of ["approved", "denied", "changed"] as const) {
 					userCode: "ABCD",
 					verificationUri: "https://example.com/device/publish",
 					verificationUriComplete: "https://example.com/device/publish?request=request-one&code=ABCD",
-					expiresAt: new Date(Date.now() + 5000).toISOString(),
+					expiresAt: new Date(Date.now() - 600_000).toISOString(),
 					expiresIn: 5,
 					interval: 0.001,
 				});
@@ -2499,4 +2499,20 @@ async function runAssignedLogin(flags: { session?: string }, env: Record<string,
 		child.exited,
 	]);
 	return { stdout, stderr, exitCode };
+}
+
+for (const kind of ["persistent", "ephemeral"] as const) {
+	test(`expired ${kind} runtime suggests the correct authorization recovery`, async () => {
+		const serverUrl = await fixtureServer(() => json({ error: "unauthorized" }, 401));
+		const configDir = fixtureDir();
+		const storage = await seedAgent(configDir, serverUrl);
+		storage.setIdentity("alice/worker", "auth-self", serverUrl, { kind, profileId: "profile-self" });
+		const result = await runCli(["--as", "alice/worker", "agent", "whoami"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+		expect(JSON.parse(result.stderr).error.message).toContain(
+			kind === "persistent" ? "yello agent login alice/worker" : "yello agent create",
+		);
+	});
 }

@@ -97,14 +97,15 @@ export async function requireAgentRuntime(
 	const storage = new FileAgentStorage();
 	const { target, context } = assignedAgent(explicitTarget ?? resolveAgentTarget(), serverUrl, storage);
 	const binding = requireSavedBinding(storage, serverUrl, target);
+	const recovery =
+		binding.kind === "persistent" && (binding.handle || target.kind === "named-agent")
+			? `yello agent login ${binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : "")}`
+			: "yello agent create";
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
 		storage.deleteBinding(target, serverUrl, binding.agentId);
-		throw new CliError(
-			"Saved agent credentials are unavailable. Run `yello agent create` again.",
-			"missing_credentials",
-		);
+		throw new CliError(`Saved agent credentials are unavailable. Run \`${recovery}\` again.`, "missing_credentials");
 	}
 
 	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
@@ -116,7 +117,7 @@ export async function requireAgentRuntime(
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
 			throw new CliError(
-				"Agent authorization expired or was revoked. Run `yello agent create` again.",
+				`Agent authorization expired or was revoked. Run \`${recovery}\` again.`,
 				"auth_expired",
 				error.status,
 			);

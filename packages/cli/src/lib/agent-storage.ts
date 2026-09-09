@@ -379,6 +379,10 @@ export class FileAgentStorage implements Storage {
 		return selected;
 	}
 
+	assertAssignmentCurrent(context?: { key: string; revision: string | null }): void {
+		assertAssignmentCurrent(this.read(), context);
+	}
+
 	/** Recheck after network lookup and before a long-lived runtime performs another operation. */
 	assertSelectionCurrent(
 		target: AgentTarget,
@@ -387,8 +391,7 @@ export class FileAgentStorage implements Storage {
 		context?: { key: string; revision: string | null },
 	): void {
 		const state = this.read();
-		if (context && (state.assignments[context.key]?.revision ?? null) !== context.revision)
-			throw new CliError("Session assignment changed. Select the current identity and retry.", "assignment_changed");
+		assertAssignmentCurrent(state, context);
 		const current = state.sessions[sessionBindingKey(target.key, serverUrl)];
 		if (!sameAssignment(current, expected) || !state.connections[expected.agentId])
 			throw new CliError(
@@ -497,7 +500,8 @@ export class FileAgentStorage implements Storage {
 				assignmentRevision: assignmentRevision(indexed) ?? assignmentRevision(current),
 				updatedAt: new Date().toISOString(),
 			};
-			return { ...state, sessions };
+			const assignments = renamedAssignments(state.assignments, serverUrl, expected.agentId, identity);
+			return { ...state, sessions, assignments };
 		});
 	}
 
@@ -566,9 +570,11 @@ export class FileAgentStorage implements Storage {
 			expected: IdentityRecord | null;
 			value: Pick<IdentityRecord, "handle" | "name" | "kind" | "profileId">;
 		},
+		context?: { key: string; revision: string | null },
 	): void {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
+			assertAssignmentCurrent(state, context);
 			const current = state.sessions[storageKey];
 			if (!sameAssignment(current, expected)) {
 				throw new CliError("The login target changed during authorization. Retry the login.", "login_conflict");
@@ -692,4 +698,30 @@ function assignmentRevision(binding: SessionBinding | null | undefined): string 
 
 function sameAssignment(a: SessionBinding | null | undefined, b: SessionBinding | null | undefined): boolean {
 	return a?.agentId === b?.agentId && assignmentRevision(a) === assignmentRevision(b);
+}
+
+function assertAssignmentCurrent(
+	state: { assignments: Record<string, SessionAssignment> },
+	context?: { key: string; revision: string | null },
+): void {
+	if (context && (state.assignments[context.key]?.revision ?? null) !== context.revision)
+		throw new CliError("Session assignment changed. Select the current identity and retry.", "assignment_changed");
+}
+
+function renamedAssignments(
+	current: Record<string, SessionAssignment>,
+	serverUrl: string,
+	runtimeId: string,
+	identity: Pick<IdentityRecord, "handle" | "profileId">,
+): Record<string, SessionAssignment> {
+	return Object.fromEntries(
+		Object.entries(current).map(([key, assignment]) => [
+			key,
+			assignment.serverUrl === serverUrl &&
+			assignment.identityId === identity.profileId &&
+			assignment.runtimeId === runtimeId
+				? { ...assignment, handle: identity.handle }
+				: assignment,
+		]),
+	);
 }

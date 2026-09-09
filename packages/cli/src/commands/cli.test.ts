@@ -101,8 +101,8 @@ async function seedAgent(configDir: string, serverUrl: string, agentId = "auth-s
 	return storage;
 }
 
-async function runCli(args: string[], env: Record<string, string> = {}) {
-	const proc = Bun.spawn(["bun", "src/index.ts", ...args], {
+async function runCli(args: string[], env: Record<string, string> = {}, preload?: string) {
+	const proc = Bun.spawn(["bun", ...(preload ? ["--preload", preload] : []), "src/index.ts", ...args], {
 		cwd: packageRoot,
 		env: {
 			...process.env,
@@ -2694,3 +2694,108 @@ for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"]) {
 		expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
 	});
 }
+
+test("assigned login retains explicit session activation metadata", async () => {
+	const f = await namedIdentityFixture();
+	f.storage.setIdentity("alice/worker", "auth-worker", f.serverUrl, {
+		kind: "ephemeral",
+		profileId: "profile-worker",
+	});
+	f.storage.assignSession("explicit:worker-session", null, f.storage.getIdentity("alice/worker", f.serverUrl)!);
+	const result = await runCli(["login", "--agent", "--session", "worker-session"], f.env);
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout).data.session).toEqual({
+		source: "flag",
+		requiredEnvironment: { CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "worker-session" },
+	});
+});
+
+test("assigned logout stops before revocation when selection changes during credential reads", async () => {
+	const f = await namedIdentityFixture();
+	for (const [handle, runtime, profileId] of [
+		["alice/worker", "auth-worker", "profile-worker"],
+		["alice/test-agent", "auth-self", "profile-self"],
+	])
+		f.storage.setIdentity(handle!, runtime!, f.serverUrl, { kind: "ephemeral", profileId });
+	f.storage.assignSession("codex:logout-race", null, f.storage.getIdentity("alice/worker", f.serverUrl)!);
+	const preload = join(f.env.YELLO_CONFIG_DIR, "switch-before-revoke.ts");
+	writeFileSync(
+		preload,
+		`
+		import { FileAgentStorage } from ${JSON.stringify(join(packageRoot, "src/lib/agent-storage.ts"))};
+		const original = FileAgentStorage.prototype.getProviderConfig;
+		FileAgentStorage.prototype.getProviderConfig = async function (issuer) {
+			const result = await original.call(this, issuer);
+			const context = this.getAssignment("codex:logout-race");
+			this.assignSession(context.contextKey, context.revision, this.getIdentity("alice/test-agent", process.env.YELLO_SERVER_URL));
+			return result;
+		};
+	`,
+	);
+	const result = await runCli(["logout", "--agent"], { ...f.env, CODEX_THREAD_ID: "logout-race" }, preload);
+	expect(result.exitCode).toBe(1);
+	expect(JSON.parse(result.stderr).error.code).toBe("assignment_changed");
+	expect(f.requests).not.toContain("/api/auth/agent/revoke");
+	expect(await f.storage.getAgentConnection("auth-worker")).not.toBeNull();
+	expect(f.storage.getIdentity("alice/worker", f.serverUrl)).not.toBeNull();
+	expect(f.storage.getAssignment("codex:logout-race")?.handle).toBe("alice/test-agent");
+});
+
+test("assigned login preserves old credentials when selection changes during approval", async () => {
+	let storage: FileAgentStorage;
+	let serverUrl = "";
+	let registered = false;
+	let revocations = 0;
+	serverUrl = await fixtureServer(async (request) => {
+		const path = new URL(request.url).pathname;
+		if (path === "/api/auth/agent/revoke") {
+			revocations++;
+			return json({ success: true });
+		}
+		if (path === "/api/auth/agent/register") {
+			registered = true;
+			const assignment = storage.getAssignment("codex:login-race")!;
+			storage.assignSession(
+				assignment.contextKey,
+				assignment.revision,
+				storage.getIdentity("alice/other", serverUrl)!,
+			);
+		}
+		if (path === "/api/agents/self")
+			return json({
+				...profile("profile-persistent"),
+				kind: "persistent",
+				username: "research-agent",
+				handle: "alice/research-agent",
+				agentAuthId: registered ? "auth-new" : "auth-self",
+			});
+		if (path === "/api/auth/agent/status" && !registered)
+			return json({ status: "active", agent_capability_grants: grants() });
+		return handleSuccessfulLoginFixture(request, serverUrl, [], "research-agent");
+	});
+	const configDir = fixtureDir();
+	storage = await seedAgent(configDir, serverUrl);
+	storage.setIdentity("alice/research-agent", "auth-self", serverUrl, {
+		kind: "persistent",
+		profileId: "profile-persistent",
+	});
+	await storage.setAgentConnection("auth-other", {
+		...(await storage.getAgentConnection("auth-self"))!,
+		agentId: "auth-other",
+	});
+	storage.setIdentity("alice/other", "auth-other", serverUrl, { profileId: "profile-other" });
+	storage.assignSession("codex:login-race", null, storage.getIdentity("alice/research-agent", serverUrl)!);
+	const original = storage.getIdentity("alice/research-agent", serverUrl);
+	const result = await runCli(["login", "--agent"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+		CODEX_THREAD_ID: "login-race",
+	});
+	expect(result.exitCode).toBe(1);
+	expect(JSON.parse(result.stderr).error.code).toBe("assignment_changed");
+	expect(registered).toBe(true);
+	expect(revocations).toBe(0);
+	expect(storage.getIdentity("alice/research-agent", serverUrl)).toEqual(original);
+	expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
+	expect(storage.getAssignment("codex:login-race")?.handle).toBe("alice/other");
+});

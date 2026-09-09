@@ -75,6 +75,8 @@ export type LoginFlags = {
 };
 
 type LoginContext = {
+	requestedTarget: AgentTarget;
+	assignment?: { key: string; revision: string | null };
 	preserveAssignment?: boolean;
 	command: string;
 	emit: boolean;
@@ -175,8 +177,8 @@ function printAuthorized(
 		alreadyAuthorized,
 		handle: agent.handle,
 		session: {
-			source: context.target.source,
-			...(flags.session && context.target.kind === "agent-session"
+			source: context.requestedTarget.source,
+			...(flags.session && context.requestedTarget.kind === "agent-session"
 				? { requiredEnvironment: standaloneEnvironment(flags.session) }
 				: {}),
 		},
@@ -187,7 +189,7 @@ function printAuthorized(
 	if (flags.pretty) {
 		const status = alreadyAuthorized ? "Already authorized" : "Authorized";
 		console.log(`${green("✓")} ${status} as ${bold(agent.name)} (${agent.username})`);
-		if (flags.session && context.target.kind === "agent-session")
+		if (flags.session && context.requestedTarget.kind === "agent-session")
 			console.log(`For later commands: ${standaloneActivation(flags.session)}`);
 		return data;
 	}
@@ -291,6 +293,7 @@ async function savedProfile(context: LoginContext, api: YelloApi): Promise<Agent
 }
 
 function reconcileSavedIdentity(context: LoginContext, binding: SavedLogin, agent: AgentSelf): void {
+	context.storage.assertSelectionCurrent(context.target, context.serverUrl, binding, context.assignment);
 	assertSavedAgentIdentity(context.target, binding, agent);
 	if (context.target.kind !== "named-agent" || context.target.selected.handle === agent.handle) return;
 	context.storage.refreshIdentity(context.target, context.serverUrl, binding, {
@@ -483,11 +486,10 @@ async function revokeDisplacedAgent(
 	connectedAgentId: string,
 ): Promise<void> {
 	if (!displaced || displaced.agentId === connectedAgentId) return;
-	try {
-		await revokeRemote(context.storage, displaced.agentId);
-	} finally {
-		await context.storage.deleteAgentConnection(displaced.agentId);
-	}
+	await revokeRemote(context.storage, displaced.agentId, () =>
+		context.storage.assertAssignmentCurrent(context.assignment),
+	);
+	await context.storage.deleteAgentConnection(displaced.agentId);
 }
 
 async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult> {
@@ -529,10 +531,17 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 		releaseBootstrap = null;
 		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId), true);
 		assertConnectedProfile(context, agent);
-		context.storage.commitRegistration(context.target.key, connected.agentId, context.serverUrl, displaced, {
-			expected: identitiesBeforeRegistration.find(({ handle }) => handle === agent.handle) ?? null,
-			value: { handle: agent.handle, profileId: agent.id, name: agent.name, kind: agent.kind },
-		});
+		context.storage.commitRegistration(
+			context.target.key,
+			connected.agentId,
+			context.serverUrl,
+			displaced,
+			{
+				expected: identitiesBeforeRegistration.find(({ handle }) => handle === agent.handle) ?? null,
+				value: { handle: agent.handle, profileId: agent.id, name: agent.name, kind: agent.kind },
+			},
+			context.assignment,
+		);
 		await revokeDisplacedAgent(context, displaced, connected.agentId);
 		return printAuthorized(context, agent, grantedCapabilities, false);
 	} catch (error) {
@@ -581,14 +590,15 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	}
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { target } = assignedAgent(
-		resolveAgentTarget(options.sessionOverride ?? normalizedFlags.session, options.enforceSelectedAgent ?? true),
-		serverUrl,
-		storage,
-		true,
+	const requestedTarget = resolveAgentTarget(
+		options.sessionOverride ?? normalizedFlags.session,
+		options.enforceSelectedAgent ?? true,
 	);
+	const { target, context: assignment } = assignedAgent(requestedTarget, serverUrl, storage, true);
 	normalizedFlags = namedLoginFlags(normalizedFlags, target, storage, serverUrl);
 	const context: LoginContext = {
+		requestedTarget,
+		assignment,
 		command: options.command ?? "login",
 		emit: options.emit ?? true,
 		target,
@@ -600,6 +610,7 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	};
 	const releaseLoginLease = acquireLoginLease(target.key, serverUrl);
 	try {
+		storage.assertAssignmentCurrent(assignment);
 		const provisioning = requireCompletedProvisioning(context);
 		context.preserveAssignment = provisioning !== null;
 		await discardStagedRegistration(context);

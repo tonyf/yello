@@ -97,3 +97,17 @@ test("unassigned runtime guard detects assignment creation and credential replac
 		"assignment changed",
 	);
 });
+
+test("verified renames update matching assignment metadata without changing selection revisions", async () => {
+	const { storage, one, two } = await fixture();
+	const first = storage.assignSession(context.key, null, one);
+	const second = storage.assignSession("claude:two", null, one);
+	storage.assignSession("explicit:other", null, two);
+	const selected = assignedAgent(context, origin, storage);
+	storage.refreshIdentity(selected.target, origin, one, { handle: "renamed/one", profileId: one.profileId });
+	expect(storage.getAssignment(context.key)).toEqual({ ...first, handle: "renamed/one" });
+	expect(storage.getAssignment("claude:two")).toEqual({ ...second, handle: "renamed/one" });
+	expect(storage.getAssignment("explicit:other")?.handle).toBe("alice/two");
+	await storage.deleteAgentConnection(one.agentId);
+	expect(assignedAgent(context, origin, storage, true).target.key).toBe("identity:renamed/one");
+});

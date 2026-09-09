@@ -78,10 +78,11 @@ async function logoutProvisioning(
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { target } = assignedAgent(resolveAgentTarget(), serverUrl, storage, true);
+	const { target, context } = assignedAgent(resolveAgentTarget(), serverUrl, storage, true);
 	const release = acquireLoginLease(target.key, serverUrl);
 	try {
-		await logoutAgentTarget(storage, serverUrl, target, pretty);
+		storage.assertAssignmentCurrent(context);
+		await logoutAgentTarget(storage, serverUrl, target, pretty, context);
 	} finally {
 		release();
 	}
@@ -92,6 +93,7 @@ async function logoutAgentTarget(
 	serverUrl: string,
 	target: ReturnType<typeof resolveAgentTarget>,
 	pretty: boolean,
+	context?: { key: string; revision: string | null },
 ): Promise<void> {
 	if (target.kind === "agent-session" && storage.getProvisioning(target.key, serverUrl)) {
 		await logoutProvisioning(storage, serverUrl, target.key, pretty);
@@ -116,15 +118,13 @@ async function logoutAgentTarget(
 		return;
 	}
 
-	let remoteRevocation: RemoteRevocation;
+	const remoteRevocation = await revokeRemote(storage, binding.agentId, () =>
+		storage.assertAssignmentCurrent(context),
+	);
 	try {
-		remoteRevocation = await revokeRemote(storage, binding.agentId);
+		await storage.deleteAgentConnection(binding.agentId);
 	} finally {
-		try {
-			await storage.deleteAgentConnection(binding.agentId);
-		} finally {
-			storage.deleteBinding(target, serverUrl, binding.agentId);
-		}
+		storage.deleteBinding(target, serverUrl, binding.agentId);
 	}
 
 	const data = {

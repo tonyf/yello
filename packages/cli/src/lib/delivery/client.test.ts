@@ -65,6 +65,12 @@ test("new source after initialized is accepted and EOF is a retryable disconnect
 	await expect(stream.next()).rejects.toMatchObject({ code: "delivery_disconnected", disposition: "retry" });
 });
 
+test("an identical repeated source is accepted", async () => {
+	const events: DeliveryStreamEvent[] = [hello, source, initialized, source, { type: "batch", batch: batch() }];
+	const stream = client(() => streamResponse(events)).subscribe({ ...request, checkpoints: [] });
+	for (const event of events) expect((await stream.next()).value).toEqual(event);
+});
+
 test.each([
 	["missing hello", [initialized]],
 	["duplicate hello", [hello, hello]],
@@ -72,6 +78,15 @@ test.each([
 	["batch before initialized", [hello, source, { type: "batch", batch: batch() }]],
 	["duplicate initialized", [hello, initialized, initialized]],
 	["batch without source", [hello, initialized, { type: "batch", batch: batch() }]],
+	[
+		"conflicting duplicate source",
+		[
+			hello,
+			source,
+			{ type: "source", source: { ...source.source, position: `${source.source.position}9` } },
+			initialized,
+		],
+	],
 	[
 		"end differs from start plus one",
 		[hello, source, initialized, { type: "batch", batch: { ...batch(), end: "2" } }],

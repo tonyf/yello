@@ -253,7 +253,14 @@ class StreamValidator {
 		initialized: ["source", "batch", "heartbeat"],
 	};
 	private stage: "hello" | "sources" | "initialized" = "hello";
-	private readonly known = new Set<string>();
+	private readonly known = new Map<string, DeliveryCursor>();
+	// A repeated source must restate the same cursor; readers act on the first one.
+	private source(cursor: DeliveryCursor) {
+		const seen = this.known.get(cursor.chatId);
+		if (seen && (seen.generation !== cursor.generation || seen.position !== cursor.position))
+			throw new DeliveryFailure("Conflicting duplicate source.", "stream_contract_violation", "stop");
+		this.known.set(cursor.chatId, cursor);
+	}
 	accept(frame: unknown): DeliveryStreamEvent {
 		const parsed = DeliveryStreamEvent.safeParse(frame);
 		if (!parsed.success) throw new DeliveryFailure("Invalid delivery event.", "stream_contract_violation", "stop");
@@ -281,7 +288,7 @@ class StreamValidator {
 				this.stage = "sources";
 				break;
 			case "source":
-				this.known.add(event.source.chatId);
+				this.source(event.source);
 				break;
 			case "initialized":
 				this.stage = "initialized";

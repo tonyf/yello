@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ZodError } from "zod";
 import { CliError } from "@/lib/json-output";
+import { CLI_LIBC } from "../version";
 import { OUTPUT_RESERVE_MS, SCHEMA_VERSION, TICK_BUSY_MS } from "./constants";
 import { DeliveryFailure } from "./errors";
 
@@ -119,14 +120,31 @@ CREATE INDEX binding_context ON claude_binding(context_key);
 CREATE INDEX continuation_receipt ON continuation(last_receiver_id,last_batch_id);
 `;
 
-// The musl executables run where the glibc soname does not exist; the loader path identifies musl.
-const MUSL_MACHINE = process.arch === "arm64" ? "aarch64" : "x86_64";
-const LIBC_PATH =
+// A release bakes its libc: a musl executable must never load glibc, and a glibc host may also carry
+// musl. Source runs try the glibc soname first and fall back to musl, which covers Alpine.
+const MUSL_LIBC = `libc.musl-${process.arch === "arm64" ? "aarch64" : "x86_64"}.so.1`;
+const LIBC_CANDIDATES =
 	process.platform === "darwin"
-		? "/usr/lib/libSystem.B.dylib"
-		: existsSync(`/lib/ld-musl-${MUSL_MACHINE}.so.1`)
-			? `libc.musl-${MUSL_MACHINE}.so.1`
-			: "libc.so.6";
+		? ["/usr/lib/libSystem.B.dylib"]
+		: CLI_LIBC === "musl"
+			? [MUSL_LIBC]
+			: ["libc.so.6", MUSL_LIBC];
+const FLOCK = { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } } as const;
+function loadFlock() {
+	let failure: unknown;
+	for (const path of LIBC_CANDIDATES) {
+		try {
+			return dlopen(path, FLOCK);
+		} catch (error) {
+			failure = error;
+		}
+	}
+	throw new DeliveryFailure(
+		failure instanceof Error ? failure.message : "No libc provides flock.",
+		"journal_unavailable",
+		"stop",
+	);
+}
 
 // Only this module owns a SQLite handle. Journal table groups receive deadline-bound statements.
 export interface JournalTransaction {
@@ -193,7 +211,7 @@ export class DeliveryDatabase {
 			exclusive ? "stop" : "retry",
 		);
 		if (deadline - performance.now() <= OUTPUT_RESERVE_MS) throw locked;
-		const libc = dlopen(LIBC_PATH, { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
+		const libc = loadFlock();
 		let fd: number | null = null;
 		try {
 			mkdirSync(directory, { recursive: true, mode: 0o700 });

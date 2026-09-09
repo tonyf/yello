@@ -4,3 +4,4 @@ declare module "*.md" {
 }
 
 declare const YELLO_DISTRIBUTION: "npm" | "standalone" | undefined;
+declare const YELLO_LIBC: "glibc" | "musl" | undefined;

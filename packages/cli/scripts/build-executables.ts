@@ -105,6 +105,7 @@ for (const target of selected) {
 		define: {
 			"process.env.NODE_ENV": JSON.stringify("production"),
 			YELLO_DISTRIBUTION: JSON.stringify("standalone"),
+			YELLO_LIBC: JSON.stringify(target.bunTarget.endsWith("-musl") ? "musl" : "glibc"),
 		},
 	});
 	if (!result.success) {

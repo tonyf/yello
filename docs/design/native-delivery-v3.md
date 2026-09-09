@@ -175,8 +175,10 @@ each statement inside a callback, diagnostic writes) first sets `busy_timeout = 
 Before touching SQLite, `open` acquires a **shared** advisory lock on `journal.lock` (libc `flock`
 through `bun:ffi`, macOS and Linux; `process-identity.ts` already uses `bun:ffi`) bounded by the
 deadline (`journal_busy` on timeout) and holds it until the handle closes. The library is
-`libSystem.B.dylib` on macOS, `libc.musl-<machine>.so.1` when the musl loader
-`/lib/ld-musl-<machine>.so.1` exists, and `libc.so.6` otherwise. On `win32` a read-mode open sees an
+`libSystem.B.dylib` on macOS; release executables bake their libc (`YELLO_LIBC`, from the compile
+target), so musl builds load `libc.musl-<machine>.so.1` and never glibc; other runs try `libc.so.6`
+first and fall back to the musl soname, which covers source runs on Alpine. No library loads →
+`journal_unavailable`. On `win32` a read-mode open sees an
 absent journal without taking the lock, so implicit assignment lookups and status commands work
 there; a write-mode open fails with `native_platform_unsupported`. `reset` (§14) acquires the
 **exclusive** lock; while it holds it no other open can proceed, so a deleted journal is never written
@@ -362,7 +364,9 @@ chatId? }`; SSE error events are `{ code, message, retryable, chatId? }`.
   `event:` ≠ `type`, is `stream_contract_violation`.
 - Order: exactly one `hello` first; `source*`; exactly one `initialized`; afterwards `source`,
   `batch`, `heartbeat`. `error` is terminal at any stage. A `batch` for a chat with no `source` in
-  this subscription is `stream_contract_violation`. EOF without `error` is `delivery_disconnected`.
+  this subscription is `stream_contract_violation`, and so is a repeated `source` for a chat whose
+  generation or position differs from the first (readers act on the first). EOF without `error` is
+  `delivery_disconnected`.
 - HTTP: structured body `error` always wins over the status fallback. 401 → `delivery_unauthorized`;
   403 → `delivery_forbidden`; 409/410 → `delivery_forbidden`; 422 → `delivery_capacity_exceeded`;
   408/425/429/5xx → `delivery_unavailable` (retry; `Retry-After` seconds or HTTP-date, capped at

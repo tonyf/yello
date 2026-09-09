@@ -258,6 +258,36 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		expect(await currentReservation("owner")).toBeNull();
 	});
 
+	test.each([
+		"signup",
+		"update",
+	])("%s verification outages preserve the auth response and reservation expiry", async (kind) => {
+		const reservation = await reserveUsername("tonyf", "owner");
+		const tokenExpiry = send("PEXPIRETIME", ["username-reservation:token:owner"]);
+		const body = kind === "signup" ? { user: { id: "new" } } : { status: true };
+		const response = Response.json(body, { headers: { "Set-Cookie": "session=committed; HttpOnly" } });
+		mocks.findClaim.mockRejectedValue(new Error("Database unavailable"));
+		const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const result = await withUsernameClaim(
+				"tonyf",
+				async () => response,
+				"owner",
+				kind === "update" ? "existing" : undefined,
+			);
+			expect(result).toBe(response);
+			expect(result.status).toBe(200);
+			expect(result.headers.get("Set-Cookie")).toBe("session=committed; HttpOnly");
+			expect(await result.json()).toEqual(body);
+			expect(mocks.findClaim).toHaveBeenCalledOnce();
+			expect(await currentReservation("owner")).toEqual(reservation);
+				expect(send("PEXPIRETIME", ["username-reservation:handle:tonyf"])).toBe(reservation.expiresAt);
+			expect(send("PEXPIRETIME", ["username-reservation:token:owner"])).toBe(tokenExpiry);
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
 	test("cleanup outages preserve committed responses and their cookies", async () => {
 		const redis = mocks.redis as {
 			send: (command: string, args: string[]) => Promise<unknown>;

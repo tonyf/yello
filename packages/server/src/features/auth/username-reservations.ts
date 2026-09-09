@@ -91,11 +91,17 @@ async function persistedUsernameClaim(response: Response, username: string, expe
 		.catch(() => null);
 	const userId = expectedUserId ?? result?.user?.id;
 	if (typeof userId !== "string") return false;
-	const owner = await db.query.user.findFirst({
-		where: { id: { eq: userId }, username: { eq: username } },
-		columns: { id: true },
-	});
-	return !!owner;
+	try {
+		const owner = await db.query.user.findFirst({
+			where: { id: { eq: userId }, username: { eq: username } },
+			columns: { id: true },
+		});
+		return !!owner;
+	} catch {
+		// Auth may have committed already. Keep its response and the original reservation.
+		console.warn("[username-reservations] Claim verification failed; preserving reservation");
+		return false;
+	}
 }
 
 /** Hold the same Redis key through the database write, including failed auth requests. */

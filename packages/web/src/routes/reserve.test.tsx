@@ -64,14 +64,41 @@ test("changing the name immediately invalidates an earlier availability result",
 test("reservation conflict stays on the landing page with an actionable error", async () => {
 	mocks.request
 		.mockResolvedValueOnce({ username: "tonyf", available: true })
-		.mockRejectedValueOnce(new Error("That username is no longer available. Try another."));
+		.mockRejectedValueOnce(new ReservationError("That username is no longer available. Try another.", 409));
 	render(<ReserveUsernamePage />);
 	const user = userEvent.setup();
 	await user.type(screen.getByLabelText("Username"), "tonyf");
 	await waitFor(() => expect(screen.getByRole("button", { name: "Reserve" })).toBeEnabled());
 	await user.click(screen.getByRole("button", { name: "Reserve" }));
 	expect(await screen.findByRole("alert")).toHaveTextContent("no longer available");
+	expect(screen.getByRole("button", { name: "Reserve" })).toBeDisabled();
 	expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+test.each([
+	["network failure", new TypeError("Failed to fetch")],
+	["service outage", new ReservationError("Try again shortly.", 503)],
+	["rate limit", new ReservationError("Try again shortly.", 429)],
+])("reservation can be retried after a %s without editing the username", async (_kind, failure) => {
+	mocks.request
+		.mockResolvedValueOnce({ username: "tonyf", available: true })
+		.mockRejectedValueOnce(failure)
+		.mockResolvedValueOnce({ username: "tonyf" });
+	render(<ReserveUsernamePage />);
+	const user = userEvent.setup();
+	await user.type(screen.getByLabelText("Username"), "tonyf");
+	const reserve = screen.getByRole("button", { name: "Reserve" });
+	await waitFor(() => expect(reserve).toBeEnabled());
+
+	await user.click(reserve);
+	expect(await screen.findByRole("alert")).toHaveTextContent(failure.message);
+	expect(reserve).toBeEnabled();
+	expect(mocks.navigate).not.toHaveBeenCalled();
+
+	await user.click(reserve);
+	expect(mocks.request).toHaveBeenNthCalledWith(3, "", { username: "tonyf" });
+	expect(mocks.navigate).toHaveBeenCalledWith({ to: "/reserve/signup" });
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 test("restores the reservation, focuses name, and sends only signup credentials", async () => {

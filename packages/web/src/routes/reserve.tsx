@@ -78,7 +78,8 @@ export function ReserveUsernamePage() {
 			await navigate({ to: "/reserve/signup" });
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "Couldn't reserve your username. Try again.");
-			setAvailability(null);
+			// Only a conflict invalidates availability; transient failures must allow a retry.
+			if (reason instanceof ReservationError && reason.status === 409) setAvailability(null);
 			setActiveReservation(reason instanceof ReservationError && reason.code === "ACTIVE_RESERVATION");
 		} finally {
 			setPending(false);

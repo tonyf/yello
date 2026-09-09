@@ -1,4 +1,5 @@
 import { logger, serializeError } from "@server/infra/logger";
+import { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
 import type { ErrorHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -6,7 +7,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { timeout } from "hono/timeout";
 import type { AppEnv } from "./types";
 
-export const API_BODY_LIMIT_BYTES = 256 * 1024;
+export { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
 export const AVATAR_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 
 function isAvatarUpload(method: string, path: string) {

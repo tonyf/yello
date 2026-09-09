@@ -2,9 +2,11 @@ import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
+import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
+import type { DeliveryCoordinator } from "./coordinator";
 import { fakeCodexServer } from "./fixtures/fake-codex-server";
-import { currentCliCommand, runNativeDelivery } from "./runner";
+import { currentCliCommand, receive, runNativeDelivery } from "./runner";
 
 test("native commands execute the original source entrypoint with quoted paths", async () => {
 	const root = mkdtempSync("/tmp/yello-command-");
@@ -94,3 +96,35 @@ for (const event of ["thread/closed", "thread/archived"] as const) {
 		}
 	});
 }
+
+test("delivery reconnects honor Retry-After, back off failures, and reset after progress", async () => {
+	const abort = new AbortController();
+	const waits: number[] = [];
+	let attempts = 0;
+	const runtime = {
+		api: {
+			async *stream() {
+				attempts++;
+				if (attempts === 1) throw new CliError("Rate limited", "http_429", 429, undefined, undefined, 7);
+				if (attempts === 3) yield { entry: {} };
+				throw new TypeError("temporary disconnect");
+			},
+		},
+	} as unknown as AgentRuntime;
+	const coordinator = {
+		blocked: false,
+		inspection: { peer: { agentId: "peer", generation: "generation" } },
+		nextReadPosition: "0",
+		accept: () => true,
+	} as unknown as DeliveryCoordinator;
+	await receive(runtime, coordinator, abort.signal, async (ms) => {
+		waits.push(ms);
+		if (waits.length === 4) abort.abort();
+	});
+	expect(waits[0]).toBeGreaterThanOrEqual(7000);
+	expect(waits[1]).toBeGreaterThanOrEqual(2000);
+	expect(waits[2]).toBeGreaterThanOrEqual(1000);
+	expect(waits[2]).toBeLessThan(2000);
+	expect(waits[3]).toBeGreaterThanOrEqual(2000);
+	expect(attempts).toBe(4);
+});

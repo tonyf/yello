@@ -193,6 +193,19 @@ export class YelloApi {
 			),
 		);
 	}
+	async checkWriter(
+		chatId: string,
+		input: Pick<AppendOperation, "ownerId" | "fencingToken" | "generation">,
+		signal?: AbortSignal,
+	) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"].delivery.owner.check.$post(
+				{ param: { chatId }, json: input },
+				{ ...this.options("chats:send"), init: { signal } },
+			),
+		);
+	}
+
 	async appendOperation(chatId: string, input: AppendOperation) {
 		// Never automatically retry or retarget an uncertain append.
 		return parseResponse(
@@ -392,7 +405,10 @@ export function isTransientError(error: unknown): boolean {
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
 	if (!value) return undefined;
-	if (/^\d+$/.test(value)) return Number(value);
+	if (/^\d+$/.test(value)) {
+		const seconds = Number(value);
+		return Number.isSafeInteger(seconds) ? seconds : undefined;
+	}
 	const date = Date.parse(value);
 	return Number.isNaN(date) ? undefined : Math.max(0, Math.ceil((date - now) / 1000));
 }

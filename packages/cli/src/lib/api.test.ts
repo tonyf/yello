@@ -78,6 +78,7 @@ describe("agent API client", () => {
 		expect(parseRetryAfter("7", 0)).toBe(7);
 		expect(parseRetryAfter("Thu, 01 Jan 1970 00:00:09 GMT", 1_000)).toBe(8);
 		expect(parseRetryAfter("invalid", 0)).toBeUndefined();
+		expect(parseRetryAfter("9".repeat(400), 0)).toBeUndefined();
 		expect(isTransientError(new CliError("busy", "http_429", 429))).toBe(true);
 		expect(isTransientError(new CliError("bad", "http_400", 400))).toBe(false);
 	});

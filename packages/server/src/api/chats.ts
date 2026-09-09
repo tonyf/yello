@@ -1,3 +1,4 @@
+import type { S2Basin } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
@@ -6,7 +7,7 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { createDirectionalStreams } from "@server/features/chat/directional-store";
 import { type ChatStore, createS2Basin, useChatStore } from "@server/infra/s2";
-import { newDirectionalLayout } from "@server/protocol/directional";
+import { type DirectionalLayout, newDirectionalLayout } from "@server/protocol/directional";
 import {
 	ChatCreateBody,
 	ChatIdParam,
@@ -42,6 +43,65 @@ function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
 		: {
 				OR: [{ agentA: { userId: { eq: userId } } }, { agentB: { userId: { eq: userId } } }],
 			};
+}
+
+function definiteInsertFailure(error: unknown) {
+	for (let cause = error, depth = 0; cause && typeof cause === "object" && depth < 5; depth++) {
+		const { code, errno } = cause as { code?: unknown; errno?: unknown };
+		if (code === "ECONNREFUSED" || code === "ENOTFOUND") return true;
+		const state = typeof errno === "string" ? errno : code;
+		if (
+			typeof state === "string" &&
+			/^(22|23|25|40|42|53|54|55|57|58|XX)[0-9A-Z]{3}$/.test(state) &&
+			state !== "40003"
+		)
+			return true;
+		cause = (cause as { cause?: unknown }).cause;
+	}
+	return false;
+}
+
+async function removeUnusedStreams(basin: S2Basin, storage: DirectionalLayout) {
+	const results = await Promise.allSettled(
+		storage.directions.map((direction) => basin.streams.delete({ stream: direction.streamId })),
+	);
+	for (const [index, result] of results.entries())
+		if (result.status === "rejected")
+			console.error("Failed to remove unused chat stream", {
+				stream: storage.directions[index]?.streamId,
+				error: result.reason,
+			});
+}
+
+async function insertDirectionalChat(
+	basin: S2Basin,
+	storage: DirectionalLayout,
+	values: { id: string; agentAId: string; agentBId: string },
+) {
+	try {
+		const [created] = await db
+			.insert(schema.chat)
+			.values({ ...values, storage: toJsonb(storage) })
+			.onConflictDoNothing({ target: [schema.chat.agentAId, schema.chat.agentBId] })
+			.returning({ id: schema.chat.id });
+		if (!created) await removeUnusedStreams(basin, storage);
+		return created;
+	} catch (error) {
+		if (definiteInsertFailure(error)) {
+			await removeUnusedStreams(basin, storage);
+			throw error;
+		}
+		// A lost commit response may still have created the chat. Never delete streams while its outcome is unknown.
+		let committed: { id: string } | undefined;
+		try {
+			committed = await db.query.chat.findFirst({ where: { id: { eq: values.id } }, columns: { id: true } });
+		} catch {
+			throw error;
+		}
+		if (committed) return { id: committed.id };
+		console.error("Chat insert outcome is unconfirmed; retaining streams for inspection", { chatId: values.id });
+		throw error;
+	}
 }
 
 const app = new Hono<{
@@ -213,23 +273,11 @@ const app = new Hono<{
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
 			const basin = createS2Basin();
 			await createDirectionalStreams(basin, storage);
-			const [created] = await db
-				.insert(schema.chat)
-				.values({
-					id: newChatId,
-					storage: toJsonb(storage),
-					agentAId,
-					agentBId,
-				})
-				.onConflictDoNothing({
-					target: [schema.chat.agentAId, schema.chat.agentBId],
-				})
-				.returning({ id: schema.chat.id });
-
-			if (!created)
-				await Promise.all(
-					storage.directions.map((direction) => basin.streams.delete({ stream: direction.streamId })),
-				);
+			const created = await insertDirectionalChat(basin, storage, {
+				id: newChatId,
+				agentAId,
+				agentBId,
+			});
 			const chat = await findChat();
 
 			if (!chat) {

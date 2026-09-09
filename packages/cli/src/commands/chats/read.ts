@@ -1,6 +1,6 @@
 import { define } from "gunshi";
 import { isTransientError } from "@/lib/api";
-import { printSuccess } from "@/lib/json-output";
+import { printLine, success } from "@/lib/json-output";
 import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
 export default define({
 	name: "read",
@@ -15,11 +15,11 @@ export default define({
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) => {
 			let page = await runtime.api.messages(values.chat, values.cursor, values.limit, values["from-agent"]);
-			printSuccess("chats.read", page);
+			await printLine(success("chats.read", page));
 			if (!values.follow) return;
 			while (page.hasMore) {
 				page = await runtime.api.messages(values.chat, page.cursor, values.limit, values["from-agent"]);
-				printSuccess("chats.read", page);
+				await printLine(success("chats.read", page));
 			}
 			await follow(runtime, values.chat, page.liveCursor, values["from-agent"]);
 		}),
@@ -39,8 +39,8 @@ async function follow(runtime: AgentRuntime, chatId: string, initialCursor: stri
 					{ cursor, fromAgentId: fromAgentId },
 					controller.signal,
 				)) {
+					if (event.entry.record?.type === "chat.message") await printLine(success("chats.read", event));
 					cursor = event.cursor;
-					if (event.entry.record?.type === "chat.message") printSuccess("chats.read", event);
 				}
 			} catch (error) {
 				if (controller.signal.aborted) break;

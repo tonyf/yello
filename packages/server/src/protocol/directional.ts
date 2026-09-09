@@ -49,24 +49,22 @@ export type PositionedRecord = {
 	timestamp: string;
 	record: DirectionalRecord | null;
 };
-export const AppendOperation = z
-	.strictObject({
-		generation: z.uuid(),
-		ownerId: z.uuid(),
-		fencingToken: z.uuid(),
-		expectedPosition: Position,
-		operationId: z.uuid(),
-		message: z.strictObject({ content: z.string().trim().min(1).max(262144), clientMessageId: z.uuid() }).optional(),
-		receipt: Receipt.omit({
-			v: true,
-			type: true,
-			chatId: true,
-			authorAgentId: true,
-			operationId: true,
-			recordIndex: true,
-		}).optional(),
-	})
-	.refine((v) => v.message || v.receipt, "Empty append");
+export { API_BODY_LIMIT_BYTES } from "./limits";
+export const WriterProof = z.strictObject({ generation: z.uuid(), ownerId: z.uuid(), fencingToken: z.uuid() });
+export type WriterProof = z.infer<typeof WriterProof>;
+export const AppendOperation = WriterProof.extend({
+	expectedPosition: Position,
+	operationId: z.uuid(),
+	message: z.strictObject({ content: z.string().trim().min(1).max(262144), clientMessageId: z.uuid() }).optional(),
+	receipt: Receipt.omit({
+		v: true,
+		type: true,
+		chatId: true,
+		authorAgentId: true,
+		operationId: true,
+		recordIndex: true,
+	}).optional(),
+}).refine((v) => v.message || v.receipt, "Empty append");
 export type AppendOperation = z.infer<typeof AppendOperation>;
 export const ConversationCursor = z.strictObject({
 	v: z.literal(2),

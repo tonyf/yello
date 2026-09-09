@@ -61,19 +61,27 @@ export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runt
 		}
 	};
 }
-function delay(ms: number, signal: AbortSignal) {
-	return new Promise<void>((resolve) => {
-		if (signal.aborted) return resolve();
-		const finish = () => {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", finish);
-			resolve();
-		};
-		const timer = setTimeout(finish, ms);
-		signal.addEventListener("abort", finish, { once: true });
-	});
+async function delay(ms: number, signal: AbortSignal) {
+	const deadline = performance.now() + ms;
+	while (!signal.aborted && performance.now() < deadline) {
+		await new Promise<void>((resolve) => {
+			const finish = () => {
+				clearTimeout(timer);
+				signal.removeEventListener("abort", finish);
+				resolve();
+			};
+			const timer = setTimeout(finish, Math.min(2147483647, Math.max(0, deadline - performance.now())));
+			signal.addEventListener("abort", finish, { once: true });
+		});
+	}
 }
-async function receiveConnection(runtime: AgentRuntime, coordinator: DeliveryCoordinator, signal: AbortSignal) {
+
+async function receiveConnection(
+	runtime: AgentRuntime,
+	coordinator: DeliveryCoordinator,
+	signal: AbortSignal,
+	progress: () => void,
+) {
 	const peer = coordinator.inspection.peer;
 	for await (const { entry } of runtime.api.stream(
 		coordinator.chatId,
@@ -87,24 +95,37 @@ async function receiveConnection(runtime: AgentRuntime, coordinator: DeliveryCoo
 	)) {
 		while (!signal.aborted && !coordinator.accept(entry)) await delay(100, signal);
 		if (signal.aborted) break;
+		progress();
 	}
 }
-async function receive(runtime: AgentRuntime, coordinator: DeliveryCoordinator, signal: AbortSignal) {
+export async function receive(
+	runtime: AgentRuntime,
+	coordinator: DeliveryCoordinator,
+	signal: AbortSignal,
+	wait = delay,
+) {
+	let failures = 0;
 	while (!signal.aborted) {
 		if (coordinator.blocked) {
 			await delay(100, signal);
 			continue;
 		}
+		let retryError: unknown;
 		try {
-			await receiveConnection(runtime, coordinator, signal);
+			await receiveConnection(runtime, coordinator, signal, () => {
+				failures = 0;
+			});
 		} catch (error) {
 			if (signal.aborted) break;
+			retryError = error;
 			if (!isTransientError(error)) {
 				coordinator.paused = true;
 				process.stderr.write(`${String(error)}\n`);
 			}
 		}
-		await delay(500 + Math.random() * 500, signal);
+		const backoff = Math.min(30000, 1000 * 2 ** Math.min(failures++, 5)) + Math.random() * 500;
+		const retryAfter = retryError instanceof CliError ? (retryError.retryAfterSeconds ?? 0) * 1000 : 0;
+		await wait(Math.max(backoff, retryAfter), signal);
 	}
 }
 async function present(coordinator: DeliveryCoordinator, signal: AbortSignal) {
@@ -195,6 +216,17 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 			(input) => {
 				assertCurrent();
 				return runtime.api.appendOperation(options.chat, input);
+			},
+			async (proof, signal) => {
+				try {
+					return await runtime.api.checkWriter(options.chat, proof, signal);
+				} catch (error) {
+					if (error instanceof CliError && error.code === "writer_fenced") {
+						process.stderr.write("Writer ownership changed; stopping native delivery.\n");
+						stop();
+					}
+					throw error;
+				}
 			},
 			adapter,
 			prefix,

@@ -1,5 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { AppendOperation, Direction, PositionedRecord, Receipt } from "@yellobook/server/directional-protocol";
+import {
+	API_BODY_LIMIT_BYTES,
+	type AppendOperation,
+	type Direction,
+	type PositionedRecord,
+	type Receipt,
+	type WriterProof,
+} from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
 import type { NativeAdapter } from "./offer";
@@ -35,6 +42,7 @@ export class DeliveryCoordinator {
 		readonly inspection: Inspection,
 		private writer: Writer,
 		private readonly append: (input: AppendOperation) => Promise<{ nextPosition: string }>,
+		private readonly validateWriter: (proof: WriterProof, signal?: AbortSignal) => Promise<unknown>,
 		private readonly adapter: NativeAdapter,
 		private readonly commandPrefix: string,
 		private readonly now = Date.now,
@@ -117,8 +125,20 @@ export class DeliveryCoordinator {
 		if (!batch || batch.attempts >= 3 || (batch.attempts && this.now() - batch.lastAttempt < 120000)) return;
 		await this.serial(async () => {
 			this.assertCurrent();
-			const options = { signal, deadline: performance.now() + 15000 };
+			const options = {
+				signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
+				deadline: performance.now() + 15000,
+			};
 			if (this.batch !== batch || this.paused || !(await this.adapter.ready(undefined, options))) return;
+			await this.validateWriter(
+				{
+					ownerId: this.writer.ownerId,
+					fencingToken: this.writer.fencingToken,
+					generation: this.inspection.own.generation,
+				},
+				options.signal,
+			);
+			options.signal.throwIfAborted();
 			this.assertCurrent();
 			batch.attempts++;
 			batch.lastAttempt = this.now();
@@ -202,6 +222,12 @@ export class DeliveryCoordinator {
 			...(content ? { message: { content, clientMessageId: operationId } } : {}),
 			...(receipt ? { receipt } : {}),
 		};
+		if (Buffer.byteLength(JSON.stringify(operation)) > API_BODY_LIMIT_BYTES)
+			throw new CliError(
+				`The encoded message and receipt exceed the ${API_BODY_LIMIT_BYTES}-byte request limit. Send a shorter message.`,
+				"message_too_large",
+				413,
+			);
 		try {
 			const result = await this.append(operation);
 			const expected = String(
@@ -211,7 +237,11 @@ export class DeliveryCoordinator {
 			this.writer.nextPosition = result.nextPosition;
 			return result;
 		} catch (error) {
-			if (error instanceof CliError && [400, 403, 422].includes(error.status ?? 0) && error.code !== "writer_fenced")
+			if (
+				error instanceof CliError &&
+				[400, 403, 413, 422].includes(error.status ?? 0) &&
+				error.code !== "writer_fenced"
+			)
 				throw error;
 			this.paused = true;
 			this.uncertain = operation;

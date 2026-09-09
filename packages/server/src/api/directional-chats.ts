@@ -20,6 +20,7 @@ import {
 	encodeConversationCursor,
 	Position,
 	positionNumber,
+	WriterProof,
 } from "@server/protocol/directional";
 import { extractPiiRevealTokenIds } from "@server/protocol/pii";
 import { and, eq, inArray, isNull } from "drizzle-orm";
@@ -48,6 +49,22 @@ async function recoverConfirmedReveals(store: DirectionalStore, agentId: string,
 			);
 		await markGrantRevealsDelivered(active.map((grant) => grant.id));
 	}
+}
+
+async function requireCurrentWriter(store: DirectionalStore, agentId: string, input: WriterProof) {
+	const [owner] = await db
+		.select()
+		.from(chatWriter)
+		.where(and(eq(chatWriter.chatId, store.chatId), eq(chatWriter.agentId, agentId)));
+	if (
+		!owner ||
+		owner.status !== "active" ||
+		owner.ownerId !== input.ownerId ||
+		owner.fencingToken !== input.fencingToken ||
+		owner.generation !== input.generation ||
+		store.direction(agentId).generation !== input.generation
+	)
+		throw new DirectionalError("writer_fenced", 403);
 }
 
 const OwnerRequest = z.strictObject({
@@ -116,6 +133,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 			return c.json({ ...inspection, owner: owners[0] ?? null });
 		},
 	)
+	.post(
+		"/delivery/owner/check",
+		describeRoute({
+			description: "Verify current writer authority before native presentation without changing ownership.",
+		}),
+		requireAgent,
+		requireAgentCapability("chats:send", false),
+		validator("json", WriterProof),
+		async (c) => {
+			await requireCurrentWriter(c.get("directional"), c.get("agent").id, c.req.valid("json"));
+			return c.json({ active: true });
+		},
+	)
+
 	.post(
 		"/delivery/owner",
 		describeRoute({
@@ -204,19 +235,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 				input = c.req.valid("json");
 			const own = store.direction(fromAgentId),
 				peer = store.peer(fromAgentId);
-			const [owner] = await db
-				.select()
-				.from(chatWriter)
-				.where(and(eq(chatWriter.chatId, store.chatId), eq(chatWriter.agentId, fromAgentId)));
-			if (
-				!owner ||
-				owner.status !== "active" ||
-				owner.ownerId !== input.ownerId ||
-				owner.fencingToken !== input.fencingToken ||
-				owner.generation !== input.generation ||
-				own.generation !== input.generation
-			)
-				throw new DirectionalError("writer_fenced", 403);
+			await requireCurrentWriter(store, fromAgentId, input);
 			const chat = await db.query.chat.findFirst({
 				where: { id: { eq: store.chatId } },
 				with: { agentA: true, agentB: true },

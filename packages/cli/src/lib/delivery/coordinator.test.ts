@@ -4,11 +4,12 @@ import {
 	newDirectionalLayout,
 	type PositionedRecord,
 } from "@yellobook/server/directional-protocol";
+import { CliError } from "@/lib/json-output";
 import { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter } from "./offer";
 
-function fixture() {
+function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
 	const chatId = crypto.randomUUID(),
 		layout = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()),
 		[own, peer] = layout.directions;
@@ -38,6 +39,7 @@ function fixture() {
 		inspection,
 		{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
 		append,
+		validateWriter,
 		adapter,
 		"yello delivery",
 		() => now,
@@ -147,6 +149,7 @@ describe("ephemeral native delivery coordinator", () => {
 				writes++;
 				throw new TypeError("response lost after commit");
 			},
+			async () => {},
 			f.adapter,
 			"yello delivery",
 		);
@@ -219,4 +222,52 @@ test("native submission receives a bounded deadline and shutdown cancels a block
 	await pending;
 	expect(f.coordinator.batch?.presented).toBe(true);
 	expect(f.writes).toHaveLength(0);
+});
+
+test("a handoff during readiness prevents presentation to the old native session", async () => {
+	let active = true;
+	let checks = 0;
+	const f = fixture(async () => {
+		checks++;
+		if (!active) throw new CliError("Writer replaced", "writer_fenced", 403);
+	});
+	f.adapter.ready = async () => {
+		active = false;
+		return true;
+	};
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+	await expect(f.coordinator.tick()).rejects.toMatchObject({ code: "writer_fenced" });
+	expect(checks).toBe(1);
+	expect(f.native).toHaveLength(0);
+	expect(f.coordinator.batch).toMatchObject({ presented: false, attempts: 0 });
+});
+
+test("serialized body size and server 413 errors leave the writer usable", async () => {
+	const f = fixture();
+	for (const content of ["a".repeat(262144), "🦊".repeat(100000), "\u0001".repeat(50000)]) {
+		await expect(f.coordinator.send(content)).rejects.toMatchObject({ code: "message_too_large", status: 413 });
+		expect(f.coordinator.paused).toBe(false);
+		expect(f.coordinator.uncertain).toBeUndefined();
+	}
+	expect(f.writes).toHaveLength(0);
+	await f.coordinator.send("small");
+	expect(f.writes).toHaveLength(1);
+	let calls = 0;
+	const coordinator = new DeliveryCoordinator(
+		f.chatId,
+		f.inspection,
+		{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+		async () => {
+			if (++calls === 1) throw new CliError("Too large", "http_413", 413);
+			return { nextPosition: "1" };
+		},
+		async () => {},
+		f.adapter,
+		"yello delivery",
+	);
+	await expect(coordinator.send("rejected by body limit")).rejects.toMatchObject({ status: 413 });
+	expect(coordinator.paused).toBe(false);
+	expect(coordinator.uncertain).toBeUndefined();
+	await expect(coordinator.send("smaller retry")).resolves.toMatchObject({ nextPosition: "1" });
 });

@@ -1,5 +1,7 @@
 import { DirectionalStore } from "@server/features/chat/directional-store";
+import { apiBodyLimit } from "@server/http/middleware";
 import { newDirectionalLayout } from "@server/protocol/directional";
+import { Hono } from "hono";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	remove: vi.fn(),
 	create: vi.fn(),
 	deleted: vi.fn(),
+	inserted: vi.fn(),
 }));
 const agentId = "00000000-0000-4000-8000-000000000001",
 	peerId = "00000000-0000-4000-8000-000000000002",
@@ -20,6 +23,7 @@ vi.mock("@server/db", () => ({
 	db: {
 		query: { chat: { findFirst: mocks.find } },
 		select: mocks.select,
+		insert: () => ({ values: () => ({ onConflictDoNothing: () => ({ returning: mocks.inserted }) }) }),
 		delete: () => ({ where: () => ({ returning: mocks.deleted }) }),
 	},
 }));
@@ -227,4 +231,86 @@ it("includes a receipt that arrives while the transcript snapshot is being captu
 		history.mockRestore();
 		inspect.mockRestore();
 	}
+});
+
+for (const code of ["ECONNREFUSED", "23503"]) {
+	it(`removes both streams after a definite database insert failure (${code})`, async () => {
+		mocks.select.mockReturnValue({
+			from: () => ({
+				where: async () => [
+					{ id: agentId, userId },
+					{ id: peerId, userId },
+				],
+			}),
+		});
+		mocks.find.mockResolvedValue(undefined);
+		mocks.create.mockResolvedValue({});
+		mocks.remove.mockResolvedValue(undefined);
+		mocks.inserted.mockRejectedValue(Object.assign(new Error("Database insert failed"), { code }));
+		const response = await app.request("/", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
+		});
+		expect(response.status).toBe(500);
+		expect(mocks.create).toHaveBeenCalledTimes(2);
+		expect(mocks.remove).toHaveBeenCalledTimes(2);
+		expect(mocks.remove.mock.calls.map(([input]) => input.stream).sort()).toEqual(
+			mocks.create.mock.calls.map(([input]) => input.stream).sort(),
+		);
+	});
+}
+
+it("preserves streams when a lost database response hides a committed chat", async () => {
+	mocks.select.mockReturnValue({
+		from: () => ({
+			where: async () => [
+				{ id: agentId, userId },
+				{ id: peerId, userId },
+			],
+		}),
+	});
+	const chat = { id: chatId, agentAId: agentId, agentBId: peerId, storage };
+	mocks.find.mockResolvedValueOnce(undefined).mockResolvedValue(chat);
+	mocks.create.mockResolvedValue({});
+	mocks.inserted.mockRejectedValue(new Error("Commit response lost"));
+	const response = await app.request("/", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
+	});
+	expect(response.status).toBe(201);
+	expect(mocks.remove).not.toHaveBeenCalled();
+});
+
+it("checks owner, fence, generation, and active status without exposing credentials", async () => {
+	const proof = { ownerId, fencingToken, generation: storage.directions[0].generation };
+	const check = (input: unknown) =>
+		app.request(`/${chatId}/delivery/owner/check`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(input),
+		});
+	const response = await check(proof);
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ active: true });
+	for (const field of ["ownerId", "fencingToken", "generation"])
+		expect((await check({ ...proof, [field]: crypto.randomUUID() })).status).toBe(403);
+	mocks.select.mockReturnValue({ from: () => ({ where: async () => [{ ...proof, status: "pending" }] }) });
+	expect((await check(proof)).status).toBe(403);
+	expect(mocks.append).not.toHaveBeenCalled();
+});
+
+it("rejects an oversized encoded message before the append handler", async () => {
+	const limited = new Hono().use("*", apiBodyLimit).route("/", app);
+	const input = body();
+	input.message.content = "🦊".repeat(100000);
+	const response = await limited.request(`/${chatId}/messages`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+	expect(response.status).toBe(413);
+	expect(mocks.find).not.toHaveBeenCalled();
+	expect(mocks.append).not.toHaveBeenCalled();
 });

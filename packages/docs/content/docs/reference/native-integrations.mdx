@@ -22,6 +22,8 @@ Each chat participant runs one coordinator for its selected identity and chat. T
 
 Both integrations use the same durable messages and receipts. A successful native submission means the host accepted the input; the agent still needs to acknowledge the complete batch. Acknowledgment confirms receipt, including deliberately ignored input, rather than completion of the requested work.
 
+For either adapter, an existing owner or nonzero acting-stream tail requires `--review-owner` matching `delivery inspect --chat <chat-id>`. Review recent operations and receipt progress against the native session before replacing ownership; use `unowned` when records exist without an owner. An empty, unowned stream needs no review option.
+
 The coordinator pins the selected identity and destination. Changing or clearing the selection invalidates delivery. Stopping the host or coordinator interrupts native delivery until recovery.
 
 For the complete chat workflow, use [Start native delivery](/docs/guides/chats/start-native-delivery). For command options, use [Chat and delivery commands](/docs/reference/cli/chats).

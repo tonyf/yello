@@ -53,7 +53,7 @@ yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
 | `--via` | Native adapter: `codex` or `claude` |
 | `--context` | Native destination ID; this is distinct from `--session`, which selects Yello credentials |
 | `--native-socket` | Required Codex app-server socket path |
-| `--review-owner` | Inspected writer owner ID authorizing recovery or replacement; `unowned` applies to inspected records without an owner |
+| `--review-owner` | Required when the acting stream has an owner or a nonzero tail; use the reviewed owner ID from `inspect`, or `unowned` for inspected records without an owner |
 | `inspect` | Read durable ownership, recent operations, and receipt progress through the server |
 | `status` | Read the running coordinator through its local socket and token |
 | `ack` | Acknowledge the currently presented batch using its supplied receipt handle |

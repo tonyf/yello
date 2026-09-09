@@ -166,11 +166,14 @@ async function gateAssignments(serverUrl: string, runtimeId: string) {
 		}
 	};
 	try {
+		// Every receiver row carries its context's current assignment; only the selected one is gated.
 		const receivers = journal
 			.statusInputs(deadline)
 			.filter(
-				({ assignment }) =>
-					assignment?.server_url === serverUrl && assignment.runtime_id === runtimeId && assignment.receiver_id,
+				({ assignment, receiver }) =>
+					assignment?.receiver_id === receiver.id &&
+					assignment.server_url === serverUrl &&
+					assignment.runtime_id === runtimeId,
 			)
 			.map(({ receiver }) => receiver);
 		for (const receiver of receivers) {

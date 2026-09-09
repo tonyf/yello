@@ -3027,6 +3027,12 @@ test("agent logout gates every assignment of the runtime, waits for replies, and
 	const { processIdentity } = await import("@/lib/delivery/process-identity");
 	const { SESSION_COMMAND_BUDGET_MS } = await import("@/lib/delivery/constants");
 	const database = DeliveryDatabase.open({ mode: "write", configDir });
+	// A historical receiver from an earlier identity switch carries the same runtime and is not gated.
+	storage.setIdentity("alice/second", "auth-self", serverUrl, { profileId: "profile-second", kind: "ephemeral" });
+	for (const handle of ["alice/second", "alice/test-agent"]) {
+		const use = await runCli(["agent", "use", handle, "--receive", "auto"], env);
+		expect(use.exitCode, use.stderr).toBe(0);
+	}
 	// A paused receiver still accepts replies, so its in-flight reply must block revocation too.
 	const receiverId = JSON.parse((await runCli(["agent", "status"], other)).stdout).data.receiver.id;
 	database.transaction(performance.now() + SESSION_COMMAND_BUDGET_MS, (tx) =>

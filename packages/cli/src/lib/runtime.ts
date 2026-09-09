@@ -89,14 +89,13 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello agent create`.", "not_authenticated");
 }
 
-function authorizationRecovery(binding: { kind?: string; handle?: string }, target: AgentTarget, assigned: boolean) {
+function authorizationRecovery(binding: { handle?: string }, target: AgentTarget, assigned: boolean) {
 	const handle = binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : undefined);
-	const command = binding.kind === "persistent" && handle ? `yello agent login ${handle}` : "yello agent create";
-	const selection =
-		assigned && binding.kind === "persistent" && handle
-			? ` Then run \`yello agent use ${handle}\` in the same session to select the renewed credentials.`
-			: "";
-	return `Run \`${command}\` again.${selection}`;
+	if (!handle) return "Run `yello agent create` and select its returned handle.";
+	const selection = assigned
+		? ` Then run \`yello agent use ${handle}\` in the same session to select the renewed credentials.`
+		: "";
+	return `Run \`yello agent login ${handle}\` again.${selection} If the server reports that the profile is ephemeral, run \`yello agent create\` and select its returned handle.`;
 }
 
 export async function requireAgentRuntime(

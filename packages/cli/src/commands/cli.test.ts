@@ -2554,6 +2554,15 @@ test("missing named credentials preserve the selected profile in recovery guidan
 	const state = JSON.parse(readFileSync(path, "utf8"));
 	delete state.connections["auth-worker"];
 	writeFileSync(path, JSON.stringify(state));
+	const before = readFileSync(path, "utf8");
+	const status = await runCli(["--session", "recovery", "agent", "status"], f.env);
+	expect(status.exitCode, status.stderr).toBe(0);
+	expect(JSON.parse(status.stdout).data).toMatchObject({
+		state: "selected",
+		warnings: [{ code: "missing_credentials" }],
+	});
+	expect(readFileSync(path, "utf8")).toBe(before);
+	expect(f.requests).toEqual([]);
 	const result = await runCli(["--session", "recovery", "agent", "whoami"], f.env);
 	const error = JSON.parse(result.stderr).error;
 	expect(error.code).toBe("missing_credentials");
@@ -2573,4 +2582,20 @@ test("unassigned status returns a malformed origin as a warning", async () => {
 		warnings: [{ code: "invalid_server_url" }],
 		legacyBinding: null,
 	});
+});
+
+test("expired credentials with stale ephemeral metadata suggest named recovery first", async () => {
+	const serverUrl = await fixtureServer(() => json({ error: "unauthorized" }, 401));
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	storage.assignSession("explicit:promoted", null, storage.getIdentity("alice/test-agent", serverUrl)!);
+	const result = await runCli(["--session", "promoted", "agent", "whoami"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+	});
+	const error = JSON.parse(result.stderr).error;
+	expect(error.code).toBe("auth_expired");
+	expect(error.message).toContain("yello agent login alice/test-agent");
+	expect(error.message).toContain("yello agent use alice/test-agent");
+	expect(error.message.indexOf("agent login")).toBeLessThan(error.message.indexOf("agent create"));
 });

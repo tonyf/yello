@@ -19,27 +19,14 @@ export async function selectSession(handle: string, explicitSession?: string) {
 }
 
 /** Status is local observation; it never registers an agent, switches origin, or repairs credentials. */
-export function sessionStatus(explicitSession?: string) {
+export async function sessionStatus(explicitSession?: string) {
 	const context = resolveSessionContext(explicitSession ?? standaloneSession());
 	const storage = new FileAgentStorage();
 	const assignment = storage.getAssignment(context.key);
 	const warnings: Array<{ code: string; message: string }> = [];
-	let serverUrl: string | undefined;
-	collectSelectionWarning(() => {
-		serverUrl = getServerUrl();
-	}, warnings);
-	if (!assignment?.cleared && serverUrl) {
-		const validatedServerUrl = serverUrl;
-		collectSelectionWarning(
-			() =>
-				assignedAgent(
-					{ kind: "agent-session", key: context.key, source: context.harness },
-					validatedServerUrl,
-					storage,
-				),
-			warnings,
-		);
-	}
+	const serverUrl = collectSelectionWarning(getServerUrl, warnings);
+	if (!assignment?.cleared && serverUrl) await checkLocalSelection(context, storage, serverUrl, warnings);
+
 	const legacy = !assignment && serverUrl ? storage.getSession(context.key, serverUrl) : null;
 	return {
 		context,
@@ -51,6 +38,25 @@ export function sessionStatus(explicitSession?: string) {
 	};
 }
 
+async function checkLocalSelection(
+	context: ReturnType<typeof resolveSessionContext>,
+	storage: FileAgentStorage,
+	serverUrl: string,
+	warnings: Array<{ code: string; message: string }>,
+) {
+	const selected = collectSelectionWarning(
+		() => assignedAgent({ kind: "agent-session", key: context.key, source: context.harness }, serverUrl, storage),
+		warnings,
+	);
+	const binding = selected && storage.getBinding(selected.target, serverUrl);
+	if (binding && !(await storage.getAgentConnection(binding.agentId)))
+		warnings.push({
+			code: "missing_credentials",
+			message:
+				"The selected identity's local connection credentials are unavailable. Authorize its handle, then run agent use.",
+		});
+}
+
 export function unselectSession(explicitSession?: string) {
 	const context = resolveSessionContext(explicitSession ?? standaloneSession());
 	const storage = new FileAgentStorage();
@@ -59,9 +65,9 @@ export function unselectSession(explicitSession?: string) {
 	return { context, state: "unselected", revision: cleared.revision, changed: !before?.cleared };
 }
 
-function collectSelectionWarning(resolve: () => unknown, warnings: Array<{ code: string; message: string }>) {
+function collectSelectionWarning<T>(resolve: () => T, warnings: Array<{ code: string; message: string }>) {
 	try {
-		resolve();
+		return resolve();
 	} catch (error) {
 		if (!(error instanceof CliError)) throw error;
 		warnings.push({ code: error.code, message: error.message });

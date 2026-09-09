@@ -417,7 +417,12 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	const session = details.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	f.controls.failRevoke = true;
 	const rejected = await f.run(["agent", "create", "--resume", session, "--cancel"], session);
-	expect(JSON.parse(rejected.stderr).error.code).toBe("provisioning_cleanup_failed");
+	const error = JSON.parse(rejected.stderr).error;
+	expect(error.code).toBe("provisioning_cleanup_failed");
+	expect(error.details.attemptId).toBe(session);
+	expect(error.details.recoveryCommand).toContain(`agent create --resume ${session} --cancel`);
+	expect(error.details.recoveryCommand).toContain(`YELLO_SERVER_URL=${f.serverUrl}`);
+	expect(error.message).not.toContain("retry logout");
 	expect(await f.storage.getAgentConnection(details.agentId)).not.toBeNull();
 	f.controls.failRevoke = false;
 	for (let i = 0; i < 2; i++) {

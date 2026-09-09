@@ -41,15 +41,7 @@ export default define({
 			if (values.open) openUrl(start.verificationUriComplete);
 			await waitForApproval(runtime, start);
 			runtime.assertCurrent();
-			try {
-				return print(await runtime.api.publishSelf(start.requestId));
-			} catch (error) {
-				if (error instanceof CliError && error.status && error.status < 500) throw error;
-				throw new CliError(
-					"The publication outcome is uncertain. Run agent publish again to check current visibility before requesting approval.",
-					"publication_outcome_unknown",
-				);
-			}
+			return print(await runtime.api.publishSelf(start.requestId));
 		}),
 });
 

@@ -3,6 +3,7 @@ import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/ag
 import { cancelProvisioning, provisionAssignedAgent } from "@/lib/assigned-agent";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
+import { recoveryCommand } from "@/lib/recovery-command";
 import { type AgentRuntime, getServerUrl } from "@/lib/runtime";
 
 export { type AssignedAgentResult, provisionAssignedAgent as createAssignedAgent } from "@/lib/assigned-agent";
@@ -14,6 +15,26 @@ export async function preflightAssignedAgent(runtime: AgentRuntime): Promise<voi
 		throw new CliError("Run yello login before creating worker identities.", "frictionless_agent_required");
 	if (session.user.id !== runtime.agent.userId)
 		throw new CliError("The human login must own the coordinator's identity.", "not_owned");
+}
+
+async function cancelAttempt(attemptId: string) {
+	const key = resolveSessionKey(attemptId).key;
+	const serverUrl = getServerUrl();
+	const release = acquireLoginLease(key, serverUrl);
+	try {
+		return await cancelProvisioning(new FileAgentStorage(), serverUrl, key);
+	} catch (error) {
+		if (!(error instanceof CliError) || error.code !== "provisioning_cleanup_failed") throw error;
+		const retry = recoveryCommand(["agent", "create", "--resume", attemptId, "--cancel"], serverUrl);
+		throw new CliError(
+			`Remote cleanup could not be confirmed. The attempt and credentials are preserved. Retry with: ${retry}`,
+			error.code,
+			error.status,
+			{ ...(error.details as object), attemptId, recoveryCommand: retry },
+		);
+	} finally {
+		release();
+	}
 }
 
 const createCommand = define({
@@ -41,16 +62,9 @@ $ yello agent create --name "Coordinator" --username coordinator`,
 			);
 		if (values.cancel) {
 			if (!values.resume) throw new CliError("--cancel requires --resume <attempt-id>.", "invalid_arguments");
-			const key = resolveSessionKey(values.resume).key;
-			const serverUrl = getServerUrl();
-			const release = acquireLoginLease(key, serverUrl);
-			try {
-				const result = await cancelProvisioning(new FileAgentStorage(), serverUrl, key);
-				if (values.pretty) console.log("Provisioning attempt cancelled.");
-				else printSuccess("agent.create.cancel", result);
-			} finally {
-				release();
-			}
+			const result = await cancelAttempt(values.resume);
+			if (values.pretty) console.log("Provisioning attempt cancelled.");
+			else printSuccess("agent.create.cancel", result);
 			return;
 		}
 		await provisionAssignedAgent({ ...values, session: values.resume });

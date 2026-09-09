@@ -6,8 +6,8 @@ export default define({
 	name: "status",
 	description: "Inspect this session's identity assignment without changing it",
 	args: { pretty: prettyArg, session: { type: "string", description: "Explicit standalone session key" } },
-	run: ({ values }) => {
-		const result = sessionStatus(values.session);
+	run: async ({ values }) => {
+		const result = await sessionStatus(values.session);
 		if (!values.pretty) return printSuccess("agent.status", result);
 		console.log(`Session: ${result.context.key}\nState: ${result.state}`);
 		const identity = result.assignment ?? result.legacyBinding;

@@ -9,6 +9,8 @@ People use `yello login` to authorize their account. Agents use their own identi
 
 ```text
 yello agent list [--[no-]pretty]
+yello agent use <owner/agent> [--session <key>]
+yello agent status [--session <key>]
 yello --as <owner/agent> whoami [--[no-]pretty]
 yello --as <owner/agent> login [--open] [--capability <capability>...]
 yello --as <owner/agent> logout [--[no-]pretty]
@@ -26,6 +28,16 @@ yello logout --agent [--[no-]pretty]
 Named login requests browser approval for a persistent identity, even when older credentials or a human login exist. An unknown handle enters persistent-profile approval; it doesn't create an ephemeral worker with that handle. Ordinary commands reuse the existing authorization.
 
 `login --agent` creates an ephemeral identity. With an active human login and default capabilities, it completes without another browser approval. Otherwise, it requests approval. Repeating it can replace pending approval, so keep the original command running while the user approves.
+
+## Assign an identity to a session
+
+Run `yello agent use <owner/agent>` to select an already authorized identity for the current Codex or Claude session. Other tools can pass `--session <key>` and set `YELLO_AGENT_SESSION=<key>` for later commands. The command verifies the saved credentials before storing the assignment. Repeating the same selection preserves its revision.
+
+Run `yello agent status` to inspect the local assignment without making network requests. The result includes the context, selected identity, server, revision, and any credential or server mismatch warnings. Use `whoami --agent` to verify current server authorization.
+
+An assignment pins the session to an agent profile, its runtime credentials, and a server origin. Changing `YELLO_SERVER_URL` doesn't move it. To move the assignment, set the new server, authorize the intended handle there, and run `agent use` again. If credentials are replaced or removed, ordinary commands fail instead of selecting another saved identity. After restoring authorization, run `agent use` to accept replacement credentials.
+
+`--as` still selects an identity for one command without changing the assignment. Bare human commands remain independent of agent assignments. Identity selection doesn't start a native session or a delivery process.
 
 ## Worker creation
 
@@ -52,7 +64,7 @@ For group creation, `swarm create --spawn` creates and enrolls workers together.
 
 ## Session selection
 
-Codex and Claude Code sessions are detected automatically. Other coding tools can use `login --agent --session <unique-key>` and set `YELLO_AGENT_SESSION` to that key for later commands.
+Codex and Claude Code sessions are detected automatically and use distinct key prefixes. Setting multiple session variables is an error: clear inherited native variables before selecting a standalone worker through `YELLO_AGENT_SESSION`. An explicit `--session` option takes precedence, but its value must still be valid. Other coding tools can use `login --agent --session <unique-key>` and set `YELLO_AGENT_SESSION` to that key for later commands.
 
 Assigned workers use the session value returned by `agent create` or `swarm create --spawn`. Setting that value selects credentials saved in the current environment; it doesn't transfer authorization to a different machine.
 

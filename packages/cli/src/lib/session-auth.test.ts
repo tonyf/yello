@@ -1,0 +1,99 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { type AgentConnection, generateKeypair } from "@auth/agent";
+import { FileAgentStorage } from "./agent-storage";
+import { assignedAgent } from "./session-auth";
+
+const roots: string[] = [];
+afterEach(() => {
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+const origin = "https://test.example";
+const context = { kind: "agent-session" as const, key: "codex:one", source: "codex" };
+async function fixture() {
+	const root = mkdtempSync("/tmp/yello-session-test-");
+	roots.push(root);
+	const storage = new FileAgentStorage(join(root, "state.json"));
+	for (const id of ["one", "two"]) {
+		const connection: AgentConnection = {
+			agentId: id,
+			hostId: "host",
+			providerName: "Yello",
+			issuer: `${origin}/api/auth`,
+			mode: "delegated",
+			agentKeypair: await generateKeypair(),
+			capabilityGrants: [],
+			createdAt: Date.now(),
+		};
+		await storage.setAgentConnection(id, connection);
+		storage.setIdentity(`alice/${id}`, id, origin, { profileId: `profile-${id}` });
+	}
+	return { storage, one: storage.getIdentity("alice/one", origin)!, two: storage.getIdentity("alice/two", origin)! };
+}
+
+test("selection survives reopening and does not follow a changed server or lost credentials", async () => {
+	const { storage, one } = await fixture();
+	const assignment = storage.assignSession(context.key, null, one);
+	const reopened = new FileAgentStorage(storage.file);
+	expect(reopened.getAssignment(context.key)).toEqual(assignment);
+	expect(assignedAgent(context, origin, reopened).target.key).toBe("identity:alice/one");
+	expect(() => assignedAgent(context, "https://other.example", reopened)).toThrow("This session is assigned");
+	await storage.deleteAgentConnection("one");
+	storage.setSession(context.key, "two", origin);
+	expect(() => assignedAgent(context, origin, reopened)).toThrow("credentials are unavailable");
+	expect(assignedAgent(context, origin, reopened, true).target.key).toBe("identity:alice/one");
+});
+
+test("assignment CAS and runtime guards reject concurrent switches including switch-away-and-back", async () => {
+	const { storage, one, two } = await fixture();
+	const first = storage.assignSession(context.key, null, one);
+	const selected = assignedAgent(context, origin, storage);
+	const second = storage.assignSession(context.key, first.revision, two);
+	expect(() => storage.assignSession(context.key, first.revision, one)).toThrow("assignment changed");
+	storage.assignSession(context.key, second.revision, one);
+	expect(() => storage.assertSelectionCurrent(selected.target, origin, one, selected.context)).toThrow(
+		"assignment changed",
+	);
+});
+
+test("reselecting the same identity preserves its revision but rotated credentials require explicit selection", async () => {
+	const { storage, one } = await fixture();
+	const first = storage.assignSession(context.key, null, one);
+	expect(storage.assignSession(context.key, first.revision, one).revision).toBe(first.revision);
+	storage.setIdentity("alice/one", "two", origin, { profileId: one.profileId });
+	expect(() => assignedAgent(context, origin, storage)).toThrow("different credentials");
+	expect(() => assignedAgent(context, origin, storage, true)).toThrow("different credentials");
+	expect(() => storage.assignSession(context.key, first.revision, one)).toThrow("Selected credentials changed");
+	const rotated = storage.getIdentity("alice/one", origin)!;
+	storage.assignSession(context.key, first.revision, rotated);
+	expect(assignedAgent(context, origin, storage).target.key).toBe("identity:alice/one");
+});
+
+test("explicit identities do not inherit a session assignment or its origin", async () => {
+	const { storage, one } = await fixture();
+	storage.assignSession(context.key, null, one);
+	const target = {
+		kind: "named-agent" as const,
+		key: "identity:alice/two",
+		source: "identity" as const,
+		selected: { owner: "alice", username: "two", handle: "alice/two" },
+	};
+	expect(assignedAgent(target, "https://other.example", storage)).toEqual({ target, context: undefined });
+});
+
+test("unassigned runtime guard detects assignment creation and credential replacement", async () => {
+	const { storage, one } = await fixture();
+	storage.setSession(context.key, "one", origin);
+	const binding = storage.getBinding(context, origin)!;
+	const selected = assignedAgent(context, origin, storage);
+	storage.setSession(context.key, "one", origin);
+	expect(() => storage.assertSelectionCurrent(context, origin, binding, selected.context)).toThrow(
+		"Selected credentials changed",
+	);
+	const latest = storage.getBinding(context, origin)!;
+	storage.assignSession(context.key, null, one);
+	expect(() => storage.assertSelectionCurrent(context, origin, latest, selected.context)).toThrow(
+		"assignment changed",
+	);
+});

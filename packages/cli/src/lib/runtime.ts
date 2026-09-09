@@ -8,6 +8,7 @@ import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAg
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { assignedAgent } from "./session-auth";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
 
@@ -34,6 +35,7 @@ export type AgentRuntime = {
 	api: YelloApi;
 	authAgentId: string;
 	agent: AgentSelf;
+	assertCurrent(): void;
 };
 
 export type AgentAuthCallbacks = {
@@ -86,10 +88,13 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 }
 
-export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
+export async function requireAgentRuntime(
+	callbacks: AgentAuthCallbacks = {},
+	explicitTarget?: AgentTarget,
+): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget();
+	const { target, context } = assignedAgent(explicitTarget ?? resolveAgentTarget(), serverUrl, storage);
 	const binding = requireSavedBinding(storage, serverUrl, target);
 
 	const connection = await storage.getAgentConnection(binding.agentId);
@@ -120,6 +125,7 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 
 	try {
 		assertSavedAgentIdentity(target, binding, agent);
+		storage.assertSelectionCurrent(target, serverUrl, binding, context);
 		storage.refreshIdentity(target, serverUrl, binding, {
 			handle: agent.handle,
 			name: agent.name,
@@ -131,13 +137,26 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		throw error;
 	}
 
+	const currentTarget: AgentTarget =
+		target.kind === "named-agent"
+			? { ...target, key: `identity:${agent.handle}`, selected: parseAgentHandle(agent.handle) }
+			: target;
 	return {
 		serverUrl,
 		auth,
 		api,
 		authAgentId: binding.agentId,
 		agent,
+		assertCurrent: () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context),
 	};
+}
+
+export async function requireNamedAgentRuntime(handle: string): Promise<AgentRuntime> {
+	const selected = parseAgentHandle(handle);
+	return requireAgentRuntime(
+		{},
+		{ kind: "named-agent", key: `identity:${selected.handle}`, source: "identity", selected },
+	);
 }
 
 /** Run one authenticated operation and always release the Agent Auth client. */
@@ -147,6 +166,7 @@ export async function withAgentRuntime<T>(
 ): Promise<T> {
 	const runtime = await requireAgentRuntime(callbacks);
 	try {
+		runtime.assertCurrent();
 		return await operation(runtime);
 	} finally {
 		runtime.auth.destroy();

@@ -14,6 +14,7 @@ import { type AgentTarget, assertSavedAgentIdentity, resolveAgentTarget, resolve
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
+import { assignedAgent } from "@/lib/session-auth";
 
 const defaultCapabilities = new Set<string>(WORKFLOW_CAPABILITIES);
 
@@ -579,9 +580,11 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	}
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget(
-		options.sessionOverride ?? normalizedFlags.session,
-		options.enforceSelectedAgent ?? true,
+	const { target } = assignedAgent(
+		resolveAgentTarget(options.sessionOverride ?? normalizedFlags.session, options.enforceSelectedAgent ?? true),
+		serverUrl,
+		storage,
+		true,
 	);
 	normalizedFlags = namedLoginFlags(normalizedFlags, target, storage, serverUrl);
 	const context: LoginContext = {

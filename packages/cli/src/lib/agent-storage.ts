@@ -22,8 +22,9 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { resolveSessionContext, type SessionAssignment } from "./session-context";
 
-type SessionBinding = {
+export type SessionBinding = {
 	assignmentRevision?: string;
 	agentId: string;
 	serverUrl: string;
@@ -55,6 +56,7 @@ export type ProvisioningAttempt = {
 
 type AgentState = {
 	version: 2;
+	assignments: Record<string, SessionAssignment>;
 	host: HostIdentity | null;
 	connections: Record<string, AgentConnection>;
 	providers: Record<string, ProviderConfig>;
@@ -67,6 +69,7 @@ type AgentState = {
 function emptyState(): AgentState {
 	return {
 		version: 2,
+		assignments: {},
 		host: null,
 		connections: {},
 		providers: {},
@@ -90,14 +93,15 @@ export function hasLegacyCredentials(): boolean {
 }
 
 export function resolveSessionKey(explicit?: string): { key: string; source: string } {
-	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
-	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
-	if (process.env.CODEX_THREAD_ID?.trim())
-		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
-	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
-		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
+	try {
+		const context = resolveSessionContext(explicit);
+		return { key: context.key, source: context.harness === "standalone" ? context.source : context.harness };
+	} catch (error) {
+		// Preserve the existing unassigned provisioning workflow, never an implicit agent-use assignment.
+		if (error instanceof CliError && error.code === "session_context_required")
+			return { key: "default", source: "default" };
+		throw error;
 	}
-	return { key: "default", source: "default" };
 }
 
 /** Stable, collision-safe index for one harness identity at one server origin. */
@@ -331,6 +335,68 @@ export class FileAgentStorage implements Storage {
 		return Object.values(this.read().providers);
 	}
 
+	getAssignment(contextKey: string): SessionAssignment | null {
+		return this.read().assignments[contextKey] ?? null;
+	}
+
+	/** Commit identity selection atomically with credential and assignment revision checks. */
+	assignSession(contextKey: string, expectedRevision: string | null, identity: IdentityRecord): SessionAssignment {
+		let selected: SessionAssignment | undefined;
+		this.update((state) => {
+			const current = state.assignments[contextKey];
+			if ((current?.revision ?? null) !== expectedRevision)
+				throw new CliError("Session assignment changed during selection. Retry agent use.", "assignment_changed");
+			const saved = state.sessions[sessionBindingKey(`identity:${identity.handle}`, identity.serverUrl)];
+			if (
+				!identity.profileId ||
+				!sameAssignment(saved, identity) ||
+				saved?.profileId !== identity.profileId ||
+				!state.connections[identity.agentId]
+			)
+				throw new CliError(
+					"Selected credentials changed. Authorize the identity and retry agent use.",
+					"identity_mismatch",
+				);
+			if (
+				current?.serverUrl === identity.serverUrl &&
+				current.identityId === identity.profileId &&
+				current.runtimeId === identity.agentId
+			) {
+				selected = { ...current, handle: identity.handle };
+			} else {
+				selected = {
+					contextKey,
+					serverUrl: identity.serverUrl,
+					identityId: identity.profileId,
+					runtimeId: identity.agentId,
+					handle: identity.handle,
+					revision: crypto.randomUUID(),
+				};
+			}
+			return { ...state, assignments: { ...state.assignments, [contextKey]: selected } };
+		});
+		if (!selected) throw new CliError("Session assignment was not saved.", "assignment_changed");
+		return selected;
+	}
+
+	/** Recheck after network lookup and before a long-lived runtime performs another operation. */
+	assertSelectionCurrent(
+		target: AgentTarget,
+		serverUrl: string,
+		expected: SessionBinding,
+		context?: { key: string; revision: string | null },
+	): void {
+		const state = this.read();
+		if (context && (state.assignments[context.key]?.revision ?? null) !== context.revision)
+			throw new CliError("Session assignment changed. Select the current identity and retry.", "assignment_changed");
+		const current = state.sessions[sessionBindingKey(target.key, serverUrl)];
+		if (!sameAssignment(current, expected) || !state.connections[expected.agentId])
+			throw new CliError(
+				"Selected credentials changed. Select the current identity and retry.",
+				"identity_mismatch",
+			);
+	}
+
 	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		const sessions = this.read().sessions;
@@ -405,7 +471,7 @@ export class FileAgentStorage implements Storage {
 		const key = sessionBindingKey(target.key, serverUrl);
 		this.update((state) => {
 			const current = state.sessions[key];
-			if (current?.agentId !== expected.agentId || !state.connections[expected.agentId]) {
+			if (!sameAssignment(current, expected) || !state.connections[expected.agentId]) {
 				throw new CliError(
 					"The selected credentials changed during the request. Retry the command.",
 					"identity_conflict",
@@ -609,6 +675,7 @@ export class FileAgentStorage implements Storage {
 function normalizeState(parsed: Partial<AgentState>): AgentState {
 	return {
 		version: 2,
+		assignments: parsed.assignments ?? {},
 		host: parsed.host ?? null,
 		connections: parsed.connections ?? {},
 		providers: parsed.providers ?? {},

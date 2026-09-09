@@ -2597,3 +2597,76 @@ test("manage-only CLI authorization requests swarm reads through device approval
 	expect(result.exitCode, result.stderr).toBe(0);
 	expect(registration).toMatchObject({ capabilities: ["profile:read", "swarms:manage", "swarms:read"] });
 });
+
+describe("session identity selection", () => {
+	test("agent use persists an assignment, commands resolve it, and status stays local on origin mismatch", async () => {
+		let lookups = 0;
+		const serverUrl = await fixtureServer((request) => {
+			if (new URL(request.url).pathname === "/api/agents/self") lookups++;
+			return handleCommandFixture(request, []);
+		});
+		const configDir = fixtureDir();
+		const storage = await seedAgent(configDir, serverUrl);
+		storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { profileId: "profile-self", kind: "ephemeral" });
+		const env = { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl, CODEX_THREAD_ID: "session-one" };
+		const use = await runCli(["agent", "use", "alice/test-agent"], env);
+		expect(use.exitCode, use.stderr).toBe(0);
+		expect(JSON.parse(use.stdout)).toMatchObject({
+			command: "agent.use",
+			data: { assignment: { identityId: "profile-self", runtimeId: "auth-self", serverUrl } },
+		});
+		const who = await runCli(["whoami", "--agent"], env);
+		expect(who.exitCode, who.stderr).toBe(0);
+		expect(JSON.parse(who.stdout)).toMatchObject({ data: { agent: { id: "profile-self" } } });
+		const before = lookups;
+		const movedEnv = { ...env, YELLO_SERVER_URL: "https://unreachable.invalid" };
+		const status = await runCli(["agent", "status"], movedEnv);
+		expect(status.exitCode, status.stderr).toBe(0);
+		expect(JSON.parse(status.stdout)).toMatchObject({
+			data: { assignment: { serverUrl }, warnings: [{ code: "server_mismatch" }] },
+		});
+		for (const args of [
+			["whoami", "--agent"],
+			["login", "--agent"],
+			["logout", "--agent"],
+		]) {
+			const result = await runCli(args, movedEnv);
+			expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "server_mismatch" } });
+		}
+		expect(lookups).toBe(before);
+	});
+
+	test("assignment changes during identity lookup prevent the command's API operation", async () => {
+		let storage: FileAgentStorage;
+		let swapped = false;
+		let workflowCalls = 0;
+		const serverUrl = await fixtureServer((request) => {
+			const path = new URL(request.url).pathname;
+			if (path === "/api/agents/self" && !swapped) {
+				swapped = true;
+				const assignment = storage.getAssignment("codex:session-one")!;
+				storage.assignSession(
+					"codex:session-one",
+					assignment.revision,
+					storage.getIdentity("alice/other", serverUrl)!,
+				);
+			}
+			if (path === "/api/chats") workflowCalls++;
+			return handleCommandFixture(request, []);
+		});
+		const configDir = fixtureDir();
+		storage = await seedAgent(configDir, serverUrl);
+		storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { profileId: "profile-self" });
+		const connection = await storage.getAgentConnection("auth-self");
+		await storage.setAgentConnection("auth-other", { ...connection!, agentId: "auth-other" });
+		storage.setIdentity("alice/other", "auth-other", serverUrl, { profileId: "profile-other" });
+		storage.assignSession("codex:session-one", null, storage.getIdentity("alice/test-agent", serverUrl)!);
+		const result = await runCli(["chats", "list"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+			CODEX_THREAD_ID: "session-one",
+		});
+		expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "assignment_changed" } });
+		expect(workflowCalls).toBe(0);
+	});
+});

@@ -8,6 +8,7 @@ import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
 import { prettyArg, printDocument, success } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
+import { assignedAgent } from "@/lib/session-auth";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -77,7 +78,7 @@ async function logoutProvisioning(
 async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget();
+	const { target } = assignedAgent(resolveAgentTarget(), serverUrl, storage, true);
 	const release = acquireLoginLease(target.key, serverUrl);
 	try {
 		await logoutAgentTarget(storage, serverUrl, target, pretty);

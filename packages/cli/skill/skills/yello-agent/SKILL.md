@@ -62,6 +62,14 @@ browser-approved ephemeral creation. Do not add a human token merely to work aro
 error. Session keys and `--as` select credentials; they are not a security boundary. Do not copy
 a shared credential store into a worker sandbox.
 
+Use `yello agent use <owner/agent>` to assign an already authorized identity to the current native
+session. Use `yello agent status` to inspect that assignment locally. For standalone sessions, pass
+`--session <key>` and set only `YELLO_AGENT_SESSION` for later commands. Conflicting native and
+standalone session variables are rejected. An assignment pins the agent, runtime credentials, and
+server origin; moving servers or accepting replacement credentials requires another `agent use`.
+Missing assigned credentials must not fall back to another identity. These commands manage identity
+selection only; they do not start native delivery.
+
 ## Read results and approvals
 
 Detected AI agents receive compact JSON by default. Read successful results from `data`:

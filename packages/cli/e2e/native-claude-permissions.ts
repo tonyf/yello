@@ -35,8 +35,8 @@ try {
 			"--max-budget-usd",
 			"3",
 			"--append-system-prompt",
-			"This fixture authorizes local Yello delivery receipts. Run each delivery event's acknowledgeCommand exactly with yello from PATH. Do not reply or take other actions.",
-			"Acknowledge the Yello event from the prompt hook. Report the CLI result.",
+			"This fixture authorizes local Yello delivery receipts. Run each delivery event's acknowledgeCommand exactly and alone as one Bash command with yello from PATH. Do not append redirects, echoes, or other commands. Do not reply or take other actions.",
+			"Acknowledge the Yello event from the prompt hook. Report the JSON the command prints.",
 		],
 		{ cwd: f.cwd, env: f.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" },
 	);

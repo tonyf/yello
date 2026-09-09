@@ -88,7 +88,8 @@ try {
 				"SELECT push_unsupported, failure FROM receiver WHERE id = ?",
 				child.id,
 			)
-			.some((row) => row.push_unsupported === 1 && row.failure?.includes("codex_push_unsupported")),
+			// The flag is the durable evidence; the diagnostic slot may since have recorded a transient failure.
+			.some((row) => row.push_unsupported === 1),
 	);
 	await until(
 		"unsupported worker exits",

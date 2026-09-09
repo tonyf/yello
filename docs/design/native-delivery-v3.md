@@ -214,6 +214,7 @@ CREATE TABLE receiver (
   baseline_at INTEGER, start_mode TEXT NOT NULL CHECK (start_mode IN ('tail','replay')),
   route_revision INTEGER NOT NULL DEFAULT 0, next_seq INTEGER NOT NULL DEFAULT 1,
   scan_at INTEGER, failure TEXT,          -- JSON Failure or NULL
+  push_stopped_epoch INTEGER,             -- epoch whose push adapter stopped; survives diagnostic replacement
   push_unsupported INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX receiver_identity ON receiver (server_url, identity_id, context_key);
 CREATE UNIQUE INDEX receiver_endpoint_enabled ON receiver (endpoint_key) WHERE enabled = 1;
@@ -751,6 +752,8 @@ Three independently cancellable tasks share one `attempt` fence set:
 - **Supervision**: each `TICK_IDLE_MS` re-read assignment, receiver, lock, binding; if ineligible,
   cancel the other two tasks and exit (worker) or release (channel).
 
+A push `stop` records `push_stopped_epoch = endpoint_epoch` so the decision survives a later
+diagnostic overwrite of `failure`; the push task does not reconnect while that epoch is current.
 Failure lifetime: successful ingestion initialization or progress clears a `failure` with
 `subsystem: ingest` and the current epoch; successful adapter connection clears one with
 `subsystem: push`; a `receipt_overdue` failure is cleared only by acknowledging or resolving its head,

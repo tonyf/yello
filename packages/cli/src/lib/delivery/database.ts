@@ -49,7 +49,8 @@ CREATE TABLE receiver (
   enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
   baseline_at INTEGER, start_mode TEXT NOT NULL CHECK (start_mode IN ('tail','replay')),
   route_revision INTEGER NOT NULL DEFAULT 0, next_seq INTEGER NOT NULL DEFAULT 1,
-  scan_at INTEGER, failure TEXT, push_stopped_epoch INTEGER,          -- JSON Failure or NULL
+  scan_at INTEGER, failure TEXT,          -- JSON Failure or NULL
+  push_stopped_epoch INTEGER,             -- epoch whose push adapter stopped
   push_unsupported INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX receiver_identity ON receiver (server_url, identity_id, context_key);
 CREATE UNIQUE INDEX receiver_endpoint_enabled ON receiver (endpoint_key) WHERE enabled = 1;

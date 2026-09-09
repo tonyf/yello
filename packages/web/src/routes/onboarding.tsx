@@ -57,8 +57,8 @@ export function ProfileOnboarding({
 	const [name, setName] = useState(user.name ?? "");
 	const [customUsername, setCustomUsername] = useState<string | null>(user.username || null);
 	const [usernameSuffix, setUsernameSuffix] = useState("");
-	const usernameStem = usernameFromName(name).slice(0, usernameSuffix ? 30 : 32);
-	const username = customUsername ?? (usernameStem ? `${usernameStem}${usernameSuffix}` : "");
+	const suggestedUsername = usernameFromName(name, usernameSuffix);
+	const username = customUsername ?? suggestedUsername;
 	const [pending, setPending] = useState(false);
 	const submitting = useRef(false);
 	const [error, setError] = useState("");
@@ -150,7 +150,7 @@ export function ProfileOnboarding({
 											size="icon-xs"
 											aria-label="Generate another username"
 											title="Generate another username"
-											disabled={pending || !usernameStem}
+											disabled={pending || !suggestedUsername}
 											onClick={() => {
 												setUsernameSuffix(generateUsername(name, username).slice(-2));
 												setCustomUsername(null);

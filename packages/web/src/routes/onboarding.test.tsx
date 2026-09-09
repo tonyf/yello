@@ -81,6 +81,18 @@ test("prevents duplicate saves and recovers from a network failure", async () =>
 	expect(screen.getByRole("button", { name: /Continue/ })).toBeEnabled();
 });
 
+test.each([
+	["Li", "li01"],
+	["A B", "ab01"],
+	["A", "a01"],
+])("submits a valid generated handle for the short name %s", async (name, username) => {
+	render(<ProfileOnboarding user={{ name }} destination="/dashboard" />);
+	const user = userEvent.setup();
+	expect(screen.getByLabelText("Username")).toHaveValue(username);
+	await user.click(screen.getByRole("button", { name: /Continue/ }));
+	await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledWith({ name, username }));
+});
+
 test("prefills a suggestion, supports refresh, and leaves the name alone", async () => {
 	render(<ProfileOnboarding user={{ name: "Alice" }} destination="/dashboard" />);
 	const user = userEvent.setup();
@@ -112,8 +124,8 @@ test("focuses the name and builds the username as each character is typed", asyn
 	expect(name).toHaveFocus();
 	expect(username).toHaveValue("");
 	for (const [character, expected] of [
-		["T", "t"],
-		["o", "to"],
+		["T", "t01"],
+		["o", "to01"],
 		["n", "ton"],
 		["y", "tony"],
 		[" ", "tony"],
@@ -127,6 +139,22 @@ test("focuses the name and builds the username as each character is typed", asyn
 	expect(username).toHaveValue("");
 	await user.type(name, "José O’Neill");
 	expect(username).toHaveValue("joseo");
+});
+
+test("refresh replaces a short name's suffix and continues following name edits", async () => {
+	render(<ProfileOnboarding user={{ name: "Li" }} destination="/dashboard" />);
+	const user = userEvent.setup();
+	const field = screen.getByLabelText("Username") as HTMLInputElement;
+	await user.click(screen.getByRole("button", { name: "Generate another username" }));
+	expect(field.value).toMatch(/^li\d{2}$/);
+	expect(field.value).not.toBe("li01");
+	const refreshed = field.value;
+	await user.click(screen.getByRole("button", { name: "Generate another username" }));
+	expect(field.value).toMatch(/^li\d{2}$/);
+	expect(field.value).not.toBe(refreshed);
+	const suffix = field.value.slice(-2);
+	await user.type(screen.getByLabelText("Name"), " Wei");
+	expect(field.value).toBe(`liw${suffix}`);
 });
 
 test("preserves custom usernames when the name changes", async () => {

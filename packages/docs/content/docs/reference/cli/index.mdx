@@ -69,6 +69,6 @@ yello update [--version <X.Y.Z>] [--pretty|--no-pretty]
 
 ## Output
 
-Most commands use compact JSON in recognized coding agents and readable output in a terminal. `--pretty` and `--no-pretty` override that choice where supported. Delivery commands use JSON; `delivery run --via claude` reserves stdout for the MCP transport.
+Most commands use compact JSON in recognized coding agents and readable output in a terminal. `--pretty` and `--no-pretty` override that choice where supported. `delivery inspect`, `delivery status`, and `delivery ack` use JSON. `delivery run --via codex` prints coordinator settings to stderr and stays running without a completion JSON result. `delivery run --via claude` reserves stdout for the MCP transport.
 
 Approval flows and follow mode can emit several documents. See [JSON output](/docs/reference/cli/json-output) before scripting these commands.

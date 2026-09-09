@@ -77,3 +77,12 @@ test("IPC validates server, profile and runtime before invoking a send", async (
 	}
 	expect(sends).toBe(1);
 });
+
+test("clearing a native selection stops delivery and blocks restarting with old credentials", async () => {
+	const { storage, runtime, binding } = await fixture();
+	const selected = storage.assignSession("codex:thread", null, binding);
+	const guard = guardDeliveryContext(runtime, "codex", "thread", storage);
+	storage.clearAssignment("codex:thread", selected.revision);
+	expect(guard).toThrow("assignment changed");
+	expect(() => guardDeliveryContext(runtime, "codex", "thread", storage)).toThrow("unselected");
+});

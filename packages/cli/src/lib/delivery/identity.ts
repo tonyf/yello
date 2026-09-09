@@ -40,12 +40,13 @@ export function guardDeliveryContext(
 	const initial = storage.getAssignment(context.key);
 	if (
 		initial &&
-		(initial.serverUrl !== runtime.serverUrl ||
+		(initial.cleared ||
+			initial.serverUrl !== runtime.serverUrl ||
 			initial.identityId !== runtime.agent.id ||
 			initial.runtimeId !== runtime.authAgentId)
 	)
 		throw new CliError(
-			"The native session is assigned to a different identity. Run agent use in that session before starting delivery.",
+			"The native session is unselected or assigned to a different identity. Run agent use in that session before starting delivery.",
 			"delivery_identity_mismatch",
 		);
 	return () => {

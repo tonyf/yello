@@ -9,12 +9,13 @@ import {
 } from "@server/features/auth/username-reservations";
 import { getWebUrl } from "@server/infra/portless";
 import { rateLimit } from "@server/infra/rate-limit";
-import { Username } from "@server/protocol/username";
+import { normalizeUsername, Username } from "@server/protocol/username";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+const reservationUsername = Username.transform(normalizeUsername).pipe(Username);
 const signup = z.object({
 	name: z.string().trim().min(1).max(200),
 	email: z.email(),
@@ -35,7 +36,7 @@ const routes = new Hono()
 	})
 	.use("*", rateLimit({ name: "username-availability", limit: 60, windowSeconds: 60 }))
 	.get("/availability", async (c) => {
-		const parsed = Username.safeParse(c.req.query("username"));
+		const parsed = reservationUsername.safeParse(c.req.query("username"));
 		if (!parsed.success)
 			return c.json({ error: "Use 3–32 letters, numbers, or hyphens. Start and end with a letter or number." }, 400);
 		const ownReservation = await currentReservation(getCookie(c, RESERVATION_COOKIE));
@@ -50,7 +51,7 @@ const routes = new Hono()
 	})
 	.post("/", rateLimit({ name: "username-reserve", limit: 5, windowSeconds: 300 }), async (c) => {
 		const body = await c.req.json().catch(() => null);
-		const parsed = Username.safeParse(body?.username);
+		const parsed = reservationUsername.safeParse(body?.username);
 		if (!parsed.success)
 			return c.json({ error: "Enter a valid username using 3–32 letters, numbers, or hyphens." }, 400);
 		const existingToken = getCookie(c, RESERVATION_COOKIE);

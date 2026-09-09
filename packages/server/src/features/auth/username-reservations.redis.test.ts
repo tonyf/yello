@@ -77,6 +77,68 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		expect(send("TTL", ["username-reservation:handle:tonyf"])).toBeGreaterThan(298);
 		expect(send("TTL", ["username-reservation:handle:tonyf"])).toBeLessThanOrEqual(300);
 	});
+	test("reservation endpoints and ordinary claims use the same normalized handle", async () => {
+		const response = await routes.request("https://yello.test/", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ username: "Foo--Bar" }),
+		});
+		expect(response.status).toBe(201);
+		expect(await response.json()).toMatchObject({ username: "foo-bar" });
+		expect(send("GET", ["username-reservation:handle:foo--bar"])).toBeNull();
+		expect(send("GET", ["username-reservation:handle:foo-bar"])).not.toBeNull();
+		const available = await routes.request("https://yello.test/availability?username=foo--bar");
+		expect(await available.json()).toMatchObject({ username: "foo-bar", available: false });
+		await expect(reserveUsername("foo--bar", "competitor")).rejects.toMatchObject({ status: 409 });
+		await expect(
+			guardUsernameClaim(
+				new Request("https://yello.test/api/auth/sign-up/email", {
+					method: "POST",
+					body: JSON.stringify({ username: "foo-bar" }),
+				}),
+				mocks.auth,
+			),
+		).rejects.toMatchObject({ status: 409 });
+		const signup = await routes.request("https://yello.test/signup", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Cookie: response.headers.get("Set-Cookie")?.split(";")[0] ?? "",
+			},
+			body: JSON.stringify({ name: "Test", email: "test@example.com", password: "long-password" }),
+		});
+		expect(signup.status).toBe(200);
+		expect(await mocks.auth.mock.calls[0][0].json()).toMatchObject({ username: "foo-bar" });
+	});
+
+	test("the real auth availability endpoint checks reservations and preserves validation", async () => {
+		const { betterAuth } = await import("better-auth");
+		const { memoryAdapter } = await import("better-auth/adapters/memory");
+		const { username } = await import("better-auth/plugins");
+		const { usernamePluginOptions } = await import("@server/protocol/username");
+		const realAuth = betterAuth({
+			baseURL: "https://yello.test",
+			secret: "reservation-regression-test-secret-123456789",
+			database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+			plugins: [username(usernamePluginOptions)],
+		});
+		const check = (handle: string) =>
+			guardUsernameClaim(
+				new Request("https://yello.test/api/auth/is-username-available", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ username: handle }),
+				}),
+				(request) => realAuth.handler(request),
+			);
+		await reserveUsername("foo-bar", "owner");
+		expect(await (await check("Foo--Bar")).json()).toEqual({ available: false });
+		expect(await (await check("free-name")).json()).toEqual({ available: true });
+		expect((await check("!invalid")).status).toBe(422);
+		mocks.taken = true;
+		expect(await (await check("org-name")).json()).toEqual({ available: false });
+	});
+
 	test("taken names cannot be reserved and leave no locks behind", async () => {
 		mocks.taken = true;
 		await expect(reserveUsername("tonyf", "alice")).rejects.toMatchObject({ status: 409 });
@@ -281,7 +343,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			expect(await result.json()).toEqual(body);
 			expect(mocks.findClaim).toHaveBeenCalledOnce();
 			expect(await currentReservation("owner")).toEqual(reservation);
-				expect(send("PEXPIRETIME", ["username-reservation:handle:tonyf"])).toBe(reservation.expiresAt);
+			expect(send("PEXPIRETIME", ["username-reservation:handle:tonyf"])).toBe(reservation.expiresAt);
 			expect(send("PEXPIRETIME", ["username-reservation:token:owner"])).toBe(tokenExpiry);
 		} finally {
 			warning.mockRestore();

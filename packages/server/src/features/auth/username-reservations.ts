@@ -1,7 +1,7 @@
 import { db } from "@server/db";
 import { handleRegistry, organization, user } from "@server/db/schema";
 import { getRedisClient } from "@server/infra/redis";
-import { normalizeUsername } from "@server/protocol/username";
+import { normalizeUsername, Username } from "@server/protocol/username";
 import { eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 
@@ -34,6 +34,7 @@ export async function handleExists(username: string) {
 }
 
 export async function usernameAvailable(username: string) {
+	username = normalizeUsername(username);
 	return !(await redisClient().get(handleKey(username))) && !(await handleExists(username));
 }
 
@@ -57,6 +58,7 @@ export async function currentReservation(token: string | undefined): Promise<Res
 }
 
 export async function reserveUsername(username: string, token: string) {
+	username = Username.parse(normalizeUsername(username));
 	const redis = redisClient();
 	const reservation = { username, expiresAt: Date.now() + RESERVATION_SECONDS * 1000 };
 	// The handle lock is also used by ordinary claims, so check-and-reserve cannot race a signup.
@@ -170,6 +172,16 @@ export async function withUsernameClaim(
 	}
 }
 
+async function includeReservationsInAvailability(response: Response, username: string) {
+	// Keep Better Auth's validation and persisted-user check before checking reservations.
+	if (!response.ok) return response;
+	const result = await response.clone().json();
+	if (result.available !== true || (await usernameAvailable(username))) return response;
+	const headers = new Headers(response.headers);
+	headers.delete("content-length");
+	return Response.json({ ...result, available: false }, { status: response.status, headers });
+}
+
 /** Cover public signup, profile edits, admin edits, and organization slug claims. */
 export async function guardUsernameClaim(
 	request: Request,
@@ -191,6 +203,9 @@ export async function guardUsernameClaim(
 				.then((form) => Object.fromEntries(form))
 		: request.clone().json()
 	).catch(() => null);
+	if (path === "/api/auth/is-username-available" && typeof body?.username === "string") {
+		return includeReservationsInAvailability(await handler(request), body.username);
+	}
 	let handle: unknown;
 	if (path === "/api/auth/sign-up/email") {
 		// Better Auth promotes displayUsername to username when username is omitted.

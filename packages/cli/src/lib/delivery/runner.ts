@@ -128,17 +128,23 @@ export async function receive(
 		await wait(Math.max(backoff, retryAfter), signal);
 	}
 }
-async function present(coordinator: DeliveryCoordinator, signal: AbortSignal) {
+export async function present(coordinator: DeliveryCoordinator, signal: AbortSignal, wait = delay) {
 	while (!signal.aborted) {
 		try {
 			await coordinator.tick(signal);
 		} catch (error) {
 			if (signal.aborted) break;
-			if (!(error instanceof DeliveryFailure && error.disposition === "retry") && !isTransientError(error))
+			// tick performs readiness/ownership reads and native submission; append uncertainty is
+			// handled by coordinator.write and must keep its separate pause semantics.
+			if (
+				!(error instanceof DeliveryFailure && error.disposition === "retry") &&
+				!(error instanceof CliError && error.code === "request_timeout") &&
+				!isTransientError(error)
+			)
 				coordinator.paused = true;
 			process.stderr.write(`${String(error)}\n`);
 		}
-		await delay(100, signal);
+		await wait(100, signal);
 	}
 }
 function createAdapter(options: DeliveryRunOptions, getCoordinator: () => DeliveryCoordinator, stop: () => void) {

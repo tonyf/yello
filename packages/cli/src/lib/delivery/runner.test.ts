@@ -6,7 +6,7 @@ import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import type { DeliveryCoordinator } from "./coordinator";
 import { fakeCodexServer } from "./fixtures/fake-codex-server";
-import { currentCliCommand, receive, runNativeDelivery } from "./runner";
+import { currentCliCommand, present, receive, runNativeDelivery } from "./runner";
 
 test("native commands execute the original source entrypoint with quoted paths", async () => {
 	const root = mkdtempSync("/tmp/yello-command-");
@@ -127,4 +127,24 @@ test("delivery reconnects honor Retry-After, back off failures, and reset after 
 	expect(waits[2]).toBeLessThan(2000);
 	expect(waits[3]).toBeGreaterThanOrEqual(2000);
 	expect(attempts).toBe(4);
+});
+
+test("presentation retries owner-check request deadlines without pausing", async () => {
+	const lifetime = new AbortController();
+	let calls = 0;
+	const coordinator = {
+		paused: false,
+		tick: async () => {
+			if (++calls === 1) throw new CliError("Owner check deadline expired", "request_timeout");
+			lifetime.abort();
+		},
+	} as unknown as DeliveryCoordinator;
+	const stderr = spyOn(process.stderr, "write").mockReturnValue(true);
+	try {
+		await present(coordinator, lifetime.signal, async () => {});
+		expect(calls).toBe(2);
+		expect(coordinator.paused).toBe(false);
+	} finally {
+		stderr.mockRestore();
+	}
 });

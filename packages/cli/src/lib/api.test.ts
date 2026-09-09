@@ -109,7 +109,7 @@ for (const changeDuringSigning of [false, true]) {
 		await api.self();
 		if (!changeDuringSigning) current = false;
 		await expect(api.updateSelf({ name: "After approval" })).rejects.toMatchObject({ code: "assignment_changed" });
-		await expect(api.publishSelf()).rejects.toMatchObject({ code: "assignment_changed" });
+		await expect(api.publishSelf("approval-test")).rejects.toMatchObject({ code: "assignment_changed" });
 		expect(calls).toBe(1);
 	});
 }

@@ -2670,3 +2670,27 @@ describe("session identity selection", () => {
 		expect(workflowCalls).toBe(0);
 	});
 });
+
+for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"]) {
+	test(`generated worker cleanup targets the worker under ${native}`, async () => {
+		const { recoveryCommand } = await import("@/lib/recovery-command");
+		const f = await namedIdentityFixture();
+		const command = recoveryCommand(["logout", "--agent"], f.serverUrl, f.env.YELLO_CONFIG_DIR, "worker-session");
+		const child = Bun.spawn(["/bin/sh", "-c", `yello() { bun src/index.ts "$@"; }; ${command}`], {
+			cwd: packageRoot,
+			env: { ...process.env, ...f.env, AI_AGENT: "test", [native]: "inherited-session" },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [stdout, stderr, exitCode] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+		expect(exitCode, stderr).toBe(0);
+		expect(JSON.parse(stdout)).toMatchObject({ command: "logout", data: { loggedOut: true } });
+		expect(await f.storage.getAgentConnection("auth-worker")).toBeNull();
+		expect(await f.storage.getAgentConnection("auth-self")).not.toBeNull();
+		expect(f.requests).toEqual(["/api/auth/agent/revoke"]);
+	});
+}

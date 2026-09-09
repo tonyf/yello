@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials } from "@/lib/agent-storage";
+import { FileAgentStorage, hasLegacyCredentials, type IdentityRecord } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
@@ -36,6 +36,7 @@ export type AgentRuntime = {
 	authAgentId: string;
 	agent: AgentSelf;
 	assertCurrent(): void;
+	validatedIdentity: Readonly<IdentityRecord>;
 };
 
 export type AgentAuthCallbacks = {
@@ -146,6 +147,7 @@ export async function requireAgentRuntime(
 		auth,
 		api,
 		authAgentId: binding.agentId,
+		validatedIdentity: Object.freeze({ ...binding, serverUrl, handle: agent.handle, profileId: agent.id }),
 		agent,
 		assertCurrent: () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context),
 	};

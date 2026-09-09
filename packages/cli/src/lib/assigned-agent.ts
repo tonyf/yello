@@ -7,11 +7,11 @@ import { YelloApi } from "@/lib/api";
 import { acquireBootstrapLease, bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
-import { recoveryCommand } from "@/lib/recovery-command";
+import { recoveryCommand, standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
 export type AssignedAgentResult = AgentLoginResult & {
-	session: { source: string; requiredEnvironment: { YELLO_AGENT_SESSION: string } };
+	session: { source: string; requiredEnvironment: ReturnType<typeof standaloneEnvironment> };
 };
 
 type Options = {
@@ -181,7 +181,7 @@ async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Pro
 		authorized: true,
 		alreadyAuthorized: attempt.phase === "complete",
 		handle: agent.handle,
-		session: { source: "flag", requiredEnvironment: { YELLO_AGENT_SESSION: c.session } },
+		session: { source: "flag", requiredEnvironment: standaloneEnvironment(c.session) },
 		agent,
 		capabilities,
 	};
@@ -194,7 +194,7 @@ function provisioningError(c: Context, error: unknown): CliError {
 	const cause = errorDocument(error).error;
 	return new CliError(`${cause.message}\nRetry: ${retry}\nCleanup: ${cleanup}`, cause.code, cause.status, {
 		cause,
-		session: { requiredEnvironment: { YELLO_AGENT_SESSION: c.session } },
+		session: { requiredEnvironment: standaloneEnvironment(c.session) },
 		agentId: attempt?.agentId,
 		recoveryCommand: retry,
 		cleanupCommand: cleanup,
@@ -235,7 +235,7 @@ export async function provisionAssignedAgent(options: Options): Promise<Assigned
 		const result = await finish(c, auth, loadAttempt(c));
 		if (options.emit !== false) {
 			if (options.pretty)
-				console.log(`Authorized as ${result.handle}\nFor later commands: export YELLO_AGENT_SESSION=${session}`);
+				console.log(`Authorized as ${result.handle}\nFor later commands: ${standaloneActivation(session)}`);
 			else
 				printSuccess(options.command ?? "agent.create", result, {
 					serverUrl: c.serverUrl,

@@ -13,6 +13,7 @@ import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { type AgentTarget, assertSavedAgentIdentity, resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
+import { standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 import { assignedAgent } from "@/lib/session-auth";
 
@@ -92,7 +93,7 @@ export type AgentLoginResult = {
 	handle: string;
 	session: {
 		source: string;
-		requiredEnvironment?: { YELLO_AGENT_SESSION: string };
+		requiredEnvironment?: ReturnType<typeof standaloneEnvironment>;
 	};
 	agent: AgentSelf;
 	capabilities: string[];
@@ -176,7 +177,7 @@ function printAuthorized(
 		session: {
 			source: context.target.source,
 			...(flags.session && context.target.kind === "agent-session"
-				? { requiredEnvironment: { YELLO_AGENT_SESSION: flags.session } }
+				? { requiredEnvironment: standaloneEnvironment(flags.session) }
 				: {}),
 		},
 		agent,
@@ -187,7 +188,7 @@ function printAuthorized(
 		const status = alreadyAuthorized ? "Already authorized" : "Authorized";
 		console.log(`${green("✓")} ${status} as ${bold(agent.name)} (${agent.username})`);
 		if (flags.session && context.target.kind === "agent-session")
-			console.log(`For later commands: export YELLO_AGENT_SESSION=${flags.session}`);
+			console.log(`For later commands: ${standaloneActivation(flags.session)}`);
 		return data;
 	}
 	printDocument(success(context.command, data, { serverUrl, agentId: agent.id }));

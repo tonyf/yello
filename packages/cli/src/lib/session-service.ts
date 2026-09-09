@@ -11,9 +11,7 @@ export async function selectSession(handle: string, explicitSession?: string) {
 	const runtime = await requireNamedAgentRuntime(handle);
 	try {
 		runtime.assertCurrent();
-		const identity = storage.getIdentity(runtime.agent.handle, runtime.serverUrl);
-		if (!identity) throw new CliError("Selected credentials changed. Retry agent use.", "identity_mismatch");
-		const assignment = storage.assignSession(context.key, before?.revision ?? null, identity);
+		const assignment = storage.assignSession(context.key, before?.revision ?? null, runtime.validatedIdentity);
 		return { context, assignment };
 	} finally {
 		runtime.auth.destroy();

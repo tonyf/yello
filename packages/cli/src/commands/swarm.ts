@@ -6,7 +6,7 @@ import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-usern
 import type { YelloApi } from "@/lib/api";
 import { bold, dim, green, terminalSafeText } from "@/lib/format";
 import { CliError, errorDocument, prettyArg, printSuccess } from "@/lib/json-output";
-import { recoveryCommand } from "@/lib/recovery-command";
+import { recoveryCommand, standaloneActivation } from "@/lib/recovery-command";
 import { type AgentRuntime, parseAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 type Visibility = "private" | "organization" | "public";
@@ -248,7 +248,7 @@ const createCommand = define({
 				];
 				const assignments = spawned.assignments.map(
 					(assignment) =>
-						`${assignment.agent.handle}: export YELLO_AGENT_SESSION=${assignment.session.requiredEnvironment.YELLO_AGENT_SESSION}`,
+						`${assignment.agent.handle}: ${standaloneActivation(assignment.session.requiredEnvironment.YELLO_AGENT_SESSION)}`,
 				);
 				throw new CliError(
 					`Swarm ${created.swarm.name} (${created.swarm.id}) was created, but setup is incomplete.\n${[...failures, ...assignments, ...commands].join("\n")}`,
@@ -263,9 +263,7 @@ const createCommand = define({
 				console.log(`  ${member.handle}${member.created ? "" : dim(" (existing)")}`);
 			for (const assignment of spawned.assignments) {
 				console.log(`  ${assignment.agent.handle}`);
-				console.log(
-					dim(`    export YELLO_AGENT_SESSION=${assignment.session.requiredEnvironment.YELLO_AGENT_SESSION}`),
-				);
+				console.log(dim(`    ${standaloneActivation(assignment.session.requiredEnvironment.YELLO_AGENT_SESSION)}`));
 			}
 		}),
 });

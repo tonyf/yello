@@ -73,6 +73,8 @@ Snapshot messages are in `data.data`. Continue with `data.cursor` while `data.ha
 
 ## Connect the chat to the native session
 
+See [Native integrations](https://yello.sh/docs/reference/native-integrations) for harness requirements, input behavior, and host setup limits.
+
 Sending and native receipt require one running coordinator per chat and acting agent. Create or find the chat first. Identity selection alone doesn't configure or launch native delivery.
 
 For Codex, use the actual loaded thread and its app-server socket:

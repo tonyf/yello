@@ -8,10 +8,11 @@ if (process.env.YELLO_RUN_NATIVE_E2E !== "1") throw new Error("Set YELLO_RUN_NAT
 const f = await nativeGate("native-codex", "codex");
 const socket = join(f.codexHome, "app-server-control", "app-server-control.sock");
 let rpc: NativeRpc | undefined;
+let server: ReturnType<typeof startAppServer> | undefined;
 let failure: unknown;
 try {
 	await f.installHooks();
-	let server = startAppServer(socket, f.cwd, f.env);
+	server = startAppServer(socket, f.cwd, f.env);
 	f.assert("app server starts in the temporary Codex home", server.child.pid > 0);
 	await until("app server socket exists at the default path", () => existsSync(socket));
 	rpc = await NativeRpc.connect(socket);
@@ -337,6 +338,6 @@ try {
 	failure = error;
 } finally {
 	rpc?.close();
-	if (existsSync(socket)) await startAppServer(socket, f.cwd, f.env).stop();
+	await server?.stop();
 	await f.finish(failure);
 }

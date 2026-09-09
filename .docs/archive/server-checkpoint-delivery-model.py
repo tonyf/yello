@@ -1,6 +1,6 @@
 """Exploratory protocol model, not production code or a distributed-system proof.
 
-Run: python3 .docs/explanation/server-checkpoint-delivery-model.py
+Run: python3 .docs/archive/server-checkpoint-delivery-model.py
 Server methods represent atomic PostgreSQL transactions. `issued` is an oracle
 for authentic receipt tokens (a production implementation could sign tokens).
 Native delivery is deliberately outside those transactions.

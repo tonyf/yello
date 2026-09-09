@@ -52,7 +52,6 @@ export async function serveChannel() {
 		async read(input) {
 			const deadline = performance.now() + ENGINE_OPERATION_BUDGET_MS;
 			const captured = binding.capture(deadline);
-			const receiver = journal.receiver(input.receiverId, deadline);
 			const operation = new DeliveryActions(journal, {
 				deadline,
 				signal: abort.signal,
@@ -62,9 +61,6 @@ export async function serveChannel() {
 				fences: {
 					binding: { pid: captured.pid, processStart: captured.process_start },
 					bindingRevision: captured.binding_revision,
-					assignmentRevision: input.revision,
-					endpointEpoch: receiver.endpoint_epoch,
-					routeRevision: receiver.route_revision,
 				},
 			}).read({ ...input, contextKey: captured.context_key });
 			pending.add(operation);
@@ -77,7 +73,6 @@ export async function serveChannel() {
 		async acknowledge(input) {
 			const deadline = performance.now() + ENGINE_OPERATION_BUDGET_MS;
 			const captured = binding.capture(deadline);
-			const receiver = journal.receiver(input.receiverId, deadline);
 			return new DeliveryActions(journal, {
 				deadline,
 				signal: abort.signal,
@@ -87,9 +82,6 @@ export async function serveChannel() {
 				fences: {
 					binding: { pid: captured.pid, processStart: captured.process_start },
 					bindingRevision: captured.binding_revision,
-					assignmentRevision: input.revision,
-					endpointEpoch: receiver.endpoint_epoch,
-					routeRevision: receiver.route_revision,
 				},
 			}).ack({ ...input, contextKey: captured.context_key });
 		},
@@ -138,18 +130,13 @@ export async function superviseChannel(
 	stopped: Promise<void>,
 ) {
 	while (!signal.aborted) {
-		let lock: ReturnType<Journal["acquireWorker"]> | undefined;
 		let client: DeliveryClient | undefined;
 		try {
 			const deadline = performance.now() + ENGINE_OPERATION_BUDGET_MS;
 			const captured = binding.capture(deadline);
 			const assignment = journal.assignment(captured.context_key, deadline);
-			switch (true) {
-				case assignment?.state !== "active":
-				case assignment?.preference !== "auto":
-				case !assignment?.receiver_id:
-					continue;
-			}
+			// Channel ownership requires an active automatic native assignment.
+			if (assignment?.state !== "active" || assignment.preference !== "auto" || !assignment.receiver_id) continue;
 			const receiver = journal.receiver(assignment.receiver_id, deadline);
 			const eligible =
 				Boolean(receiver.enabled) &&
@@ -162,26 +149,37 @@ export async function superviseChannel(
 				bindingRevision: captured.binding_revision,
 			};
 			binding.capture(deadline, captured);
-			lock = journal.acquireEndpoint(receiver.id, assignment.revision, "channel", Date.now(), deadline, bound);
-			client = new DeliveryClient(lock.receiver);
-			await new ReceiverEngine({
-				journal,
-				receiverId: receiver.id,
-				client,
-				signal: signal,
-				fences: {
-					...bound,
-					owner: lock.owner,
-					assignmentRevision: lock.assignment.revision,
-					endpointEpoch: lock.receiver.endpoint_epoch,
-					routeRevision: lock.receiver.route_revision,
-				},
-				verify: () => {
-					binding.capture(performance.now() + ENGINE_OPERATION_BUDGET_MS, captured);
-				},
-				connect: async () => ((await adapter.ready()) ? adapter : null),
-				closeAdapter: false,
-			}).run();
+			const lock = journal.acquireEndpoint(receiver.id, assignment.revision, "channel", Date.now(), deadline, bound);
+			try {
+				client = new DeliveryClient(lock.receiver);
+				await new ReceiverEngine({
+					journal,
+					receiverId: receiver.id,
+					client,
+					signal: signal,
+					fences: {
+						...bound,
+						owner: lock.owner,
+						assignmentRevision: lock.assignment.revision,
+						endpointEpoch: lock.receiver.endpoint_epoch,
+						routeRevision: lock.receiver.route_revision,
+					},
+					verify: () => {
+						binding.capture(performance.now() + ENGINE_OPERATION_BUDGET_MS, captured);
+					},
+					connect: async () => ((await adapter.ready()) ? adapter : null),
+					closeAdapter: false,
+				}).run();
+			} finally {
+				client?.close();
+				// Binding changes drain normally. Shutdown terminates the output stream.
+				await Promise.race([Promise.allSettled([...writes]), stopped]);
+				journal.releaseEndpoint(
+					lock.receiver.endpoint_key,
+					lock.owner,
+					performance.now() + ENGINE_OPERATION_BUDGET_MS,
+				);
+			}
 		} catch (error) {
 			switch (error instanceof DeliveryFailure && error.code) {
 				case "channel_unbound":
@@ -195,16 +193,6 @@ export async function superviseChannel(
 					throw error;
 			}
 		} finally {
-			client?.close();
-			if (lock) {
-				// Binding changes drain normally. Shutdown terminates the output stream.
-				await Promise.race([Promise.allSettled([...writes]), stopped]);
-				journal.releaseEndpoint(
-					lock.receiver.endpoint_key,
-					lock.owner,
-					performance.now() + ENGINE_OPERATION_BUDGET_MS,
-				);
-			}
 			await wait(TICK_IDLE_MS, signal);
 		}
 	}

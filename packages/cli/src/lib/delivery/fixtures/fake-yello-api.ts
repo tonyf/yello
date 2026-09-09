@@ -1,5 +1,5 @@
 import { generateKeypair } from "@auth/agent";
-import { type DeliveryStreamEvent, DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
+import { DeliveryStreamRequest } from "@yellobook/server/delivery-protocol";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { createAgentAuthClient } from "@/lib/runtime";
@@ -98,9 +98,6 @@ export async function fakeYelloApi(configDir: string, identityId: string, runtim
 		requests,
 		responses,
 		httpResponses,
-		events(events: DeliveryStreamEvent[]) {
-			responses.push(() => streamResponse(events));
-		},
 		async credentials(capabilities = ["chats:list", "chats:read"]) {
 			const auth = createAgentAuthClient(storage, {}, serverUrl);
 			try {

@@ -8,13 +8,13 @@ import { OUTPUT_RESERVE_MS, SESSION_COMMAND_BUDGET_MS, TICK_BUSY_MS } from "./co
 import { DeliveryFailure } from "./errors";
 import type { Journal } from "./journal";
 import { ActionHttpError, HistoryRecord, MessageHistory, ReplyResult } from "./schemas";
-import type { Fences, InboxRow, ReceiverRow, Selector } from "./types";
+import type { ActionFences, Fences, InboxRow, ReceiverRow, Selector } from "./types";
 
 export type ActionOptions = {
 	deadline?: number;
 	signal?: AbortSignal;
 	verify?: () => void;
-	fences?: Fences;
+	fences?: ActionFences;
 	client?: StreamClient;
 	credentials?: () => Promise<string>;
 	fetcher?: typeof fetch;

@@ -180,7 +180,7 @@ test("resume always clears failure and bumps epoch while disable always transiti
 	const a = attempt(f.journal, r);
 	baseline(f.journal, r, a);
 	enqueue(f.journal, r, a);
-	f.journal.reserve({ receiverId: r.id, fences: a, via: "hook", render: () => "content" }, 100, deadline());
+	f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, 100, deadline());
 	f.journal.failure(
 		r.id,
 		a,
@@ -235,7 +235,7 @@ test("agent status warns about server mismatch and does not write Claude configu
 	selected(f.journal, "claude:one", { endpoint: { harness: "claude", sessionId: "one" } });
 	process.env.YELLO_SERVER_URL = "https://other.test";
 	const status = sessionStatus();
-	expect(status.warnings[0]).toContain("server_mismatch");
+	expect(status.warnings[0]).toContain("YELLO_SERVER_URL selects https://other.test.");
 	expect(status.warnings[0]).toContain(f.serverUrl);
 	expect(status.resumeCommand).toContain("--dangerously-load-development-channels");
 	expect(existsSync(join(f.configDir, "delivery", "claude", "one.json"))).toBe(false);
@@ -461,7 +461,7 @@ test("server change refuses an offered head, then stops a live worker and preser
 	baseline(f.journal, r, a);
 	enqueue(f.journal, r, a);
 	const batch = f.journal.head(r.id, deadline());
-	f.journal.reserve({ receiverId: r.id, fences: a, via: "hook", render: () => "content" }, Date.now(), deadline());
+	f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, Date.now(), deadline());
 	f.journal.releaseEndpoint(r.endpoint_key, a.owner, deadline());
 	const offered = f.journal.head(r.id, deadline());
 	await authorize(f.storage, "owner/agent", identityId, "runtime-b", "https://new.test");
@@ -497,5 +497,86 @@ test("server change refuses an offered head, then stops a live worker and preser
 		spy.mockRestore();
 		child.kill("SIGKILL");
 		await child.exited;
+	}
+});
+
+for (const role of ["worker", "channel", "maintenance"] as const) {
+	test(`${role} winning the post-finalize baseline race is accepted only for an eligible delivery owner`, async () => {
+		const { startAssignedReceiver } = await import("./session-service");
+		const f = lifecycleFixture(role === "channel" ? "claude:one" : "codex:one");
+		const r = selected(
+			f.journal,
+			f.context,
+			role === "channel" ? { endpoint: { harness: "claude", sessionId: "one" } } : {},
+		);
+		const { processIdentity } = await import("./delivery/process-identity");
+		const processStart = processIdentity(process.pid);
+		if (!processStart) throw new Error("Missing process identity");
+		const binding = f.journal.registerBinding(
+			{ pid: process.pid, processStart, contextKey: f.context, hookStart: "1" },
+			Date.now(),
+			deadline(),
+		);
+		if (!binding) throw new Error("Missing binding");
+		const lock =
+			role === "channel"
+				? f.journal.acquireEndpoint(r.id, r.assignment_revision, role, Date.now(), deadline(), {
+						binding: { pid: process.pid, processStart },
+						bindingRevision: binding.binding_revision,
+					})
+				: f.journal.acquireEndpoint(r.id, r.assignment_revision, role, Date.now(), deadline());
+		try {
+			const startup = startAssignedReceiver(f.journal, r.id, deadline(), true);
+			if (role === "maintenance") await expect(startup).rejects.toMatchObject({ code: "receiver_locked" });
+			else await startup;
+			expect(f.journal.endpointLock(r.endpoint_key, deadline())?.owner).toBe(lock.owner);
+		} finally {
+			f.journal.releaseEndpoint(r.endpoint_key, lock.owner, deadline());
+		}
+	});
+}
+
+test("subagent agent use then claim delivers two SubagentStop continuations in one scenario", async () => {
+	const { turnBoundary } = await import("./delivery/turn-boundary");
+	const { selector } = await import("./delivery/fixtures/journal");
+	const f = lifecycleFixture("codex:child");
+	const api = await fakeYelloApi(f.configDir, identityId, runtimeId);
+	process.env.YELLO_SERVER_URL = api.serverUrl;
+	f.storage.setIdentity("owner/agent", runtimeId, api.serverUrl, { profileId: identityId, kind: "ephemeral" });
+	api.responses.push(
+		() =>
+			controlledStream(
+				wire([
+					{ type: "hello", identityId, runtimeId },
+					{ type: "source", source: { chatId, generation, position: "0" } },
+					{ type: "initialized" },
+				]),
+			).response,
+	);
+	try {
+		const view = await selectSession("owner/agent");
+		if (!view.receiver) throw new Error("Missing child receiver");
+		expect(changeChatRoute({ kind: "claim", chat: chatId }).changed).toBe(true);
+		const r = f.journal.receiver(view.receiver.id, deadline());
+		const a = attempt(f.journal, r);
+		enqueue(f.journal, r, a, 0);
+		enqueue(f.journal, r, a, 1);
+		for (const active of [false, true]) {
+			const input = {
+				hook_event_name: "SubagentStop" as const,
+				session_id: "parent",
+				agent_id: "child",
+				stop_hook_active: active,
+			};
+			expect(await turnBoundary(f.journal, "codex", input, deadline())).toMatchObject({ decision: "block" });
+			expect(await turnBoundary(f.journal, "codex", { ...input, stop_hook_active: true }, deadline())).toEqual({});
+			const head = f.journal.head(r.id, deadline());
+			if (!head) throw new Error("Missing offered batch");
+			f.journal.ack(selector(r, head.id), Date.now(), deadline());
+		}
+		expect(f.journal.receipts(r.id, deadline())).toHaveLength(2);
+		expect(f.journal.continuation(r.context_key, deadline())?.blocks).toBe(2);
+	} finally {
+		api.close();
 	}
 });

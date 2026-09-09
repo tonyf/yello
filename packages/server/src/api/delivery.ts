@@ -38,7 +38,7 @@ function errorEvent(error: unknown): DeliveryStreamEvent {
 	return {
 		type: "error",
 		code: "delivery_unavailable",
-		message: "Delivery interrupted; resume saved checkpoints",
+		message: "Delivery interrupted. Resume from saved checkpoints.",
 		retryable: true,
 	};
 }
@@ -76,7 +76,7 @@ const app = new Hono<{ Variables: AgentAuthType & ChatStore }>()
 			responses: {
 				200: {
 					description:
-						"Identity handshake, source baselines, and live batches; terminal errors are SSE events after streaming starts.",
+						"Streams delivery state and message batches. After streaming starts, terminal errors arrive as SSE events.",
 					content: { "text/event-stream": { schema: { type: "string" } } },
 				},
 			},

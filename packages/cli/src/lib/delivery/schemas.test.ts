@@ -35,11 +35,7 @@ test.each([
 	const a = attempt(j, r);
 	baseline(j, r, a);
 	enqueue(j, r, a);
-	const offer = j.reserve(
-		{ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" },
-		10,
-		deadline(),
-	);
+	const offer = j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 10, deadline());
 	if (!offer) throw new Error("Expected offer");
 	if (column === "endpoint") raw.query("UPDATE receiver SET endpoint='[]' WHERE id=?").run(r.id);
 	if (column === "failure")

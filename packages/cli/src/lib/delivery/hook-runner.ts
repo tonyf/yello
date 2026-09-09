@@ -1,12 +1,9 @@
 import { MAX_HOOK_INPUT_BYTES, OUTPUT_RESERVE_MS } from "./constants";
-import { DeliveryDatabase } from "./database";
-import { Journal } from "./journal";
 import { NativeHarness, NativeHookInput } from "./schemas";
-import { turnBoundary } from "./turn-boundary";
 
 /** The entry-point watchdog also covers imports and argument failures before this runner loads. */
 export async function runHook(harness: string, deadline: number): Promise<unknown> {
-	let database: DeliveryDatabase | undefined;
+	let database: import("./database").DeliveryDatabase | undefined;
 	try {
 		const parsedHarness = NativeHarness.parse(harness);
 		const text = await new Promise<string>((resolve, reject) => {
@@ -37,6 +34,9 @@ export async function runHook(harness: string, deadline: number): Promise<unknow
 			process.stdin.once("error", fail);
 		});
 		const input = NativeHookInput.parse(JSON.parse(text));
+		const { DeliveryDatabase } = await import("./database");
+		const { Journal } = await import("./journal");
+		const { turnBoundary } = await import("./turn-boundary");
 		database = DeliveryDatabase.open({ mode: "write" });
 		return await turnBoundary(new Journal(database), parsedHarness, input, deadline);
 	} catch {

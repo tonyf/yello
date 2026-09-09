@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OUTPUT_RESERVE_MS, SCHEMA_VERSION } from "./constants";
 import { DeliveryDatabase } from "./database";
+import { fixture as journalFixture } from "./fixtures/journal";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -228,5 +229,35 @@ test("reset classifies maintenance lock acquisition permission failures", () => 
 		);
 	} finally {
 		chmodSync(f.configDir, 0o700);
+	}
+});
+test("deadline expiry after a write rolls back all transaction changes", () => {
+	const { database, raw } = journalFixture();
+	expect(() =>
+		database.transaction(performance.now() + OUTPUT_RESERVE_MS + 50, (tx) => {
+			tx.run("INSERT INTO continuation VALUES ('context','chain',1,'receiver','batch',1)");
+			Bun.sleepSync(80);
+		}),
+	).toThrow(expect.objectContaining({ code: "journal_busy" }));
+	expect(raw.query("SELECT * FROM continuation").all()).toEqual([]);
+});
+
+test("amended indexes support history, chat transfers and binding/continuation lookups", () => {
+	const { raw } = journalFixture();
+	const queries = [
+		["inbox_chat", "SELECT * FROM inbox WHERE receiver_id='r' AND chat_id='chat' ORDER BY seq"],
+		["receipt_history", "SELECT batch_id FROM receipt WHERE receiver_id='r' ORDER BY at DESC,batch_id DESC"],
+		["receipt_chat", "SELECT * FROM receipt WHERE receiver_id='r' AND chat_id='chat'"],
+		["binding_context", "SELECT * FROM claude_binding WHERE context_key='context'"],
+		["continuation_receipt", "SELECT 1 FROM continuation WHERE last_receiver_id='r' AND last_batch_id='b'"],
+	];
+	for (const [index, query] of queries) {
+		const plan = raw
+			.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${query}`)
+			.all()
+			.map((row) => row.detail)
+			.join(" ");
+		expect(plan).toContain(index ?? "");
+		expect(plan).not.toContain("TEMP B-TREE");
 	}
 });

@@ -16,7 +16,7 @@ import {
 	selector,
 	transition,
 } from "./fixtures/journal";
-import { present, reserve } from "./offer";
+import { present } from "./offer";
 
 function connected() {
 	const f = fixture();
@@ -112,9 +112,7 @@ test("uncertain submission keeps the offered head and blocks a competing hook", 
 	adapter.behavior = "uncertain";
 	await present(j, r.id, presenter);
 	expect(j.head(r.id, deadline())).toMatchObject({ phase: "offered", offers: 1, offer: { uncertain: true } });
-	expect(
-		reserve(j, r.id, { receiver: r, deadline: deadline(), fences: fences(r), via: "hook", now: presenter.now + 1 }),
-	).toBeNull();
+	expect(j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, presenter.now + 1, deadline())).toBeNull();
 });
 
 test("content_too_large does not reserve or invoke the adapter", async () => {
@@ -149,19 +147,12 @@ test("compact envelope fallback is rendered inside reservation from the current 
 test("hook reserve never presents a probe or touches the connection", () => {
 	const { journal: j, r, c } = connected();
 	const before = j.connection(r.id, deadline());
-	const message = reserve(j, r.id, {
-		receiver: r,
-		deadline: deadline(),
-		fences: fences(r),
-		via: "hook",
-		event: "Stop",
-		now: 21,
-	});
+	const message = j.reserve({ receiverId: r.id, fences: fences(r), via: "hook", event: "Stop" }, 21, deadline());
 	expect(message?.offer.via).toBe("hook");
 	expect(message?.content).toContain('"type":"yello.delivery"');
 	if (!message) throw new Error("Expected message");
 	j.ack(selector(r, message.batchId), 22, deadline());
-	expect(reserve(j, r.id, { receiver: r, deadline: deadline(), fences: fences(r), via: "hook", now: 23 })).toBeNull();
+	expect(j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 23, deadline())).toBeNull();
 	expect(j.connection(r.id, deadline())).toEqual(before);
 	expect(c.probe).toBeNull();
 });
@@ -300,7 +291,6 @@ test("a changed parent after readiness cannot reserve a message", async () => {
 	await expect(
 		present(f.journal, f.r.id, {
 			kind: "message",
-			receiver: f.r,
 			fences: f.a,
 			adapter,
 			deadline: deadline(),
@@ -312,3 +302,54 @@ test("a changed parent after readiness cannot reserve a message", async () => {
 	expect(f.journal.head(f.r.id, deadline())?.phase).toBe("queued");
 	expect(adapter.submitted).toEqual([]);
 });
+
+for (const method of ["thread/read", "turn/start"]) {
+	test(`same-generation disconnect during post-reservation ${method} settles after a timed daemon restart`, async () => {
+		const { CodexRpc } = await import("./codex-rpc");
+		const f = connected();
+		let server = fakeCodexServer();
+		const adapter = new CodexAdapter("one", (notify, disconnected) =>
+			CodexRpc.connect(server.path, notify, (error) => {
+				f.journal.deactivate(f.r.id, f.c.generation, f.a.owner, deadline());
+				disconnected(error);
+			}),
+		);
+		try {
+			await adapter.ready();
+			server.behaviors.set(method, [{ kind: "block" }]);
+			const before = server.requests.length;
+			const pending = present(f.journal, f.r.id, { ...f.presenter, adapter });
+			const until = performance.now() + 5000;
+			while (
+				!server.requests.slice(before).some((request) => request.method === method) &&
+				performance.now() < until
+			)
+				await Bun.sleep(10);
+			expect(server.requests.slice(before).some((request) => request.method === method)).toBe(true);
+			expect(f.journal.head(f.r.id, deadline())?.phase).toBe("offered");
+			server.close();
+			server = fakeCodexServer();
+			expect(await pending).toMatchObject({
+				settled: true,
+				result: { kind: method === "thread/read" ? "rejected" : "uncertain" },
+			});
+			expect(f.journal.head(f.r.id, deadline())).toMatchObject(
+				method === "thread/read"
+					? { phase: "queued", offers: 0, offer: null }
+					: { phase: "offered", offers: 1, offer: { uncertain: true } },
+			);
+			expect(f.journal.connection(f.r.id, deadline())?.active).toBe(0);
+			const next = CodexAdapter.forSocket("one", server.path);
+			try {
+				expect(await next.ready()).toBe(true);
+				const replacement = f.journal.connect(f.r.id, f.a, "codex", Date.now(), deadline());
+				expect(replacement?.generation).not.toBe(f.c.generation);
+			} finally {
+				await next.close();
+			}
+		} finally {
+			await adapter.close();
+			server.close();
+		}
+	});
+}

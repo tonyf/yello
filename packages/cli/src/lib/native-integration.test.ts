@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { MAX_NATIVE_SYMLINK_HOPS } from "./delivery/constants";
 import { lifecycleFixture } from "./delivery/fixtures/lifecycle";
 import { cliInvocation, shellQuote } from "./delivery/setup";
-import { hooksInstalled, installHooks, NativeConfiguration } from "./native-integration";
+import { hooksStatus } from "./delivery/status";
+import { installHooks, NativeConfiguration } from "./native-integration";
 
 for (const harness of ["codex", "claude"] as const) {
 	test(`${harness} installation is idempotent and preserves every unowned key and handler`, () => {
@@ -48,13 +49,13 @@ for (const harness of ["codex", "claude"] as const) {
 		for (const event of events)
 			expect(config.hooks[event].at(-1)).toEqual({ hooks: [{ type: "command", command, timeout: 10 }] });
 		expect(Object.keys(config).sort()).toEqual(["custom", "hooks"]);
-		expect(hooksInstalled(harness)).toBe(true);
+		expect(hooksStatus(harness).installed).toBe(true);
 		expect(JSON.parse(readFileSync(join(f.configDir, "delivery/hooks.json"), "utf8"))[harness]).toEqual({
 			configPath: path,
 		});
 		delete config.hooks[events[0] ?? "SessionStart"];
 		writeFileSync(path, JSON.stringify(config));
-		expect(hooksInstalled(harness)).toBe(false);
+		expect(hooksStatus(harness).installed).toBe(false);
 	});
 }
 
@@ -123,7 +124,7 @@ test("installing the default path replaces an earlier location override", () => 
 	expect(JSON.parse(readFileSync(join(f.configDir, "delivery/hooks.json"), "utf8")).codex.configPath).toBe(
 		installed.configPath,
 	);
-	expect(hooksInstalled("codex")).toBe(true);
+	expect(hooksStatus("codex").installed).toBe(true);
 });
 
 for (const inTarget of [false, true]) {
@@ -138,6 +139,37 @@ for (const inTarget of [false, true]) {
 		expect(result.configPath).toBe(inTarget ? join(f.configDir, "link") : requested);
 		expect(JSON.parse(readFileSync(result.configPath, "utf8")).hooks.Stop).toHaveLength(1);
 		expect(readFileSync(join(f.configDir, "settings.json"), "utf8")).toBe('{"untouched":true}');
-		expect(hooksInstalled("claude")).toBe(true);
+		expect(hooksStatus("claude").installed).toBe(true);
 	});
 }
+
+test("Windows ordinary CLI startup succeeds and hook installation returns native_platform_unsupported", async () => {
+	const f = lifecycleFixture();
+	const preload = join(f.configDir, "win32.ts");
+	// Load the host process-identity FFI before simulating Windows for the command tree.
+	writeFileSync(
+		preload,
+		`await import(${JSON.stringify(join(import.meta.dir, "delivery/process-identity.ts"))}); Object.defineProperty(process, "platform", { value: "win32" });`,
+	);
+	const entry = join(import.meta.dir, "../index.ts");
+	for (const args of [["--help"], ["hook", "install", "--harness", "codex"]]) {
+		const child = Bun.spawn([process.execPath, "--preload", preload, entry, ...args], {
+			env: { ...process.env, YELLO_CONFIG_DIR: f.configDir },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [stdout, stderr, code] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+		if (args[0] === "--help") {
+			expect(code).toBe(0);
+			expect(stdout).toContain("Usage");
+		} else {
+			expect(code).not.toBe(0);
+			expect(stdout + stderr).toContain("native_platform_unsupported");
+		}
+		expect(stdout + stderr).not.toContain("libc.so.6");
+	}
+});

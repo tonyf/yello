@@ -62,6 +62,7 @@ export type ReceiverRow = {
 	next_seq: number;
 	scan_at: number | null;
 	failure: Failure | null;
+	push_stopped_epoch: number | null;
 	push_unsupported: 0 | 1;
 	created_at: number;
 };
@@ -139,6 +140,8 @@ export type Fences = {
 	binding?: { pid: number; processStart: string };
 	connectionGeneration?: string;
 };
+export type BindingFences = Required<Pick<Fences, "binding" | "bindingRevision">>;
+export type ActionFences = Fences | BindingFences;
 export type Attempt = Fences & {
 	attemptId: string;
 	owner: string;

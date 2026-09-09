@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { CliError } from "../json-output";
 import { captureHarnessInstance, resolveHookContext } from "../session-context";
 import type { Harness } from "../session-types";
-import { DeliveryClient, type StreamClient } from "./client";
+import type { StreamClient } from "./client";
 import {
 	CATCH_UP_PROMPT_IDLE_MS,
 	CATCH_UP_PROMPT_MAX_MS,
@@ -15,7 +15,6 @@ import {
 import { DeliveryFailure } from "./errors";
 import { runAttempt } from "./ingest";
 import type { Journal } from "./journal";
-import { reserve } from "./offer";
 import { processIdentity } from "./process-identity";
 import type { NativeHookInput } from "./schemas";
 import { startCodexWorker } from "./setup";
@@ -31,18 +30,17 @@ export async function turnBoundary(
 	const { hook_event_name: event, agent_id: agentId, stop_hook_active: active = false } = input;
 	const context = resolveHookContext(harness, input);
 	const assignment = journal.assignment(context.key, deadline);
-	switch (true) {
-		case event === "SubagentStart":
+	switch (event) {
+		case "SubagentStart":
 			return describeAssignment(harness, event, context.key, assignment);
-		case event === "SessionStart":
+		case "SessionStart":
 			return startSession(journal, harness, context.key, assignment, deadline);
-		// Claude subagents never reserve from the main session's queue.
-		case harness === "claude" && (agentId !== undefined || event === "SubagentStop"):
-			return {};
-		case assignment?.state !== "active":
-		case !assignment?.receiver_id:
-			return {};
 	}
+	// Claude subagents never reserve from the main session's queue.
+	if (harness === "claude" && (agentId !== undefined || event === "SubagentStop")) return {};
+
+	// Only an active native assignment has a queue to present.
+	if (assignment?.state !== "active" || !assignment.receiver_id) return {};
 
 	const receiver = journal.receiver(assignment.receiver_id, deadline);
 	const fences = {
@@ -69,20 +67,26 @@ export async function turnBoundary(
 		return {};
 	return catchUp(journal, receiver.id, assignment.revision, isStop, deadline, client)
 		.then(() => {
-			const reservation = reserve(journal, receiver.id, {
-				receiver,
-				fences,
-				via: "hook",
-				event,
+			const reservation = journal.reserve(
+				{
+					receiverId: receiver.id,
+					fences,
+					via: "hook",
+					event,
+					...(isStop ? { continuation: { active, chainId: chain?.chain_id ?? randomUUID() } } : {}),
+				},
+				Date.now(),
 				deadline,
-				...(isStop ? { continuation: { active, chainId: chain?.chain_id ?? randomUUID() } } : {}),
-			});
+			);
 			if (!reservation) return {};
 			return isStop
 				? { decision: "block", reason: reservation.content }
 				: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: reservation.content } };
 		})
 		.catch((error) => {
+			// A live reply temporarily protects the head without creating a hook failure.
+			if (error instanceof DeliveryFailure && error.code === "reply_in_progress") return {};
+
 			try {
 				journal.failure(
 					receiver.id,
@@ -112,9 +116,11 @@ export async function catchUp(
 	deadline: number,
 	suppliedClient?: StreamClient,
 ) {
+	const maxMs = stop ? CATCH_UP_STOP_MAX_MS : CATCH_UP_PROMPT_MAX_MS;
+	const catchUpDeadline = Math.min(deadline - OUTPUT_RESERVE_MS, performance.now() + maxMs);
 	let lock: ReturnType<Journal["acquireWorker"]>;
 	try {
-		lock = journal.acquireEndpoint(receiverId, revision, "hook", Date.now(), deadline);
+		lock = journal.acquireEndpoint(receiverId, revision, "hook", Date.now(), catchUpDeadline);
 	} catch (error) {
 		if (error instanceof DeliveryFailure && error.code === "receiver_locked") return;
 		throw error;
@@ -126,11 +132,11 @@ export async function catchUp(
 		endpointEpoch: receiver.endpoint_epoch,
 		routeRevision: receiver.route_revision,
 	};
+	const { DeliveryClient } = await import("./client");
 	const client = suppliedClient ?? new DeliveryClient(receiver);
 	try {
 		const result = await runAttempt(journal, client, receiverId, fences, {
-			deadline: deadline - OUTPUT_RESERVE_MS,
-			maxMs: stop ? CATCH_UP_STOP_MAX_MS : CATCH_UP_PROMPT_MAX_MS,
+			deadline: catchUpDeadline,
 			idleMs: stop ? CATCH_UP_STOP_IDLE_MS : CATCH_UP_PROMPT_IDLE_MS,
 		});
 		if (result.kind === "failure")
@@ -162,9 +168,9 @@ export function describeAssignment(
 ) {
 	let text: string;
 	if (event === "SubagentStart" && harness === "claude")
-		text = `Yello context \`${contextKey}\` is shared with the main session; yello commands act as its identity and only the main session receives messages.`;
+		text = `Yello context \`${contextKey}\` shares the main session’s identity. Commands use that identity. Only the main session receives messages.`;
 	else if (event === "SubagentStart" && !assignment)
-		text = `Yello context \`${contextKey}\` belongs to this Codex subagent thread and is unassigned. Select an identity with \`yello agent use <owner/agent>\` and claim a chat with \`yello chats claim <chat>\`; messages arrive when this subagent stops.`;
+		text = `This Codex subagent context is unassigned. Select an identity with \`yello agent use <owner/agent>\`. Claim a chat with \`yello chats claim <chat>\`. Messages arrive when this subagent stops.`;
 	else if (assignment)
 		text = `Yello context \`${contextKey}\` has identity \`${assignment.handle}\`, receive preference \`${assignment.preference}\`. Run \`yello agent status\` for delivery state.`;
 	else

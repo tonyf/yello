@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { ID_BYTES, MAX_CONTENT_CHARS, MAX_CONTINUATIONS, MAX_OFFERS, RECEIPT_HISTORY, REOFFER_MS } from "./constants";
+import { ID_BYTES, MAX_CONTINUATIONS, MAX_OFFERS, RECEIPT_HISTORY, REOFFER_MS } from "./constants";
 import type { JournalTransaction } from "./database";
+import { deliveryContent } from "./envelope";
 import { DeliveryFailure } from "./errors";
-import { assertFences, assertNoReply, head as queueHead, selectedHead, validateRecovery } from "./journal-state";
+import {
+	assertFences,
+	assertNoReply,
+	connection,
+	head as queueHead,
+	selectedHead,
+	validateRecovery,
+} from "./journal-state";
 import { processOutcome } from "./process-identity";
 import type {
 	ContinuationRow,
@@ -11,6 +19,7 @@ import type {
 	InboxRow,
 	Offer,
 	ReceiptRow,
+	ReceiverRow,
 	Reservation,
 	Selector,
 	Settlement,
@@ -22,22 +31,50 @@ export type ReserveInput = {
 	via: Offer["via"];
 	event?: Offer["event"];
 	continuation?: { active: boolean; chainId: string };
-	render: (head: InboxRow) => string;
 };
-export function reserve(
-	tx: JournalTransaction,
-	input: ReserveInput,
-	now: number,
-): (Reservation & { content: string; chat_id: string }) | null {
-	const { receiverId, fences, via, event, continuation, render } = input;
+export function reserve(tx: JournalTransaction, input: ReserveInput, now: number) {
+	const { receiverId, fences, via, continuation } = input;
 	const { receiver: r, assignment: a } = assertFences(tx, receiverId, fences);
-	if (a?.preference !== "auto" || !r.enabled) return null;
+	// Paused or disabled receivers retain their queue without presenting it.
+	if (a.preference !== "auto" || !r.enabled) return null;
+
+	// Push reservations require both ownership and an active captured connection.
 	if (via !== "hook" && (!fences.owner || !fences.connectionGeneration))
 		throw new DeliveryFailure("Push reservation requires its connection and owner.", "owner_stale", "stop");
-	if (!continuationEligible(tx, r.context_key, continuation)) return null;
+	if (continuation && !continuation.active) clearContinuation(tx, r.context_key);
+	const previous = continuation
+		? tx.get<ContinuationRow>("SELECT * FROM continuation WHERE context_key=?", r.context_key)
+		: null;
+	// A continuation can advance only after its previous block was acknowledged.
+	if (
+		previous &&
+		(previous.blocks >= MAX_CONTINUATIONS ||
+			!tx.get(
+				"SELECT 1 FROM receipt WHERE receiver_id=? AND batch_id=? AND via='ack'",
+				previous.last_receiver_id,
+				previous.last_batch_id,
+			))
+	)
+		return null;
 	const head = queueHead(tx, receiverId);
+	// Empty queues have no presentation to reserve.
 	if (!head) return null;
+	return reserveHead(tx, input, r, head, previous, now);
+}
+
+function reserveHead(
+	tx: JournalTransaction,
+	input: ReserveInput,
+	r: ReceiverRow,
+	head: InboxRow,
+	previous: ContinuationRow | null,
+	now: number,
+) {
+	const { receiverId, fences, via, event, continuation } = input;
+	// An outstanding offer retains its cooldown even after a disconnect.
 	if (head.phase === "offered" && now - head.offer.at < REOFFER_MS) return null;
+
+	// Exhausted presentation budgets wait for explicit receipt or resolution.
 	if (head.offers >= MAX_OFFERS) {
 		tx.run(
 			"UPDATE receiver SET failure=? WHERE id=?",
@@ -54,9 +91,7 @@ export function reserve(
 	}
 	assertNoReply(tx, receiverId, head.id);
 
-	const content = render(head);
-	if (content.length > MAX_CONTENT_CHARS)
-		throw new DeliveryFailure("Native delivery content exceeds the carrier limit.", "content_too_large", "stop");
+	const content = deliveryContent(head, r, event ?? "native");
 	const offer: Offer = {
 		offerId: randomBytes(ID_BYTES).toString("hex"),
 		via,
@@ -76,7 +111,6 @@ export function reserve(
 		head.id,
 	);
 	if (continuation) {
-		const previous = tx.get<ContinuationRow>("SELECT * FROM continuation WHERE context_key=?", r.context_key);
 		tx.run(
 			"INSERT INTO continuation VALUES (?,?,1,?,?,?) ON CONFLICT(context_key) DO UPDATE SET blocks=blocks+1,last_receiver_id=excluded.last_receiver_id,last_batch_id=excluded.last_batch_id,updated_at=excluded.updated_at",
 			r.context_key,
@@ -123,7 +157,19 @@ export function settle(tx: JournalTransaction, reservation: Reservation, result:
 }
 export function settlementCurrent(tx: JournalTransaction, id: string, fences: Fences) {
 	try {
-		return assertFences(tx, id, fences);
+		const current = assertFences(tx, id, { ...fences, connectionGeneration: undefined });
+		const c = fences.connectionGeneration === undefined ? null : connection(tx, id);
+		// Settlement captures the generation, even when its transport has disconnected.
+		if (
+			fences.connectionGeneration !== undefined &&
+			(!c ||
+				c.generation !== fences.connectionGeneration ||
+				c.owner !== fences.owner ||
+				c.endpoint_epoch !== fences.endpointEpoch ||
+				c.assignment_revision !== fences.assignmentRevision)
+		)
+			return null;
+		return { ...current, connection: c };
 	} catch (error) {
 		if (
 			error instanceof DeliveryFailure &&
@@ -210,20 +256,4 @@ export function clearContinuation(tx: JournalTransaction, contextKey: string) {
 	const old = tx.get<ContinuationRow>("SELECT * FROM continuation WHERE context_key=?", contextKey);
 	tx.run("DELETE FROM continuation WHERE context_key=?", contextKey);
 	if (old) pruneReceipts(tx, old.last_receiver_id);
-}
-function continuationEligible(tx: JournalTransaction, contextKey: string, continuation: ReserveInput["continuation"]) {
-	if (!continuation) return true;
-	if (!continuation.active) clearContinuation(tx, contextKey);
-	const row = tx.get<ContinuationRow>("SELECT * FROM continuation WHERE context_key=?", contextKey);
-	if (!row) return true;
-	return (
-		row.blocks < MAX_CONTINUATIONS &&
-		Boolean(
-			tx.get(
-				"SELECT 1 FROM receipt WHERE receiver_id=? AND batch_id=? AND via='ack'",
-				row.last_receiver_id,
-				row.last_batch_id,
-			),
-		)
-	);
 }

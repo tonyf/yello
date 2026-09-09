@@ -18,37 +18,5 @@
 				}
 			}
 		}
-	},
-	"overrides": [
-		{
-			"includes": ["src/lib/session-service.ts"],
-			"linter": {
-				"rules": {
-					"complexity": {
-						"noExcessiveCognitiveComplexity": {
-							"level": "error",
-							"options": {
-								"maxAllowedComplexity": 30
-							}
-						}
-					}
-				}
-			}
-		},
-		{
-			"includes": ["src/lib/transitions.ts"],
-			"linter": {
-				"rules": {
-					"complexity": {
-						"noExcessiveCognitiveComplexity": {
-							"level": "error",
-							"options": {
-								"maxAllowedComplexity": 20
-							}
-						}
-					}
-				}
-			}
-		}
-	]
+	}
 }

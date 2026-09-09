@@ -8,6 +8,7 @@ import type { DeliveryBatch } from "@yellobook/server/delivery-protocol";
 import { ID_BYTES } from "../constants";
 import { DeliveryDatabase } from "../database";
 import { Journal } from "../journal";
+import { processIdentity } from "../process-identity";
 import type { Attempt, Fences, ReceiverRow, Transition } from "../types";
 
 export const chatId = "20000000-0000-4000-8000-000000000001";
@@ -126,4 +127,17 @@ export function enqueue(j: Journal, r: ReceiverRow, a: Attempt, position = 0, ch
 }
 export function selector(r: ReceiverRow, id: string) {
 	return { contextKey: r.context_key, receiverId: r.id, batchId: id, revision: r.assignment_revision };
+}
+
+export function channelFixture() {
+	const f = fixture();
+	const j = f.journal;
+	const r = selected(j, "claude:review", { endpoint: { harness: "claude", sessionId: "review" } });
+	const processStart = processIdentity(process.pid);
+	if (!processStart) throw new Error("Expected current process identity");
+	const binding = { pid: process.pid, processStart };
+	const row = j.registerBinding({ ...binding, contextKey: r.context_key, hookStart: "1" }, 1, deadline());
+	if (!row) throw new Error("Expected binding");
+	const captured = { ...fences(r), binding, bindingRevision: row.binding_revision };
+	return { ...f, j, r, captured };
 }

@@ -14,18 +14,6 @@ export async function reconcileTransport(
 	options: StreamOptions & { deadline: number },
 ) {
 	const { deadline } = options;
-	const { owner, assignmentRevision, endpointEpoch, routeRevision, binding, bindingRevision } = fences;
-	const attempt: Attempt = {
-		owner,
-		assignmentRevision,
-		endpointEpoch,
-		routeRevision,
-		binding,
-		bindingRevision,
-		attemptId: randomBytes(ID_BYTES).toString("hex"),
-		requested: [],
-		staged: new Map(),
-	};
 	const receiver = journal.receiver(receiverId, deadline);
 	const { hello, sources } = await client.handshake({ start: "tail", checkpoints: [] }, { ...options, deadline });
 	// An unrelated identity's complete result cannot refresh this receiver's transport cursors.
@@ -35,7 +23,7 @@ export async function reconcileTransport(
 			"stream_contract_violation",
 			"stop",
 		);
-	journal.reconcile(receiverId, attempt, sources, deadline);
+	journal.reconcile(receiverId, { ...fences, connectionGeneration: undefined }, sources, deadline);
 }
 
 export type AttemptOutcome =
@@ -103,10 +91,7 @@ export async function runAttempt(
 			requested: request.checkpoints,
 			staged: new Map(),
 		};
-		subscription = client.subscribe(request, {
-			deadline: stopAt,
-			signal: combined,
-		});
+		subscription = client.subscribe(request, { deadline: stopAt, signal: combined });
 		for (let next = await subscription.next(); !next.done; ) {
 			const event = next.value;
 			combined.throwIfAborted();
@@ -114,12 +99,7 @@ export async function runAttempt(
 				journal.record(receiverId, attempt, event, Date.now(), journalDeadline());
 			} catch (error) {
 				// Keep exactly this event and suspend reads until a receipt frees capacity.
-				switch (true) {
-					case error instanceof DeliveryFailure && error.code === "receiver_queue_full":
-						break;
-					default:
-						throw error;
-				}
+				if (!(error instanceof DeliveryFailure) || error.code !== "receiver_queue_full") throw error;
 				await new Promise<void>((resolve) => {
 					const done = () => {
 						clearTimeout(wait);
@@ -138,13 +118,10 @@ export async function runAttempt(
 		}
 		throw new DeliveryFailure("Delivery stream disconnected.", "delivery_disconnected", "retry");
 	} catch (error) {
-		switch (true) {
-			case error instanceof DeliveryFailure:
-				failure = error;
-				break;
-			default:
-				failure = new DeliveryFailure("Delivery attempt failed.", "internal_error", "stop");
-		}
+		failure =
+			error instanceof DeliveryFailure
+				? error
+				: new DeliveryFailure("Delivery attempt failed.", "internal_error", "stop");
 	} finally {
 		clearTimeout(timer);
 		clearTimeout(idleTimer);
@@ -152,16 +129,26 @@ export async function runAttempt(
 		subscription?.close();
 		await subscription?.return?.();
 	}
-	switch (true) {
-		// Cancellation and finite catch-up completion are normal lifecycle outcomes.
-		case signal?.aborted:
-			return { kind: "cancelled", recorded };
-		case Boolean(boundedCompletion):
-			return { kind: "complete", recorded };
+	// Cancellation does not turn an interrupted attempt into a delivery failure.
+	if (signal?.aborted) return { kind: "cancelled", recorded };
 
-		// Only an attributed source failure justifies checking transport ownership.
-		case !failure.chatId:
-		case ![
+	// Finite hook catch-up ends normally when its idle or total budget expires.
+	if (boundedCompletion) return { kind: "complete", recorded };
+
+	return sourceFailure(journal, receiverId, recorded, failure, journalDeadline());
+}
+
+function sourceFailure(
+	journal: Journal,
+	receiverId: string,
+	recorded: number,
+	failure: DeliveryFailure,
+	deadline: number,
+): AttemptOutcome {
+	// Only attributed source failures justify checking transport ownership.
+	if (
+		!failure.chatId ||
+		![
 			"source_gap",
 			"source_missing",
 			"source_unauthorized",
@@ -169,11 +156,11 @@ export async function runAttempt(
 			"source_rewound",
 			"source_record_invalid",
 			"source_disconnected",
-		].includes(failure.code):
-			return { kind: "failure", recorded, failure };
-	}
-	const receiver = journal.receiver(receiverId, journalDeadline());
-	const routes = journal.routes(receiver.server_url, receiver.identity_id, journalDeadline());
+		].includes(failure.code)
+	)
+		return { kind: "failure", recorded, failure };
+	const receiver = journal.receiver(receiverId, deadline);
+	const routes = journal.routes(receiver.server_url, receiver.identity_id, deadline);
 	const { chatId } = failure;
 	const owner = routes.routes.find((route) => route.chat_id === chatId)?.receiver_id ?? routes.default;
 	// Owned checkpoints need explicit recovery and cannot be refreshed from a tail handshake.

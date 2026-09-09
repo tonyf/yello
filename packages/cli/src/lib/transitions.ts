@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { ID_BYTES, OUTPUT_RESERVE_MS, QUIESCE_STAGES, TICK_BUSY_MS, TRANSITION_STALE_MS } from "./delivery/constants";
 import type { Journal } from "./delivery/journal";
 import { processOutcome } from "./delivery/process-identity";
-import type { AssignmentRow, Transition } from "./delivery/types";
+import type { AssignmentRow, EndpointLockRow, Transition } from "./delivery/types";
 import { CliError } from "./json-output";
 
 /** Mutators recover persisted intent. Read-only callers never call this function. */
@@ -29,7 +29,7 @@ export function recoverTransition(journal: Journal, contextKey: string, deadline
 }
 
 export async function quiesce(journal: Journal, contextKey: string, transition: Transition, deadline: number) {
-	const { id, sourceRevision, sourceReceiverId } = transition;
+	const { sourceReceiverId } = transition;
 	// Initial selection has no previous receiver to stop.
 	if (!sourceReceiverId) return;
 
@@ -43,33 +43,13 @@ export async function quiesce(journal: Journal, contextKey: string, transition: 
 	for (const stage of stages) {
 		const pending = journal.assignment(contextKey, deadline);
 		const holder = journal.endpointLock(previous.endpoint_key, deadline);
-		// The persisted transition must still own the request before either signal.
-		if (
-			pending?.state !== "transitioning" ||
-			pending.transition.id !== id ||
-			pending.transition.sourceRevision !== sourceRevision ||
-			pending.revision !== sourceRevision
-		)
-			throw new CliError("Identity switch changed during quiescence.", "identity_switch_pending");
-
-		// Released locks and dead holders need no further shutdown work.
-		if (!holder || processOutcome(holder.pid, holder.process_start) === "dead") return;
-
-		// Replacement tokens and unverifiable processes cannot authorize a PID signal.
-		if (
-			holder.role !== captured.role ||
-			holder.owner !== captured.owner ||
-			holder.pid !== captured.pid ||
-			holder.process_start !== captured.process_start ||
-			(stage.signal !== null && processOutcome(captured.pid, captured.process_start) !== "alive")
-		)
-			throw new CliError("Cannot verify the pending switch's endpoint holder.", "identity_switch_pending");
+		if (!quiescenceCurrent(pending, holder, captured, transition, stage.signal)) return;
 
 		try {
 			switch (stage.signal) {
 				case "SIGTERM":
 				case "SIGKILL":
-					process.kill(holder.pid, stage.signal);
+					process.kill(captured.pid, stage.signal);
 			}
 		} catch {
 			// Racing exit is settled by the lock observation below. A live holder remains pending.
@@ -132,4 +112,37 @@ export async function transitionAssignment(
 	// A competing finalizer must not be reported as this command's success.
 	if (!result?.assignment) throw new CliError("Identity switch is pending.", "identity_switch_pending");
 	return { assignment: result.assignment, endpointBusy: result.endpointBusy };
+}
+
+function quiescenceCurrent(
+	pending: AssignmentRow | null,
+	holder: EndpointLockRow | null,
+	captured: EndpointLockRow,
+	transition: Transition,
+	signal: "SIGTERM" | "SIGKILL" | null,
+) {
+	const { id, sourceRevision } = transition;
+	// The persisted transition must still own the request before either signal.
+	if (
+		pending?.state !== "transitioning" ||
+		pending.transition.id !== id ||
+		pending.transition.sourceRevision !== sourceRevision ||
+		pending.revision !== sourceRevision
+	)
+		throw new CliError("Identity switch changed during quiescence.", "identity_switch_pending");
+
+	// Released locks and dead holders need no further shutdown work.
+	if (!holder || processOutcome(holder.pid, holder.process_start) === "dead") return false;
+
+	// Replacement tokens and unverifiable processes cannot authorize a PID signal.
+	if (
+		holder.role !== captured.role ||
+		holder.owner !== captured.owner ||
+		holder.pid !== captured.pid ||
+		holder.process_start !== captured.process_start ||
+		(signal !== null && processOutcome(captured.pid, captured.process_start) !== "alive")
+	)
+		throw new CliError("Cannot verify the pending switch's endpoint holder.", "identity_switch_pending");
+
+	return true;
 }

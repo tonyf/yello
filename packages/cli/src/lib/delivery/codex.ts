@@ -166,6 +166,18 @@ export class CodexAdapter implements NativeAdapter {
 					"codex_untested_version",
 					"stop",
 				);
+			// Spawned subagent threads are readable but never listed, so the destination check reads first.
+			const read = await rpc
+				.request("thread/read", { threadId: this.threadId, includeTurns: false }, options)
+				.catch((error: unknown) => {
+					// Overload is already a retryable failure by the time it leaves the transport.
+					if (error instanceof CodexRpcError)
+						throw new DeliveryFailure("The Codex thread cannot be read.", "codex_thread_unavailable", "stop");
+					throw error;
+				});
+			if (read.thread.id !== this.threadId)
+				throw new DeliveryFailure("Codex read a different thread.", "codex_protocol_error", "stop");
+			assertCodexDestination(read.thread);
 			let found = false;
 			let cursor: string | null = null;
 			for (let page = 0; page < CODEX_THREAD_LIST_LIMIT; page++) {

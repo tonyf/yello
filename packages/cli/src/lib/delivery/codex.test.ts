@@ -34,12 +34,12 @@ test("attach paginates thread/list, resumes the matching thread and caches readi
 			threadId: "one",
 			excludeTurns: true,
 		});
-		expect(server.requests.filter((request) => request.method === "thread/read")).toHaveLength(1);
+		expect(server.requests.filter((request) => request.method === "thread/read")).toHaveLength(2);
 		now += READINESS_MAX_AGE_MS;
 		expect(await adapter.ready()).toBe(true);
-		expect(server.requests.filter((request) => request.method === "thread/read")).toHaveLength(2);
-		expect(await adapter.submit(presentation)).toMatchObject({ kind: "success", turnId: expect.any(String) });
 		expect(server.requests.filter((request) => request.method === "thread/read")).toHaveLength(3);
+		expect(await adapter.submit(presentation)).toMatchObject({ kind: "success", turnId: expect.any(String) });
+		expect(server.requests.filter((request) => request.method === "thread/read")).toHaveLength(4);
 		expect(server.requests.at(-1)?.params).toEqual({
 			threadId: "one",
 			input: [],
@@ -116,15 +116,38 @@ test.each([
 	}
 });
 
+test("an unreadable thread fails as codex_thread_unavailable before any listing", async () => {
+	const server = fakeCodexServer();
+	server.state.thread.id = "another";
+	const adapter = CodexAdapter.forSocket("one", server.path);
+	try {
+		await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_thread_unavailable" });
+		expect(server.requests.filter((request) => request.method === "thread/list")).toHaveLength(0);
+	} finally {
+		await adapter.close();
+		server.close();
+	}
+});
+
+test("a readable subagent thread that the list omits disables push, not attachment", async () => {
+	const server = fakeCodexServer();
+	Object.assign(server.state.thread, { parentThreadId: "parent" });
+	server.state.pages = [{ data: [], nextCursor: null }];
+	const adapter = CodexAdapter.forSocket("one", server.path);
+	try {
+		await expect(adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported", disposition: "stop" });
+	} finally {
+		await adapter.close();
+		server.close();
+	}
+});
+
 test("thread missing at null cursor or page bound fails as codex_thread_unavailable", async () => {
 	for (const endless of [false, true]) {
 		const server = fakeCodexServer();
-		server.state.thread.id = "another";
-		if (endless)
-			server.state.pages = Array.from({ length: CODEX_THREAD_LIST_LIMIT }, (_, index) => ({
-				data: [],
-				nextCursor: String(index + 1),
-			}));
+		server.state.pages = endless
+			? Array.from({ length: CODEX_THREAD_LIST_LIMIT }, (_, index) => ({ data: [], nextCursor: String(index + 1) }))
+			: [{ data: [], nextCursor: null }];
 		const adapter = CodexAdapter.forSocket("one", server.path);
 		try {
 			await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_thread_unavailable" });

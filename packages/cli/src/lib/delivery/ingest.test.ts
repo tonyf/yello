@@ -26,7 +26,6 @@ import {
 } from "./fixtures/journal";
 import { controlledStream, fakeFetch, streamResponse, wire } from "./fixtures/stream-scenarios";
 import { reconcileTransport, runAttempt } from "./ingest";
-import { reserve } from "./offer";
 import { processIdentity } from "./process-identity";
 
 const hello = { type: "hello", identityId, runtimeId } as const;
@@ -116,7 +115,7 @@ test("queue-full retains the same event and suspends further reads until depth d
 		await full.promise;
 		expect(observed).toEqual(["hello", "source", "initialized", "batch"]);
 		expect(j.checkpoints(r.id, deadline()).checkpoints[0]?.position).toBe(String(QUEUE_LIMIT));
-		const offered = reserve(j, r.id, { receiver: r, deadline: deadline(), fences: fences(r), via: "hook" });
+		const offered = j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, Date.now(), deadline());
 		if (!offered) throw new Error("Expected hook reservation");
 		j.ack(selector(r, offered.batchId), Date.now(), deadline());
 		expect(await running).toMatchObject({ kind: "failure", failure: { code: "delivery_disconnected" }, recorded: 5 });

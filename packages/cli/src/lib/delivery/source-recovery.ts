@@ -4,6 +4,7 @@ import { DeliveryClient, type StreamClient } from "./client";
 import { SESSION_COMMAND_BUDGET_MS } from "./constants";
 import { DeliveryFailure } from "./errors";
 import type { Journal } from "./journal";
+import type { ReceiverRow } from "./types";
 
 export async function recoverSource(
 	journal: Journal,
@@ -41,15 +42,7 @@ export async function recoverSource(
 		let replacement: DeliveryCursor | null = null;
 		if (resetToTail) {
 			client = options.client ?? new DeliveryClient(receiver);
-			const { hello, sources } = await client.handshake({ start: "tail", checkpoints: [] }, { deadline });
-			replacement = sources.find((source) => source.chatId === chatId) ?? null;
-			switch (true) {
-				case hello.identityId !== receiver.identity_id:
-				case hello.runtimeId !== receiver.runtime_id:
-					throw new DeliveryFailure("Handshake identifies another receiver.", "stream_contract_violation", "stop");
-				case replacement === null:
-					throw new DeliveryFailure("Source is absent from the tail handshake.", "source_missing", "stop");
-			}
+			replacement = await sourceTail(client, receiver, chatId, deadline);
 		}
 		// A recovered Claude context can regain a binding while the tail request is in flight.
 		const { orphaned } = journal.recoverSource(selector, cursor, replacement, fences, deadline);
@@ -99,4 +92,17 @@ export function resolveBatch(
 		if (lock)
 			journal.releaseEndpoint(lock.receiver.endpoint_key, lock.owner, performance.now() + SESSION_COMMAND_BUDGET_MS);
 	}
+}
+
+async function sourceTail(client: StreamClient, receiver: ReceiverRow, chatId: string, deadline: number) {
+	const { hello, sources } = await client.handshake({ start: "tail", checkpoints: [] }, { deadline });
+	const replacement = sources.find((source) => source.chatId === chatId) ?? null;
+	// Only the assigned identity can supply replacement source positions.
+	if (hello.identityId !== receiver.identity_id || hello.runtimeId !== receiver.runtime_id)
+		throw new DeliveryFailure("Handshake identifies another receiver.", "stream_contract_violation", "stop");
+
+	// An absent source cannot be recreated from an incomplete handshake.
+	if (replacement === null)
+		throw new DeliveryFailure("Source is absent from the tail handshake.", "source_missing", "stop");
+	return replacement;
 }

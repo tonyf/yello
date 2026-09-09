@@ -39,7 +39,7 @@ for (const harness of ["codex", "claude"] as const) {
 						hookEventName: event,
 						additionalContext:
 							harness === "claude"
-								? `Yello context \`${context}\` is shared with the main session; yello commands act as its identity and only the main session receives messages.`
+								? `Yello context \`${context}\` shares the main session’s identity. Commands use that identity. Only the main session receives messages.`
 								: `Yello context \`${context}\` has identity \`owner/agent\`, receive preference \`auto\`. Run \`yello agent status\` for delivery state.`,
 					},
 				});
@@ -101,7 +101,7 @@ test("unassigned SessionStart and Codex SubagentStart use their exact descriptio
 		hookSpecificOutput: {
 			hookEventName: "SubagentStart",
 			additionalContext:
-				"Yello context `codex:child` belongs to this Codex subagent thread and is unassigned. Select an identity with `yello agent use <owner/agent>` and claim a chat with `yello chats claim <chat>`; messages arrive when this subagent stops.",
+				"This Codex subagent context is unassigned. Select an identity with `yello agent use <owner/agent>`. Claim a chat with `yello chats claim <chat>`. Messages arrive when this subagent stops.",
 		},
 	});
 	expect(f.journal.statusInputs(deadline())).toEqual([]);
@@ -353,12 +353,29 @@ test("hook diagnostic SQLite waits keep the original remaining deadline", async 
 	const at = performance.now();
 	try {
 		await expect(
-			turnBoundary(f.journal, "codex", { hook_event_name: "UserPromptSubmit", session_id: "one" }, at + 1000),
+			turnBoundary(f.journal, "codex", { hook_event_name: "UserPromptSubmit", session_id: "one" }, at + 1500),
 		).rejects.toMatchObject({ code: "content_too_large" });
-		expect(performance.now() - at).toBeLessThan(1000);
+		expect(performance.now() - at).toBeLessThan(1500);
 	} finally {
 		reservation.mockRestore();
 		f.raw.run("ROLLBACK");
 	}
 	expect(f.journal.receiver(r.id, deadline())).toEqual(before);
+});
+
+test("SQLite contention during initial catch-up lock acquisition uses the prompt deadline", async () => {
+	const { catchUp } = await import("./turn-boundary");
+	const f = lifecycleFixture();
+	const r = selected(f.journal);
+	f.raw.run("BEGIN IMMEDIATE");
+	const at = performance.now();
+	try {
+		await expect(catchUp(f.journal, r.id, r.assignment_revision, false, deadline())).rejects.toMatchObject({
+			code: "journal_busy",
+		});
+		expect(performance.now() - at).toBeLessThan(CATCH_UP_PROMPT_MAX_MS);
+	} finally {
+		f.raw.run("ROLLBACK");
+	}
+	expect(f.journal.endpointLock(r.endpoint_key, deadline())).toBeNull();
 });

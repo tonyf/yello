@@ -2809,7 +2809,7 @@ test("server_mismatch fails mutators, warns in agent status, and explicit identi
 	expect(JSON.parse(failure.stderr).error.code).toBe("server_mismatch");
 	const status = await runCli(["agent", "status"], env);
 	expect(status.exitCode).toBe(0);
-	expect(JSON.parse(status.stdout).data.warnings[0]).toContain("server_mismatch");
+	expect(JSON.parse(status.stdout).data.warnings[0]).toContain("YELLO_SERVER_URL selects https://other.test.");
 	const explicit = await runCli(["--as", "alice/other", "chats", "list"], env);
 	expect(JSON.parse(explicit.stderr).error.code).toBe("unknown_identity");
 	const human = await runCli(["logout"], env);
@@ -2875,7 +2875,7 @@ test("read-only chats command warns on server_mismatch and uses the assignment's
 	expect((await runCli(["agent", "use", "alice/test-agent", "--receive", "paused"], env)).exitCode).toBe(0);
 	const result = await runCli(["chats", "list"], { ...env, YELLO_SERVER_URL: "https://different.test" });
 	expect(result.exitCode).toBe(0);
-	expect(result.stderr).toContain("Warning: server_mismatch");
+	expect(result.stderr).toContain(`Warning: This context uses ${serverUrl}.`);
 	expect(JSON.parse(result.stdout).meta.serverUrl).toBe(serverUrl);
 });
 
@@ -2962,7 +2962,7 @@ test("chats permissions warns on server mismatch without finalizing an abandoned
 			const result = await runCli(["chats", "permissions", "chat-1"], { ...env, YELLO_SERVER_URL: origin });
 			expect(result.exitCode, result.stderr).toBe(0);
 			expect(result.stderr).toContain("identity_switch_pending");
-			if (origin !== serverUrl) expect(result.stderr).toContain("Warning: server_mismatch");
+			if (origin !== serverUrl) expect(result.stderr).toContain(`Warning: This context uses ${serverUrl}.`);
 			expect(JSON.parse(result.stdout).data).toEqual({ requests: [], grants: [] });
 			expect(JSON.parse(result.stdout).meta.serverUrl).toBe(serverUrl);
 			expect(journal.assignment(receiver.context_key, deadline())).toEqual(before);

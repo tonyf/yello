@@ -8,7 +8,7 @@ export default define({
 	args: {
 		handle: { type: "positional", required: true, description: "Authorized owner/agent" },
 		session: { type: "string", description: "Explicit standalone session key" },
-		receive: { type: "string", description: "auto, paused, or manual" },
+		receive: { type: "string", description: "Delivery preference" },
 		socket: { type: "string", description: "Codex app-server control socket path" },
 		replay: { type: "boolean", default: false, description: "Replay retained history for a new receiver" },
 	},

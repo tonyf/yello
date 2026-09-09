@@ -20,7 +20,6 @@ import {
 	transition,
 } from "./fixtures/journal";
 import { controlledStream, fakeFetch, wire } from "./fixtures/stream-scenarios";
-import { reserve } from "./offer";
 
 function setup() {
 	const f = fixture();
@@ -173,12 +172,11 @@ test("queue-full retains exactly one event until ack frees capacity", async () =
 			stream.send(wire([{ type: "batch", batch: batch(QUEUE_LIMIT) }, { type: "heartbeat" }]));
 		await full.promise;
 		expect(seen.at(-1)).toBe("batch");
-		const offer = reserve(f.journal, f.receiver.id, {
-			receiver: f.receiver,
-			fences: f.fences,
-			via: "hook",
-			deadline: deadline(),
-		});
+		const offer = f.journal.reserve(
+			{ receiverId: f.receiver.id, fences: f.fences, via: "hook" },
+			Date.now(),
+			deadline(),
+		);
 		if (!offer) throw new Error("Expected offer");
 		f.journal.ack(selector(f.receiver, offer.batchId), Date.now(), deadline());
 		await committed.promise;
@@ -332,13 +330,11 @@ for (const busy of [false, true]) {
 test("a reply lock postpones reservation while preserving the verified connection", async () => {
 	const f = setup();
 	enqueue(f.journal, f.receiver, f.fences);
-	const offered = reserve(f.journal, f.receiver.id, {
-		receiver: f.receiver,
-		fences: f.fences,
-		via: "hook",
-		deadline: deadline(),
-		now: Date.now() - REOFFER_MS - 1,
-	});
+	const offered = f.journal.reserve(
+		{ receiverId: f.receiver.id, fences: f.fences, via: "hook" },
+		Date.now() - REOFFER_MS - 1,
+		deadline(),
+	);
 	if (!offered) throw new Error("No offer");
 	const input = selector(f.receiver, offered.batchId);
 	const reply = f.journal.acquireReply(input, Date.now(), deadline());
@@ -419,3 +415,72 @@ test("ordinary supervision reads ownerState without separately reloading receive
 		f.client.close();
 	}
 });
+
+for (const stopped of [false, true]) {
+	test(`worker restart after ${stopped ? "ingestion replaces a terminal push diagnostic" : "an unknown retryable push failure"}`, async () => {
+		const { DeliveryDatabase } = await import("./database");
+		const { Journal } = await import("./journal");
+		const f = setup();
+		f.journal.failure(
+			f.receiver.id,
+			f.fences,
+			{
+				code: stopped ? "codex_rejected" : "future_server_busy",
+				message: "Push failed",
+				subsystem: "push",
+				endpointEpoch: f.receiver.endpoint_epoch,
+				at: Date.now(),
+			},
+			stopped,
+			deadline(),
+		);
+		if (stopped) {
+			f.journal.failure(
+				f.receiver.id,
+				f.fences,
+				{
+					code: "delivery_unavailable",
+					message: "Ingest retry",
+					subsystem: "ingest",
+					endpointEpoch: f.receiver.endpoint_epoch,
+					at: Date.now(),
+				},
+				false,
+				deadline(),
+			);
+			f.journal.record(f.receiver.id, f.fences, { type: "initialized" }, Date.now(), deadline());
+			expect(f.journal.receiver(f.receiver.id, deadline()).failure).toBeNull();
+		}
+		f.journal.releaseEndpoint(f.receiver.endpoint_key, f.fences.owner, deadline());
+		f.database.close();
+		const db = DeliveryDatabase.open({ mode: "write", configDir: f.configDir });
+		const journal = new Journal(db);
+		const lock = journal.acquireWorker(f.receiver.id, Date.now(), deadline());
+		let connections = 0;
+		const engine = new ReceiverEngine({
+			journal,
+			receiverId: f.receiver.id,
+			fences: { ...f.fences, owner: lock.owner },
+			client: f.client,
+			signal: f.abort.signal,
+			connect: async () => {
+				connections++;
+				return new ControlledAdapter(journal);
+			},
+		});
+		const run = engine.run();
+		try {
+			await Bun.sleep(TICK_IDLE_MS * 2);
+			expect(connections).toBe(stopped ? 0 : 1);
+			expect(journal.receiver(f.receiver.id, deadline()).push_stopped_epoch).toBe(
+				stopped ? f.receiver.endpoint_epoch : null,
+			);
+		} finally {
+			f.abort.abort();
+			await run;
+			f.client.close();
+			journal.releaseEndpoint(f.receiver.endpoint_key, lock.owner, deadline());
+			db.close();
+		}
+	});
+}

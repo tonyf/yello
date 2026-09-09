@@ -27,7 +27,6 @@ export function fakeCodexServer(threadId = "one") {
 		thread: { id: threadId, status: { type: "idle" }, source: "cli" },
 	};
 	const behaviors = new Map<string, CodexBehavior[]>();
-	const held: Array<{ socket: ServerWebSocket<undefined>; id: number }> = [];
 	const server = Bun.serve<undefined>({
 		unix: path,
 		fetch(request, server) {
@@ -68,7 +67,6 @@ export function fakeCodexServer(threadId = "one") {
 				const behavior = behaviors.get(method)?.shift();
 				switch (behavior?.kind) {
 					case "block":
-						held.push({ socket, id: message.id });
 						return;
 					case "close":
 						socket.close();
@@ -94,9 +92,17 @@ export function fakeCodexServer(threadId = "one") {
 							break;
 						}
 						case "thread/resume":
-						case "thread/read":
+						case "thread/read": {
+							const { threadId } = Requests[method].parse(message.params);
+							if (threadId !== state.thread.id) {
+								socket.send(
+									JSON.stringify({ id: message.id, error: { code: -32602, message: "thread not found" } }),
+								);
+								return;
+							}
 							result = { thread: state.thread };
 							break;
+						}
 						case "turn/start":
 							result = { turn: { id: `turn-${message.id}`, status: "inProgress" } };
 							break;
@@ -117,9 +123,6 @@ export function fakeCodexServer(threadId = "one") {
 		notify(method: string, params: unknown, id?: number | string) {
 			for (const socket of sockets)
 				socket.send(JSON.stringify({ method, params, ...(id === undefined ? {} : { id }) }));
-		},
-		release(value: unknown = { turn: { id: "released", status: "inProgress" } }) {
-			for (const { socket, id } of held.splice(0)) socket.send(JSON.stringify({ id, result: value }));
 		},
 		close() {
 			server.stop(true);

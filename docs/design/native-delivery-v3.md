@@ -1107,7 +1107,9 @@ without it.
 - `initialize { clientInfo: {name: "yello", title: "Yello", version}, capabilities: {experimentalApi:
   true} }`, then `initialized`. Version: first `\d+\.\d+\.\d+` in `userAgent`; none → older than
   minimum.
-- Attach: `thread/list { archived: false, sourceKinds: ["cli","vscode","exec","appServer",
+- Attach: `thread/read { threadId, includeTurns: false }` first and apply the destination check
+  below (spawned subagent threads are readable but absent from `thread/list` on 0.153.4), then
+  `thread/list { archived: false, sourceKinds: ["cli","vscode","exec","appServer",
   "subAgent","subAgentReview","subAgentCompact","subAgentThreadSpawn","subAgentOther","unknown"],
   limit: 100, cursor }` until found or `nextCursor` null (≤ 100 pages) → else
   `codex_thread_unavailable`. Then `thread/resume { threadId, excludeTurns: true }`.

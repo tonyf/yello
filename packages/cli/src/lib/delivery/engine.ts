@@ -11,7 +11,7 @@ import {
 	RETRY_MAX_MS,
 	TICK_IDLE_MS,
 } from "./constants";
-import { DeliveryFailure, type Disposition, FAILURE_DISPOSITIONS } from "./errors";
+import { DeliveryFailure } from "./errors";
 import { runAttempt } from "./ingest";
 import type { Journal } from "./journal";
 import { type NativeAdapter, type NativeCallOptions, present } from "./offer";
@@ -152,14 +152,7 @@ export class ReceiverEngine {
 		const { journal, receiverId } = this.options;
 		const initial = journal.receiver(receiverId, performance.now() + ENGINE_OPERATION_BUDGET_MS);
 		// A stopped push path stays stopped for this endpoint epoch, including a worker restart.
-		const previous = initial.failure;
-		const dispositions: Readonly<Record<string, Disposition>> = FAILURE_DISPOSITIONS;
-		const stopped =
-			previous?.subsystem === "push" &&
-			previous.endpointEpoch === this.fences.endpointEpoch &&
-			previous.code !== "receipt_overdue" &&
-			dispositions[previous.code] !== "retry";
-		if (stopped) return;
+		if (initial.push_stopped_epoch === this.fences.endpointEpoch) return;
 
 		let nextAttemptAt = 0;
 		let failures = 0;
@@ -263,7 +256,7 @@ export class ReceiverEngine {
 		if (!this.adapter || !this.generation) return;
 		const deadline = performance.now() + ENGINE_OPERATION_BUDGET_MS;
 		const fences = { ...captured, connectionGeneration: this.generation };
-		const { receiver, connection } = journal.ownerState(receiverId, fences, deadline);
+		const { connection } = journal.ownerState(receiverId, fences, deadline);
 		const now = Date.now();
 		const probeDue =
 			connection &&
@@ -272,7 +265,6 @@ export class ReceiverEngine {
 			(!connection.probe || now - connection.probe.at >= REOFFER_MS);
 		const result = await present(journal, receiverId, {
 			kind: probeDue ? "probe" : "message",
-			receiver,
 			adapter: this.adapter,
 			fences,
 			deadline,

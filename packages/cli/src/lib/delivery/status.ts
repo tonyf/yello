@@ -54,65 +54,79 @@ export function hooksStatus(harness: Harness): ReceiverView["hooks"] {
 
 /** First match wins. All process and configuration observations are captured by the caller. */
 export function deriveState(input: StatusEvidence): ReceiverStatus {
-	const { receiver: r, assignment: a, head, connection: c, lock, hooks, bindingCurrent, now } = input;
+	const { receiver: r, assignment: a, head, now } = input;
 	const lastFailure = r.failure && r.failure.endpointEpoch !== r.endpoint_epoch && { lastFailure: r.failure };
+	// Historical receivers cannot inherit the selected receiver's policy.
+	if (a?.receiver_id !== r.id) return { state: "offline", ...(r.failure && { lastFailure: r.failure }) };
+
+	// Pending transitions take precedence over both policy and delivery diagnostics.
+	if (a.state === "transitioning")
+		return {
+			state: "pending",
+			code: "identity_switch_pending",
+			pending: { transitionId: a.transition.id, ageMs: Math.max(0, now - a.transition.startedAt) },
+			...lastFailure,
+		};
+
+	// Paused and manual assignments do not advertise a delivery path.
+	if (a.preference !== "auto") return { state: "offline", ...lastFailure };
+
 	const failure = r.failure?.endpointEpoch === r.endpoint_epoch ? r.failure : null;
 	const expired = head?.phase === "offered" && now - head.offer.at >= REOFFER_MS;
 	const overdue = expired && head.offers >= MAX_OFFERS;
-	const attention = { code: failure?.code ?? (overdue ? "receipt_overdue" : undefined), message: failure?.message };
-	let connectingCode: "push_unverified" | "codex_push_unsupported" | "channel_unbound" = "push_unverified";
-	switch (true) {
-		case Boolean(r.push_unsupported):
-			connectingCode = "codex_push_unsupported";
-			break;
-		case r.endpoint.harness === "claude" && !bindingCurrent:
-			connectingCode = "channel_unbound";
-	}
-	const boundaryMessage =
-		r.endpoint.harness === "codex"
-			? "Hooks are installed. Codex trust in /hooks cannot be observed."
-			: "Hooks are installed.";
+	// Current failures and exhausted presentation budgets require intervention.
+	if (!r.enabled || failure || overdue)
+		return {
+			state: "needs_attention",
+			code: failure?.code ?? (overdue ? "receipt_overdue" : undefined),
+			message: failure?.message,
+			...lastFailure,
+		};
 
-	switch (true) {
-		// Historical receivers cannot inherit the selected receiver's policy.
-		case a?.receiver_id !== r.id:
-			return { state: "offline", ...(r.failure && { lastFailure: r.failure }) };
-		case a?.state === "transitioning":
-			return {
-				state: "pending",
-				code: "identity_switch_pending",
-				pending: { transitionId: a.transition.id, ageMs: Math.max(0, now - a.transition.startedAt) },
-				...lastFailure,
-			};
-		case a?.preference !== "auto":
-			return { state: "offline", ...lastFailure };
-		case !r.enabled || Boolean(failure) || overdue:
-			return { state: "needs_attention", ...attention, ...lastFailure };
-		case head?.phase === "offered":
-			return { state: "awaiting_receipt", ...(expired && { reofferDue: true }), ...lastFailure };
-		case r.baseline_at !== null &&
-			c?.active === 1 &&
-			c.verified_at !== null &&
-			c.endpoint_epoch === r.endpoint_epoch &&
-			c.assignment_revision === a?.revision &&
-			bindingCurrent &&
-			lock?.alive === "alive" &&
-			lock.receiver_id === r.id &&
-			lock.owner === c.owner &&
-			r.scan_at !== null &&
-			now - r.scan_at <= STREAM_FRESH_MS:
-			return { state: "ready", ...lastFailure };
-		case lock?.receiver_id === r.id && lock.alive !== "dead" && lock.role !== "hook" && lock.role !== "maintenance":
-			return { state: "connecting", code: connectingCode, ...lastFailure };
-		case hooks.installed:
-			return {
-				state: "turn_boundary",
-				message: boundaryMessage,
-				...lastFailure,
-			};
-		default:
-			return { state: "needs_setup", ...lastFailure };
+	// A live reservation remains visible even when push is ready.
+	if (head?.phase === "offered")
+		return { state: "awaiting_receipt", ...(expired && { reofferDue: true }), ...lastFailure };
+	return { ...pushState(input), ...lastFailure };
+}
+
+function pushState(input: StatusEvidence): ReceiverStatus {
+	const { receiver: r, assignment: a, connection: c, lock, hooks, bindingCurrent, now } = input;
+	// Readiness requires a current probe receipt, a live owner and fresh ingestion.
+	if (
+		r.baseline_at !== null &&
+		c?.active === 1 &&
+		c.verified_at !== null &&
+		c.endpoint_epoch === r.endpoint_epoch &&
+		c.assignment_revision === a?.revision &&
+		bindingCurrent &&
+		lock?.alive === "alive" &&
+		lock.receiver_id === r.id &&
+		lock.owner === c.owner &&
+		r.scan_at !== null &&
+		now - r.scan_at <= STREAM_FRESH_MS
+	)
+		return { state: "ready" };
+
+	// Only native owners can report a connecting push path.
+	if (lock?.receiver_id === r.id && lock.alive !== "dead" && lock.role !== "hook" && lock.role !== "maintenance") {
+		const code = r.push_unsupported
+			? "codex_push_unsupported"
+			: r.endpoint.harness === "claude" && !bindingCurrent
+				? "channel_unbound"
+				: "push_unverified";
+		return { state: "connecting", code };
 	}
+
+	// Installed hooks remain a delivery path without an eligible push owner.
+	if (hooks.installed)
+		return {
+			state: "turn_boundary",
+			message:
+				r.endpoint.harness === "codex"
+					? "Hooks are installed. Codex trust in /hooks cannot be observed."
+					: "Hooks are installed.",
+		};
+	return { state: "needs_setup" };
 }
 
 export function receiverView(

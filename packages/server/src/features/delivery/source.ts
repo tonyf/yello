@@ -45,7 +45,7 @@ export async function assertGeneration(basin: S2Basin, source: DeliverySource, s
 	if ((await generation(basin, source.chatId, signal)) !== source.generation)
 		throw new DeliveryError(
 			"source_changed",
-			"Chat stream was recreated; inspect it before restarting delivery",
+			"Chat stream was recreated. Inspect it before restarting delivery.",
 			409,
 			source.chatId,
 		);
@@ -69,7 +69,7 @@ function incomingReference(identityId: string, chatId: string, position: number,
 	};
 }
 
-/** Validate resume even at the tail; never provision a missing saved source. */
+/** Validate saved sources at the tail. Missing saved sources must not be recreated. */
 export async function validateSource(basin: S2Basin, cursor: DeliveryCursor, signal: AbortSignal) {
 	await assertGeneration(basin, cursor, signal);
 	const { tail } = await basin
@@ -135,7 +135,7 @@ export async function* streamSource(
 		if (!signal.aborted)
 			throw new DeliveryError(
 				"source_disconnected",
-				"Chat stream disconnected; resume from saved checkpoints",
+				"Chat stream disconnected. Resume from saved checkpoints.",
 				503,
 				cursor.chatId,
 			);
@@ -152,7 +152,7 @@ function sourceFailure(error: unknown, chatId: string) {
 	if (error instanceof S2Error && error.status === 416)
 		return new DeliveryError(
 			"source_gap",
-			"The saved stream position is unavailable; inspect retained history",
+			"The saved stream position is unavailable. Inspect retained history.",
 			410,
 			chatId,
 		);

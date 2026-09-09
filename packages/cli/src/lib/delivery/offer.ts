@@ -1,8 +1,8 @@
 import { OUTPUT_RESERVE_MS, SETTLEMENT_BUDGET_MS } from "./constants";
-import { deliveryContent, probeContent } from "./envelope";
+import { probeContent } from "./envelope";
 import type { DeliveryFailure } from "./errors";
 import type { Journal } from "./journal";
-import type { Fences, Offer, ProbeReservation, ReceiverRow, Settlement } from "./types";
+import type { Fences, Offer, ProbeReservation, Reservation, Settlement } from "./types";
 
 export type NativePresentation = { content: string; receiverId: string; batchId: string; offer: Offer } & (
 	| { kind: "message"; chatId: string }
@@ -25,43 +25,8 @@ export type Presenter = {
 	now?: number;
 	signal?: AbortSignal;
 	beforeReserve?: () => void;
-} & ({ kind: "message"; receiver: Pick<ReceiverRow, "identity_id"> } | { kind: "probe" });
-export type ReserveOptions = {
-	receiver: Pick<ReceiverRow, "identity_id">;
-	fences: Fences;
-	via: Offer["via"];
-	event?: Offer["event"];
-	continuation?: { active: boolean; chainId: string };
-	deadline: number;
-	now?: number;
+	kind: "message" | "probe";
 };
-
-/** Hooks stop here and write the returned final carrier through stdout. */
-export function reserve(journal: Journal, receiverId: string, options: ReserveOptions) {
-	const { receiver, fences, via, event, continuation, deadline, now = Date.now() } = options;
-	return journal.reserve(
-		{
-			receiverId,
-			fences,
-			via,
-			event,
-			continuation,
-			render: (head) =>
-				deliveryContent(
-					head,
-					{
-						id: receiverId,
-						identity_id: receiver.identity_id,
-						assignment_revision: fences.assignmentRevision,
-					},
-					event ?? "native",
-				),
-		},
-		now,
-		deadline,
-	);
-}
-
 export async function present(journal: Journal, receiverId: string, presenter: Presenter) {
 	const { adapter, fences, signal, deadline, now = Date.now() } = presenter;
 	const nativeDeadline = deadline - OUTPUT_RESERVE_MS - SETTLEMENT_BUDGET_MS;
@@ -71,31 +36,21 @@ export async function present(journal: Journal, receiverId: string, presenter: P
 	signal?.throwIfAborted();
 	presenter.beforeReserve?.();
 
-	let reserved:
-		| { kind: "message"; reservation: NonNullable<ReturnType<typeof reserve>>; presentation: NativePresentation }
-		| { kind: "probe"; reservation: ProbeReservation; presentation: NativePresentation };
+	let reserved: Reservation | ProbeReservation;
+	let presentation: NativePresentation;
 	if (presenter.kind === "message") {
-		const reservation = reserve(journal, receiverId, {
-			receiver: presenter.receiver,
-			fences,
-			via: adapter.via,
-			deadline,
-			now,
-		});
+		const reservation = journal.reserve({ receiverId, fences, via: adapter.via }, now, deadline);
 		// An empty or ineligible head must not cause native I/O.
 		if (!reservation) return null;
 
-		reserved = {
+		reserved = reservation;
+		presentation = {
 			kind: "message",
-			reservation,
-			presentation: {
-				kind: "message",
-				content: reservation.content,
-				receiverId,
-				batchId: reservation.batchId,
-				chatId: reservation.chat_id,
-				offer: reservation.offer,
-			},
+			content: reservation.content,
+			receiverId,
+			batchId: reservation.batchId,
+			chatId: reservation.chat_id,
+			offer: reservation.offer,
 		};
 	} else {
 		const generation = fences.connectionGeneration;
@@ -108,24 +63,21 @@ export async function present(journal: Journal, receiverId: string, presenter: P
 		// Verified or exhausted connections do not need another probe.
 		if (!reservation) return null;
 
-		reserved = {
+		reserved = reservation;
+		presentation = {
 			kind: "probe",
-			reservation,
-			presentation: {
-				kind: "probe",
-				content,
-				receiverId,
-				batchId: `probe-${generation}`,
-				connectionGeneration: generation,
-				offer: reservation.offer,
-			},
+			content,
+			receiverId,
+			batchId: `probe-${generation}`,
+			connectionGeneration: generation,
+			offer: reservation.offer,
 		};
 	}
-	const result = await adapter.submit(reserved.presentation, { signal, deadline: nativeDeadline });
+	const result = await adapter.submit(presentation, { signal, deadline: nativeDeadline });
 	// A failed guard suppresses the caller's status writes, including rejection disposition.
 	const settled =
-		reserved.kind === "message"
-			? journal.settle(reserved.reservation, result, deadline)
-			: journal.settleProbe(reserved.reservation, result, deadline);
-	return { reservation: reserved.reservation, settled, result: settled ? result : undefined };
+		"batchId" in reserved
+			? journal.settle(reserved, result, deadline)
+			: journal.settleProbe(reserved, result, deadline);
+	return { reservation: reserved, settled, result: settled ? result : undefined };
 }

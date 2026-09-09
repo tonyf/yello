@@ -14,7 +14,7 @@ export function setAssignmentReadOnly(readOnly: boolean) {
 
 export function serverMismatch(assignment: AssignmentRow, serverUrl: string): string | null {
 	if (serverUrl === assignment.server_url) return null;
-	return `server_mismatch: This context is assigned on ${assignment.server_url}, but YELLO_SERVER_URL selects ${serverUrl}. Run yello agent use ${assignment.handle} under the new environment to move the context, or set YELLO_SERVER_URL=${assignment.server_url} for this command.`;
+	return `This context uses ${assignment.server_url}. YELLO_SERVER_URL selects ${serverUrl}. Run yello agent use ${assignment.handle} to move the context, or set YELLO_SERVER_URL to ${assignment.server_url}.`;
 }
 
 /** Explicit identities and human commands never resolve through an assignment. */

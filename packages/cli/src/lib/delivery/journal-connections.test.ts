@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { MAX_OFFERS, REOFFER_MS } from "./constants";
-import { attempt, baseline, deadline, enqueue, fixture, selected, selector } from "./fixtures/journal";
+import { attempt, baseline, channelFixture, deadline, enqueue, fixture, selected, selector } from "./fixtures/journal";
 
 function connected() {
 	const f = fixture();
@@ -49,11 +49,20 @@ test("probe exhaustion never blocks message reservations or adds probes to inbox
 	expect(j.reserveProbe(r.id, f, MAX_OFFERS * REOFFER_MS, deadline())).toBeNull();
 	expect(j.inbox(r.id, deadline())).toEqual([]);
 	enqueue(j, r, a);
-	expect(
-		j.reserve(
-			{ receiverId: r.id, fences: f, via: "codex", render: () => "content" },
-			MAX_OFFERS * REOFFER_MS,
-			deadline(),
-		),
-	).not.toBeNull();
+	expect(j.reserve({ receiverId: r.id, fences: f, via: "codex" }, MAX_OFFERS * REOFFER_MS, deadline())).not.toBeNull();
+});
+test("Claude shell probe ack needs generation and a reserved probe but no MCP binding tuple", () => {
+	const { j, r, captured } = channelFixture();
+	const lock = j.acquireEndpoint(r.id, r.assignment_revision, "channel", 2, deadline(), captured);
+	const f = { ...captured, owner: lock.owner };
+	const c = j.connect(r.id, f, "claude", 3, deadline());
+	if (!c) throw new Error("Expected connection");
+	const s = { ...selector(r, `probe-${c.generation}`), connectionGeneration: c.generation };
+	expect(() => j.ack(selector(r, s.batchId), 4, deadline())).toThrow(
+		expect.objectContaining({ code: "batch_mismatch" }),
+	);
+	expect(() => j.ack(s, 4, deadline())).toThrow(expect.objectContaining({ code: "batch_not_offered" }));
+	const probe = j.reserveProbe(r.id, { ...f, connectionGeneration: c.generation }, 5, deadline());
+	if (!probe) throw new Error("Expected probe");
+	expect(j.ack(s, 6, deadline()).advanced).toBe(true);
 });

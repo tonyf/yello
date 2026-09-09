@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -6,11 +6,13 @@ import { MAX_NATIVE_SYMLINK_HOPS, NATIVE_HOOK_TIMEOUT_SECONDS } from "./delivery
 import { configDirectory } from "./delivery/database";
 import { HookConfiguration, HookLocations } from "./delivery/schemas";
 import { cliInvocation, shellQuote } from "./delivery/setup";
-import { hooksStatus } from "./delivery/status";
 import { CliError } from "./json-output";
 import type { Harness } from "./session-types";
 
 export function installHooks(harness: Harness, config?: string) {
+	// Refuse before resolving or constructing any native configuration path.
+	if (process.platform === "win32")
+		throw new CliError("Native hook installation is unsupported on Windows.", "native_platform_unsupported");
 	const requested =
 		config ??
 		(harness === "codex"
@@ -63,10 +65,6 @@ export function installHooks(harness: Harness, config?: string) {
 	};
 }
 
-export function hooksInstalled(harness: Harness) {
-	return hooksStatus(harness).installed;
-}
-
 /** Both the harness file and the location registry use the same optimistic atomic write. */
 export class NativeConfiguration {
 	readonly path: string;
@@ -111,7 +109,6 @@ export class NativeConfiguration {
 		this.original = original;
 	}
 	commit(document: unknown) {
-		const digest = createHash("sha256").update(JSON.stringify(this.original)).digest("hex");
 		mkdirSync(dirname(this.path), { recursive: true });
 		const temporary = `${this.path}.${randomUUID()}.tmp`;
 		try {
@@ -122,7 +119,7 @@ export class NativeConfiguration {
 			} catch (error) {
 				if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
 			}
-			if (createHash("sha256").update(JSON.stringify(current)).digest("hex") !== digest)
+			if (current !== this.original)
 				throw new CliError("Hook configuration changed during installation.", "native_config_changed");
 			renameSync(temporary, this.path);
 		} finally {

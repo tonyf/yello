@@ -20,7 +20,6 @@ import {
 	transition,
 } from "./fixtures/journal";
 import { fakeFetch } from "./fixtures/stream-scenarios";
-import { reserve } from "./offer";
 
 function setup() {
 	const f = fixture();
@@ -28,7 +27,7 @@ function setup() {
 	const a = attempt(f.journal, r);
 	baseline(f.journal, r, a);
 	enqueue(f.journal, r, a);
-	const offered = reserve(f.journal, r.id, { receiver: r, fences: a, via: "hook", deadline: deadline() });
+	const offered = f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, Date.now(), deadline());
 	if (!offered) throw new Error("Expected offer");
 	const record = {
 		chatId,
@@ -408,12 +407,11 @@ test("reply key survives explicit requeue and actual batch transfer", async () =
 		).movedBatches,
 	).toBe(1);
 	const current = f.journal.receiver(destination.id, deadline());
-	const offered = reserve(f.journal, current.id, {
-		receiver: current,
-		fences: fences(current),
-		via: "hook",
-		deadline: deadline(),
-	});
+	const offered = f.journal.reserve(
+		{ receiverId: current.id, fences: fences(current), via: "hook" },
+		Date.now(),
+		deadline(),
+	);
 	if (!offered) throw new Error("No transferred offer");
 	f.options.fetcher = fakeFetch(() => Response.json({ message: { clientMessageId: "id" }, duplicate: true }));
 	const second = await new DeliveryActions(f.journal, f.options).reply(
@@ -443,4 +441,33 @@ test("reply cleanup retries a transient journal failure using the original owner
 	} finally {
 		release.mockRestore();
 	}
+});
+
+test("hook reply-lock encounter followed by successful reply and ack leaves no hook failure", async () => {
+	const { turnBoundary } = await import("./turn-boundary");
+	const { REOFFER_MS } = await import("./constants");
+	const f = setup();
+	f.raw.query("UPDATE inbox SET offer=json_set(offer,'$.at',?)").run(Date.now() - REOFFER_MS - 1);
+	const sent = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<Response>();
+	const actions = new DeliveryActions(f.journal, {
+		...f.options,
+		fetcher: fakeFetch(() => {
+			sent.resolve();
+			return finish.promise;
+		}),
+	});
+	const reply = actions.reply(f.selector, "Reply");
+	await sent.promise;
+	try {
+		expect(
+			await turnBoundary(f.journal, "codex", { hook_event_name: "UserPromptSubmit", session_id: "one" }, deadline()),
+		).toEqual({});
+	} finally {
+		finish.resolve(Response.json({ message: { clientMessageId: "reply" }, duplicate: false }));
+	}
+	await reply;
+	f.journal.ack(f.selector, Date.now(), deadline());
+	expect(f.journal.head(f.r.id, deadline())).toBeNull();
+	expect(f.journal.receiver(f.r.id, deadline()).failure).toBeNull();
 });

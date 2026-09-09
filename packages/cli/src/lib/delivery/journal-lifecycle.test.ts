@@ -101,11 +101,7 @@ test("auto to paused and back retains offered rows and revision, while manual re
 	const a = attempt(j, r);
 	baseline(j, r, a);
 	enqueue(j, r, a);
-	const offered = j.reserve(
-		{ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" },
-		20,
-		deadline(),
-	);
+	const offered = j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 20, deadline());
 	if (!offered) throw new Error("offer");
 	const head = j.head(r.id, deadline());
 	expect(() => j.enter(r.context_key, transition(j, r, "preference", { preference: "manual" }), deadline())).toThrow(
@@ -129,7 +125,7 @@ test.each(["identity", "runtime", "endpoint"] as const)("%s transition refuses o
 	const a = attempt(j, r);
 	baseline(j, r, a);
 	enqueue(j, r, a);
-	j.reserve({ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" }, 20, deadline());
+	j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 20, deadline());
 	expect(() => j.enter(r.context_key, transition(j, r, kind, {}), deadline())).toThrow(
 		expect.objectContaining({ code: "receiver_batch_pending" }),
 	);
@@ -264,11 +260,7 @@ test("channel tool writes recheck their captured binding and epoch inside the tr
 	const a = { ...captured, attemptId: "attempt", requested: [], staged: new Map() };
 	baseline(j, r, a);
 	enqueue(j, r, a);
-	const offer = j.reserve(
-		{ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" },
-		10,
-		deadline(),
-	);
+	const offer = j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 10, deadline());
 	if (!offer) throw new Error("offer");
 	j.registerBinding(
 		{ pid: process.pid, processStart: start, contextKey: "claude:new", hookStart: "2" },
@@ -336,7 +328,6 @@ test("continuation remains pinned to the old acknowledged receiver through an id
 			fences: fences(r),
 			via: "hook",
 			continuation: { active: false, chainId: "chain" },
-			render: () => "content",
 		},
 		10,
 		deadline(),
@@ -366,7 +357,6 @@ test("continuation remains pinned to the old acknowledged receiver through an id
 			fences: fences(current),
 			via: "hook",
 			continuation: { active: true, chainId: "chain" },
-			render: () => "content",
 		},
 		31,
 		deadline(),

@@ -14,7 +14,6 @@ import {
 	selector,
 	transition,
 } from "./fixtures/journal";
-import { reserve } from "./offer";
 import { processIdentity } from "./process-identity";
 import { recoverSource, resolveBatch } from "./source-recovery";
 
@@ -146,7 +145,7 @@ for (const action of ["received", "retry"] as const) {
 		const a = attempt(f.journal, r);
 		baseline(f.journal, r, a);
 		enqueue(f.journal, r, a);
-		const offered = reserve(f.journal, r.id, { receiver: r, fences: a, via: "hook", deadline: deadline() });
+		const offered = f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, Date.now(), deadline());
 		if (!offered) throw new Error("Expected offer");
 		f.journal.failure(
 			r.id,
@@ -178,7 +177,7 @@ test("Journal finishReply rejects a wrong owner and releases only the current to
 	f.raw.run("UPDATE receiver SET enabled=1 WHERE id=?", [f.r.id]);
 	const r = f.journal.receiver(f.r.id, deadline());
 	const a = attempt(f.journal, r);
-	const offered = reserve(f.journal, r.id, { receiver: r, fences: a, via: "hook", deadline: deadline() });
+	const offered = f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, Date.now(), deadline());
 	if (!offered) throw new Error("Expected offer");
 	const selected = selector(r, offered.batchId);
 	const reply = f.journal.acquireReply(selected, Date.now(), deadline());

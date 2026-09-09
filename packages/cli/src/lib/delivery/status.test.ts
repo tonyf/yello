@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MAX_OFFERS, REOFFER_MS, STREAM_FRESH_MS } from "./constants";
+import { MAX_OFFERS, OUTPUT_RESERVE_MS, REOFFER_MS, STREAM_FRESH_MS } from "./constants";
 import { attempt, baseline, deadline, enqueue, fences, fixture, selected, transition } from "./fixtures/journal";
 import { deriveState, receiverView, type StatusEvidence } from "./status";
 import type { ReceiverState } from "./types";
@@ -173,7 +173,7 @@ test.each([
 	const a = attempt(j, r);
 	baseline(j, r, a);
 	enqueue(j, r, a);
-	j.reserve({ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" }, 100, deadline());
+	j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 100, deadline());
 	raw.query("UPDATE inbox SET offers=? WHERE receiver_id=?").run(offers, r.id);
 	const input = j.statusInputs(deadline())[0];
 	if (!input) throw new Error("Expected input");
@@ -228,7 +228,7 @@ test("receiver view displays offeredAt and older-epoch failure after pause", () 
 	const a = attempt(j, r);
 	baseline(j, r, a);
 	enqueue(j, r, a);
-	j.reserve({ receiverId: r.id, fences: fences(r), via: "hook", render: () => "content" }, 100, deadline());
+	j.reserve({ receiverId: r.id, fences: fences(r), via: "hook" }, 100, deadline());
 	j.failure(
 		r.id,
 		a,
@@ -249,4 +249,21 @@ test("receiver view displays offeredAt and older-epoch failure after pause", () 
 		head: { offers: 1, offeredAt: 100 },
 		lastFailure: { code: "before-pause" },
 	});
+});
+test("status observations on a long-lived writer do not contend with another SQLite writer or decode the queue tail", () => {
+	const { journal: j, raw } = fixture();
+	const r = selected(j);
+	const a = attempt(j, r);
+	baseline(j, r, a);
+	enqueue(j, r, a);
+	enqueue(j, r, a, 1);
+	raw.query("UPDATE inbox SET batch='{}' WHERE receiver_id=? AND seq=2").run(r.id);
+	raw.exec("BEGIN IMMEDIATE");
+	try {
+		const status = j.statusInputs(performance.now() + OUTPUT_RESERVE_MS + 100);
+		expect(status[0]?.depth).toBe(2);
+		expect(status[0]?.head?.seq).toBe(1);
+	} finally {
+		raw.exec("ROLLBACK");
+	}
 });

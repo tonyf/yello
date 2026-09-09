@@ -25,9 +25,6 @@ export function configDirectory() {
 const LOCK_SHARED = 1;
 const LOCK_EXCLUSIVE = 2;
 const LOCK_NONBLOCKING = 4;
-const libc = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
-	flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-});
 const SCHEMA = `CREATE TABLE assignment (
   context_key TEXT PRIMARY KEY,           -- one assignment per context (Decision: no per-server assignments)
   server_url TEXT NOT NULL, revision TEXT NOT NULL,
@@ -52,7 +49,7 @@ CREATE TABLE receiver (
   enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
   baseline_at INTEGER, start_mode TEXT NOT NULL CHECK (start_mode IN ('tail','replay')),
   route_revision INTEGER NOT NULL DEFAULT 0, next_seq INTEGER NOT NULL DEFAULT 1,
-  scan_at INTEGER, failure TEXT,          -- JSON Failure or NULL
+  scan_at INTEGER, failure TEXT, push_stopped_epoch INTEGER,          -- JSON Failure or NULL
   push_unsupported INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX receiver_identity ON receiver (server_url, identity_id, context_key);
 CREATE UNIQUE INDEX receiver_endpoint_enabled ON receiver (endpoint_key) WHERE enabled = 1;
@@ -170,16 +167,23 @@ export class DeliveryDatabase {
 		);
 	}
 	private static lock(directory: string, exclusive: boolean, deadline: number) {
+		// Ordinary Windows commands can import delivery without loading POSIX libraries.
+		if (process.platform === "win32")
+			throw new DeliveryFailure("Native delivery is unsupported on Windows.", "native_platform_unsupported", "stop");
 		const locked = new DeliveryFailure(
 			"The delivery journal is locked.",
 			exclusive ? "receiver_locked" : "journal_busy",
 			exclusive ? "stop" : "retry",
 		);
 		if (deadline - performance.now() <= OUTPUT_RESERVE_MS) throw locked;
-		mkdirSync(directory, { recursive: true, mode: 0o700 });
-		chmodSync(directory, 0o700);
-		const fd = openSync(join(directory, "journal.lock"), "a+", 0o600);
+		const libc = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+			flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+		});
+		let fd: number | null = null;
 		try {
+			mkdirSync(directory, { recursive: true, mode: 0o700 });
+			chmodSync(directory, 0o700);
+			fd = openSync(join(directory, "journal.lock"), "a+", 0o600);
 			fchmodSync(fd, 0o600);
 			while (libc.symbols.flock(fd, (exclusive ? LOCK_EXCLUSIVE : LOCK_SHARED) | LOCK_NONBLOCKING) !== 0) {
 				const remaining = deadline - performance.now() - OUTPUT_RESERVE_MS;
@@ -188,8 +192,10 @@ export class DeliveryDatabase {
 			}
 			return fd;
 		} catch (error) {
-			closeSync(fd);
+			if (fd !== null) closeSync(fd);
 			throw error;
+		} finally {
+			libc.close();
 		}
 	}
 	private initialize(deadline: number) {

@@ -117,7 +117,7 @@ for (const harness of ["codex", "claude"] as const) {
 			if (event === "SessionStart" || event === "SubagentStart") {
 				const description =
 					harness === "claude" && event === "SubagentStart"
-						? `Yello context \`${context}\` is shared with the main session; yello commands act as its identity and only the main session receives messages.`
+						? `Yello context \`${context}\` shares the main session’s identity. Commands use that identity. Only the main session receives messages.`
 						: `Yello context \`${context}\` has identity \`owner/agent\`, receive preference \`auto\`. Run \`yello agent status\` for delivery state.`;
 				expected = { hookSpecificOutput: { hookEventName: event, additionalContext: description } };
 			} else if (harness === "claude" && event === "SubagentStop") expected = {};

@@ -18,7 +18,7 @@ test("assignment-resolved runtime fails server_mismatch before credential lookup
 	if (!assignment) throw new Error("Expected assignment");
 	expect(serverMismatch(assignment, r.server_url)).toBeNull();
 	expect(serverMismatch(assignment, "https://other.test")).toContain("yello agent use");
-	expect(serverMismatch(assignment, "https://other.test")).toContain(`YELLO_SERVER_URL=${r.server_url}`);
+	expect(serverMismatch(assignment, "https://other.test")).toContain(`YELLO_SERVER_URL to ${r.server_url}`);
 });
 
 test("explicit named identity is exempt from an unrelated assignment's server mismatch", () => {

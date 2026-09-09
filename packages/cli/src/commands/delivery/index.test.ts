@@ -47,13 +47,12 @@ test("real CLI delivery read, reply, ack, resolve and forget-source emit the §1
 		"@/lib/delivery/fixtures/journal"
 	);
 	const { runtimeFixture, entry } = await import("@/lib/delivery/fixtures/runtime");
-	const { reserve } = await import("@/lib/delivery/offer");
 	const f = await runtimeFixture("codex");
 	const r = f.receiver;
 	const a = attempt(f.journal, r);
 	baseline(f.journal, r, a);
 	enqueue(f.journal, r, a);
-	const offered = reserve(f.journal, r.id, { receiver: r, fences: a, via: "hook", deadline: deadline() });
+	const offered = f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, Date.now(), deadline());
 	if (!offered) throw new Error("Expected offer");
 	const env = { ...f.env, CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", AI_AGENT: "test" };
 	const run = async (command: string, args: string[]) => {
@@ -136,7 +135,7 @@ test("real CLI delivery read, reply, ack, resolve and forget-source emit the §1
 			]),
 		).toEqual({ batchId: `probe-${connection.generation}`, advanced: true });
 		enqueue(f.journal, r, a, 1);
-		const second = reserve(f.journal, r.id, { receiver: r, fences: a, via: "hook", deadline: deadline() });
+		const second = f.journal.reserve({ receiverId: r.id, fences: a, via: "hook" }, Date.now(), deadline());
 		if (!second) throw new Error("No second offer");
 		f.journal.releaseEndpoint(r.endpoint_key, a.owner, deadline());
 		f.raw.run("UPDATE receiver SET enabled=0 WHERE id=?", [r.id]);

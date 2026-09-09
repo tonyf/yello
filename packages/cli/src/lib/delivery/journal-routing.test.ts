@@ -97,11 +97,7 @@ test("receipts copy by chat, suppress exact queued rows and preserve ack and lat
 	const { journal: j, raw, a, b, owner } = routed();
 	enqueue(j, a, owner, 0);
 	enqueue(j, a, owner, 0, otherChat);
-	const offer = j.reserve(
-		{ receiverId: a.id, fences: fences(a), via: "hook", render: () => "content" },
-		20,
-		deadline(),
-	);
+	const offer = j.reserve({ receiverId: a.id, fences: fences(a), via: "hook" }, 20, deadline());
 	if (!offer) throw new Error("offer");
 	const first = j.head(a.id, deadline());
 	if (!first) throw new Error("head");
@@ -142,16 +138,12 @@ test("receipts copy by chat, suppress exact queued rows and preserve ack and lat
 test("offered source row and reply lock refuse transfer", () => {
 	const { journal: j, a, b, owner } = routed();
 	enqueue(j, a, owner);
-	const offer = j.reserve(
-		{ receiverId: a.id, fences: fences(a), via: "hook", render: () => "content" },
-		20,
-		deadline(),
-	);
+	const offer = j.reserve({ receiverId: a.id, fences: fences(a), via: "hook" }, 20, deadline());
 	if (!offer) throw new Error("offer");
 	const input = { contextKey: a.context_key, revision: a.assignment_revision, chatId, to: b.id };
 	expect(() => j.route(input, deadline())).toThrow(expect.objectContaining({ code: "receiver_batch_pending" }));
 	const lock = j.acquireReply(selector(a, offer.batchId), 21, deadline());
-	j.rollback(offer, deadline());
+	j.settle(offer, { kind: "rejected" }, deadline());
 	expect(() => j.route(input, deadline())).toThrow(expect.objectContaining({ code: "reply_in_progress" }));
 	j.releaseReply(a.id, offer.batchId, lock.owner, deadline());
 	expect(j.route(input, deadline()).movedBatches).toBe(1);
@@ -160,11 +152,7 @@ test("offered source row and reply lock refuse transfer", () => {
 test("receipt suppression refuses an offered destination row", () => {
 	const { journal: j, raw, a, b, owner } = routed();
 	enqueue(j, a, owner);
-	const offer = j.reserve(
-		{ receiverId: a.id, fences: fences(a), via: "hook", render: () => "content" },
-		20,
-		deadline(),
-	);
+	const offer = j.reserve({ receiverId: a.id, fences: fences(a), via: "hook" }, 20, deadline());
 	if (!offer) throw new Error("offer");
 	raw.query(
 		"INSERT INTO inbox SELECT ?,id,seq,chat_id,generation,start,end,digest,batch,phase,offers,offer,created_at FROM inbox WHERE receiver_id=?",

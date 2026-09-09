@@ -27,7 +27,7 @@ export async function sessionStatus(explicitSession?: string) {
 	const serverUrl = collectSelectionWarning(getServerUrl, warnings);
 	if (!assignment?.cleared && serverUrl) await checkLocalSelection(context, storage, serverUrl, warnings);
 
-	const legacy = !assignment && serverUrl ? storage.getSession(context.key, serverUrl) : null;
+	const legacy = assignment ? null : inspectLegacy(storage, context.key, serverUrl, warnings);
 	return {
 		context,
 		state: assignment?.cleared ? "unselected" : assignment ? "selected" : legacy ? "legacy" : "unassigned",
@@ -36,6 +36,22 @@ export async function sessionStatus(explicitSession?: string) {
 		legacyBinding: legacy,
 		warnings,
 	};
+}
+
+function inspectLegacy(
+	storage: FileAgentStorage,
+	key: string,
+	serverUrl: string | undefined,
+	warnings: Array<{ code: string; message: string }>,
+) {
+	const legacy = (serverUrl ? storage.getSession(key, serverUrl) : null) ?? storage.getLegacySession(key);
+	if (legacy && serverUrl && legacy.serverUrl !== serverUrl)
+		warnings.push({
+			code: "server_mismatch",
+			message:
+				"The legacy session binding belongs to a different server. Select an identity for the configured server with agent use.",
+		});
+	return legacy;
 }
 
 async function checkLocalSelection(

@@ -443,6 +443,11 @@ export class FileAgentStorage implements Storage {
 			);
 	}
 
+	/** Inspect an early-v2 binding without filtering its origin or migrating it. */
+	getLegacySession(sessionKey: string): SessionBinding | null {
+		return this.read().sessions[sessionKey] ?? null;
+	}
+
 	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		const sessions = this.read().sessions;

@@ -432,7 +432,14 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	expect(await f.storage.getAgentConnection(details.agentId)).toBeNull();
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
 	const resumed = await f.run(["agent", "create", "--resume", session]);
-	expect(JSON.parse(resumed.stderr).error.code).toBe("provisioning_cancelled");
+	const cancelled = JSON.parse(resumed.stderr).error;
+	expect(cancelled.code).toBe("provisioning_cancelled");
+	expect(cancelled.details.recoveryCommand).toContain("yello agent create");
+	expect(cancelled.details.recoveryCommand).not.toContain("--resume");
+	expect(cancelled.details.recoveryCommand).toContain(`YELLO_SERVER_URL=${f.serverUrl}`);
+	expect(cancelled.details.cleanupCommand).toBeUndefined();
+	expect(cancelled.message).not.toContain("--session");
+	expect(cancelled.message).not.toContain("--resume");
 	expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(f.storage.getIdentity("alice/coordinator", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(new FileHumanCredentialStorage(join(f.configDir, "credentials.json")).get(f.serverUrl)?.accessToken).toBe(

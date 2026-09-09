@@ -55,40 +55,41 @@ for (const replacement of ["runtime-B", "runtime-A"]) {
 	});
 }
 
-test("legacy status neither migrates nor chmods credentials while a write lock exists", async () => {
-	const root = mkdtempSync("/tmp/yello-readonly-status-");
-	roots.push(root);
-	process.env.YELLO_CONFIG_DIR = root;
-	const serverUrl = "https://example.test";
-	const file = join(root, "agent-auth-v2", "state.json");
-	mkdirSync(join(root, "agent-auth-v2"));
-	const original = JSON.stringify({
-		version: 2,
-		sessions: {
-			"explicit:legacy": {
-				agentId: "runtime",
-				serverUrl,
-				handle: "alice/worker",
-				kind: "ephemeral",
-				profileId: "profile",
+for (const configuredOrigin of ["https://example.test", "https://other.test"])
+	test(`legacy status is read-only and reports origin mismatch for ${configuredOrigin}`, async () => {
+		const root = mkdtempSync("/tmp/yello-readonly-status-");
+		roots.push(root);
+		process.env.YELLO_CONFIG_DIR = root;
+		const serverUrl = "https://example.test";
+		const file = join(root, "agent-auth-v2", "state.json");
+		mkdirSync(join(root, "agent-auth-v2"));
+		const original = JSON.stringify({
+			version: 2,
+			sessions: {
+				"explicit:legacy": {
+					agentId: "runtime",
+					serverUrl,
+					handle: "alice/worker",
+					kind: "ephemeral",
+					profileId: "profile",
+				},
 			},
-		},
-		connections: {},
-	});
-	writeFileSync(file, original);
-	chmodSync(file, 0o640);
-	mkdirSync(`${file}.lock`);
-	const origin = spyOn(runtimeModule, "getServerUrl").mockReturnValue(serverUrl);
-	try {
-		const status = await sessionStatus("legacy");
-		expect(status).toMatchObject({
-			state: "legacy",
-			legacyBinding: { agentId: "runtime" },
-			warnings: [{ code: "missing_credentials" }],
+			connections: {},
 		});
-		expect(readFileSync(file, "utf8")).toBe(original);
-		expect(statSync(file).mode & 0o777).toBe(0o640);
-	} finally {
-		origin.mockRestore();
-	}
-});
+		writeFileSync(file, original);
+		chmodSync(file, 0o640);
+		mkdirSync(`${file}.lock`);
+		const origin = spyOn(runtimeModule, "getServerUrl").mockReturnValue(configuredOrigin);
+		try {
+			const status = await sessionStatus("legacy");
+			expect(status).toMatchObject({
+				state: "legacy",
+				legacyBinding: { agentId: "runtime" },
+				warnings: [{ code: configuredOrigin === serverUrl ? "missing_credentials" : "server_mismatch" }],
+			});
+			expect(readFileSync(file, "utf8")).toBe(original);
+			expect(statSync(file).mode & 0o777).toBe(0o640);
+		} finally {
+			origin.mockRestore();
+		}
+	});

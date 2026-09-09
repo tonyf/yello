@@ -156,7 +156,7 @@ async function resolveProfile(c: Context, api: YelloApi, attempt: ProvisioningAt
 async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Promise<AssignedAgentResult> {
 	if (attempt.phase === "cancelled")
 		throw new CliError(
-			"This provisioning attempt was cancelled. Create a new agent without --session.",
+			"This provisioning attempt was cancelled. Create a new agent without --resume.",
 			"provisioning_cancelled",
 		);
 	if (!attempt.agentId)
@@ -190,6 +190,15 @@ async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Pro
 }
 
 function provisioningError(c: Context, error: unknown): CliError {
+	if (error instanceof CliError && error.code === "provisioning_cancelled") {
+		const fresh = recoveryCommand(["agent", "create"], c.serverUrl);
+		return new CliError(
+			`This provisioning attempt was cancelled. Start a new attempt with: ${fresh}`,
+			error.code,
+			error.status,
+			{ recoveryCommand: fresh },
+		);
+	}
 	const attempt = c.storage.getProvisioning(c.key, c.serverUrl);
 	const retry = recoveryCommand(["agent", "create", "--resume", c.session], c.serverUrl);
 	const cleanup = recoveryCommand(["agent", "create", "--resume", c.session, "--cancel"], c.serverUrl);

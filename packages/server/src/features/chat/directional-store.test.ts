@@ -183,23 +183,30 @@ it("loads bounded newest history pages without gaps or including later appends",
 	expect(entries.some((r) => r.record?.type === "chat.message" && r.record.message.content === "later")).toBe(false);
 });
 
-it("waits for partial stream creation and deletes the successful sibling", async () => {
+it("cleans up a committed stream whose creation response was lost and its delayed sibling", async () => {
 	const layout = newDirectionalLayout(chatId, a, b);
 	const deleted: string[] = [];
+	const created = new Set<string>();
 	const failure = new Error("create failed");
 	const basin = {
 		streams: {
 			create: async ({ stream }: { stream: string }) => {
-				if (stream === layout.directions[0].streamId) throw failure;
+				if (stream === layout.directions[0].streamId) {
+					created.add(stream);
+					throw failure;
+				}
 				await Promise.resolve();
+				created.add(stream);
 			},
 			delete: async ({ stream }: { stream: string }) => {
 				deleted.push(stream);
+				created.delete(stream);
 			},
 		},
 	} as unknown as S2Basin;
 	await expect(createDirectionalStreams(basin, layout)).rejects.toBe(failure);
-	expect(deleted).toEqual([layout.directions[1].streamId]);
+	expect(new Set(deleted)).toEqual(new Set(layout.directions.map((d) => d.streamId)));
+	expect(created.size).toBe(0);
 });
 
 it("sender-filtered history does not read a trimmed peer direction", async () => {

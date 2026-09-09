@@ -1,4 +1,4 @@
-import { AppendInput, AppendRecord, type ReadRecord, type S2Basin } from "@s2-dev/streamstore";
+import { AppendInput, AppendRecord, type ReadRecord, type S2Basin, S2Error } from "@s2-dev/streamstore";
 import {
 	type ConversationCursor,
 	type Direction,
@@ -283,12 +283,13 @@ export async function createDirectionalStreams(basin: S2Basin, layout: Direction
 	const failed = results.find((result) => result.status === "rejected");
 	if (!failed) return;
 	await Promise.allSettled(
-		layout.directions.map(async (d, i) => {
-			if (results[i]?.status !== "fulfilled") return;
+		// Both names were freshly generated for this uncommitted chat. A rejected create can still have committed.
+		layout.directions.map(async (d) => {
 			try {
 				await basin.streams.delete({ stream: d.streamId });
 			} catch (error) {
-				console.error("Failed to clean up partial chat stream", { stream: d.streamId, error });
+				if (!(error instanceof S2Error && error.status === 404))
+					console.error("Failed to clean up partial chat stream", { stream: d.streamId, error });
 			}
 		}),
 	);

@@ -24,18 +24,23 @@ export function sessionStatus(explicitSession?: string) {
 	const storage = new FileAgentStorage();
 	const assignment = storage.getAssignment(context.key);
 	const warnings: Array<{ code: string; message: string }> = [];
-	if (!assignment?.cleared) {
+	let serverUrl: string | undefined;
+	collectSelectionWarning(() => {
+		serverUrl = getServerUrl();
+	}, warnings);
+	if (!assignment?.cleared && serverUrl) {
+		const validatedServerUrl = serverUrl;
 		collectSelectionWarning(
 			() =>
 				assignedAgent(
 					{ kind: "agent-session", key: context.key, source: context.harness },
-					getServerUrl(),
+					validatedServerUrl,
 					storage,
 				),
 			warnings,
 		);
 	}
-	const legacy = !assignment ? storage.getSession(context.key, getServerUrl()) : null;
+	const legacy = !assignment && serverUrl ? storage.getSession(context.key, serverUrl) : null;
 	return {
 		context,
 		state: assignment?.cleared ? "unselected" : assignment ? "selected" : legacy ? "legacy" : "unassigned",

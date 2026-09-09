@@ -263,15 +263,26 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		expect(await billing.countPublicAgents(scope)).toBe(1);
 		expect(await billing.countPublicAgents({ userId: owner, organizationId: org })).toBe(0);
 	});
+	async function approvedPublication(runtimeId: string) {
+		const profile = await db.query.agentProfile.findFirst({ where: { agentAuthId: { eq: runtimeId } } });
+		if (!profile) throw new Error("Missing publication profile");
+		const { startPublication, decidePublication } = await import("./agents/publication-approval");
+		const approval = await startPublication({ profileId: profile.id, runtimeId, userId: owner });
+		if (approval.alreadyPublic) throw new Error("Fixture profile must be private");
+		await decidePublication(approval.requestId, approval.userCode, owner, "approve");
+		return { requestId: approval.requestId };
+	}
+
 	it("uses the same quota for runtime publication and does not charge repeated publication", async () => {
 		const r = await runtime();
 		const p = await profile({ agentAuthId: r.id });
 		const existing = await profile({ visibility: "public" });
-		expect((await request("/agents/self/publication", "PUT", undefined, null, r.id)).status).toBe(403);
+		const approval = await approvedPublication(r.id);
+		expect((await request("/agents/self/publication", "PUT", approval, null, r.id)).status).toBe(403);
 		await management.deleteOwnedAgent(existing.id, owner);
-		expect((await request("/agents/self/publication", "PUT", undefined, null, r.id)).status).toBe(200);
+		expect((await request("/agents/self/publication", "PUT", approval, null, r.id)).status).toBe(200);
 		provider.check.mockClear();
-		expect((await request("/agents/self/publication", "PUT", undefined, null, r.id)).status).toBe(200);
+		expect((await request("/agents/self/publication", "PUT", approval, null, r.id)).status).toBe(200);
 		expect(provider.check).not.toHaveBeenCalled();
 		expect((await request("/agents/self/publication", "DELETE", undefined, null, r.id)).status).toBe(200);
 		expect(await billing.countPublicAgents(scope)).toBe(0);
@@ -347,7 +358,9 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		await profile({ agentAuthId: a.id });
 		await profile({ agentAuthId: b.id });
 		const responses = await Promise.all(
-			[a, b].map((r) => request("/agents/self/publication", "PUT", undefined, null, r.id)),
+			[a, b].map(async (r) =>
+				request("/agents/self/publication", "PUT", await approvedPublication(r.id), null, r.id),
+			),
 		);
 		expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
 		expect(await billing.countPublicAgents(scope)).toBe(1);

@@ -599,7 +599,10 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 		options.explicitTarget ??
 		resolveAgentTarget(options.sessionOverride ?? normalizedFlags.session, options.enforceSelectedAgent ?? true);
 	const { target, context: assignment } = assignedAgent(requestedTarget, serverUrl, storage, true);
-	normalizedFlags = namedLoginFlags(normalizedFlags, target, storage, serverUrl);
+	normalizedFlags =
+		options.command === "agent.login" && target.kind === "named-agent"
+			? { ...normalizedFlags, profile: target.selected.username }
+			: namedLoginFlags(normalizedFlags, target, storage, serverUrl);
 	const context: LoginContext = {
 		requestedTarget,
 		assignment,

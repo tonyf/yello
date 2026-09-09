@@ -2516,3 +2516,61 @@ for (const kind of ["persistent", "ephemeral"] as const) {
 		);
 	});
 }
+
+test("named login permits a promoted profile with stale ephemeral metadata", async () => {
+	let serverUrl = "";
+	let registrations = 0;
+	serverUrl = await fixtureServer((request) => {
+		const url = new URL(request.url);
+		if (url.pathname === "/api/auth/agent/status" && url.searchParams.get("agent_id") === "auth-self")
+			return json({ agent_id: "auth-self", status: "expired", agent_capability_grants: [] });
+		if (url.pathname === "/api/auth/agent/register") registrations++;
+		return handleSuccessfulLoginFixture(request, serverUrl, [], "test-agent");
+	});
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	expect(storage.getIdentity("alice/test-agent", serverUrl)?.kind).toBe("ephemeral");
+	const result = await runCli(["agent", "login", "alice/test-agent"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(registrations).toBe(1);
+	expect(storage.getIdentity("alice/test-agent", serverUrl)).toMatchObject({
+		kind: "persistent",
+		agentId: "auth-new",
+	});
+});
+
+test("missing named credentials preserve the selected profile in recovery guidance", async () => {
+	const f = await namedIdentityFixture();
+	f.storage.setIdentity("alice/worker", "auth-worker", f.serverUrl, {
+		kind: "persistent",
+		profileId: "profile-worker",
+	});
+	f.storage.assignSession("explicit:recovery", null, f.storage.getIdentity("alice/worker", f.serverUrl)!);
+	// Simulate an incomplete credential store while retaining its binding and assignment.
+	const path = join(f.env.YELLO_CONFIG_DIR, "agent-auth-v2", "state.json");
+	const state = JSON.parse(readFileSync(path, "utf8"));
+	delete state.connections["auth-worker"];
+	writeFileSync(path, JSON.stringify(state));
+	const result = await runCli(["--session", "recovery", "agent", "whoami"], f.env);
+	const error = JSON.parse(result.stderr).error;
+	expect(error.code).toBe("missing_credentials");
+	expect(error.message).toContain("yello agent login alice/worker");
+	expect(error.message).toContain("yello agent use alice/worker");
+	expect(f.storage.getAssignment("explicit:recovery")?.identityId).toBe("profile-worker");
+});
+
+test("unassigned status returns a malformed origin as a warning", async () => {
+	const result = await runCli(["--session", "empty", "agent", "status"], {
+		YELLO_CONFIG_DIR: fixtureDir(),
+		YELLO_SERVER_URL: "not a valid origin",
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout).data).toMatchObject({
+		state: "unassigned",
+		warnings: [{ code: "invalid_server_url" }],
+		legacyBinding: null,
+	});
+});

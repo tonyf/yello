@@ -1,9 +1,7 @@
 import { define } from "gunshi";
 import { runAgentLogin } from "@/commands/login";
-import { FileAgentStorage } from "@/lib/agent-storage";
 import { parseAgentHandle } from "@/lib/identity";
-import { CliError, prettyArg } from "@/lib/json-output";
-import { getServerUrl } from "@/lib/runtime";
+import { prettyArg } from "@/lib/json-output";
 
 export default define({
 	name: "login",
@@ -17,11 +15,6 @@ export default define({
 	},
 	run: async ({ values }) => {
 		const selected = parseAgentHandle(values.handle);
-		if (new FileAgentStorage().getIdentity(selected.handle, getServerUrl())?.kind === "ephemeral")
-			throw new CliError(
-				"Agent login authorizes persistent profiles. Use agent create for a new ephemeral identity or agent use to select saved credentials.",
-				"persistent_agent_required",
-			);
 		await runAgentLogin(
 			{ ...values, agent: true, headless: false },
 			{

@@ -89,6 +89,16 @@ function requireSavedBinding(
 	throw new CliError("Not authorized as an agent. Run `yello agent create`.", "not_authenticated");
 }
 
+function authorizationRecovery(binding: { kind?: string; handle?: string }, target: AgentTarget, assigned: boolean) {
+	const handle = binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : undefined);
+	const command = binding.kind === "persistent" && handle ? `yello agent login ${handle}` : "yello agent create";
+	const selection =
+		assigned && binding.kind === "persistent" && handle
+			? ` Then run \`yello agent use ${handle}\` in the same session to select the renewed credentials.`
+			: "";
+	return `Run \`${command}\` again.${selection}`;
+}
+
 export async function requireAgentRuntime(
 	callbacks: AgentAuthCallbacks = {},
 	explicitTarget?: AgentTarget,
@@ -97,15 +107,12 @@ export async function requireAgentRuntime(
 	const storage = new FileAgentStorage();
 	const { target, context } = assignedAgent(explicitTarget ?? resolveAgentTarget(), serverUrl, storage);
 	const binding = requireSavedBinding(storage, serverUrl, target);
-	const recovery =
-		binding.kind === "persistent" && (binding.handle || target.kind === "named-agent")
-			? `yello agent login ${binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : "")}`
-			: "yello agent create";
+	const recovery = authorizationRecovery(binding, target, Boolean(context));
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
 		storage.deleteBinding(target, serverUrl, binding.agentId);
-		throw new CliError(`Saved agent credentials are unavailable. Run \`${recovery}\` again.`, "missing_credentials");
+		throw new CliError(`Saved agent credentials are unavailable. ${recovery}`, "missing_credentials");
 	}
 
 	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
@@ -116,11 +123,7 @@ export async function requireAgentRuntime(
 	} catch (error) {
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
-			throw new CliError(
-				`Agent authorization expired or was revoked. Run \`${recovery}\` again.`,
-				"auth_expired",
-				error.status,
-			);
+			throw new CliError(`Agent authorization expired or was revoked. ${recovery}`, "auth_expired", error.status);
 		}
 		throw error;
 	}

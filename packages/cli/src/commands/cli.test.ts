@@ -2997,7 +2997,7 @@ test("chats permissions warns on server mismatch without finalizing an abandoned
 	}
 });
 
-test("logout --agent pauses an automatic assignment before revoking its credentials", async () => {
+test("agent logout pauses every automatic assignment of the runtime before revoking its credentials", async () => {
 	const serverUrl = await fixtureServer((request) => {
 		const path = new URL(request.url).pathname;
 		if (path === "/api/agents/self") return json(profile());
@@ -3014,15 +3014,20 @@ test("logout --agent pauses an automatic assignment before revoking its credenti
 		CODEX_HOME: join(configDir, "codex"),
 		YELLO_SENTRY_DSN: "",
 	};
-	const use = await runCli(["agent", "use", "alice/test-agent", "--receive", "auto"], env);
-	expect(use.exitCode, use.stderr).toBe(0);
-	expect(JSON.parse(use.stdout).data.assignment.preference).toBe("auto");
-	const logout = await runCli(["logout", "--agent"], env);
+	const other = { ...env, CODEX_THREAD_ID: "logout-pause-other" };
+	for (const context of [env, other]) {
+		const use = await runCli(["agent", "use", "alice/test-agent", "--receive", "auto"], context);
+		expect(use.exitCode, use.stderr).toBe(0);
+		expect(JSON.parse(use.stdout).data.assignment.preference).toBe("auto");
+	}
+	const logout = await runCli(["--as", "alice/test-agent", "logout"], { ...env, CODEX_THREAD_ID: "unrelated" });
 	expect(logout.exitCode, logout.stderr).toBe(0);
 	expect(JSON.parse(logout.stdout).data.loggedOut).toBe(true);
-	const status = await runCli(["agent", "status"], env);
-	expect(status.exitCode, status.stderr).toBe(0);
-	expect(JSON.parse(status.stdout).data.assignment.preference).toBe("paused");
+	for (const context of [env, other]) {
+		const status = await runCli(["agent", "status"], context);
+		expect(status.exitCode, status.stderr).toBe(0);
+		expect(JSON.parse(status.stdout).data.assignment.preference).toBe("paused");
+	}
 });
 
 test("persistent assignment survives login, logout, repeated logout, and login without provisioning fallback", async () => {

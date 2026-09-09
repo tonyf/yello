@@ -81,26 +81,9 @@ async function logoutProvisioning(
 export async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const context = resolveAgentTarget();
-	const target = assignedAuthTarget(context, serverUrl, storage);
+	const target = assignedAuthTarget(resolveAgentTarget(), serverUrl, storage);
 	const release = acquireLoginLease(target.key, serverUrl);
 	try {
-		// A live receiver's stream and native connection never re-read the deleted credentials, so an
-		// automatic assignment is paused, which quiesces its owner, before revocation.
-		if (context.kind === "agent-session") {
-			const database = DeliveryDatabase.open({ mode: "read" });
-			let receiverId: string | null = null;
-			try {
-				const assignment = new Journal(database).assignment(
-					context.key,
-					performance.now() + SESSION_COMMAND_BUDGET_MS,
-				);
-				if (assignment?.preference === "auto") receiverId = assignment.receiver_id;
-			} finally {
-				database.close();
-			}
-			if (receiverId) await changeReceiverPreference(receiverId, "paused");
-		}
 		await logoutAgentTarget(storage, serverUrl, target, pretty);
 	} finally {
 		release();
@@ -136,6 +119,8 @@ async function logoutAgentTarget(
 		return;
 	}
 
+	await pauseAutomaticReceivers(serverUrl, binding.agentId);
+
 	let remoteRevocation: RemoteRevocation;
 	try {
 		remoteRevocation = await revokeRemote(storage, binding.agentId);
@@ -155,6 +140,30 @@ async function logoutAgentTarget(
 	};
 	if (pretty) printAgentLogout(remoteRevocation);
 	else printDocument(success("logout", data, { serverUrl }));
+}
+
+/**
+ * A live receiver's stream and native connection never re-read the deleted credentials, so every
+ * automatic assignment of the runtime, in any context, is paused before revocation.
+ */
+async function pauseAutomaticReceivers(serverUrl: string, runtimeId: string): Promise<void> {
+	const database = DeliveryDatabase.open({ mode: "read" });
+	let automatic: Array<{ receiverId: string; contextKey: string }> = [];
+	try {
+		automatic = new Journal(database)
+			.statusInputs(performance.now() + SESSION_COMMAND_BUDGET_MS)
+			.flatMap(({ assignment }) =>
+				assignment?.receiver_id &&
+				assignment.server_url === serverUrl &&
+				assignment.runtime_id === runtimeId &&
+				assignment.preference === "auto"
+					? [{ receiverId: assignment.receiver_id, contextKey: assignment.context_key }]
+					: [],
+			);
+	} finally {
+		database.close();
+	}
+	for (const { receiverId, contextKey } of automatic) await changeReceiverPreference(receiverId, "paused", contextKey);
 }
 
 function printAgentLogout(remoteRevocation: RemoteRevocation): void {

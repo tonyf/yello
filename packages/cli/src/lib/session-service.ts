@@ -174,14 +174,17 @@ export async function startAssignedReceiver(
 	await startCodexWorker(journal, receiver, selectedAssignment, deadline);
 }
 
-export async function changeReceiverPreference(receiverId: string, preference: "auto" | "paused", session?: string) {
-	const context = resolveSessionContext(session);
+export async function changeReceiverPreference(
+	receiverId: string,
+	preference: "auto" | "paused",
+	contextKey = resolveSessionContext().key,
+) {
 	const database = DeliveryDatabase.open({ mode: "write" });
 	const deadline = performance.now() + SESSION_COMMAND_BUDGET_MS;
 	let endpointBusy = false;
 	try {
 		const journal = new Journal(database);
-		let current = journal.assignment(context.key, deadline);
+		let current = journal.assignment(contextKey, deadline);
 		// A receiver selector cannot change another context's policy.
 		if (current?.receiver_id !== receiverId)
 			throw new CliError("This receiver is not selected by the current context.", "receiver_context_mismatch");
@@ -191,9 +194,9 @@ export async function changeReceiverPreference(receiverId: string, preference: "
 		if (mismatch) throw new CliError(mismatch, "server_mismatch");
 
 		if (preference === "paused" && current.state === "transitioning") {
-			journal.pendingDisable(context.key, Date.now(), deadline);
+			journal.pendingDisable(contextKey, Date.now(), deadline);
 		} else {
-			current = recoverTransition(journal, context.key, deadline);
+			current = recoverTransition(journal, contextKey, deadline);
 			// Recovery may have selected a different receiver.
 			if (current?.receiver_id !== receiverId)
 				throw new CliError("The selected receiver changed during recovery.", "receiver_context_mismatch");
@@ -205,7 +208,7 @@ export async function changeReceiverPreference(receiverId: string, preference: "
 			// Even auto to auto is a transition: resume clears failure and restarts the owner.
 			const finalized = await transitionAssignment(
 				journal,
-				context.key,
+				contextKey,
 				current,
 				"preference",
 				{

@@ -80,6 +80,9 @@ try {
 				"swarm list",
 				"swarm show",
 				"swarm peers",
+				"swarm board",
+				"swarm thread",
+				"swarm invitations",
 			].includes(argv.slice(0, 2).join(" ")),
 	);
 	assertNoBooleanInlineValues(argv, { subCommands: commands });

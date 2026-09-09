@@ -923,9 +923,10 @@ unsupported schema because it never interprets the file.
 
 `login --agent` / `logout --agent` without a handle target the current assignment's identity; an
 assignment takes precedence over a completed provisioning record for the same session key.
-`logout --agent` for a context whose assignment has preference `auto` first pauses it (§11, the same
-transition as `delivery disable`), because a live stream and a verified native connection never
-re-read the deleted local credentials; the pause quiesces the owner before revocation.
+`logout --agent`, with or without `--as`, first pauses every assignment on that server whose runtime
+is the one being revoked and whose preference is `auto`, in any context (§11, the same transition as
+`delivery disable`), because a live stream and a verified native connection never re-read the deleted
+local credentials; the pauses quiesce the owners before revocation.
 
 ## 15. Model actions
 

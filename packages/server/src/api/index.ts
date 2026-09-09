@@ -1,9 +1,7 @@
-import { type AuthType, auth, setupAuth } from "@server/features/auth";
-import { guardUsernameClaim, RESERVATION_COOKIE } from "@server/features/auth/username-reservations";
+import { type AuthType, setupAuth } from "@server/features/auth";
+import { handleAuthRequest } from "@server/features/auth/auth-handler";
 import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
-import { getCookie } from "hono/cookie";
-import { HTTPException } from "hono/http-exception";
 import { openAPIRouteHandler } from "hono-openapi";
 import agents from "./agents";
 import billing from "./billing";
@@ -21,21 +19,7 @@ import usernameReservations from "./username-reservations";
 
 const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/username-reservations", usernameReservations)
-	.all("/auth/*", async (c) => {
-		try {
-			const token = getCookie(c, RESERVATION_COOKIE);
-			const isUpdate = c.req.method === "POST" && c.req.path.replace(/\/+$/, "") === "/api/auth/update-user";
-			const session = token && isUpdate ? await auth.api.getSession({ headers: c.req.raw.headers }) : null;
-			return await guardUsernameClaim(
-				c.req.raw,
-				(request) => auth.handler(request),
-				token && session ? { token, userId: session.user.id } : undefined,
-			);
-		} catch (error) {
-			if (error instanceof HTTPException) return c.json({ message: error.message }, error.status);
-			throw error;
-		}
-	})
+	.all("/auth/*", (c) => handleAuthRequest(c.req.raw))
 	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/agents", agents)

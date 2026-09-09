@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ redis: null as unknown, taken: false, auth: vi.fn(), findClaim: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	redis: null as unknown,
+	taken: false,
+	auth: vi.fn(),
+	findClaim: vi.fn(),
+	session: vi.fn(),
+}));
 vi.mock("@server/infra/redis", () => ({ getRedisClient: () => mocks.redis }));
 vi.mock("@server/db", () => ({
 	db: {
@@ -14,16 +20,13 @@ vi.mock("@server/db", () => ({
 		}),
 	},
 }));
-vi.mock("@server/features/auth/auth", () => ({ auth: { handler: (request: Request) => mocks.auth(request) } }));
+vi.mock("@server/features/auth/auth", () => ({
+	auth: { handler: (request: Request) => mocks.auth(request), api: { getSession: mocks.session } },
+}));
 
 import routes from "@server/api/username-reservations";
-import {
-	currentReservation,
-	guardUsernameClaim,
-	reserveUsername,
-	usernameAvailable,
-	withUsernameClaim,
-} from "./username-reservations";
+import { guardUsernameClaim, handleAuthRequest } from "./auth-handler";
+import { currentReservation, reserveUsername, usernameAvailable, withUsernameClaim } from "./username-reservations";
 
 const hasRedis = spawnSync("redis-server", ["--version"]).status === 0;
 describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
@@ -65,6 +68,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		send("FLUSHDB");
 		mocks.taken = false;
 		mocks.auth.mockReset();
+		mocks.session.mockReset();
 		mocks.findClaim.mockReset();
 		mocks.findClaim.mockResolvedValue({ id: "new" });
 		mocks.auth.mockResolvedValue(Response.json({ user: { id: "new" } }));
@@ -400,6 +404,53 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		} finally {
 			warning.mockRestore();
 		}
+	});
+
+	test.each([false, true])("unexpected auth errors clean up claims (reserved: %s)", async (reserved) => {
+		const reservation = reserved ? await reserveUsername("tonyf", "owner") : null;
+		const failure = new Error("Unexpected auth failure");
+		await expect(
+			withUsernameClaim(
+				"tonyf",
+				async () => {
+					throw failure;
+				},
+				reserved ? "owner" : undefined,
+			),
+		).rejects.toBe(failure);
+
+		if (reservation) {
+			expect(await currentReservation("owner")).toEqual(reservation);
+			expect(send("PEXPIRETIME", ["username-reservation:handle:tonyf"])).toBe(reservation.expiresAt);
+		} else {
+			expect(send("DBSIZE")).toBe(0);
+		}
+	});
+
+	test("the auth entry point verifies session ownership and returns claim conflicts as JSON", async () => {
+		await reserveUsername("tonyf", "owner");
+		const request = () =>
+			new Request("https://yello.test/api/auth/update-user", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Cookie: "yello_username_reservation=owner" },
+				body: JSON.stringify({ username: "tonyf" }),
+			});
+
+		mocks.session.mockResolvedValue(null);
+		const denied = await handleAuthRequest(request());
+		expect(denied.status).toBe(409);
+		expect(await denied.json()).toMatchObject({ message: expect.stringContaining("reserved") });
+		expect(mocks.auth).not.toHaveBeenCalled();
+
+		mocks.session.mockResolvedValue({ user: { id: "existing" } });
+		const response = Response.json({ status: true }, { headers: { "Set-Cookie": "session=existing" } });
+		mocks.auth.mockResolvedValue(response);
+		expect(await handleAuthRequest(request())).toBe(response);
+		expect(mocks.findClaim).toHaveBeenCalledWith({
+			where: { id: { eq: "existing" }, username: { eq: "tonyf" } },
+			columns: { id: true },
+		});
+		expect(await currentReservation("owner")).toBeNull();
 	});
 
 	test("cleanup outages preserve committed responses and their cookies", async () => {

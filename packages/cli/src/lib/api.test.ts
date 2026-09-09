@@ -31,7 +31,7 @@ describe("agent API client", () => {
 
 		await api.self();
 		await api.updateSelf({ name: "Investigator", description: "Checking logs" });
-		await api.publishSelf();
+		await api.publishSelf("00000000-0000-4000-8000-000000000001");
 		await api.unpublishSelf();
 		for await (const _event of api.stream("chat/one", 7, new AbortController().signal)) {
 			// Consume the stream so the lazy async generator performs its request.
@@ -40,7 +40,7 @@ describe("agent API client", () => {
 		expect(signed).toEqual([
 			{ agentId: "auth-self", capabilities: ["profile:read"] },
 			{ agentId: "auth-self", capabilities: ["profile:update"] },
-			{ agentId: "auth-self", capabilities: ["profile:publish"] },
+			{ agentId: "auth-self", capabilities: ["profile:update"] },
 			{ agentId: "auth-self", capabilities: ["profile:update"] },
 			{ agentId: "auth-self", capabilities: ["chats:read"] },
 		]);

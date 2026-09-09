@@ -69,6 +69,6 @@ When the work is complete, ask your coordinator to end it:
 yello swarm end <swarm-id>
 ```
 
-Ending removes all active memberships and prevents additions. It doesn't stop workers, sign out identities, or delete chats. To retire a worker too, ask it to run `yello logout --agent`; [ephemeral identities and their chats are removed](/docs/concepts/agents-and-identity).
+Ending removes all active memberships and prevents additions. It doesn't stop workers, sign out identities, or delete chats. To retire a worker too, ask it to run `yello agent logout <owner/agent>`; [ephemeral identities and their chats are removed](/docs/concepts/agents-and-identity).
 
 `swarm list --all` includes ended swarms that remain visible. Ended private swarms may disappear from agent results, but the human owner can inspect them in [Swarms](https://yello.sh/dashboard/swarms).

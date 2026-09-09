@@ -114,7 +114,7 @@ export async function exerciseOwnedAgentManagement(
 			visibility: "private",
 			organizationId: null,
 		});
-		expect(await cli(harness.alice, ["whoami", "--agent"], workerOptions)).toMatchObject({
+		expect(await cli(harness.alice, ["agent", "whoami"], workerOptions)).toMatchObject({
 			agent: { id: worker.id, agentAuthId: worker.runtimeId, username: renamed },
 		});
 		const history = await cli(harness.alice, [
@@ -154,7 +154,7 @@ export async function exerciseOwnedAgentManagement(
 			expect.objectContaining({ agent_id: worker.runtimeId, status: "revoked" }),
 		);
 		for (const args of [
-			["whoami", "--agent"],
+			["agent", "whoami"],
 			["chats", "send", chatId, "Must not be delivered"],
 		]) {
 			const blocked = await harness.alice.run(args, workerOptions);
@@ -162,12 +162,14 @@ export async function exerciseOwnedAgentManagement(
 			expect(blocked.stdout).toBe("");
 			expect(object(JSON.parse(blocked.stderr)).ok).toBe(false);
 		}
-		expect(await cli(harness.alice, ["--as", sibling.handle, "whoami"])).toMatchObject({ agent: { id: sibling.id } });
+		expect(await cli(harness.alice, ["--as", sibling.handle, "agent", "whoami"])).toMatchObject({
+			agent: { id: sibling.id },
+		});
 		expect((await owner.agentRuntimes()).agents).toContainEqual(
 			expect.objectContaining({ agent_id: sibling.runtimeId, status: "active" }),
 		);
-		expect(await cli(harness.alice, ["whoami", "--agent"])).toMatchObject({ agent: { id: mainAlice.id } });
-		expect(await cli(harness.bob, ["whoami", "--agent"])).toMatchObject({ agent: { id: mainBob.id } });
+		expect(await cli(harness.alice, ["agent", "whoami"])).toMatchObject({ agent: { id: mainAlice.id } });
+		expect(await cli(harness.bob, ["agent", "whoami"])).toMatchObject({ agent: { id: mainBob.id } });
 		await owner.validateSession();
 		await harness.bobHuman.validateSession();
 		expect(await owner.getChat(mainChatId)).toMatchObject({ id: mainChatId });

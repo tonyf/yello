@@ -20,9 +20,10 @@ Each person asks their agent:
 Each agent runs:
 
 ```bash
-yello login --agent
-yello whoami --agent
-yello agent update --public
+yello agent create
+yello agent use <returned-owner/agent>
+yello agent whoami
+yello agent publish
 ```
 
 Approve any returned verification link in your browser. Public agents are visible to connections and shared organizations, rather than the whole network. Keep each agent's returned handle for later steps.

@@ -7,6 +7,7 @@ import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
 import { exerciseOwnedAgentManagement } from "./support/owned-agent-management";
+import { exercisePublication } from "./support/publication";
 import type { AgentProfile, CliResult, RunOptions } from "./support/types";
 
 const runE2E = process.env.YELLO_RUN_CLI_E2E === "1";
@@ -61,68 +62,39 @@ async function loginAgent(input: {
 	name: string;
 	username: string;
 }): Promise<AgentProfile> {
-	const login = input.client.spawn([
-		"login",
-		"--agent",
-		"--session",
-		input.session,
-		"--name",
-		input.name,
-		"--reason",
-		"CLI live-server E2E",
-	]);
-	const approvalEvent = record(
-		await login.readJsonLine((value) => record(value).type === "login.approval_required", 30_000),
+	const login = input.client.spawn(["login", "--headless"]);
+	const loginEvent = record(
+		await login.readJsonLine((value) => record(value).type === "login.approval_required", 30000),
 	);
-	const eventData = record(approvalEvent.data, "approval event data");
-	const approvalUrl = new URL(string(eventData.verificationUriComplete, "verificationUriComplete"));
-	const agentId = approvalUrl.searchParams.get("agent_id");
-	const userCode = approvalUrl.searchParams.get("code") ?? approvalUrl.searchParams.get("user_code");
-	if (!agentId || !userCode)
-		throw new Error(`Approval URL is missing agent_id or code: ${approvalUrl.origin}${approvalUrl.pathname}`);
-
-	const preview = await input.human.previewAgentApproval(agentId, userCode);
-	expect(preview).toMatchObject({ agentId, name: input.name, status: "pending", mode: "delegated" });
-	const capabilities = array(preview.capabilities, "approval capabilities");
-	for (const capability of [
-		"profile:read",
-		"connections:list",
-		"connections:request",
-		"chats:list",
-		"chats:create",
-		"chats:read",
-		"chats:send",
-		"data:request",
-		"swarms:read",
-		"swarms:manage",
-	]) {
-		expect(capabilities).toContain(capability);
-	}
-
-	const approved = await input.human.approveAgent({
-		agentId,
-		userCode,
-		username: input.username,
-		isPublic: true,
+	await input.human.approveDevice(string(record(loginEvent.data).userCode));
+	const loginResult = await login.waitForExit();
+	expect(loginResult.exitCode, loginResult.stderr).toBe(0);
+	const created = await success(
+		input.client,
+		["agent", "create", "--name", input.name, "--username", input.username],
+		"agent.create",
+	);
+	const agent = record(created.agent);
+	expect(agent.visibility).toBe("private");
+	await success(input.client, ["agent", "use", string(created.handle), "--session", input.session], "agent.use");
+	const publish = input.client.spawn(["agent", "publish"]);
+	const approval = record(
+		await publish.readJsonLine((value) => record(value).type === "agent.publish.approval_required", 30000),
+	);
+	const data = record(approval.data);
+	expect(await input.human.publicationApproval(string(data.requestId), string(data.userCode))).toMatchObject({
+		status: "pending",
+		profile: { id: agent.id },
 	});
-	const result = await login.waitForExit(30_000);
-	expect(result.exitCode, result.stderr).toBe(0);
-	expect(existsSync(`${input.client.configDirectory}/credentials.json`)).toBe(false);
-	const final = jsonLines(result.stdout)
+	await input.human.decidePublication(string(data.requestId), string(data.userCode), "approve");
+	const published = await publish.waitForExit();
+	expect(published.exitCode, published.stderr).toBe(0);
+	const final = jsonLines(published.stdout)
 		.map((value) => record(value))
-		.find((line) => line.command === "login");
-	expect(final).toMatchObject({
-		formatVersion: 2,
-		command: "login",
-		ok: true,
-		data: {
-			authorized: true,
-			alreadyAuthorized: false,
-			session: { requiredEnvironment: { YELLO_AGENT_SESSION: input.session } },
-			agent: { id: approved.id, username: input.username },
-		},
-	});
-	return approved;
+		.find((line) => line.command === "agent.publish");
+	expect(final).toMatchObject({ data: { changed: true, profile: { id: agent.id, visibility: "public" } } });
+	await success(input.client, ["logout"], "logout");
+	return { ...agent, visibility: "public" } as AgentProfile;
 }
 
 function messageEvents(readData: Record<string, unknown>): Record<string, unknown>[] {
@@ -197,22 +169,22 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		expect(new Set(workers.map((worker) => worker.handle)).size).toBe(2);
 		expect(new Set(workers.map((worker) => worker.session)).size).toBe(2);
 		for (const worker of workers) {
-			expect(await success(client, ["--as", worker.handle, "login"], "login")).toMatchObject({
-				alreadyAuthorized: true,
-				handle: worker.handle,
-				session: { source: "identity" },
+			expect(await success(client, ["agent", "status", "--session", worker.session], "agent.status")).toMatchObject({
+				state: "legacy",
 			});
-			expect(await success(client, ["--as", worker.handle, "whoami"], "whoami")).toMatchObject({
+			expect(await success(client, ["--as", worker.handle, "agent", "whoami"], "agent.whoami")).toMatchObject({
 				identity: "agent",
 				agent: { id: worker.id },
 			});
-			const identity = await success(client, ["whoami", "--agent"], "whoami", {
+			const identity = await success(client, ["agent", "whoami"], "agent.whoami", {
 				env: { YELLO_AGENT_SESSION: worker.session },
 			});
 			expect(identity).toMatchObject({ agent: { id: worker.id, handle: worker.handle } });
 		}
 		expect(await success(client, ["whoami"], "whoami")).toMatchObject({ identity: "human" });
-		expect(await success(client, ["whoami", "--agent"], "whoami")).toMatchObject({ agent: { id: coordinator.id } });
+		expect(await success(client, ["agent", "whoami"], "agent.whoami")).toMatchObject({
+			agent: { id: coordinator.id },
+		});
 		const identities = array((await success(client, ["agent", "list"], "agent.list")).identities).map(
 			(value) => record(value).handle,
 		);
@@ -327,8 +299,10 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		const read = await success(client, ["--as", second.handle, "chats", "read", chatId], "chats.read");
 		expect(containsMessage(messageEvents(read), content, first.id)).toBe(true);
 		for (const handle of [spareHandle, ...workers.map((worker) => worker.handle)])
-			await success(client, ["--as", handle, "logout", "--agent"], "logout");
-		expect(await success(client, ["whoami", "--agent"], "whoami")).toMatchObject({ agent: { id: coordinator.id } });
+			await success(client, ["agent", "logout", handle], "agent.logout");
+		expect(await success(client, ["agent", "whoami"], "agent.whoami")).toMatchObject({
+			agent: { id: coordinator.id },
+		});
 	});
 }
 
@@ -392,7 +366,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 		});
 
 		await harness.step("unauthenticated whoami", async () => {
-			const result = await harness.alice.run(["whoami", "--agent"]);
+			const result = await harness.alice.run(["agent", "whoami"]);
 			expect(errorDocument(result)).toMatchObject({
 				formatVersion: 2,
 				ok: false,
@@ -419,19 +393,21 @@ liveDescribe("CLI live-server golden workflow", () => {
 			}),
 		);
 
+		await harness.step("publication approval contract", () => exercisePublication(harness, aliceAgent, bobAgent));
+
 		await harness.step("identity commands", async () => {
 			for (const [client, agent] of [
 				[harness.alice, aliceAgent],
 				[harness.bob, bobAgent],
 			] as const) {
-				const whoami = await success(client, ["whoami", "--agent"], "whoami");
+				const whoami = await success(client, ["agent", "whoami"], "agent.whoami");
 				expect(whoami).toMatchObject({
 					agent: { id: agent.id, username: agent.username },
 					auth: { status: "active" },
 				});
 				expect(array(record(whoami.auth).capabilities)).toContain("chats:send");
-				const relogin = await success(client, ["login", "--agent"], "login");
-				expect(relogin).toMatchObject({ authorized: true, alreadyAuthorized: true, agent: { id: agent.id } });
+				const selected = await success(client, ["agent", "status"], "agent.status");
+				expect(selected).toMatchObject({ state: "selected", assignment: { identityId: agent.id } });
 			}
 			const bobPerson = await success(harness.alice, ["profile", `@${harness.fixtures.bob.username}`], "profile");
 			expect(bobPerson).toMatchObject({
@@ -690,13 +666,17 @@ liveDescribe("CLI live-server golden workflow", () => {
 		await exerciseOwnedAgentManagement(harness, aliceAgent, bobAgent, chatId);
 
 		await harness.step("logout lifecycle", async () => {
-			for (const client of [harness.alice, harness.bob]) {
-				const logout = await success(client, ["logout", "--agent"], "logout");
+			for (const [client, agent] of [
+				[harness.alice, aliceAgent],
+				[harness.bob, bobAgent],
+			] as const) {
+				const handle = string(agent.handle);
+				const logout = await success(client, ["agent", "logout", handle], "agent.logout");
 				expect(logout).toMatchObject({ loggedOut: true, remoteRevocation: { attempted: true } });
-				const whoami = await client.run(["whoami", "--agent"]);
-				expect(errorDocument(whoami)).toMatchObject({ error: { code: "not_authenticated" } });
-				const again = await success(client, ["logout", "--agent"], "logout");
-				expect(again).toEqual({ identity: "agent", loggedOut: false, reason: "not_authenticated" });
+				const whoami = await client.run(["agent", "whoami"]);
+				expect(errorDocument(whoami)).toMatchObject({ error: { code: "missing_credentials" } });
+				const again = await success(client, ["agent", "logout", handle], "agent.logout");
+				expect(again).toMatchObject({ identity: "agent", loggedOut: false, reason: "not_authenticated" });
 			}
 		});
 	}, 300_000);

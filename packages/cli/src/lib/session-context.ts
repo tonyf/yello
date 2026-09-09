@@ -4,7 +4,16 @@ export type SessionContext =
 	| { key: string; harness: "codex" | "claude"; sessionId: string }
 	| { key: string; harness: "standalone"; source: "flag" | "environment" };
 
+let selectedStandaloneSession: string | undefined;
+export function selectStandaloneSession(value: string | undefined) {
+	selectedStandaloneSession = value;
+}
+export function standaloneSession() {
+	return selectedStandaloneSession;
+}
+
 export type SessionAssignment = {
+	cleared?: boolean;
 	contextKey: string;
 	serverUrl: string;
 	identityId: string;

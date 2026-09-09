@@ -11,6 +11,7 @@ import { recoveryCommand, standaloneActivation, standaloneEnvironment } from "@/
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
 export type AssignedAgentResult = AgentLoginResult & {
+	attemptId: string;
 	session: { source: string; requiredEnvironment: ReturnType<typeof standaloneEnvironment> };
 };
 
@@ -178,6 +179,7 @@ async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Pro
 		throw new CliError("The assigned session changed after provisioning.", "identity_conflict");
 	return {
 		identity: "agent",
+		attemptId: c.session,
 		authorized: true,
 		alreadyAuthorized: attempt.phase === "complete",
 		handle: agent.handle,
@@ -189,11 +191,12 @@ async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Pro
 
 function provisioningError(c: Context, error: unknown): CliError {
 	const attempt = c.storage.getProvisioning(c.key, c.serverUrl);
-	const retry = recoveryCommand(["agent", "create", "--session", c.session], c.serverUrl);
-	const cleanup = recoveryCommand(["logout", "--agent"], c.serverUrl, undefined, c.session);
+	const retry = recoveryCommand(["agent", "create", "--resume", c.session], c.serverUrl);
+	const cleanup = recoveryCommand(["agent", "create", "--resume", c.session, "--cancel"], c.serverUrl);
 	const cause = errorDocument(error).error;
 	return new CliError(`${cause.message}\nRetry: ${retry}\nCleanup: ${cleanup}`, cause.code, cause.status, {
 		cause,
+		attemptId: c.session,
 		session: { requiredEnvironment: standaloneEnvironment(c.session) },
 		agentId: attempt?.agentId,
 		recoveryCommand: retry,

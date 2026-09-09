@@ -95,6 +95,11 @@ export class CliE2EHarness {
 		).line;
 	}
 
+	get databaseUrl(): string {
+		if (!this.postgres) throw new Error("PostgreSQL is not running");
+		return this.postgres.databaseUrl;
+	}
+
 	diagnostics(): string {
 		const processes = [this.server?.process, this.s2?.process, this.redis?.process, this.postgres?.process].filter(
 			(process): process is ManagedProcess => process !== undefined,

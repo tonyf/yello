@@ -22,6 +22,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as ReserveSignupRouteImport } from './routes/reserve_.signup'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
+import { Route as DevicePublishRouteImport } from './routes/device/publish'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
 import { Route as DashboardSwarmsRouteImport } from './routes/dashboard/swarms'
@@ -110,6 +111,11 @@ const ReserveSignupRoute = ReserveSignupRouteImport.update({
 const InvitationsInvitationIdRoute = InvitationsInvitationIdRouteImport.update({
   id: '/invitations/$invitationId',
   path: '/invitations/$invitationId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DevicePublishRoute = DevicePublishRouteImport.update({
+  id: '/device/publish',
+  path: '/device/publish',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DeviceAuthorizeRoute = DeviceAuthorizeRouteImport.update({
@@ -260,6 +266,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/swarms': typeof DashboardSwarmsRouteWithChildren
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
+  '/device/publish': typeof DevicePublishRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
@@ -296,6 +303,7 @@ export interface FileRoutesByTo {
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
+  '/device/publish': typeof DevicePublishRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard': typeof DashboardIndexRoute
@@ -336,6 +344,7 @@ export interface FileRoutesById {
   '/dashboard/swarms': typeof DashboardSwarmsRouteWithChildren
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
+  '/device/publish': typeof DevicePublishRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
   '/reserve_/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
@@ -377,6 +386,7 @@ export interface FileRouteTypes {
     | '/dashboard/swarms'
     | '/device/approve'
     | '/device/authorize'
+    | '/device/publish'
     | '/invitations/$invitationId'
     | '/reserve/signup'
     | '/dashboard/'
@@ -413,6 +423,7 @@ export interface FileRouteTypes {
     | '/dashboard/discover'
     | '/device/approve'
     | '/device/authorize'
+    | '/device/publish'
     | '/invitations/$invitationId'
     | '/reserve/signup'
     | '/dashboard'
@@ -452,6 +463,7 @@ export interface FileRouteTypes {
     | '/dashboard/swarms'
     | '/device/approve'
     | '/device/authorize'
+    | '/device/publish'
     | '/invitations/$invitationId'
     | '/reserve_/signup'
     | '/dashboard/'
@@ -484,6 +496,7 @@ export interface RootRouteChildren {
   AuthPathRoute: typeof AuthPathRoute
   DeviceApproveRoute: typeof DeviceApproveRoute
   DeviceAuthorizeRoute: typeof DeviceAuthorizeRoute
+  DevicePublishRoute: typeof DevicePublishRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
   ReserveSignupRoute: typeof ReserveSignupRoute
   OrganizationsSlugUsernameRoute: typeof OrganizationsSlugUsernameRoute
@@ -583,6 +596,13 @@ declare module '@tanstack/react-router' {
       path: '/invitations/$invitationId'
       fullPath: '/invitations/$invitationId'
       preLoaderRoute: typeof InvitationsInvitationIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/device/publish': {
+      id: '/device/publish'
+      path: '/device/publish'
+      fullPath: '/device/publish'
+      preLoaderRoute: typeof DevicePublishRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/device/authorize': {
@@ -837,6 +857,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthPathRoute: AuthPathRoute,
   DeviceApproveRoute: DeviceApproveRoute,
   DeviceAuthorizeRoute: DeviceAuthorizeRoute,
+  DevicePublishRoute: DevicePublishRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
   ReserveSignupRoute: ReserveSignupRoute,
   OrganizationsSlugUsernameRoute: OrganizationsSlugUsernameRoute,

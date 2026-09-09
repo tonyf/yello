@@ -74,7 +74,7 @@ function requireSavedBinding(
 		const selectedAgent = target.selected;
 		const available = storage.listIdentities(serverUrl).map(({ handle }) => handle);
 		throw new CliError(
-			`No credentials are saved for ${selectedAgent.handle}. Run \`yello --as ${selectedAgent.handle} login\`.`,
+			`No credentials are saved for ${selectedAgent.handle}. Run \`yello agent login ${selectedAgent.handle}\`.`,
 			"unknown_identity",
 			undefined,
 			{ handle: selectedAgent.handle, available },
@@ -82,11 +82,11 @@ function requireSavedBinding(
 	}
 	if (hasLegacyCredentials()) {
 		throw new CliError(
-			"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
+			"Legacy Yello credentials are not used by CLI 0.2. Run `yello agent create` to authorize this agent session.",
 			"legacy_credentials",
 		);
 	}
-	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
+	throw new CliError("Not authorized as an agent. Run `yello agent create`.", "not_authenticated");
 }
 
 export async function requireAgentRuntime(
@@ -102,7 +102,7 @@ export async function requireAgentRuntime(
 	if (!connection) {
 		storage.deleteBinding(target, serverUrl, binding.agentId);
 		throw new CliError(
-			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
+			"Saved agent credentials are unavailable. Run `yello agent create` again.",
 			"missing_credentials",
 		);
 	}
@@ -116,7 +116,7 @@ export async function requireAgentRuntime(
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
 			throw new CliError(
-				"Agent authorization expired or was revoked. Run `yello login --agent` again.",
+				"Agent authorization expired or was revoked. Run `yello agent create` again.",
 				"auth_expired",
 				error.status,
 			);

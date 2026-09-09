@@ -5,10 +5,9 @@ import { cancelProvisioning } from "@/lib/assigned-agent";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
-import { resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
+import { type AgentTarget, parseAgentHandle } from "@/lib/identity";
 import { prettyArg, printDocument, success } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
-import { assignedAgent } from "@/lib/session-auth";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -72,17 +71,31 @@ async function logoutProvisioning(
 ): Promise<void> {
 	const data = await cancelProvisioning(storage, serverUrl, key);
 	if (pretty) printAgentLogout(data.remoteRevocation);
-	else printDocument(success("logout", data, { serverUrl }));
+	else printDocument(success("agent.logout", data, { serverUrl }));
 }
 
-async function runAgentLogout(pretty: boolean): Promise<void> {
+export async function runNamedAgentLogout(handle: string, pretty: boolean): Promise<void> {
+	const selected = parseAgentHandle(handle);
+	const target: AgentTarget = {
+		kind: "named-agent",
+		selected,
+		key: `identity:${selected.handle}`,
+		source: "identity",
+	};
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { target, context } = assignedAgent(resolveAgentTarget(), serverUrl, storage, true);
 	const release = acquireLoginLease(target.key, serverUrl);
 	try {
-		storage.assertAssignmentCurrent(context);
-		await logoutAgentTarget(storage, serverUrl, target, pretty, context);
+		const binding = storage.getBinding(target, serverUrl);
+		const attemptKey = binding ? storage.findProvisioningForRuntime(binding.agentId, serverUrl) : null;
+		if (attemptKey) {
+			const releaseAttempt = acquireLoginLease(attemptKey, serverUrl);
+			try {
+				await logoutProvisioning(storage, serverUrl, attemptKey, pretty);
+			} finally {
+				releaseAttempt();
+			}
+		} else await logoutAgentTarget(storage, serverUrl, target, pretty);
 	} finally {
 		release();
 	}
@@ -91,7 +104,7 @@ async function runAgentLogout(pretty: boolean): Promise<void> {
 async function logoutAgentTarget(
 	storage: FileAgentStorage,
 	serverUrl: string,
-	target: ReturnType<typeof resolveAgentTarget>,
+	target: AgentTarget,
 	pretty: boolean,
 	context?: { key: string; revision: string | null },
 ): Promise<void> {
@@ -114,7 +127,7 @@ async function logoutAgentTarget(
 					? `No authorization is saved for ${target.selected.handle}.`
 					: "No agent authorization is saved.",
 			);
-		else printDocument(success("logout", data, { serverUrl }));
+		else printDocument(success("agent.logout", data, { serverUrl }));
 		return;
 	}
 
@@ -134,7 +147,7 @@ async function logoutAgentTarget(
 		remoteRevocation,
 	};
 	if (pretty) printAgentLogout(remoteRevocation);
-	else printDocument(success("logout", data, { serverUrl }));
+	else printDocument(success("agent.logout", data, { serverUrl }));
 }
 
 function printAgentLogout(remoteRevocation: RemoteRevocation): void {
@@ -147,13 +160,11 @@ function printAgentLogout(remoteRevocation: RemoteRevocation): void {
 
 const logoutCommand = define({
 	name: "logout",
-	description: "Revoke and forget a human or agent session",
+	description: "Sign out the human account",
 	args: {
-		agent: { type: "boolean", description: "Revoke and forget the current agent session", default: false },
 		pretty: prettyArg,
 	},
-	run: async ({ values: flags }) =>
-		resolveCommandIdentity(flags.agent) === "agent" ? runAgentLogout(flags.pretty) : runHumanLogout(flags.pretty),
+	run: async ({ values: flags }) => runHumanLogout(flags.pretty),
 });
 
 export default logoutCommand;

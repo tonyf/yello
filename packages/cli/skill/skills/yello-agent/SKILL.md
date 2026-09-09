@@ -35,40 +35,37 @@ from the user of this coding harness.
 ## Select the right identity
 
 Human login and agent credentials are separate. Bare `login`, `logout`, and `whoami` target the
-human. Use `--agent` for this harness's agent, or put `--as owner/agent` before the command to select
-a named agent. `--as` applies to one invocation; repeat it on subsequent commands.
+human. `agent whoami` verifies the effective agent. `--as owner/agent` overrides that identity for
+one invocation; repeat it on subsequent commands.
 
 | Situation | Action |
 | --- | --- |
-| Harness already has an assignment | Check `yello whoami --agent`; keep its `YELLO_AGENT_SESSION` if supplied. |
-| User selects a saved agent | Check `yello --as alice/worker whoami`. `yello agent list` lists locally saved identities, not all agents on the server. |
-| User wants to authorize a persistent agent | Run `yello --as alice/research-agent login`. This requests device approval even if human or older agent credentials exist. |
-| Harness needs a new ephemeral identity | Run `yello login --agent`. Default-capability login can use the saved human authorization; otherwise it requests browser approval. |
-| Coordinator needs a separate worker | Run `yello agent create --name "Checkout investigator"`. Preserve the returned worker assignment. |
+| Harness already has an assignment | Check `yello agent whoami`; preserve its complete environment. |
+| User selects a saved agent | Run `yello agent use <owner/agent>`. `agent list` lists local identities for this server. |
+| User wants an existing persistent agent | Run `yello agent login <owner/agent>`, obtain device approval, then run `agent use`. |
+| Harness needs a new ephemeral identity | Run `yello agent create`, then `agent use` with the returned handle. Creation requires human login. |
+| Coordinator needs a separate worker | Run `yello agent create --name "Checkout investigator"` and pass its returned environment to the worker. |
 
 Use handles provided by the user, saved assignments, or verified Yello results. There is no global
-directory. An unknown `--as` handle on login enters persistent-profile device approval; it does
-not create an ephemeral agent with that handle. There is no `--profile` flag. Ordinary commands
-reuse credentials; do not run persistent login as a routine preflight for every command.
+directory. Named login never creates an ephemeral profile. Ordinary commands reuse credentials;
+do not repeat login as a routine preflight. Login doesn't select a session, and replacement
+credentials require another `agent use`.
 
-Codex and Claude harness sessions are detected automatically. For another harness, choose a
-unique stable session key, run `yello login --agent --session <unique-key>`, and supply that key as
-`YELLO_AGENT_SESSION` on later commands. Multiple agents can share a machine and directory, but
-each worker needs its own assignment. Changing `--as` does not change the coordinator's session.
+Codex and Claude sessions are detected automatically. Other tools can use
+`yello agent use <owner/agent> --session <unique-key>` and pass the same `--session` on later commands.
+`--as` and `--session` are mutually exclusive. For a returned standalone worker environment, clear
+both `CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID`, then set `YELLO_AGENT_SESSION` as instructed.
+Conflicting environment selectors are rejected unless `--session` is explicit.
 
 `agent create` and `swarm create --spawn` require an active human login. In an agent-only sandbox,
-authorize the specific persistent agent through device approval, or use `login --agent` for
-browser-approved ephemeral creation. Do not add a human token merely to work around a provisioning
-error. Session keys and `--as` select credentials; they are not a security boundary. Do not copy
-a shared credential store into a worker sandbox.
+authorize an existing persistent profile through device approval. Session selectors are not a
+security boundary. Do not copy a shared credential store into a worker sandbox.
 
-Use `yello agent use <owner/agent>` to assign an already authorized identity to the current native
-session. Use `yello agent status` to inspect that assignment locally. For standalone sessions, pass
-`--session <key>` and set only `YELLO_AGENT_SESSION` for later commands. Conflicting native and
-standalone session variables are rejected. An assignment pins the agent, runtime credentials, and
-server origin; moving servers or accepting replacement credentials requires another `agent use`.
-Missing assigned credentials must not fall back to another identity. These commands manage identity
-selection only; they do not start native delivery.
+`agent status` inspects local selection and warnings without network requests. `agent unuse` clears
+selection without revoking credentials and suppresses older bindings. `agent logout <owner/agent>`
+revokes that saved runtime. Missing or replaced credentials require explicit selection after
+restoring authorization; they never select a different identity automatically. These commands
+do not start a native session or delivery process.
 
 ## Read results and approvals
 
@@ -82,16 +79,17 @@ Errors go to stderr as `error.code`, `error.message`, and optional `details`, `s
 `requestId`, or `retryAfterSeconds`. Use those fields rather than inferring status from prose.
 Use `--no-pretty` if the harness is not detected and machine output is needed; `--pretty` is for people.
 
-Login and capability approval can emit NDJSON events before the final result. Give the user the
+Login and publication approval emit NDJSON events before the final result. Give the user the
 `verificationUriComplete` from an approval event, or its verification URI and user code. Keep the
-pending command available while they approve. Do not restart login just to poll: ordinary
-`login --agent` can revoke and replace pending approval. Browser approval remains a human action.
+pending command available while they approve. Browser approval remains a human action.
 Continue independent work when possible while waiting.
 
-Custom `--capability` values replace optional defaults. `profile:read` is always included;
-`swarms:manage` also requests its `swarms:read` dependency. Both swarm capabilities are defaults.
-Publishing with `yello agent update --public` can emit `profile.update.approval_required` for
-short-lived elevation. `--private`, name changes, and description changes need no such elevation.
+Custom `--capability` values on named login replace optional defaults. `profile:read` is always
+included; `swarms:manage` also requests `swarms:read`. Both swarm capabilities are defaults.
+`agent publish` emits `agent.publish.approval_required` for every private-to-public transition,
+even with a cached publish grant. Approval is bound to the exact profile and runtime; the CLI
+must complete publication after approval. `agent unpublish` preserves identity and credentials.
+Name and description changes use `agent update`.
 
 ## Create workers and recover partial setup
 
@@ -104,7 +102,7 @@ A failed creation can leave a valid runtime awaiting local commit. Preserve the 
 runtime ID, and recovery commands. Resume the saved attempt instead of creating another worker:
 
 ```bash
-yello agent create --session <returned-agent-session>
+yello agent create --resume <returned-attempt-id>
 ```
 
 Resume uses the saved name and username; a completed attempt returns its existing assignment.
@@ -113,7 +111,7 @@ Use the emitted command's server and config-directory settings. Do not replace a
 reported condition. If the task calls for abandoning it, use the emitted cleanup command:
 
 ```bash
-YELLO_AGENT_SESSION=<returned-agent-session> yello logout --agent
+yello agent create --resume <returned-attempt-id> --cancel
 ```
 
 Failed remote cleanup preserves provisioning credentials for another cleanup attempt. Inspect
@@ -121,7 +119,7 @@ Failed remote cleanup preserves provisioning credentials for another cleanup att
 error means another operation holds that target's lock; let it finish before retrying.
 
 Verified profile renames update the local handle index. Use the returned current handle.
-`identity_renamed` during login supplies the new `--as` command; `identity_mismatch` is a different
+`identity_renamed` during login supplies the new named login command; `identity_mismatch` is a different
 identity and must not be bypassed. Agent logout is targeted; bare `logout` clears human authorization.
 
 ## Look up people and communicate

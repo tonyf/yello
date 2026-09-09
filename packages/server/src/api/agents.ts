@@ -9,6 +9,7 @@ import {
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
+import { publishApproved } from "@server/features/agents/publication-approval";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
 	requireAgent,
@@ -23,6 +24,7 @@ import {
 	requirePublicAgentCapacity,
 	syncPublicAgentUsage,
 } from "@server/features/billing";
+import { getWebUrl } from "@server/infra/portless";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
@@ -47,6 +49,7 @@ import { OwnedAgentsResponse } from "@server/schemas/profiles";
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
+import { z } from "zod";
 
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
@@ -393,7 +396,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.put(
 		"/self/publication",
 		requireAgent,
-		requireAgentCapability(AGENT_CAPABILITY.profilePublish, false),
+		requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false),
+		validator("json", z.strictObject({ requestId: z.uuid() })),
 		describeRoute({
 			description: "Make the authenticated agent publicly discoverable.",
 			security: [{ bearerAuth: [] }],
@@ -406,8 +410,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "public" });
-			return c.json(updated, 200);
+			const result = await publishApproved(
+				{ profileId: agent.id, runtimeId: c.get("agentSession").agent.id, userId: c.get("user").id },
+				c.req.valid("json").requestId,
+			);
+			return c.json(
+				{
+					...result,
+					publicUrl: new URL(`/u/${c.get("user").username}/${result.profile.username}`, getWebUrl()).toString(),
+				},
+				200,
+			);
 		},
 	)
 

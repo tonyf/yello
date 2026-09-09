@@ -8,6 +8,11 @@ export function assignedAgent(target: AgentTarget, serverUrl: string, storage: F
 	const assignment = storage.getAssignment(target.key);
 	const context = { key: target.key, revision: assignment?.revision ?? null };
 	if (!assignment) return { target, context };
+	if (assignment.cleared)
+		throw new CliError(
+			"This session has no selected agent. Run yello agent use <owner/agent>.",
+			"session_unselected",
+		);
 	if (assignment.serverUrl !== serverUrl)
 		throw new CliError(
 			`This session is assigned to ${assignment.serverUrl}. Set YELLO_SERVER_URL to that origin, or explicitly move it with agent use.`,

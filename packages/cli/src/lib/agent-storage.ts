@@ -268,6 +268,16 @@ export class FileAgentStorage implements Storage {
 		this.provisioningTarget = { key: sessionBindingKey(sessionKey, serverUrl), serverUrl };
 	}
 
+	findProvisioningForRuntime(agentId: string, serverUrl: string): string | null {
+		for (const [key, attempt] of Object.entries(this.read().provisioning)) {
+			if (attempt.agentId !== agentId || attempt.phase === "cancelled" || !key.startsWith("server-session:"))
+				continue;
+			const [origin, context] = JSON.parse(key.slice("server-session:".length)) as [string, string];
+			if (origin === serverUrl) return context;
+		}
+		return null;
+	}
+
 	getProvisioning(sessionKey: string, serverUrl: string): ProvisioningAttempt | null {
 		return this.read().provisioning[sessionBindingKey(sessionKey, serverUrl)] ?? null;
 	}
@@ -339,6 +349,29 @@ export class FileAgentStorage implements Storage {
 		return this.read().assignments[contextKey] ?? null;
 	}
 
+	clearAssignment(contextKey: string, expectedRevision: string | null): SessionAssignment {
+		let cleared: SessionAssignment | undefined;
+		this.update((state) => {
+			const current = state.assignments[contextKey];
+			if ((current?.revision ?? null) !== expectedRevision)
+				throw new CliError("Session assignment changed. Retry agent unuse.", "assignment_changed");
+			cleared = current?.cleared
+				? current
+				: {
+						contextKey,
+						serverUrl: "",
+						identityId: "",
+						runtimeId: "",
+						handle: "",
+						revision: crypto.randomUUID(),
+						cleared: true,
+					};
+			return { ...state, assignments: { ...state.assignments, [contextKey]: cleared } };
+		});
+		if (!cleared) throw new CliError("Session selection was not cleared.", "assignment_changed");
+		return cleared;
+	}
+
 	/** Commit identity selection atomically with credential and assignment revision checks. */
 	assignSession(contextKey: string, expectedRevision: string | null, identity: IdentityRecord): SessionAssignment {
 		let selected: SessionAssignment | undefined;
@@ -364,6 +397,7 @@ export class FileAgentStorage implements Storage {
 					"identity_mismatch",
 				);
 			if (
+				!current?.cleared &&
 				current?.serverUrl === identity.serverUrl &&
 				current.identityId === identity.profileId &&
 				current.runtimeId === identity.agentId

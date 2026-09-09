@@ -124,3 +124,19 @@ for (const phase of ["ready", "registering", "complete"] as const) {
 		expect(storage.assignSession(context.key, null, one).runtimeId).toBe(one.agentId);
 	});
 }
+test("unuse suppresses legacy fallback, preserves credentials and changes the selection revision", async () => {
+	const { storage, one } = await fixture();
+	storage.setSession(context.key, one.agentId, origin);
+	const before = assignedAgent(context, origin, storage);
+	const cleared = storage.clearAssignment(context.key, null);
+	expect(() => assignedAgent(context, origin, storage)).toThrow("no selected agent");
+	expect(storage.getSession(context.key, origin)?.agentId).toBe(one.agentId);
+	expect(await storage.getAgentConnection(one.agentId)).not.toBeNull();
+	expect(() =>
+		storage.assertSelectionCurrent(before.target, origin, storage.getSession(context.key, origin)!, before.context),
+	).toThrow("assignment changed");
+	expect(storage.clearAssignment(context.key, cleared.revision).revision).toBe(cleared.revision);
+	const reselected = storage.assignSession(context.key, cleared.revision, one);
+	expect(reselected.revision).not.toBe(cleared.revision);
+	expect(assignedAgent(context, origin, storage).target.key).toBe("identity:alice/one");
+});

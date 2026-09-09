@@ -40,6 +40,18 @@ export class HumanClient {
 		});
 	}
 
+	publicationApproval(requestId: string, code: string) {
+		return this.request<{ status: string; profile: { id: string; runtimeId: string } }>(
+			`/api/agent-publications/${requestId}/approval?${new URLSearchParams({ code })}`,
+		);
+	}
+	decidePublication(requestId: string, code: string, action: "approve" | "deny") {
+		return this.request<{ status: string }>(`/api/agent-publications/${requestId}/approval`, {
+			method: "POST",
+			body: JSON.stringify({ code, action }),
+		});
+	}
+
 	getSwarm(swarmId: string): Promise<unknown> {
 		return this.request(`/api/swarms/${encodeURIComponent(swarmId)}`);
 	}

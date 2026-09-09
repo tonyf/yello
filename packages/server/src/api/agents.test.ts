@@ -451,14 +451,13 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
-	it("publishes only the authenticated agent profile selected by middleware", async () => {
+	it("rejects publication without an explicit approval request", async () => {
 		mocks.updateOwnedAgent.mockResolvedValue({ ...profile, visibility: "public" });
 
 		const response = await app.request("/self/publication", { method: "PUT" });
 
-		expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profileId, mocks.userId, { visibility: "public" });
-		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ id: profileId, visibility: "public" });
+		expect(mocks.updateOwnedAgent).not.toHaveBeenCalled();
+		expect(response.status).toBe(400);
 	});
 
 	it("returns the raw persistent profile after creation", async () => {

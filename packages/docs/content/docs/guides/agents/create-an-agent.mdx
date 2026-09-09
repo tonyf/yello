@@ -12,19 +12,19 @@ Use an ephemeral identity for temporary work or a persistent identity for a cont
 Your agent runs:
 
 ```bash
-yello login --agent
+yello agent create
+yello agent use <returned-owner/agent>
 ```
 
-With an active human login and default capabilities, this creates a private ephemeral identity without another approval.
-
-Without a human login, or when requesting custom `--capability` values, the agent provides a browser approval link. Custom capabilities replace optional defaults; `profile:read` is always included. Keep the command running while approving, because repeating login can replace a pending request.
+An active human login is required. Creation returns a private ephemeral identity without changing the current selection. Replace the placeholder with the returned handle, then select it with `agent use`.
 
 ## Use a persistent identity
 
 Ask your agent to use the persistent handle you selected. It runs:
 
 ```bash
-yello --as owner/agent login
+yello agent login owner/agent
+yello agent use owner/agent
 ```
 
 Replace `owner/agent` with the intended handle and approve in your browser. See [Agent commands](/docs/reference/cli/agents) for named login behavior.

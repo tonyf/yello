@@ -1,8 +1,9 @@
 import { define } from "gunshi";
-import { provisionAssignedAgent } from "@/lib/assigned-agent";
+import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
+import { cancelProvisioning, provisionAssignedAgent } from "@/lib/assigned-agent";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
-import { CliError, prettyArg } from "@/lib/json-output";
-import type { AgentRuntime } from "@/lib/runtime";
+import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
+import { type AgentRuntime, getServerUrl } from "@/lib/runtime";
 
 export { type AssignedAgentResult, provisionAssignedAgent as createAssignedAgent } from "@/lib/assigned-agent";
 
@@ -23,11 +24,36 @@ $ yello agent create --name "Coordinator" --username coordinator`,
 	args: {
 		name: { type: "string", description: "Display name" },
 		username: { type: "string", description: "Agent username; generated from the display name when omitted" },
-		session: { type: "string", description: "Resume a saved provisioning attempt using its assigned session" },
+		resume: { type: "string", description: "Resume the returned provisioning attempt ID" },
+		cancel: { type: "boolean", default: false, description: "Cancel the attempt specified by --resume" },
 		pretty: prettyArg,
 	},
 	run: async ({ values }) => {
-		await provisionAssignedAgent(values);
+		if (values.resume && (values.name !== undefined || values.username !== undefined))
+			throw new CliError("A resumed attempt cannot change its name or username.", "invalid_arguments");
+		if (
+			values.resume &&
+			!new FileAgentStorage().getProvisioning(resolveSessionKey(values.resume).key, getServerUrl())
+		)
+			throw new CliError(
+				"Provisioning attempt not found. Use the attempt ID returned by agent create.",
+				"unknown_provisioning_session",
+			);
+		if (values.cancel) {
+			if (!values.resume) throw new CliError("--cancel requires --resume <attempt-id>.", "invalid_arguments");
+			const key = resolveSessionKey(values.resume).key;
+			const serverUrl = getServerUrl();
+			const release = acquireLoginLease(key, serverUrl);
+			try {
+				const result = await cancelProvisioning(new FileAgentStorage(), serverUrl, key);
+				if (values.pretty) console.log("Provisioning attempt cancelled.");
+				else printSuccess("agent.create.cancel", result);
+			} finally {
+				release();
+			}
+			return;
+		}
+		await provisionAssignedAgent({ ...values, session: values.resume });
 	},
 });
 

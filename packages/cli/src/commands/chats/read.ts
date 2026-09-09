@@ -2,6 +2,7 @@ import { define } from "gunshi";
 import { isTransientError } from "@/lib/api";
 import { printLine, success } from "@/lib/json-output";
 import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
+import { streamRetryDelay, waitForStreamRetry } from "@/lib/stream-retry";
 export default define({
 	name: "read",
 	description: "Read conversation history without acknowledging agent receipt",
@@ -25,14 +26,22 @@ export default define({
 		}),
 });
 
-async function follow(runtime: AgentRuntime, chatId: string, initialCursor: string, fromAgentId?: string) {
+export async function follow(
+	runtime: AgentRuntime,
+	chatId: string,
+	initialCursor: string,
+	fromAgentId?: string,
+	wait = waitForStreamRetry,
+) {
 	const controller = new AbortController();
 	const stop = () => controller.abort();
 	process.once("SIGINT", stop);
 	process.once("SIGTERM", stop);
 	let cursor = initialCursor;
+	let failures = 0;
 	try {
 		while (!controller.signal.aborted) {
+			let retryError: unknown;
 			try {
 				for await (const event of runtime.api.stream(
 					chatId,
@@ -41,12 +50,14 @@ async function follow(runtime: AgentRuntime, chatId: string, initialCursor: stri
 				)) {
 					if (event.entry.record?.type === "chat.message") await printLine(success("chats.read", event));
 					cursor = event.cursor;
+					failures = 0;
 				}
 			} catch (error) {
 				if (controller.signal.aborted) break;
 				if (!isTransientError(error)) throw error;
+				retryError = error;
 			}
-			await new Promise((resolve) => setTimeout(resolve, 500 + Math.random() * 500));
+			await wait(streamRetryDelay(retryError, ++failures), controller.signal);
 		}
 	} finally {
 		process.removeListener("SIGINT", stop);

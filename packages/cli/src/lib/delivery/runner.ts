@@ -5,6 +5,7 @@ import { z } from "zod";
 import { isTransientError } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
+import { waitForStreamRetry as delay, streamRetryDelay } from "@/lib/stream-retry";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
@@ -61,20 +62,6 @@ export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runt
 		}
 	};
 }
-async function delay(ms: number, signal: AbortSignal) {
-	const deadline = performance.now() + ms;
-	while (!signal.aborted && performance.now() < deadline) {
-		await new Promise<void>((resolve) => {
-			const finish = () => {
-				clearTimeout(timer);
-				signal.removeEventListener("abort", finish);
-				resolve();
-			};
-			const timer = setTimeout(finish, Math.min(2147483647, Math.max(0, deadline - performance.now())));
-			signal.addEventListener("abort", finish, { once: true });
-		});
-	}
-}
 
 async function receiveConnection(
 	runtime: AgentRuntime,
@@ -123,9 +110,7 @@ export async function receive(
 				process.stderr.write(`${String(error)}\n`);
 			}
 		}
-		const backoff = Math.min(30000, 1000 * 2 ** Math.min(failures++, 5)) + Math.random() * 500;
-		const retryAfter = retryError instanceof CliError ? (retryError.retryAfterSeconds ?? 0) * 1000 : 0;
-		await wait(Math.max(backoff, retryAfter), signal);
+		await wait(streamRetryDelay(retryError, ++failures), signal);
 	}
 }
 export async function present(coordinator: DeliveryCoordinator, signal: AbortSignal, wait = delay) {

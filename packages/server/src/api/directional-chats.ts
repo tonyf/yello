@@ -30,17 +30,16 @@ import { describeRoute, validator } from "hono-openapi";
 import { z } from "zod";
 
 /** Repair business reveal state only during an explicitly reviewed ownership transition. */
-async function recoverConfirmedReveals(store: DirectionalStore, agentId: string, tail: string) {
-	for await (const entry of store.scan(store.direction(agentId), "0", tail)) {
-		if (entry.record?.type !== "chat.message") continue;
-		const ids = extractPiiRevealTokenIds(entry.record.message.content);
-		if (!ids.length) continue;
+export async function recoverConfirmedReveals(store: DirectionalStore, agentId: string, tail: string) {
+	const ids = new Set<string>();
+	const flush = async () => {
+		if (!ids.size) return;
 		const active = await db
 			.select({ id: chatShareGrant.id })
 			.from(chatShareGrant)
 			.where(
 				and(
-					inArray(chatShareGrant.id, ids),
+					inArray(chatShareGrant.id, [...ids]),
 					eq(chatShareGrant.chatId, store.chatId),
 					eq(chatShareGrant.fromAgentId, agentId),
 					eq(chatShareGrant.toAgentId, store.peer(agentId).agentId),
@@ -48,7 +47,16 @@ async function recoverConfirmedReveals(store: DirectionalStore, agentId: string,
 				),
 			);
 		await markGrantRevealsDelivered(active.map((grant) => grant.id));
+		ids.clear();
+	};
+	for await (const entry of store.scan(store.direction(agentId), "0", tail)) {
+		if (entry.record?.type !== "chat.message") continue;
+		for (const id of extractPiiRevealTokenIds(entry.record.message.content)) {
+			ids.add(id);
+			if (ids.size >= 500) await flush();
+		}
 	}
+	await flush();
 }
 
 async function requireCurrentWriter(store: DirectionalStore, agentId: string, input: WriterProof) {

@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { CliError, OutputClosedError } from "@/lib/json-output";
 import * as runtimeModule from "@/lib/runtime";
-import read from "./read";
+import read, { follow } from "./read";
 
 for (const closeConsumer of [false, true]) {
 	test(`follow waits for stdout before consuming another event (closed: ${closeConsumer})`, async () => {
@@ -51,3 +51,29 @@ for (const closeConsumer of [false, true]) {
 		}
 	});
 }
+
+test("follow honors server cooldown and backs off until stream progress", async () => {
+	const waits: number[] = [];
+	const cursors: string[] = [];
+	let calls = 0;
+	const runtime = {
+		api: {
+			async *stream(_chat: string, options: { cursor: string }) {
+				cursors.push(options.cursor);
+				if (++calls === 1) throw new CliError("Rate limited", "http_429", 429, undefined, undefined, 7);
+				if (calls === 3) yield { cursor: "progress", entry: { record: null } };
+				throw new CliError("Unavailable", "http_503", 503);
+			},
+		},
+	} as unknown as runtimeModule.AgentRuntime;
+	await follow(runtime, "chat", "start", undefined, async (ms) => {
+		waits.push(ms);
+		if (waits.length === 4) process.emit("SIGTERM");
+	});
+	expect(waits[0]).toBeGreaterThanOrEqual(7000);
+	expect(waits[1]).toBeGreaterThanOrEqual(2000);
+	expect(waits[2]).toBeGreaterThanOrEqual(1000);
+	expect(waits[2]).toBeLessThan(2000);
+	expect(waits[3]).toBeGreaterThanOrEqual(2000);
+	expect(cursors).toEqual(["start", "start", "start", "progress"]);
+});

@@ -1,12 +1,15 @@
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { newDirectionalLayout } from "@server/protocol/directional";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	find: vi.fn(),
 	select: vi.fn(),
+	markDelivered: vi.fn(),
 	append: vi.fn(),
 	read: vi.fn(),
 	tail: vi.fn(),
@@ -63,7 +66,7 @@ vi.mock("@server/features/data-sharing/enforcement", () => ({
 }));
 vi.mock("@server/features/data-sharing/grant-reveals", () => ({
 	persistGrantReveals: async () => {},
-	markGrantRevealsDelivered: async () => {},
+	markGrantRevealsDelivered: mocks.markDelivered,
 }));
 vi.mock("@server/features/chat/chat-message", () => ({
 	hashChatMessage: () => "hash",
@@ -72,6 +75,7 @@ vi.mock("@server/features/chat/chat-message", () => ({
 }));
 
 import app from "./chats";
+import { recoverConfirmedReveals } from "./directional-chats";
 
 let storage = newDirectionalLayout(chatId, agentId, peerId);
 let ownerId = crypto.randomUUID(),
@@ -313,4 +317,36 @@ it("rejects an oversized encoded message before the append handler", async () =>
 	expect(response.status).toBe(413);
 	expect(mocks.find).not.toHaveBeenCalled();
 	expect(mocks.append).not.toHaveBeenCalled();
+});
+
+it("recovers reveal grants with bounded bulk queries across many messages", async () => {
+	const ids = Array.from({ length: 1200 }, () => crypto.randomUUID());
+	const batches: string[][] = [];
+	mocks.select.mockReturnValue({
+		from: () => ({
+			where: async (sql: SQL) => {
+				const query = new PgDialect().sqlToQuery(sql);
+				expect(query.params.slice(-3)).toEqual([chatId, agentId, peerId]);
+				expect(query.sql).toContain('"revokedAt" is null');
+				const batch = query.params.slice(0, -3) as string[];
+				batches.push(batch);
+				return batch.filter((_id, i) => i % 2 === 0).map((id) => ({ id }));
+			},
+		}),
+	});
+	const store = {
+		chatId,
+		direction: () => storage.directions[0],
+		peer: () => storage.directions[1],
+		async *scan() {
+			for (const id of ids)
+				yield { record: { type: "chat.message", message: { content: `[[pii:${id}]] [[pii:${id}]]` } } };
+			yield { record: null };
+		},
+	} as unknown as DirectionalStore;
+	await recoverConfirmedReveals(store, agentId, "1201");
+	expect(batches.map((batch) => batch.length)).toEqual([500, 500, 200]);
+	expect(batches.flat()).toEqual(ids);
+	expect(mocks.markDelivered.mock.calls.map(([batch]) => batch.length)).toEqual([250, 250, 100]);
+	expect(mocks.markDelivered.mock.calls.flatMap(([batch]) => batch)).toEqual(ids.filter((_id, i) => i % 2 === 0));
 });

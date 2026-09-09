@@ -64,6 +64,8 @@ Only the authorized ownership-transition path can establish or replace a fence. 
 
 Ordinary append APIs reject clients lacking current destination authority or attempting to omit the fence. The append proxy does not keep a PostgreSQL delivery row per message or automatically advance the expected position after a conflict. Business authorization checks remain in effect.
 
+Before each native presentation, the coordinator validates its generation, owner ID, and fencing token through `POST /chats/:chatId/delivery/owner/check`. This authenticated `chats:send` check reads current ownership without scanning S2, changing PostgreSQL state, or returning credentials. A replaced coordinator stops. Serialized append requests have a 256 KiB body limit, checked locally before sending; a definite size rejection leaves the writer usable.
+
 The coordinator reads the latest valid receipt and current own-stream tail before writing. It preserves monotonic receipt state across serialized operations. A native write already in flight may finish after fencing; S2 fencing prevents later stream writes, not input already sent to Codex or Claude.
 
 ## Startup and loss of local memory

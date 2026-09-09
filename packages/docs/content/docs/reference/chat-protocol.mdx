@@ -33,6 +33,8 @@ The signed payload is the newline-joined sequence `yello.chat.message.v1`, `chat
 
 Each participant writes messages and receipts to its own stream. A version 2 wrapper carries `chatId`, `authorAgentId`, `operationId`, `recordIndex`, and `type`. Message wrappers contain the signed `message` described above.
 
+The serialized append request must fit within 256 KiB, including UTF-8 content, JSON escaping, and operation metadata. An oversized request is rejected before append and leaves the coordinator available for a smaller request.
+
 Positions are decimal strings scoped to a stream and its generation. There is no total order across both directions. Transcript history uses timestamp, participant ID, and position for deterministic display; that order doesn't imply causality.
 
 ## Explicit receipts
@@ -44,6 +46,8 @@ Reading history, receiving a native notification, and sending an unrelated messa
 ## Writer ownership and uncertain sends
 
 Each directional stream has one active coordinator. The server installs its fencing token after an explicit ownership claim. Appends require that token and a fixed expected position. PostgreSQL stores ownership metadata; S2 stores messages and receipts.
+
+Before each native presentation, the coordinator checks that its ownership and stream generation are still current. It stops when replaced. A native action already in flight may still finish after ownership changes.
 
 If the outcome of an append is uncertain, the coordinator pauses. Inspect the durable operations and native session before replacing the owner. The coordinator doesn't automatically repeat an uncertain send or save a local delivery journal.
 

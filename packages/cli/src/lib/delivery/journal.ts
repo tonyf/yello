@@ -374,7 +374,7 @@ export class Journal {
 			};
 			if (fences) assertFences(tx, r.id, captured);
 			const head = selectedHead(tx, selector);
-			assertNoReply(tx, receiverId, batchId);
+			assertNoReply(tx, receiverId, { batchId });
 			const start = processIdentity(process.pid);
 			if (!start)
 				throw new DeliveryFailure("Current process identity is unavailable.", "harness_pid_unavailable", "stop");
@@ -529,7 +529,7 @@ export class Journal {
 			// Offered references remain until explicit receipt or resolution.
 			if (tx.get("SELECT 1 FROM inbox WHERE receiver_id=? AND chat_id=? AND phase='offered'", id, cursor.chatId))
 				throw new DeliveryFailure("Source has an outstanding offer.", "receiver_batch_pending", "stop");
-			assertNoReply(tx, id);
+			assertNoReply(tx, id, { chatId: cursor.chatId });
 			const removed = tx.run("DELETE FROM inbox WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
 			tx.run("DELETE FROM source WHERE receiver_id=? AND chat_id=?", id, cursor.chatId);
 			if (replacement)

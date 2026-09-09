@@ -18,8 +18,9 @@ export function recoverTransition(journal: Journal, contextKey: string, deadline
 
 	const previous = sourceReceiverId ? journal.receiver(sourceReceiverId, deadline) : null;
 	const lock = previous ? journal.endpointLock(previous.endpoint_key, deadline) : null;
-	// Recovery cannot revoke a live or unverifiable endpoint holder.
-	if (lock && processOutcome(lock.pid, lock.process_start) !== "dead")
+	// Recovery cannot revoke the source's live or unverifiable holder; another receiver's holder on a
+	// shared endpoint is not this transition's concern.
+	if (lock && lock.receiver_id === sourceReceiverId && processOutcome(lock.pid, lock.process_start) !== "dead")
 		throw new CliError("Identity switch still has a live endpoint holder.", "identity_switch_pending");
 
 	const result = journal.finalize(contextKey, id, sourceRevision, Date.now(), deadline);
@@ -35,8 +36,9 @@ export async function quiesce(journal: Journal, contextKey: string, transition: 
 
 	const previous = journal.receiver(sourceReceiverId, deadline);
 	const captured = journal.endpointLock(previous.endpoint_key, deadline);
-	// A released endpoint needs no shutdown request.
-	if (!captured) return;
+	// A released endpoint needs no shutdown request, and another receiver's holder on a shared endpoint
+	// is left to endpoint_busy handling.
+	if (!captured || captured.receiver_id !== sourceReceiverId) return;
 
 	// Channel, hook, and maintenance owners must finish their own in-flight writes.
 	const stages = QUIESCE_STAGES[captured.role];
@@ -90,7 +92,8 @@ export async function waitForEndpointRelease(
 	return false;
 }
 
-export async function transitionAssignment(
+/** Enter and quiesce; the caller finalizes, immediately or after work the transition must guard. */
+export async function enterTransition(
 	journal: Journal,
 	contextKey: string,
 	current: AssignmentRow | null,
@@ -108,6 +111,18 @@ export async function transitionAssignment(
 	};
 	journal.enter(contextKey, transition, deadline);
 	await quiesce(journal, contextKey, transition, deadline);
+	return transition;
+}
+
+export async function transitionAssignment(
+	journal: Journal,
+	contextKey: string,
+	current: AssignmentRow | null,
+	kind: Transition["kind"],
+	target: Transition["target"],
+	deadline: number,
+) {
+	const transition = await enterTransition(journal, contextKey, current, kind, target, deadline);
 	const result = journal.finalize(contextKey, transition.id, transition.sourceRevision, Date.now(), deadline);
 	// A competing finalizer must not be reported as this command's success.
 	if (!result?.assignment) throw new CliError("Identity switch is pending.", "identity_switch_pending");

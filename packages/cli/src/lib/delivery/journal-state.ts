@@ -202,13 +202,20 @@ export function selectedHead(tx: JournalTransaction, selector: Selector): InboxR
 export function assertNoReply(
 	tx: JournalTransaction,
 	id: string,
-	batchId?: string,
+	scope: { batchId?: string; chatId?: string },
 	code: "reply_in_progress" | "internal_error" = "reply_in_progress",
 ) {
+	const { batchId, chatId } = scope;
 	const rows =
-		batchId === undefined
-			? tx.all<ReplyLockRow>("SELECT * FROM reply_lock WHERE receiver_id=?", id)
-			: tx.all<ReplyLockRow>("SELECT * FROM reply_lock WHERE receiver_id=? AND batch_id=?", id, batchId);
+		batchId !== undefined
+			? tx.all<ReplyLockRow>("SELECT * FROM reply_lock WHERE receiver_id=? AND batch_id=?", id, batchId)
+			: chatId !== undefined
+				? tx.all<ReplyLockRow>(
+						"SELECT l.* FROM reply_lock l JOIN inbox i ON i.receiver_id=l.receiver_id AND i.id=l.batch_id WHERE l.receiver_id=? AND i.chat_id=?",
+						id,
+						chatId,
+					)
+				: tx.all<ReplyLockRow>("SELECT * FROM reply_lock WHERE receiver_id=?", id);
 	for (const row of rows) {
 		if (processOutcome(row.pid, row.process_start) !== "dead")
 			throw new DeliveryFailure("A reply is in progress.", code, "stop");

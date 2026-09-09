@@ -659,7 +659,9 @@ updated target.
    → not signalled; its supervisor observes `transitioning` within `TICK_IDLE_MS`, cancels the
    engine, releases the lock after its in-flight presentation completes; wait `CHANNEL_STOP_WAIT_MS`;
    roles `hook`/`maintenance` expire with their process. Holder identity is re-verified before every
-   signal. Still held → leave `transitioning`, fail `identity_switch_pending`. Hook presentations need
+   signal. Still held → leave `transitioning`, fail `identity_switch_pending`. Only a holder whose
+   `receiver_id` is `P` is quiesced, recovered against, or blocks finalization; another receiver's
+   holder on a shared endpoint is left to `endpoint_busy` handling. Hook presentations need
    no quiescence: a hook reserves and writes within one process in milliseconds, and its row is
    `offered`, which step 1 refused for content-changing kinds.
 3. **Finalize** (transaction, compare-and-swap): require the same `context_key`, `state =
@@ -923,12 +925,13 @@ unsupported schema because it never interprets the file.
 
 `login --agent` / `logout --agent` without a handle target the current assignment's identity; an
 assignment takes precedence over a completed provisioning record for the same session key.
-`logout --agent`, with or without `--as`, first pauses every assignment on that server whose runtime
-is the one being revoked and whose preference is `auto`, in any context (§11, the same transition as
-`delivery disable`), because a live stream and a verified native connection never re-read the deleted
-local credentials; the pauses quiesce the owners before revocation. Pausing keeps an in-flight
-`reply_lock` valid, so revocation then waits for live reply locks on those receivers within the
-command budget and fails with `reply_in_progress` if one remains.
+`logout --agent`, with or without `--as`, gates every assignment on that server whose runtime is the
+one being revoked, in any context: each enters a preference transition (§11.3; `paused` for `auto`,
+otherwise unchanged) that quiesces its owner and, while it stays `transitioning`, refuses new replies
+(§15.1). A live stream and a verified native connection never re-read the deleted local credentials,
+and a reply stays valid on a paused receiver, so revocation waits for the reply locks already held
+within the command budget (`reply_in_progress` if one remains), then runs, and the transitions are
+finalized afterwards, on failure too.
 
 ## 15. Model actions
 
@@ -1007,7 +1010,8 @@ lock cleanup before exit.
 
 ### 15.8 `forget-source`
 
-Owning context; `enabled = 0`; `maintenance` lock; the chat has no `offered` row and no `reply_lock`.
+Owning context; `enabled = 0`; `maintenance` lock; the chat has no `offered` row and no `reply_lock`
+on its rows (a reply in progress on another chat does not block).
 - Without `--reset-to-tail`: delete the `source` row and the chat's queued rows. Because `resume`
   starts unlisted chats at `0`, the next attempt rediscovers the chat from `0` if the server still
   lists it.

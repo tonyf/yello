@@ -1,10 +1,11 @@
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
 import { cancelProvisioning } from "@/lib/assigned-agent";
-import { SESSION_COMMAND_BUDGET_MS, TICK_BUSY_MS, TICK_IDLE_MS } from "@/lib/delivery/constants";
+import { OUTPUT_RESERVE_MS, SESSION_COMMAND_BUDGET_MS, TICK_BUSY_MS, TICK_IDLE_MS } from "@/lib/delivery/constants";
 import { DeliveryDatabase } from "@/lib/delivery/database";
 import { Journal } from "@/lib/delivery/journal";
 import { processOutcome } from "@/lib/delivery/process-identity";
+import type { Transition } from "@/lib/delivery/types";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
@@ -12,7 +13,7 @@ import { resolveAgentTarget } from "@/lib/identity";
 import { CliError, printDocument, success } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import { assignedAuthTarget } from "@/lib/session-auth";
-import { changeReceiverPreference } from "@/lib/session-service";
+import { enterTransition, recoverTransition } from "@/lib/transitions";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -120,8 +121,7 @@ async function logoutAgentTarget(
 		return;
 	}
 
-	await pauseAutomaticReceivers(serverUrl, binding.agentId);
-
+	const release = await gateAssignments(serverUrl, binding.agentId);
 	let remoteRevocation: RemoteRevocation;
 	try {
 		remoteRevocation = await revokeRemote(storage, binding.agentId);
@@ -130,6 +130,7 @@ async function logoutAgentTarget(
 			await storage.deleteAgentConnection(binding.agentId);
 		} finally {
 			storage.deleteBinding(target, serverUrl, binding.agentId);
+			release();
 		}
 	}
 
@@ -144,51 +145,74 @@ async function logoutAgentTarget(
 }
 
 /**
- * A live receiver's stream and native connection never re-read the deleted credentials, so every
- * automatic assignment of the runtime, in any context, is paused before revocation.
+ * A live receiver's stream and native connection never re-read the deleted credentials, and a reply
+ * stays valid on a paused receiver. Every assignment of the runtime therefore enters a preference
+ * transition (paused for automatic ones, otherwise unchanged): it quiesces the owner and refuses new
+ * replies until finalization, so waiting for the replies already in flight is race-free.
  */
-async function pauseAutomaticReceivers(serverUrl: string, runtimeId: string): Promise<void> {
-	const database = DeliveryDatabase.open({ mode: "read" });
-	let automatic: Array<{ receiverId: string; contextKey: string }> = [];
-	try {
-		automatic = new Journal(database)
-			.statusInputs(performance.now() + SESSION_COMMAND_BUDGET_MS)
-			.flatMap(({ assignment }) =>
-				assignment?.receiver_id &&
-				assignment.server_url === serverUrl &&
-				assignment.runtime_id === runtimeId &&
-				assignment.preference === "auto"
-					? [{ receiverId: assignment.receiver_id, contextKey: assignment.context_key }]
-					: [],
-			);
-	} finally {
-		database.close();
-	}
-	for (const { receiverId, contextKey } of automatic) await changeReceiverPreference(receiverId, "paused", contextKey);
-
-	// Pausing keeps in-flight replies valid, so revocation waits for their locks within the command
-	// budget; each poll reads under its own short bound.
+async function gateAssignments(serverUrl: string, runtimeId: string) {
+	const database = DeliveryDatabase.open({ mode: "write" });
 	const deadline = performance.now() + SESSION_COMMAND_BUDGET_MS;
-	while (automatic.length > 0) {
-		if (performance.now() >= deadline)
-			throw new CliError("A reply is still in progress for this runtime.", "reply_in_progress");
-		const reads = DeliveryDatabase.open({ mode: "read" });
-		let inFlight = false;
+	const journal = new Journal(database);
+	const entered: Array<{ contextKey: string; transition: Transition }> = [];
+	const release = () => {
+		// Finalization runs after the wait may have spent the command budget, so it gets its own.
+		const finalizeBy = performance.now() + SESSION_COMMAND_BUDGET_MS;
 		try {
-			const journal = new Journal(reads);
-			inFlight = automatic.some(({ receiverId }) =>
+			for (const { contextKey, transition } of entered)
+				journal.finalize(contextKey, transition.id, transition.sourceRevision, Date.now(), finalizeBy);
+		} finally {
+			database.close();
+		}
+	};
+	try {
+		const receivers = journal
+			.statusInputs(deadline)
+			.filter(
+				({ assignment }) =>
+					assignment?.server_url === serverUrl && assignment.runtime_id === runtimeId && assignment.receiver_id,
+			)
+			.map(({ receiver }) => receiver);
+		for (const receiver of receivers) {
+			const current = recoverTransition(journal, receiver.context_key, deadline);
+			if (current?.receiver_id !== receiver.id) throw new CliError("Assignment changed.", "assignment_changed");
+			const target = {
+				serverUrl,
+				identityId: current.identity_id,
+				runtimeId,
+				handle: current.handle,
+				preference: current.preference === "auto" ? ("paused" as const) : current.preference,
+				endpoint: receiver.endpoint,
+				replay: false,
+			};
+			const transition = await enterTransition(
+				journal,
+				receiver.context_key,
+				current,
+				"preference",
+				target,
+				deadline,
+			);
+			entered.push({ contextKey: receiver.context_key, transition });
+		}
+		while (
+			receivers.some((receiver) =>
 				journal
-					.statusInputs(performance.now() + TICK_IDLE_MS, { receiverId })
+					.statusInputs(performance.now() + TICK_IDLE_MS, { receiverId: receiver.id })
 					.some(({ replyLocks }) =>
 						replyLocks.some((lock) => processOutcome(lock.pid, lock.process_start) !== "dead"),
 					),
-			);
-		} finally {
-			reads.close();
+			)
+		) {
+			if (performance.now() >= deadline - OUTPUT_RESERVE_MS)
+				throw new CliError("A reply is still in progress for this runtime.", "reply_in_progress");
+			await Bun.sleep(TICK_BUSY_MS);
 		}
-		if (!inFlight) return;
-		await Bun.sleep(TICK_BUSY_MS);
+	} catch (error) {
+		release();
+		throw error;
 	}
+	return release;
 }
 
 function printAgentLogout(remoteRevocation: RemoteRevocation): void {

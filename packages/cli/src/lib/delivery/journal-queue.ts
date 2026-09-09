@@ -89,7 +89,7 @@ function reserveHead(
 		);
 		return null;
 	}
-	assertNoReply(tx, receiverId, head.id);
+	assertNoReply(tx, receiverId, { batchId: head.id });
 
 	const content = deliveryContent(head, r, event ?? "native");
 	const offer: Offer = {
@@ -186,7 +186,7 @@ export function ack(tx: JournalTransaction, selector: Selector, now: number) {
 	if (tx.get("SELECT 1 FROM receipt WHERE receiver_id=? AND batch_id=?", receiverId, batchId))
 		return { batchId, advanced: false };
 	const head = selectedHead(tx, selector);
-	assertNoReply(tx, receiverId, batchId);
+	assertNoReply(tx, receiverId, { batchId });
 	complete(tx, head, "ack", now);
 	return { batchId, advanced: true };
 }
@@ -210,7 +210,7 @@ export function resolve(
 		throw new DeliveryFailure("Resolution requires the maintenance lock.", "receiver_locked", "stop");
 	const head = queueHead(tx, receiverId);
 	if (head?.id !== batchId) throw new DeliveryFailure("Resolve must name the head.", "batch_mismatch", "stop");
-	assertNoReply(tx, receiverId, batchId);
+	assertNoReply(tx, receiverId, { batchId });
 	if (action === "received") complete(tx, head, "resolve", now);
 	else {
 		tx.run("UPDATE inbox SET phase='queued',offers=0,offer=NULL WHERE receiver_id=? AND id=?", receiverId, batchId);

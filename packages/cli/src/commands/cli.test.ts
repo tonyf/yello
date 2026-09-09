@@ -2997,7 +2997,7 @@ test("chats permissions warns on server mismatch without finalizing an abandoned
 	}
 });
 
-test("agent logout pauses every automatic assignment of the runtime before revoking its credentials", async () => {
+test("agent logout gates every assignment of the runtime, waits for replies, and pauses automatic ones", async () => {
 	const serverUrl = await fixtureServer((request) => {
 		const path = new URL(request.url).pathname;
 		if (path === "/api/agents/self") return json(profile());
@@ -3015,16 +3015,20 @@ test("agent logout pauses every automatic assignment of the runtime before revok
 		YELLO_SENTRY_DSN: "",
 	};
 	const other = { ...env, CODEX_THREAD_ID: "logout-pause-other" };
-	for (const context of [env, other]) {
-		const use = await runCli(["agent", "use", "alice/test-agent", "--receive", "auto"], context);
+	for (const [context, receive] of [
+		[env, "auto"],
+		[other, "paused"],
+	] as const) {
+		const use = await runCli(["agent", "use", "alice/test-agent", "--receive", receive], context);
 		expect(use.exitCode, use.stderr).toBe(0);
-		expect(JSON.parse(use.stdout).data.assignment.preference).toBe("auto");
+		expect(JSON.parse(use.stdout).data.assignment.preference).toBe(receive);
 	}
 	const { DeliveryDatabase } = await import("@/lib/delivery/database");
 	const { processIdentity } = await import("@/lib/delivery/process-identity");
 	const { SESSION_COMMAND_BUDGET_MS } = await import("@/lib/delivery/constants");
 	const database = DeliveryDatabase.open({ mode: "write", configDir });
-	const receiverId = JSON.parse((await runCli(["agent", "status"], env)).stdout).data.receiver.id;
+	// A paused receiver still accepts replies, so its in-flight reply must block revocation too.
+	const receiverId = JSON.parse((await runCli(["agent", "status"], other)).stdout).data.receiver.id;
 	database.transaction(performance.now() + SESSION_COMMAND_BUDGET_MS, (tx) =>
 		tx.run(
 			"INSERT INTO reply_lock VALUES (?,?,?,?,?,?)",

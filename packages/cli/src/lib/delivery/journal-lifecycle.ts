@@ -75,7 +75,7 @@ function enterReceiver(tx: JournalTransaction, id: string, transition: Transitio
 	if (kind !== "preference" || target.preference === "manual") {
 		if (tx.get("SELECT 1 FROM inbox WHERE receiver_id=? AND phase='offered'", id))
 			throw new DeliveryFailure("A batch is awaiting receipt.", "receiver_batch_pending", "stop");
-		assertNoReply(tx, id);
+		assertNoReply(tx, id, {});
 	}
 	tx.run(
 		"UPDATE receiver SET endpoint_epoch=endpoint_epoch+1,enabled=CASE WHEN ? THEN 0 ELSE enabled END WHERE id=?",
@@ -118,7 +118,7 @@ export function finalize(
 		return null;
 	const { target, kind, sourceReceiverId } = current.transition;
 	const lock = tx.get<EndpointLockRow>(
-		"SELECT l.* FROM endpoint_lock l JOIN receiver r ON r.endpoint_key=l.endpoint_key WHERE r.id=?",
+		"SELECT l.* FROM endpoint_lock l JOIN receiver r ON r.endpoint_key=l.endpoint_key AND l.receiver_id=r.id WHERE r.id=?",
 		sourceReceiverId,
 	);
 	if (lock && processOutcome(lock.pid, lock.process_start) !== "dead") return null;
@@ -183,7 +183,7 @@ function createReceiver(
 		if (existing.id !== permittedExistingId) {
 			if (tx.get("SELECT 1 FROM inbox WHERE receiver_id=? AND phase='offered'", existing.id))
 				throw new DeliveryFailure("Target has an outstanding offer.", "internal_error", "stop");
-			assertNoReply(tx, existing.id, undefined, "internal_error");
+			assertNoReply(tx, existing.id, {}, "internal_error");
 		}
 		return receiver(tx, existing.id);
 	}

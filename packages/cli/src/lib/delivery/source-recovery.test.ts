@@ -43,6 +43,27 @@ test("forget-source removes the owned checkpoint and queued rows", async () => {
 	expect(f.journal.endpointLock(f.r.endpoint_key, deadline())).toBeNull();
 });
 
+test("forget-source ignores a reply in progress on another chat", async () => {
+	const f = setup();
+	const head = f.journal.head(f.r.id, deadline());
+	if (!head) throw new Error("Missing head");
+	f.raw.run("INSERT INTO reply_lock VALUES (?,?,?,?,?,?)", [
+		f.r.id,
+		head.id,
+		"owner",
+		process.pid,
+		processIdentity(process.pid),
+		Date.now(),
+	]);
+	f.raw.run("INSERT INTO source VALUES (?,?,?,?)", [f.r.id, "other-chat", generation, "0"]);
+	expect(
+		await recoverSource(f.journal, { receiverId: f.r.id, chatId: "other-chat", resetToTail: false }, f.options),
+	).toEqual({ chatId: "other-chat", action: "removed" });
+	await expect(
+		recoverSource(f.journal, { receiverId: f.r.id, chatId, resetToTail: false }, f.options),
+	).rejects.toMatchObject({ code: "reply_in_progress" });
+});
+
 test("forget-source reset-to-tail uses an identity-wide handshake", async () => {
 	const f = setup();
 	let request: unknown;

@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import {
 	CHANNEL_STOP_WAIT_MS,
 	SESSION_COMMAND_BUDGET_MS,
+	TICK_IDLE_MS,
 	TRANSITION_STALE_MS,
 	WORKER_STOP_WAIT_MS,
 } from "./delivery/constants";
@@ -181,6 +182,37 @@ test("orchestration reports endpoint_busy and source-revision CAS prevents stale
 	j.enter(first.context_key, t, deadline());
 	expect(j.finalize(first.context_key, "wrong", t.sourceRevision, Date.now(), deadline())).toBeNull();
 	expect(j.finalize(first.context_key, t.id, "wrong", Date.now(), deadline())).toBeNull();
+});
+
+test("a shared endpoint's holder owned by another receiver is neither signalled nor waited for", async () => {
+	const { journal: j, raw } = fixture();
+	const first = selected(j);
+	const second = selected(j, "codex:two", { endpoint: first.endpoint });
+	raw.query("INSERT INTO endpoint_lock VALUES (?,?,'worker','other',?,?,1)").run(
+		first.endpoint_key,
+		first.id,
+		process.pid,
+		processIdentity(process.pid),
+	);
+	const kill = spyOn(process, "kill").mockImplementation(() => true);
+	try {
+		const t = {
+			...transition(j, second, "preference", { preference: "paused" }),
+			startedAt: Date.now() - TRANSITION_STALE_MS - 1,
+		};
+		j.enter(second.context_key, t, deadline());
+		const start = performance.now();
+		await quiesce(j, second.context_key, t, deadline());
+		expect(performance.now() - start).toBeLessThan(TICK_IDLE_MS);
+		expect(kill).not.toHaveBeenCalled();
+		expect(recoverTransition(j, second.context_key, deadline())).toMatchObject({
+			state: "active",
+			preference: "paused",
+		});
+		expect(j.endpointLock(first.endpoint_key, deadline())).toMatchObject({ receiver_id: first.id, owner: "other" });
+	} finally {
+		kill.mockRestore();
+	}
 });
 
 test("unknown channel holder is never signalled and lock release is still observed", async () => {

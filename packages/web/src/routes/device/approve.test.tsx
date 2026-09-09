@@ -115,14 +115,16 @@ describe("DeviceApprovePage", () => {
 	test("binds a targeted persistent profile without creating a second identity", async () => {
 		const user = userEvent.setup();
 		mocks.search.profile = "profile-persistent";
-		mocks.pendingData.bindingMessage = 'Bind this runtime to persistent profile "profile-persistent".';
+		mocks.pendingData.bindingMessage = 'Bind this runtime to persistent profile "alice/profile-persistent".';
 		mocks.bindPersistent.mockResolvedValue({ id: "profile-persistent" });
 		render(<DeviceApprovePage />);
 
 		expect(screen.queryByLabelText("Agent username")).not.toBeInTheDocument();
 		expect(screen.queryByRole("switch", { name: "Public profile" })).not.toBeInTheDocument();
 		expect(screen.getByText("@profile-persistent")).toBeInTheDocument();
-		expect(screen.getByText('Bind this runtime to persistent profile "profile-persistent".')).toBeInTheDocument();
+		expect(
+			screen.getByText('Bind this runtime to persistent profile "alice/profile-persistent".'),
+		).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 
 		await waitFor(() => expect(screen.getByText("Agent Connected")).toBeInTheDocument());

@@ -518,7 +518,14 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 			name: runtimeName,
 			capabilities: context.capabilities,
 			forceApproval: !frictionless,
-			...(context.flags.profile ? { bindingMessage: persistentAgentBindingMessage(context.flags.profile) } : {}),
+			...(context.flags.profile && context.target.kind === "named-agent"
+				? {
+						bindingMessage: persistentAgentBindingMessage(
+							context.target.selected.owner,
+							context.target.selected.username,
+						),
+					}
+				: {}),
 			...(context.flags.reason?.trim() ? { reason: context.flags.reason.trim() } : {}),
 		});
 		pending.agentId = connected.agentId;

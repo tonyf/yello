@@ -1272,7 +1272,7 @@ describe("CLI 0.2 process contract", () => {
 			verificationUriComplete: `${serverUrl}/device/approve?code=ABCD&profile=${profile}`,
 		});
 		expect(registrationBody).toMatchObject({
-			binding_message: `Bind this runtime to persistent profile "${profile}".`,
+			binding_message: `Bind this runtime to persistent profile "alice/${profile}".`,
 		});
 	});
 
@@ -2054,7 +2054,7 @@ test("persistent --as login requests device approval with saved agent and human 
 	expect(result.exitCode, result.stderr).toBe(0);
 	expect(registration).toMatchObject({
 		force_approval: true,
-		binding_message: 'Bind this runtime to persistent profile "research-agent".',
+		binding_message: 'Bind this runtime to persistent profile "alice/research-agent".',
 	});
 	expect(result.stdout).toContain("approval_required");
 	expect(paths).not.toContain("/api/auth/host/create");

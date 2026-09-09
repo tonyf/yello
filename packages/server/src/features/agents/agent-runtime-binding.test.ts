@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	userFindFirst: vi.fn(),
 	agentAuthFindFirst: vi.fn(),
 	agentCapabilityGrantFindMany: vi.fn(),
 	agentProfileFindFirst: vi.fn(),
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@server/db", () => ({
 	db: {
 		query: {
+			user: { findFirst: mocks.userFindFirst },
 			agentAuth: { findFirst: mocks.agentAuthFindFirst },
 			agentCapabilityGrant: { findMany: mocks.agentCapabilityGrantFindMany },
 			agentProfile: { findFirst: mocks.agentProfileFindFirst },
@@ -70,7 +72,7 @@ const approval = {
 	id: deviceCode,
 	agentId: newAgentAuthId,
 	status: "pending",
-	bindingMessage: 'Bind this runtime to persistent profile "researcher".',
+	bindingMessage: 'Bind this runtime to persistent profile "alice/researcher".',
 	expiresAt: new Date(Date.now() + 60_000),
 };
 const runtime = { id: newAgentAuthId, name: "Runtime agent", status: "active", userId };
@@ -137,6 +139,7 @@ function mockUpdate(result: unknown[] | Error) {
 describe("agent runtime lifecycle", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.userFindFirst.mockResolvedValue({ id: userId, username: "alice" });
 		mocks.select.mockReturnValue({ from: () => ({ where: () => ({ for: async () => [runtime] }) }) });
 		mocks.transaction.mockImplementation(async (operation) =>
 			operation({
@@ -219,7 +222,7 @@ describe("agent runtime lifecycle", () => {
 			status: "pending",
 			mode: "delegated",
 			capabilities: ["profile:read"],
-			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
+			bindingMessage: 'Bind this runtime to persistent profile "alice/researcher".',
 			expiresAt: approval.expiresAt.toISOString(),
 		});
 		expect(mocks.approvalRequestFindFirst).toHaveBeenCalledWith(
@@ -363,7 +366,7 @@ describe("agent runtime lifecycle", () => {
 		mocks.agentProfileFindFirst.mockResolvedValue(profile);
 		mocks.approvalRequestFindFirst.mockResolvedValue({
 			...approval,
-			bindingMessage: 'Bind this runtime to persistent profile "another-profile".',
+			bindingMessage: 'Bind this runtime to persistent profile "alice/another-profile".',
 		});
 
 		const result = await bindPersistentAgentRuntime(bindInput());
@@ -371,6 +374,33 @@ describe("agent runtime lifecycle", () => {
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_target_mismatch" });
 		expect(mocks.approveCapability).not.toHaveBeenCalled();
+	});
+
+	it.each(["bob", null])("rejects a same-name profile under a different or missing owner (%s)", async (username) => {
+		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.userFindFirst.mockResolvedValue({ id: userId, username });
+
+		const result = await bindPersistentAgentRuntime(bindInput());
+
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_target_mismatch" });
+		expect(mocks.userFindFirst).toHaveBeenCalledWith({ where: { id: { eq: userId } } });
+		expect(mocks.approveCapability).not.toHaveBeenCalled();
+		expect(mocks.update).not.toHaveBeenCalled();
+		expect(mocks.revokeAgent).not.toHaveBeenCalled();
+	});
+
+	it("rejects legacy approval requests that do not identify the owner", async () => {
+		mocks.agentProfileFindFirst.mockResolvedValue(profile);
+		mocks.approvalRequestFindFirst.mockResolvedValue({
+			...approval,
+			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
+		});
+		const result = await bindPersistentAgentRuntime(bindInput());
+		expect(result.ok).toBe(false);
+		expect(mocks.approveCapability).not.toHaveBeenCalled();
+		expect(mocks.update).not.toHaveBeenCalled();
+		expect(mocks.revokeAgent).not.toHaveBeenCalled();
 	});
 
 	it("moves a persistent binding before revoking the previous runtime", async () => {

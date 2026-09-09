@@ -112,7 +112,8 @@ export async function receive(
 				process.stderr.write(`${String(error)}\n`);
 			}
 		}
-		await wait(streamRetryDelay(retryError, ++failures), signal);
+		failures = retryError === undefined ? 0 : failures + 1;
+		await wait(streamRetryDelay(retryError, failures), signal);
 	}
 }
 export async function present(coordinator: DeliveryCoordinator, signal: AbortSignal, wait = delay) {

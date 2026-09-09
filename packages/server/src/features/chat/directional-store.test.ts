@@ -285,3 +285,30 @@ it.each(["position", "tail"] as const)("rejects unsafe cursor %s as a client err
 	const encoded = btoa(JSON.stringify(cursor));
 	await expect(f.store.cursor(null, encoded)).rejects.toMatchObject({ code: "invalid_cursor", status: 400 });
 });
+
+it("skips indexed receipt-only directions while paginating recent messages", async () => {
+	const f = setup();
+	await f.store.append(
+		f.store.direction(b),
+		"0",
+		"owner",
+		Array.from({ length: 130 }, () => f.message(b, "incoming")),
+	);
+	for (let start = 0; start < 5000; start += 1000)
+		await f.store.append(
+			f.store.direction(a),
+			String(start),
+			"owner",
+			Array.from({ length: 1000 }, () => f.receipt("130")),
+		);
+	const scan = vi.spyOn(f.store, "scan");
+	const first = await f.store.historyBefore(100, null);
+	const second = await f.store.historyBefore(100, null, first.cursor);
+	expect(first.data).toHaveLength(100);
+	expect(second.data).toHaveLength(30);
+	expect(second.hasMore).toBe(false);
+	expect(new Set([...first.data, ...second.data].map((entry) => entry.position)).size).toBe(130);
+	const receiptReads = scan.mock.calls.filter(([d, start, tail]) => d.agentId === a && start !== tail);
+	// Build the activity index once; neither backward page replays those control records.
+	expect(receiptReads.map(([, start, tail]) => [start, tail])).toEqual([["0", "5000"]]);
+});

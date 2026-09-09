@@ -124,3 +124,25 @@ for (const pretty of [true, false]) {
 		}
 	});
 }
+
+test("clean transcript rollovers reset reconnect failures", async () => {
+	let calls = 0;
+	const runtime = {
+		api: {
+			async *stream() {
+				if (++calls <= 2) throw new CliError("Unavailable", "http_503", 503);
+				yield* [];
+			},
+		},
+	} as unknown as runtimeModule.AgentRuntime;
+	const waits: number[] = [];
+	await follow(runtime, "chat", "start", undefined, async (ms) => {
+		waits.push(ms);
+		if (waits.length === 8) process.emit("SIGTERM");
+	});
+	expect(waits[1]).toBeGreaterThanOrEqual(2000);
+	for (const ms of waits.slice(2)) {
+		expect(ms).toBeGreaterThanOrEqual(1000);
+		expect(ms).toBeLessThan(1500);
+	}
+});

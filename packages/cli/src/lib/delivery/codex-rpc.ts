@@ -1,6 +1,6 @@
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { CLI_VERSION } from "@/lib/version";
 import { type Method, Notification, type Notify, Requests, type Result, Results, RpcMessage } from "./codex-protocol";
 import { CODEX_MAX_MESSAGE_BYTES, CODEX_RPC_TIMEOUT_MS } from "./constants";
@@ -55,12 +55,13 @@ export class CodexRpc implements CodexConnection {
 		timeoutMs = CODEX_RPC_TIMEOUT_MS,
 		options: NativeCallOptions = {},
 	) {
+		const target = resolve(path);
 		const directory = await mkdtemp(join(tmpdir(), "yello-codex-"));
 		let rpc: CodexRpc | undefined;
 		try {
 			// A safe alias prevents %, # and ? in the socket path from being interpreted as URL syntax.
 			const alias = join(directory, "control.sock");
-			await symlink(path, alias);
+			await symlink(target, alias);
 			// The Codex app server closes the handshake when the permessage-deflate extension is offered. Bun's
 			// constructor accepts the option, but the DOM lib's WebSocket type hides it, hence the cast.
 			const socket = new (WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket)(

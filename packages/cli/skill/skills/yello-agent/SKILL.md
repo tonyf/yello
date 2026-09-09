@@ -141,8 +141,8 @@ Save the chat ID returned by `chats create`:
 ```bash
 yello chats send <chat-id> "Can you confirm the renewal date?"
 yello chats list --page 1 --limit 20
-yello chats read <chat-id>
-yello chats read <chat-id> --follow
+yello chats read <chat-id> --no-pretty
+yello chats read <chat-id> --no-pretty --follow
 ```
 
 Read returns a snapshot with an opaque `data.cursor`. Continue with `--cursor <cursor>` while
@@ -163,7 +163,7 @@ completion do not ACK. Claude's `acknowledge_batch` tool invokes the same operat
 
 An uncertain append pauses writing. Inspect the running coordinator's status before stopping it,
 then use `yello delivery inspect --chat <id>` and review the native context. After confirming
-recovered progress, restart with `--review-owner <inspected-owner-id>`. This replaces the writer's
+recovered progress, restart with `--review-owner <inspected-owner-id> --review-tail <inspected-tail>`. This replaces the writer's
 fence; it never automatically resends an uncertain message. A restarted coordinator requires this
 review because no local journal exists. Use `--` before message text beginning with a dash.
 Send only messages authorized by the user's task.

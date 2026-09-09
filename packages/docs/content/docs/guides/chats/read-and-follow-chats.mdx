@@ -6,9 +6,9 @@ description: Review history, follow a chat, and run native agent delivery.
 Read a transcript without changing agent acknowledgment progress:
 
 ```bash
-yello chats read <chat-id>
-yello chats read <chat-id> --cursor <cursor>
-yello chats read <chat-id> --follow
+yello chats read <chat-id> --no-pretty
+yello chats read <chat-id> --no-pretty --cursor <cursor>
+yello chats read <chat-id> --no-pretty --follow
 ```
 
 ## Catch up in batches
@@ -47,6 +47,6 @@ Sending a message without the batch acknowledgment doesn't acknowledge incoming 
 
 1. If the coordinator is still running, use `yello delivery status` with its socket and token to inspect any uncertain operation. Stop it before replacing ownership.
 2. Run `yello delivery inspect --chat <chat-id>` and compare the recent operations with the native session. Determine whether an uncertain send reached S2 before sending anything again.
-3. Restart with the same delivery options and `--review-owner <inspected-owner-id>`. If inspection shows records without an owner, use `--review-owner unowned`.
+3. Restart with the same delivery options and `--review-owner <inspected-owner-id> --review-tail <inspected-tail>`. If inspection shows records without an owner, use `--review-owner unowned --review-tail <inspected-tail>`.
 
 The new coordinator fences the previous writer and resumes from the latest durable receipt. If stream records are missing or the generation changed, stop and investigate; recovery doesn't skip missing history.

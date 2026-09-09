@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { relative } from "node:path";
 import { CodexRpc } from "./codex-rpc";
 import { CODEX_MAX_MESSAGE_BYTES } from "./constants";
 import { fakeCodexServer } from "./fixtures/fake-codex-server";
@@ -150,6 +151,25 @@ test("request deadline bounds RPC and an expired deadline prevents a write", asy
 		await expect(
 			rpc.request("thread/read", { threadId: "one", includeTurns: false }, { deadline: performance.now() + 10 }),
 		).rejects.toMatchObject({ code: "request_timeout", written: true });
+	} finally {
+		rpc.close();
+		server.close();
+	}
+});
+
+test("relative socket paths resolve from the caller directory before aliasing", async () => {
+	const server = fakeCodexServer();
+	const rpc = await CodexRpc.connect(
+		relative(process.cwd(), server.path),
+		() => {},
+		() => {},
+	);
+	try {
+		expect(rpc.serverVersion).toBe("0.153.4");
+		expect(await rpc.request("thread/read", { threadId: "one", includeTurns: false })).toHaveProperty(
+			"thread.id",
+			"one",
+		);
 	} finally {
 		rpc.close();
 		server.close();

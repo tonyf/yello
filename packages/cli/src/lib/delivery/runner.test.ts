@@ -197,3 +197,31 @@ for (const reviewedTail of [undefined, "1", "2"]) {
 		else expect(claim).toBeUndefined();
 	});
 }
+
+test("clean empty stream rollovers reset reconnect failures", async () => {
+	const lifetime = new AbortController();
+	let calls = 0;
+	const runtime = {
+		api: {
+			async *stream() {
+				if (++calls <= 2) throw new CliError("Unavailable", "http_503", 503);
+				yield* [];
+			},
+		},
+	} as unknown as AgentRuntime;
+	const coordinator = {
+		blocked: false,
+		inspection: { peer: { agentId: "peer", generation: "generation" } },
+		nextReadPosition: "0",
+	} as unknown as DeliveryCoordinator;
+	const waits: number[] = [];
+	await receive(runtime, coordinator, lifetime.signal, async (ms) => {
+		waits.push(ms);
+		if (waits.length === 8) lifetime.abort();
+	});
+	expect(waits[1]).toBeGreaterThanOrEqual(2000);
+	for (const ms of waits.slice(2)) {
+		expect(ms).toBeGreaterThanOrEqual(1000);
+		expect(ms).toBeLessThan(1500);
+	}
+});

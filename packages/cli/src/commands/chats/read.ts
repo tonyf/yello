@@ -60,7 +60,8 @@ export async function follow(
 				if (!isTransientError(error)) throw error;
 				retryError = error;
 			}
-			await wait(streamRetryDelay(retryError, ++failures), controller.signal);
+			failures = retryError === undefined ? 0 : failures + 1;
+			await wait(streamRetryDelay(retryError, failures), controller.signal);
 		}
 	} finally {
 		process.removeListener("SIGINT", stop);

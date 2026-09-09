@@ -205,7 +205,10 @@ export class DirectionalStore {
 					d.position = "0";
 					return [];
 				}
-				let end = positionNumber(d.position);
+				// Reuse the read index to skip receipt-only prefixes and trailing control records.
+				const activity = await this.activity(d.agentId);
+				if (BigInt(d.position) > BigInt(activity.tail)) throw new DirectionalError("cursor_beyond_tail");
+				let end = Math.min(positionNumber(d.position), positionNumber(activity.latestMessagePosition));
 				const messages: PositionedRecord[] = [];
 				while (end > 0 && messages.length < limit) {
 					const start = Math.max(0, end - limit);

@@ -1,6 +1,9 @@
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
 import { cancelProvisioning } from "@/lib/assigned-agent";
+import { SESSION_COMMAND_BUDGET_MS } from "@/lib/delivery/constants";
+import { DeliveryDatabase } from "@/lib/delivery/database";
+import { Journal } from "@/lib/delivery/journal";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
@@ -8,6 +11,7 @@ import { resolveAgentTarget } from "@/lib/identity";
 import { printDocument, success } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import { assignedAuthTarget } from "@/lib/session-auth";
+import { changeReceiverPreference } from "@/lib/session-service";
 
 type HumanRemoteRevocation = { status: "confirmed" } | { status: "failed"; error: { message: string; code?: string } };
 
@@ -77,9 +81,26 @@ async function logoutProvisioning(
 export async function runAgentLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = assignedAuthTarget(resolveAgentTarget(), serverUrl, storage);
+	const context = resolveAgentTarget();
+	const target = assignedAuthTarget(context, serverUrl, storage);
 	const release = acquireLoginLease(target.key, serverUrl);
 	try {
+		// A live receiver's stream and native connection never re-read the deleted credentials, so an
+		// automatic assignment is paused, which quiesces its owner, before revocation.
+		if (context.kind === "agent-session") {
+			const database = DeliveryDatabase.open({ mode: "read" });
+			let receiverId: string | null = null;
+			try {
+				const assignment = new Journal(database).assignment(
+					context.key,
+					performance.now() + SESSION_COMMAND_BUDGET_MS,
+				);
+				if (assignment?.preference === "auto") receiverId = assignment.receiver_id;
+			} finally {
+				database.close();
+			}
+			if (receiverId) await changeReceiverPreference(receiverId, "paused");
+		}
 		await logoutAgentTarget(storage, serverUrl, target, pretty);
 	} finally {
 		release();

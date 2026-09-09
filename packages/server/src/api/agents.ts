@@ -8,7 +8,12 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
-import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
+import {
+	deleteOwnedAgent,
+	OwnedAgentError,
+	unpublishOwnedAgent,
+	updateOwnedAgent,
+} from "@server/features/agents/owned-agent-management";
 import { publishApproved } from "@server/features/agents/publication-approval";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
@@ -440,13 +445,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			responses: {
 				200: {
 					description: "Unpublished",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: {
+						"application/json": {
+							schema: resolver(z.object({ changed: z.boolean(), profile: AgentLifecycleResponse })),
+						},
+					},
 				},
 			},
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "private" });
+			const updated = await unpublishOwnedAgent(agent.id, c.get("user").id);
 			return c.json(updated, 200);
 		},
 	)

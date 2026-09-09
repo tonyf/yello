@@ -8,9 +8,8 @@ export default define({
 	args: { session: sessionArg, pretty: prettyArg },
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) => {
-			const changed = runtime.agent.visibility !== "private";
-			const profile = changed ? await runtime.api.unpublishSelf() : runtime.agent;
+			const result = await runtime.api.unpublishSelf();
 			if (values.pretty) console.log(`${runtime.agent.handle} is private.`);
-			else printSuccess("agent.unpublish", { changed, profile }, runtimeMeta(runtime));
+			else printSuccess("agent.unpublish", result, runtimeMeta(runtime));
 		}),
 });

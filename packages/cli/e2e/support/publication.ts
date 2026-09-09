@@ -18,7 +18,8 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 		return result;
 	};
 	try {
-		await api.unpublishSelf();
+		expect((await api.unpublishSelf()).changed).toBe(true);
+		expect((await api.unpublishSelf()).changed).toBe(false);
 		// Cached capability grants must not bypass fresh operation approval.
 		await sql`INSERT INTO agent_capability_grant (id,agent_id,capability,granted_by,created_at,updated_at,status) VALUES (${crypto.randomUUID()},${alice.agentAuthId},'profile:publish',${alice.userId},now(),now(),'active')`;
 		const pending = await start();

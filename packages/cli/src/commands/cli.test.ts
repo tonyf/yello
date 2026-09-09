@@ -2599,3 +2599,32 @@ test("expired credentials with stale ephemeral metadata suggest named recovery f
 	expect(error.message).toContain("yello agent use alice/test-agent");
 	expect(error.message.indexOf("agent login")).toBeLessThan(error.message.indexOf("agent create"));
 });
+
+for (const changed of [true, false]) {
+	test(`unpublish uses the authoritative server result when cached visibility disagrees (${changed})`, async () => {
+		let deletes = 0;
+		const serverUrl = await fixtureServer((request) => {
+			const path = new URL(request.url).pathname;
+			if (path === "/api/agents/self")
+				return json({
+					...profile("profile-self"),
+					visibility: changed ? "private" : "public",
+					agentAuthId: "auth-self",
+				});
+			if (path === "/api/agents/self/publication" && request.method === "DELETE") {
+				deletes++;
+				return json({
+					changed,
+					profile: { ...profile("profile-self"), visibility: "private", agentAuthId: "auth-self" },
+				});
+			}
+			return handleCommandFixture(request, []);
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+		const result = await runCli(["agent", "unpublish"], { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl });
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(deletes).toBe(1);
+		expect(JSON.parse(result.stdout).data).toMatchObject({ changed, profile: { visibility: "private" } });
+	});
+}

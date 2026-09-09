@@ -78,6 +78,23 @@ function validateKindRuntime(
 	}
 }
 
+/** Return the visibility transition from the locked profile, never an authentication snapshot. */
+export async function unpublishOwnedAgent(agentId: string, userId: string) {
+	const result = await db.transaction(async (tx) => {
+		const { profile, owned } = await lockOwnedAgent(tx, agentId, userId);
+		if (profile.visibility === "private") return { changed: false, profile, previous: profile };
+		const [updated] = await tx
+			.update(schema.agentProfile)
+			.set({ visibility: "private", updatedAt: new Date() })
+			.where(owned)
+			.returning();
+		if (!updated) throw new OwnedAgentError(404, "agent_not_found", "Agent not found");
+		return { changed: true, profile: updated, previous: profile };
+	});
+	if (result.changed && result.previous.visibility === "public") void syncPublicAgentUsage(result.previous);
+	return { changed: result.changed, profile: result.profile };
+}
+
 export async function updateOwnedAgent(agentId: string, userId: string, body: OwnedAgentUpdateBody) {
 	const syncScopes: AgentBillingScope[] = [];
 	try {

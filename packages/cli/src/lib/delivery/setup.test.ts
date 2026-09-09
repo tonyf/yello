@@ -105,7 +105,11 @@ test("eligible worker spawns the registered run command detached and truncates i
 		const workerLogWaitMs = 3000;
 		const workerLogPollMs = 10;
 		const stopAt = performance.now() + workerLogWaitMs;
-		while (f.journal.receiver(r.id, deadline()).enabled && performance.now() < stopAt)
+		// The worker disables the receiver before it releases the lock on exit.
+		while (
+			(f.journal.receiver(r.id, deadline()).enabled || f.journal.endpointLock(r.endpoint_key, deadline())) &&
+			performance.now() < stopAt
+		)
 			await Bun.sleep(workerLogPollMs);
 		expect(readFileSync(logPath, "utf8")).not.toContain("old-log");
 		expect(f.journal.receiver(r.id, deadline())).toMatchObject({

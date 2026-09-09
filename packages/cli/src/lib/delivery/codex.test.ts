@@ -14,7 +14,7 @@ const presentation: NativePresentation = {
 	offer: { offerId: "offer", via: "codex", at: 1, assignmentRevision: "revision", endpointEpoch: 1, routeRevision: 1 },
 };
 
-test("attach paginates thread/list, resumes the matching thread and caches readiness", async () => {
+test("attach paginates thread/list for the matching loaded thread and caches readiness", async () => {
 	const server = fakeCodexServer();
 	let now = 10;
 	server.state.pages = [
@@ -30,10 +30,14 @@ test("attach paginates thread/list, resumes the matching thread and caches readi
 		expect(await adapter.ready()).toBe(true);
 		expect(await adapter.ready()).toBe(true);
 		expect(server.requests.filter((request) => request.method === "thread/list")).toHaveLength(2);
-		expect(server.requests.find((request) => request.method === "thread/resume")?.params).toEqual({
-			threadId: "one",
-			excludeTurns: true,
-		});
+		expect(server.requests.map(({ method }) => method)).toEqual([
+			"initialize",
+			"initialized",
+			"thread/read",
+			"thread/list",
+			"thread/list",
+			"thread/read",
+		]);
 		expect(server.requests.filter((request) => request.method === "thread/read")).toHaveLength(2);
 		now += READINESS_MAX_AGE_MS;
 		expect(await adapter.ready()).toBe(true);
@@ -59,9 +63,10 @@ test.each([
 	["notLoaded", [], false],
 ] as const)("readiness %s with %j is %s", async (type, activeFlags, expected) => {
 	const server = fakeCodexServer();
-	server.state.thread.status = { type, activeFlags: [...activeFlags] };
 	const adapter = CodexAdapter.forSocket("one", server.path);
 	try {
+		await adapter.attach();
+		server.state.thread.status = { type, activeFlags: [...activeFlags] };
 		expect(await adapter.ready()).toBe(expected);
 	} finally {
 		await adapter.close();
@@ -110,6 +115,24 @@ test.each([
 	const adapter = CodexAdapter.forSocket("one", server.path);
 	try {
 		await expect(adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported", disposition: "stop" });
+	} finally {
+		await adapter.close();
+		server.close();
+	}
+});
+
+test("an unloaded thread fails as codex_thread_unavailable with retry and starts no turn", async () => {
+	const server = fakeCodexServer();
+	server.state.thread.status = { type: "notLoaded" };
+	const adapter = CodexAdapter.forSocket("one", server.path);
+	try {
+		await expect(adapter.attach()).rejects.toMatchObject({
+			message: "The Codex thread is not loaded.",
+			code: "codex_thread_unavailable",
+			disposition: "retry",
+		});
+		expect(server.requests.map(({ method }) => method)).toEqual(["initialize", "initialized", "thread/read"]);
+		expect(server.requests.some(({ method }) => method === "turn/start")).toBe(false);
 	} finally {
 		await adapter.close();
 		server.close();

@@ -65,7 +65,7 @@ export async function turnBoundary(
 				.some((receipt) => receipt.batch_id === chain.last_batch_id && receipt.via === "ack"))
 	)
 		return {};
-	return catchUp(journal, receiver.id, assignment.revision, isStop, deadline, client)
+	const output = await catchUp(journal, receiver.id, assignment.revision, isStop, deadline, client)
 		.then(() => {
 			const reservation = journal.reserve(
 				{
@@ -81,7 +81,12 @@ export async function turnBoundary(
 			if (!reservation) return {};
 			return isStop
 				? { decision: "block", reason: reservation.content }
-				: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: reservation.content } };
+				: {
+						hookSpecificOutput: {
+							hookEventName: "UserPromptSubmit",
+							additionalContext: reservation.content,
+						},
+					};
 		})
 		.catch((error) => {
 			// A live reply temporarily protects the head without creating a hook failure.
@@ -106,6 +111,17 @@ export async function turnBoundary(
 			}
 			throw error;
 		});
+	// The unsandboxed main-thread hook starts ingestion that a sandboxed `agent use` could not. The
+	// launcher refuses everything but an eligible Codex endpoint, the launch is bounded by the output
+	// reserve, and it never changes the reserved output.
+	if (agentId === undefined)
+		await startCodexWorker(
+			journal,
+			journal.receiver(receiver.id, deadline),
+			journal.assignment(context.key, deadline),
+			deadline - OUTPUT_RESERVE_MS,
+		).catch(() => {});
+	return output;
 }
 
 export async function catchUp(

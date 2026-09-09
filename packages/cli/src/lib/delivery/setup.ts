@@ -33,6 +33,9 @@ export async function startCodexWorker(
 	assignment: AssignmentRow | null,
 	deadline: number,
 ) {
+	// A detached child inherits the network-blocking sandbox and would hold the endpoint lock without ingesting.
+	if (process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1") return null;
+
 	const { id } = receiver;
 	// Spawn only for the selected, enabled Codex receiver with a reachable endpoint path.
 	if (

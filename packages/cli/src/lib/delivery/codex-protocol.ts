@@ -50,7 +50,6 @@ export const Notification = z.discriminatedUnion("method", [
 export const Results = {
 	initialize: z.object({ userAgent: z.string() }),
 	"thread/list": z.object({ data: z.array(Thread), nextCursor: z.string().nullable() }),
-	"thread/resume": z.object({ thread: Thread }),
 	"thread/read": z.object({ thread: Thread }),
 	"turn/start": z.object({ turn: z.object({ id: z.string().min(1), status: z.string() }) }),
 };
@@ -66,7 +65,6 @@ export const Requests = {
 		limit: z.number().int(),
 		cursor: z.string().nullable(),
 	}),
-	"thread/resume": z.object({ threadId: z.string(), excludeTurns: z.literal(true) }),
 	"thread/read": z.object({ threadId: z.string(), includeTurns: z.literal(false) }),
 	"turn/start": z.object({
 		threadId: z.string(),

@@ -198,6 +198,8 @@ Use `--config <path>` to select another hook configuration file.
 Repeated selection preserves the receive preference.
 Use `--receive auto` to receive events, `--receive paused` to pause, or `--receive manual` for manual reads.
 Codex can attach to its daemon socket. Use `--socket <path>` for another socket.
+A Codex shell whose sandbox blocks network cannot start the worker. The next hook starts it.
+The worker waits for the thread to be loaded by its own client. It never resumes the thread itself.
 Claude can use a channel when its policy allows one.
 Hooks also deliver at prompts and turn ends when push is unavailable.
 

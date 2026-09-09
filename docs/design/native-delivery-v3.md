@@ -690,9 +690,15 @@ updated target.
 
 `yello delivery run --receiver <id>` (foreground; logs only). Spawned detached
 (`node:child_process.spawn`, `detached: true`, stdio to the log file, `unref()`) by `agent use`,
-`delivery resume`, and the `SessionStart` hook when: assignment `active`, preference `auto`,
-`enabled = 1`, Codex endpoint with an existing `socketPath`, `push_unsupported = 0`, no live `worker`
-holder. Start: acquire the `worker` lock **first**, then reload receiver, assignment, credentials.
+`delivery resume`, and the Codex `SessionStart`, `UserPromptSubmit`, and `Stop` hooks (main thread
+only) when: assignment `active`, preference `auto`, `enabled = 1`, Codex endpoint with an existing
+`socketPath`, `push_unsupported = 0`, no live `worker` holder, and the launching process is not a
+Codex sandbox without network (`CODEX_SANDBOX_NETWORK_DISABLED=1`). **Empirical** (codex-cli
+0.153.4): a sandboxed shell exports `CODEX_SANDBOX=seatbelt`, and `CODEX_SANDBOX_NETWORK_DISABLED=1`
+when the sandbox blocks network, which is the `workspace-write` default; a detached child inherits
+the profile and can never reach the server, while hook processes run outside the sandbox. A worker
+launched from such a shell would hold the endpoint while its ingestion fails and the hooks would
+defer to it, so the launch is left to the next hook. Start: acquire the `worker` lock **first**, then reload receiver, assignment, credentials.
 Exit: assignment not `active` or revision changed; `enabled = 0`; lock lost; `thread/archived` or
 `thread/closed`; socket missing for `WORKER_ORPHAN_MS`; `delivery_unsupported` (sets
 `push_unsupported = 1`, `failure = codex_push_unsupported`). Exit cleanup: fenced disconnect (§9),
@@ -774,8 +780,8 @@ can be opened within the remaining budget.
 | --- | --- | --- |
 | SessionStart | Claude: register binding (below). Codex: start the worker if eligible. Both: describe the assignment. | `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "<text>"}}` |
 | SubagentStart | Codex: describe `codex:<agent_id>`. Claude: describe the shared context. No journal mutation. | same with `"SubagentStart"` |
-| UserPromptSubmit | Claude with `agent_id` → `{}`. Else catch-up (§12.6, prompt budget), reserve (§8.2, `via: hook`). | `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "<content>"}}` or `{}` |
-| Stop | Claude with `agent_id` → `{}`. Else continuation rule, catch-up (stop budget), reserve. | `{"decision": "block", "reason": "<preamble>\n<content>"}` or `{}` |
+| UserPromptSubmit | Claude with `agent_id` → `{}`. Else catch-up (§12.6, prompt budget), reserve (§8.2, `via: hook`). Codex main thread: then start the worker if eligible (§12.2); a launch failure never changes the output. | `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "<content>"}}` or `{}` |
+| Stop | Claude with `agent_id` → `{}`. Else continuation rule, catch-up (stop budget), reserve. Codex main thread: then start the worker if eligible (§12.2). | `{"decision": "block", "reason": "<preamble>\n<content>"}` or `{}` |
 | SubagentStop | Codex: context `codex:<agent_id>`, as Stop. Claude → `{}`. | as Stop |
 
 **Binding registration** (Claude `SessionStart`, one transaction): instance `(CLAUDE_PID,
@@ -1115,7 +1121,12 @@ without it.
   `thread/list { archived: false, sourceKinds: ["cli","vscode","exec","appServer",
   "subAgent","subAgentReview","subAgentCompact","subAgentThreadSpawn","subAgentOther","unknown"],
   limit: 100, cursor }` until found or `nextCursor` null (≤ 100 pages) → else
-  `codex_thread_unavailable`. Then `thread/resume { threadId, excludeTurns: true }`.
+  `codex_thread_unavailable`. A thread whose `status.type` is `notLoaded` → `codex_thread_unavailable`
+  with `retry`; the worker never calls `thread/resume`. **Empirical** (0.153.4): resuming an unloaded
+  thread loads it with `config.toml` defaults for approval policy, sandbox, and network, and the
+  client's later `thread/resume` with its own settings does not restore network access; on a loaded
+  thread a bare resume changes nothing and `turn/start` works from any connection. The client that
+  owns the session loads it; the worker waits with backoff until then or until `thread/archived`.
 - Readiness (`thread/read { threadId, includeTurns: false }`, cached `READINESS_MAX_AGE_MS`, fresh
   before submit): `idle` → ready; `active` → ready iff version ≥ minimum and `activeFlags` lacks
   `waitingOnApproval`; other → not ready. `canAcceptDirectInput === false`, non-null `parentThreadId`,
@@ -1208,7 +1219,7 @@ existing agent storage per command; the journal stores no tokens.
 
 | Script | Asserts |
 | --- | --- |
-| `native-codex` | daemon socket attach at the default path; idle and active-turn `toolOutput` delivery; probe ack sets `verified`; reply; re-offer; pause/resume; reconnect after daemon restart; `thread/archived` exits the worker; an approval-requiring command is resolved by the TUI while the worker is attached; largest legal envelope is not spilled |
+| `native-codex` | daemon socket attach at the default path; idle and active-turn `toolOutput` delivery; probe ack sets `verified`; reply; re-offer; pause/resume; reconnect after daemon restart once the client reloads its thread with its own settings; `thread/archived` exits the worker; an approval-requiring command is resolved by the TUI while the worker is attached; largest legal envelope is not spilled |
 | `native-codex-subagent` | subagent `agent use` + `chats claim`; `agent_id` equals the subagent's `CODEX_THREAD_ID`; two queued batches delivered across `SubagentStop` continuations; an unacknowledged head is not re-blocked; push refused → `codex_push_unsupported` and no worker restarts |
 | `native-codex-hooks` | hook-only delivery with the daemon stopped; trust prerequisite handled by the script |
 | `native-claude` | hooks-only delivery at prompt and stop; `/clear` rebinding with the old MCP process alive delivers nothing from the old identity; `CLAUDE_PID` present in hooks and equal to the channel's parent; two sessions with routing; channel attach when policy allows; largest legal envelope accepted |

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deadline, selected } from "./fixtures/journal";
@@ -56,6 +57,31 @@ test("Codex worker spawn checks current eligibility conditions and refuses a liv
 		f.raw.query("UPDATE receiver SET enabled=1,push_unsupported=0").run();
 	}
 	expect(existsSync(join(f.configDir, "delivery", `${r.id}.log`))).toBe(false);
+});
+
+test("a network-blocking Codex sandbox skips worker launch before reading the journal", async () => {
+	const f = lifecycleFixture();
+	const path = join(f.configDir, "control.sock");
+	writeFileSync(path, "");
+	const r = selected(f.journal, f.context, { endpoint: { harness: "codex", threadId: "one", socketPath: path } });
+	const assignment = f.journal.assignment(r.context_key, deadline());
+	const previous = process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+	const lock = spyOn(f.journal, "endpointLock");
+	const spawn = spyOn(childProcess, "spawn").mockImplementation(() => {
+		throw new Error("Unexpected spawn");
+	});
+	process.env.CODEX_SANDBOX_NETWORK_DISABLED = "1";
+	try {
+		expect(await startCodexWorker(f.journal, r, assignment, deadline())).toBeNull();
+		expect(lock).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
+		expect(existsSync(join(f.configDir, "delivery", `${r.id}.log`))).toBe(false);
+	} finally {
+		lock.mockRestore();
+		spawn.mockRestore();
+		if (previous === undefined) delete process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+		else process.env.CODEX_SANDBOX_NETWORK_DISABLED = previous;
+	}
 });
 
 test("eligible worker spawns the registered run command detached and truncates its log", async () => {

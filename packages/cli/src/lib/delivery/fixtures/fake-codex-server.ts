@@ -91,7 +91,6 @@ export function fakeCodexServer(threadId = "one") {
 							result = state.pages?.[Number(cursor ?? 0)] ?? { data: [state.thread], nextCursor: null };
 							break;
 						}
-						case "thread/resume":
 						case "thread/read": {
 							const { threadId } = Requests[method].parse(message.params);
 							if (threadId !== state.thread.id) {

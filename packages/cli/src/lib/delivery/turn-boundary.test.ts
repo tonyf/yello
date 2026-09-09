@@ -1,8 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
-import { CATCH_UP_PROMPT_MAX_MS, MAX_CONTINUATIONS } from "./constants";
+import * as childProcess from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DeliveryClient } from "./client";
+import { CATCH_UP_PROMPT_MAX_MS, MAX_CONTINUATIONS, OUTPUT_RESERVE_MS } from "./constants";
 import { deliveryContent } from "./envelope";
+import { DeliveryFailure } from "./errors";
 import { attempt, baseline, deadline, enqueue, selected, selector, transition } from "./fixtures/journal";
 import { lifecycleFixture } from "./fixtures/lifecycle";
+import { until } from "./fixtures/runtime";
 import { processIdentity } from "./process-identity";
 import { turnBoundary } from "./turn-boundary";
 
@@ -379,3 +385,69 @@ test("SQLite contention during initial catch-up lock acquisition uses the prompt
 	}
 	expect(f.journal.endpointLock(r.endpoint_key, deadline())).toBeNull();
 });
+
+for (const [event, agentId, launch] of [
+	["UserPromptSubmit", undefined, "spawn"],
+	["Stop", undefined, "spawn"],
+	["SubagentStop", "child", "skip"],
+	["UserPromptSubmit", "child", "skip"],
+	["Stop", "child", "skip"],
+	["Stop", undefined, "live"],
+	["UserPromptSubmit", undefined, "fail"],
+	["Stop", undefined, "fail"],
+] as const) {
+	test(`Codex ${event} worker launch ${launch} with agent_id ${agentId} preserves reserved output`, async () => {
+		const context = event === "SubagentStop" ? "codex:child" : "codex:one";
+		const f = lifecycleFixture(context);
+		const socketPath = join(f.configDir, "control.sock");
+		writeFileSync(socketPath, "");
+		const r = selected(f.journal, context, {
+			endpoint: { harness: "codex", threadId: context.slice("codex:".length), socketPath },
+		});
+		const a = attempt(f.journal, r);
+		baseline(f.journal, r, a);
+		enqueue(f.journal, r, a);
+		const head = f.journal.head(r.id, deadline());
+		if (!head) throw new Error("Missing head");
+		if (launch !== "live") f.journal.releaseEndpoint(r.endpoint_key, a.owner, deadline());
+		const child = new childProcess.ChildProcess();
+		const spawn = spyOn(childProcess, "spawn").mockReturnValue(child);
+		const client = new DeliveryClient(r, async () => {
+			throw new DeliveryFailure("Offline", "delivery_unavailable", "retry");
+		});
+		const previous = process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+		delete process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+		const at = performance.now();
+		const hookDeadline = at + OUTPUT_RESERVE_MS * 3;
+		try {
+			const pending = turnBoundary(
+				f.journal,
+				"codex",
+				{ hook_event_name: event, session_id: "one", ...(agentId ? { agent_id: agentId } : {}) },
+				hookDeadline,
+				client,
+			);
+			if (launch !== "skip" && launch !== "live") {
+				await until(() => spawn.mock.calls.length === 1);
+				expect(f.journal.endpointLock(r.endpoint_key, deadline())).toBeNull();
+				expect(f.journal.head(r.id, deadline())?.phase).toBe("offered");
+			}
+			if (launch === "fail") child.emit("error", new Error("Launch failed"));
+			if (launch === "spawn") child.emit("spawn");
+			const output = await pending;
+			const content = deliveryContent(head, r, event);
+			expect(output).toEqual(
+				event === "UserPromptSubmit"
+					? { hookSpecificOutput: { hookEventName: event, additionalContext: content } }
+					: { decision: "block", reason: content },
+			);
+			expect(spawn).toHaveBeenCalledTimes(launch === "skip" || launch === "live" ? 0 : 1);
+			expect(performance.now()).toBeLessThan(hookDeadline);
+		} finally {
+			spawn.mockRestore();
+			client.close();
+			if (previous === undefined) delete process.env.CODEX_SANDBOX_NETWORK_DISABLED;
+			else process.env.CODEX_SANDBOX_NETWORK_DISABLED = previous;
+		}
+	});
+}

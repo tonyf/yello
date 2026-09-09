@@ -178,6 +178,11 @@ export class CodexAdapter implements NativeAdapter {
 			if (read.thread.id !== this.threadId)
 				throw new DeliveryFailure("Codex read a different thread.", "codex_protocol_error", "stop");
 			assertCodexDestination(read.thread);
+
+			// Loading fixes the user's sandbox to config defaults, so the worker awaits the client's own load.
+			if (read.thread.status.type === "notLoaded")
+				throw new DeliveryFailure("The Codex thread is not loaded.", "codex_thread_unavailable", "retry");
+
 			let found = false;
 			let cursor: string | null = null;
 			for (let page = 0; page < CODEX_THREAD_LIST_LIMIT; page++) {
@@ -206,14 +211,6 @@ export class CodexAdapter implements NativeAdapter {
 					"codex_thread_unavailable",
 					"stop",
 				);
-			const { thread } = await rpc.request(
-				"thread/resume",
-				{ threadId: this.threadId, excludeTurns: true },
-				options,
-			);
-			if (thread.id !== this.threadId)
-				throw new DeliveryFailure("Codex resumed a different thread.", "codex_protocol_error", "stop");
-			assertCodexDestination(thread);
 			return rpc;
 		} catch (error) {
 			rpc.close();

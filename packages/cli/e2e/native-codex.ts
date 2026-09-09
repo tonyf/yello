@@ -2,7 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { REOFFER_MS } from "../src/lib/delivery/constants";
 import { processOutcome } from "../src/lib/delivery/process-identity";
-import { NATIVE_WAIT_MS, NativeRpc, nativeGate, RpcThread, startAppServer, until } from "./native-fixture";
+import {
+	NATIVE_RESTART_SETTLE_MS,
+	NATIVE_WAIT_MS,
+	NativeRpc,
+	nativeGate,
+	RpcThread,
+	startAppServer,
+	until,
+} from "./native-fixture";
 
 if (process.env.YELLO_RUN_NATIVE_E2E !== "1") throw new Error("Set YELLO_RUN_NATIVE_E2E=1 to run this gate.");
 const f = await nativeGate("native-codex", "codex");
@@ -17,19 +25,19 @@ try {
 	await until("app server socket exists at the default path", () => existsSync(socket));
 	rpc = await NativeRpc.connect(socket);
 	await f.trustCodexHooks(rpc);
-	const created = RpcThread.parse(
-		await rpc.request("thread/start", {
-			cwd: f.cwd,
-			approvalPolicy: "on-request",
-			sandbox: "workspace-write",
-			runtimeWorkspaceRoots: [f.cwd, f.configDir],
-			developerInstructions: f.instructions,
-			config: {
-				"sandbox_workspace_write.network_access": true,
-				"shell_environment_policy.set": f.codexShellEnvironment,
-			},
-		}),
-	);
+	// The same settings load the thread again after the restart, as the session's own client would.
+	const threadSettings = {
+		cwd: f.cwd,
+		approvalPolicy: "on-request",
+		sandbox: "workspace-write",
+		runtimeWorkspaceRoots: [f.cwd, f.configDir],
+		developerInstructions: f.instructions,
+		config: {
+			"sandbox_workspace_write.network_access": true,
+			"shell_environment_policy.set": f.codexShellEnvironment,
+		},
+	};
+	const created = RpcThread.parse(await rpc.request("thread/start", threadSettings));
 	const threadId = created.thread.id;
 	const context = { CODEX_THREAD_ID: threadId };
 	await rpc.request("turn/start", { threadId, input: [{ type: "text", text: "Say INITIAL_READY." }] });
@@ -145,11 +153,28 @@ try {
 	);
 	const generation = f.query<{ generation: string }>("SELECT generation FROM connection WHERE receiver_id = ?", id)[0]
 		?.generation;
+	// A termination signal during an active turn is not honored once the turn ends.
+	await until(
+		"resume delivery turn finishes",
+		async () =>
+			RpcThread.parse(await rpc?.request("thread/read", { threadId, includeTurns: false })).thread.status?.type ===
+			"idle",
+	);
 	rpc.close();
 	await server.stop();
 	server = startAppServer(socket, f.cwd, f.env);
 	await until("app server restarts at the default path", () => existsSync(socket));
 	rpc = await NativeRpc.connect(socket);
+	await Bun.sleep(NATIVE_RESTART_SETTLE_MS);
+	f.assert(
+		"worker does not load the restarted thread itself",
+		RpcThread.parse(await rpc.request("thread/read", { threadId, includeTurns: false })).thread.status?.type ===
+			"notLoaded",
+	);
+	const reloaded = RpcThread.parse(
+		await rpc.request("thread/resume", { threadId, excludeTurns: true, ...threadSettings }),
+	);
+	f.assert("client reloads the restarted thread with its settings", reloaded.thread.id === threadId);
 	await until("worker reconnects and verifies a new connection", () =>
 		f
 			.query<{ generation: string; verified_at: number | null }>(
@@ -188,12 +213,12 @@ try {
 			RpcThread.parse(await rpc?.request("thread/read", { threadId, includeTurns: false })).thread.status?.type ===
 			"idle",
 	);
-	const worker = f.query<{ pid: number }>(
-		"SELECT pid FROM endpoint_lock WHERE receiver_id = ? AND role = 'worker'",
-		id,
-	)[0];
-	f.assert("carrier checks have a fixture worker to stop", worker);
-	process.kill(worker.pid, "SIGTERM");
+	f.assert(
+		"carrier checks have a fixture worker to retire",
+		f.query("SELECT pid FROM endpoint_lock WHERE receiver_id = ? AND role = 'worker'", id).length === 1,
+	);
+	// A missing socket keeps every later hook from relaunching a worker, so the hooks carry alone.
+	await f.cli(["agent", "use", "fixture/one", "--socket", join(f.codexHome, "missing.sock")], context);
 	await until(
 		"worker releases the endpoint for hook carrier checks",
 		() => !f.query("SELECT pid FROM endpoint_lock WHERE receiver_id = ?", id).length,
@@ -263,7 +288,7 @@ try {
 			"idle",
 	);
 	await f.assertMaximum("SubagentStop", childReceiver, f.history);
-	await f.cli(["delivery", "resume", "--receiver", id], context);
+	await f.cli(["agent", "use", "fixture/one", "--socket", socket], context);
 	await until(
 		"main worker verifies push again",
 		() =>

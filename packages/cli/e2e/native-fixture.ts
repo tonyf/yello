@@ -219,6 +219,8 @@ export const NATIVE_WAIT_MS = REOFFER_MS + STREAM_FRESH_MS;
 export const NATIVE_POLL_MS = TICK_BUSY_MS;
 /** Bound on waiting for a harness transcript to exist at all. */
 export const NATIVE_TRANSCRIPT_WAIT_MS = 30_000;
+/** Long enough for a reconnected worker to attach, which must leave an unloaded thread alone. */
+export const NATIVE_RESTART_SETTLE_MS = 5_000;
 export const NATIVE_STOP_MS = CHANNEL_STOP_WAIT_MS;
 export type HookObservation = {
 	input: {
@@ -253,8 +255,7 @@ export function startAppServer(socket: string, cwd: string, env: Record<string, 
 	return {
 		child,
 		async stop() {
-			child.kill("SIGTERM");
-			await child.exited;
+			await stopNative(child);
 			rmSync(socket, { force: true });
 		},
 	};

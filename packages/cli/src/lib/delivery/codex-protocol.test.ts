@@ -14,8 +14,12 @@ test("checked app-server fixtures cover initialization, attach, read and turn re
 	});
 	expect(Requests.initialized.parse({ method: "initialized" })).toEqual({ method: "initialized" });
 	expect(Results["thread/list"].parse({ data: [thread], nextCursor: "next" }).data).toEqual([thread]);
-	expect(Results["thread/resume"].parse({ thread }).thread).toEqual(thread);
 	expect(Results["thread/read"].parse({ thread }).thread).toEqual(thread);
+	expect(Results["thread/read"].parse({ thread: { ...thread, status: { type: "notLoaded" } } }).thread.status).toEqual(
+		{
+			type: "notLoaded",
+		},
+	);
 	expect(Results["turn/start"].parse({ turn: { id: "turn", status: "inProgress" } }).turn.id).toBe("turn");
 	expect(RpcError.parse({ code: -32001, message: "overloaded" }).code).toBe(-32001);
 });

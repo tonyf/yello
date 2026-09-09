@@ -123,7 +123,7 @@ async function present(coordinator: DeliveryCoordinator, signal: AbortSignal) {
 function createAdapter(options: DeliveryRunOptions, getCoordinator: () => DeliveryCoordinator, stop: () => void) {
 	if (options.via === "codex") {
 		if (!options["native-socket"]) throw new CliError("Provide --native-socket for Codex.", "invalid_arguments");
-		return CodexAdapter.forSocket(options.context, options["native-socket"]);
+		return CodexAdapter.forSocket(options.context, options["native-socket"], stop);
 	}
 	if (options.via !== "claude") throw new CliError("via must be codex or claude", "invalid_arguments");
 	const validate = (chat: string) => {
@@ -136,6 +136,12 @@ function createAdapter(options: DeliveryRunOptions, getCoordinator: () => Delive
 		closed: stop,
 	});
 }
+export function currentCliCommand(executable = process.execPath, entrypoint = Bun.main) {
+	const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+	const args = entrypoint.startsWith("/$bunfs/") ? [executable] : [executable, entrypoint];
+	return args.map(quote).join(" ");
+}
+
 export async function runNativeDelivery(runtime: AgentRuntime, options: DeliveryRunOptions) {
 	const assertCurrent = guardDeliveryContext(runtime, options.via, options.context);
 	assertCurrent();
@@ -167,6 +173,7 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 	process.once("SIGTERM", stop);
 	try {
 		if (adapter instanceof CodexAdapter) await adapter.attach();
+		lifetime.signal.throwIfAborted();
 		assertCurrent();
 		const owner = await runtime.api.claimWriter(options.chat, {
 			ownerId: crypto.randomUUID(),
@@ -180,7 +187,7 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 			token = randomBytes(32).toString("hex");
 		const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 		const config = process.env.YELLO_CONFIG_DIR ? ` YELLO_CONFIG_DIR=${quote(process.env.YELLO_CONFIG_DIR)}` : "";
-		const prefix = `YELLO_DELIVERY_SOCKET=${socket} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} yello --as ${quote(runtime.agent.handle)} delivery`;
+		const prefix = `YELLO_DELIVERY_SOCKET=${socket} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
 		coordinator = new DeliveryCoordinator(
 			options.chat,
 			inspection,

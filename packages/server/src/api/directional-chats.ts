@@ -291,22 +291,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 			const { limit, fromAgentId, cursor, before } = c.req.valid("query");
 			if (before && cursor) throw new DirectionalError("invalid_cursor", 400);
 			const store = c.get("directional");
-			const [page, receipts] = await Promise.all([
-				before
-					? store.historyBefore(limit, fromAgentId ?? null, before === "tail" ? undefined : before)
-					: store.history(limit, fromAgentId ?? null, cursor),
-				Promise.all(
-					store.layout.directions.map(async (d) => {
-						const inspection = await store.inspect(d.agentId);
-						return {
-							agentId: d.agentId,
-							receipt: inspection.receipt,
-							position: inspection.latestMessagePosition,
-							tail: inspection.tail,
-						};
-					}),
-				),
-			]);
+			// Capture the resume cursor first so later receipt inspection cannot miss a receipt skipped by live delivery.
+			const page = await (before
+				? store.historyBefore(limit, fromAgentId ?? null, before === "tail" ? undefined : before)
+				: store.history(limit, fromAgentId ?? null, cursor));
+			const receipts = await Promise.all(
+				store.layout.directions.map(async (d) => {
+					const inspection = await store.inspect(d.agentId);
+					return {
+						agentId: d.agentId,
+						receipt: inspection.receipt,
+						position: inspection.latestMessagePosition,
+						tail: inspection.tail,
+					};
+				}),
+			);
 			const activityCursor = encodeConversationCursor({
 				v: 2,
 				chatId: store.chatId,

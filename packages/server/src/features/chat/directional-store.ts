@@ -207,6 +207,7 @@ export class DirectionalStore {
 
 	async history(limit: number, fromAgentId: string | null, encoded?: string) {
 		const cursor = await this.cursor(fromAgentId, encoded);
+		for (const d of cursor.directions) if (fromAgentId && d.agentId !== fromAgentId) d.position = d.tail;
 		const iterators = cursor.directions.map((d) => this.scan(d, d.position, d.tail));
 		const heads = await Promise.all(iterators.map((iterator) => iterator.next()));
 		const data: PositionedRecord[] = [];

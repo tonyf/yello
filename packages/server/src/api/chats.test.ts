@@ -1,3 +1,4 @@
+import { DirectionalStore } from "@server/features/chat/directional-store";
 import { newDirectionalLayout } from "@server/protocol/directional";
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	read: vi.fn(),
 	tail: vi.fn(),
 	remove: vi.fn(),
+	create: vi.fn(),
 	deleted: vi.fn(),
 }));
 const agentId = "00000000-0000-4000-8000-000000000001",
@@ -34,7 +36,7 @@ vi.mock("@server/features/auth", () => ({
 vi.mock("@server/infra/s2", () => {
 	const basin = {
 		stream: () => ({ append: mocks.append, read: mocks.read, checkTail: mocks.tail }),
-		streams: { delete: mocks.remove },
+		streams: { delete: mocks.remove, create: mocks.create },
 	};
 	return {
 		createS2Basin: () => basin,
@@ -163,4 +165,66 @@ it("deletes both directional streams after deleting the chat", async () => {
 it("hides inaccessible chats", async () => {
 	mocks.find.mockResolvedValue(undefined);
 	expect((await app.request(`/${chatId}/messages`)).status).toBe(404);
+});
+
+it("returns an existing chat while stream provisioning is unavailable", async () => {
+	mocks.select.mockReturnValue({
+		from: () => ({
+			where: async () => [
+				{ id: agentId, userId },
+				{ id: peerId, userId },
+			],
+		}),
+	});
+	mocks.create.mockRejectedValue(new Error("stream quota exceeded"));
+	mocks.remove.mockRejectedValue(new Error("stream cleanup unavailable"));
+	const response = await app.request("/", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
+	});
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ id: chatId });
+	expect(mocks.create).not.toHaveBeenCalled();
+	expect(mocks.remove).not.toHaveBeenCalled();
+});
+
+it("includes a receipt that arrives while the transcript snapshot is being captured", async () => {
+	let receipt: { nextPosition: string } | null = null;
+	const history = vi.spyOn(DirectionalStore.prototype, "history").mockImplementation(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 1));
+		receipt = { nextPosition: "1" };
+		return {
+			version: 2,
+			data: [],
+			cursor: "snapshot-after-receipt",
+			liveCursor: "live-after-receipt",
+			hasMore: false,
+		};
+	});
+	const inspect = vi.spyOn(DirectionalStore.prototype, "inspect").mockImplementation(async function (
+		this: DirectionalStore,
+		id: string,
+	) {
+		return {
+			own: this.direction(id),
+			peer: this.peer(id),
+			tail: "1",
+			peerTail: "1",
+			receipt,
+			recent: [],
+			latestMessagePosition: "1",
+		} as Awaited<ReturnType<DirectionalStore["inspect"]>>;
+	});
+	try {
+		const response = await app.request(`/${chatId}/messages`);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			liveCursor: "live-after-receipt",
+			receipts: [{ receipt: { nextPosition: "1" } }, { receipt: { nextPosition: "1" } }],
+		});
+	} finally {
+		history.mockRestore();
+		inspect.mockRestore();
+	}
 });

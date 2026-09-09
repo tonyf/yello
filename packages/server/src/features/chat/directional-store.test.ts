@@ -199,3 +199,19 @@ it("waits for partial stream creation and deletes the successful sibling", async
 	await expect(createDirectionalStreams(basin, layout)).rejects.toBe(failure);
 	expect(deleted).toEqual([layout.directions[1].streamId]);
 });
+
+it("sender-filtered history does not read a trimmed peer direction", async () => {
+	const f = setup();
+	await f.store.append(f.store.direction(b), "0", "owner", [f.message(b, "unrelated")]);
+	f.state(f.store.direction(b).streamId).trimmed = 1;
+	const empty = await f.store.history(1, a);
+	expect(empty.data).toEqual([]);
+	expect(empty.hasMore).toBe(false);
+	await f.store.append(f.store.direction(a), "0", "owner", [f.message(a, "selected"), f.message(a, "next")]);
+	const first = await f.store.history(1, a);
+	expect(first.data.map((entry) => entry.record?.type)).toEqual(["chat.message"]);
+	expect(first.hasMore).toBe(true);
+	const second = await f.store.history(1, a, first.cursor);
+	expect(second.data[0]?.position).toBe("1");
+	expect(second.hasMore).toBe(false);
+});

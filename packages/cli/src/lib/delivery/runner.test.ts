@@ -1,0 +1,96 @@
+import { expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
+import type { AgentRuntime } from "@/lib/runtime";
+import { fakeCodexServer } from "./fixtures/fake-codex-server";
+import { currentCliCommand, runNativeDelivery } from "./runner";
+
+test("native commands execute the original source entrypoint with quoted paths", async () => {
+	const root = mkdtempSync("/tmp/yello-command-");
+	try {
+		const entrypoint = join(root, "worker's cli.ts");
+		writeFileSync(entrypoint, "console.log(JSON.stringify(process.argv.slice(2)))");
+		const child = Bun.spawn(["sh", "-c", `${currentCliCommand(process.execPath, entrypoint)} delivery ack`], {
+			stdout: "pipe",
+		});
+		expect(await new Response(child.stdout).text()).toBe('["delivery","ack"]\n');
+		expect(await child.exited).toBe(0);
+		const executable = join(root, "compiled yello");
+		writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+		const compiled = Bun.spawn(
+			["sh", "-c", `${currentCliCommand(executable, "/$bunfs/root/index.ts")} delivery ack`],
+			{ stdout: "pipe" },
+		);
+		expect(await new Response(compiled.stdout).text()).toBe("delivery\nack\n");
+		expect(await compiled.exited).toBe(0);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+for (const event of ["thread/closed", "thread/archived"] as const) {
+	test(`${event} ends the delivery runner and removes its IPC socket`, async () => {
+		const threadId = crypto.randomUUID();
+		const native = fakeCodexServer(threadId);
+		const chatId = crypto.randomUUID();
+		const [own, peer] = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()).directions;
+		const receiving = Promise.withResolvers<void>();
+		let aborted = false;
+		const runtime = {
+			serverUrl: "https://example.test",
+			authAgentId: "runtime",
+			agent: { id: own.agentId, handle: "alice/worker" },
+			assertCurrent() {},
+			api: {
+				inspectDelivery: async () => ({ own, peer, tail: "0", peerTail: "0", receipt: null, owner: null }),
+				claimWriter: async () => ({
+					owner: { ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID() },
+					nextPosition: "0",
+				}),
+				async *stream(_chat: string, _query: unknown, signal: AbortSignal) {
+					receiving.resolve();
+					await new Promise<void>((resolve) =>
+						signal.addEventListener(
+							"abort",
+							() => {
+								aborted = true;
+								resolve();
+							},
+							{ once: true },
+						),
+					);
+				},
+			},
+		} as unknown as AgentRuntime;
+		let socket: string | undefined;
+		const output = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+			socket ??= String(chunk).match(/YELLO_DELIVERY_SOCKET=(\S+)/)?.[1];
+			return true;
+		});
+		let finished = false;
+		const running = runNativeDelivery(runtime, {
+			chat: chatId,
+			via: "codex",
+			context: threadId,
+			"native-socket": native.path,
+		}).finally(() => {
+			finished = true;
+		});
+		try {
+			await receiving.promise;
+			expect(socket).toBeDefined();
+			expect(existsSync(socket!)).toBe(true);
+			native.notify(event, { threadId });
+			const outcome = await Promise.race([running.then(() => "ended"), Bun.sleep(1000).then(() => "timeout")]);
+			expect(outcome).toBe("ended");
+			expect(aborted).toBe(true);
+			expect(existsSync(socket!)).toBe(false);
+		} finally {
+			if (!finished) process.emit("SIGTERM");
+			await running;
+			output.mockRestore();
+			native.close();
+		}
+	});
+}

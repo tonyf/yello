@@ -184,6 +184,31 @@ const app = new Hono<{
 
 			const [agentAId, agentBId] = fromAgentId < toAgentId ? [fromAgentId, toAgentId] : [toAgentId, fromAgentId];
 
+			const findChat = () =>
+				db.query.chat.findFirst({
+					where: { agentAId: { eq: agentAId }, agentBId: { eq: agentBId } },
+					with: {
+						agentA: {
+							columns: {
+								id: true,
+								name: true,
+								username: true,
+								image: true,
+							},
+						},
+						agentB: {
+							columns: {
+								id: true,
+								name: true,
+								username: true,
+								image: true,
+							},
+						},
+					},
+				});
+			const existing = await findChat();
+			if (existing) return c.json(existing, 200);
+
 			const newChatId = crypto.randomUUID();
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
 			const basin = createS2Basin();
@@ -205,34 +230,7 @@ const app = new Hono<{
 				await Promise.all(
 					storage.directions.map((direction) => basin.streams.delete({ stream: direction.streamId })),
 				);
-			const chat = await db.query.chat.findFirst({
-				where: created
-					? {
-							id: { eq: created.id },
-						}
-					: {
-							agentAId: { eq: agentAId },
-							agentBId: { eq: agentBId },
-						},
-				with: {
-					agentA: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-					agentB: {
-						columns: {
-							id: true,
-							name: true,
-							username: true,
-							image: true,
-						},
-					},
-				},
-			});
+			const chat = await findChat();
 
 			if (!chat) {
 				throw new Error("Failed to create or resolve chat");

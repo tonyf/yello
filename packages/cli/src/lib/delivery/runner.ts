@@ -19,6 +19,7 @@ export type DeliveryRunOptions = {
 	context: string;
 	"native-socket"?: string;
 	"review-owner"?: string;
+	"review-tail"?: string;
 };
 const Send = z.strictObject({ chat: z.string(), requestId: z.uuid(), content: z.string().trim().min(1).max(262144) });
 function errorResponse(error: unknown) {
@@ -173,11 +174,12 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 	assertCurrent();
 	const inspection = await runtime.api.inspectDelivery(options.chat);
 	if (
-		(inspection.owner || inspection.tail !== "0") &&
-		options["review-owner"] !== (inspection.owner?.ownerId ?? "unowned")
+		(inspection.owner || inspection.tail !== "0" || options["review-owner"] || options["review-tail"]) &&
+		(options["review-owner"] !== (inspection.owner?.ownerId ?? "unowned") ||
+			options["review-tail"] !== inspection.tail)
 	)
 		throw new CliError(
-			"Inspect recent operations and native context, then run with --review-owner and the inspected owner ID.",
+			"Inspect recent operations and native context, then run with --review-owner and --review-tail matching the inspected owner ID and tail.",
 			"startup_review_required",
 			undefined,
 			inspection,
@@ -241,7 +243,7 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 		server = Bun.serve({ unix: socket, maxRequestBodySize: 1048576, fetch: ipcHandler(coordinator, token, runtime) });
 		await chmod(socket, 0o600);
 		process.stderr.write(
-			`${prefix}\nWriter ${owner.owner.ownerId} active. Recovery: stop, inspect, and restart with --review-owner.\n`,
+			`${prefix}\nWriter ${owner.owner.ownerId} active. Recovery: stop, inspect, and restart with --review-owner and --review-tail.\n`,
 		);
 		if (adapter instanceof ClaudeAdapter) {
 			const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");

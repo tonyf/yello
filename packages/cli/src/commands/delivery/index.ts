@@ -70,9 +70,10 @@ const run = define({
 		via: { type: "string", required: true, description: "codex or claude" },
 		context: { type: "string", required: true, description: "Codex thread ID or Claude session ID" },
 		"native-socket": { type: "string", description: "Codex app-server socket" },
+		"review-tail": { type: "string", description: "Exact acting-stream tail reviewed with delivery inspect" },
 		"review-owner": {
 			type: "string",
-			description: "Inspected owner ID; explicitly authorizes replacement and recovered progress",
+			description: "Inspected owner ID; use with --review-tail to authorize recovered progress",
 		},
 	},
 	run: ({ values }) => withAgentRuntime((runtime) => runNativeDelivery(runtime, values)),

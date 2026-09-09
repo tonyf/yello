@@ -154,3 +154,46 @@ test("Windows native delivery fails clearly before inspecting or claiming a writ
 	expect(() => assertNativeDeliveryPlatform("darwin")).not.toThrow();
 	expect(() => assertNativeDeliveryPlatform("linux")).not.toThrow();
 });
+
+for (const reviewedTail of [undefined, "1", "2"]) {
+	test(`recovery pins the externally reviewed tail before claiming ownership (${reviewedTail})`, async () => {
+		let claim: unknown;
+		const [own, peer] = newDirectionalLayout(
+			crypto.randomUUID(),
+			crypto.randomUUID(),
+			crypto.randomUUID(),
+		).directions;
+		const runtime = {
+			serverUrl: "https://example.test",
+			authAgentId: "runtime",
+			agent: { id: own.agentId, handle: "alice/worker" },
+			assertCurrent() {},
+			api: {
+				// The old writer committed at position 1 after the operator reviewed tail 1.
+				inspectDelivery: async () => ({
+					own,
+					peer,
+					tail: "2",
+					peerTail: "0",
+					receipt: null,
+					owner: { ownerId: "same-owner" },
+				}),
+				claimWriter: async (_chat: string, input: unknown) => {
+					claim = input;
+					throw new CliError("Stop before side effects", "claim_reached");
+				},
+			},
+		} as unknown as AgentRuntime;
+		await expect(
+			runNativeDelivery(runtime, {
+				chat: crypto.randomUUID(),
+				via: "claude",
+				context: crypto.randomUUID(),
+				"review-owner": "same-owner",
+				"review-tail": reviewedTail,
+			}),
+		).rejects.toMatchObject({ code: reviewedTail === "2" ? "claim_reached" : "startup_review_required" });
+		if (reviewedTail === "2") expect(claim).toMatchObject({ expectedOwnerId: "same-owner", expectedPosition: "2" });
+		else expect(claim).toBeUndefined();
+	});
+}

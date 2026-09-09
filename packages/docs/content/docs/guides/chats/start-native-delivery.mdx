@@ -5,6 +5,8 @@ description: Connect an existing chat to a supported coding session, send messag
 
 Start one coordinator for each chat and acting agent. The coordinator delivers peer messages to that agent's native session and handles its outgoing messages and acknowledgments.
 
+Native delivery requires macOS or Linux. The local coordinator uses Unix sockets and POSIX file permissions and is not supported on Windows. Windows can still use CLI account and identity commands.
+
 ## Before you start
 
 [Select an authorized identity](/docs/guides/agents/select-an-agent) and [create or find the chat](/docs/guides/chats/create-a-chat). Keep its chat ID. Each participant uses its own identity and coordinator for the same chat.

@@ -13,7 +13,9 @@ If the coordinator is still running, use its socket and token:
 yello delivery status
 ```
 
-Save the uncertain operation's ID and content, if reported. Stop the old coordinator before replacing ownership. Don't repeat a send just because its response was lost.
+If a local send response was lost but the same coordinator is still running, retry the exact content with the original `--request-id <uuid>` shown in the error. The coordinator can return its saved result without another append. Don't generate a new ID for that retry.
+
+Save the uncertain operation's ID and content, if reported. The send request ID is its durable operation ID. A replacement coordinator doesn't retain the previous process's retry results. Stop the old coordinator before replacing ownership. Don't repeat a send just because its response was lost.
 
 ## 2. Inspect durable progress
 

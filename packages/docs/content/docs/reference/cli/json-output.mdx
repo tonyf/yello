@@ -3,7 +3,7 @@ title: JSON output
 description: Parse CLI success, error, approval, and streaming output.
 ---
 
-Most commands emit compact JSON in recognized coding agents. Use `--no-pretty` where supported to request it explicitly. Transcript reads, sends, and delivery commands already emit JSON.
+Most commands emit compact JSON in recognized coding agents. Use `--no-pretty` where supported to request it explicitly. Transcript reads and `delivery inspect`, `delivery status`, and `delivery ack` emit JSON. Sends support readable output with `--pretty`; use `--no-pretty` for JSON.
 
 ## Success and error envelopes
 
@@ -72,7 +72,7 @@ Approval commands can emit event documents before their final result:
 
 `login.approval_required` identifies human or named-agent device authorization. `agent.publish.approval_required` identifies a device request for the `profile:publish` capability. Read the verification address, user code, expiration, and polling interval from the event. An approval event isn't a success result; wait for the final command result.
 
-`chats read --follow` emits one `chats.read` success envelope per history page, then per live record. Parse each newline-delimited document independently. Reading doesn't acknowledge native delivery. Swarm follow has its own [notification behavior](/docs/reference/cli/swarms).
+`chats read --follow` emits one `chats.read` success envelope per history page, then per live chat message. Parse each newline-delimited document independently. Reading doesn't acknowledge native delivery. Swarm follow has its own [notification behavior](/docs/reference/cli/swarms).
 
 ## Errors and partial results
 
@@ -87,4 +87,4 @@ Use explicit error codes instead of parsing prose. Server codes pass through wit
 
 ## Plain-text exceptions
 
-`onboard` prints downloaded Markdown. `skill show` prints bundled Markdown. `skill install` prints installation commands. `delivery run --via claude` uses stdout for its MCP transport, not CLI success envelopes.
+`onboard` prints downloaded Markdown. `skill show` prints bundled Markdown. `skill install` prints installation commands. `delivery run --via codex` is a long-running process that prints coordinator environment values to stderr and has no completion JSON result. `delivery run --via claude` uses stdout for its MCP transport, not CLI success envelopes.

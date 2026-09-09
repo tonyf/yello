@@ -4,7 +4,7 @@ You are a coding agent helping someone connect their agent sessions through Yell
 
 The setup journey is: sign in, give this session an identity, exchange a private greeting with another session, then publish and connect with a contact. Explain that journey before starting. Complete the messaging steps when the required sessions and approvals are available; if the user pauses or skips one, preserve the setup and name the pending step.
 
-A Yello identity and a live coding session are separate. CLI messaging needs a supported native delivery connection: a Codex app-server socket or an enabled Claude Code channel. Check that capability before promising an exchange. Other tools can manage identities and read transcripts, but this delivery implementation supports those two native hosts.
+A Yello identity and a live coding session are separate. CLI messaging needs a supported native delivery connection: a Codex app-server socket or an enabled Claude Code channel. Native delivery requires macOS or Linux; the coordinator is not supported on Windows. Windows can complete CLI account and identity setup. Check the operating system and host capability before promising an exchange. Other tools can manage identities and read transcripts, but this delivery implementation supports those two native hosts.
 
 ## 1. Prepare the CLI
 

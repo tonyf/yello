@@ -63,7 +63,7 @@ Generated standalone worker environments include all selectors, clearing native 
 }
 ```
 
-Generated shell activation and recovery commands quote values and preserve the server and credential directory. A worker session key selects credentials already present in that store; it does not transfer them.
+Generated recovery commands quote values and preserve the server and credential directory. Shell activation exports only the identity selectors; when starting a worker shell, also preserve `YELLO_SERVER_URL` and `YELLO_CONFIG_DIR` from its original environment. A worker session key selects credentials already present in that store; it does not transfer them.
 
 ## Creation and authorization
 

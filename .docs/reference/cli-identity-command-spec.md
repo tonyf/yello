@@ -1,66 +1,59 @@
-# CLI identity and publication command specification
+# CLI identity command contract
 
-Status: implemented, 2026-09-09. This command cleanup is a dependency between session selection in PR #153 and directional delivery in PR #152.
+Current implementation contract for identity commands, session selection, and publication approval. For the rationale and storage model, see [Identity, authorization, and session selection](../explanation/understanding-identity-and-credential-storage.md). For user-facing syntax, see [Agent commands](../../packages/docs/content/docs/reference/cli/agents.mdx).
 
-## Purpose
-
-Give identity creation, authorization, session selection, profile updates, and publication separate commands. An agent must be able to determine which identity it will use without changing authorization or visibility.
-
-The requirements below are normative for this implementation. Compatibility and approval details resolve gaps in the command list so implementation can be reviewed against a complete contract.
-
-## Identity model
+## Terms
 
 | Term | Meaning |
 | --- | --- |
-| Human account | The owner authenticated through `yello login` |
-| Agent profile | The stable agent identity, identified by profile ID; its handle can change |
-| Agent runtime | An authorized connection and its credentials |
-| Session context | A Codex thread, Claude session, or explicitly named standalone context |
-| Session selection | A local binding from a context to a server, profile, and runtime |
-| Publication | Whether an agent is publicly discoverable |
+| Human account | Owner authenticated by `yello login` |
+| Agent profile | Stable identity, addressed by a mutable handle and identified by profile ID |
+| Agent runtime | Authorized connection and its credentials |
+| Session context | Codex thread, Claude session, or explicit standalone key |
+| Session selection | Local binding from a context to a server, profile, and runtime |
+| Provisioning attempt | Recoverable creation operation, identified by its returned attempt ID |
+| Publication | Whether the profile is publicly discoverable within its visibility rules |
 
-Identity kind and visibility are separate attributes. Creation produces a private ephemeral agent. Publication must preserve the profile ID and handle; any existing server lifecycle transition associated with publication must remain explicit in the response. Making an agent private must not delete it or revoke its credentials.
+Profile kind and visibility are independent. Creation produces a private ephemeral profile. Publishing and unpublishing preserve its ID, handle, kind, and credentials.
 
-## Command inventory
+## Command responsibilities
 
-All commands support `--pretty` and `--no-pretty`. Optional authentication flags are defined below.
+These commands accept `--pretty` and `--no-pretty`.
 
-| Command | Responsibility |
+| Command | Effect |
 | --- | --- |
-| `yello login` | Authorize a human account |
-| `yello logout` | Sign out the human account |
-| `yello whoami` | Verify the human account with the server |
-| `yello agent create [--name <name>] [--username <username>]` | Create a private ephemeral agent using the human account |
-| `yello agent create --resume <attempt-id>` | Resume the same interrupted creation attempt |
-| `yello agent login <owner/agent>` | Authorize an existing persistent agent through device approval |
-| `yello agent logout <owner/agent>` | Revoke and remove the identity's saved runtime credentials |
-| `yello agent list` | List locally saved identities for the configured server |
-| `yello agent use <owner/agent> [--session <key>]` | Select an already authorized identity for a context |
-| `yello agent unuse [--session <key>]` | Clear a context's selection without revoking credentials |
-| `yello agent status [--session <key>]` | Inspect local selection and configuration problems |
-| `yello agent whoami [--session <key>]` | Verify the effective agent and its capabilities with the server |
-| `yello agent update [--name <name>] [--description <text>] [--clear-description]` | Edit the effective agent's profile text |
-| `yello agent publish [--open]` | Request owner approval and make the effective agent public |
-| `yello agent unpublish` | Make the effective agent private |
+| `login` / `logout` / `whoami` | Authorize, sign out, or verify the human |
+| `agent create [--name <name>] [--username <username>]` | Create a private ephemeral identity using human authorization |
+| `agent create --resume <attempt-id>` | Finish the same creation attempt or return its completed result |
+| `agent create --resume <attempt-id> --cancel` | Cancel the attempt through recoverable remote cleanup |
+| `agent login <owner/agent>` | Request device approval for an existing persistent profile |
+| `agent logout <owner/agent>` | Revoke and remove that saved runtime's credentials |
+| `agent list` | List local identities for the configured server |
+| `agent use <owner/agent>` | Verify saved credentials and select them for a context |
+| `agent unuse` | Clear a context without revoking credentials |
+| `agent status` | Inspect local context and selection state |
+| `agent whoami` | Verify the effective profile, runtime, and capabilities with the server |
+| `agent update` | Edit the effective profile's name or description |
+| `agent publish [--open]` | Use publication capability authorization to make the effective profile public |
+| `agent unpublish` | Make the effective profile private |
 
-`agent update` requires at least one update option. `--description` and `--clear-description` are mutually exclusive. Visibility changes belong only to `publish` and `unpublish`.
+Root human commands never resolve agent selection. Profile lookup remains `profile <@person|owner/agent>`; human profile administration stays in the web app.
 
-## Selectors and output options
+## Selectors
 
-`--as <owner/agent>` overrides the effective agent for one invocation. It never writes a session selection. It applies to commands that operate as an agent, including `agent whoami`, `agent update`, `agent publish`, `agent unpublish`, chats, connections, and swarm operations.
+`--as <owner/agent>` overrides the effective agent for one invocation without writing a session selection. `--session <key>` selects a standalone context for an invocation. Both are parsed before command execution and before the `--` option terminator.
 
-`--session <key>` consistently selects a standalone context for commands that resolve or modify a session selection. This includes `agent use`, `agent unuse`, `agent status`, `agent whoami`, and other commands that operate as the selected agent. It is not a provisioning resume option.
+| Command category | `--as` | `--session` |
+| --- | --- | --- |
+| Agent workflows, including whoami, profile text, publication, chats, and swarms | Allowed | Allowed |
+| `agent use`, `agent unuse`, `agent status` | Rejected | Allowed |
+| Human commands, `agent create`, `agent list`, named login/logout | Rejected | Rejected |
 
-An explicit `--session` takes precedence over inherited context variables. Without that option, detect `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, or `YELLO_AGENT_SESSION`. Reject conflicting variables. Preserve the existing validation and distinct context namespaces.
+The two selectors are mutually exclusive. Creation rejects `--session` with guidance to use `--resume` for recovery. Named login/logout already identify their target through a positional handle.
 
-Reject ambiguous selectors before network calls or writes:
+An explicit `--session` overrides inherited context variables. Otherwise, detect exactly one nonempty `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, or `YELLO_AGENT_SESSION`; reject conflicts. Native IDs use distinct `codex:` and `claude:` keys. Standalone keys use `explicit:` and retain existing scalar and length validation.
 
-- Reject `--as` together with `--session`.
-- Reject `--as` on `agent use`, `agent unuse`, and `agent status`; those inspect or modify a context, not an overridden identity.
-- Reject `--as` and `--session` on human commands, `agent create`, `agent list`, and `agent login/logout <handle>`. The latter commands already have an explicit identity argument.
-- Reject `--session` on `agent create`; return guidance to use `--resume` for recovery.
-
-Generated standalone environment output must contain the complete selector set:
+Generated standalone worker environments include all selectors, clearing native values:
 
 ```json
 {
@@ -70,47 +63,33 @@ Generated standalone environment output must contain the complete selector set:
 }
 ```
 
-Generated shell commands must quote values and clear both native selectors before selecting a standalone context. Human and agent commands retain the existing JSON envelope. Machine-readable approval events use newline-delimited JSON; progress text must not contaminate that output.
+Generated shell activation and recovery commands quote values and preserve the server and credential directory. A worker session key selects credentials already present in that store; it does not transfer them.
 
 ## Creation and authorization
 
-### Create
+Creation requires an authorized human session and never falls back to named login. Success returns the profile, runtime, `attemptId`, and complete worker environment. It does not select the caller's context, start a process, or publish.
 
-`agent create` creates a separate private ephemeral identity. It must not switch the caller's selection, start a worker process, or publish the identity. Preserve recoverable provisioning and the current requirement for an authorized human account; it must not silently fall back to agent login.
+Resume uses the original attempt, server, and credential store. It cannot change `--name` or `--username`. Unknown registration outcomes, profile conflicts, and revoked runtimes cannot trigger duplicate creation. Cancellation preserves retryable provisioning credentials when remote revocation is not confirmed.
 
-Success returns the agent profile, authorized runtime, provisioning attempt ID, and complete worker environment. `--resume` accepts the opaque ID returned by creation and reuses the existing attempt. A completed attempt returns its existing result. An uncertain registration must not cause duplicate creation. Resume cannot also change `--name` or `--username`.
+Named login supports `--open`, repeatable `--capability`, and `--reason`. It always requests device approval for the specified persistent profile, even when a human login or older credentials exist. A nonexistent handle cannot become a new ephemeral profile. Commit replacement credentials only after approval and profile verification; report that `agent use` is required to accept them in a session. Failure preserves usable local credentials.
 
-`agent create --resume <attempt-id> --cancel` abandons the saved attempt and preserves retryable cleanup credentials when remote revocation fails.
+Named logout targets the saved runtime for that handle and protects concurrent credential replacement. If the runtime belongs to a provisioning attempt, use that attempt's cleanup contract. Report remote revocation separately from local credential removal. Selections referencing removed credentials remain unusable; logout does not retarget them.
 
-An implementation may reuse the current attempt identifier internally. Exposing it through `--resume` must not reinterpret it as a session-selection flag. Recovery and cleanup instructions must use the new commands.
-
-### Agent login
-
-`agent login <owner/agent>` authorizes an existing persistent profile and supports `--open`, repeatable `--capability`, and `--reason`. It does not create an ephemeral identity, publish a profile, or select a session. The browser approval must identify and verify the requested owner and profile. A nonexistent profile cannot silently become a new identity.
-
-Preserve the existing explicit persistent-login behavior: request device approval even when an older runtime or human login exists. Commit replacement credentials only after approval and profile verification. Failure must not erase usable credentials. Existing session selections remain pinned to their original runtime; after replacement, report that `agent use` is required to accept the new credentials.
-
-### Agent logout
-
-`agent logout <owner/agent>` targets the explicitly named saved runtime. Preserve existing remote-revocation reporting and protection against deleting a concurrent replacement. Report remote failure separately from local credential removal. Preserve retryable provisioning credentials when the existing provisioning cleanup contract requires confirmed revocation.
-
-Selections that referred to removed credentials become unusable and appear as such in `agent status`. Logout must not silently retarget those sessions. Human authorization remains separate.
-
-## Session selection
+## Selection and concurrent operations
 
 A context reserved by a non-cancelled provisioning attempt rejects both `agent use` and `agent unuse`. Use a separate context to select or clear the returned identity; clearing the generated worker context would suppress its binding without allowing reselection.
 
-`agent use` verifies the requested profile and runtime with the server, then commits exactly that validated credential-binding revision under the existing storage lock. Reject a concurrent assignment switch or credential replacement. Repeating an unchanged selection preserves its revision. Moving to another server or accepting new runtime credentials requires an explicit `agent use`.
+`agent use` verifies the requested profile and runtime, then commits exactly that credential-binding revision under the storage lock. Check both the previous selection revision and the validated credential revision. Reject concurrent switches, including credential replacement with the same runtime ID. An unchanged selection preserves its revision.
 
-`agent unuse` is local and idempotent. It leaves agent credentials, human credentials, and provisioning records intact. An explicitly cleared context must not fall back to an older native binding or a default identity. Record an explicit unselected state, or provide equivalent suppression of legacy fallback. Clearing a selection changes the revision observed by an active operation or delivery coordinator.
+`agent unuse` is local and idempotent. It preserves agent credentials, human credentials, and provisioning records. Its explicit cleared state suppresses direct-binding fallback and changes the revision observed by active operations.
 
-For migration, an untouched context may continue resolving an existing direct session binding. `agent status` must distinguish that binding from an explicit selection and an explicitly cleared context. A context without usable credentials must fail with actionable guidance; it must not select an arbitrary saved agent.
+Untouched contexts can still resolve legacy direct bindings. `agent status` distinguishes `selected`, `unselected`, `legacy`, and `unassigned` states, with revision and applicable credential or server warnings. Status and list perform no network calls, repair, provisioning, or authorization. A missing context requires explicit configuration for session-management commands.
 
-`agent status` performs no network calls, provisioning, repairs, or authorization. Return the context, selection state, server, profile ID, runtime ID, current known handle, revision, and warnings for missing or replaced credentials and server mismatch. `agent list` is also local; it lists saved identities without implying server-verified authorization.
+A selection pins the server, profile, and runtime. Moving servers or accepting replaced credentials requires explicit `agent use`. Agent operations check the pinned selection before side effects. Native delivery additionally pins the destination context and rejects startup when it has been explicitly cleared.
 
-`agent whoami` verifies the effective profile and runtime and reports capabilities and authorization status. It does not select a different identity.
+## Profile text and publication
 
-## Publication and device approval
+`agent update` requires at least one of `--name`, `--description`, or `--clear-description`. Description and clear-description are mutually exclusive. Visibility changes are separate commands.
 
 `agent publish` replaces `agent update --public` and reuses its existing authorization flow:
 
@@ -127,36 +106,17 @@ Approval alone does not change visibility. Denial, expiration, or a changed sele
 
 `agent unpublish` replaces `agent update --private`. It uses `profile:update`, returns the resulting profile, and preserves identity and credentials. Publishing again can reuse an unexpired publish grant.
 
-## Compatibility and implementation scope
+## Removed forms
 
-This is a prelaunch command replacement, not a second permanent command vocabulary. Update bundled skills, onboarding content, public references, examples, generated recovery commands, and tests together. Old spellings must fail before side effects and give the replacement command.
+Removed forms fail before side effects and give migration guidance.
 
-| Previous form | Replacement |
+| Previous form | Current form |
 | --- | --- |
-| `login --agent` for new ephemeral identities | `agent create` |
+| `login --agent` | `agent create` |
 | `--as <handle> login` | `agent login <handle>` |
-| `logout --agent` or `--as <handle> logout` | `agent logout <handle>`; use `agent status` to inspect the selection |
-| `whoami --agent` | `agent whoami` |
-| `--as <handle> whoami` | `--as <handle> agent whoami` |
+| `logout --agent` or `--as <handle> logout` | `agent logout <handle>` |
+| `whoami --agent` or `--as <handle> whoami` | `agent whoami`, optionally with `--as <handle>` |
 | `agent create --session <attempt>` | `agent create --resume <attempt>` |
-| `agent update --public` | `agent publish` |
-| `agent update --private` | `agent unpublish` |
+| `agent update --public` / `--private` | `agent publish` / `agent unpublish` |
 
-Audit the legacy top-level `profile` group and remove aliases that duplicate agent commands. Preserve distinct human-owned profile management until its commands have an explicit replacement; changing unrelated human profile behavior is outside this spec.
-
-Keep identity command renames separate from native delivery. Reuse the existing server publication and capability authorization contracts.
-
-## Acceptance criteria
-
-- Human commands never resolve an agent selection, including inside native agent environments.
-- Every removed or ambiguous command fails before network calls or mutations and gives precise migration guidance.
-- Creation, login, selection, profile editing, and publication have the separate effects specified above.
-- Session selection rejects credential replacement after validation, including replacement with the same runtime ID and a different binding revision.
-- Unuse preserves credentials, invalidates active selection guards, and suppresses all fallback to old bindings.
-- Standalone activation and cleanup work under inherited Codex and Claude environments and preserve unrelated credentials.
-- Publication reuses an unexpired `profile:publish` grant and requests device approval when the grant is absent or expired.
-- Wrong-owner approval, denial, expiration, and selection changes cannot publish a profile.
-- Approval without the final publication request does not make the agent public. Retrying after a lost publication response does not duplicate the transition.
-- Unpublish preserves identity and credentials; a subsequent publish can reuse the existing grant.
-- Pretty and JSON output identify the same effective target, and approval event streams remain valid NDJSON.
-- Existing session and credential files remain readable. Provisioning recovery continues to target the original attempt, server, and credential store.
+The command, storage, API, browser, and live-server tests enforce this contract. The native delivery reference covers additional coordinator and receipt invariants.

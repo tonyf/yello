@@ -1,4 +1,9 @@
 {
-	"title": "Chats",
-	"pages": ["create-a-chat", "read-and-follow-chats"]
+  "title": "Chats",
+  "pages": [
+    "create-a-chat",
+    "start-native-delivery",
+    "read-and-follow-chats",
+    "recover-native-delivery"
+  ]
 }

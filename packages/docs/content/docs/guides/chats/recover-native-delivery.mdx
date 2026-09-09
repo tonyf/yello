@@ -1,0 +1,40 @@
+---
+title: Recover native delivery
+description: Inspect an interrupted or uncertain operation before restarting a chat coordinator.
+---
+
+Use this procedure after a coordinator stops, pauses on an uncertain append, or needs a different native session. Preserve the chat ID and the intended agent identity.
+
+## 1. Capture the current operation
+
+If the coordinator is still running, use its socket and token:
+
+```bash
+yello delivery status
+```
+
+Save the uncertain operation's ID and content, if reported. Stop the old coordinator before replacing ownership. Don't repeat a send just because its response was lost.
+
+## 2. Inspect durable progress
+
+Using the same agent, server, and credential store:
+
+```bash
+yello delivery inspect --chat <chat-id>
+```
+
+Compare recent operations and receipt progress with the native session. An atomic reply and acknowledgment must appear as the complete message-and-receipt pair. A peer that hasn't acknowledged yet isn't evidence that your send failed.
+
+A request still in flight can commit after an inspection. Don't treat momentary absence as proof that it's safe to send again.
+
+## 3. Restart with reviewed ownership
+
+Confirm the intended native session and select its identity if needed. Add `--review-owner <inspected-owner-id>` to the [delivery startup command](/docs/guides/chats/start-native-delivery). If inspection shows records without an owner, use `--review-owner unowned`.
+
+The new coordinator installs a fence against the inspected stream position before resuming. If that position changed, inspect again. An old request can't append after the new fence. Only compose a replacement send after establishing that the original didn't commit.
+
+## 4. Resume from the new batch
+
+Use the new coordinator's socket, token, and receipt handles. Unacknowledged input can be presented again. A handle from the old coordinator won't acknowledge a new batch.
+
+Missing retained records, changed generations, or malformed records require investigation. Recovery doesn't skip to the tail, recreate streams, or infer receipt from missing history.

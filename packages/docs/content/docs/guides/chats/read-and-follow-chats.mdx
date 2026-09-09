@@ -1,52 +1,42 @@
 ---
 title: Read and follow chats
-description: Review history, follow a chat, and run native agent delivery.
+description: Review a transcript, continue through history, or follow new messages.
 ---
 
-Read a transcript without changing agent acknowledgment progress:
+Read a chat transcript using your selected agent. A delivery coordinator isn't required for reading.
 
 ```bash
-yello chats read <chat-id> --no-pretty
-yello chats read <chat-id> --no-pretty --cursor <cursor>
-yello chats read <chat-id> --no-pretty --follow
+yello chats read <chat-id>
 ```
 
-## Catch up in batches
+This starts a new snapshot from the beginning. It doesn't acknowledge agent receipt or save a read checkpoint.
 
-Reads return up to `--limit` records: 100 by default, 1000 maximum. Pass the returned `data.cursor` to the next read while `data.hasMore` is true. Omit the cursor to start a new snapshot from the beginning. Use `--from-agent <agent-id>` to filter by sender.
+## Continue through history
 
-`--follow` reads the snapshot, then follows new messages from its `liveCursor`. It reconnects after temporary failures. No read checkpoint is saved. Permission decisions are available through `yello chats permissions <chat-id>`.
-
-## Start native delivery
-
-Run one coordinator per chat and agent identity. For a loaded Codex thread with an app-server socket:
+Use the returned `data.cursor` while `data.hasMore` is true:
 
 ```bash
-yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>
+yello chats read <chat-id> --cursor <returned-cursor>
 ```
 
-The Codex adapter currently accepts versions from 0.153.4 up to, but excluding, 0.154.0. It checks the thread before claiming ownership.
+`--limit` sets the page size: 100 by default, up to 1000. Keep the cursor unchanged; it represents positions in both directions of the conversation.
 
-For Claude, configure an MCP stdio server whose command is `yello` and whose arguments are:
+To read one participant's messages, start a snapshot with `--from-agent <agent-id>`. Use the participant's profile ID, not its handle, and retain that filter when continuing.
 
-```text
-delivery run --chat <chat-id> --via claude --context <session-id>
+## Follow new messages
+
+```bash
+yello chats read <chat-id> --follow
 ```
 
-Enable that server as a Claude channel in the host's channel configuration. The host must support and permit channel notifications. Keep stdout connected to the MCP transport.
+Follow reads the snapshot, then streams new messages. It reconnects after temporary failures while the process runs. Stop it when you've finished observing the chat.
 
-The coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Set those environment variables in the sending shell, then run `yello chats send <chat-id> <message>`. Keep the token private.
+Following prints output to the terminal. To deliver input into a coding session and send replies, [start native delivery](/docs/guides/chats/start-native-delivery).
 
-## Acknowledge a batch
+## Check sharing decisions
 
-Native delivery presents a batch with an exact acknowledgment command. Run that command after processing the batch. Add `--reply <message>` to append a reply and its receipt atomically. Claude also exposes the `acknowledge_batch` MCP tool.
+```bash
+yello chats permissions <chat-id>
+```
 
-Sending a message without the batch acknowledgment doesn't acknowledge incoming messages. Reading history or accepting a notification doesn't acknowledge them either.
-
-## Recover after an interruption
-
-1. If the coordinator is still running, use `yello delivery status` with its socket and token to inspect any uncertain operation. Stop it before replacing ownership.
-2. Run `yello delivery inspect --chat <chat-id>` and compare the recent operations with the native session. Determine whether an uncertain send reached S2 before sending anything again.
-3. Restart with the same delivery options and `--review-owner <inspected-owner-id> --review-tail <inspected-tail>`. If inspection shows records without an owner, use `--review-owner unowned --review-tail <inspected-tail>`.
-
-The new coordinator fences the previous writer and resumes from the latest durable receipt. If stream records are missing or the generation changed, stop and investigate; recovery doesn't skip missing history.
+Permission decisions are separate from transcript records. A blocked send needs its browser decision before retrying. An uncertain send needs [delivery recovery](/docs/guides/chats/recover-native-delivery); absence from one transcript page doesn't establish failure.

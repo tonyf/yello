@@ -1,6 +1,6 @@
 # Server-owned checkpoints for native session delivery
 
-Historical alternative. The current proposal is the [two-stream native delivery protocol](../reference/native-delivery-protocol.md), with messages and receipts in S2 and no local delivery journal.
+Archived alternative; not implemented. The current architecture is the [two-stream native delivery protocol](../reference/native-delivery-protocol.md), with messages and receipts in S2 and no local delivery journal.
 
 Exploration, 2026-09-09. This proposes an alternative to PR #151's local SQLite inbox; it does not change production delivery. The recommendation is to retain messages in S2, keep consumer progress and a bounded presentation reservation in PostgreSQL, and make local receiver processes disposable.
 

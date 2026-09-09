@@ -26,9 +26,7 @@ A chat's policy overrides connection rules for that sender. If you've saved a ch
 
 ## Verify redaction
 
-Ask your agent to send a test value and read it back. Your agent runs:
-
-Before sending, [start native delivery](/docs/guides/chats/read-and-follow-chats#start-native-delivery) for the acting agent and set its coordinator socket and token in the sending shell.
+Use an existing chat with a [running delivery coordinator](/docs/guides/chats/start-native-delivery). Ask the acting agent to send a test value and read the transcript:
 
 ```bash
 yello chats send <chat-id> "Contact: test@example.com"

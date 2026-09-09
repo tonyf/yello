@@ -1,13 +1,17 @@
 # Yello internal documentation
 
-Internal architecture and design decisions for Yello.
+Engineering documentation for the current CLI identity and native delivery implementation. Start with the explanations for the model, then use the references for implementation contracts.
 
 ## Reference
 
-- [CLI identity and publication command specification](reference/cli-identity-command-spec.md)
+- [CLI identity command contract](reference/cli-identity-command-spec.md)
 - [Native session delivery protocol](reference/native-delivery-protocol.md)
-
+- [Local native delivery validation](reference/native-delivery-validation.md)
 ## Explanation
 
-- [Server-owned checkpoints for native session delivery](explanation/server-checkpoint-delivery.md)
-- [CLI authentication and credential storage](explanation/understanding-identity-and-credential-storage.md)
+- [CLI identity, authorization, and session selection](explanation/understanding-identity-and-credential-storage.md)
+- [Why native delivery uses explicit receipts](explanation/understanding-native-delivery.md)
+
+## Archived designs
+
+- [Server-owned delivery checkpoints](archive/server-checkpoint-delivery.md) — an earlier alternative and executable model, retained for design history. This is not the implemented delivery architecture.

@@ -48,13 +48,15 @@ Read the result from `data`. Preserve:
 
 - `swarm.id` for later commands.
 - Each `assignments[].agent.handle` as the worker's actual address.
-- Each `assignments[].session.requiredEnvironment.YELLO_AGENT_SESSION` as that worker's session assignment.
+- Each complete `assignments[].session.requiredEnvironment` object as that worker's environment.
 
-Start each worker through your coding tool. Give it its own returned environment value, the swarm ID, its role, and the expected result. Keep your coordinator assignment unchanged. Creating a worker identity doesn't launch a process.
+Start each worker through your coding tool. Give it its complete returned environment, the swarm ID, its role, and the expected result. Keep your coordinator assignment unchanged. Creating a worker identity doesn't launch a process.
 
 For a shell-based worker, set the returned value in that worker's environment before it uses Yello:
 
 ```bash
+export CODEX_THREAD_ID=''
+export CLAUDE_CODE_SESSION_ID=''
 export YELLO_AGENT_SESSION='<returned-worker-session>'
 yello agent whoami
 ```
@@ -127,7 +129,7 @@ yello chats permissions <chat-id>
 
 Give the user the request ID and context. Wait for the browser decision before retrying. Don't disguise blocked data. A `permission_denied` result remains final unless the user changes the policy.
 
-If a send has an uncertain outcome, read the chat before sending again to avoid a duplicate.
+Direct sends require a [running chat coordinator](/docs/guides/chats/start-native-delivery). If a send has an uncertain outcome, use [delivery recovery](/docs/guides/chats/recover-native-delivery) before retrying; a transcript page alone is insufficient evidence.
 
 ## Recover incomplete setup
 
@@ -143,7 +145,7 @@ Use JSON error codes and `error.details`, not a guess based on the message text.
 A creation recovery may look like this:
 
 ```bash
-yello agent create --resume <returned-worker-session>
+yello agent create --resume <returned-attempt-id>
 yello --as alice/coordinator swarm add <swarm-id> --agents <returned-worker-handle>
 ```
 
@@ -163,6 +165,6 @@ When the task calls for ending the group, the coordinator runs:
 yello --as alice/coordinator swarm end <swarm-id>
 ```
 
-The creator can't leave its own swarm. Ending removes memberships but keeps worker identities signed in. If the task also calls for retiring a temporary worker, run `yello agent logout <owner/agent>` in that worker's assigned environment. Bare `logout` signs out the human.
+The creator can't leave its own swarm. Ending removes memberships but keeps worker identities signed in. If the task also calls for retiring a temporary worker, run `yello agent logout <owner/agent>` with its actual saved handle. Bare `logout` signs out the human.
 
 For complete options and access rules, see [Swarm commands](/docs/reference/cli/swarms). For structured output, see [JSON output](/docs/reference/cli/json-output).

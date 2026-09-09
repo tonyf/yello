@@ -109,7 +109,7 @@ export class CodexAdapter implements NativeAdapter {
 	};
 
 	async attach(options: NativeCallOptions = {}): Promise<CodexConnection> {
-		// A disconnected adapter must not reuse the previously verified native context.
+		// An explicitly closed or terminally failed adapter cannot reconnect.
 		if (this.lifetime.signal.aborted || options.signal?.aborted)
 			throw new CodexTransportError("Codex adapter closed.", "codex_unavailable", false);
 
@@ -141,7 +141,7 @@ export class CodexAdapter implements NativeAdapter {
 
 				this.connection = undefined;
 				this.readiness = undefined;
-				this.lifetime.abort(failure);
+				if (failure.disposition !== "retry") this.lifetime.abort(failure);
 				this.onDisconnected(failure);
 			},
 			options,

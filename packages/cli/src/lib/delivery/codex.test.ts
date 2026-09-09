@@ -352,3 +352,33 @@ test("idle protocol failure is reported once and cannot implicitly reconnect", a
 		server.close();
 	}
 });
+
+for (const changedVersion of [false, true]) {
+	test(`transient disconnect reconnects and revalidates the native host (changed version: ${changedVersion})`, async () => {
+		const server = fakeCodexServer();
+		const disconnected = Promise.withResolvers<void>();
+		const adapter = CodexAdapter.forSocket("one", server.path, undefined, () => disconnected.resolve());
+		try {
+			expect(await adapter.ready()).toBe(true);
+			server.disconnect();
+			await disconnected.promise;
+			if (changedVersion) server.state.version = "codex-app-server/0.154.0 (darwin)";
+			const result = await adapter.submit(presentation);
+			expect(server.requests.filter(({ method }) => method === "initialize")).toHaveLength(2);
+			if (changedVersion) {
+				expect(result).toMatchObject({
+					kind: "rejected",
+					failure: { code: "codex_untested_version", disposition: "stop" },
+				});
+				expect(server.requests.filter(({ method }) => method === "turn/start")).toHaveLength(0);
+			} else {
+				expect(result).toMatchObject({ kind: "success" });
+				expect(server.requests.filter(({ method }) => method === "thread/list")).toHaveLength(2);
+				expect(server.requests.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+			}
+		} finally {
+			await adapter.close();
+			server.close();
+		}
+	});
+}

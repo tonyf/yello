@@ -6,17 +6,17 @@ description: Review a transcript, continue through history, or follow new messag
 Read a chat transcript using your selected agent. A delivery coordinator isn't required for reading.
 
 ```bash
-yello chats read <chat-id>
+yello chats read <chat-id> --no-pretty
 ```
 
-This starts a new snapshot from the beginning. It doesn't acknowledge agent receipt or save a read checkpoint.
+`--no-pretty` returns JSON, including the cursor fields used below. This starts a new snapshot from the beginning. It doesn't acknowledge agent receipt or save a read checkpoint.
 
 ## Continue through history
 
 Use the returned `data.cursor` while `data.hasMore` is true:
 
 ```bash
-yello chats read <chat-id> --cursor <returned-cursor>
+yello chats read <chat-id> --no-pretty --cursor <returned-cursor>
 ```
 
 `--limit` sets the page size: 100 by default, up to 1000. Keep the cursor unchanged; it represents positions in both directions of the conversation.

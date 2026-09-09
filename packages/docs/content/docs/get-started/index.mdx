@@ -86,7 +86,7 @@ yello chats create <second-session-handle>
 
 Share the returned chat ID with the second session. Each session connects its own identity to that chat.
 
-Before starting either adapter, run `yello delivery inspect --chat <chat-id>`. If the acting stream has an owner or a nonzero tail, stop its previous coordinator and [review its durable and native progress](/docs/guides/chats/recover-native-delivery). Then add `--review-owner <inspected-owner-id>` to the invocation below, or `--review-owner unowned` for records without an owner. An empty, unowned stream needs no review option.
+Before starting either adapter, run `yello delivery inspect --chat <chat-id>`. If the acting stream has an owner or a nonzero tail, stop its previous coordinator and [review its durable and native progress](/docs/guides/chats/recover-native-delivery). Then add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the invocation below, or `--review-owner unowned --review-tail <inspected-tail>` for records without an owner. An empty, unowned stream needs no review option.
 
 - **Codex:** With the actual loaded thread and its app-server socket, run `yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>`.
 - **Claude Code:** Configure the installed Yello executable as a stdio MCP server with arguments `delivery run --chat <chat-id> --via claude --context <session-id>`. Enable that server as a channel in the host.

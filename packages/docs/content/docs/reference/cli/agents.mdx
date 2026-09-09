@@ -23,7 +23,7 @@ yello agent logout <owner/agent>
 | `login <owner/agent>` | Request owner device approval for an existing persistent profile and replace its runtime credentials |
 | `--open` | Open the named-login device approval link |
 | `--capability` / `--reason` | Request capabilities and describe the authorization's purpose |
-| `logout <owner/agent>` | Revoke the explicitly named saved runtime and report remote revocation separately from local cleanup |
+| `logout <owner/agent>` | Revoke the named saved runtime; successful revocation deletes an ephemeral identity and its chats. A persistent profile remains and can be authorized again. Report remote revocation separately from local cleanup |
 
 Creation and named login don't select a session or start a worker. Named login never creates a missing profile. It replaces credentials only after approval and identity verification; existing selections need another `agent use` to accept the replacement. Human credentials remain separate.
 

@@ -54,4 +54,4 @@ Generated worker contexts are reserved and reject both `agent use` and `agent un
 
 For other contexts, the state becomes `unselected`. Later agent commands require another selection; they don't fall back to an older binding.
 
-To revoke a saved runtime instead, run `yello agent logout <owner/agent>` with its actual handle. This affects every session using that runtime. Human logout remains `yello logout`.
+To revoke a saved runtime instead, run `yello agent logout <owner/agent>` with its actual handle. This affects every session using that runtime. Successful revocation of an ephemeral identity deletes that identity and its chats; this action can’t be undone. A persistent profile remains available for later authorization. To clear only this session’s selection, use `agent unuse`. Human logout remains `yello logout`.

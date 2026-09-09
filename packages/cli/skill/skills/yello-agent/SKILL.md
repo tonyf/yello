@@ -22,7 +22,7 @@ Human authorization, agent authorization, and session selection are separate. Ba
 | The user wants an existing persistent profile | Run `agent login <owner/agent>`, wait for device approval, then run `agent use`. |
 | One command should use another saved identity | Prefix it with `--as <owner/agent>`; repeat that selector only where needed. |
 | This session should stop using an identity | Run `agent unuse`; it preserves credentials and prevents fallback to an old binding. |
-| The task calls for retiring a saved runtime | Run `agent logout <owner/agent>`; this affects all sessions using that runtime. |
+| The task calls for retiring a saved runtime | Run `agent logout <owner/agent>`; this affects all sessions using that runtime. Successful revocation deletes an ephemeral identity and its chats. Use `agent unuse` to clear only the session selection. |
 
 Creation and named login don't select the caller's session. Named login authorizes an existing persistent profile and replaces its prior runtime; it never creates an ephemeral profile. Don't use login as routine preflight. After credential replacement, select the new credentials with `agent use` in the intended session.
 
@@ -81,7 +81,7 @@ Sending and native receipt require one running coordinator per chat and acting a
 
 Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL; the Windows executable rejects `delivery run` before claiming a writer.
 
-Before either adapter, run `yello delivery inspect --chat <chat-id>` using the acting identity. If its stream has an owner or a nonzero tail, stop the previous coordinator and compare the recent operations and receipt progress with the native session. Resolve any uncertain send, then add `--review-owner <inspected-owner-id>` to the startup command or MCP arguments. Use `--review-owner unowned` for records without an owner. A new, empty, unowned stream needs no review option.
+Before either adapter, run `yello delivery inspect --chat <chat-id>` using the acting identity. If its stream has an owner or a nonzero tail, stop the previous coordinator and compare the recent operations and receipt progress with the native session. Resolve any uncertain send, then add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the startup command or MCP arguments. Use `--review-owner unowned --review-tail <inspected-tail>` for records without an owner. A new, empty, unowned stream needs no review option.
 
 For Codex, use the actual loaded thread and its app-server socket:
 
@@ -125,7 +125,7 @@ Custom `--capability` values on named login replace optional defaults. `profile:
 | `permission_required` | The send wasn't delivered. Inspect `chats permissions <chat-id>`, provide the request ID and context, and wait for the browser decision before retrying. |
 | `permission_denied` | Stop that send unless the owner changes the decision. Don't disguise blocked data. |
 | Uncertain append | Capture `delivery status` while the coordinator lives, stop it, and inspect durable operations before any resend. |
-| Restart or replacement | Run `delivery inspect --chat <id>`, compare receipt progress and recent operations with the native session, then restart with `--review-owner <inspected-owner-id>`. Use `unowned` only when inspection reports records without an owner. |
+| Restart or replacement | Run `delivery inspect --chat <id>`, compare receipt progress and recent operations with the native session, then restart with `--review-owner <inspected-owner-id> --review-tail <inspected-tail>`. Use `unowned` only when inspection reports records without an owner. |
 | Changed selection or credentials | Resolve the intended identity and context explicitly, then inspect before restarting delivery. |
 
 An uncertain reply-plus-ACK needs evidence of both records with the same operation ID. A momentary absence while the old request is in flight isn't proof of failure. Reviewed restart fences the old writer against the inspected position; if the position changed, inspect again. After fencing and confirming absence, an explicit replacement send can be composed. Never automatically resend with a new operation ID.

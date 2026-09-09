@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { requireNativeId } from "../session-context";
+import type { Harness } from "../session-types";
 import { CLI_DISTRIBUTION } from "../version";
 import { configDirectory } from "./database";
 import type { Journal } from "./journal";
@@ -24,6 +25,12 @@ export function cliInvocation(): [string, ...string[]] {
 
 export function shellQuote(value: string) {
 	return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** The harness may start without the installing shell's environment, so the journal directory is pinned. */
+export function hookCommand(harness: Harness) {
+	const invocation = [...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ");
+	return `YELLO_CONFIG_DIR=${shellQuote(resolve(configDirectory()))} exec ${invocation} # yello-native:${harness}`;
 }
 
 /** Call with current eligibility facts, without yielding. The worker acquires its own lifetime lock. */

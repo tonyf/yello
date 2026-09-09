@@ -342,9 +342,9 @@ Standalone scripts have one assignment per `YELLO_AGENT_SESSION` key.
 Use distinct keys or config directories per server.
 
 Hooks, workers, and channels read the persisted server URL.
-The harness does not need `YELLO_SERVER_URL`. Claude's MCP configuration pins only `YELLO_CONFIG_DIR`.
-A hook installed from source embeds that worktree's `bun <path>/src/index.ts` command.
-After switching worktrees, `agent status` reports `needs_setup` when the installed command differs.
+The harness does not need `YELLO_SERVER_URL`. Installed hooks and Claude's MCP configuration pin `YELLO_CONFIG_DIR`.
+A hook installed from source embeds that worktree's `bun <path>/src/index.ts` command and the config directory.
+After switching worktrees or config directories, `agent status` reports `needs_setup` when the installed command differs.
 Run `hook install` again from the active worktree.
 `delivery status` lists receivers for every server in the config directory.
 `delivery reset` discards all of them.

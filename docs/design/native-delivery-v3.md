@@ -1017,7 +1017,10 @@ The `failure.chatId` from §19.1 tells the operator which chat to name.
   every other key and group is preserved semantically (JSON re-serialized, two-space indent).
 - Append one group per event: Codex `SessionStart, SubagentStart, SubagentStop, UserPromptSubmit,
   Stop`; Claude `SessionStart, SubagentStart, UserPromptSubmit, Stop`; handler `{ "type": "command",
-  "command": "exec <cli> hook run --harness <h> # yello-native:<h>", "timeout": 10 }`.
+  "command": "YELLO_CONFIG_DIR=<dir> exec <cli> hook run --harness <h> # yello-native:<h>", "timeout":
+  10 }` where `<dir>` is the resolved config directory, shell-quoted: the harness may start without the
+  installing shell's environment, and a hook that reached the default journal would start Codex
+  workers against it and record Claude bindings where the channel never looks.
 - Write: temp file (`wx`, 0600) in the target directory, then rename. Concurrent-edit detection is
   best effort: the original content digest is re-checked immediately before rename and a difference
   aborts with `native_config_changed`.
@@ -1261,8 +1264,8 @@ production assignment and the environment picked between them silently.
 | `bun run dev -- agent use alice/dev`, then a packaged `yello chats list` in the same session | The second command used the yello.sh assignment if one existed, else was unassigned | `server_mismatch`: the context is assigned on the dev origin. Re-run with `YELLO_SERVER_URL=<dev origin>` (the `dev` script does this) or `agent use` to move the context |
 | Moving one Codex or Claude session between worktrees (different Portless origins) | Silent switch between per-server assignments | `server_mismatch` until `agent use` moves the context, which is an identity transition: the old receiver keeps its journal, must have no offered head, and its worker is stopped |
 | Working against two servers from one session at once | Supported implicitly | Use two config directories: `YELLO_CONFIG_DIR=~/.config/yello-dev bun run dev -- …` keeps its own credentials, journal, and assignment. Recovery commands already print `YELLO_SERVER_URL` and `YELLO_CONFIG_DIR` together |
-| Hook and channel processes | Looked up the assignment for the hook process's own `YELLO_SERVER_URL`, which the harness does not set, so dev assignments were invisible to hooks | Hooks, workers, and the channel read the server URL from the assignment. `YELLO_SERVER_URL` is not needed in the harness environment; the Claude MCP config pins `YELLO_CONFIG_DIR` only |
-| `hook install` from a worktree | Same | The installed command embeds that worktree's `bun <path>/src/index.ts`. After switching worktrees, `agent status` shows `needs_setup` because `hooksInstalled` compares the command string to the running CLI; re-run `hook install` from the active worktree |
+| Hook and channel processes | Looked up the assignment for the hook process's own `YELLO_SERVER_URL`, which the harness does not set, so dev assignments were invisible to hooks | Hooks, workers, and the channel read the server URL from the assignment. `YELLO_SERVER_URL` is not needed in the harness environment; the installed hook commands and the Claude MCP config pin `YELLO_CONFIG_DIR` |
+| `hook install` from a worktree | Same | The installed command embeds that worktree's `bun <path>/src/index.ts` and the config directory. After switching worktrees or config directories, `agent status` shows `needs_setup` because `hooksInstalled` compares the command string to the running CLI; re-run `hook install` from the active worktree |
 | `delivery status`, `delivery reset` | Per server | Journal-wide for the config directory: status lists receivers of every server; reset discards all of them |
 | Standalone scripts (`YELLO_AGENT_SESSION`) | Per server | One assignment per key; use distinct keys or config directories per server |
 

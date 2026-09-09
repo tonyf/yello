@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { MAX_NATIVE_SYMLINK_HOPS, NATIVE_HOOK_TIMEOUT_SECONDS } from "./delivery/constants";
 import { configDirectory } from "./delivery/database";
 import { HookConfiguration, HookLocations } from "./delivery/schemas";
-import { cliInvocation, shellQuote } from "./delivery/setup";
+import { hookCommand } from "./delivery/setup";
 import { CliError } from "./json-output";
 import type { Harness } from "./session-types";
 
@@ -40,7 +40,7 @@ export function installHooks(harness: Harness, config?: string) {
 		harness === "codex"
 			? ["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "Stop"]
 			: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"];
-	const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")}${suffix}`;
+	const command = hookCommand(harness);
 	for (const event of events) {
 		hooks[event] ??= [];
 		hooks[event].push({ hooks: [{ type: "command", command, timeout: NATIVE_HOOK_TIMEOUT_SECONDS }] });

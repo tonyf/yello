@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { MAX_NATIVE_SYMLINK_HOPS } from "./delivery/constants";
 import { lifecycleFixture } from "./delivery/fixtures/lifecycle";
 import { cliInvocation, shellQuote } from "./delivery/setup";
@@ -45,7 +45,7 @@ for (const harness of ["codex", "claude"] as const) {
 				? ["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "Stop"]
 				: ["SessionStart", "SubagentStart", "UserPromptSubmit", "Stop"];
 		expect(result.events).toEqual(events);
-		const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")} # yello-native:${harness}`;
+		const command = `YELLO_CONFIG_DIR=${shellQuote(resolve(f.configDir))} exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")} # yello-native:${harness}`;
 		for (const event of events)
 			expect(config.hooks[event].at(-1)).toEqual({ hooks: [{ type: "command", command, timeout: 10 }] });
 		expect(Object.keys(config).sort()).toEqual(["custom", "hooks"]);

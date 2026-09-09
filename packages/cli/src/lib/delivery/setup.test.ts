@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import * as childProcess from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { deadline, selected } from "./fixtures/journal";
 import { authorize, lifecycleFixture } from "./fixtures/lifecycle";
 import { until } from "./fixtures/runtime";
@@ -127,7 +127,7 @@ test("read-only hook evidence requires every exact current-CLI handler and honor
 	const f = lifecycleFixture();
 	const configPath = join(f.configDir, "custom-hooks.json");
 	writeFileSync(join(f.configDir, "delivery", "hooks.json"), JSON.stringify({ codex: { configPath } }));
-	const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", "codex"].map(shellQuote).join(" ")} # yello-native:codex`;
+	const command = `YELLO_CONFIG_DIR=${shellQuote(resolve(f.configDir))} exec ${[...cliInvocation(), "hook", "run", "--harness", "codex"].map(shellQuote).join(" ")} # yello-native:codex`;
 	const hooks = Object.fromEntries(
 		["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "Stop"].map((event) => [
 			event,

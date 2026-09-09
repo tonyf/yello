@@ -11,7 +11,7 @@ import { configDirectory, DeliveryDatabase } from "./database";
 import { Journal } from "./journal";
 import { processOutcome } from "./process-identity";
 import { HookConfiguration, HookLocations } from "./schemas";
-import { cliInvocation, shellQuote } from "./setup";
+import { hookCommand } from "./setup";
 import type { ReceiverStatus, ReceiverView } from "./types";
 
 export type StatusInput = ReturnType<Journal["statusInputs"]>[number];
@@ -36,7 +36,7 @@ export function hooksStatus(harness: Harness): ReceiverView["hooks"] {
 	}
 	try {
 		const config = HookConfiguration.parse(JSON.parse(readFileSync(configPath, "utf8")));
-		const command = `exec ${[...cliInvocation(), "hook", "run", "--harness", harness].map(shellQuote).join(" ")} # yello-native:${harness}`;
+		const command = hookCommand(harness);
 		const events =
 			harness === "codex"
 				? ["SessionStart", "SubagentStart", "SubagentStop", "UserPromptSubmit", "Stop"]

@@ -3020,6 +3020,27 @@ test("agent logout pauses every automatic assignment of the runtime before revok
 		expect(use.exitCode, use.stderr).toBe(0);
 		expect(JSON.parse(use.stdout).data.assignment.preference).toBe("auto");
 	}
+	const { DeliveryDatabase } = await import("@/lib/delivery/database");
+	const { processIdentity } = await import("@/lib/delivery/process-identity");
+	const { SESSION_COMMAND_BUDGET_MS } = await import("@/lib/delivery/constants");
+	const database = DeliveryDatabase.open({ mode: "write", configDir });
+	const receiverId = JSON.parse((await runCli(["agent", "status"], env)).stdout).data.receiver.id;
+	database.transaction(performance.now() + SESSION_COMMAND_BUDGET_MS, (tx) =>
+		tx.run(
+			"INSERT INTO reply_lock VALUES (?,?,?,?,?,?)",
+			receiverId,
+			"batch",
+			"owner",
+			process.pid,
+			processIdentity(process.pid),
+			Date.now(),
+		),
+	);
+	const blocked = await runCli(["--as", "alice/test-agent", "logout"], { ...env, CODEX_THREAD_ID: "unrelated" });
+	expect(blocked.exitCode).toBe(1);
+	expect(JSON.parse(blocked.stderr).error.code).toBe("reply_in_progress");
+	database.transaction(performance.now() + SESSION_COMMAND_BUDGET_MS, (tx) => tx.run("DELETE FROM reply_lock"));
+	database.close();
 	const logout = await runCli(["--as", "alice/test-agent", "logout"], { ...env, CODEX_THREAD_ID: "unrelated" });
 	expect(logout.exitCode, logout.stderr).toBe(0);
 	expect(JSON.parse(logout.stdout).data.loggedOut).toBe(true);

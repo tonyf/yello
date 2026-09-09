@@ -926,7 +926,9 @@ assignment takes precedence over a completed provisioning record for the same se
 `logout --agent`, with or without `--as`, first pauses every assignment on that server whose runtime
 is the one being revoked and whose preference is `auto`, in any context (§11, the same transition as
 `delivery disable`), because a live stream and a verified native connection never re-read the deleted
-local credentials; the pauses quiesce the owners before revocation.
+local credentials; the pauses quiesce the owners before revocation. Pausing keeps an in-flight
+`reply_lock` valid, so revocation then waits for live reply locks on those receivers within the
+command budget and fails with `reply_in_progress` if one remains.
 
 ## 15. Model actions
 

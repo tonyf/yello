@@ -1,14 +1,15 @@
 import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
 import { cancelProvisioning } from "@/lib/assigned-agent";
-import { SESSION_COMMAND_BUDGET_MS } from "@/lib/delivery/constants";
+import { SESSION_COMMAND_BUDGET_MS, TICK_BUSY_MS, TICK_IDLE_MS } from "@/lib/delivery/constants";
 import { DeliveryDatabase } from "@/lib/delivery/database";
 import { Journal } from "@/lib/delivery/journal";
+import { processOutcome } from "@/lib/delivery/process-identity";
 import { dim, green } from "@/lib/format";
 import { createHumanAuthClient } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { resolveAgentTarget } from "@/lib/identity";
-import { printDocument, success } from "@/lib/json-output";
+import { CliError, printDocument, success } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import { assignedAuthTarget } from "@/lib/session-auth";
 import { changeReceiverPreference } from "@/lib/session-service";
@@ -164,6 +165,30 @@ async function pauseAutomaticReceivers(serverUrl: string, runtimeId: string): Pr
 		database.close();
 	}
 	for (const { receiverId, contextKey } of automatic) await changeReceiverPreference(receiverId, "paused", contextKey);
+
+	// Pausing keeps in-flight replies valid, so revocation waits for their locks within the command
+	// budget; each poll reads under its own short bound.
+	const deadline = performance.now() + SESSION_COMMAND_BUDGET_MS;
+	while (automatic.length > 0) {
+		if (performance.now() >= deadline)
+			throw new CliError("A reply is still in progress for this runtime.", "reply_in_progress");
+		const reads = DeliveryDatabase.open({ mode: "read" });
+		let inFlight = false;
+		try {
+			const journal = new Journal(reads);
+			inFlight = automatic.some(({ receiverId }) =>
+				journal
+					.statusInputs(performance.now() + TICK_IDLE_MS, { receiverId })
+					.some(({ replyLocks }) =>
+						replyLocks.some((lock) => processOutcome(lock.pid, lock.process_start) !== "dead"),
+					),
+			);
+		} finally {
+			reads.close();
+		}
+		if (!inFlight) return;
+		await Bun.sleep(TICK_BUSY_MS);
+	}
 }
 
 function printAgentLogout(remoteRevocation: RemoteRevocation): void {

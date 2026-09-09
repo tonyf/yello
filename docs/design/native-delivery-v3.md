@@ -605,7 +605,10 @@ server; a resulting attributable `source_gap` triggers the same reconciliation.
 
 1. Resolve context. Explicit contexts default to `--receive manual`, reject any other preference
    (`receiver_manual`), and never get a receiver, endpoint, route, baseline, or owner.
-2. Load credentials for the handle on the current server URL (`unknown_identity`).
+2. Acquire the identity's login lease (§14, the lease `login --agent` and `logout --agent` hold;
+   contention is `login_in_progress`) for the rest of the command, then load credentials for the
+   handle on the current server URL (`unknown_identity`). The lease keeps a concurrent login or logout
+   from replacing or revoking the runtime between this check and the finalized assignment.
 3. Target: `{serverUrl, identityId, runtimeId, handle, preference: --receive ?? current ?? auto
    (manual for explicit contexts), endpoint, replay}`. Codex endpoint `socketPath`: `--socket`, else the persisted one, else the
    default `$CODEX_HOME/app-server-control/app-server-control.sock` if it exists (**Empirical** path),

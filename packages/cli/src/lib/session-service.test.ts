@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { acquireLoginLease } from "./agent-storage";
 import { changeChatRoute } from "./chat-routing";
 import { CATCH_UP_STOP_MAX_MS, TRANSITION_STALE_MS } from "./delivery/constants";
 import { fakeYelloApi } from "./delivery/fixtures/fake-yello-api";
@@ -248,6 +249,17 @@ test("Claude use writes config pinned only to YELLO_CONFIG_DIR", async () => {
 	const config = JSON.parse(readFileSync(join(f.configDir, "delivery", "claude", "one.json"), "utf8"));
 	expect(config.mcpServers.yello.env).toEqual({ YELLO_CONFIG_DIR: f.configDir });
 	expect(config.mcpServers.yello.args.slice(-2)).toEqual(["hook", "channel"]);
+});
+
+test("agent use holds the identity's login lease and releases it on every path", async () => {
+	const f = lifecycleFixture();
+	await authorize(f.storage);
+	const release = acquireLoginLease("identity:owner/agent", f.serverUrl);
+	await expect(selectSession("owner/agent")).rejects.toMatchObject({ code: "login_in_progress" });
+	release();
+	await expect(selectSession("missing/agent")).rejects.toMatchObject({ code: "unknown_identity" });
+	expect((await selectSession("owner/agent", { receive: "paused" })).assignment?.handle).toBe("owner/agent");
+	acquireLoginLease("identity:owner/agent", f.serverUrl)();
 });
 
 test("no-difference reselection restores a missing Claude channel configuration", async () => {

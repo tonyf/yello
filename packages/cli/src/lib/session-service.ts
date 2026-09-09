@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { FileAgentStorage } from "./agent-storage";
+import { acquireLoginLease, FileAgentStorage } from "./agent-storage";
 import { DeliveryClient } from "./delivery/client";
 import { CATCH_UP_STOP_MAX_MS, SESSION_COMMAND_BUDGET_MS } from "./delivery/constants";
 import { DeliveryDatabase } from "./delivery/database";
@@ -81,14 +81,18 @@ export async function selectSession(
 
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const selected = storage.getIdentity(parseAgentHandle(handle).handle, serverUrl);
-	// Only credentials authorized on the requested origin can become the target.
-	if (!selected?.profileId || !(await storage.getAgentConnection(selected.agentId)))
-		throw new CliError(`No authorized credentials are saved for ${handle} on ${serverUrl}.`, "unknown_identity");
-
+	const { handle: identity } = parseAgentHandle(handle);
+	// The identity's login lease keeps login and logout from replacing or revoking the runtime between
+	// this credential check and the finalized assignment.
+	const releaseLease = acquireLoginLease(`identity:${identity}`, serverUrl);
 	const database = DeliveryDatabase.open({ mode: "write" });
 	const deadline = performance.now() + SESSION_COMMAND_BUDGET_MS;
 	try {
+		const selected = storage.getIdentity(identity, serverUrl);
+		// Only credentials authorized on the requested origin can become the target.
+		if (!selected?.profileId || !(await storage.getAgentConnection(selected.agentId)))
+			throw new CliError(`No authorized credentials are saved for ${handle} on ${serverUrl}.`, "unknown_identity");
+
 		const journal = new Journal(database);
 		const current = recoverTransition(journal, context.key, deadline);
 		const previous = current?.receiver_id ? journal.receiver(current.receiver_id, deadline) : undefined;
@@ -131,6 +135,7 @@ export async function selectSession(
 		return view;
 	} finally {
 		database.close();
+		releaseLease();
 	}
 }
 

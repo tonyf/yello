@@ -14,6 +14,13 @@ export const organization = feature({
 	type: "boolean",
 });
 
+export const seats = feature({
+	id: BILLING_FEATURE_IDS.seats,
+	name: "Seats",
+	type: "metered",
+	consumable: false,
+});
+
 export const free = plan({
 	id: BILLING_PLANS.free.id,
 	name: BILLING_PLANS.free.name,
@@ -31,12 +38,20 @@ export const standard = plan({
 export const org = plan({
 	id: BILLING_PLANS.org.id,
 	name: BILLING_PLANS.org.name,
-	// Placeholder amount; final org pricing is TBD.
-	price: { amount: BILLING_PLANS.org.monthlyPrice, interval: "month" },
-	items: [item({ featureId: agents.id, unlimited: true }), item({ featureId: organization.id })],
+	// The base covers the minimum seats; prepaid pricing charges only for seats above it.
+	price: { amount: BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats, interval: "month" },
+	items: [
+		item({ featureId: agents.id, unlimited: true }),
+		item({ featureId: organization.id }),
+		item({
+			featureId: seats.id,
+			included: BILLING_PLANS.org.minimumSeats,
+			price: { amount: BILLING_PLANS.org.monthlyPrice, interval: "month", billingMethod: "prepaid" },
+		}),
+	],
 });
 
 export default {
-	features: [agents, organization],
+	features: [agents, organization, seats],
 	plans: [free, standard, org],
 };

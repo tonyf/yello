@@ -81,7 +81,7 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 
 		const first = await runInstaller(home, baseUrl, "--quiet");
 		expect(first.exitCode).toBe(0);
-		expect(first.stderr).toContain("not code-signed or notarized");
+		expect(first.stderr).not.toContain("not code-signed or notarized");
 		const second = await runInstaller(home, baseUrl, "--quiet", "--print-version");
 		expect(second).toMatchObject({ exitCode: 0, stdout: `${version}\n` });
 		const profile = readFileSync(join(home, ".profile"), "utf8");

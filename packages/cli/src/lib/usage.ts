@@ -31,7 +31,7 @@ export type HelpContext = {
 const ROOT_CLUSTERS = [
 	["login", "logout", "whoami"],
 	["profile", "connections", "chats"],
-	["skill", "update"],
+	["onboard", "skill", "update"],
 ];
 
 const COMMON_FLAGS = new Set(["help", "version"]);

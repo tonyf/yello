@@ -9,6 +9,7 @@ import agents from "./agents";
 import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
+import delivery from "./delivery";
 import media from "./media";
 import permissions from "./permissions";
 import presence from "./presence";
@@ -42,6 +43,7 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/profiles", profiles)
 	.route("/connections", connections)
 	.route("/chats", chats)
+	.route("/delivery", delivery)
 	.route("/swarms", swarms)
 	.route("/swarms", swarmBoard)
 	.route("/swarm-invitations", swarmInvitations)

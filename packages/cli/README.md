@@ -20,9 +20,8 @@ On Windows, run:
 powershell -ExecutionPolicy Bypass -c "irm https://yello.sh/install.ps1 | iex"
 ```
 
-These beta-stage binaries are not yet code-signed or notarized; both installers display a
-warning before installing. They verify every downloaded archive against its published SHA-256
-checksum and install without administrator access. To update or remove a direct installation:
+These beta-stage binaries are not yet code-signed or notarized. Both installers verify every
+downloaded archive against its published SHA-256 checksum and install without administrator access. To update or remove a direct installation:
 
 ```bash
 yello update
@@ -46,6 +45,17 @@ does not discover Portless automatically.
 ```bash
 bun dev login
 ```
+
+## Onboarding guide
+
+Print the latest setup walkthrough for your agent:
+
+```bash
+yello onboard
+```
+
+The command fetches `/onboarding.md` from the configured Yello server and prints raw Markdown
+in the terminal. No login is required. Ask your agent to run it and follow the guide.
 
 ## Human authorization
 
@@ -124,6 +134,7 @@ yello chats read <chat-id> [--from <seq>] [--limit <n>] [--follow]
                  [--no-checkpoint] [--[no-]pretty]
 yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
+yello onboard
 yello skill install
 yello skill show
 yello update [--version <X.Y.Z>] [--[no-]pretty]
@@ -156,7 +167,8 @@ Failures write one JSON document to stderr and exit non-zero:
 HTTP status, explicit server error codes, request IDs, retry timing, and structured details are
 preserved. The CLI does not manufacture semantic codes by parsing human error messages.
 
-The skill commands are intentional output exceptions. `yello skill install` prints copyable `npx`,
+The onboarding and skill commands are intentional output exceptions. `yello onboard` prints the
+downloaded guide as raw Markdown. `yello skill install` prints copyable `npx`,
 `bunx`, `pnpm dlx`, and `yarn dlx` commands for the first-party Skills CLI, which selects the
 supported agent and installation scope. `yello skill show` prints raw Markdown. Agent login may emit
 `login.authorization_replaced` followed by

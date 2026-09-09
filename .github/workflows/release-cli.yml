@@ -267,6 +267,15 @@ jobs:
           done
           (cd release && sha256sum --check SHA256SUMS)
 
+      - name: Build npm bundle and upload CLI Sentry artifacts
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT_CLI: ${{ vars.SENTRY_PROJECT_CLI }}
+        run: |
+          bun run --cwd packages/cli build:npm
+          bun .github/scripts/upload-sentry-artifacts.ts cli
+
       - name: Publish immutable release files
         shell: bash
         run: |

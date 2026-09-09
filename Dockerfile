@@ -11,14 +11,19 @@ WORKDIR /app
 # VITE_ variable the bundle reads must be threaded through here.
 ARG VITE_SERVER_URL
 ARG VITE_SIGNUP_INVITE_REQUIRED
+ARG VITE_APP_VERSION
+ARG RAILWAY_GIT_COMMIT_SHA
 ENV VITE_SERVER_URL=$VITE_SERVER_URL \
-	VITE_SIGNUP_INVITE_REQUIRED=$VITE_SIGNUP_INVITE_REQUIRED
+	VITE_SIGNUP_INVITE_REQUIRED=$VITE_SIGNUP_INVITE_REQUIRED \
+	VITE_APP_VERSION=${VITE_APP_VERSION:-$RAILWAY_GIT_COMMIT_SHA}
 
 COPY package.json bun.lock .bun-version ./
 COPY packages ./packages
 
 RUN bun install --ignore-scripts --frozen-lockfile
 RUN bun run --cwd packages/web build
+# CI uploads maps from its matching web build. Do not serve source files publicly.
+RUN find packages/web/dist -name '*.map' -delete
 RUN bun run --cwd packages/docs build
 
 USER bun

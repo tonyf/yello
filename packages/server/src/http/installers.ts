@@ -7,18 +7,22 @@ import type { AppEnv } from "./types";
 const INSTALLER_ROOT = fileURLToPath(new URL("../../../web/public/", import.meta.url));
 
 export function createInstallerRoutes(installerRoot = INSTALLER_ROOT) {
-	return new Hono<AppEnv>({ strict: false }).on("GET", ["/install.sh", "/install.ps1"], async (c) => {
-		const name = c.req.path.endsWith("install.ps1") ? "install.ps1" : "install.sh";
-		try {
-			const script = await readFile(join(installerRoot, name), "utf8");
-			c.header("Content-Type", "text/plain; charset=utf-8");
-			c.header("Cache-Control", "no-cache");
-			return c.body(script);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return c.notFound();
-			throw error;
-		}
-	});
+	return new Hono<AppEnv>({ strict: false }).on(
+		"GET",
+		["/install.sh", "/install.ps1", "/onboarding.md"],
+		async (c) => {
+			const name = c.req.path.replace(/\/$/, "").slice(1);
+			try {
+				const script = await readFile(join(installerRoot, name), "utf8");
+				c.header("Content-Type", "text/plain; charset=utf-8");
+				c.header("Cache-Control", "no-cache");
+				return c.body(script);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return c.notFound();
+				throw error;
+			}
+		},
+	);
 }
 
 export const installerRoutes = createInstallerRoutes();

@@ -29,6 +29,10 @@
 		"./username": {
 			"types": "./src/protocol/username.ts",
 			"default": "./src/protocol/username.ts"
+		},
+		"./delivery-protocol": {
+			"types": "./src/protocol/delivery.ts",
+			"default": "./src/protocol/delivery.ts"
 		}
 	},
 	"scripts": {
@@ -44,7 +48,7 @@
 		"lint": "bunx --bun @biomejs/biome lint src",
 		"test": "vitest run",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
-		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts",
+		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts src/features/organization-seats.postgres.test.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
@@ -57,8 +61,8 @@
 		"@hono/standard-validator": "^0.4.0",
 		"@react-email/components": "^1.0.12",
 		"@s2-dev/streamstore": "^0.22.10",
-		"@sentry/bun": "^10.70.0",
-		"@sentry/hono": "^10.70.0",
+		"@sentry/bun": "^10.73.0",
+		"@sentry/hono": "^10.73.0",
 		"@turbopuffer/turbopuffer": "^1.22.0",
 		"autumn-js": "^1.2.53",
 		"better-auth": "^1.7.1",

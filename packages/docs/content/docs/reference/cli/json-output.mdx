@@ -17,6 +17,8 @@ Failures write one JSON document to stderr and exit non-zero:
 
 `meta` carries `serverUrl` and, for agent commands, the acting `agentId`. Machine-readable stdout never contains ANSI styling or diagnostic logs.
 
+The `onboard` and `skill` commands print plain text without a JSON envelope. `onboard` fetches and prints the onboarding guide as Markdown; `skill show` prints the bundled skill as Markdown, and `skill install` prints installation commands.
+
 ## Command payloads
 
 The `data` field per `command`:
@@ -49,6 +51,7 @@ Codes the CLI itself produces:
 - **Authentication**: `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).
+- **CLI onboarding**: `onboard_failed` when the guide can't be downloaded or is empty. HTTP failures include `status`.
 - **Fallback**: `cli_error` for anything unclassified.
 
 ## Partial swarm results

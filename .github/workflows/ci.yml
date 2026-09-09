@@ -61,16 +61,41 @@ jobs:
       - name: Test publishing and CI installer scripts
         run: |
           python3 .github/scripts/test-publishing.py
+          python3 .github/scripts/test-publish-autumn.py
           python3 .github/scripts/test-install-s2.py
 
       - name: Typecheck
         run: bun run typecheck
 
       - name: Build
+        env:
+          VITE_APP_VERSION: ${{ github.sha }}
+          # Keep these identical to Railway's build variables so uploaded maps match its bundles.
+          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+          VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
         run: bun run build
 
       - name: Build server deployment image
-        run: docker build --tag "yello-ci:${GITHUB_SHA}" .
+        env:
+          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+          VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
+        run: >-
+          docker build --tag "yello-ci:${GITHUB_SHA}"
+          --build-arg "VITE_APP_VERSION=${GITHUB_SHA}"
+          --build-arg VITE_SERVER_URL
+          --build-arg VITE_SIGNUP_INVITE_REQUIRED .
+
+      - name: Upload web and server Sentry artifacts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT_WEB: ${{ vars.SENTRY_PROJECT_WEB }}
+          SENTRY_PROJECT_SERVER: ${{ vars.SENTRY_PROJECT_SERVER }}
+          SENTRY_RELEASE: ${{ github.sha }}
+        run: |
+          bun .github/scripts/upload-sentry-artifacts.ts web
+          bun .github/scripts/upload-sentry-artifacts.ts server
 
       - name: Remove deployment test image
         if: always()

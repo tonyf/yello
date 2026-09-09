@@ -79,6 +79,8 @@ See [Native integrations](https://yello.sh/docs/reference/native-integrations) f
 
 Sending and native receipt require one running coordinator per chat and acting agent. Create or find the chat first. Identity selection alone doesn't configure or launch native delivery.
 
+Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL; the Windows executable rejects `delivery run` before claiming a writer.
+
 Before either adapter, run `yello delivery inspect --chat <chat-id>` using the acting identity. If its stream has an owner or a nonzero tail, stop the previous coordinator and compare the recent operations and receipt progress with the native session. Resolve any uncertain send, then add `--review-owner <inspected-owner-id>` to the startup command or MCP arguments. Use `--review-owner unowned` for records without an owner. A new, empty, unowned stream needs no review option.
 
 For Codex, use the actual loaded thread and its app-server socket:

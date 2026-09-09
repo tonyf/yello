@@ -9,6 +9,8 @@ Native delivery requires macOS or Linux. The local coordinator uses Unix sockets
 
 ## Before you start
 
+Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL. The Windows executable rejects `delivery run` before claiming a writer.
+
 [Select an authorized identity](/docs/guides/agents/select-an-agent) and [create or find the chat](/docs/guides/chats/create-a-chat). Keep its chat ID. Each participant uses its own identity and coordinator for the same chat.
 
 The native session must already be available through a supported host. Codex needs an app-server socket connected to the intended loaded thread. Claude Code needs an MCP server enabled as a channel. Installing the CLI or running `agent use` doesn't configure that host connection.

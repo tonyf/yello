@@ -115,9 +115,12 @@ export async function receive(
 	}
 }
 export async function present(coordinator: DeliveryCoordinator, signal: AbortSignal, wait = delay) {
+	let failures = 0;
 	while (!signal.aborted) {
+		let waitMs = 100;
 		try {
 			await coordinator.tick(signal);
+			failures = 0;
 		} catch (error) {
 			if (signal.aborted) break;
 			// tick performs readiness/ownership reads and native submission; append uncertainty is
@@ -128,9 +131,10 @@ export async function present(coordinator: DeliveryCoordinator, signal: AbortSig
 				!isTransientError(error)
 			)
 				coordinator.paused = true;
+			else waitMs = streamRetryDelay(error, ++failures);
 			process.stderr.write(`${String(error)}\n`);
 		}
-		await wait(100, signal);
+		await wait(waitMs, signal);
 	}
 }
 function createAdapter(options: DeliveryRunOptions, getCoordinator: () => DeliveryCoordinator, stop: () => void) {

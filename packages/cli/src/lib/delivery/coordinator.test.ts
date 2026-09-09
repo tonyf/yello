@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
 	type AppendOperation,
 	newDirectionalLayout,
@@ -8,6 +8,7 @@ import { CliError } from "@/lib/json-output";
 import { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter } from "./offer";
+import { present } from "./runner";
 
 function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
 	const chatId = crypto.randomUUID(),
@@ -308,4 +309,36 @@ test("delayed ACK retries survive later completed batches", async () => {
 	await expect(f.coordinator.ack(first.id, first.handle, "changed")).rejects.toThrow("different reply content");
 	await expect(f.coordinator.ack(first.id, crypto.randomUUID(), "reply 0")).rejects.toThrow("invalid_receipt_handle");
 	expect(f.writes).toHaveLength(3);
+});
+
+test("immediate native readiness failures back off without consuming presentation attempts", async () => {
+	const f = fixture();
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+	let readiness = 0;
+	f.adapter.ready = async () => {
+		if (++readiness <= 8) throw new DeliveryFailure("Overloaded", "-32001", "retry");
+		return true;
+	};
+	const lifetime = new AbortController();
+	const waits: number[] = [];
+	const stderr = spyOn(process.stderr, "write").mockReturnValue(true);
+	try {
+		await present(f.coordinator, lifetime.signal, async (ms) => {
+			waits.push(ms);
+			if (f.native.length) lifetime.abort();
+		});
+	} finally {
+		stderr.mockRestore();
+	}
+	for (let i = 0; i < 8; i++) {
+		const floor = Math.min(30000, 1000 * 2 ** i);
+		expect(waits[i]).toBeGreaterThanOrEqual(floor);
+		expect(waits[i]).toBeLessThan(floor + 500);
+	}
+	expect(waits[8]).toBe(100);
+	expect(f.native).toHaveLength(1);
+	expect(f.coordinator.batch?.attempts).toBe(1);
+	expect(f.coordinator.paused).toBe(false);
+	expect(f.writes).toHaveLength(0);
 });

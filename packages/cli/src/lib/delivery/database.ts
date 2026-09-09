@@ -119,6 +119,15 @@ CREATE INDEX binding_context ON claude_binding(context_key);
 CREATE INDEX continuation_receipt ON continuation(last_receiver_id,last_batch_id);
 `;
 
+// The musl executables run where the glibc soname does not exist; the loader path identifies musl.
+const MUSL_MACHINE = process.arch === "arm64" ? "aarch64" : "x86_64";
+const LIBC_PATH =
+	process.platform === "darwin"
+		? "/usr/lib/libSystem.B.dylib"
+		: existsSync(`/lib/ld-musl-${MUSL_MACHINE}.so.1`)
+			? `libc.musl-${MUSL_MACHINE}.so.1`
+			: "libc.so.6";
+
 // Only this module owns a SQLite handle. Journal table groups receive deadline-bound statements.
 export interface JournalTransaction {
 	get<T>(sql: string, ...bindings: SQLQueryBindings[]): T | null;
@@ -144,6 +153,13 @@ export class DeliveryDatabase {
 	private ensureOpen(deadline: number) {
 		if (this.closed) throw new DeliveryFailure("The delivery journal is closed.", "journal_unavailable", "stop");
 		if (this.initialized) return;
+
+		// Windows has no native delivery, so reads see an absent journal without the POSIX lock.
+		if (this.mode === "read" && process.platform === "win32") {
+			this.initialized = true;
+			this.empty = true;
+			return;
+		}
 		try {
 			this.lockFd = DeliveryDatabase.lock(this.directory, false, deadline);
 			this.initialized = true;
@@ -177,9 +193,7 @@ export class DeliveryDatabase {
 			exclusive ? "stop" : "retry",
 		);
 		if (deadline - performance.now() <= OUTPUT_RESERVE_MS) throw locked;
-		const libc = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
-			flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-		});
+		const libc = dlopen(LIBC_PATH, { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } });
 		let fd: number | null = null;
 		try {
 			mkdirSync(directory, { recursive: true, mode: 0o700 });

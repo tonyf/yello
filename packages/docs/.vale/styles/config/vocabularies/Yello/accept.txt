@@ -43,7 +43,9 @@ stderr
 stdout
 subpaths?
 typecheck
+untrusted
 updatable
 [Rr]ollouts?
 [Ss]ubagents?
 [Ss]ubtasks?
+walkthrough

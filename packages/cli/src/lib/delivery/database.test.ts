@@ -94,6 +94,23 @@ test("read-only open with no file is empty and never creates SQLite", () => {
 	read.close();
 });
 
+test("Windows reads a populated journal as absent without the POSIX lock and refuses writes", () => {
+	const f = fixture();
+	f.db.close();
+	const platform = Object.getOwnPropertyDescriptor(process, "platform");
+	Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+	try {
+		const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
+		expect(read.transaction(deadline(), (tx) => tx.all("SELECT * FROM assignment"))).toEqual([]);
+		read.close();
+		expect(() =>
+			DeliveryDatabase.open({ mode: "write", configDir: f.configDir }).transaction(deadline(), () => null),
+		).toThrow(expect.objectContaining({ code: "native_platform_unsupported" }));
+	} finally {
+		if (platform) Object.defineProperty(process, "platform", platform);
+	}
+});
+
 test("read-only handle refuses writes, and failed transactions roll back", () => {
 	const f = fixture();
 	const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });

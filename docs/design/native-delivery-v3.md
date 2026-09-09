@@ -47,7 +47,8 @@ makes such a session:
   `assignment_changed`. After an auto↔paused preference transition its commands stay valid (§11.3);
   while a transition is pending they return `assignment_transitioning`.
 - **Hook deadlines** are best-effort under responsive local storage and OS scheduling (§12.5).
-- **Windows.** Hook installation refuses `win32`.
+- **Windows.** Hook installation refuses `win32`; journal reads see an absent journal and writes fail
+  (§6.2).
 
 ## 3. Guarantees
 
@@ -173,7 +174,11 @@ each statement inside a callback, diagnostic writes) first sets `busy_timeout = 
 
 Before touching SQLite, `open` acquires a **shared** advisory lock on `journal.lock` (libc `flock`
 through `bun:ffi`, macOS and Linux; `process-identity.ts` already uses `bun:ffi`) bounded by the
-deadline (`journal_busy` on timeout) and holds it until the handle closes. `reset` (§14) acquires the
+deadline (`journal_busy` on timeout) and holds it until the handle closes. The library is
+`libSystem.B.dylib` on macOS, `libc.musl-<machine>.so.1` when the musl loader
+`/lib/ld-musl-<machine>.so.1` exists, and `libc.so.6` otherwise. On `win32` a read-mode open sees an
+absent journal without taking the lock, so implicit assignment lookups and status commands work
+there; a write-mode open fails with `native_platform_unsupported`. `reset` (§14) acquires the
 **exclusive** lock; while it holds it no other open can proceed, so a deleted journal is never written
 through a live handle.
 

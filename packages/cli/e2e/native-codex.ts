@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { REOFFER_MS } from "../src/lib/delivery/constants";
 import { processOutcome } from "../src/lib/delivery/process-identity";
-import { NATIVE_WAIT_MS, NativeRpc, nativeGate, RpcThread, until } from "./native-fixture";
+import { NATIVE_WAIT_MS, NativeRpc, nativeGate, RpcThread, startAppServer, until } from "./native-fixture";
 
 if (process.env.YELLO_RUN_NATIVE_E2E !== "1") throw new Error("Set YELLO_RUN_NATIVE_E2E=1 to run this gate.");
 const f = await nativeGate("native-codex", "codex");
@@ -11,13 +11,9 @@ let rpc: NativeRpc | undefined;
 let failure: unknown;
 try {
 	await f.installHooks();
-	const daemon = Bun.spawnSync(["codex", "--dangerously-bypass-hook-trust", "app-server", "daemon", "start"], {
-		cwd: f.cwd,
-		env: f.env,
-	});
-	f.report.daemon = daemon.stdout.toString();
-	f.assert("daemon starts in the temporary Codex home", daemon.exitCode === 0);
-	await until("daemon socket exists at the default path", () => existsSync(socket));
+	let server = startAppServer(socket, f.cwd, f.env);
+	f.assert("app server starts in the temporary Codex home", server.child.pid > 0);
+	await until("app server socket exists at the default path", () => existsSync(socket));
 	rpc = await NativeRpc.connect(socket);
 	await f.trustCodexHooks(rpc);
 	const created = RpcThread.parse(
@@ -149,11 +145,9 @@ try {
 	const generation = f.query<{ generation: string }>("SELECT generation FROM connection WHERE receiver_id = ?", id)[0]
 		?.generation;
 	rpc.close();
-	const restart = Bun.spawnSync(["codex", "--dangerously-bypass-hook-trust", "app-server", "daemon", "restart"], {
-		cwd: f.cwd,
-		env: f.env,
-	});
-	f.assert("daemon restarts", restart.exitCode === 0);
+	await server.stop();
+	server = startAppServer(socket, f.cwd, f.env);
+	await until("app server restarts at the default path", () => existsSync(socket));
 	rpc = await NativeRpc.connect(socket);
 	await until("worker reconnects and verifies a new connection", () =>
 		f
@@ -182,10 +176,10 @@ try {
 	);
 	const history = JSON.stringify(await rpc.request("thread/read", { threadId, includeTurns: true }));
 	f.report.maximumHistory = history;
-	f.assertMaximum(
+	await f.assertMaximum(
 		"native",
 		id,
-		history + (created.thread.path ? readFileSync(created.thread.path, "utf8") : "") + f.history(),
+		() => history + (created.thread.path ? readFileSync(created.thread.path, "utf8") : "") + f.history(),
 	);
 	await until(
 		"maximum delivery turn finishes",
@@ -232,9 +226,9 @@ try {
 			RpcThread.parse(await rpc?.request("thread/read", { threadId, includeTurns: false })).thread.status?.type ===
 			"idle",
 	);
-	const hookHistory = JSON.stringify(await rpc.request("thread/read", { threadId, includeTurns: true })) + f.history();
-	f.assertMaximum("UserPromptSubmit", id, hookHistory);
-	f.assertMaximum("Stop", id, hookHistory);
+	const hookHistory = JSON.stringify(await rpc.request("thread/read", { threadId, includeTurns: true }));
+	await f.assertMaximum("UserPromptSubmit", id, () => hookHistory + f.history());
+	await f.assertMaximum("Stop", id, () => hookHistory + f.history());
 	const childChat = f.maximumChat("SubagentStop").chatId;
 	await rpc.request("turn/start", {
 		threadId,
@@ -267,7 +261,7 @@ try {
 			RpcThread.parse(await rpc?.request("thread/read", { threadId, includeTurns: false })).thread.status?.type ===
 			"idle",
 	);
-	f.assertMaximum("SubagentStop", childReceiver, f.history());
+	await f.assertMaximum("SubagentStop", childReceiver, f.history);
 	await f.cli(["delivery", "resume", "--receiver", id], context);
 	await until(
 		"main worker verifies push again",
@@ -343,6 +337,6 @@ try {
 	failure = error;
 } finally {
 	rpc?.close();
-	Bun.spawnSync(["codex", "app-server", "daemon", "stop"], { env: f.env });
+	if (existsSync(socket)) await startAppServer(socket, f.cwd, f.env).stop();
 	await f.finish(failure);
 }

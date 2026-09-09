@@ -61,7 +61,12 @@ export class CodexRpc implements CodexConnection {
 			// A safe alias prevents %, # and ? in the socket path from being interpreted as URL syntax.
 			const alias = join(directory, "control.sock");
 			await symlink(path, alias);
-			const socket = new WebSocket(`ws+unix://${alias}`);
+			// The Codex app server closes the handshake when the permessage-deflate extension is offered. Bun's
+			// constructor accepts the option, but the DOM lib's WebSocket type hides it, hence the cast.
+			const socket = new (WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket)(
+				`ws+unix://${alias}`,
+				{ perMessageDeflate: false },
+			);
 			const connection = new CodexRpc(socket, timeoutMs, disconnected);
 			rpc = connection;
 			socket.addEventListener("message", (event) => connection.receive(event.data, notify));

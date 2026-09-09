@@ -31,6 +31,9 @@ export function fakeCodexServer(threadId = "one") {
 	const server = Bun.serve<undefined>({
 		unix: path,
 		fetch(request, server) {
+			// The real app server closes the handshake when permessage-deflate is offered; refuse it the same way.
+			if (request.headers.get("sec-websocket-extensions")?.includes("permessage-deflate"))
+				return new Response("permessage-deflate is not supported", { status: 400 });
 			if (server.upgrade(request)) return;
 			return new Response("WebSocket required", { status: 400 });
 		},

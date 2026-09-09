@@ -8,8 +8,7 @@ let failure: unknown;
 try {
 	await f.installHooks();
 	const socket = join(f.codexHome, "app-server-control", "app-server-control.sock");
-	Bun.spawnSync(["codex", "app-server", "daemon", "stop"], { env: f.env });
-	f.assert("daemon is stopped before the hook-only run", !existsSync(socket));
+	f.assert("no app server socket exists before the hook-only run", !existsSync(socket));
 	const child = Bun.spawn(
 		[
 			"codex",
@@ -93,8 +92,8 @@ try {
 		"hook-only delivery never starts a push connection",
 		!f.query("SELECT receiver_id FROM connection").length && !existsSync(socket),
 	);
-	f.assertMaximum("Stop", receiver.id, f.history());
-	f.assertMaximum("UserPromptSubmit", receiver.id, f.history());
+	await f.assertMaximum("Stop", receiver.id, f.history);
+	await f.assertMaximum("UserPromptSubmit", receiver.id, f.history);
 } catch (error) {
 	failure = error;
 } finally {

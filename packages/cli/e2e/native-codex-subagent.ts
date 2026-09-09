@@ -1,20 +1,18 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { NativeRpc, nativeGate, RpcThread, until } from "./native-fixture";
+import { NativeRpc, nativeGate, RpcThread, startAppServer, until } from "./native-fixture";
 
 if (process.env.YELLO_RUN_NATIVE_E2E !== "1") throw new Error("Set YELLO_RUN_NATIVE_E2E=1 to run this gate.");
 const f = await nativeGate("native-codex-subagent", "codex");
 const socket = join(f.codexHome, "app-server-control", "app-server-control.sock");
 let rpc: NativeRpc | undefined;
 let failure: unknown;
+let server: ReturnType<typeof startAppServer> | undefined;
 try {
 	await f.installHooks();
-	const start = Bun.spawnSync(["codex", "--dangerously-bypass-hook-trust", "app-server", "daemon", "start"], {
-		cwd: f.cwd,
-		env: f.env,
-	});
-	f.assert("daemon starts", start.exitCode === 0);
-	await until("daemon socket is available", () => existsSync(socket));
+	server = startAppServer(socket, f.cwd, f.env);
+	f.assert("app server starts", server.child.pid > 0);
+	await until("app server socket is available", () => existsSync(socket));
 	rpc = await NativeRpc.connect(socket);
 	await f.trustCodexHooks(rpc);
 	const { thread } = RpcThread.parse(
@@ -162,12 +160,12 @@ try {
 			?.blocks === 1 &&
 			f.query<{ offers: number }>("SELECT offers FROM inbox WHERE receiver_id = ?", held.id)[0]?.offers === 1,
 	);
-	f.assertMaximum("SubagentStop", child.id, f.history());
+	await f.assertMaximum("SubagentStop", child.id, f.history);
 	f.report.history = await rpc.request("thread/read", { threadId: thread.id, includeTurns: true });
 } catch (error) {
 	failure = error;
 } finally {
 	rpc?.close();
-	Bun.spawnSync(["codex", "app-server", "daemon", "stop"], { env: f.env });
+	await server?.stop();
 	await f.finish(failure);
 }

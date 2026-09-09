@@ -65,8 +65,8 @@ try {
 		f.query<{ blocks: number }>("SELECT blocks FROM continuation WHERE context_key = ?", `claude:${hookSessionId}`)[0]
 			?.blocks === 1,
 	);
-	f.assertMaximum("UserPromptSubmit", hookReceiver.id, f.history());
-	f.assertMaximum("Stop", hookReceiver.id, f.history());
+	await f.assertMaximum("UserPromptSubmit", hookReceiver.id, f.history);
+	await f.assertMaximum("Stop", hookReceiver.id, f.history);
 	await f.cli(["delivery", "disable", "--receiver", hookReceiver.id], { CLAUDE_CODE_SESSION_ID: hookSessionId });
 	await stopNative(hooksOnly.child);
 
@@ -151,7 +151,7 @@ try {
 		"explicit route prevents delivery to the default session",
 		f.query("SELECT batch_id FROM receipt WHERE receiver_id = ?", first.receiver.id).length === firstReceipts,
 	);
-	f.assertMaximum("native", second.receiver.id, f.history());
+	await f.assertMaximum("native", second.receiver.id, f.history);
 	await f.cli(["chats", "release", maximumChat], second.context);
 	const returnedReceipts = f.query("SELECT batch_id FROM receipt WHERE receiver_id = ?", first.receiver.id).length;
 	f.maximumMessage("native");

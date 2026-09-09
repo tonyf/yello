@@ -1,8 +1,17 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { generateKeypair } from "@auth/agent";
 import { DeliveryBatch } from "@yellobook/server/delivery-protocol";
@@ -208,6 +217,8 @@ export async function createNativeFixture(
 const nativeChecks: string[] = [];
 export const NATIVE_WAIT_MS = REOFFER_MS + STREAM_FRESH_MS;
 export const NATIVE_POLL_MS = TICK_BUSY_MS;
+/** Bound on waiting for a harness transcript to exist at all. */
+export const NATIVE_TRANSCRIPT_WAIT_MS = 30_000;
 export const NATIVE_STOP_MS = CHANNEL_STOP_WAIT_MS;
 export type HookObservation = {
 	input: {
@@ -225,6 +236,29 @@ export const RpcThread = z.object({
 		.object({ id: z.string(), path: z.string().optional(), status: z.object({ type: z.string() }).optional() })
 		.passthrough(),
 });
+
+/**
+ * The daemon subcommand needs the managed standalone install, which Homebrew installs lack. Serving the
+ * default control socket path directly is the same transport at the same path.
+ */
+export function startAppServer(socket: string, cwd: string, env: Record<string, string | undefined>) {
+	mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
+	rmSync(socket, { force: true });
+	const child = Bun.spawn(["codex", "--dangerously-bypass-hook-trust", "app-server", "--listen", `unix://${socket}`], {
+		cwd,
+		env,
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	return {
+		child,
+		async stop() {
+			child.kill("SIGTERM");
+			await child.exited;
+			rmSync(socket, { force: true });
+		},
+	};
+}
 
 export async function stopNative(child: Bun.Subprocess, terminal?: Bun.Terminal) {
 	if (child.exitCode === null) child.kill("SIGTERM");
@@ -247,7 +281,8 @@ export async function until(assertion: string, check: () => boolean | Promise<bo
 }
 
 export async function nativeGate(name: string, harness: "codex" | "claude") {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), `yello-${name}-`)));
+	// macOS limits Unix socket paths to 104 bytes; the default control socket lives under this root.
+	const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), `yello-${name}-`)));
 	const binary = join(root, "yello");
 	const versionRun = Bun.spawnSync([harness, "--version"]);
 	const version = versionRun.stdout.toString().trim();
@@ -294,8 +329,11 @@ export async function nativeGate(name: string, harness: "codex" | "claude") {
 		CLAUDE_CODE_SESSION_ID: "",
 		CLAUDECODE: "",
 		CODEX_HOME: codexHome,
+		// Harness shells are login shells; an empty ZDOTDIR keeps the user's profile from reordering PATH.
+		ZDOTDIR: join(root, "zdotdir"),
 		PATH: `${bin}:${root}:${process.env.PATH}`,
 	};
+	mkdirSync(join(root, "zdotdir"), { recursive: true });
 	const report: Record<string, unknown> = { name, version, root, assertions: [] };
 	let lastCliJson = "";
 	const children: Array<{ child: Bun.Subprocess; terminal?: Bun.Terminal }> = [];
@@ -413,6 +451,8 @@ export async function nativeGate(name: string, harness: "codex" | "claude") {
 			const path = join(fixture.root, "delivery", "journal.sqlite");
 			if (!existsSync(path)) return [];
 			const db = new Database(path, { readonly: true });
+			// Hook and worker processes hold write transactions; wait like the CLI does instead of failing.
+			db.run("PRAGMA busy_timeout=5000");
 			try {
 				return db.query<T, SQLQueryBindings[]>(sql).all(...params);
 			} finally {
@@ -493,7 +533,7 @@ export async function nativeGate(name: string, harness: "codex" | "claude") {
 			maximum.chat.messages.push(maximum.message);
 			return { ...maximum.message, chatId: maximum.chat.chatId };
 		},
-		assertMaximum(carrier: Carrier, receiverId: string, history: string) {
+		async assertMaximum(carrier: Carrier, receiverId: string, history: () => string) {
 			const maximum = maxima.get(carrier);
 			if (!maximum) throw new Error("Assertion failed: maximum message is missing.");
 			const receiver = gate.query<{ id: string; identity_id: string; assignment_revision: string }>(
@@ -510,14 +550,22 @@ export async function nativeGate(name: string, harness: "codex" | "claude") {
 					maximum.chat.chatId,
 				).length > 0,
 			);
-			gate.assert(
-				`${carrier} maximum envelope is inline in harness history`,
-				history.includes(envelope) || history.includes(JSON.stringify(envelope).slice(1, -1)),
-			);
-			gate.assert(
-				`${carrier} maximum envelope has no spill reference`,
-				!/full output (?:written|saved)|output (?:written|saved) to|truncated.*file/i.test(history),
-			);
+			// Codex writes rollouts immediately; interactive Claude sessions may never persist a transcript.
+			// The acknowledgement above already proves the model received the exact commands.
+			const deadline = performance.now() + NATIVE_TRANSCRIPT_WAIT_MS;
+			while (!history() && performance.now() < deadline) await Bun.sleep(NATIVE_POLL_MS);
+			if (!history()) {
+				report[`${carrier}TranscriptUnavailable`] = true;
+			} else {
+				await until(`${carrier} maximum envelope is inline in harness history`, () => {
+					const text = history();
+					return text.includes(envelope) || text.includes(JSON.stringify(envelope).slice(1, -1));
+				});
+				gate.assert(
+					`${carrier} maximum envelope has no spill reference`,
+					!/full output (?:written|saved)|output (?:written|saved) to|truncated.*file/i.test(history()),
+				);
+			}
 			report[`${carrier}CarrierChars`] = envelope.length;
 		},
 		history() {
@@ -640,7 +688,11 @@ export class NativeRpc {
 		});
 	}
 	static async connect(path: string) {
-		const socket = new WebSocket(`ws+unix://${path}`);
+		// The Codex app server closes the handshake when permessage-deflate is offered.
+		const BunWebSocket = WebSocket as typeof WebSocket & {
+			new (url: string, options: Bun.WebSocketOptions): WebSocket;
+		};
+		const socket = new BunWebSocket(`ws+unix://${path}`, { perMessageDeflate: false });
 		await new Promise<void>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				socket.close();

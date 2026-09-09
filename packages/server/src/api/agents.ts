@@ -404,7 +404,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			responses: {
 				200: {
 					description: "Published",
-					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+					content: {
+						"application/json": {
+							schema: resolver(
+								z.object({ changed: z.boolean(), profile: AgentLifecycleResponse, publicUrl: z.url() }),
+							),
+						},
+					},
 				},
 			},
 		}),

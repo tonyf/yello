@@ -94,21 +94,41 @@ test("read-only open with no file is empty and never creates SQLite", () => {
 	read.close();
 });
 
-test("Windows reads a populated journal as absent without the POSIX lock and refuses writes", () => {
+test("Windows reads a populated journal as absent without the POSIX lock and refuses writes", async () => {
 	const f = fixture();
 	f.db.close();
-	const platform = Object.getOwnPropertyDescriptor(process, "platform");
-	Object.defineProperty(process, "platform", { value: "win32", configurable: true });
-	try {
-		const read = DeliveryDatabase.open({ mode: "read", configDir: f.configDir });
-		expect(read.transaction(deadline(), (tx) => tx.all("SELECT * FROM assignment"))).toEqual([]);
-		read.close();
-		expect(() =>
-			DeliveryDatabase.open({ mode: "write", configDir: f.configDir }).transaction(deadline(), () => null),
-		).toThrow(expect.objectContaining({ code: "native_platform_unsupported" }));
-	} finally {
-		if (platform) Object.defineProperty(process, "platform", platform);
-	}
+	// The platform is simulated in a child so the stub cannot leak into later tests.
+	const preload = join(f.configDir, "win32.ts");
+	writeFileSync(
+		preload,
+		`await import(${JSON.stringify(join(import.meta.dir, "process-identity.ts"))}); Object.defineProperty(process, "platform", { value: "win32" });`,
+	);
+	const script = join(f.configDir, "probe.ts");
+	writeFileSync(
+		script,
+		`import { DeliveryDatabase } from ${JSON.stringify(join(import.meta.dir, "database.ts"))};
+const configDir = ${JSON.stringify(f.configDir)};
+const read = DeliveryDatabase.open({ mode: "read", configDir });
+const rows = read.transaction(performance.now() + 5000, (tx) => tx.all("SELECT * FROM assignment"));
+read.close();
+let code = "none";
+try {
+	DeliveryDatabase.open({ mode: "write", configDir }).transaction(performance.now() + 5000, () => null);
+} catch (error) {
+	code = (error as { code?: string }).code ?? "unknown";
+}
+console.log(JSON.stringify({ rows, code }));
+`,
+	);
+	const child = Bun.spawn([process.execPath, "--preload", preload, script], { stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, exitCode] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	expect(exitCode, stderr).toBe(0);
+	expect(JSON.parse(stdout)).toEqual({ rows: [], code: "native_platform_unsupported" });
+	expect(stderr).not.toContain("libc");
 });
 
 test("read-only handle refuses writes, and failed transactions roll back", () => {

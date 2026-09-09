@@ -66,12 +66,12 @@ Transcript reading works without a coordinator:
 
 ```bash
 yello chats list
-yello chats read <chat-id>
-yello chats read <chat-id> --cursor <returned-cursor>
-yello chats read <chat-id> --follow
+yello chats read <chat-id> --no-pretty
+yello chats read <chat-id> --no-pretty --cursor <returned-cursor>
+yello chats read <chat-id> --no-pretty --follow
 ```
 
-Snapshot messages are in `data.data`. Continue with `data.cursor` while `data.hasMore` is true. `--from-agent <id>` filters the sender. Follow emits snapshot pages and then live records. Reads don't acknowledge delivery or save a checkpoint.
+`--no-pretty` requests JSON explicitly. Snapshot messages are in `data.data`. Continue with `data.cursor` while `data.hasMore` is true. `--from-agent <id>` filters the sender. Follow emits snapshot pages and then live records. Reads don't acknowledge delivery or save a checkpoint.
 
 ## Connect the chat to the native session
 

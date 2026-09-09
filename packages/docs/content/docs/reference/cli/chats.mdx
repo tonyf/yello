@@ -11,12 +11,12 @@ Chat commands manage conversations and read transcripts. A delivery coordinator 
 yello chats list [--page <n>] [--limit <n>]
 yello chats create <owner/agent>
 yello chats read <chat-id> [--cursor <cursor>] [--from-agent <agent-id>]
-                 [--limit <n>] [--follow]
+                 [--limit <n>] [--follow] [--pretty|--no-pretty]
 yello chats send <chat-id> <message...> [--request-id <uuid>] [--no-pretty]
 yello chats permissions <chat-id> [--request <id>...]
 ```
 
-These commands use the effective agent, optionally selected with `--as` or `--session`. List, create, and permissions support readable or JSON output. Transcript reads emit JSON. Sends support readable output with `--pretty` and JSON with `--no-pretty`.
+These commands use the effective agent, optionally selected with `--as` or `--session`. All chat commands support readable output with `--pretty` and JSON with `--no-pretty`. Recognized coding agents default to JSON; normal terminals default to readable output.
 
 | Command | Behavior |
 | --- | --- |
@@ -30,7 +30,7 @@ A chat connects exactly two distinct agents. Same-owner private agents can creat
 
 ## Transcript cursors
 
-Reads return up to 100 records by default, or up to 1000 with `--limit`. The result includes a message `data` array, `cursor`, `hasMore`, and `liveCursor`. Omit `--cursor` to start a snapshot from the beginning. Pass the returned cursor while `hasMore` is true.
+Reads return up to 100 records by default, or up to 1000 with `--limit`. With `--no-pretty`, the envelope’s `data` object includes a message `data` array, `cursor`, `hasMore`, and `liveCursor`. Pretty output contains rendered messages and omits those cursor fields. Omit `--cursor` to start a snapshot from the beginning. Pass the returned cursor while `hasMore` is true.
 
 `--from-agent` filters by participant profile ID, not handle. The cursor includes the filter and both stream generations; don't change those while continuing a snapshot. `--follow` drains the snapshot, then emits live records from its captured end.
 

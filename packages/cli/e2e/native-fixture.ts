@@ -451,10 +451,14 @@ export async function nativeGate(name: string, harness: "codex" | "claude") {
 			const path = join(fixture.root, "delivery", "journal.sqlite");
 			if (!existsSync(path)) return [];
 			const db = new Database(path, { readonly: true });
-			// Hook and worker processes hold write transactions; wait like the CLI does instead of failing.
-			db.run("PRAGMA busy_timeout=5000");
+			// This process also serves the loopback API; a locked journal reads as "not yet" so polling
+			// loops retry instead of stalling the event loop.
+			db.run("PRAGMA busy_timeout=100");
 			try {
 				return db.query<T, SQLQueryBindings[]>(sql).all(...params);
+			} catch (error) {
+				if (error instanceof Error && error.message.includes("database is locked")) return [];
+				throw error;
 			} finally {
 				db.close();
 			}

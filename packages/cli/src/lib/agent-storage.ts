@@ -343,6 +343,12 @@ export class FileAgentStorage implements Storage {
 	assignSession(contextKey: string, expectedRevision: string | null, identity: IdentityRecord): SessionAssignment {
 		let selected: SessionAssignment | undefined;
 		this.update((state) => {
+			const attempt = state.provisioning[sessionBindingKey(contextKey, identity.serverUrl)];
+			if (attempt && attempt.phase !== "cancelled")
+				throw new CliError(
+					"This session is reserved for agent provisioning. Finish its cleanup or choose another session key.",
+					"assigned_provisioning_session",
+				);
 			const current = state.assignments[contextKey];
 			if ((current?.revision ?? null) !== expectedRevision)
 				throw new CliError("Session assignment changed during selection. Retry agent use.", "assignment_changed");

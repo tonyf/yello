@@ -81,3 +81,35 @@ describe("agent API client", () => {
 		expect(isTransientError(new CliError("bad", "http_400", 400))).toBe(false);
 	});
 });
+
+for (const changeDuringSigning of [false, true]) {
+	test(`API mutations recheck selection after preflight (during signing: ${changeDuringSigning})`, async () => {
+		let current = true;
+		let calls = 0;
+		let signing = 0;
+		const auth = {
+			signJwt: async () => {
+				signing++;
+				if (changeDuringSigning && signing > 1) current = false;
+				return { token: "token" };
+			},
+		} as unknown as AgentAuthClient;
+		const api = new YelloApi(
+			"https://example.test",
+			auth,
+			"runtime",
+			(async () => {
+				calls++;
+				return Response.json({ id: "profile" });
+			}) as unknown as typeof fetch,
+			() => {
+				if (!current) throw new CliError("Selection changed", "assignment_changed");
+			},
+		);
+		await api.self();
+		if (!changeDuringSigning) current = false;
+		await expect(api.updateSelf({ name: "After approval" })).rejects.toMatchObject({ code: "assignment_changed" });
+		await expect(api.publishSelf()).rejects.toMatchObject({ code: "assignment_changed" });
+		expect(calls).toBe(1);
+	});
+}

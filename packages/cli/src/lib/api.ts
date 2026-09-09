@@ -23,6 +23,7 @@ export class YelloApi {
 		private readonly auth: AgentAuthClient,
 		private readonly agentId: string,
 		fetchFn: typeof globalThis.fetch = globalThis.fetch,
+		private readonly assertCurrent?: () => void,
 	) {
 		this.serverUrl = normalizeServerUrl(serverUrl);
 		this.fetchFn = withRequestTimeout(fetchFn);
@@ -48,9 +49,11 @@ export class YelloApi {
 		if (!capability) {
 			throw new CliError("API request is missing an explicit capability scope.", "missing_request_scope");
 		}
+		this.assertCurrent?.();
 		const { token } = await this.auth.signJwt({ agentId: this.agentId, capabilities: [capability] });
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
+		this.assertCurrent?.();
 		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
 			...init,
 			headers,

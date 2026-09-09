@@ -111,3 +111,16 @@ test("verified renames update matching assignment metadata without changing sele
 	await storage.deleteAgentConnection(one.agentId);
 	expect(assignedAgent(context, origin, storage, true).target.key).toBe("identity:renamed/one");
 });
+
+for (const phase of ["ready", "registering", "complete"] as const) {
+	test(`selection preserves a ${phase} provisioning session for recovery`, async () => {
+		const { storage, one } = await fixture();
+		const attempt = { name: "Worker", username: "worker", phase, identities: [], agentId: "pending-runtime" };
+		storage.setProvisioning(context.key, origin, attempt);
+		expect(() => storage.assignSession(context.key, null, one)).toThrow("reserved for agent provisioning");
+		expect(storage.getAssignment(context.key)).toBeNull();
+		expect(storage.getProvisioning(context.key, origin)).toEqual(attempt);
+		storage.setProvisioning(context.key, origin, { ...attempt, phase: "cancelled" });
+		expect(storage.assignSession(context.key, null, one).runtimeId).toBe(one.agentId);
+	});
+}

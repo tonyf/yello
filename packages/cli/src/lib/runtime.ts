@@ -142,14 +142,15 @@ export async function requireAgentRuntime(
 		target.kind === "named-agent"
 			? { ...target, key: `identity:${agent.handle}`, selected: parseAgentHandle(agent.handle) }
 			: target;
+	const assertCurrent = () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
 	return {
 		serverUrl,
 		auth,
-		api,
+		api: new YelloApi(serverUrl, auth, binding.agentId, globalThis.fetch, assertCurrent),
 		authAgentId: binding.agentId,
 		validatedIdentity: Object.freeze({ ...binding, serverUrl, handle: agent.handle, profileId: agent.id }),
 		agent,
-		assertCurrent: () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context),
+		assertCurrent,
 	};
 }
 

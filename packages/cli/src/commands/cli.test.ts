@@ -2799,3 +2799,43 @@ test("assigned login preserves old credentials when selection changes during app
 	expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
 	expect(storage.getAssignment("codex:login-race")?.handle).toBe("alice/other");
 });
+
+test("session switch during swarm lookup prevents the subsequent mutation", async () => {
+	let storage: FileAgentStorage;
+	let mutations = 0;
+	const swarmId = "11111111-1111-4111-8111-111111111111";
+	const serverUrl = await fixtureServer((request) => {
+		const path = new URL(request.url).pathname;
+		if (path.startsWith("/api/swarms")) {
+			if (request.method !== "GET") {
+				mutations++;
+				return json({});
+			}
+			const assignment = storage.getAssignment("codex:swarm-race")!;
+			storage.assignSession(
+				assignment.contextKey,
+				assignment.revision,
+				storage.getIdentity("alice/other", serverUrl)!,
+			);
+			return json({ swarm: { id: swarmId, name: "Review", status: "active" }, members: [] });
+		}
+		return handleCommandFixture(request, []);
+	});
+	const configDir = fixtureDir();
+	storage = await seedAgent(configDir, serverUrl);
+	storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { profileId: "profile-self" });
+	await storage.setAgentConnection("auth-other", {
+		...(await storage.getAgentConnection("auth-self"))!,
+		agentId: "auth-other",
+	});
+	storage.setIdentity("alice/other", "auth-other", serverUrl, { profileId: "profile-other" });
+	storage.assignSession("codex:swarm-race", null, storage.getIdentity("alice/test-agent", serverUrl)!);
+	const result = await runCli(["swarm", "end", swarmId], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+		CODEX_THREAD_ID: "swarm-race",
+	});
+	expect(result.exitCode).toBe(1);
+	expect(JSON.parse(result.stderr).error.code).toBe("assignment_changed");
+	expect(mutations).toBe(0);
+});

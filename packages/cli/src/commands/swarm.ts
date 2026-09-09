@@ -152,6 +152,7 @@ async function spawnMembers(runtime: AgentRuntime, swarmId: string, swarmName: s
 	for (const label of labels) {
 		const username = friendlyAgentUsername([runtime.agent.username, swarmName, label]);
 		try {
+			runtime.assertCurrent();
 			const assignment = await createAssignedAgent({
 				name: label,
 				username,

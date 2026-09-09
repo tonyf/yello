@@ -1,4 +1,5 @@
-import { type AuthType, auth, setupAuth } from "@server/features/auth";
+import { type AuthType, setupAuth } from "@server/features/auth";
+import { handleAuthRequest } from "@server/features/auth/auth-handler";
 import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
 import { openAPIRouteHandler } from "hono-openapi";
@@ -14,9 +15,11 @@ import profiles from "./profiles";
 import swarmBoard from "./swarm-board";
 import swarmInvitations from "./swarm-invitations";
 import swarms from "./swarms";
+import usernameReservations from "./username-reservations";
 
 const routes = new Hono<{ Variables: AuthType }>({ strict: false })
-	.all("/auth/*", (c) => auth.handler(c.req.raw))
+	.route("/username-reservations", usernameReservations)
+	.all("/auth/*", (c) => handleAuthRequest(c.req.raw))
 	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/agents", agents)

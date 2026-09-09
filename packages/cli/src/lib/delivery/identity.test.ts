@@ -70,7 +70,10 @@ test("IPC validates server, profile and runtime before invoking a send", async (
 			new Request("http://localhost/send", {
 				method: "POST",
 				headers: { authorization: "Bearer token" },
-				body: JSON.stringify({ identity: supplied, payload: { chat: "chat", content: "hello" } }),
+				body: JSON.stringify({
+					identity: supplied,
+					payload: { chat: "chat", content: "hello", requestId: crypto.randomUUID() },
+				}),
 			}),
 		);
 		expect(response.status).toBe(supplied === identity ? 200 : 403);

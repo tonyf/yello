@@ -4,6 +4,7 @@ import * as schema from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { createDirectionalStreams } from "@server/features/chat/directional-store";
 import { type ChatStore, createS2Basin, useChatStore } from "@server/infra/s2";
 import { newDirectionalLayout } from "@server/protocol/directional";
 import {
@@ -186,7 +187,7 @@ const app = new Hono<{
 			const newChatId = crypto.randomUUID();
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
 			const basin = createS2Basin();
-			await Promise.all(storage.directions.map((direction) => basin.streams.create({ stream: direction.streamId })));
+			await createDirectionalStreams(basin, storage);
 			const [created] = await db
 				.insert(schema.chat)
 				.values({

@@ -39,8 +39,8 @@ async function follow(runtime: AgentRuntime, chatId: string, initialCursor: stri
 					{ cursor, fromAgentId: fromAgentId },
 					controller.signal,
 				)) {
-					printSuccess("chats.read", event);
 					cursor = event.cursor;
+					if (event.entry.record?.type === "chat.message") printSuccess("chats.read", event);
 				}
 			} catch (error) {
 				if (controller.signal.aborted) break;

@@ -106,7 +106,7 @@ export async function* directionalEvents(
 		while (!signal.aborted) {
 			const { value, done } = await reader.read();
 			if (done) break;
-			buffer += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n");
+			buffer = (buffer + decoder.decode(value, { stream: true })).replaceAll("\r\n", "\n");
 			if (buffer.length > 2_097_152) throw new Error("stream_frame_too_large");
 			let end = buffer.indexOf("\n\n");
 			while (end >= 0) {
@@ -123,7 +123,10 @@ export async function* directionalEvents(
 					.filter((line) => line.startsWith("data:"))
 					.map((line) => line.slice(5).trimStart())
 					.join("\n");
-				if (event === "error") throw new Error(data);
+				if (event === "error") {
+					const failure = z.object({ error: z.string() }).parse(JSON.parse(data));
+					throw new DirectionalStreamError(failure.error);
+				}
 				const cursor = lines
 					.find((line) => line.startsWith("id:"))
 					?.slice(3)
@@ -136,5 +139,15 @@ export async function* directionalEvents(
 		signal.removeEventListener("abort", abort);
 		await reader.cancel();
 		reader.releaseLock();
+	}
+}
+
+export class DirectionalStreamError extends Error {
+	constructor(readonly code: string) {
+		super(code);
+		this.name = "DirectionalStreamError";
+	}
+	get retryable() {
+		return this.code === "stream_failed";
 	}
 }

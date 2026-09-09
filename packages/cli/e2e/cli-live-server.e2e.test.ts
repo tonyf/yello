@@ -508,6 +508,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 			);
 			const inspection = await success(harness.bob, ["delivery", "inspect", "--chat", chatId], "delivery.inspect");
 			expect(record(inspection.receipt).nextPosition).toBe(pending.end);
+			expect(record(inspection.owner)).not.toHaveProperty("fencingToken");
 			const after = await success(harness.alice, ["chats", "read", chatId], "chats.read");
 			expect(messageEvents(after)).toHaveLength(1);
 		});

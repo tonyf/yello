@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentAuthClient } from "@auth/agent";
+import { DirectionalStreamError } from "@yellobook/server/directional-protocol";
 import { isTransientError, parseRetryAfter, YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 
@@ -113,3 +114,8 @@ for (const changeDuringSigning of [false, true]) {
 		expect(calls).toBe(1);
 	});
 }
+
+test("only transient directional SSE errors reconnect", () => {
+	expect(isTransientError(new DirectionalStreamError("stream_failed"))).toBe(true);
+	expect(isTransientError(new DirectionalStreamError("history_gap"))).toBe(false);
+});

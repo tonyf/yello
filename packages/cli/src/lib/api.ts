@@ -1,6 +1,10 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
-import { type AppendOperation, directionalEvents } from "@yellobook/server/directional-protocol";
+import {
+	type AppendOperation,
+	DirectionalStreamError,
+	directionalEvents,
+} from "@yellobook/server/directional-protocol";
 import { hc, type InferResponseType, parseResponse } from "hono/client";
 import type { Capability } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
@@ -379,6 +383,7 @@ async function throwResponse(response: JsonResponse): Promise<never> {
 export function isTransientError(error: unknown): boolean {
 	return (
 		error instanceof TypeError ||
+		(error instanceof DirectionalStreamError && error.retryable) ||
 		(error instanceof CliError &&
 			error.status !== undefined &&
 			([408, 425, 429].includes(error.status) || error.status >= 500))

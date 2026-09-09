@@ -8,6 +8,7 @@ import type { AgentRuntime } from "@/lib/runtime";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
+import { DeliveryFailure } from "./errors";
 import { assertDeliveryIdentity, deliveryIdentity, guardDeliveryContext } from "./identity";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
 export type DeliveryRunOptions = {
@@ -17,7 +18,7 @@ export type DeliveryRunOptions = {
 	"native-socket"?: string;
 	"review-owner"?: string;
 };
-const Send = z.strictObject({ chat: z.string(), content: z.string().trim().min(1).max(262144) });
+const Send = z.strictObject({ chat: z.string(), requestId: z.uuid(), content: z.string().trim().min(1).max(262144) });
 function errorResponse(error: unknown) {
 	if (error instanceof CliError)
 		return Response.json(
@@ -37,7 +38,10 @@ export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runt
 			const input = ReadBatchInput.parse(body);
 			return coordinator.read(input.batch, input.receipt);
 		},
-		"/send": (body) => coordinator.send(Send.parse(body).content),
+		"/send": (body) => {
+			const input = Send.parse(body);
+			return coordinator.send(input.content, input.requestId);
+		},
 	};
 	return async (request: Request) => {
 		if (request.method !== "POST" || request.headers.get("authorization") !== `Bearer ${token}`)
@@ -106,9 +110,11 @@ async function receive(runtime: AgentRuntime, coordinator: DeliveryCoordinator, 
 async function present(coordinator: DeliveryCoordinator, signal: AbortSignal) {
 	while (!signal.aborted) {
 		try {
-			await coordinator.tick();
+			await coordinator.tick(signal);
 		} catch (error) {
-			coordinator.paused = true;
+			if (signal.aborted) break;
+			if (!(error instanceof DeliveryFailure && error.disposition === "retry") && !isTransientError(error))
+				coordinator.paused = true;
 			process.stderr.write(`${String(error)}\n`);
 		}
 		await delay(100, signal);

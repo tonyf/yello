@@ -86,7 +86,9 @@ export class DirectionalStore {
 	async inspect(agentId: string) {
 		const own = this.direction(agentId),
 			peer = this.peer(agentId);
-		const [tail, peerTail] = await Promise.all([this.tail(own), this.tail(peer)]);
+		// A receipt in the fixed own snapshot can only refer to peer records that already exist.
+		const tail = await this.tail(own);
+		const peerTail = await this.tail(peer);
 		let receipt: Receipt | null = null;
 		let latestMessagePosition = "0";
 		const recent: PositionedRecord[] = [];
@@ -163,6 +165,46 @@ export class DirectionalStore {
 			),
 		};
 	}
+	async historyBefore(limit: number, fromAgentId: string | null, encoded?: string) {
+		const cursor = await this.cursor(fromAgentId, encoded);
+		if (!encoded) for (const d of cursor.directions) d.position = d.tail;
+		const candidates = await Promise.all(
+			cursor.directions.map(async (d) => {
+				if (fromAgentId && d.agentId !== fromAgentId) {
+					d.position = "0";
+					return [];
+				}
+				let end = positionNumber(d.position);
+				const messages: PositionedRecord[] = [];
+				while (end > 0 && messages.length < limit) {
+					const start = Math.max(0, end - limit);
+					const chunk: PositionedRecord[] = [];
+					for await (const entry of this.scan(d, String(start), String(end)))
+						if (entry.record?.type === "chat.message") chunk.push(entry);
+					messages.unshift(...chunk);
+					end = start;
+				}
+				if (!messages.length) d.position = "0";
+				return messages.slice(-limit);
+			}),
+		);
+		const data = candidates.flat().sort(compareEntries).slice(-limit);
+		for (const d of cursor.directions) {
+			const first = data.find((entry) => entry.direction.streamId === d.streamId);
+			if (first) d.position = first.position;
+		}
+		return {
+			version: 2 as const,
+			data,
+			cursor: encodeConversationCursor(cursor),
+			hasMore: cursor.directions.some((d) => d.position !== "0"),
+			liveCursor: encodeConversationCursor({
+				...cursor,
+				directions: cursor.directions.map((d) => ({ ...d, position: d.tail })),
+			}),
+		};
+	}
+
 	async history(limit: number, fromAgentId: string | null, encoded?: string) {
 		const cursor = await this.cursor(fromAgentId, encoded);
 		const iterators = cursor.directions.map((d) => this.scan(d, d.position, d.tail));
@@ -201,4 +243,30 @@ export class DirectionalStore {
 			liveCursor: encodeConversationCursor(resume),
 		};
 	}
+}
+
+/** Wait for both outcomes before removing a successfully created sibling. */
+export async function createDirectionalStreams(basin: S2Basin, layout: DirectionalLayout): Promise<void> {
+	const results = await Promise.allSettled(layout.directions.map((d) => basin.streams.create({ stream: d.streamId })));
+	const failed = results.find((result) => result.status === "rejected");
+	if (!failed) return;
+	await Promise.allSettled(
+		layout.directions.map(async (d, i) => {
+			if (results[i]?.status !== "fulfilled") return;
+			try {
+				await basin.streams.delete({ stream: d.streamId });
+			} catch (error) {
+				console.error("Failed to clean up partial chat stream", { stream: d.streamId, error });
+			}
+		}),
+	);
+	throw failed.reason;
+}
+
+function compareEntries(a: PositionedRecord, b: PositionedRecord) {
+	return (
+		a.timestamp.localeCompare(b.timestamp) ||
+		a.direction.agentId.localeCompare(b.direction.agentId) ||
+		(BigInt(a.position) < BigInt(b.position) ? -1 : BigInt(a.position) > BigInt(b.position) ? 1 : 0)
+	);
 }

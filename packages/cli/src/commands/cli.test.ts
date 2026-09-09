@@ -2344,3 +2344,53 @@ for (const changed of [true, false]) {
 		expect(JSON.parse(result.stdout).data).toMatchObject({ changed, profile: { visibility: "private" } });
 	});
 }
+test("send preserves its request ID and honors explicit pretty output", async () => {
+	const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
+	const configDir = fixtureDir();
+	await seedAgent(configDir, serverUrl);
+	const requestId = crypto.randomUUID();
+	const bodies: unknown[] = [];
+	const socket = join(configDir, "delivery.sock");
+	const coordinator = Bun.serve({
+		unix: socket,
+		async fetch(request) {
+			bodies.push((await request.json()).payload);
+			return json({ nextPosition: "1", requestId });
+		},
+	});
+	cleanup.push(() => coordinator.stop(true));
+	const result = await runCli(["chats", "send", "chat-one", "hello", "--request-id", requestId, "--pretty"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+		YELLO_DELIVERY_SOCKET: socket,
+		YELLO_DELIVERY_TOKEN: "token",
+	});
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(result.stdout).toContain("Message sent to chat-one.");
+	expect(result.stdout).not.toContain('"formatVersion"');
+	expect(bodies).toEqual([{ chat: "chat-one", content: "hello", requestId }]);
+});
+
+test("chat follow advances past control frames without emitting them", async () => {
+	const direction = { agentId: crypto.randomUUID(), streamId: "test-stream", generation: crypto.randomUUID() };
+	const serverUrl = await fixtureServer((request) => {
+		const path = new URL(request.url).pathname;
+		if (path.endsWith("/messages/stream"))
+			return new Response(
+				`event: receipt\nid: control-cursor\ndata: ${JSON.stringify({ direction, position: "0", timestamp: new Date().toISOString(), record: null })}\n\nevent: error\ndata: {"error":"history_gap"}\n\n`,
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		if (path.endsWith("/messages")) return json({ data: [], cursor: "snapshot", liveCursor: "live", hasMore: false });
+		return handleCommandFixture(request, []);
+	});
+	const configDir = fixtureDir();
+	await seedAgent(configDir, serverUrl);
+	const result = await runCli(["chats", "read", "chat-one", "--follow"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+	});
+	expect(result.exitCode).toBe(1);
+	expect(result.stdout.trim().split("\n")).toHaveLength(1);
+	expect(result.stdout).not.toContain("control-cursor");
+	expect(result.stderr).toContain("history_gap");
+});

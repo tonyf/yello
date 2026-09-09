@@ -1,11 +1,12 @@
 import type { ChatMessage } from "@yellobook/server/chat-protocol";
 import {
+	DirectionalStreamError,
 	decodeConversationCursor,
 	directionalEvents,
 	type PositionedRecord,
 	type Receipt,
 } from "@yellobook/server/directional-protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 export type ChatStreamStatus = "backfilling" | "live" | "reconnecting" | "error";
 export type ConversationMessage = {
@@ -45,6 +46,7 @@ export function acknowledged(
 	);
 }
 export function useChatMessages(chatId: string, enabled = true): ChatStreamState {
+	const loadEarlier = useRef<() => void>(() => {});
 	const [state, setState] = useState<Omit<ChatStreamState, "loadEarlier">>({
 		events: [],
 		latestCursor: null,
@@ -60,8 +62,11 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 		let events: ConversationMessage[] = [],
 			receipts: Receipt[] = [],
 			cursor: string | undefined;
+		let before: string | undefined;
+		let hasEarlier = false,
+			loadingEarlier = false;
 		const seen = new Set<string>();
-		const receive = (entry: PositionedRecord, live: boolean) => {
+		const receive = (entry: PositionedRecord, live: boolean, prepend = false) => {
 			if (entry.record?.type === "chat.receipt") {
 				const receipt = entry.record;
 				receipts = [...receipts.filter((r) => r.authorAgentId !== receipt.authorAgentId), receipt];
@@ -79,7 +84,8 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 				live,
 				acknowledged: false,
 			};
-			events = [...events, { ...message, acknowledged: acknowledged(message, receipts) }];
+			const received = { ...message, acknowledged: acknowledged(message, receipts) };
+			events = prepend ? [received, ...events] : [...events, received];
 		};
 		const publish = (status: ChatStreamStatus) => {
 			if (!signal.aborted)
@@ -88,26 +94,55 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 					latestCursor: cursor ?? null,
 					status,
 					error: null,
-					hasEarlier: false,
-					isLoadingEarlier: false,
+					hasEarlier,
+					isLoadingEarlier: loadingEarlier,
 				});
 		};
-		void (async () => {
-			try {
-				let pageCursor: string | undefined;
-				do {
-					const page = await parseApiResponse(
+		const history = async (position: string) => {
+			let failures = 0;
+			for (;;) {
+				signal.throwIfAborted();
+				try {
+					return await parseApiResponse(
 						api.chats[":chatId"].messages.$get(
-							{ param: { chatId }, query: { cursor: pageCursor, limit: "500" } },
+							{ param: { chatId }, query: { before: position, limit: "100" } },
 							{ init: { signal } },
 						),
 					);
-					receipts = page.receipts.flatMap((r) => (r.receipt ? [r.receipt] : []));
-					for (const entry of page.data) receive(entry, false);
-					pageCursor = page.hasMore ? page.cursor : undefined;
-					cursor = page.hasMore ? page.cursor : page.liveCursor;
-					publish("backfilling");
-				} while (pageCursor);
+				} catch (error) {
+					if (signal.aborted || !retryableChatError(error)) throw error;
+					await pause(retryDelay(error, ++failures), signal);
+				}
+			}
+		};
+		loadEarlier.current = () => {
+			if (!before || !hasEarlier || loadingEarlier || signal.aborted) return;
+			loadingEarlier = true;
+			publish("live");
+			void history(before)
+				.then((page) => {
+					if (signal.aborted) return;
+					for (const entry of [...page.data].reverse()) receive(entry, false, true);
+					before = page.cursor;
+					hasEarlier = page.hasMore;
+					loadingEarlier = false;
+					publish("live");
+				})
+				.catch((error) => {
+					loadingEarlier = false;
+					if (!signal.aborted) setState((previous) => ({ ...previous, isLoadingEarlier: false, error }));
+				});
+		};
+		publish("backfilling");
+		void (async () => {
+			try {
+				const page = await history("tail");
+				receipts = page.receipts.flatMap((r) => (r.receipt ? [r.receipt] : []));
+				for (const entry of page.data) receive(entry, false);
+				before = page.cursor;
+				hasEarlier = page.hasMore;
+				cursor = page.liveCursor;
+
 				let failures = 0;
 				while (!signal.aborted) {
 					try {
@@ -125,13 +160,13 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 						}
 					} catch (error) {
 						if (signal.aborted) return;
-						if (!(error instanceof TypeError) && !(error instanceof ApiError && error.status >= 500)) throw error;
+						if (!retryableChatError(error)) throw error;
 						failures++;
 						publish("reconnecting");
+						await pause(retryDelay(error, failures), signal);
+						continue;
 					}
-					await new Promise((resolve) =>
-						setTimeout(resolve, reconnectDelayMs(Math.max(1, failures)) + Math.random() * 300),
-					);
+					await pause(reconnectDelayMs(Math.max(1, failures)), signal);
 				}
 			} catch (error) {
 				if (!signal.aborted)
@@ -142,9 +177,12 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 					}));
 			}
 		})();
-		return () => controller.abort();
+		return () => {
+			controller.abort();
+			loadEarlier.current = () => {};
+		};
 	}, [chatId, enabled]);
-	return { ...state, loadEarlier: () => {} };
+	return { ...state, loadEarlier: () => loadEarlier.current() };
 }
 export function chatTailQueryOptions(chatId: string) {
 	return {
@@ -170,4 +208,27 @@ export function cursorHasUnread(current: string, seen: string | null) {
 	} catch {
 		return true;
 	}
+}
+
+export function retryableChatError(error: unknown): boolean {
+	return (
+		error instanceof TypeError ||
+		(error instanceof DirectionalStreamError && error.retryable) ||
+		(error instanceof ApiError && ([408, 425, 429].includes(error.status) || error.status >= 500))
+	);
+}
+function retryDelay(error: unknown, failures: number) {
+	return Math.max(reconnectDelayMs(failures), error instanceof ApiError ? (error.retryAfterSeconds ?? 0) * 1000 : 0);
+}
+function pause(ms: number, signal: AbortSignal) {
+	return new Promise<void>((resolve) => {
+		if (signal.aborted) return resolve();
+		const done = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		};
+		const timer = setTimeout(done, ms);
+		signal.addEventListener("abort", done, { once: true });
+	});
 }

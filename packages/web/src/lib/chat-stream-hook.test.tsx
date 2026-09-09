@@ -1,0 +1,70 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api-client";
+import { useChatMessages } from "./chat-stream";
+
+const mocks = vi.hoisted(() => ({ history: vi.fn(), stream: vi.fn() }));
+vi.mock("./api-client", async (original) => ({
+	...(await original<typeof import("./api-client")>()),
+	api: { chats: { ":chatId": { messages: { $get: mocks.history, stream: { $get: mocks.stream } } } } },
+	parseApiResponse: (result: Promise<unknown>) => result,
+}));
+function entry(position: number) {
+	return {
+		direction: { streamId: "peer", generation: "generation", agentId: "peer" },
+		position: String(position),
+		timestamp: new Date().toISOString(),
+		record: { type: "chat.message", message: { content: String(position) } },
+	};
+}
+const page = { data: [entry(9)], cursor: "earlier", liveCursor: "live", receipts: [], hasMore: true };
+beforeEach(() => {
+	mocks.history.mockReset().mockResolvedValue(page);
+	mocks.stream.mockReset().mockImplementation(() => Promise.resolve(new Response(new ReadableStream())));
+});
+afterEach(() => vi.useRealTimers());
+
+test("initial history is bounded and older pages load only on demand", async () => {
+	const hook = renderHook(() => useChatMessages("chat"));
+	await waitFor(() => expect(hook.result.current.status).toBe("live"));
+	expect(mocks.history).toHaveBeenCalledTimes(1);
+	expect(mocks.history.mock.calls[0][0].query).toEqual({ before: "tail", limit: "100" });
+	expect(hook.result.current.hasEarlier).toBe(true);
+	mocks.history.mockResolvedValue({ ...page, data: [entry(8)], hasMore: false });
+	act(() => hook.result.current.loadEarlier());
+	await waitFor(() => expect(hook.result.current.events).toHaveLength(2));
+	expect(hook.result.current.events.map((event) => event.position)).toEqual(["8", "9"]);
+	expect(hook.result.current.latestCursor).toBe("live");
+	expect(hook.result.current.hasEarlier).toBe(false);
+	hook.unmount();
+});
+
+test("initial history retries transient failure without reopening the chat", async () => {
+	vi.useFakeTimers();
+	mocks.history.mockRejectedValueOnce(new TypeError("network unavailable"));
+	const hook = renderHook(() => useChatMessages("chat"));
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(1000);
+	});
+	expect(mocks.history).toHaveBeenCalledTimes(2);
+	expect(hook.result.current.events).toHaveLength(1);
+	expect(hook.result.current.status).toBe("live");
+	hook.unmount();
+});
+
+test("live rate limiting honors Retry-After before reconnecting", async () => {
+	vi.useFakeTimers();
+	mocks.stream.mockRejectedValueOnce(new ApiError("Rate limited", 429, undefined, undefined, 3));
+	const hook = renderHook(() => useChatMessages("chat"));
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(2000);
+	});
+	expect(mocks.stream).toHaveBeenCalledTimes(1);
+	expect(hook.result.current.status).toBe("reconnecting");
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(1000);
+	});
+	expect(mocks.stream).toHaveBeenCalledTimes(2);
+	expect(hook.result.current.status).toBe("live");
+	hook.unmount();
+});

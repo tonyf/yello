@@ -5,6 +5,7 @@ import {
 	type PositionedRecord,
 } from "@yellobook/server/directional-protocol";
 import { DeliveryCoordinator } from "./coordinator";
+import { DeliveryFailure } from "./errors";
 import type { NativeAdapter } from "./offer";
 
 function fixture() {
@@ -159,4 +160,63 @@ describe("ephemeral native delivery coordinator", () => {
 		await Promise.all([f.coordinator.send("one"), f.coordinator.send("two"), f.coordinator.send("three")]);
 		expect(f.writes.map((w) => w.expectedPosition)).toEqual(["0", "1", "2"]);
 	});
+});
+
+for (const disposition of ["retry", "stop"] as const) {
+	test(`definitive native ${disposition} rejection does not advertise receipt or consume replay budget`, async () => {
+		const f = fixture();
+		f.adapter.submit = async () => ({
+			kind: "rejected",
+			failure: new DeliveryFailure("Rejected", "not_ready", disposition),
+		});
+		f.coordinator.accept(f.entry(0));
+		f.advance(1000);
+		for (let i = 0; i < 5; i++) await f.coordinator.tick();
+		expect(f.coordinator.batch?.attempts).toBe(0);
+		expect(f.coordinator.batch?.presented).toBe(false);
+		expect(f.coordinator.paused).toBe(disposition === "stop");
+		const batch = f.coordinator.batch!;
+		await expect(f.coordinator.ack(batch.id, batch.handle)).rejects.toThrow("invalid_receipt_handle");
+	});
+}
+
+test("reply acknowledgments and caller IDs are idempotent with exact-content checks", async () => {
+	const f = fixture();
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+	await f.coordinator.tick();
+	const batch = f.coordinator.batch!;
+	await f.coordinator.ack(batch.id, batch.handle, "reply");
+	await f.coordinator.ack(batch.id, batch.handle, "reply");
+	await expect(f.coordinator.ack(batch.id, batch.handle, "different")).rejects.toThrow("different reply content");
+	expect(f.writes).toHaveLength(1);
+	const id = crypto.randomUUID();
+	const first = await f.coordinator.send("hello", id);
+	expect(await f.coordinator.send("hello", id)).toEqual(first);
+	await expect(f.coordinator.send("different", id)).rejects.toThrow("different content");
+	expect(f.writes).toHaveLength(2);
+});
+
+test("native submission receives a bounded deadline and shutdown cancels a blocked write", async () => {
+	const f = fixture();
+	const lifetime = new AbortController();
+	let entered!: () => void;
+	const started = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	f.adapter.submit = async (_input, options) => {
+		expect(options?.deadline).toBeGreaterThan(performance.now());
+		expect(options!.deadline! - performance.now()).toBeLessThanOrEqual(15000);
+		entered();
+		await new Promise<void>((resolve) => options?.signal?.addEventListener("abort", () => resolve(), { once: true }));
+		return { kind: "uncertain" };
+	};
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+	const pending = f.coordinator.tick(lifetime.signal);
+	await started;
+	lifetime.abort();
+	await pending;
+	expect(f.coordinator.batch?.presented).toBe(true);
+	expect(f.writes).toHaveLength(0);
 });

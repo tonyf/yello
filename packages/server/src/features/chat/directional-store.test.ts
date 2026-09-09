@@ -5,8 +5,8 @@ import {
 	positionNumber,
 	type Receipt,
 } from "@server/protocol/directional";
-import { describe, expect, it } from "vitest";
-import { DirectionalStore } from "./directional-store";
+import { describe, expect, it, vi } from "vitest";
+import { createDirectionalStreams, DirectionalStore } from "./directional-store";
 
 function memoryBasin() {
 	const streams = new Map<string, { records: ReadRecord[]; fence?: string; trimmed: number }>();
@@ -146,4 +146,56 @@ describe("directional S2 storage", () => {
 	it("rejects lossy S2 SDK numeric positions", () => {
 		expect(() => positionNumber("9007199254740993")).toThrow("unsupported_position");
 	});
+});
+
+it("captures the peer tail after the own snapshot to preserve receipt causality", async () => {
+	const { store, a, b, message, receipt } = setup();
+	const tail = store.tail.bind(store);
+	vi.spyOn(store, "tail").mockImplementation(async (direction) => {
+		if (direction.agentId === a) {
+			await Promise.resolve();
+			await store.append(store.direction(b), "0", "owner", [message(b, "new")]);
+			await store.append(store.direction(a), "0", "owner", [receipt("1")]);
+		}
+		return tail(direction);
+	});
+	expect((await store.inspect(a)).receipt?.nextPosition).toBe("1");
+});
+
+it("loads bounded newest history pages without gaps or including later appends", async () => {
+	const { store, a, b, message } = setup();
+	for (const agent of [a, b])
+		for (let i = 0; i < 8; i++)
+			await store.append(store.direction(agent), String(i), "owner", [message(agent, String(i))]);
+	let page = await store.historyBefore(3, null);
+	expect(page.data).toHaveLength(3);
+	expect(page.hasMore).toBe(true);
+	await store.append(store.direction(a), "8", "owner", [message(a, "later")]);
+	const entries = [...page.data];
+	while (page.hasMore) {
+		page = await store.historyBefore(3, null, page.cursor);
+		entries.push(...page.data);
+	}
+	expect(entries).toHaveLength(16);
+	expect(new Set(entries.map((r) => r.direction.agentId + r.position)).size).toBe(16);
+	expect(entries.some((r) => r.record?.type === "chat.message" && r.record.message.content === "later")).toBe(false);
+});
+
+it("waits for partial stream creation and deletes the successful sibling", async () => {
+	const layout = newDirectionalLayout(chatId, a, b);
+	const deleted: string[] = [];
+	const failure = new Error("create failed");
+	const basin = {
+		streams: {
+			create: async ({ stream }: { stream: string }) => {
+				if (stream === layout.directions[0].streamId) throw failure;
+				await Promise.resolve();
+			},
+			delete: async ({ stream }: { stream: string }) => {
+				deleted.push(stream);
+			},
+		},
+	} as unknown as S2Basin;
+	await expect(createDirectionalStreams(basin, layout)).rejects.toBe(failure);
+	expect(deleted).toEqual([layout.directions[1].streamId]);
 });

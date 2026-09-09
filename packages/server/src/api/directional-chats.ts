@@ -60,6 +60,7 @@ const OwnerRequest = z.strictObject({
 });
 const ReadQuery = z.object({
 	cursor: z.string().max(4096).optional(),
+	before: z.string().max(4096).optional(),
 	fromAgentId: z.uuid().optional(),
 	limit: z.coerce.number().int().min(1).max(1000).default(100),
 	mode: z.enum(["conversation", "delivery"]).default("conversation"),
@@ -108,7 +109,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 			const [inspection, owners] = await Promise.all([
 				store.inspect(agentId),
 				db
-					.select()
+					.select({ ownerId: chatWriter.ownerId, context: chatWriter.context, generation: chatWriter.generation })
 					.from(chatWriter)
 					.where(and(eq(chatWriter.chatId, store.chatId), eq(chatWriter.agentId, agentId))),
 			]);
@@ -287,10 +288,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 		validator("query", ReadQuery),
 		async (c) => {
 			if (c.req.query("startIdx") !== undefined) throw new DirectionalError("unsupported_cursor", 400);
-			const { limit, fromAgentId, cursor } = c.req.valid("query");
+			const { limit, fromAgentId, cursor, before } = c.req.valid("query");
+			if (before && cursor) throw new DirectionalError("invalid_cursor", 400);
 			const store = c.get("directional");
 			const [page, receipts] = await Promise.all([
-				store.history(limit, fromAgentId ?? null, cursor),
+				before
+					? store.historyBefore(limit, fromAgentId ?? null, before === "tail" ? undefined : before)
+					: store.history(limit, fromAgentId ?? null, cursor),
 				Promise.all(
 					store.layout.directions.map(async (d) => {
 						const inspection = await store.inspect(d.agentId);

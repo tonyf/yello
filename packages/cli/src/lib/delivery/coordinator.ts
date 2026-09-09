@@ -28,7 +28,8 @@ export class DeliveryCoordinator {
 	batch?: Batch;
 	uncertain?: AppendOperation;
 	paused = false;
-	private completed?: { batch: string; handle: string };
+	private readonly sent = new Map<string, { hash: string; result: { nextPosition: string; requestId: string } }>();
+	private completed?: { batch: string; handle: string; reply?: string };
 	constructor(
 		readonly chatId: string,
 		readonly inspection: Inspection,
@@ -109,27 +110,37 @@ export class DeliveryCoordinator {
 		this.pending = [];
 		this.bytes = 0;
 	}
-	async tick() {
-		if (this.paused) return;
+	async tick(signal?: AbortSignal) {
+		if (this.paused || signal?.aborted) return;
 		if (this.pending.length && (this.now() - this.lastAt >= 300 || this.now() - this.firstAt >= 1000)) this.seal();
 		const batch = this.batch;
 		if (!batch || batch.attempts >= 3 || (batch.attempts && this.now() - batch.lastAttempt < 120000)) return;
 		await this.serial(async () => {
 			this.assertCurrent();
-			if (this.batch !== batch || this.paused || !(await this.adapter.ready())) return;
+			const options = { signal, deadline: performance.now() + 15000 };
+			if (this.batch !== batch || this.paused || !(await this.adapter.ready(undefined, options))) return;
 			this.assertCurrent();
 			batch.attempts++;
 			batch.lastAttempt = this.now();
 			// Set before native submission: an immediate native ACK is valid, and uncertainty permits replay.
+			const previouslyPresented = batch.presented;
 			batch.presented = true;
 			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
-			await this.adapter.submit({
-				kind: "message",
-				chatId: this.chatId,
-				receiverId: this.writer.ownerId,
-				batchId: batch.id,
-				content,
-			});
+			const result = await this.adapter.submit(
+				{
+					kind: "message",
+					chatId: this.chatId,
+					receiverId: this.writer.ownerId,
+					batchId: batch.id,
+					content,
+				},
+				options,
+			);
+			if (result.kind === "rejected") {
+				batch.presented = previouslyPresented;
+				batch.attempts--;
+				if (result.failure?.disposition === "stop") this.paused = true;
+			}
 		});
 	}
 	read(batch: string, handle: string) {
@@ -140,8 +151,12 @@ export class DeliveryCoordinator {
 	}
 	ack(batch: string, handle: string, reply?: string) {
 		return this.serial(async () => {
-			if (this.completed?.batch === batch && this.completed.handle === handle && !reply)
+			this.assertCurrent();
+			if (this.completed?.batch === batch && this.completed.handle === handle) {
+				if (reply !== this.completed.reply)
+					throw new CliError("This receipt was completed with different reply content.", "receipt_conflict");
 				return { acknowledged: true };
+			}
 			const current = this.read(batch, handle);
 			await this.write(reply, {
 				peerStreamId: this.inspection.peer.streamId,
@@ -150,15 +165,32 @@ export class DeliveryCoordinator {
 				batchId: current.id,
 			});
 			this.watermark = current.end;
-			this.completed = { batch, handle };
+			this.completed = { batch, handle, reply };
 			this.batch = undefined;
 			return { acknowledged: true };
 		});
 	}
-	send(content: string) {
-		return this.serial(() => this.write(content));
+	send(content: string, requestId: string = randomUUID()) {
+		return this.serial(async () => {
+			this.assertCurrent();
+			const hash = createHash("sha256").update(content).digest("hex");
+			const previous = this.sent.get(requestId);
+			if (previous) {
+				if (previous.hash !== hash)
+					throw new CliError("Request ID was used for different content.", "send_request_conflict");
+				return previous.result;
+			}
+			if (this.sent.size >= 10000)
+				throw new CliError(
+					"Review and restart this coordinator before sending more messages.",
+					"send_request_capacity",
+				);
+			const result = { ...(await this.write(content, undefined, requestId)), requestId };
+			this.sent.set(requestId, { hash, result });
+			return result;
+		});
 	}
-	private async write(content?: string, receipt?: AppendOperation["receipt"]) {
+	private async write(content?: string, receipt?: AppendOperation["receipt"], operationId: string = randomUUID()) {
 		this.assertCurrent();
 		if (this.paused) throw new Error("writer_requires_inspection");
 		const operation: AppendOperation = {
@@ -166,8 +198,8 @@ export class DeliveryCoordinator {
 			fencingToken: this.writer.fencingToken,
 			generation: this.inspection.own.generation,
 			expectedPosition: this.writer.nextPosition,
-			operationId: randomUUID(),
-			...(content ? { message: { content, clientMessageId: randomUUID() } } : {}),
+			operationId,
+			...(content ? { message: { content, clientMessageId: operationId } } : {}),
 			...(receipt ? { receipt } : {}),
 		};
 		try {

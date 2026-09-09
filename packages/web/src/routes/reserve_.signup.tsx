@@ -16,12 +16,13 @@ export const Route = createFileRoute("/reserve_/signup")({
 
 export function ReservedSignupPage() {
 	const focusName = useCallback((input: HTMLInputElement | null) => input?.focus(), []);
-	const [reservation, setReservation] = useState<UsernameReservation | null>(null);
+	const [reservation, setReservation] = useState<(UsernameReservation & { deadline: number }) | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [now, setNow] = useState(Date.now());
+	const [now, setNow] = useState(performance.now());
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
+	const [confirmation, setConfirmation] = useState("");
 	const [error, setError] = useState("");
 	const [pending, setPending] = useState(false);
 	const [complete, setComplete] = useState(false);
@@ -33,7 +34,8 @@ export function ReservedSignupPage() {
 		setLoading(true);
 		void reservationRequest<UsernameReservation>("/current", undefined, controller.signal)
 			.then((value) => {
-				setReservation(value);
+				setReservation({ ...value, deadline: performance.now() + value.remainingMs });
+				setNow(performance.now());
 				setError("");
 			})
 			.catch((reason: Error) => {
@@ -45,25 +47,30 @@ export function ReservedSignupPage() {
 		return () => controller.abort();
 	}, [retry]);
 	useEffect(() => {
-		const timer = setInterval(() => setNow(Date.now()), 1000);
+		const timer = setInterval(() => setNow(performance.now()), 1000);
 		return () => clearInterval(timer);
 	}, []);
-	const seconds = reservation ? Math.max(0, Math.ceil((reservation.expiresAt - now) / 1000)) : 0;
+	const seconds = reservation ? Math.max(0, Math.ceil((reservation.deadline - now) / 1000)) : 0;
 	const expired = !!reservation && seconds === 0;
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
 		if (pending || expired || !reservation) return;
+		if (password !== confirmation) {
+			setError("Passwords don’t match.");
+			return;
+		}
 		setPending(true);
 		setError("");
 		try {
 			await reservationRequest("/signup", { name: name.trim(), email, password });
 			setPassword("");
+			setConfirmation("");
 			setComplete(true);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "Couldn't create your account. Try again.");
 			if (reason instanceof ReservationError && reason.status === 410)
-				setReservation({ ...reservation, expiresAt: 0 });
+				setReservation({ ...reservation, deadline: 0 });
 		} finally {
 			setPending(false);
 		}
@@ -74,8 +81,9 @@ export function ReservedSignupPage() {
 		setPending(true);
 		setError("");
 		try {
-			setReservation(await reservationRequest<UsernameReservation>("", { username: reservation.username }));
-			setNow(Date.now());
+			const value = await reservationRequest<UsernameReservation>("", { username: reservation.username });
+			setReservation({ ...value, deadline: performance.now() + value.remainingMs });
+			setNow(performance.now());
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "Couldn't reserve your username. Try another.");
 		} finally {
@@ -174,6 +182,20 @@ export function ReservedSignupPage() {
 							disabled={pending}
 						/>
 						<PasswordStrengthMeter password={password} />
+					</Field>
+					<Field>
+						<FieldLabel htmlFor="claim-confirmation">Confirm password</FieldLabel>
+						<Input
+							id="claim-confirmation"
+							name="confirmPassword"
+							type="password"
+							autoComplete="new-password"
+							required
+							maxLength={128}
+							value={confirmation}
+							onChange={(event) => setConfirmation(event.target.value)}
+							disabled={pending}
+						/>
 					</Field>
 					{error && <FieldError role="alert">{error}</FieldError>}
 					<Button type="submit" disabled={pending || expired}>

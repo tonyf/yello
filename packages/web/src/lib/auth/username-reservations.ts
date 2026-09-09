@@ -1,6 +1,6 @@
 import { SERVER } from "@/components/agents/types";
 
-export type UsernameReservation = { username: string; expiresAt: number };
+export type UsernameReservation = { username: string; expiresAt: number; remainingMs: number };
 export class ReservationError extends Error {
 	constructor(
 		message: string,

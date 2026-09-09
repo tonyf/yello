@@ -83,22 +83,28 @@ export async function reserveUsername(username: string, token: string) {
 }
 
 /** Auth may return a synthetic success for an existing email; verify the actual row. */
-async function persistedUsernameClaim(response: Response, username: string) {
+async function persistedUsernameClaim(response: Response, username: string, expectedUserId?: string) {
 	if (!response.ok) return false;
 	const result = await response
 		.clone()
 		.json()
 		.catch(() => null);
-	if (typeof result?.user?.id !== "string") return false;
+	const userId = expectedUserId ?? result?.user?.id;
+	if (typeof userId !== "string") return false;
 	const owner = await db.query.user.findFirst({
-		where: { id: { eq: result.user.id }, username: { eq: username } },
+		where: { id: { eq: userId }, username: { eq: username } },
 		columns: { id: true },
 	});
 	return !!owner;
 }
 
 /** Hold the same Redis key through the database write, including failed auth requests. */
-export async function withUsernameClaim(username: string, operation: () => Promise<Response>, token?: string) {
+export async function withUsernameClaim(
+	username: string,
+	operation: () => Promise<Response>,
+	token?: string,
+	expectedUserId?: string,
+) {
 	const redis = redisClient();
 	const claimToken = crypto.randomUUID();
 	const reservation = token ? await currentReservation(token) : null;
@@ -132,29 +138,38 @@ export async function withUsernameClaim(username: string, operation: () => Promi
 	let succeeded = false;
 	try {
 		const response = await operation();
-		succeeded = token ? await persistedUsernameClaim(response, username) : response.ok;
+		succeeded = token ? await persistedUsernameClaim(response, username, expectedUserId) : response.ok;
 		return response;
 	} finally {
 		clearInterval(renewal);
-		const remaining = reservation ? reservation.expiresAt - Date.now() : 0;
-		if (!succeeded && token && remaining > 0) {
-			await redis.send("EVAL", [
-				"if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2], 'PXAT', ARGV[3]) end return 1",
-				"1",
-				handleKey(username),
-				claimToken,
-				token,
-				String(reservation?.expiresAt),
-			]);
-		} else {
-			await release(username, claimToken);
-			if (token) await redis.del(tokenKey(token));
+		try {
+			const remaining = reservation ? reservation.expiresAt - Date.now() : 0;
+			if (!succeeded && token && remaining > 0) {
+				await redis.send("EVAL", [
+					"if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2], 'PXAT', ARGV[3]) end return 1",
+					"1",
+					handleKey(username),
+					claimToken,
+					token,
+					String(reservation?.expiresAt),
+				]);
+			} else {
+				await release(username, claimToken);
+				if (token) await redis.del(tokenKey(token));
+			}
+		} catch {
+			// The lock expires on its own. Cleanup must never replace the auth result.
+			console.warn("[username-reservations] Lock cleanup failed; awaiting TTL expiry");
 		}
 	}
 }
 
 /** Cover public signup, profile edits, admin edits, and organization slug claims. */
-export async function guardUsernameClaim(request: Request, handler: (request: Request) => Promise<Response>) {
+export async function guardUsernameClaim(
+	request: Request,
+	handler: (request: Request) => Promise<Response>,
+	owner?: { token: string; userId: string },
+) {
 	if (request.method !== "POST") return handler(request);
 	const path = decodeURIComponent(new URL(request.url).pathname).replace(/\/+$/, "");
 	// Match Better Auth's parser: JSON takes precedence; form fields use the last
@@ -180,5 +195,11 @@ export async function guardUsernameClaim(request: Request, handler: (request: Re
 	else if (path === "/api/auth/organization/create") handle = body?.slug;
 	else if (path === "/api/auth/organization/update") handle = body?.data?.slug;
 	if (typeof handle !== "string" || !handle) return handler(request);
-	return withUsernameClaim(normalizeUsername(handle), () => handler(request));
+	const normalized = normalizeUsername(handle);
+	if (path === "/api/auth/update-user" && owner) {
+		const held = await currentReservation(owner.token);
+		if (held?.username === normalized)
+			return withUsernameClaim(normalized, () => handler(request), owner.token, owner.userId);
+	}
+	return withUsernameClaim(normalized, () => handler(request));
 }

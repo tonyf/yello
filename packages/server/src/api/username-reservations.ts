@@ -46,7 +46,7 @@ const routes = new Hono()
 		const reservation = await currentReservation(getCookie(c, RESERVATION_COOKIE));
 		if (!reservation)
 			return c.json({ error: "Your reservation expired. Reserve your username again to continue." }, 410);
-		return c.json(reservation);
+		return c.json({ ...reservation, remainingMs: Math.max(0, reservation.expiresAt - Date.now()) });
 	})
 	.post("/", rateLimit({ name: "username-reserve", limit: 5, windowSeconds: 300 }), async (c) => {
 		const body = await c.req.json().catch(() => null);
@@ -64,7 +64,7 @@ const routes = new Hono()
 					},
 					409,
 				);
-			return c.json(existing);
+			return c.json({ ...existing, remainingMs: Math.max(0, existing.expiresAt - Date.now()) });
 		}
 		const token = crypto.randomUUID() + crypto.randomUUID();
 		const reservation = await reserveUsername(parsed.data, token);
@@ -72,10 +72,10 @@ const routes = new Hono()
 			httpOnly: true,
 			secure: process.env.NODE_ENV === "production" || new URL(c.req.url).protocol === "https:",
 			sameSite: "Lax",
-			path: "/api/username-reservations",
+			path: "/api",
 			maxAge: RESERVATION_SECONDS,
 		});
-		return c.json(reservation, 201);
+		return c.json({ ...reservation, remainingMs: Math.max(0, reservation.expiresAt - Date.now()) }, 201);
 	})
 	.post("/signup", rateLimit({ name: "reserved-signup", limit: 10, windowSeconds: 300 }), async (c) => {
 		const parsed = signup.safeParse(await c.req.json().catch(() => null));

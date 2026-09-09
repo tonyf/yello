@@ -171,7 +171,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		expect(await usernameAvailable("bob")).toBe(true);
 		const repeat = await post("alice");
 		expect(repeat.status).toBe(200);
-		expect(await repeat.json()).toEqual(reservation);
+		expect(await repeat.json()).toMatchObject(reservation);
 	});
 
 	test("admin creation protects data.username even when a decoy field is supplied", async () => {
@@ -235,6 +235,52 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		expect(created.status).toBe(200);
 		expect(database.user.map((user) => user.username)).toContain("reserved");
 		expect(await currentReservation("owner")).toBeNull();
+	});
+
+	test("authenticated reservation owners can update their username; other holders cannot", async () => {
+		await reserveUsername("tonyf", "owner");
+		const request = () =>
+			new Request("https://yello.test/api/auth/update-user", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ username: "tonyf" }),
+			});
+		await expect(
+			guardUsernameClaim(request(), mocks.auth, { token: "stranger", userId: "other" }),
+		).rejects.toMatchObject({ status: 409 });
+		mocks.auth.mockResolvedValue(Response.json({ status: true }));
+		const result = await guardUsernameClaim(request(), mocks.auth, { token: "owner", userId: "existing" });
+		expect(result.status).toBe(200);
+		expect(mocks.findClaim).toHaveBeenCalledWith({
+			where: { id: { eq: "existing" }, username: { eq: "tonyf" } },
+			columns: { id: true },
+		});
+		expect(await currentReservation("owner")).toBeNull();
+	});
+
+	test("cleanup outages preserve committed responses and their cookies", async () => {
+		const redis = mocks.redis as {
+			send: (command: string, args: string[]) => Promise<unknown>;
+			del: (key: string) => Promise<unknown>;
+		};
+		const originalSend = redis.send;
+		const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const expected = new Response("created", { status: 201, headers: { "Set-Cookie": "session=example" } });
+			const response = await withUsernameClaim("tonyf", async () => {
+				redis.send = async () => {
+					throw new Error("Redis unavailable");
+				};
+				return expected;
+			});
+			expect(response).toBe(expected);
+			expect(response.headers.get("set-cookie")).toBe("session=example");
+			expect(warning).toHaveBeenCalled();
+			expect(send("TTL", ["username-reservation:handle:tonyf"])).toBeGreaterThan(0);
+		} finally {
+			redis.send = originalSend;
+			warning.mockRestore();
+		}
 	});
 
 	test("a normal claim blocks reservations until its database write completes", async () => {

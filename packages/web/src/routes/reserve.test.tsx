@@ -62,7 +62,7 @@ test("reservation conflict stays on the landing page with an actionable error", 
 
 test("restores the reservation, focuses name, and sends only signup credentials", async () => {
 	mocks.request
-		.mockResolvedValueOnce({ username: "tonyf", expiresAt: Date.now() + 300000 })
+		.mockResolvedValueOnce({ username: "tonyf", expiresAt: Date.now() + 300000, remainingMs: 300000 })
 		.mockResolvedValueOnce({ user: { id: "new" } });
 	render(<ReservedSignupPage />);
 	const user = userEvent.setup();
@@ -72,6 +72,7 @@ test("restores the reservation, focuses name, and sends only signup credentials"
 	await user.type(name, "Tony Francis");
 	await user.type(screen.getByLabelText("Email"), "tony@example.com");
 	await user.type(screen.getByLabelText("Password"), "longpassword");
+	await user.type(screen.getByLabelText("Confirm password"), "longpassword");
 	await user.click(screen.getByRole("button", { name: "Create account and claim username" }));
 	expect(mocks.request).toHaveBeenLastCalledWith("/signup", {
 		name: "Tony Francis",
@@ -83,7 +84,7 @@ test("restores the reservation, focuses name, and sends only signup credentials"
 });
 
 test("expired reservations disable signup and offer a new reservation", async () => {
-	mocks.request.mockResolvedValueOnce({ username: "tonyf", expiresAt: Date.now() - 1 });
+	mocks.request.mockResolvedValueOnce({ username: "tonyf", expiresAt: Date.now() - 1, remainingMs: 0 });
 	render(<ReservedSignupPage />);
 	expect(await screen.findByText("Your reservation has expired.")).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Create account and claim username" })).toBeDisabled();
@@ -108,4 +109,30 @@ test("a different active reservation is explained without silently navigating", 
 	expect(await screen.findByRole("alert")).toHaveTextContent("@alice");
 	expect(screen.getByText("Continue signup")).toBeInTheDocument();
 	expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+test("server remaining duration works with a device clock far ahead", async () => {
+	const serverExpiry = Date.now() + 300000;
+	const clock = vi.spyOn(Date, "now").mockReturnValue(serverExpiry + 3600000);
+	try {
+		mocks.request.mockResolvedValueOnce({ username: "tonyf", expiresAt: serverExpiry, remainingMs: 120000 });
+		render(<ReservedSignupPage />);
+		expect(await screen.findByRole("timer")).toHaveTextContent("2:00");
+		expect(screen.getByRole("button", { name: "Create account and claim username" })).toBeEnabled();
+	} finally {
+		clock.mockRestore();
+	}
+});
+
+test("mismatched passwords never reach signup", async () => {
+	mocks.request.mockResolvedValueOnce({ username: "tonyf", expiresAt: Date.now() + 300000, remainingMs: 300000 });
+	render(<ReservedSignupPage />);
+	const user = userEvent.setup();
+	await user.type(await screen.findByLabelText("Name"), "Tony");
+	await user.type(screen.getByLabelText("Email"), "tony@example.com");
+	await user.type(screen.getByLabelText("Password"), "longpassword");
+	await user.type(screen.getByLabelText("Confirm password"), "differentpassword");
+	await user.click(screen.getByRole("button", { name: "Create account and claim username" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Passwords don’t match.");
+	expect(mocks.request).toHaveBeenCalledTimes(1);
 });

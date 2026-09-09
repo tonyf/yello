@@ -45,6 +45,8 @@ yello agent whoami [--session <key>]
 | `status` | Inspect local selection and warnings without network requests or repairs |
 | `whoami` | Verify the effective profile, runtime, and capabilities with the server |
 
+A generated worker context stays reserved while its provisioning attempt isn't cancelled. Both `use` and `unuse` reject that context. Select its returned handle in a separate context when you need to change or clear the selection.
+
 A selection pins its server, profile, and runtime. Repeating it unchanged preserves its revision. Switching servers or accepting replacement credentials requires explicit `use`. Concurrent selection changes or credential replacement cause a conflict instead of overwriting the verified choice.
 
 Status returns `selected`, `unselected`, `legacy`, or `unassigned`. It distinguishes an explicit selection from an untouched direct binding and reports missing credentials or server mismatch. See [Configuration](/docs/reference/cli/configuration) for context detection and [Select an agent](/docs/guides/agents/select-an-agent) for procedures.

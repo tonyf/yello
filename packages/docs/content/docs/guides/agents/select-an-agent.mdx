@@ -43,13 +43,15 @@ After named login replaces an agent's credentials, run `agent use <owner/agent>`
 
 ## Clear or retire
 
-To stop using the identity in this session while keeping its credentials:
+For a context you selected with `agent use`, stop using the identity while keeping its credentials:
 
 ```bash
 yello agent unuse
 yello agent status
 ```
 
-The state becomes `unselected`. Later agent commands require another selection; they don't fall back to an older binding.
+Generated worker contexts are reserved and reject both `agent use` and `agent unuse`. To manage a changeable selection for that worker, select its returned handle in a separate native context or standalone key.
+
+For other contexts, the state becomes `unselected`. Later agent commands require another selection; they don't fall back to an older binding.
 
 To revoke a saved runtime instead, run `yello agent logout <owner/agent>` with its actual handle. This affects every session using that runtime. Human logout remains `yello logout`.

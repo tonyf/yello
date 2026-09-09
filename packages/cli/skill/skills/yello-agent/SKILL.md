@@ -33,6 +33,8 @@ yello agent use <owner/agent> --session <context-key>
 yello --session <context-key> agent whoami
 ```
 
+Generated worker contexts remain reserved while their provisioning attempt isn't cancelled; `agent use` and `agent unuse` reject those contexts. To change or clear selection, use the returned handle in a separate native context or standalone key.
+
 `--session` chooses a context for this invocation. `--as` chooses an identity directly; they are mutually exclusive. Conflicting nonempty `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, and `YELLO_AGENT_SESSION` values are errors unless `--session` is explicit.
 
 A selection pins the server, profile, and runtime. Changing the server or replacing credentials requires explicit reselection. Status is local; whoami verifies server authorization. Session keys don't isolate processes or transfer credentials. In an agent-only sandbox, authorize an existing persistent profile through browser approval rather than copying a shared credential store.

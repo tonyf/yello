@@ -21,7 +21,7 @@ export async function selectSession(handle: string, explicitSession?: string) {
 /** Status is local observation; it never registers an agent, switches origin, or repairs credentials. */
 export async function sessionStatus(explicitSession?: string) {
 	const context = resolveSessionContext(explicitSession ?? standaloneSession());
-	const storage = new FileAgentStorage();
+	const storage = new FileAgentStorage(undefined, { readOnly: true });
 	const assignment = storage.getAssignment(context.key);
 	const warnings: Array<{ code: string; message: string }> = [];
 	const serverUrl = collectSelectionWarning(getServerUrl, warnings);

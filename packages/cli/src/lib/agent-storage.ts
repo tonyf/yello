@@ -214,7 +214,10 @@ export class FileAgentStorage implements Storage {
 	lastSetAgentId: string | null = null;
 	private provisioningTarget?: { key: string; serverUrl: string };
 
-	constructor(file = agentStateFile()) {
+	constructor(
+		file = agentStateFile(),
+		private readonly options: { readOnly?: boolean } = {},
+	) {
 		this.file = file;
 	}
 
@@ -449,6 +452,7 @@ export class FileAgentStorage implements Storage {
 		// Early v2 stores keyed only by the harness session. Migrate a matching
 		// entry under the update lock without overwriting a concurrent winner.
 		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
+		if (this.options.readOnly) return sessions[sessionKey] ?? null;
 		let migrated: SessionBinding | null = null;
 		this.update((state) => {
 			const current = state.sessions[storageKey];
@@ -695,7 +699,7 @@ export class FileAgentStorage implements Storage {
 			if (typeof process.getuid === "function" && file.uid !== process.getuid()) {
 				throw new Error("credential file is owned by another user");
 			}
-			chmodSync(this.file, 0o600);
+			if (!this.options.readOnly) chmodSync(this.file, 0o600);
 			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
 			if (parsed.version !== 2) throw new Error("unsupported version");
 			return normalizeState(parsed);
@@ -707,6 +711,8 @@ export class FileAgentStorage implements Storage {
 	}
 
 	private update(change: (state: AgentState) => AgentState): void {
+		if (this.options.readOnly)
+			throw new CliError("Credential inspection cannot modify the store.", "read_only_storage");
 		ensurePrivateDirectory(dirname(this.file));
 		const lock = `${this.file}.lock`;
 		acquireCredentialLock(lock);

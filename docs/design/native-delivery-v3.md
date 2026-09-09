@@ -547,8 +547,9 @@ inside every recording transaction.
 `transfer(chatId, from, to)` in the command's transaction. Validation happens completely before any
 mutation:
 1. `from = to` → no-op.
-2. Refuse if `from` has an `offered` row for the chat (`receiver_batch_pending`) or any `reply_lock`
-   on rows of the chat at `from` or `to` (`reply_in_progress`).
+2. Refuse if `from` has an `offered` row for the chat (`receiver_batch_pending`) or any live
+   `reply_lock` on rows of the chat at `from` or `to` (`reply_in_progress`; a dead owner's lock is
+   reclaimed, as everywhere).
 3. Collisions: for every batch `id` of the chat present in more than one of {`from` inbox, `from`
    receipts, `to` inbox, `to` receipts}, all copies must have equal immutable metadata and `digest`;
    any mismatch is `route_conflict`. An exact receipt at either side suppresses a matching queued row
@@ -931,7 +932,8 @@ otherwise unchanged) that quiesces its owner and, while it stays `transitioning`
 (§15.1). A live stream and a verified native connection never re-read the deleted local credentials,
 and a reply stays valid on a paused receiver, so revocation waits for the reply locks already held
 within the command budget (`reply_in_progress` if one remains), then runs, and the transitions are
-finalized afterwards, on failure too.
+finalized afterwards, on failure too. On `win32` there is nothing to gate and the journal is not
+opened.
 
 ## 15. Model actions
 

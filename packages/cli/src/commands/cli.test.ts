@@ -2997,6 +2997,36 @@ test("chats permissions warns on server mismatch without finalizing an abandoned
 	}
 });
 
+test("Windows agent logout revokes and clears credentials without opening the journal", async () => {
+	const serverUrl = await fixtureServer((request) => {
+		const path = new URL(request.url).pathname;
+		if (path === "/api/auth/agent/revoke") return json({ revoked: true });
+		return json({ error: "not_found" }, 404);
+	});
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { profileId: "profile-self", kind: "ephemeral" });
+	const preload = join(configDir, "win32.ts");
+	writeFileSync(
+		preload,
+		`await import(${JSON.stringify(join(packageRoot, "src/lib/delivery/process-identity.ts"))}); Object.defineProperty(process, "platform", { value: "win32" });`,
+	);
+	const child = Bun.spawn(["bun", "--preload", preload, "src/index.ts", "--as", "alice/test-agent", "logout"], {
+		cwd: packageRoot,
+		env: { ...process.env, YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl, YELLO_SENTRY_DSN: "" },
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [stdout, stderr, exitCode] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	expect(exitCode, stderr).toBe(0);
+	expect(JSON.parse(stdout).data).toMatchObject({ loggedOut: true, remoteRevocation: { status: "confirmed" } });
+	expect(existsSync(join(configDir, "delivery", "journal.sqlite"))).toBe(false);
+});
+
 test("agent logout gates every assignment of the runtime, waits for replies, and pauses automatic ones", async () => {
 	const serverUrl = await fixtureServer((request) => {
 		const path = new URL(request.url).pathname;

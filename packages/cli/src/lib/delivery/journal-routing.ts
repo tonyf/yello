@@ -2,7 +2,7 @@ import { DeliverySource } from "@yellobook/server/delivery-protocol";
 import type { JournalTransaction } from "./database";
 import { DeliveryFailure } from "./errors";
 import { pruneReceipts } from "./journal-queue";
-import { assignment, owner, receiver, type StoredInbox } from "./journal-state";
+import { assertNoReply, assignment, owner, receiver, type StoredInbox } from "./journal-state";
 import type { ReceiptRow, ReceiverRow, SourceRow } from "./types";
 
 type Transfer = {
@@ -135,15 +135,9 @@ function validateTransfer(tx: JournalTransaction, chatId: string, from: Receiver
 	);
 	if (fromRows.some((row) => row.phase === "offered"))
 		throw new DeliveryFailure("Source has an outstanding batch.", "receiver_batch_pending", "stop");
-	if (
-		tx.get(
-			"SELECT 1 FROM reply_lock l JOIN inbox i ON i.receiver_id=l.receiver_id AND i.id=l.batch_id WHERE i.chat_id=? AND i.receiver_id IN (?,?)",
-			chatId,
-			from.id,
-			to.id,
-		)
-	)
-		throw new DeliveryFailure("A reply is in progress for this chat.", "reply_in_progress", "stop");
+	// A dead reply owner's lock is reclaimed here as everywhere else.
+	assertNoReply(tx, from.id, { chatId });
+	assertNoReply(tx, to.id, { chatId });
 	const receipts = tx.all<ReceiptRow>(
 		"SELECT * FROM receipt WHERE chat_id=? AND receiver_id IN (?,?)",
 		chatId,

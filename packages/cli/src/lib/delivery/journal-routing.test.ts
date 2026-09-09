@@ -149,6 +149,19 @@ test("offered source row and reply lock refuse transfer", () => {
 	expect(j.route(input, deadline()).movedBatches).toBe(1);
 });
 
+test("a dead reply owner's lock is reclaimed by transfer instead of blocking it", () => {
+	const { journal: j, raw, a, b, owner } = routed();
+	enqueue(j, a, owner);
+	const offer = j.reserve({ receiverId: a.id, fences: fences(a), via: "hook" }, 20, deadline());
+	if (!offer) throw new Error("offer");
+	j.acquireReply(selector(a, offer.batchId), 21, deadline());
+	j.settle(offer, { kind: "rejected" }, deadline());
+	raw.query("UPDATE reply_lock SET pid=?, process_start=? WHERE receiver_id=?").run(2147483646, "dead:0", a.id);
+	const input = { contextKey: a.context_key, revision: a.assignment_revision, chatId, to: b.id };
+	expect(j.route(input, deadline()).movedBatches).toBe(1);
+	expect(raw.query("SELECT 1 FROM reply_lock WHERE receiver_id=?").all(a.id)).toEqual([]);
+});
+
 test("receipt suppression refuses an offered destination row", () => {
 	const { journal: j, raw, a, b, owner } = routed();
 	enqueue(j, a, owner);

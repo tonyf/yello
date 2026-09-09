@@ -151,6 +151,9 @@ async function logoutAgentTarget(
  * replies until finalization, so waiting for the replies already in flight is race-free.
  */
 async function gateAssignments(serverUrl: string, runtimeId: string) {
+	// Windows has no native delivery, so there is no assignment to gate and no journal to open.
+	if (process.platform === "win32") return () => {};
+
 	const database = DeliveryDatabase.open({ mode: "write" });
 	const deadline = performance.now() + SESSION_COMMAND_BUDGET_MS;
 	const journal = new Journal(database);

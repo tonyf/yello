@@ -20,7 +20,7 @@ export type Batch = {
 	messages: PositionedRecord[];
 	presented: boolean;
 	attempts: number;
-	lastAttempt: number;
+	lastAttempt: number | null;
 };
 export type Writer = { ownerId: string; fencingToken: string; nextPosition: string };
 /** One instance per chat. All correctness state is disposable memory. */
@@ -36,7 +36,7 @@ export class DeliveryCoordinator {
 	uncertain?: AppendOperation;
 	paused = false;
 	private readonly sent = new Map<string, { hash: string; result: { nextPosition: string; requestId: string } }>();
-	private completed?: { batch: string; handle: string; reply?: string };
+	private readonly completed = new Map<string, { handle: string; replyHash: string }>();
 	constructor(
 		readonly chatId: string,
 		readonly inspection: Inspection,
@@ -113,7 +113,7 @@ export class DeliveryCoordinator {
 			messages: this.pending,
 			presented: false,
 			attempts: 0,
-			lastAttempt: 0,
+			lastAttempt: null,
 		};
 		this.pending = [];
 		this.bytes = 0;
@@ -122,14 +122,22 @@ export class DeliveryCoordinator {
 		if (this.paused || signal?.aborted) return;
 		if (this.pending.length && (this.now() - this.lastAt >= 300 || this.now() - this.firstAt >= 1000)) this.seal();
 		const batch = this.batch;
-		if (!batch || batch.attempts >= 3 || (batch.attempts && this.now() - batch.lastAttempt < 120000)) return;
+		if (!batch || batch.attempts >= 3 || (batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000))
+			return;
 		await this.serial(async () => {
 			this.assertCurrent();
 			const options = {
 				signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
 				deadline: performance.now() + 15000,
 			};
-			if (this.batch !== batch || this.paused || !(await this.adapter.ready(undefined, options))) return;
+			if (
+				this.batch !== batch ||
+				this.paused ||
+				batch.attempts >= 3 ||
+				(batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000) ||
+				!(await this.adapter.ready(undefined, options))
+			)
+				return;
 			await this.validateWriter(
 				{
 					ownerId: this.writer.ownerId,
@@ -172,12 +180,21 @@ export class DeliveryCoordinator {
 	ack(batch: string, handle: string, reply?: string) {
 		return this.serial(async () => {
 			this.assertCurrent();
-			if (this.completed?.batch === batch && this.completed.handle === handle) {
-				if (reply !== this.completed.reply)
+			const replyHash = createHash("sha256")
+				.update(JSON.stringify(reply ?? null))
+				.digest("hex");
+			const completed = this.completed.get(batch);
+			if (completed?.handle === handle) {
+				if (replyHash !== completed.replyHash)
 					throw new CliError("This receipt was completed with different reply content.", "receipt_conflict");
 				return { acknowledged: true };
 			}
 			const current = this.read(batch, handle);
+			if (this.completed.size >= 10000)
+				throw new CliError(
+					"Review and restart this coordinator before acknowledging more batches.",
+					"receipt_capacity",
+				);
 			await this.write(reply, {
 				peerStreamId: this.inspection.peer.streamId,
 				peerGeneration: this.inspection.peer.generation,
@@ -185,7 +202,7 @@ export class DeliveryCoordinator {
 				batchId: current.id,
 			});
 			this.watermark = current.end;
-			this.completed = { batch, handle, reply };
+			this.completed.set(batch, { handle, replyHash });
 			this.batch = undefined;
 			return { acknowledged: true };
 		});

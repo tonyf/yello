@@ -83,7 +83,7 @@ export class DirectionalStore {
 			}
 		}
 	}
-	async inspect(agentId: string) {
+	async inspect(agentId: string, rejectOperationId?: string) {
 		const own = this.direction(agentId),
 			peer = this.peer(agentId);
 		// A receipt in the fixed own snapshot can only refer to peer records that already exist.
@@ -93,6 +93,8 @@ export class DirectionalStore {
 		let latestMessagePosition = "0";
 		const recent: PositionedRecord[] = [];
 		for await (const entry of this.scan(own, "0", tail)) {
+			if (rejectOperationId && entry.record?.operationId === rejectOperationId)
+				throw new DirectionalError("operation_already_exists");
 			recent.push(entry);
 			if (entry.record?.type === "chat.message") latestMessagePosition = String(BigInt(entry.position) + 1n);
 			if (recent.length > 50) recent.shift();

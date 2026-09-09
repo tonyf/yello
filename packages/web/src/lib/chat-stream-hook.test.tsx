@@ -68,3 +68,21 @@ test("live rate limiting honors Retry-After before reconnecting", async () => {
 	expect(hook.result.current.status).toBe("live");
 	hook.unmount();
 });
+
+for (const status of [403, 409]) {
+	test(`terminal older-history failure ${status} remains visible and stops cursor retries`, async () => {
+		const hook = renderHook(() => useChatMessages("chat"));
+		await waitFor(() => expect(hook.result.current.status).toBe("live"));
+		const error = new ApiError("Earlier history unavailable", status);
+		mocks.history.mockRejectedValue(error);
+		act(() => hook.result.current.loadEarlier());
+		await waitFor(() => expect(hook.result.current.status).toBe("error"));
+		expect(hook.result.current.error).toBe(error);
+		expect(hook.result.current.events).toHaveLength(1);
+		expect(hook.result.current.hasEarlier).toBe(false);
+		expect(hook.result.current.isLoadingEarlier).toBe(false);
+		act(() => hook.result.current.loadEarlier());
+		expect(mocks.history).toHaveBeenCalledTimes(2);
+		hook.unmount();
+	});
+}

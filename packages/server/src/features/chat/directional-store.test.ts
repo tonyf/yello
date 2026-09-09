@@ -215,3 +215,15 @@ it("sender-filtered history does not read a trimmed peer direction", async () =>
 	expect(second.data[0]?.position).toBe("1");
 	expect(second.hasMore).toBe(false);
 });
+
+it("checks duplicate operations and receipt progress in the same traversal", async () => {
+	const { store, a, b, message, receipt } = setup();
+	await store.append(store.direction(b), "0", "owner", [message(b, "peer")]);
+	const sent = message(a, "own");
+	await store.append(store.direction(a), "0", "owner", [sent, { ...receipt("1"), recordIndex: 1 }]);
+	const scan = vi.spyOn(store, "scan");
+	const result = await store.inspect(a, crypto.randomUUID());
+	expect(result.receipt?.nextPosition).toBe("1");
+	expect(scan).toHaveBeenCalledTimes(1);
+	await expect(store.inspect(a, sent.operationId)).rejects.toThrow("operation_already_exists");
+});

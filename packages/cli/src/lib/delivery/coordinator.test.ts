@@ -271,3 +271,41 @@ test("serialized body size and server 413 errors leave the writer usable", async
 	expect(coordinator.uncertain).toBeUndefined();
 	await expect(coordinator.send("smaller retry")).resolves.toMatchObject({ nextPosition: "1" });
 });
+
+test("definite native rejections retain cooldown without spending replay attempts", async () => {
+	const f = fixture();
+	let calls = 0;
+	f.adapter.submit = async () => {
+		calls++;
+		return { kind: "rejected", failure: new DeliveryFailure("Busy", "not_ready", "retry") };
+	};
+	for (let i = 0; i < 20; i++) f.coordinator.accept(f.entry(i));
+	await Promise.all([f.coordinator.tick(), f.coordinator.tick()]);
+	expect(calls).toBe(1);
+	f.advance(119999);
+	await f.coordinator.tick();
+	expect(calls).toBe(1);
+	f.advance(1);
+	await f.coordinator.tick();
+	expect(calls).toBe(2);
+	expect(f.coordinator.batch?.attempts).toBe(0);
+	expect(f.coordinator.batch?.presented).toBe(false);
+});
+
+test("delayed ACK retries survive later completed batches", async () => {
+	const f = fixture();
+	const batches: { id: string; handle: string }[] = [];
+	for (let i = 0; i < 3; i++) {
+		f.coordinator.accept(f.entry(i));
+		f.advance(1000);
+		await f.coordinator.tick();
+		const batch = f.coordinator.batch!;
+		batches.push({ id: batch.id, handle: batch.handle });
+		await f.coordinator.ack(batch.id, batch.handle, `reply ${i}`);
+	}
+	const first = batches[0]!;
+	await expect(f.coordinator.ack(first.id, first.handle, "reply 0")).resolves.toEqual({ acknowledged: true });
+	await expect(f.coordinator.ack(first.id, first.handle, "changed")).rejects.toThrow("different reply content");
+	await expect(f.coordinator.ack(first.id, crypto.randomUUID(), "reply 0")).rejects.toThrow("invalid_receipt_handle");
+	expect(f.writes).toHaveLength(3);
+});

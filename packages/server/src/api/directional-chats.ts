@@ -247,10 +247,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 					!(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB)))
 			)
 				throw new DirectionalError("participants_unavailable", 403);
-			const inspection = await store.inspect(fromAgentId);
+			const inspection = await store.inspect(fromAgentId, input.operationId);
 			if (inspection.tail !== input.expectedPosition) throw new DirectionalError("position_mismatch");
-			for await (const entry of store.scan(own, "0", inspection.tail))
-				if (entry.record?.operationId === input.operationId) throw new DirectionalError("operation_already_exists");
 			if (input.receipt) {
 				store.validateReceipt(fromAgentId, input.receipt, inspection.peerTail);
 				if (BigInt(input.receipt.nextPosition) < BigInt(inspection.receipt?.nextPosition ?? "0"))

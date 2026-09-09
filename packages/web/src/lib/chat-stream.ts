@@ -130,7 +130,17 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 				})
 				.catch((error) => {
 					loadingEarlier = false;
-					if (!signal.aborted) setState((previous) => ({ ...previous, isLoadingEarlier: false, error }));
+					if (!signal.aborted) {
+						controller.abort();
+						hasEarlier = false;
+						setState((previous) => ({
+							...previous,
+							status: "error",
+							hasEarlier: false,
+							isLoadingEarlier: false,
+							error,
+						}));
+					}
 				});
 		};
 		publish("backfilling");

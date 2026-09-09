@@ -98,6 +98,8 @@ Selections that referred to removed credentials become unusable and appear as su
 
 ## Session selection
 
+A context reserved by a non-cancelled provisioning attempt rejects both `agent use` and `agent unuse`. Use a separate context to select or clear the returned identity; clearing the generated worker context would suppress its binding without allowing reselection.
+
 `agent use` verifies the requested profile and runtime with the server, then commits exactly that validated credential-binding revision under the existing storage lock. Reject a concurrent assignment switch or credential replacement. Repeating an unchanged selection preserves its revision. Moving to another server or accepting new runtime credentials requires an explicit `agent use`.
 
 `agent unuse` is local and idempotent. It leaves agent credentials, human credentials, and provisioning records intact. An explicitly cleared context must not fall back to an older native binding or a default identity. Record an explicit unselected state, or provide equivalent suppression of legacy fallback. Clearing a selection changes the revision observed by an active operation or delivery coordinator.

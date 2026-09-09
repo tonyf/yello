@@ -572,3 +572,19 @@ test("pretty swarm peers sanitize terminal controls and line breaks without chan
 	expect(result.exitCode, result.stderr).toBe(0);
 	expect(JSON.parse(result.stdout).data.peers[0].description).toBe(f.controls.peerDescription);
 });
+
+test("unuse preserves a generated worker context and its credentials", async () => {
+	const f = await fixture();
+	const created = await f.run(["agent", "create"]);
+	expect(created.exitCode).toBe(0);
+	const worker = JSON.parse(created.stdout).data;
+	const session = worker.session.requiredEnvironment.YELLO_AGENT_SESSION;
+	const unused = await f.run(["agent", "unuse", "--session", session]);
+	expect(unused.exitCode).toBe(1);
+	expect(JSON.parse(unused.stderr).error.code).toBe("assigned_provisioning_session");
+	expect(f.storage.getAssignment(`explicit:${session}`)).toBeNull();
+	const who = await f.run(["agent", "whoami", "--session", session]);
+	expect(who.exitCode, who.stderr).toBe(0);
+	expect(JSON.parse(who.stdout).data.auth.status).toBe("active");
+	expect(JSON.parse(who.stdout).data.agent.agentAuthId).toBe(worker.agent.agentAuthId);
+});

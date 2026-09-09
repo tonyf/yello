@@ -27,6 +27,7 @@ export async function sessionStatus(explicitSession?: string) {
 	const serverUrl = collectSelectionWarning(getServerUrl, warnings);
 	if (!assignment?.cleared && serverUrl) await checkLocalSelection(context, storage, serverUrl, warnings);
 
+	// Matching-origin credential warnings were collected by checkLocalSelection above.
 	const legacy = assignment ? null : inspectLegacy(storage, context.key, serverUrl, warnings);
 	return {
 		context,

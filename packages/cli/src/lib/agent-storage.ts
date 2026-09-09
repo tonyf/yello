@@ -104,6 +104,18 @@ export function resolveSessionKey(explicit?: string): { key: string; source: str
 	}
 }
 
+function assertContextNotReserved(provisioning: Record<string, ProvisioningAttempt>, contextKey: string) {
+	for (const [key, attempt] of Object.entries(provisioning)) {
+		if (attempt.phase === "cancelled" || !key.startsWith("server-session:")) continue;
+		const [, reservedContext] = JSON.parse(key.slice("server-session:".length)) as [string, string];
+		if (reservedContext === contextKey)
+			throw new CliError(
+				"This session is reserved for agent provisioning. Use a separate session context for a changeable selection.",
+				"assigned_provisioning_session",
+			);
+	}
+}
+
 /** Stable, collision-safe index for one harness identity at one server origin. */
 export function sessionBindingKey(sessionKey: string, serverUrl: string): string {
 	return `server-session:${JSON.stringify([serverUrl, sessionKey])}`;
@@ -355,6 +367,7 @@ export class FileAgentStorage implements Storage {
 	clearAssignment(contextKey: string, expectedRevision: string | null): SessionAssignment {
 		let cleared: SessionAssignment | undefined;
 		this.update((state) => {
+			assertContextNotReserved(state.provisioning, contextKey);
 			const current = state.assignments[contextKey];
 			if ((current?.revision ?? null) !== expectedRevision)
 				throw new CliError("Session assignment changed. Retry agent unuse.", "assignment_changed");
@@ -379,12 +392,7 @@ export class FileAgentStorage implements Storage {
 	assignSession(contextKey: string, expectedRevision: string | null, identity: IdentityRecord): SessionAssignment {
 		let selected: SessionAssignment | undefined;
 		this.update((state) => {
-			const attempt = state.provisioning[sessionBindingKey(contextKey, identity.serverUrl)];
-			if (attempt && attempt.phase !== "cancelled")
-				throw new CliError(
-					"This session is reserved for agent provisioning. Finish its cleanup or choose another session key.",
-					"assigned_provisioning_session",
-				);
+			assertContextNotReserved(state.provisioning, contextKey);
 			const current = state.assignments[contextKey];
 			if ((current?.revision ?? null) !== expectedRevision)
 				throw new CliError("Session assignment changed during selection. Retry agent use.", "assignment_changed");

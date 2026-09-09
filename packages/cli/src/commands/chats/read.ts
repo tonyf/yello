@@ -1,12 +1,14 @@
+import type { PositionedRecord } from "@yellobook/server/directional-protocol";
 import { define } from "gunshi";
 import { isTransientError } from "@/lib/api";
-import { printLine, success } from "@/lib/json-output";
-import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
+import { prettyArg, printLine, printTextLine, success } from "@/lib/json-output";
+import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 import { streamRetryDelay, waitForStreamRetry } from "@/lib/stream-retry";
 export default define({
 	name: "read",
 	description: "Read conversation history without acknowledging agent receipt",
 	args: {
+		pretty: prettyArg,
 		chat: { type: "positional", required: true },
 		cursor: { type: "string" },
 		"from-agent": { type: "string" },
@@ -16,13 +18,13 @@ export default define({
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) => {
 			let page = await runtime.api.messages(values.chat, values.cursor, values.limit, values["from-agent"]);
-			await printLine(success("chats.read", page));
+			await printPage(runtime, page, values.pretty);
 			if (!values.follow) return;
 			while (page.hasMore) {
 				page = await runtime.api.messages(values.chat, page.cursor, values.limit, values["from-agent"]);
-				await printLine(success("chats.read", page));
+				await printPage(runtime, page, values.pretty);
 			}
-			await follow(runtime, values.chat, page.liveCursor, values["from-agent"]);
+			await follow(runtime, values.chat, page.liveCursor, values["from-agent"], waitForStreamRetry, values.pretty);
 		}),
 });
 
@@ -32,6 +34,7 @@ export async function follow(
 	initialCursor: string,
 	fromAgentId?: string,
 	wait = waitForStreamRetry,
+	pretty = false,
 ) {
 	const controller = new AbortController();
 	const stop = () => controller.abort();
@@ -48,7 +51,7 @@ export async function follow(
 					{ cursor, fromAgentId: fromAgentId },
 					controller.signal,
 				)) {
-					if (event.entry.record?.type === "chat.message") await printLine(success("chats.read", event));
+					await printEvent(runtime, event, pretty);
 					cursor = event.cursor;
 					failures = 0;
 				}
@@ -63,4 +66,23 @@ export async function follow(
 		process.removeListener("SIGINT", stop);
 		process.removeListener("SIGTERM", stop);
 	}
+}
+
+async function printMessage(entry: PositionedRecord) {
+	if (entry.record?.type !== "chat.message") return;
+	await printTextLine(`[${entry.timestamp}] ${entry.record.message.fromAgentId}: ${entry.record.message.content}`);
+}
+async function printPage(
+	runtime: AgentRuntime,
+	page: Awaited<ReturnType<AgentRuntime["api"]["messages"]>>,
+	pretty: boolean,
+) {
+	if (!pretty) return printLine(success("chats.read", page, runtimeMeta(runtime)));
+	for (const entry of page.data) await printMessage(entry);
+}
+
+async function printEvent(runtime: AgentRuntime, event: { cursor: string; entry: PositionedRecord }, pretty: boolean) {
+	if (event.entry.record?.type !== "chat.message") return;
+	if (pretty) return printMessage(event.entry);
+	await printLine(success("chats.read", event, runtimeMeta(runtime)));
 }

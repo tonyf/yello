@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { isTransientError } from "@/lib/api";
@@ -154,7 +155,16 @@ export function currentCliCommand(executable = process.execPath, entrypoint = Bu
 	return args.map(quote).join(" ");
 }
 
+export function assertNativeDeliveryPlatform(platform: NodeJS.Platform = process.platform) {
+	if (platform === "win32")
+		throw new CliError(
+			"Native delivery requires macOS or Linux with Unix sockets. Run delivery in WSL on Windows.",
+			"unsupported_platform",
+		);
+}
+
 export async function runNativeDelivery(runtime: AgentRuntime, options: DeliveryRunOptions) {
+	assertNativeDeliveryPlatform();
 	const assertCurrent = guardDeliveryContext(runtime, options.via, options.context);
 	assertCurrent();
 	const inspection = await runtime.api.inspectDelivery(options.chat);
@@ -179,7 +189,7 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 		},
 		stop,
 	);
-	const directory = await mkdtemp("/tmp/yello-ipc-");
+	const directory = await mkdtemp(join(tmpdir(), "yello-ipc-"));
 	let server: ReturnType<typeof Bun.serve> | undefined;
 	process.once("SIGINT", stop);
 	process.once("SIGTERM", stop);
@@ -199,7 +209,7 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 			token = randomBytes(32).toString("hex");
 		const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 		const config = process.env.YELLO_CONFIG_DIR ? ` YELLO_CONFIG_DIR=${quote(process.env.YELLO_CONFIG_DIR)}` : "";
-		const prefix = `YELLO_DELIVERY_SOCKET=${socket} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
+		const prefix = `YELLO_DELIVERY_SOCKET=${quote(socket)} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
 		coordinator = new DeliveryCoordinator(
 			options.chat,
 			inspection,

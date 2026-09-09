@@ -210,7 +210,7 @@ it("includes a receipt that arrives while the transcript snapshot is being captu
 			hasMore: false,
 		};
 	});
-	const inspect = vi.spyOn(DirectionalStore.prototype, "inspect").mockImplementation(async function (
+	const inspect = vi.spyOn(DirectionalStore.prototype, "activity").mockImplementation(async function (
 		this: DirectionalStore,
 		id: string,
 	) {
@@ -349,4 +349,17 @@ it("recovers reveal grants with bounded bulk queries across many messages", asyn
 	expect(batches.flat()).toEqual(ids);
 	expect(mocks.markDelivered.mock.calls.map(([batch]) => batch.length)).toEqual([250, 250, 100]);
 	expect(mocks.markDelivered.mock.calls.flatMap(([batch]) => batch)).toEqual(ids.filter((_id, i) => i % 2 === 0));
+});
+
+it.each(["position", "tail"] as const)("returns 400 for an unsafe history cursor %s", async (field) => {
+	const cursor = {
+		v: 2,
+		chatId,
+		fromAgentId: null,
+		directions: storage.directions.map((d) => ({ ...d, position: "0", tail: "0" })),
+	};
+	cursor.directions[0]![field] = "9007199254740993";
+	const response = await app.request(`/${chatId}/messages?cursor=${encodeURIComponent(btoa(JSON.stringify(cursor)))}`);
+	expect(response.status).toBe(400);
+	expect(await response.json()).toEqual({ error: "invalid_cursor" });
 });

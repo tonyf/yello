@@ -134,7 +134,7 @@ export class CliClient {
 				20000,
 				"stderr",
 			);
-			const socket = /YELLO_DELIVERY_SOCKET=(\S+)/.exec(line)?.[1],
+			const socket = /YELLO_DELIVERY_SOCKET='([^']+)'/.exec(line)?.[1],
 				token = /YELLO_DELIVERY_TOKEN=(\S+)/.exec(line)?.[1];
 			if (!socket || !token) throw new Error("Missing coordinator IPC credentials");
 			const ipc = { YELLO_DELIVERY_SOCKET: socket, YELLO_DELIVERY_TOKEN: token };

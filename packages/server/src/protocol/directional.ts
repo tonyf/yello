@@ -4,7 +4,8 @@ import { ChatMessageSchema } from "./chat";
 export const Position = z
 	.string()
 	.regex(/^(0|[1-9][0-9]*)$/)
-	.max(20);
+	.max(20)
+	.refine((value) => Number.isSafeInteger(Number(value)), "unsupported_position");
 export function positionNumber(value: string): number {
 	Position.parse(value);
 	const n = Number(value);

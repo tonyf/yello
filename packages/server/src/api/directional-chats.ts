@@ -322,7 +322,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 				: store.history(limit, fromAgentId ?? null, cursor));
 			const receipts = await Promise.all(
 				store.layout.directions.map(async (d) => {
-					const inspection = await store.inspect(d.agentId);
+					const inspection = await store.activity(d.agentId);
 					return {
 						agentId: d.agentId,
 						receipt: inspection.receipt,

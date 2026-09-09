@@ -152,6 +152,8 @@ Filtering narrows authorized access; it never grants access. Reject sender IDs o
 
 Use opaque versioned cursors containing both stream generations and positions for merged reads, plus the filter and snapshot bounds. A directional delivery cursor references one generation/position. Numeric `startIdx` cannot represent the new layout and returns an explicit unsupported-cursor error. Reuse the endpoint, not an imaginary globally meaningful sequence number.
 
+Receipt and activity metadata use a rebuildable Redis index with a bounded in-memory fallback. Each index is scoped to the basin, chat, and both stream generations. A cold read scans the source once; subsequent requests scan only records after the indexed tail. The index advances only after validating the complete new segment. Writer authorization, duplicate-operation checks, and delivery recovery always inspect S2 directly.
+
 Historical merged pagination captures fixed tail bounds for both streams and merges by `(S2 timestamp, participant ID, stream position)`. This is deterministic presentation order, not a cross-stream transaction order. Snapshot cursors exclude later arrivals and prevent page drift. Include original stream coordinates in every message. Receipt watermarks provide causal evidence separately; do not infer causality solely from timestamps.
 
 Merged live SSE preserves each direction's order and emits a combined resume cursor after each event. It may show concurrently arriving messages in arrival order; a historical refresh may order them differently. It must not advance one direction's cursor merely because the other emitted. Deduplicate by stream generation/position. Lossless gap-free handoff from a historical snapshot subscribes from each captured tail, so records arriving after either tail was captured remain readable.
@@ -209,6 +211,8 @@ Create the chat with `yello chats create <peer>`. Start one coordinator per chat
 ```sh
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <app-server-socket>
 ```
+
+Native delivery requires macOS or Linux with Unix sockets. On Windows, run it in WSL. The Windows executable rejects `delivery run` before claiming a writer.
 
 For Claude, configure this command as an MCP server using `--via claude --context <session-id>`; the process serves the channel over stdio. Enable the Yello channel in Claude. The native adapters retain #151's tested Codex version gate (0.153.4 through versions below 0.154.0); extending it requires running the adapter contract tests and the actual native gate for that version.
 

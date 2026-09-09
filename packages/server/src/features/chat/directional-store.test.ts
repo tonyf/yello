@@ -1,4 +1,5 @@
 import type { AppendInput, ReadRecord, S2Basin } from "@s2-dev/streamstore";
+import type { getRedisClient } from "@server/infra/redis";
 import {
 	type DirectionalRecord,
 	newDirectionalLayout,
@@ -6,6 +7,7 @@ import {
 	type Receipt,
 } from "@server/protocol/directional";
 import { describe, expect, it, vi } from "vitest";
+import { DirectionalActivityIndex } from "./directional-activity";
 import { createDirectionalStreams, DirectionalStore } from "./directional-store";
 
 function memoryBasin() {
@@ -226,4 +228,53 @@ it("checks duplicate operations and receipt progress in the same traversal", asy
 	expect(result.receipt?.nextPosition).toBe("1");
 	expect(scan).toHaveBeenCalledTimes(1);
 	await expect(store.inspect(a, sent.operationId)).rejects.toThrow("operation_already_exists");
+});
+
+it("indexes activity incrementally across history requests without replaying an inactive chat", async () => {
+	const f = setup();
+	const own = f.store.direction(a);
+	await f.store.append(f.store.direction(b), "0", "owner", [f.message(b, "peer")]);
+	for (let start = 0; start < 1200; start += 600)
+		await f.store.append(
+			own,
+			String(start),
+			"owner",
+			Array.from({ length: 600 }, () => f.message(a, "old")),
+		);
+	await f.store.append(own, "1200", "owner", [f.receipt("1")]);
+	const persisted = new Map<string, string>();
+	const backend = () =>
+		({
+			get: async (key: string) => persisted.get(key) ?? null,
+			set: async (key: string, value: string) => {
+				persisted.set(key, value);
+				return "OK";
+			},
+		}) as unknown as ReturnType<typeof getRedisClient>;
+	const initial = new DirectionalStore(f.basin, f.chatId, f.layout, new DirectionalActivityIndex(backend));
+	const first = await initial.activity(a);
+	expect(first).toMatchObject({ tail: "1201", latestMessagePosition: "1200", receipt: { nextPosition: "1" } });
+	const next = new DirectionalStore(f.basin, f.chatId, f.layout, new DirectionalActivityIndex(backend));
+	const scan = vi.spyOn(next, "scan");
+	expect(await next.activity(a)).toEqual(first);
+	expect(scan).toHaveBeenLastCalledWith(own, "1201", "1201");
+	await next.append(own, "1201", "owner", [f.message(a, "new")]);
+	expect(await next.activity(a)).toMatchObject({
+		tail: "1202",
+		latestMessagePosition: "1202",
+		receipt: { nextPosition: "1" },
+	});
+	expect(scan).toHaveBeenLastCalledWith(own, "1201", "1202");
+	await next.append(own, "1202", "owner", [f.receipt("0")]);
+	await expect(next.activity(a)).rejects.toThrow("receipt_regression");
+	await expect(next.activity(a)).rejects.toThrow("receipt_regression");
+	expect(scan).toHaveBeenLastCalledWith(own, "1202", "1203");
+});
+
+it.each(["position", "tail"] as const)("rejects unsafe cursor %s as a client error", async (field) => {
+	const f = setup();
+	const cursor = await f.store.cursor(null);
+	cursor.directions[0]![field] = "99999999999999999999";
+	const encoded = btoa(JSON.stringify(cursor));
+	await expect(f.store.cursor(null, encoded)).rejects.toMatchObject({ code: "invalid_cursor", status: 400 });
 });

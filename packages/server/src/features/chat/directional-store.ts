@@ -11,6 +11,8 @@ import {
 	type Receipt,
 } from "@server/protocol/directional";
 
+import { type DirectionalActivityIndex, directionalActivityIndex } from "./directional-activity";
+
 export class DirectionalError extends Error {
 	constructor(
 		public code: string,
@@ -49,6 +51,7 @@ export class DirectionalStore {
 		readonly basin: S2Basin,
 		readonly chatId: string,
 		readonly layout: DirectionalLayout,
+		private readonly activityIndex: DirectionalActivityIndex = directionalActivityIndex,
 	) {}
 	direction(agentId: string) {
 		const d = this.layout.directions.find((d) => d.agentId === agentId);
@@ -106,6 +109,32 @@ export class DirectionalStore {
 		}
 		return { own, peer, tail, peerTail, receipt, recent, latestMessagePosition };
 	}
+	async activity(agentId: string) {
+		const own = this.direction(agentId);
+		// Capture these after the history page's live cursor, preserving receipt causality.
+		const tail = await this.tail(own);
+		const peerTail = await this.tail(this.peer(agentId));
+		const key = `yello:directional-activity:v1:${JSON.stringify([this.chatId, this.layout])}` + `:${agentId}`;
+		const cached = await this.activityIndex.get(key);
+		const checkpoint =
+			cached && BigInt(cached.tail) <= BigInt(tail)
+				? cached
+				: { tail: "0", receipt: null, latestMessagePosition: "0" };
+		if (checkpoint.receipt) this.validateReceipt(agentId, checkpoint.receipt, peerTail);
+		for await (const entry of this.scan(own, checkpoint.tail, tail)) {
+			if (entry.record?.type === "chat.message")
+				checkpoint.latestMessagePosition = String(BigInt(entry.position) + 1n);
+			if (entry.record?.type !== "chat.receipt") continue;
+			this.validateReceipt(agentId, entry.record, peerTail);
+			if (checkpoint.receipt && BigInt(entry.record.nextPosition) < BigInt(checkpoint.receipt.nextPosition))
+				throw new DirectionalError("receipt_regression");
+			checkpoint.receipt = entry.record;
+		}
+		checkpoint.tail = tail;
+		await this.activityIndex.set(key, checkpoint);
+		return checkpoint;
+	}
+
 	validateReceipt(
 		agentId: string,
 		receipt: Pick<Receipt, "peerStreamId" | "peerGeneration" | "nextPosition">,

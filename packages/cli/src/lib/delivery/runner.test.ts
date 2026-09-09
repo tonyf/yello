@@ -6,7 +6,7 @@ import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import type { DeliveryCoordinator } from "./coordinator";
 import { fakeCodexServer } from "./fixtures/fake-codex-server";
-import { currentCliCommand, present, receive, runNativeDelivery } from "./runner";
+import { assertNativeDeliveryPlatform, currentCliCommand, present, receive, runNativeDelivery } from "./runner";
 
 test("native commands execute the original source entrypoint with quoted paths", async () => {
 	const root = mkdtempSync("/tmp/yello-command-");
@@ -67,7 +67,7 @@ for (const event of ["thread/closed", "thread/archived"] as const) {
 		} as unknown as AgentRuntime;
 		let socket: string | undefined;
 		const output = spyOn(process.stderr, "write").mockImplementation((chunk) => {
-			socket ??= String(chunk).match(/YELLO_DELIVERY_SOCKET=(\S+)/)?.[1];
+			socket ??= String(chunk).match(/YELLO_DELIVERY_SOCKET='([^']+)'/)?.[1];
 			return true;
 		});
 		let finished = false;
@@ -147,4 +147,10 @@ test("presentation retries owner-check request deadlines without pausing", async
 	} finally {
 		stderr.mockRestore();
 	}
+});
+
+test("Windows native delivery fails clearly before inspecting or claiming a writer", () => {
+	expect(() => assertNativeDeliveryPlatform("win32")).toThrow("Native delivery requires macOS or Linux");
+	expect(() => assertNativeDeliveryPlatform("darwin")).not.toThrow();
+	expect(() => assertNativeDeliveryPlatform("linux")).not.toThrow();
 });

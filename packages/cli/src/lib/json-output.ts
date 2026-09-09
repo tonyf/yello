@@ -89,6 +89,10 @@ export function isBrokenPipeError(error: unknown): boolean {
 }
 
 export async function printLine(value: unknown): Promise<void> {
+	return printTextLine(JSON.stringify(value));
+}
+
+export async function printTextLine(value: string): Promise<void> {
 	const stdout = process.stdout;
 	if (stdout.destroyed || stdout.writableEnded) throw new OutputClosedError();
 	await new Promise<void>((resolve, reject) => {
@@ -113,7 +117,7 @@ export async function printLine(value: unknown): Promise<void> {
 		stdout.once("error", onError);
 		stdout.once("close", onClose);
 		try {
-			if (stdout.write(`${JSON.stringify(value)}\n`)) finish(resolve);
+			if (stdout.write(`${value}\n`)) finish(resolve);
 		} catch (error) {
 			onError(error instanceof Error ? error : new Error(String(error)));
 		}

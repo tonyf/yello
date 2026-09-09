@@ -118,8 +118,12 @@ export async function selectSession(
 				deadline,
 			);
 
-		// A no-difference selection preserves epochs and existing failure evidence.
-		if (!kind) return readSessionView(journal, context, deadline);
+		// A no-difference selection preserves epochs and existing failure evidence, but a selection that
+		// was interrupted after its transition committed still needs its baseline, channel, and worker.
+		if (!kind) {
+			await startAssignedReceiver(journal, current?.receiver_id, deadline, true);
+			return readSessionView(journal, context, deadline);
+		}
 		const finalized = await transitionAssignment(journal, context.key, current, kind, target, deadline);
 		await startAssignedReceiver(journal, finalized.assignment.receiver_id, deadline, true);
 		const view = readSessionView(journal, context, deadline);
@@ -131,7 +135,12 @@ export async function selectSession(
 }
 
 /** Agent use and resume share post-finalize setup, always rechecking the selected assignment. */
-export async function startAssignedReceiver(journal: Journal, id: string | null, deadline: number, baseline: boolean) {
+export async function startAssignedReceiver(
+	journal: Journal,
+	id: string | null | undefined,
+	deadline: number,
+	baseline: boolean,
+) {
 	// Explicit contexts have no receiver to start.
 	if (!id) return;
 

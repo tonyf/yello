@@ -607,7 +607,9 @@ server; a resulting attributable `source_gap` triggers the same reconciliation.
    default `$CODEX_HOME/app-server-control/app-server-control.sock` if it exists (**Empirical** path),
    else `null`; canonicalized (§12.1).
 4. No current assignment: run §11.3 with `sourceRevision = null`. Current assignment `active` with
-   no difference: print status. `--replay` when the target receiver exists →
+   no difference: run steps 5–6 (a selection interrupted after its transition committed, then retried
+   once stale, is recovered here and still needs its baseline and owner) and print status. `--replay`
+   when the target receiver exists →
    `replay_requires_new_receiver`. Otherwise §11.3 with `kind` = first difference in the order
    identity, runtime, endpoint, preference (a server URL change is an identity change).
 5. After finalization: if the receiver has no baseline and preference is `auto`, run one attempt under

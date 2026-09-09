@@ -250,6 +250,16 @@ test("Claude use writes config pinned only to YELLO_CONFIG_DIR", async () => {
 	expect(config.mcpServers.yello.args.slice(-2)).toEqual(["hook", "channel"]);
 });
 
+test("no-difference reselection restores a missing Claude channel configuration", async () => {
+	const f = lifecycleFixture("claude:one");
+	await authorize(f.storage);
+	const first = await selectSession("owner/agent", { receive: "paused" });
+	const config = join(f.configDir, "delivery", "claude", "one.json");
+	rmSync(config);
+	expect(await selectSession("owner/agent")).toEqual(first);
+	expect(existsSync(config)).toBe(true);
+});
+
 test("agent use classifies endpoint and runtime changes and refuses manual while a batch is offered", async () => {
 	const f = lifecycleFixture();
 	await authorize(f.storage);

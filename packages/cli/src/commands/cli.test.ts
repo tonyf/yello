@@ -2879,6 +2879,31 @@ test("read-only chats command warns on server_mismatch and uses the assignment's
 	expect(JSON.parse(result.stdout).meta.serverUrl).toBe(serverUrl);
 });
 
+test("read-only profile lookup warns on server_mismatch and uses the assignment's server", async () => {
+	const serverUrl = await fixtureServer((request) => {
+		const path = new URL(request.url).pathname;
+		if (path === "/api/agents/self") return json(profile());
+		if (path === "/api/profiles/alice/test-agent")
+			return json({ agent: { name: "Test", username: "test-agent", agentId: "agent", visibility: "private" } });
+		return json({ error: "not_found" }, 404);
+	});
+	const configDir = fixtureDir();
+	const storage = await seedAgent(configDir, serverUrl);
+	storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { profileId: "profile-self", kind: "ephemeral" });
+	const env = {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+		CODEX_THREAD_ID: "read-only",
+		CODEX_HOME: join(configDir, "codex"),
+		YELLO_SENTRY_DSN: "",
+	};
+	expect((await runCli(["agent", "use", "alice/test-agent", "--receive", "paused"], env)).exitCode).toBe(0);
+	const result = await runCli(["profile", "alice/test-agent"], { ...env, YELLO_SERVER_URL: "https://different.test" });
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(result.stderr).toContain(`Warning: This context uses ${serverUrl}.`);
+	expect(JSON.parse(result.stdout).meta.serverUrl).toBe(serverUrl);
+});
+
 test("delivery reset CLI refuses a live handle without deleting its journal", async () => {
 	const f = await nativeCommandFixture();
 	const { DeliveryDatabase } = await import("@/lib/delivery/database");

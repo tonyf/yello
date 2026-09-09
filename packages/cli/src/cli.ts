@@ -71,6 +71,7 @@ try {
 	selectAgent(identity.handle);
 	setAssignmentReadOnly(
 		argv[0] === "whoami" ||
+			argv[0] === "profile" ||
 			[
 				"chats list",
 				"chats read",

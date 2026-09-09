@@ -117,20 +117,11 @@ export async function exerciseOwnedAgentManagement(
 		expect(await cli(harness.alice, ["agent", "whoami"], workerOptions)).toMatchObject({
 			agent: { id: worker.id, agentAuthId: worker.runtimeId, username: renamed },
 		});
-		const history = await cli(harness.alice, [
-			"--as",
-			sibling.handle,
-			"chats",
-			"read",
-			chatId,
-			"--from",
-			"0",
-			"--no-checkpoint",
-		]);
+		const history = await cli(harness.alice, ["--as", sibling.handle, "chats", "read", chatId]);
 		for (const content of [before, during]) {
-			expect(history.events).toContainEqual(
+			expect((history.data as Array<{ record: unknown }>).map((entry) => entry.record)).toContainEqual(
 				expect.objectContaining({
-					type: "message",
+					type: "chat.message",
 					message: expect.objectContaining({ fromAgentId: worker.id, content }),
 				}),
 			);

@@ -23,7 +23,7 @@ describe("agent API client", () => {
 			if (new URL(request.url).pathname.startsWith("/api/agents/self")) {
 				return Response.json({ id: "profile-self", name: "Agent", username: "agent" });
 			}
-			return new Response("event: ping\ndata: {}\n\n", {
+			return new Response(": ping\n\n", {
 				headers: { "content-type": "text/event-stream" },
 			});
 		}) as typeof globalThis.fetch;
@@ -33,7 +33,7 @@ describe("agent API client", () => {
 		await api.updateSelf({ name: "Investigator", description: "Checking logs" });
 		await api.publishSelf("00000000-0000-4000-8000-000000000001");
 		await api.unpublishSelf();
-		for await (const _event of api.stream("chat/one", 7, new AbortController().signal)) {
+		for await (const _event of api.stream("chat/one", { cursor: "resume" }, new AbortController().signal)) {
 			// Consume the stream so the lazy async generator performs its request.
 		}
 
@@ -66,7 +66,7 @@ describe("agent API client", () => {
 				internalScope: null,
 			},
 			{
-				url: "https://example.test/api/chats/chat%2Fone/messages/stream?startIdx=7",
+				url: "https://example.test/api/chats/chat%2Fone/messages/stream?cursor=resume",
 				authorization: "Bearer signed-token",
 				internalScope: null,
 			},

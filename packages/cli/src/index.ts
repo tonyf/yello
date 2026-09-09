@@ -6,6 +6,7 @@ import { cli, define, isArgsValidationError, isCommandNotFoundError } from "guns
 import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
+import deliveryCommand from "@/commands/delivery";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import onboardCommand from "@/commands/onboard";
@@ -32,6 +33,7 @@ import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
 const commands = {
+	delivery: deliveryCommand,
 	login: loginCommand,
 	logout: logoutCommand,
 	whoami: whoamiCommand,

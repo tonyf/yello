@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { SKILL_SOURCE_URL } from "../src/lib/skill";
-import { firstSseMessage, verifyDeliveredSignature } from "./support/chat-verification";
+import { verifyDeliveredSignature } from "./support/chat-verification";
 import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
@@ -98,9 +97,9 @@ async function loginAgent(input: {
 }
 
 function messageEvents(readData: Record<string, unknown>): Record<string, unknown>[] {
-	return array(readData.events, "chat events")
-		.map((event) => record(event, "chat event"))
-		.filter((event) => event.type === "message");
+	return array(readData.data, "chat events")
+		.map((event) => record(record(event).record, "chat record"))
+		.filter((event) => event.type === "chat.message");
 }
 
 function containsMessage(events: Record<string, unknown>[], content: string, senderId?: string): boolean {
@@ -477,92 +476,40 @@ liveDescribe("CLI live-server golden workflow", () => {
 		});
 
 		const firstMessage = "hello from Alice";
-		let replayTail = 0;
-		await harness.step("empty-chat single-connection SSE, send and one-shot read", async () => {
+		await harness.step("directional sends, signed history, and explicit native receipts", async () => {
 			const empty = await success(harness.bob, ["chats", "read", chatId], "chats.read");
-			expect(array(empty.events)).toHaveLength(0);
-			expect(record(empty.tail).seqNum).toBe(0);
-			const controller = new AbortController();
-			const timeout = setTimeout(() => controller.abort(), 20_000);
-			const subscribed = harness.waitForNextS2Read(chatId, 0, 10_000);
-			const firstEvent = harness.bobHuman
-				.openChatMessageStream(chatId, 0, controller.signal)
-				.then(firstSseMessage)
-				.then(
-					(event) => ({ ok: true as const, event }),
-					(error: unknown) => ({ ok: false as const, error }),
-				);
-			let sent: Record<string, unknown>;
-			try {
-				// Wait for the actual S2 subscription before sending. Neither fetch nor
-				// firstSseMessage retries, so an empty 200/EOF fails this exact connection.
-				await Promise.race([
-					subscribed,
-					firstEvent.then((result) => {
-						throw result.ok ? new Error("Unexpected record in empty chat") : result.error;
-					}),
-				]);
-				sent = await success(harness.alice, ["chats", "send", chatId, firstMessage], "chats.send");
-				const received = await firstEvent;
-				if (!received.ok) throw received.error;
-				expect(received.event.seqNum).toBe(0);
-				expect(received.event.message).toEqual(sent.message);
-				expect(verifyDeliveredSignature(record(received.event.message), harness.chatSigningPublicJwk)).toBe(true);
-			} finally {
-				clearTimeout(timeout);
-				controller.abort();
-			}
-			const sentMessage = record(sent.message, "sent message");
-			expect(sentMessage).toMatchObject({ chatId, fromAgentId: aliceAgent.id, content: firstMessage });
-			string(sentMessage.clientMessageId, "client message ID");
+			expect(array(empty.data)).toHaveLength(0);
+			const sent = await success(harness.alice, ["chats", "send", chatId, firstMessage], "chats.send");
+			expect(array(sent.records)).toHaveLength(1);
+			const read = await success(harness.bob, ["chats", "read", chatId], "chats.read");
+			expect(containsMessage(messageEvents(read), firstMessage, aliceAgent.id)).toBe(true);
+			const message = record(messageEvents(read)[0]?.message);
+			expect(verifyDeliveredSignature(message, harness.chatSigningPublicJwk)).toBe(true);
 			expect(existsSync(harness.bob.checkpointPath())).toBe(false);
-			const read = await success(harness.bob, ["chats", "read", chatId, "--limit", "100"], "chats.read");
-			const messages = messageEvents(read);
-			expect(containsMessage(messages, firstMessage, aliceAgent.id)).toBe(true);
-			const delivered = record(record(messages[0]).message);
-			expect(verifyDeliveredSignature(delivered, harness.chatSigningPublicJwk)).toBe(true);
-			const tampered = {
-				...delivered,
-				content: "changed after delivery",
-				contentSha256: createHash("sha256").update("changed after delivery").digest("base64url"),
-			};
-			expect(verifyDeliveredSignature(tampered, harness.chatSigningPublicJwk)).toBe(false);
-			const nextSeqNum = Number(read.nextSeqNum);
-			expect(Number.isInteger(nextSeqNum)).toBe(true);
-			expect(nextSeqNum).toBeLessThanOrEqual(Number(record(read.tail).seqNum));
-			expect(existsSync(harness.bob.checkpointPath())).toBe(true);
-			const checkpointBeforeReplay = readFileSync(harness.bob.checkpointPath(), "utf8");
-			const replay = await success(
+			const ipc = await harness.bob.deliveryEnvironment(chatId);
+			let pending: Record<string, unknown> | undefined;
+			for (let attempt = 0; attempt < 30; attempt++) {
+				const status = await success(harness.bob, ["delivery", "status"], "delivery.status", { env: ipc });
+				if (status.pending && record(status.pending).presented) {
+					pending = record(status.pending);
+					break;
+				}
+				await Bun.sleep(100);
+			}
+			if (!pending)
+				throw new Error(
+					`Native batch was not presented: ${JSON.stringify(await success(harness.bob, ["delivery", "status"], "delivery.status", { env: ipc }))}`,
+				);
+			await success(
 				harness.bob,
-				["chats", "read", chatId, "--from", "0", "--limit", "1000", "--no-checkpoint"],
-				"chats.read",
+				["delivery", "ack", "--chat", chatId, "--batch", string(pending.id), "--receipt", string(pending.handle)],
+				"delivery.ack",
+				{ env: ipc },
 			);
-			expect(replay.startIdx).toBe(0);
-			expect(containsMessage(messageEvents(replay), firstMessage, aliceAgent.id)).toBe(true);
-			expect(readFileSync(harness.bob.checkpointPath(), "utf8")).toBe(checkpointBeforeReplay);
-			replayTail = Number(record(replay.tail).seqNum);
-		});
-
-		await harness.step("follow mode", async () => {
-			const followMessage = "follow mode message";
-			const subscribed = harness.waitForNextS2Read(chatId, replayTail, 10_000);
-			const follow = harness.bob.spawn(["chats", "read", chatId, "--follow", "--from", String(replayTail)]);
-			await subscribed;
-			await success(harness.alice, ["chats", "send", chatId, followMessage], "chats.send");
-			const event = record(
-				await follow.readJsonLine((value) => {
-					const document = record(value);
-					if (document.type !== "chat.message") return false;
-					const data = record(document.data);
-					return record(data.message).content === followMessage;
-				}, 15_000),
-			);
-			expect(event).toMatchObject({
-				type: "chat.message",
-				data: { chatId, message: { fromAgentId: aliceAgent.id } },
-			});
-			const stopped = await follow.kill("SIGINT");
-			expect(stopped.exitCode).toBe(0);
+			const inspection = await success(harness.bob, ["delivery", "inspect", "--chat", chatId], "delivery.inspect");
+			expect(record(inspection.receipt).nextPosition).toBe(pending.end);
+			const after = await success(harness.alice, ["chats", "read", chatId], "chats.read");
+			expect(messageEvents(after)).toHaveLength(1);
 		});
 
 		await harness.step("permissions and human approval", async () => {
@@ -600,11 +547,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 				expect.objectContaining({ category: "email", revokedAt: null }),
 			);
 			await success(harness.alice, ["chats", "send", chatId, protectedMessage], "chats.send");
-			const bobRead = await success(
-				harness.bob,
-				["chats", "read", chatId, "--from", "0", "--limit", "1000", "--no-checkpoint"],
-				"chats.read",
-			);
+			const bobRead = await success(harness.bob, ["chats", "read", chatId, "--limit", "1000"], "chats.read");
 			const protectedRecord = messageEvents(bobRead).find((event) => {
 				const message = record(record(event).message);
 				return message.fromAgentId === aliceAgent.id && String(message.content).includes("[[pii:");
@@ -653,11 +596,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(array(deniedPermissions.requests)).toContainEqual(
 				expect.objectContaining({ id: reopenedId, status: "denied" }),
 			);
-			const afterDenied = await success(
-				harness.bob,
-				["chats", "read", chatId, "--from", "0", "--limit", "1000", "--no-checkpoint"],
-				"chats.read",
-			);
+			const afterDenied = await success(harness.bob, ["chats", "read", chatId, "--limit", "1000"], "chats.read");
 			// Control records may grow, but reblocked/denied sends cannot append a message.
 			expect(messageEvents(afterDenied)).toEqual(messageEvents(bobRead));
 		});

@@ -30,9 +30,9 @@
 			"types": "./src/protocol/username.ts",
 			"default": "./src/protocol/username.ts"
 		},
-		"./delivery-protocol": {
-			"types": "./src/protocol/delivery.ts",
-			"default": "./src/protocol/delivery.ts"
+		"./directional-protocol": {
+			"types": "./src/protocol/directional.ts",
+			"default": "./src/protocol/directional.ts"
 		}
 	},
 	"scripts": {

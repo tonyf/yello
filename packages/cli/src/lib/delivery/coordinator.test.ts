@@ -1,0 +1,162 @@
+import { describe, expect, test } from "bun:test";
+import {
+	type AppendOperation,
+	newDirectionalLayout,
+	type PositionedRecord,
+} from "@yellobook/server/directional-protocol";
+import { DeliveryCoordinator } from "./coordinator";
+import type { NativeAdapter } from "./offer";
+
+function fixture() {
+	const chatId = crypto.randomUUID(),
+		layout = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()),
+		[own, peer] = layout.directions;
+	let now = 0;
+	const writes: AppendOperation[] = [],
+		native: string[] = [];
+	const adapter: NativeAdapter = {
+		via: "codex",
+		ready: async () => true,
+		close: async () => {},
+		submit: async (input) => {
+			native.push(input.content);
+			return { kind: "success" };
+		},
+	};
+	const append = async (input: AppendOperation) => {
+		writes.push(input);
+		return {
+			nextPosition: String(
+				BigInt(input.expectedPosition) + BigInt(Number(!!input.message) + Number(!!input.receipt)),
+			),
+		};
+	};
+	const inspection = { own, peer, tail: "0", peerTail: "0", receipt: null };
+	const coordinator = new DeliveryCoordinator(
+		chatId,
+		inspection,
+		{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+		append,
+		adapter,
+		"yello delivery",
+		() => now,
+	);
+	const entry = (position: number, content = "hello"): PositionedRecord => ({
+		direction: peer,
+		position: String(position),
+		timestamp: new Date().toISOString(),
+		record: {
+			v: 2,
+			type: "chat.message",
+			chatId,
+			authorAgentId: peer.agentId,
+			operationId: crypto.randomUUID(),
+			recordIndex: 0,
+			message: {
+				chatId,
+				fromAgentId: peer.agentId,
+				toAgentId: own.agentId,
+				content,
+				clientMessageId: crypto.randomUUID(),
+				contentSha256: "hash",
+				signature: { alg: "ES256", kid: "test", value: "signature", createdAt: new Date().toISOString() },
+			},
+		},
+	});
+	return {
+		coordinator,
+		writes,
+		native,
+		entry,
+		adapter,
+		inspection,
+		advance: (ms: number) => {
+			now += ms;
+		},
+		chatId,
+	};
+}
+describe("ephemeral native delivery coordinator", () => {
+	test("twenty messages produce one explicit receipt and native success alone produces none", async () => {
+		const f = fixture();
+		for (let i = 0; i < 20; i++) f.coordinator.accept(f.entry(i));
+		await f.coordinator.tick();
+		expect(f.native).toHaveLength(1);
+		expect(f.writes).toHaveLength(0);
+		const batch = f.coordinator.batch!;
+		await f.coordinator.ack(batch.id, batch.handle);
+		expect(f.writes).toHaveLength(1);
+		expect(f.writes[0]?.receipt?.nextPosition).toBe("20");
+		await f.coordinator.ack(batch.id, batch.handle);
+		expect(f.writes).toHaveLength(1);
+	});
+	test("plain reply never acknowledges concurrent unseen input", async () => {
+		const f = fixture();
+		f.coordinator.accept(f.entry(0));
+		f.advance(300);
+		await f.coordinator.tick();
+		expect(f.coordinator.accept(f.entry(1))).toBe(false);
+		await f.coordinator.send("plain reply");
+		expect(f.writes[0]?.receipt).toBeUndefined();
+		const batch = f.coordinator.batch!;
+		await f.coordinator.ack(batch.id, batch.handle, "explicit reply");
+		expect(f.writes[1]?.receipt?.nextPosition).toBe("1");
+		expect(f.writes[1]?.message?.content).toBe("explicit reply");
+		expect(f.writes[1]?.expectedPosition).toBe("1");
+	});
+	test("quiet, maximum age, byte bounds and controls do not cause ACK loops", async () => {
+		const f = fixture();
+		for (let i = 0; i < 10; i++) {
+			f.coordinator.accept(f.entry(i));
+			f.advance(100);
+		}
+		await f.coordinator.tick();
+		expect(f.native).toHaveLength(1);
+		const g = fixture();
+		g.coordinator.accept({ ...g.entry(0), record: null });
+		g.advance(1000);
+		await g.coordinator.tick();
+		expect(g.native).toHaveLength(0);
+		g.coordinator.accept(g.entry(1, "a".repeat(65536)));
+		await g.coordinator.tick();
+		expect(g.native).toHaveLength(1);
+	});
+	test("requires a presented context-bound handle and limits retries", async () => {
+		const f = fixture();
+		f.coordinator.accept(f.entry(0));
+		f.advance(300);
+		await f.coordinator.tick();
+		await expect(f.coordinator.ack(f.coordinator.batch?.id ?? "", "wrong")).rejects.toThrow("invalid_receipt_handle");
+		for (let i = 0; i < 5; i++) {
+			f.advance(120000);
+			await f.coordinator.tick();
+		}
+		expect(f.native).toHaveLength(3);
+		expect(f.writes).toHaveLength(0);
+		expect(f.coordinator.status().needsAttention).toBe(true);
+	});
+	test("lost append response pauses all subsequent writes with original operation available for inspection", async () => {
+		const f = fixture();
+		let writes = 0;
+		const c = new DeliveryCoordinator(
+			f.chatId,
+			f.inspection,
+			{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+			async () => {
+				writes++;
+				throw new TypeError("response lost after commit");
+			},
+			f.adapter,
+			"yello delivery",
+		);
+		await expect(c.send("one")).rejects.toThrow();
+		await expect(c.send("two")).rejects.toThrow("writer_requires_inspection");
+		expect(writes).toBe(1);
+		expect(c.status().uncertain?.expectedPosition).toBe("0");
+	});
+	test("serializes sends and ACKs at consecutive own-stream positions", async () => {
+		const f = fixture();
+		await Promise.all([f.coordinator.send("one"), f.coordinator.send("two"), f.coordinator.send("three")]);
+		expect(f.writes.map((w) => w.expectedPosition)).toEqual(["0", "1", "2"]);
+	});
+});

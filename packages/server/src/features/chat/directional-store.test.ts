@@ -1,0 +1,149 @@
+import type { AppendInput, ReadRecord, S2Basin } from "@s2-dev/streamstore";
+import {
+	type DirectionalRecord,
+	newDirectionalLayout,
+	positionNumber,
+	type Receipt,
+} from "@server/protocol/directional";
+import { describe, expect, it } from "vitest";
+import { DirectionalStore } from "./directional-store";
+
+function memoryBasin() {
+	const streams = new Map<string, { records: ReadRecord[]; fence?: string; trimmed: number }>();
+	const state = (name: string) => {
+		let s = streams.get(name);
+		if (!s) {
+			s = { records: [], trimmed: 0 };
+			streams.set(name, s);
+		}
+		return s;
+	};
+	const basin = {
+		stream(name: string) {
+			const s = state(name);
+			return {
+				checkTail: async () => ({ tail: { seqNum: s.records.length, timestamp: new Date() } }),
+				read: async (input: { start: { from: { seqNum: number } }; stop: { limits: { count: number } } }) => ({
+					records: s.records.slice(
+						Math.max(s.trimmed, input.start.from.seqNum),
+						input.start.from.seqNum + input.stop.limits.count,
+					),
+				}),
+				append: async (input: AppendInput) => {
+					if (input.matchSeqNum !== s.records.length) throw new Error("position_mismatch");
+					if (input.fencingToken !== undefined && input.fencingToken !== s.fence) throw new Error("fenced");
+					const start = s.records.length;
+					for (const r of input.records) {
+						if (r.headers?.some(([k, v]) => k === "" && v === "fence")) s.fence = String(r.body);
+						s.records.push({
+							seqNum: s.records.length,
+							body: String(r.body),
+							headers: (r.headers as ReadRecord["headers"]) ?? [],
+							timestamp: new Date(r.timestamp ?? 0),
+						});
+					}
+					return { start: { seqNum: start }, end: { seqNum: s.records.length } };
+				},
+			};
+		},
+	} as unknown as S2Basin;
+	return { basin, state };
+}
+const chatId = crypto.randomUUID(),
+	a = crypto.randomUUID(),
+	b = crypto.randomUUID();
+function setup() {
+	const memory = memoryBasin(),
+		layout = newDirectionalLayout(chatId, a, b),
+		store = new DirectionalStore(memory.basin, chatId, layout);
+	for (const d of layout.directions) memory.state(d.streamId).fence = "owner";
+	const message = (agentId: string, content: string): DirectionalRecord => ({
+		v: 2,
+		type: "chat.message",
+		chatId,
+		authorAgentId: agentId,
+		operationId: crypto.randomUUID(),
+		recordIndex: 0,
+		message: {
+			chatId,
+			fromAgentId: agentId,
+			toAgentId: agentId === a ? b : a,
+			content,
+			clientMessageId: crypto.randomUUID(),
+			contentSha256: "hash",
+			signature: { kid: "test", alg: "ES256", value: "sig", createdAt: new Date().toISOString() },
+		},
+	});
+	const receipt = (nextPosition: string): Receipt => ({
+		v: 2,
+		type: "chat.receipt",
+		chatId,
+		authorAgentId: a,
+		operationId: crypto.randomUUID(),
+		recordIndex: 0,
+		peerStreamId: store.direction(b).streamId,
+		peerGeneration: store.direction(b).generation,
+		nextPosition,
+		batchId: "batch",
+	});
+	return { ...memory, store, layout, message, receipt, a, b, chatId };
+}
+describe("directional S2 storage", () => {
+	it("lets peers append independently and fences only the replaced direction", async () => {
+		const { store, state, a, b, message } = setup();
+		await Promise.all([
+			store.append(store.direction(a), "0", "owner", [message(a, "a")]),
+			store.append(store.direction(b), "0", "owner", [message(b, "b")]),
+		]);
+		state(store.direction(a).streamId).fence = "replacement";
+		await expect(store.append(store.direction(a), "1", "owner", [message(a, "stale")])).rejects.toThrow("fenced");
+		await store.append(store.direction(b), "1", "owner", [message(b, "still active")]);
+	});
+	it("rejects tokenless appends and never retargets a stale position", async () => {
+		const { store, a, message } = setup();
+		const d = store.direction(a);
+		await expect(store.append(d, "0", "", [message(a, "bad")])).rejects.toThrow("fence_required");
+		await store.append(d, "0", "owner", [message(a, "one")]);
+		await expect(store.append(d, "0", "owner", [message(a, "two")])).rejects.toThrow("position_mismatch");
+		expect(await store.tail(d)).toBe("1");
+	});
+	it("recovers a receipt even after subsequent messages and fence commands", async () => {
+		const { store, a, b, message, receipt, state } = setup();
+		await store.append(store.direction(b), "0", "owner", [message(b, "incoming")]);
+		await store.append(store.direction(a), "0", "owner", [receipt("1"), message(a, "outgoing")]);
+		state(store.direction(a).streamId).records.push({
+			seqNum: 2,
+			headers: [["", "fence"]],
+			body: "owner",
+			timestamp: new Date(),
+		});
+		expect((await store.inspect(a)).receipt?.nextPosition).toBe("1");
+	});
+	it("keeps snapshot pages stable while both directions append", async () => {
+		const { store, a, b, message } = setup();
+		await store.append(store.direction(a), "0", "owner", [message(a, "a1")]);
+		await store.append(store.direction(b), "0", "owner", [message(b, "b1")]);
+		const first = await store.history(1, null);
+		await store.append(store.direction(a), "1", "owner", [message(a, "a2")]);
+		await store.append(store.direction(b), "1", "owner", [message(b, "b2")]);
+		const second = await store.history(1, null, first.cursor);
+		expect(new Set([...first.data, ...second.data].map((r) => r.direction.streamId + r.position)).size).toBe(2);
+		expect(second.hasMore).toBe(false);
+		expect((await store.history(10, a)).data).toHaveLength(2);
+		await expect(store.history(10, b, first.cursor)).rejects.toThrow("cursor_source_mismatch");
+	});
+	it("fails explicitly on trim, malformed records, and generation mismatch", async () => {
+		const { store, a, b, message, receipt, state } = setup();
+		await store.append(store.direction(a), "0", "owner", [message(a, "one"), message(a, "two")]);
+		state(store.direction(a).streamId).trimmed = 1;
+		await expect(store.inspect(a)).rejects.toThrow("history_gap");
+		expect(() => store.validateReceipt(a, { ...receipt("0"), peerGeneration: crypto.randomUUID() }, "1")).toThrow(
+			"generation_mismatch",
+		);
+		state(store.direction(b).streamId).records.push({ seqNum: 0, body: "bad", headers: [], timestamp: new Date() });
+		await expect(store.history(10, null)).rejects.toThrow();
+	});
+	it("rejects lossy S2 SDK numeric positions", () => {
+		expect(() => positionNumber("9007199254740993")).toThrow("unsupported_position");
+	});
+});

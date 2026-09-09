@@ -49,6 +49,8 @@
 		"typescript": "^5.9.3"
 	},
 	"dependencies": {
-		"@sentry/bun": "^10.73.0"
+		"@sentry/bun": "^10.73.0",
+		"@modelcontextprotocol/sdk": "^1.28.0",
+		"zod": "^4.5.2"
 	}
 }

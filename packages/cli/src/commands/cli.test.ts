@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
@@ -417,47 +417,6 @@ async function handleCommandFixture(request: Request, requests: RecordedRequest[
 	return commandFixtureResponses[commandFixtureKey(request, url)]?.(body) ?? json({ error: "not found" }, 404);
 }
 
-type FollowFixtureState = {
-	acknowledgements?: number[];
-	streamStarts?: number[];
-};
-
-async function followCursorResponse(request: Request, state: FollowFixtureState) {
-	if (request.method !== "PATCH") {
-		return json({ cursor: null, tail: { seqNum: 0, timestamp: "2026-01-01T00:00:00Z" } });
-	}
-	const body = (await request.json()) as { lastReadSeqNum: number };
-	state.acknowledgements?.push(body.lastReadSeqNum);
-	return json({
-		cursor: { lastReadSeqNum: body.lastReadSeqNum },
-		tail: { seqNum: body.lastReadSeqNum + 1, timestamp: "2026-01-01T00:00:00Z" },
-	});
-}
-
-function followStreamResponse(url: URL, state: FollowFixtureState) {
-	const start = Number(url.searchParams.get("startIdx"));
-	state.streamStarts?.push(start);
-	return new Response(`event: message\nid: ${start}\ndata: ${JSON.stringify(chatMessage(start))}\n\n`, {
-		headers: { "content-type": "text/event-stream" },
-	});
-}
-
-async function handleFollowFixture(request: Request, state: FollowFixtureState) {
-	const url = new URL(request.url);
-	switch (url.pathname) {
-		case "/api/agents/self":
-			return json(profile());
-		case "/api/chats/chat-1/cursor":
-			return followCursorResponse(request, state);
-		case "/api/chats/chat-1/messages":
-			return json({ data: [], tail: { seqNum: 0, timestamp: "2026-01-01T00:00:00Z" } });
-		case "/api/chats/chat-1/messages/stream":
-			return followStreamResponse(url, state);
-		default:
-			return json({ error: "not found" }, 404);
-	}
-}
-
 function successfulCapabilityPage(url: URL, capabilityCursors: Array<string | null>) {
 	const cursor = url.searchParams.get("cursor");
 	capabilityCursors.push(cursor);
@@ -797,7 +756,6 @@ describe("CLI 0.2 process contract", () => {
 			["connections", "request", "@peer", "--reason", "coordinate"],
 			["chats", "list", "--page", "3", "--limit", "9"],
 			["chats", "create", "peer/bot"],
-			["chats", "send", "chat-1", "hello", "peer"],
 			["chats", "permissions", "chat-1", "--request", "request-keep"],
 		]) {
 			const result = await runCli(args, env);
@@ -828,8 +786,6 @@ describe("CLI 0.2 process contract", () => {
 				body: { fromAgentId: "profile-self", toAgentId: "peer-agent" },
 			}),
 		);
-		const send = requests.find((request) => request.path === "/api/chats/chat-1/messages");
-		expect(send?.body).toMatchObject({ content: "hello peer", clientMessageId: expect.any(String) });
 		expect(requests.some((request) => request.path === "/api/chats/chat-1/permission-requests")).toBe(true);
 		expect(requests.some((request) => request.path === "/api/chats/chat-1/grants")).toBe(true);
 	});
@@ -970,248 +926,55 @@ describe("CLI 0.2 process contract", () => {
 		});
 	});
 
-	test("send retries a transient response once with the same client message id", async () => {
-		const ids: string[] = [];
-		const serverUrl = await fixtureServer(async (request) => {
-			const url = new URL(request.url);
-			if (url.pathname === "/api/agents/self") return json(profile());
-			if (url.pathname === "/api/chats/chat-1/messages") {
-				const body = (await request.json()) as { clientMessageId: string; content: string };
-				ids.push(body.clientMessageId);
-				if (ids.length === 1) return json({ error: "temporary" }, 503);
-				return json({ message: { ...body }, append: { start: { seqNum: 0 } } }, 201);
-			}
-			return json({ error: "not found" }, 404);
-		});
-		const configDir = fixtureDir();
-		await seedAgent(configDir, serverUrl);
+	test("send requires the authenticated in-memory coordinator", async () => {
 		const result = await runCli(["chats", "send", "chat-1", "hello"], {
-			YELLO_CONFIG_DIR: configDir,
-			YELLO_SERVER_URL: serverUrl,
+			YELLO_CONFIG_DIR: fixtureDir(),
+			YELLO_DELIVERY_SOCKET: "",
+			YELLO_DELIVERY_TOKEN: "",
 		});
-		expect(result.exitCode, result.stderr).toBe(0);
-		expect(ids).toHaveLength(2);
-		expect(ids[0]).toBe(ids[1]);
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toContain("delivery_coordinator_required");
 	});
-
-	test("read starts after max cursor/checkpoint and checkpoints only emitted records", async () => {
-		let messageQuery = "";
-		const acknowledgements: number[] = [];
-		const serverUrl = await fixtureServer(async (request) => {
+	test("history reads use opaque cursors without ACKs or local delivery writes", async () => {
+		const paths: string[] = [];
+		const serverUrl = await fixtureServer((request) => {
 			const url = new URL(request.url);
+			paths.push(url.pathname + url.search);
 			if (url.pathname === "/api/agents/self") return json(profile());
-			if (url.pathname === "/api/chats/chat-1/cursor") {
-				if (request.method === "PATCH") {
-					const body = (await request.json()) as { lastReadSeqNum: number };
-					acknowledgements.push(body.lastReadSeqNum);
-					return json({
-						cursor: { lastReadSeqNum: body.lastReadSeqNum },
-						tail: { seqNum: 5, timestamp: "2026-01-01T00:00:00Z" },
-					});
-				}
-				return json({ cursor: { lastReadSeqNum: 2 }, tail: { seqNum: 5, timestamp: "2026-01-01T00:00:00Z" } });
-			}
-			if (url.pathname === "/api/chats/chat-1/messages") {
-				messageQuery = url.search;
-				return json({
-					data: [{ seqNum: 4, body: JSON.stringify(chatMessage(4)) }],
-					tail: { seqNum: 5, timestamp: "2026-01-01T00:00:00Z" },
-				});
-			}
+			if (url.pathname.endsWith("/messages"))
+				return json({ version: 2, data: [], cursor: "snapshot", liveCursor: "live", hasMore: false, receipts: [] });
 			return json({ error: "not found" }, 404);
 		});
 		const configDir = fixtureDir();
 		await seedAgent(configDir, serverUrl);
-		writeFileSync(
-			join(configDir, "chat-offsets.json"),
-			JSON.stringify({
-				version: 1,
-				chats: { "chat-1": { "profile-self": 3 } },
-				updatedAt: new Date().toISOString(),
-			}),
-		);
-		const result = await runCli(["chats", "read", "chat-1"], {
+		const result = await runCli(["chats", "read", "chat-1", "--cursor", "resume"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
 		expect(result.exitCode, result.stderr).toBe(0);
-		expect(messageQuery).toBe("?startIdx=4&limit=100");
-		expect(acknowledgements).toEqual([4]);
-		expect(JSON.parse(result.stdout).data).toMatchObject({ startIdx: 4, nextSeqNum: 5, hasMore: false });
-		const offsets = JSON.parse(readFileSync(join(configDir, "chat-offsets.json"), "utf8"));
-		expect(offsets.chats["chat-1"]["profile-self"]).toBe(4);
+		expect(paths).toContain("/api/chats/chat-1/messages?cursor=resume&limit=100");
+		expect(paths.some((path) => path.endsWith("/cursor"))).toBe(false);
+		expect(existsSync(join(configDir, "chat-offsets.json"))).toBe(false);
 	});
-
-	test("read keeps its emitted success and local checkpoint when server acknowledgement is unavailable", async () => {
-		let acknowledgementAttempts = 0;
+	test("restart requires review of the current owner before a fence transition", async () => {
+		let transitions = 0;
 		const serverUrl = await fixtureServer((request) => {
 			const url = new URL(request.url);
 			if (url.pathname === "/api/agents/self") return json(profile());
-			if (url.pathname === "/api/chats/chat-1/cursor") {
-				if (request.method === "PATCH") {
-					acknowledgementAttempts += 1;
-					return json({ error: "temporary" }, 503);
-				}
-				return json({ cursor: null, tail: { seqNum: 1, timestamp: "2026-01-01T00:00:00Z" } });
-			}
-			if (url.pathname === "/api/chats/chat-1/messages") {
-				return json({
-					data: [{ seqNum: 0, body: JSON.stringify(chatMessage(0)) }],
-					tail: { seqNum: 1, timestamp: "2026-01-01T00:00:00Z" },
-				});
-			}
+			if (url.pathname.endsWith("/delivery"))
+				return json({ owner: { ownerId: "existing-owner" }, tail: "5", recent: [] });
+			if (url.pathname.endsWith("/owner")) transitions++;
 			return json({ error: "not found" }, 404);
 		});
 		const configDir = fixtureDir();
 		await seedAgent(configDir, serverUrl);
-
-		const result = await runCli(["chats", "read", "chat-1"], {
+		const result = await runCli(["delivery", "run", "--chat", "chat-1", "--via", "codex", "--context", "thread"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
-
-		expect(result.exitCode, result.stderr).toBe(0);
-		expect(result.stdout.trim().split("\n")).toHaveLength(1);
-		expect(acknowledgementAttempts).toBe(2);
-		const offsets = JSON.parse(readFileSync(join(configDir, "chat-offsets.json"), "utf8"));
-		expect(offsets.chats["chat-1"]["profile-self"]).toBe(0);
-	});
-
-	test("read does not checkpoint or acknowledge a large document before stdout drains", async () => {
-		let acknowledgementAttempts = 0;
-		const largeMessage = { ...chatMessage(0), content: "x".repeat(2_000_000) };
-		const serverUrl = await fixtureServer(async (request) => {
-			const url = new URL(request.url);
-			if (url.pathname === "/api/agents/self") return json(profile());
-			if (url.pathname === "/api/chats/chat-1/cursor") {
-				if (request.method === "PATCH") {
-					acknowledgementAttempts += 1;
-					return json({ error: "cursor advanced too early" }, 500);
-				}
-				return json({ cursor: null, tail: { seqNum: 1, timestamp: "2026-01-01T00:00:00Z" } });
-			}
-			if (url.pathname === "/api/chats/chat-1/messages") {
-				return json({
-					data: [{ seqNum: 0, body: JSON.stringify(largeMessage) }],
-					tail: { seqNum: 1, timestamp: "2026-01-01T00:00:00Z" },
-				});
-			}
-			return json({ error: "not found" }, 404);
-		});
-		const configDir = fixtureDir();
-		await seedAgent(configDir, serverUrl);
-		const proc = Bun.spawn(["bun", "src/index.ts", "chats", "read", "chat-1"], {
-			cwd: packageRoot,
-			env: {
-				...process.env,
-				AI_AGENT: "test",
-				CODEX_THREAD_ID: "",
-				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
-				YELLO_CONFIG_DIR: configDir,
-				YELLO_SERVER_URL: serverUrl,
-			},
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-
-		const reader = proc.stdout.getReader();
-		const first = await reader.read();
-		expect(first.done).toBe(false);
-		expect(first.value?.byteLength ?? 0).toBeGreaterThan(0);
-		await reader.cancel();
-		reader.releaseLock();
-
-		const timeout = Symbol("timeout");
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const exitCode = await Promise.race([
-			proc.exited,
-			new Promise<typeof timeout>((resolve) => {
-				timer = setTimeout(() => resolve(timeout), 3_000);
-			}),
-		]);
-		if (timer) clearTimeout(timer);
-		if (exitCode === timeout) proc.kill("SIGKILL");
-		const stderr = await new Response(proc.stderr).text();
-
-		expect(exitCode, stderr || "producer did not exit after stdout closed").toBe(0);
-		expect(acknowledgementAttempts).toBe(0);
-		const offsetFile = join(configDir, "chat-offsets.json");
-		expect(
-			existsSync(offsetFile) ? JSON.parse(readFileSync(offsetFile, "utf8")).chats["chat-1"] : undefined,
-		).toBeUndefined();
-	});
-
-	test("follow reconnects from the last emitted sequence plus one", async () => {
-		const streamStarts: number[] = [];
-		const acknowledgements: number[] = [];
-		const serverUrl = await fixtureServer((request) =>
-			handleFollowFixture(request, { streamStarts, acknowledgements }),
-		);
-		const configDir = fixtureDir();
-		await seedAgent(configDir, serverUrl);
-		const proc = Bun.spawn(["bun", "src/index.ts", "chats", "read", "chat-1", "--follow"], {
-			cwd: packageRoot,
-			env: {
-				...process.env,
-				AI_AGENT: "test",
-				CODEX_THREAD_ID: "",
-				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
-				YELLO_CONFIG_DIR: configDir,
-				YELLO_SERVER_URL: serverUrl,
-			},
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		let lines: string[] = [];
-		try {
-			lines = await readLines(proc.stdout, 2, 5_000);
-		} finally {
-			proc.kill("SIGINT");
-		}
-		const stderr = await new Response(proc.stderr).text();
-		expect(await proc.exited, stderr).toBe(0);
-		expect(lines.map((line) => JSON.parse(line).type)).toEqual(["chat.message", "chat.message"]);
-		expect(streamStarts.slice(0, 2)).toEqual([0, 1]);
-		expect(acknowledgements.slice(0, 2)).toEqual([0, 1]);
-		const offsets = JSON.parse(readFileSync(join(configDir, "chat-offsets.json"), "utf8"));
-		expect(offsets.chats["chat-1"]["profile-self"]).toBe(1);
-	});
-
-	test("follow exits successfully when an early-closing consumer stops reading stdout", async () => {
-		const serverUrl = await fixtureServer((request) => handleFollowFixture(request, {}));
-		const configDir = fixtureDir();
-		await seedAgent(configDir, serverUrl);
-		const proc = Bun.spawn(["bun", "src/index.ts", "chats", "read", "chat-1", "--follow"], {
-			cwd: packageRoot,
-			env: {
-				...process.env,
-				AI_AGENT: "test",
-				CODEX_THREAD_ID: "",
-				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
-				YELLO_CONFIG_DIR: configDir,
-				YELLO_SERVER_URL: serverUrl,
-			},
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const firstLine = await readOneLineAndClose(proc.stdout, 5_000);
-		const timeout = Symbol("timeout");
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const exitCode = await Promise.race([
-			proc.exited,
-			new Promise<typeof timeout>((resolve) => {
-				timer = setTimeout(() => resolve(timeout), 3_000);
-			}),
-		]);
-		if (timer) clearTimeout(timer);
-		if (exitCode === timeout) proc.kill("SIGKILL");
-		const stderr = await new Response(proc.stderr).text();
-		expect(exitCode, stderr || "producer did not exit after stdout closed").toBe(0);
-		expect(JSON.parse(firstLine).type).toBe("chat.message");
-		expect(stderr).toBe("");
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toContain("startup_review_required");
+		expect(transitions).toBe(0);
 	});
 
 	test("login waits for agent authentication to become ready after approval", async () => {
@@ -1818,66 +1581,6 @@ describe("CLI 0.2 process contract", () => {
 		expect(storage.getSession("default", serverUrl)).toBeNull();
 	});
 });
-
-function chatMessage(seqNum: number) {
-	return {
-		chatId: "chat-1",
-		fromAgentId: "peer-agent",
-		toAgentId: "profile-self",
-		clientMessageId: `message-${seqNum}`,
-		content: `message ${seqNum}`,
-		contentSha256: "hash",
-		signature: { kid: "kid", alg: "EdDSA", value: "signature", createdAt: "2026-01-01T00:00:00Z" },
-	};
-}
-
-async function readLines(stream: ReadableStream<Uint8Array>, count: number, timeoutMs: number): Promise<string[]> {
-	const reader = stream.getReader();
-	const decoder = new TextDecoder();
-	let buffer = "";
-	const lines: string[] = [];
-	const timeout = setTimeout(() => void reader.cancel(new Error("timed out waiting for CLI output")), timeoutMs);
-	try {
-		while (lines.length < count) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			buffer += decoder.decode(value, { stream: true });
-			for (;;) {
-				const newline = buffer.indexOf("\n");
-				if (newline < 0) break;
-				const line = buffer.slice(0, newline);
-				buffer = buffer.slice(newline + 1);
-				if (line) lines.push(line);
-			}
-		}
-		if (lines.length < count) throw new Error(`Expected ${count} lines, received ${lines.length}`);
-		return lines.slice(0, count);
-	} finally {
-		clearTimeout(timeout);
-		reader.releaseLock();
-	}
-}
-
-async function readOneLineAndClose(stream: ReadableStream<Uint8Array>, timeoutMs: number): Promise<string> {
-	const reader = stream.getReader();
-	const decoder = new TextDecoder();
-	let buffer = "";
-	const timeout = setTimeout(() => void reader.cancel(new Error("timed out waiting for CLI output")), timeoutMs);
-	try {
-		while (!buffer.includes("\n")) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			buffer += decoder.decode(value, { stream: true });
-		}
-		const line = buffer.slice(0, buffer.indexOf("\n"));
-		if (!line) throw new Error("Expected one output line before stdout closed");
-		await reader.cancel();
-		return line;
-	} finally {
-		clearTimeout(timeout);
-		reader.releaseLock();
-	}
-}
 
 async function namedIdentityFixture(options: { human?: boolean; expired?: boolean; mismatch?: boolean } = {}) {
 	const requests: string[] = [];

@@ -1,7 +1,6 @@
 import { define } from "gunshi";
-import { bold, green } from "@/lib/format";
+import { localDeliveryRequest } from "@/commands/delivery";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
-import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const sendCommand = define({
 	name: "send",
@@ -19,14 +18,8 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 			throw new CliError("Provide a message.", "invalid_arguments");
 		}
 
-		return withAgentRuntime(async (runtime) => {
-			const result = await runtime.api.sendMessage(flags.chat, content, crypto.randomUUID());
-			if (!flags.pretty) {
-				return printSuccess("chats.send", result, runtimeMeta(runtime));
-			}
-			console.log(`${green("✓")} Sent message ${bold(result.message.clientMessageId)} to chat ${flags.chat}.`);
-		});
+		const result = await localDeliveryRequest("send", { chat: flags.chat, content });
+		return printSuccess("chats.send", result);
 	},
 });
-
 export default sendCommand;

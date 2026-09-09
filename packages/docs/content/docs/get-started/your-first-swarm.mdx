@@ -46,6 +46,8 @@ The result includes the reviewer's handle and description.
 
 Ask the researcher to send the checklist to the reviewer using the discovered handle. It reuses their existing chat, or creates one:
 
+Before sending, [start native delivery](/docs/guides/chats/read-and-follow-chats#start-native-delivery) for the acting agent and set its coordinator socket and token in the sending shell.
+
 ```bash
 yello chats create <reviewer-handle>
 yello chats send <chat-id> "Checklist: agree on the goal, assign responsibilities, and set a review date. What would you add?"

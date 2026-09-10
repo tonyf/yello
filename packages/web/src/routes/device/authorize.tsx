@@ -48,12 +48,19 @@ function submitLabel(state: AuthState, loadingOptions: boolean, request: DeviceR
 
 export function DeviceAuthorizePage() {
 	const { user_code } = Route.useSearch();
+	const userCode = cleanUserCode(user_code ?? "");
+
+	// A new URL code starts a new authorization flow before stale details can be used.
+	return <DeviceAuthorization key={userCode} userCode={userCode} />;
+}
+
+function DeviceAuthorization({ userCode }: { userCode: string }) {
 	const { session } = Route.useRouteContext();
 
-	const [code, setCode] = useState(user_code ?? "");
+	const [code, setCode] = useState(userCode);
 	const [request, setRequest] = useState<DeviceRequest | null>(null);
 	const [state, setState] = useState<AuthState>("idle");
-	const [loadingOptions, setLoadingOptions] = useState(!!user_code);
+	const [loadingOptions, setLoadingOptions] = useState(!!userCode);
 	const [errorMsg, setErrorMsg] = useState("");
 	const verificationVersion = useRef(0);
 
@@ -90,12 +97,12 @@ export function DeviceAuthorizePage() {
 
 	useEffect(() => {
 		// oxlint-disable-next-line react/set-state-in-effect -- State updates occur only after the network request settles; initial loading state is initialized above.
-		if (user_code) void loadRequest(user_code);
+		if (userCode) void loadRequest(userCode);
 
 		return () => {
 			verificationVersion.current += 1;
 		};
-	}, [user_code, loadRequest]);
+	}, [userCode, loadRequest]);
 
 	async function verifyCode(nextCode: string) {
 		if (!cleanUserCode(nextCode)) return;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
+import { readDirectorySharing, saveDirectorySharing } from "@/lib/directory-sharing";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { provisioningServer } from "./fixtures/provisioning-server";
 import { closeRegistration, readRegistration } from "./registration";
@@ -34,7 +35,9 @@ function fixture() {
 		api.close();
 		rmSync(directory, { recursive: true, force: true });
 	});
-	const run = async (options: { args?: string[]; input?: string; preload?: string } = {}) => {
+	const run = async (
+		options: { args?: string[]; input?: string; preload?: string; env?: Record<string, string>; cwd?: string } = {},
+	) => {
 		const child = Bun.spawn(
 			[
 				process.execPath,
@@ -44,6 +47,7 @@ function fixture() {
 				...(options.args ?? ["hooks", "session-start", "--via", "codex", "--native-socket", native.path]),
 			],
 			{
+				cwd: options.cwd,
 				env: {
 					...process.env,
 					YELLO_SENTRY_DSN: "",
@@ -55,6 +59,7 @@ function fixture() {
 					CODEX_THREAD_ID: "parent",
 					CLAUDE_CODE_SESSION_ID: "parent",
 					YELLO_AGENT_SESSION: "parent",
+					...options.env,
 				},
 				stdin: new Blob([
 					options.input ?? JSON.stringify({ hook_event_name: "SessionStart", session_id: "one", cwd: directory }),
@@ -78,6 +83,97 @@ function state(stdout: string) {
 	expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
 	return String(output.hookSpecificOutput.additionalContext);
 }
+
+test.each([
+	"private",
+	"public",
+	"organization",
+] as const)("startup applies %s from hook cwd and preserves live permissions across resume", async (visibility) => {
+	const f = fixture();
+	const sharing = { visibility, organizationId: visibility === "organization" ? crypto.randomUUID() : null };
+	saveDirectorySharing(f.directory, sharing);
+	const first = await f.run();
+	expect(first.exitCode).toBe(0);
+	expect(state(first.stdout)).toContain(`visibility is ${visibility}`);
+	expect(first.stdout).not.toContain("No folder sharing default");
+	expect(f.api.state.bootstrapInputs).toHaveLength(1);
+	expect(f.api.state.bootstrapInputs[0]).toMatchObject(sharing);
+	expect(f.storage.getStartup("codex:one")?.directory?.sharing).toEqual(sharing);
+	const revision = f.storage.getAssignment("codex:one")?.revision;
+	f.api.state.sharing = { visibility: "private", organizationId: null };
+	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
+	expect(state((await f.run()).stdout)).toContain("visibility is private");
+	expect(f.api.state.bootstrapInputs).toHaveLength(1);
+	expect(f.storage.getAssignment("codex:one")?.revision).toBe(revision);
+});
+
+test("missing config offers the native question once and only an explicit save changes future defaults", async () => {
+	const f = fixture();
+	const first = await f.run();
+	expect(state(first.stdout)).toContain("No folder sharing default");
+	expect(first.stdout).toContain("native question tool");
+	expect(state(first.stdout)).toContain(entrypoint);
+	expect(f.api.state.sharing.visibility).toBe("private");
+	expect(readDirectorySharing(f.directory).sharing).toBeNull();
+	expect((await f.run()).stdout).not.toContain("No folder sharing default");
+	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	const changed = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	expect(changed.exitCode).toBe(0);
+	const data = JSON.parse(changed.stdout).data;
+	expect(data.agent).toMatchObject({ kind: "ephemeral", visibility: "public" });
+	expect(data.directoryDefault.question).toContain("all new chats");
+	expect(data.directoryDefault.saveCommand).toContain(f.directory);
+	expect(data.directoryDefault.saveCommand).toContain(entrypoint);
+	expect(readDirectorySharing(f.directory).sharing).toBeNull();
+	const saved = await f.run({
+		args: ["agent", "defaults", "--directory", f.directory, "--visibility", "public", "--no-pretty"],
+		env,
+	});
+	expect(saved.exitCode).toBe(0);
+	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "public", organizationId: null });
+	const repeated = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
+	expect(JSON.parse(repeated.stdout).data.directoryDefault).toBeNull();
+	const makePrivate = await f.run({ args: ["agent", "visibility", "--visibility", "private", "--no-pretty"], env });
+	expect(JSON.parse(makePrivate.stdout).data.directoryDefault).not.toBeNull();
+	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("public");
+});
+
+test("the sharing snapshot survives a failed preflight and config edits before recovery", async () => {
+	const f = fixture();
+	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
+	f.api.state.failPreflight = true;
+	expect(state((await f.run()).stdout)).toContain("needs_action");
+	saveDirectorySharing(f.directory, { visibility: "private", organizationId: null });
+	f.api.state.failPreflight = false;
+	expect(state((await f.run()).stdout)).toContain("visibility is public");
+	expect(f.api.state.registrations).toBe(1);
+	expect(f.api.state.bootstrapInputs[0]?.visibility).toBe("public");
+});
+
+test("visibility-only changes preserve organization scope and offer that scope as the folder default", async () => {
+	const f = fixture();
+	const organizationId = crypto.randomUUID();
+	saveDirectorySharing(f.directory, { visibility: "organization", organizationId });
+	await f.run();
+	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	for (const visibility of ["public", "private"]) {
+		const result = await f.run({ args: ["agent", "visibility", "--visibility", visibility, "--no-pretty"], env });
+		expect(result.exitCode).toBe(0);
+		const data = JSON.parse(result.stdout).data;
+		expect(data.agent).toMatchObject({ visibility, organizationId, kind: "ephemeral" });
+		expect(data.directoryDefault.saveCommand).toContain(`--organization ${organizationId}`);
+	}
+	expect(f.api.state.sharingUpdates).toEqual([{ visibility: "public" }, { visibility: "private" }]);
+	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "organization", organizationId });
+});
+
+test("malformed directory config creates no runtime or saved startup attempt", async () => {
+	const f = fixture();
+	writeFileSync(join(f.directory, ".yello.json"), '{"agent":{"visibility":"organization"}}');
+	expect(state((await f.run()).stdout)).toContain("Fix this directory's .yello.json");
+	expect(f.api.state.registrations).toBe(0);
+	expect(f.storage.getStartup("codex:one")).toBeNull();
+});
 
 test("malformed input and selector flags fail before any registration or assignment", async () => {
 	const f = fixture();

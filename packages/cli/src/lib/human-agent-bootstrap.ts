@@ -1,5 +1,6 @@
 import type { HostIdentity } from "@auth/agent";
 import { acquireLoginLease } from "@/lib/agent-storage";
+import type { AgentSharing } from "@/lib/directory-sharing";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
@@ -36,6 +37,17 @@ function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): H
 		authorization: `${credential.tokenType} ${credential.accessToken}`,
 		"content-type": "application/json",
 	};
+}
+
+export async function humanRequest(serverUrl: string, path: string, method = "GET", body?: unknown): Promise<unknown> {
+	const response = await requestWithTimeout(`${serverUrl}${path}`, {
+		method,
+		headers: humanHeaders(new FileHumanCredentialStorage(), serverUrl),
+		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		redirect: "manual",
+	});
+	if (!response.ok) await throwResponse(response, "Unable to update or inspect agent sharing.");
+	return response.json();
 }
 
 export async function getHumanSession(serverUrl: string) {
@@ -98,12 +110,17 @@ async function authorizeHost(options: PrepareAgentHostOptions): Promise<void> {
 	if (!response.ok) await throwResponse(response, "Unable to authorize this CLI host.");
 }
 
-export async function bootstrapPrivateAgent(serverUrl: string, agentId: string, username: string): Promise<void> {
+export async function bootstrapEphemeralAgent(
+	serverUrl: string,
+	agentId: string,
+	username: string,
+	sharing?: AgentSharing,
+): Promise<void> {
 	const storage = new FileHumanCredentialStorage();
 	const response = await requestWithTimeout(`${serverUrl}/api/agents/ephemeral/bootstrap`, {
 		method: "POST",
 		headers: humanHeaders(storage, serverUrl),
-		body: JSON.stringify({ agentId, username }),
+		body: JSON.stringify({ agentId, username, ...sharing }),
 	});
-	if (!response.ok) await throwResponse(response, "Unable to create the private agent profile.");
+	if (!response.ok) await throwResponse(response, "Unable to create the agent profile.");
 }

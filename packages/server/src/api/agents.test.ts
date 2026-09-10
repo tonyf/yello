@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
 	transaction: vi.fn(),
 	update: vi.fn(),
 	updateOwnedAgent: vi.fn(),
+	requirePublicAgentCapacity: vi.fn(),
+	syncPublicAgentUsage: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 	activeOrganizationId: null as string | null,
 }));
@@ -43,6 +45,12 @@ vi.mock("@server/features/agents/owned-agent-management", async (original) => ({
 	updateOwnedAgent: mocks.updateOwnedAgent,
 }));
 
+vi.mock("@server/features/billing", async (original) => ({
+	...(await original<typeof import("@server/features/billing")>()),
+	requirePublicAgentCapacity: mocks.requirePublicAgentCapacity,
+	syncPublicAgentUsage: mocks.syncPublicAgentUsage,
+}));
+
 vi.mock("@server/features/auth", () => ({
 	requireAuth: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", { id: mocks.userId, username: "alice" });
@@ -58,6 +66,7 @@ vi.mock("@server/features/auth", () => ({
 }));
 
 import { DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
+import { PublicAgentQuotaError } from "@server/features/billing";
 import app from "./agents";
 
 const profileId = "00000000-0000-4000-8000-000000000002";
@@ -306,6 +315,104 @@ describe("agent lifecycle routes", () => {
 			kind: "ephemeral",
 		});
 		expect(mocks.transaction).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		"private",
+		"organization",
+		"public",
+	] as const)("bootstraps %s visibility with an explicit organization scope", async (visibility) => {
+		const organizationId = "00000000-0000-4000-8000-000000000010";
+		mocks.activeOrganizationId = "00000000-0000-4000-8000-000000000011";
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst.mockResolvedValue(null);
+		const result = { ...profile, kind: "ephemeral", visibility, organizationId };
+		const values = vi.fn(() => ({ returning: async () => [result] }));
+		mocks.insert.mockReturnValue({ values });
+		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId, visibility, organizationId }),
+		});
+		expect(response.status).toBe(201);
+		expect(values).toHaveBeenCalledWith(expect.objectContaining({ visibility, organizationId, kind: "ephemeral" }));
+		expect(mocks.select).toHaveBeenCalled();
+		if (visibility === "public") {
+			expect(mocks.requirePublicAgentCapacity).toHaveBeenCalledWith(expect.anything(), {
+				userId: mocks.userId,
+				organizationId,
+			});
+			expect(mocks.syncPublicAgentUsage).toHaveBeenCalledWith(result);
+		} else expect(mocks.requirePublicAgentCapacity).not.toHaveBeenCalled();
+	});
+
+	it("rejects organization sharing without an organization and rejects nonmembership before creating a profile", async () => {
+		const request = (organizationId?: string) =>
+			app.request("/ephemeral/bootstrap", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ agentId: newAgentAuthId, visibility: "organization", organizationId }),
+			});
+		expect((await request()).status).toBe(400);
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst.mockResolvedValue(null);
+		mocks.select.mockReturnValue({ from: () => ({ where: () => ({ for: async () => [] }) }) });
+		expect((await request(crypto.randomUUID())).status).toBe(403);
+		expect(mocks.insert).not.toHaveBeenCalled();
+		expect(mocks.update).not.toHaveBeenCalled();
+	});
+
+	it("public startup obeys the owner's public-agent quota and does not alter a profile on retry", async () => {
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst.mockResolvedValue(null);
+		mocks.requirePublicAgentCapacity.mockRejectedValue(
+			new PublicAgentQuotaError(403, "public_agent_limit_reached", "Limit reached"),
+		);
+		const request = () =>
+			app.request("/ephemeral/bootstrap", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ agentId: newAgentAuthId, visibility: "public", organizationId: null }),
+			});
+		expect((await request()).status).toBe(403);
+		expect(mocks.insert).not.toHaveBeenCalled();
+		mocks.profileFindFirst.mockResolvedValue({ ...profile, kind: "ephemeral" });
+		const existing = await request();
+		expect(existing.status).toBe(200);
+		expect(await existing.json()).toMatchObject({ visibility: "private", kind: "ephemeral" });
+		expect(mocks.requirePublicAgentCapacity).toHaveBeenCalledOnce();
+		expect(mocks.update).not.toHaveBeenCalled();
+	});
+
+	it("returns a concurrently committed profile when its quota admission wins", async () => {
+		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+		);
+		mocks.profileFindFirst
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({ ...profile, kind: "ephemeral", visibility: "public" });
+		mocks.requirePublicAgentCapacity.mockRejectedValue(
+			new PublicAgentQuotaError(403, "public_agent_limit_reached", "Limit reached"),
+		);
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId, visibility: "public", organizationId: null }),
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: profileId, visibility: "public", kind: "ephemeral" });
+		expect(mocks.insert).not.toHaveBeenCalled();
 	});
 
 	for (const sameRuntime of [true, false]) {

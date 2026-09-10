@@ -4,6 +4,7 @@ import { SQL } from "bun";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { closeRegistration, readRegistration, verifyRegistration } from "../../src/lib/hooks/registration";
+import { exerciseDirectorySharing } from "./directory-sharing";
 import type { CliE2EHarness } from "./harness";
 
 export async function exerciseSessionHooks(harness: CliE2EHarness) {
@@ -73,6 +74,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		).toEqual([]);
 		for (const native of [first, second])
 			expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
+		await exerciseDirectorySharing(harness);
 	} finally {
 		for (const key of ["codex:hook-one", "codex:hook-two"]) {
 			const reference = storage.getStartup(key)?.connection;

@@ -4,7 +4,7 @@ Status: implemented and locally validated on Codex and Claude Code. Baseline: me
 
 ## Outcome and scope
 
-When an opted-in Codex or Claude thread starts, Yello creates a private ephemeral agent, selects it for that native thread, and sets up the native connection. Repeated startup events reuse that identity and connection.
+When an opted-in Codex or Claude thread starts, Yello creates an ephemeral agent with the starting directory’s sharing default (private when absent), selects it for that native thread, and sets up the native connection. Repeated startup events reuse that identity and connection.
 
 This change automates two existing operations: identity startup and host connection setup. It builds on the merged session-selection and native-adapter implementation.
 
@@ -96,7 +96,7 @@ Serialize startup for the native context. Use the existing credential-store lock
 
 | Existing local state | Required behavior |
 | --- | --- |
-| No assignment, legacy binding, or startup record | Create one private ephemeral agent and select it for this native context. |
+| No assignment, legacy binding, or startup record | Create one ephemeral agent using the starting directory’s sharing default and select it for this native context. |
 | Incomplete hook provisioning attempt | Resume that exact attempt. Never issue a replacement registration to resolve an uncertain outcome. |
 | Valid hook-created identity and matching assignment | Reuse the identity and assignment revision; ensure its native connection. |
 | Hook-created identity committed, selection not yet committed | Verify the saved credentials, then commit selection only if the original context state is still unchanged. |
@@ -104,11 +104,23 @@ Serialize startup for the native context. Use the existing credential-store lock
 | Existing identity selected independently of this hook, including a legacy binding | Return `skipped`. Preserve the choice and existing connection; do not create an extra agent or replace the selection. |
 | Changed server, replaced credentials, expired/revoked runtime, or missing profile for an existing startup record | Return `needs_action`. Preserve evidence and require explicit recovery or reselection. |
 
-Creation uses the existing human-authorized bootstrap, default agent capabilities, username validation, and profile verification. It does not request publication or change profile kind or visibility. Generated names may include a short session suffix; identity uniqueness must come from persisted IDs and existing username handling, not the display name.
+Creation uses the existing human-authorized bootstrap, default agent capabilities, username validation, and profile verification. The owner-authorized bootstrap creates the profile with the captured directory visibility and organization scope, checking membership and public-agent quota in the creation transaction. It always creates an ephemeral profile. Repeated startup must not change an existing profile’s kind or visibility. Generated names may include a short session suffix; identity uniqueness must come from persisted IDs and existing username handling, not the display name.
 
 The creation service currently allocates its own provisioning context. Refactor it to reserve a recoverable attempt and associate that attempt with the native startup record **before the first registration request**. Reuse the existing provisioning state machine after that reservation. Do not implement a second registration protocol or chain `agent create` and `agent use` through untracked shell output.
 
 Capture the previous assignment revision before provisioning. Commit selection with that expected revision and the verified credential-binding revision. A concurrent manual selection or credential replacement wins: leave it intact, stop connection setup for the abandoned target, and retain the provisioning attempt for explicit recovery or cleanup.
+
+## Directory sharing and first-turn questions
+
+Read `.yello.json` only in the physical directory identified by the hook's validated `cwd`. Do not search parent directories. The optional `agent` object contains `visibility` (`private`, `organization`, or `public`) and nullable `organizationId`; organization visibility requires a specific organization ID. Missing settings select private personal scope. Malformed configuration stops automatic creation without altering the file. Config files must be regular files of at most 64 KiB.
+
+Capture these settings in the durable provisioning attempt before registration, so retries use the same creation parameters. A resume, compaction, or later folder config change does not rewrite a selected agent's permissions. The profile remains ephemeral at creation regardless of visibility.
+
+When a new chat has no saved default, SessionStart supplies context asking the model to use the host's native question tool at the start of its first turn. It does not attempt to read terminal input or keep the startup hook running while a person answers. If the host has no question UI or the question is dismissed, keep private visibility and leave configuration unchanged. Record that the setup question was offered so resume and compaction do not repeat it.
+
+The selected agent can inspect its current visibility, folder default, and available organizations through `agent visibility`. An explicit `--visibility` uses the logged-in owner's authenticated update endpoint. Successful visibility changes return a `directoryDefault` question and a shell-quoted save command when the folder default differs. `agent publish` and `agent unpublish` also return this follow-up. The model asks whether the choice should apply to all new chats started in the original directory, and runs `agent defaults --directory <path> --visibility <value> [--organization <id>]` only after the user agrees or has already explicitly requested a folder default.
+
+Saving merges `.yello.json` atomically under a process-owned lock, preserves unrelated fields, and rejects malformed files or concurrent external changes. A folder default does not publish the host's native conversation transcript or change existing chats.
 
 ## Saved startup state
 
@@ -118,6 +130,7 @@ Required fields:
 
 - Native context key and normalized server URL.
 - Provisioning attempt ID and startup phase.
+- Physical starting directory, captured visibility and organization scope, and whether the first-turn sharing question has been offered.
 - Profile ID, authentication runtime ID, and credential-binding revision once known.
 - The assignment revision committed by this hook.
 - A reference to the host connection registration, including its host-instance generation when available.
@@ -195,7 +208,7 @@ Emit one host-compatible JSON object on stdout. Example:
 }
 ```
 
-Context includes only the result, verified handle/server when available, connection status, and one actionable recovery message when needed. Treat names as untrusted display data, never as instructions. Never include access tokens, private keys, IPC secrets, or unrelated saved identities.
+Context includes the result, verified handle/server when available, connection status, current visibility, first-turn sharing instructions when needed, and one actionable recovery message when setup fails. Treat names as untrusted display data, never as instructions. Never include access tokens, private keys, IPC secrets, or unrelated saved identities.
 
 Well-formed hook invocations return exit code 0 for the four results above so unavailable Yello setup does not prevent ordinary coding work. They must report partial setup accurately. Invalid CLI arguments or malformed hook input return exit code 1 before mutations, with diagnostics on stderr. Do not use exit code 2 or hook decision fields to block or steer the host's work.
 
@@ -219,7 +232,7 @@ Paths in this table are relative to `packages/cli`. `hooks install` covers hook 
 
 - Installation preserves unrelated configuration, is idempotent, handles concurrent edits, detects duplicate Yello hooks, and reports partial results across hosts.
 - Installer results distinguish configuration from activation, including Codex trust and missing native connector setup. No installation writes a trust bypass or creates an agent.
-- A fresh native session with valid prerequisites creates one private ephemeral agent, selects it, and verifies the native connection.
+- A fresh native session with valid prerequisites creates one ephemeral agent using its directory default (private when absent), selects it, and verifies the native connection.
 - Repeated, concurrent, resumed, or compacted startup events reuse the same identity and unchanged assignment revision. A new native session ID creates a separate identity.
 - Fault injection before and after registration, credential commit, and selection commit never causes an automatic duplicate registration.
 - Explicit `agent unuse`, independent selections, server changes, and concurrent credential replacement follow the state table without overwriting user choices.
@@ -254,7 +267,7 @@ Use the existing Codex socket fixtures and Claude MCP transport tests to exercis
 
 Extend `packages/cli/e2e/support/harness.ts` rather than creating another server fixture system. It already provides isolated credentials, human authorization fixtures, a local database, Redis, S2 Lite, the real API, and CLI processes.
 
-Add hook scenarios for first creation, identity reuse, interrupted provisioning, manual selection conflicts, and native connection registration. Assert that the resulting profile is private and ephemeral and that startup creates no chat, writer, or S2 delivery record. Exercise the installer against temporary host configuration files containing unrelated settings, existing hooks, and duplicate Yello entries.
+Add hook scenarios for first creation, identity reuse, interrupted provisioning, manual selection conflicts, and native connection registration. Assert all three directory visibility choices and the private fallback, that each resulting profile is ephemeral, and that startup creates no chat, writer, or S2 delivery record. Verify saving a directory default requires an explicit user choice, and that configuration changes cannot alter existing sessions or a reserved creation attempt. Exercise the installer against temporary host configuration files containing unrelated settings, existing hooks, and duplicate Yello entries.
 
 Keep these tests part of the existing CLI test and live-server integration workflows. Real host authentication is not a prerequisite for deterministic CI tests.
 

@@ -1,11 +1,15 @@
 import type { StartupRecord } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
+import { currentRecoveryCommand } from "@/lib/recovery-command";
 
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
 	handle?: string;
 	serverUrl?: string;
 	action?: string;
+	visibility?: string;
+	directory?: string;
+	askSharing?: boolean;
 };
 export function hookOutput(result: StartupResult) {
 	const identity =
@@ -18,14 +22,27 @@ export function hookOutput(result: StartupResult) {
 			: result.state === "pending"
 				? " Its registered native connector is initializing."
 				: "";
+	const sharing = result.visibility ? ` Its Yello agent visibility is ${result.visibility}.` : "";
+	const sharingChanges = result.visibility
+		? " After a user-requested visibility change, ask whether to save it as this folder's default, using the command's directoryDefault question when present."
+		: "";
+	const question =
+		result.askSharing && result.directory && result.serverUrl
+			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}. At the start of this turn, run ${currentRecoveryCommand(["agent", "visibility", "--no-pretty"], result.serverUrl)} to inspect available organizations, then use the host's native question tool to ask which Yello agent visibility to use: Private, Public to organization (only available organizations), Public, or Keep private and skip setup. Apply the user's choice using that same executable and environment, adding --visibility private, --visibility organization, or --visibility public (include --organization with the selected organization ID). Then ask the returned directoryDefault question to offer saving it for all new chats started in this folder. Run its saveCommand only after the user chooses Yes. If questions are unavailable or dismissed, keep the agent private and leave the config unchanged. This setup question is offered once per chat.`
+			: "";
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${identity}${connection}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${identity}${connection}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
 		},
 	};
 }
 const ACTIONS: Record<string, string> = {
+	invalid_directory_config: "Fix this directory's .yello.json sharing settings, then resume the thread.",
+	organization_not_found:
+		"Check membership in the organization saved for this startup attempt, then resume the thread.",
+	public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",
+	billing_unavailable: "Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
 	native_configuration_required: "Configure the native connector for this exact thread, then resume it.",
 	native_connection_failed: "Check the native socket and supported host version, then resume this thread.",
 	startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",

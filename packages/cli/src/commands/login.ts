@@ -7,7 +7,7 @@ import { acquireLoginLease, FileAgentStorage } from "@/lib/agent-storage";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
-import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
+import { bootstrapEphemeralAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { type AgentTarget, assertSavedAgentIdentity, resolveAgentTarget } from "@/lib/identity";
@@ -470,7 +470,7 @@ async function bootstrapFrictionlessAgent(
 	if (!frictionless) return;
 	try {
 		const username = context.flags.username ?? friendlyAgentUsername([runtimeName]);
-		await bootstrapPrivateAgent(context.serverUrl, agentId, username);
+		await bootstrapEphemeralAgent(context.serverUrl, agentId, username);
 	} catch (error) {
 		await auth.disconnectAgent(agentId).catch(() => undefined);
 		throw error;

@@ -77,6 +77,8 @@ export const EphemeralAgentCreateBody = z.strictObject({
 export const EphemeralAgentBootstrapBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 	username: Username.optional(),
+	visibility: AgentVisibility.default("private"),
+	organizationId: z.uuid().nullable().optional(),
 });
 
 export const EphemeralAgentDenyBody = z.strictObject({

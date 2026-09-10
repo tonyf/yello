@@ -1,6 +1,6 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { PageHeader } from "@/components/page-header";
 import { type AppSettingsView, Settings } from "@/components/auth/settings/settings";
+import { PageHeader } from "@/components/page-header";
 
 const SETTINGS_VIEWS = new Set<AppSettingsView>(["account", "security", "organizations"]);
 

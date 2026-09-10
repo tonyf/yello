@@ -66,6 +66,7 @@ export class CliE2EHarness {
 	async stop(): Promise<void> {
 		if (this.stopped) return;
 		this.stopped = true;
+		// oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot the set because processes can exit during the awaited cleanup.
 		for (const process of [...this.cliProcesses]) await process.kill("SIGINT").catch(() => {});
 		this.alice?.closeDeliveryFixtures();
 		this.bob?.closeDeliveryFixtures();

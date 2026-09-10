@@ -1,7 +1,6 @@
 import type { AuthView } from "@better-auth-ui/core";
 import { useAuth } from "@better-auth-ui/react";
 import { type ComponentType, useEffect } from "react";
-
 import { AuthRedirect } from "./auth-redirect";
 import { AuthCallback, AuthError } from "./auth-result";
 import { ForgotPassword } from "./forgot-password";

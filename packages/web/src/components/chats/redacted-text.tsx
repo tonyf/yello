@@ -245,10 +245,10 @@ export function RedactedText({ text }: { text: string }) {
 		<>
 			{segments.map((segment, i) =>
 				segment.kind === "text" ? (
-					// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and re-parsed wholesale on text change
+					// oxlint-disable-next-line react/no-array-index-key -- segments are positional and re-parsed wholesale on text change
 					<Fragment key={i}>{segment.text}</Fragment>
 				) : (
-					// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and re-parsed wholesale on text change
+					// oxlint-disable-next-line react/no-array-index-key -- segments are positional and re-parsed wholesale on text change
 					<TokenChip key={i} segment={segment} />
 				),
 			)}

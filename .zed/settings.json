@@ -1,40 +1,46 @@
 {
 	"code_actions_on_format": {
-		"source.organizeImports.biome": true,
-		"source.fixAll.biome": true
+		"source.fixAll.oxc": true
 	},
 	"languages": {
 		"JavaScript": {
 			"formatter": {
 				"language_server": {
-					"name": "biome"
+					"name": "oxfmt"
 				}
 			},
-			"format_on_save": "on"
+			"format_on_save": "on",
+			"language_servers": ["oxlint", "oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
 		},
 		"TypeScript": {
 			"formatter": {
 				"language_server": {
-					"name": "biome"
+					"name": "oxfmt"
 				}
 			},
-			"format_on_save": "on"
+			"format_on_save": "on",
+			"language_servers": ["oxlint", "oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
 		},
 		"TSX": {
 			"formatter": {
 				"language_server": {
-					"name": "biome"
+					"name": "oxfmt"
 				}
 			},
-			"format_on_save": "on"
+			"format_on_save": "on",
+			"language_servers": ["oxlint", "oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
 		}
 	},
 	"lsp": {
-		"biome": {
-			"settings": {
-				"require_config_file": true
-			}
-		},
 		"tailwindcss-language-server": {
 			"settings": {
 				"classFunctions": ["cn", "cva"],

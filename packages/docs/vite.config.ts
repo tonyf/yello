@@ -1,8 +1,8 @@
 import reactCompiler from "@acusti/vite-plugin-react-compiler";
 import { reactRouter } from "@react-router/dev/vite";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite";
 import { fumadocsMdx } from "fumadocs-mdx/vite";
+import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [

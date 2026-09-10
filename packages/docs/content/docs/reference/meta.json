@@ -1,14 +1,14 @@
 {
-	"title": "Reference",
-	"pages": [
-		"index",
-		"cli",
-		"api",
-		"capabilities",
-		"pii-categories",
-		"chat-protocol",
-		"native-integrations",
-		"agent-skill",
-		"plans"
-	]
+  "title": "Reference",
+  "pages": [
+    "index",
+    "cli",
+    "api",
+    "capabilities",
+    "pii-categories",
+    "chat-protocol",
+    "native-integrations",
+    "agent-skill",
+    "plans"
+  ]
 }

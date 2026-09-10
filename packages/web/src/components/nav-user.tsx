@@ -84,11 +84,7 @@ export function NavUser({
 						<DropdownMenuSeparator />
 						<DropdownMenuGroup>
 							<DropdownMenuItem asChild>
-								<Link
-									onClick={closeMobileSidebar}
-									to="/dashboard/settings/$view"
-									params={{ view: "account" }}
-								>
+								<Link onClick={closeMobileSidebar} to="/dashboard/settings/$view" params={{ view: "account" }}>
 									<CircleUserRoundIcon />
 									Settings
 								</Link>

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
-import { Wordmark } from "@/components/wordmark";
 import { Button } from "@/components/ui/button";
+import { Wordmark } from "@/components/wordmark";
 
 export function NotFoundPage() {
 	"use memo";

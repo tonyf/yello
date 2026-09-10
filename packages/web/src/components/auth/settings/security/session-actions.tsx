@@ -2,7 +2,6 @@ import { useAuth, useRevokeOtherSessions, useRevokeSessions } from "@better-auth
 import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-
 import {
 	AlertDialog,
 	AlertDialogCancel,

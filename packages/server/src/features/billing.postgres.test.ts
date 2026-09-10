@@ -39,11 +39,11 @@ if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled)
 	throw new Error("Use a dedicated yello_agent_bind_test database");
 
 describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
-	let agents: typeof import("@server/api/agents")["default"];
-	let billingApi: typeof import("@server/api/billing")["default"];
+	let agents: (typeof import("@server/api/agents"))["default"];
+	let billingApi: (typeof import("@server/api/billing"))["default"];
 	let billing: typeof import("./billing");
 	let management: typeof import("./agents/owned-agent-management");
 	const owner = "10000000-0000-4000-8000-000000000001";

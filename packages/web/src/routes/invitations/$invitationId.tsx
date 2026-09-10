@@ -1,4 +1,3 @@
-import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Loader2, MailX, UserPlus } from "lucide-react";
@@ -6,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
+import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 
 export const Route = createFileRoute("/invitations/$invitationId")({
 	beforeLoad: async ({ location }) => ({

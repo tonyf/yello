@@ -1,7 +1,6 @@
 import { useAuthPlugin } from "@better-auth-ui/react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
-
 import { ThemePreview } from "@/components/auth/theme/theme-preview";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";

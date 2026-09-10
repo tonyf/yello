@@ -4,7 +4,6 @@ import type { SettingsView } from "@better-auth-ui/core";
 import { useAuth, useAuthenticate } from "@better-auth-ui/react";
 import { Building2Icon, Shield, User2 } from "lucide-react";
 import { useMemo } from "react";
-
 import { OrganizationSettings } from "@/components/organizations/organization-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";

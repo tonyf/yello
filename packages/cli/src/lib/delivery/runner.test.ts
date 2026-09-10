@@ -50,6 +50,7 @@ for (const event of ["thread/closed", "thread/archived"] as const) {
 					owner: { ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID() },
 					nextPosition: "0",
 				}),
+				// oxlint-disable-next-line eslint/require-yield -- This fixture models a stream that waits for cancellation without emitting events.
 				async *stream(_chat: string, _query: unknown, signal: AbortSignal) {
 					receiving.resolve();
 					await new Promise<void>((resolve) =>

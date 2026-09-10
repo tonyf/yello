@@ -70,29 +70,26 @@ describe("sharing permission reads for retained agent profiles", () => {
 			expect((await request(path, ownerId, strangerId)).status).toBe(404);
 		}
 	});
-	it.each([
-		`policies/${senderId}`,
-		"permission-requests",
-		"grants",
-	])("returns 404 for %s on a missing chat", async (path) =>
-		expect((await request(path, ownerId, strangerId)).status).toBe(404));
+	it.each([`policies/${senderId}`, "permission-requests", "grants"])(
+		"returns 404 for %s on a missing chat",
+		async (path) => expect((await request(path, ownerId, strangerId)).status).toBe(404),
+	);
 	it("does not let an owner read a policy for an unrelated agent", async () => {
 		expect((await request(`policies/${strangerId}`)).status).toBe(404);
 	});
-	it.each([
-		`policies/${senderId}`,
-		"permission-requests",
-		"grants",
-	])("lets the human owner read %s without an active runtime", async (path) => {
-		const response = await request(path);
-		expect(await response.json()).not.toHaveProperty("error");
-		expect(response.status).toBe(200);
-	});
-	it.each([
-		`policies/${senderId}`,
-		"permission-requests",
-		"grants",
-	])("denies another human access to %s", async (path) => expect((await request(path, strangerId)).status).toBe(404));
+	it.each([`policies/${senderId}`, "permission-requests", "grants"])(
+		"lets the human owner read %s without an active runtime",
+		async (path) => {
+			const response = await request(path);
+			expect(await response.json()).not.toHaveProperty("error");
+			expect(response.status).toBe(200);
+		},
+	);
+	it.each([`policies/${senderId}`, "permission-requests", "grants"])(
+		"denies another human access to %s",
+		async (path) => expect((await request(path, strangerId)).status).toBe(404),
+	);
 	it.each([`policies/${senderId}`, "permission-requests", "grants"])("requires authentication for %s", async (path) =>
-		expect((await request(path, null)).status).toBe(401));
+		expect((await request(path, null)).status).toBe(401),
+	);
 });

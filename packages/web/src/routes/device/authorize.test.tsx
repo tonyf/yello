@@ -99,49 +99,49 @@ describe("DeviceAuthorizePage", () => {
 		expect(await screen.findByRole("button", { name: "Authorize" })).toBeEnabled();
 	});
 
-	test.each([
-		"success",
-		"error",
-	])("ignores an old verification %s while the edited code is being verified", async (outcome) => {
-		const user = userEvent.setup();
-		let resolveOld!: (value: unknown) => void;
-		let resolveNew!: (value: unknown) => void;
-		mocks.device
-			.mockReturnValueOnce(
-				new Promise((done) => {
-					resolveOld = done;
-				}),
-			)
-			.mockReturnValueOnce(
-				new Promise((done) => {
-					resolveNew = done;
-				}),
+	test.each(["success", "error"])(
+		"ignores an old verification %s while the edited code is being verified",
+		async (outcome) => {
+			const user = userEvent.setup();
+			let resolveOld!: (value: unknown) => void;
+			let resolveNew!: (value: unknown) => void;
+			mocks.device
+				.mockReturnValueOnce(
+					new Promise((done) => {
+						resolveOld = done;
+					}),
+				)
+				.mockReturnValueOnce(
+					new Promise((done) => {
+						resolveNew = done;
+					}),
+				);
+			render(<DeviceAuthorizePage />);
+			await user.clear(screen.getByLabelText("Device Code"));
+			await user.type(screen.getByLabelText("Device Code"), "NEXT-CODE");
+			await user.click(screen.getByRole("button", { name: "Continue" }));
+			expect(mocks.device).toHaveBeenLastCalledWith({ query: { user_code: "NEXTCODE" } });
+			await act(async () =>
+				resolveOld(
+					outcome === "success"
+						? { data: { status: "pending", client_id: "old-client" }, error: null }
+						: { data: null, error: { error_description: "Old code expired" } },
+				),
 			);
-		render(<DeviceAuthorizePage />);
-		await user.clear(screen.getByLabelText("Device Code"));
-		await user.type(screen.getByLabelText("Device Code"), "NEXT-CODE");
-		await user.click(screen.getByRole("button", { name: "Continue" }));
-		expect(mocks.device).toHaveBeenLastCalledWith({ query: { user_code: "NEXTCODE" } });
-		await act(async () =>
-			resolveOld(
-				outcome === "success"
-					? { data: { status: "pending", client_id: "old-client" }, error: null }
-					: { data: null, error: { error_description: "Old code expired" } },
-			),
-		);
-		expect(screen.getByLabelText("Device Code")).toHaveValue("NEXT-CODE");
-		expect(screen.queryByText("old-client")).not.toBeInTheDocument();
-		expect(screen.queryByText("Old code expired")).not.toBeInTheDocument();
-		expect(mocks.toast.error).not.toHaveBeenCalled();
-		expect(screen.queryByRole("button", { name: "Authorize" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /Loading\.\.\./ })).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
-		await act(async () => resolveNew({ data: { status: "pending", client_id: "new-client" }, error: null }));
-		expect(screen.getByText("new-client")).toBeInTheDocument();
-		expect(screen.getByLabelText("Device Code")).toHaveValue("NEXTCODE");
-		expect(mocks.device.approve).not.toHaveBeenCalled();
-		mocks.device.approve.mockResolvedValue({ data: { success: true }, error: null });
-		await user.click(screen.getByRole("button", { name: "Authorize" }));
-		expect(mocks.device.approve).toHaveBeenCalledWith({ userCode: "NEXTCODE" });
-	});
+			expect(screen.getByLabelText("Device Code")).toHaveValue("NEXT-CODE");
+			expect(screen.queryByText("old-client")).not.toBeInTheDocument();
+			expect(screen.queryByText("Old code expired")).not.toBeInTheDocument();
+			expect(mocks.toast.error).not.toHaveBeenCalled();
+			expect(screen.queryByRole("button", { name: "Authorize" })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /Loading\.\.\./ })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+			await act(async () => resolveNew({ data: { status: "pending", client_id: "new-client" }, error: null }));
+			expect(screen.getByText("new-client")).toBeInTheDocument();
+			expect(screen.getByLabelText("Device Code")).toHaveValue("NEXTCODE");
+			expect(mocks.device.approve).not.toHaveBeenCalled();
+			mocks.device.approve.mockResolvedValue({ data: { success: true }, error: null });
+			await user.click(screen.getByRole("button", { name: "Authorize" }));
+			expect(mocks.device.approve).toHaveBeenCalledWith({ userCode: "NEXTCODE" });
+		},
+	);
 });

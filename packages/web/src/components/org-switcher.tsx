@@ -67,9 +67,7 @@ export function OrgSwitcher() {
 								{activeOrganization ? <Building2Icon /> : <UserIcon />}
 							</div>
 							<div className="grid flex-1 gap-0.5 text-left leading-tight">
-								<span className="truncate text-xs text-muted-foreground">
-									Organization
-								</span>
+								<span className="truncate text-xs text-muted-foreground">Organization</span>
 								<span className="truncate text-sm font-medium">{activeOrganization?.name ?? "Personal"}</span>
 							</div>
 							<ChevronsUpDownIcon className="ml-auto" />

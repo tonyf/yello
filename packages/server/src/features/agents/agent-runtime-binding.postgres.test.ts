@@ -22,10 +22,10 @@ if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled) {
 }
 
 describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
-	let bindPersistentAgentRuntime: typeof import("./agent-runtime-binding")["bindPersistentAgentRuntime"];
+	let bindPersistentAgentRuntime: (typeof import("./agent-runtime-binding"))["bindPersistentAgentRuntime"];
 	let approvalBarrier: (() => Promise<void>) | null = null;
 
 	const userId = "10000000-0000-4000-8000-000000000001";

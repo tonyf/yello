@@ -2,7 +2,6 @@ import { createAuthClient } from "better-auth/client";
 import { deviceAuthorizationClient } from "better-auth/client/plugins";
 import type { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
-
 import { requestScope } from "@/lib/request";
 
 export const HUMAN_DEVICE_CLIENT_ID = "yello-cli";

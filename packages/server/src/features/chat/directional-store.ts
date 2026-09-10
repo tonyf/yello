@@ -10,7 +10,6 @@ import {
 	positionNumber,
 	type Receipt,
 } from "@server/protocol/directional";
-
 import { type DirectionalActivityIndex, directionalActivityIndex } from "./directional-activity";
 
 export class DirectionalError extends Error {

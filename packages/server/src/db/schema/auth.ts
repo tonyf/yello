@@ -2,7 +2,9 @@ import { defineRelationsPart, sql } from "drizzle-orm";
 import { boolean, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
-	id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+	id: uuid("id")
+		.default(sql`pg_catalog.gen_random_uuid()`)
+		.primaryKey(),
 	name: text("name").notNull(),
 	email: text("email").notNull().unique(),
 	emailVerified: boolean("email_verified").default(false).notNull(),
@@ -24,7 +26,9 @@ export const user = pgTable("user", {
 export const session = pgTable(
 	"session",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		expiresAt: timestamp("expires_at").notNull(),
 		token: text("token").notNull().unique(),
 		createdAt: timestamp("created_at").notNull(),
@@ -46,7 +50,9 @@ export const session = pgTable(
 export const account = pgTable(
 	"account",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		issuer: text("issuer").notNull(),
 		accountId: text("account_id").notNull(),
 		providerId: text("provider_id").notNull(),
@@ -74,7 +80,9 @@ export const account = pgTable(
 export const verification = pgTable(
 	"verification",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		identifier: text("identifier").notNull(),
 		value: text("value").notNull(),
 		expiresAt: timestamp("expires_at").notNull(),
@@ -89,7 +97,9 @@ export const verification = pgTable(
 export const agentProfile = pgTable(
 	"agent_profile",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		name: text("name").notNull(),
 		username: text("username").notNull().unique(),
 		description: text("description"),
@@ -126,7 +136,9 @@ export const agentProfile = pgTable(
 export const agentHost = pgTable(
 	"agent_host",
 	{
-		id: text("id").default(sql`pg_catalog.gen_random_uuid()::text`).primaryKey(),
+		id: text("id")
+			.default(sql`pg_catalog.gen_random_uuid()::text`)
+			.primaryKey(),
 		name: text("name"),
 		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
 		defaultCapabilities: text("default_capabilities"),
@@ -153,7 +165,9 @@ export const agentHost = pgTable(
 export const agentAuth = pgTable(
 	"agent_auth",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		name: text("name").notNull(),
 		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
 		hostId: text("host_id")
@@ -182,7 +196,9 @@ export const agentAuth = pgTable(
 export const agentCapabilityGrant = pgTable(
 	"agent_capability_grant",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		agentId: uuid("agent_id")
 			.notNull()
 			.references(() => agentAuth.id, { onDelete: "cascade" }),
@@ -211,7 +227,9 @@ export const agentCapabilityGrant = pgTable(
 export const approvalRequest = pgTable(
 	"approval_request",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		method: text("method").notNull(),
 		agentId: uuid("agent_id").references(() => agentAuth.id, {
 			onDelete: "cascade",
@@ -246,7 +264,9 @@ export const approvalRequest = pgTable(
 export const deviceCode = pgTable(
 	"device_code",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		deviceCode: text("device_code").notNull(),
 		userCode: text("user_code").notNull(),
 		userId: text("user_id"),
@@ -266,7 +286,9 @@ export const deviceCode = pgTable(
 export const organization = pgTable(
 	"organization",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		name: text("name").notNull(),
 		slug: text("slug").notNull().unique(),
 		logo: text("logo"),
@@ -279,7 +301,9 @@ export const organization = pgTable(
 export const team = pgTable(
 	"team",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		name: text("name").notNull(),
 		memberCount: integer("member_count").default(0).notNull(),
 		organizationId: uuid("organization_id")
@@ -294,7 +318,9 @@ export const team = pgTable(
 export const teamMember = pgTable(
 	"team_member",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		teamId: uuid("team_id")
 			.notNull()
 			.references(() => team.id, { onDelete: "cascade" }),
@@ -310,7 +336,9 @@ export const teamMember = pgTable(
 export const member = pgTable(
 	"member",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		organizationId: uuid("organization_id")
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -329,7 +357,9 @@ export const member = pgTable(
 export const invitation = pgTable(
 	"invitation",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		organizationId: uuid("organization_id")
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),

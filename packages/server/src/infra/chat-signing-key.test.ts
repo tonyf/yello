@@ -40,15 +40,10 @@ describe("chat signing configuration", () => {
 		}
 	});
 
-	it.each([
-		null,
-		[],
-		{},
-		{ ...jwk, d: undefined },
-		{ ...jwk, crv: "P-384" },
-		{ ...jwk, x: "invalid" },
-	])("rejects invalid private key configuration %#", (value) =>
-		expect(() => parseChatSigningJwk(JSON.stringify(value))).toThrow("P-256 private JWK"));
+	it.each([null, [], {}, { ...jwk, d: undefined }, { ...jwk, crv: "P-384" }, { ...jwk, x: "invalid" }])(
+		"rejects invalid private key configuration %#",
+		(value) => expect(() => parseChatSigningJwk(JSON.stringify(value))).toThrow("P-256 private JWK"),
+	);
 
 	it("rejects invalid curve points", () => {
 		const zero = Buffer.alloc(32).toString("base64url");

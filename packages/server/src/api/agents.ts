@@ -9,7 +9,6 @@ import {
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
-
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
 	requireAgent,

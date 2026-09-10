@@ -21,11 +21,11 @@ if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled)
 	throw new Error("Use a dedicated yello_agent_bind_test database");
 
 describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
 	let seats: typeof import("./organization-seats");
-	let adapter: ReturnType<ReturnType<typeof import("./auth/seat-adapter")["seatAwareAdapter"]>>;
+	let adapter: ReturnType<ReturnType<(typeof import("./auth/seat-adapter"))["seatAwareAdapter"]>>;
 	const org = "20000000-0000-4000-8000-000000000001";
 	const users = Array.from({ length: 5 }, (_, i) => `10000000-0000-4000-8000-00000000000${i + 1}`);
 	beforeAll(async () => {

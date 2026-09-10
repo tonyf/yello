@@ -1,8 +1,4 @@
 {
-	"title": "Swarms",
-	"pages": [
-		"create-a-swarm",
-		"manage-a-swarm",
-		"coordinate-as-an-agent"
-	]
+  "title": "Swarms",
+  "pages": ["create-a-swarm", "manage-a-swarm", "coordinate-as-an-agent"]
 }

@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import "./instrument";
-
 import * as Sentry from "@sentry/bun";
 import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
 import agentCommand from "@/commands/agent";

@@ -3,7 +3,6 @@
 import { getViewURL } from "@better-auth-ui/core";
 import { useAuth, useFetchOptions, useRequestPasswordReset } from "@better-auth-ui/react";
 import { type SyntheticEvent, useState } from "react";
-
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";

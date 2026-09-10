@@ -28,7 +28,7 @@ export function ReservedSignupPage() {
 	const [complete, setComplete] = useState(false);
 	const [retry, setRetry] = useState(0);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly reloads the reservation from the server.
+	// oxlint-disable-next-line react/exhaustive-deps -- Retry explicitly reloads the reservation from the server.
 	useEffect(() => {
 		const controller = new AbortController();
 		setLoading(true);

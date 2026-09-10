@@ -1,6 +1,6 @@
-import { verificationSignInURL } from "@/lib/auth/verification-redirect";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { verificationSignInURL } from "@/lib/auth/verification-redirect";
 
 export const Route = createFileRoute("/verify-email")({
 	validateSearch: (search: Record<string, unknown>) => ({
@@ -79,9 +79,7 @@ function VerifyEmailPage() {
 							</svg>
 						</div>
 						<h1 className="display text-2xl">Email verified</h1>
-						<p className="mt-2 text-muted-foreground">
-							Your email is verified. Taking you to sign in&hellip;
-						</p>
+						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to sign in&hellip;</p>
 					</>
 				)}
 

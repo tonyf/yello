@@ -16,15 +16,14 @@ describe("getSignUpErrorMessage", () => {
 		);
 	});
 
-	test.each([
-		"USER_ALREADY_EXISTS",
-		"USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
-		"FAILED_TO_CREATE_USER",
-	])("does not expose email existence for %s", (code) => {
-		expect(getSignUpErrorMessage(authError(code, "User already exists."))).toBe(
-			"We couldn't create your account. Please try again.",
-		);
-	});
+	test.each(["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", "FAILED_TO_CREATE_USER"])(
+		"does not expose email existence for %s",
+		(code) => {
+			expect(getSignUpErrorMessage(authError(code, "User already exists."))).toBe(
+				"We couldn't create your account. Please try again.",
+			);
+		},
+	);
 
 	test("preserves other actionable Better Auth messages", () => {
 		expect(getSignUpErrorMessage(authError("PASSWORD_TOO_SHORT", "Password is too short."))).toBe(

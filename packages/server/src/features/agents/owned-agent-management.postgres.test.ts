@@ -29,10 +29,10 @@ if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled) {
 }
 
 describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routing", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
-	let api: typeof import("@server/api/agents")["default"];
+	let api: (typeof import("@server/api/agents"))["default"];
 	let management: typeof import("./owned-agent-management");
 	let lifecycle: typeof import("./agent-profile-lifecycle");
 	const owner = "10000000-0000-4000-8000-000000000001";
@@ -255,29 +255,30 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			expect(await db.select().from(schema.chatWriter)).toMatchObject([{ context: "test", status: "active" }]);
 		}
 	});
-	it.each([
-		"expired",
-		"revoked",
-		"unbound",
-		"wrong_owner",
-	])("rejects both kind transitions with %s runtime", async (state) => {
-		if (state === "unbound")
-			await db.update(schema.agentProfile).set({ agentAuthId: null }).where(eq(schema.agentProfile.id, profileId));
-		else
-			await db
-				.update(schema.agentAuth)
-				.set(
-					state === "expired"
-						? { expiresAt: new Date(Date.now() - 1000) }
-						: state === "wrong_owner"
-							? { userId: other }
-							: { status: "revoked" },
-				)
-				.where(eq(schema.agentAuth.id, runtimeId));
-		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(409);
-		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
-		expect((await request("PATCH", { kind: "persistent" })).status).toBe(409);
-	});
+	it.each(["expired", "revoked", "unbound", "wrong_owner"])(
+		"rejects both kind transitions with %s runtime",
+		async (state) => {
+			if (state === "unbound")
+				await db
+					.update(schema.agentProfile)
+					.set({ agentAuthId: null })
+					.where(eq(schema.agentProfile.id, profileId));
+			else
+				await db
+					.update(schema.agentAuth)
+					.set(
+						state === "expired"
+							? { expiresAt: new Date(Date.now() - 1000) }
+							: state === "wrong_owner"
+								? { userId: other }
+								: { status: "revoked" },
+					)
+					.where(eq(schema.agentAuth.id, runtimeId));
+			expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(409);
+			await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+			expect((await request("PATCH", { kind: "persistent" })).status).toBe(409);
+		},
+	);
 	it("allows editing an unbound persistent profile without a kind transition", async () => {
 		await db.update(schema.agentProfile).set({ agentAuthId: null }).where(eq(schema.agentProfile.id, profileId));
 		expect((await request("PATCH", { name: "Retained", kind: "persistent" })).status).toBe(200);
@@ -421,40 +422,40 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(responses.map((response) => response.status).sort()).toEqual([200, 404]);
 		expect(cleanup.streams).toHaveBeenCalledTimes(1);
 	});
-	it.each([
-		"PATCH",
-		"DELETE",
-	])("returns a retryable conflict if binding changes before %s acquires the profile lock", async (method) => {
-		let locked!: () => void;
-		let release!: () => void;
-		const ready = new Promise<void>((resolve) => {
-			locked = resolve;
-		});
-		const proceed = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const binder = db.transaction(async (tx) => {
-			await tx.select().from(schema.agentProfile).where(eq(schema.agentProfile.id, profileId)).for("update");
-			locked();
-			await proceed;
-			await tx
-				.update(schema.agentProfile)
-				.set({ agentAuthId: siblingId })
-				.where(eq(schema.agentProfile.id, profileId));
-		});
-		await ready;
-		const mutation = request(method, method === "PATCH" ? { kind: "ephemeral" } : undefined);
-		try {
-			await waitForBlockedProfile();
-		} finally {
-			release();
-		}
-		await binder;
-		expect((await mutation).status).toBe(409);
-		expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: siblingId });
-		expect((await getRuntime())?.status).toBe("active");
-		expect(cleanup.streams).not.toHaveBeenCalled();
-	});
+	it.each(["PATCH", "DELETE"])(
+		"returns a retryable conflict if binding changes before %s acquires the profile lock",
+		async (method) => {
+			let locked!: () => void;
+			let release!: () => void;
+			const ready = new Promise<void>((resolve) => {
+				locked = resolve;
+			});
+			const proceed = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const binder = db.transaction(async (tx) => {
+				await tx.select().from(schema.agentProfile).where(eq(schema.agentProfile.id, profileId)).for("update");
+				locked();
+				await proceed;
+				await tx
+					.update(schema.agentProfile)
+					.set({ agentAuthId: siblingId })
+					.where(eq(schema.agentProfile.id, profileId));
+			});
+			await ready;
+			const mutation = request(method, method === "PATCH" ? { kind: "ephemeral" } : undefined);
+			try {
+				await waitForBlockedProfile();
+			} finally {
+				release();
+			}
+			await binder;
+			expect((await mutation).status).toBe(409);
+			expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: siblingId });
+			expect((await getRuntime())?.status).toBe("active");
+			expect(cleanup.streams).not.toHaveBeenCalled();
+		},
+	);
 	it("prevents the binder's conditional update after demotion or deletion", async () => {
 		const bind = () =>
 			db

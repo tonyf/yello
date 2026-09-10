@@ -8,8 +8,8 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { authClient } from "@/lib/auth-client";
+import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 
 type AuthorizeSearch = {
 	user_code?: string;

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiMode, type PiiModes } from "@yellobook/server/pii";
-import type { ConnectionPolicy } from "@/lib/api-types";
 import { describe, expect, test } from "vitest";
+import type { ConnectionPolicy } from "@/lib/api-types";
 import { ConnectionPolicySummary } from "./connection-policy-summary";
 
 function policy(modes: PiiModes): ConnectionPolicy {

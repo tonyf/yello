@@ -82,7 +82,8 @@ export class CodexRpc implements CodexConnection {
 					socket.removeEventListener("open", opened);
 					socket.removeEventListener("close", failed);
 					socket.removeEventListener("error", failed);
-					error ? reject(error) : resolve();
+					if (error) reject(error);
+					else resolve();
 				};
 				const opened = () => finish();
 				const failed = () =>

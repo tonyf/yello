@@ -1,6 +1,6 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { Wordmark } from "@/components/wordmark";
 import { Auth } from "@/components/auth/auth";
+import { Wordmark } from "@/components/wordmark";
 import { authClient } from "@/lib/auth-client";
 
 type AuthSearch = Record<string, unknown> & {

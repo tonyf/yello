@@ -3,7 +3,6 @@ import { useAuth } from "@better-auth-ui/react";
 import type { VariantProps } from "class-variance-authority";
 import { QrCode } from "lucide-react";
 import { useMemo } from "react";
-
 import { buttonVariants } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";

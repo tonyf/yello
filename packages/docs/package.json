@@ -7,9 +7,12 @@
     "dev": "react-router dev --port ${PORT:-3001}",
     "start": "serve ./build/client --config ./serve.json",
     "types:check": "react-router typegen && tsc --noEmit",
-    "lint": "biome lint && bun run lint:prose",
+    "lint": "oxlint . && bun run lint:prose",
     "lint:prose": "vale sync && vale content/docs",
-    "format": "biome format --write"
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "lint:fix": "oxlint --fix .",
+    "check": "bun run lint && bun run format:check"
   },
   "dependencies": {
     "@fontsource-variable/geist-mono": "^5.3.0",
@@ -27,7 +30,6 @@
   },
   "devDependencies": {
     "@acusti/vite-plugin-react-compiler": "0.5.0",
-    "@biomejs/biome": "^2.5.8",
     "@react-router/dev": "^8.3.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/mdx": "^2.0.14",

@@ -1,7 +1,7 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { Wordmark } from "@/components/wordmark";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { Wordmark } from "@/components/wordmark";
 import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 
 export const Route = createFileRoute("/dashboard")({

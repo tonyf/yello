@@ -44,8 +44,8 @@ import {
 } from "@server/schemas/chats";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
-import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
+import { streamSSE } from "hono/streaming";
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
 	if (peerUserId) {

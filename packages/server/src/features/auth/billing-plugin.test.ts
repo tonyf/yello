@@ -34,16 +34,16 @@ beforeEach(() => {
 	mocks.update.mockResolvedValue({ checkoutUrl: null });
 });
 describe("authorized seat purchases", () => {
-	it.each([
-		"attach",
-		"updateSubscription",
-	] as const)("checks the member count before %s and derives customer from session", async (operation) => {
-		await endpoints[operation]({ body, context });
-		expect(mocks.seats).toHaveBeenCalledWith(expect.anything(), "org-1", 3);
-		const provider = operation === "attach" ? mocks.purchase : mocks.update;
-		expect(provider).toHaveBeenCalledWith({ ...body, customerId: "org-1" });
-		expect(mocks.seats.mock.invocationCallOrder[0]).toBeLessThan(provider.mock.invocationCallOrder[0] ?? 0);
-	});
+	it.each(["attach", "updateSubscription"] as const)(
+		"checks the member count before %s and derives customer from session",
+		async (operation) => {
+			await endpoints[operation]({ body, context });
+			expect(mocks.seats).toHaveBeenCalledWith(expect.anything(), "org-1", 3);
+			const provider = operation === "attach" ? mocks.purchase : mocks.update;
+			expect(provider).toHaveBeenCalledWith({ ...body, customerId: "org-1" });
+			expect(mocks.seats.mock.invocationCallOrder[0]).toBeLessThan(provider.mock.invocationCallOrder[0] ?? 0);
+		},
+	);
 	it.each([null, { role: "member" }])("rejects non-admin or stale membership: %j", async (membership) => {
 		mocks.member.mockResolvedValue(membership);
 		await expect(endpoints.attach({ body, context })).rejects.toMatchObject({ status: "FORBIDDEN" });

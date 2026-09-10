@@ -39,9 +39,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-
 import { ApiError } from "@/lib/api-client";
 import type { Chat, SwarmMember } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";

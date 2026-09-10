@@ -86,7 +86,7 @@ function commandArgs(command: CliCommandShape): Record<string, ArgSchema> {
 	return {
 		help: { type: "boolean", short: "h" },
 		version: { type: "boolean", short: "v" },
-		...(command.args ?? {}),
+		...command.args,
 	};
 }
 

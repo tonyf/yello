@@ -1,6 +1,6 @@
 import { DEFAULT_PII_MODES, PII_CATEGORIES } from "@yellobook/server/pii";
-import type { ConnectionPolicy } from "@/lib/api-types";
 import { Badge } from "@/components/ui/badge";
+import type { ConnectionPolicy } from "@/lib/api-types";
 
 export function ConnectionPolicySummary({ policy }: { policy: ConnectionPolicy }) {
 	const modes = policy.rules?.communication?.pii?.modes;

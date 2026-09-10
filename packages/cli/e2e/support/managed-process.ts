@@ -236,6 +236,7 @@ export class ManagedProcess {
 		const state = this.streams[stream];
 		state.lines.push(line);
 		if (this.capture === "bounded" && state.lines.length > this.maxLines) state.lines.shift();
+		// oxlint-disable-next-line unicorn/no-useless-spread -- Predicates can mutate the waiter set; only visit the initial snapshot.
 		for (const waiter of [...this.waiters]) {
 			if (waiter.stream !== "either" && waiter.stream !== stream) continue;
 			if (!waiter.predicate(line, stream)) continue;

@@ -60,5 +60,5 @@ Path alias: `#/` and `@/` → `src/`.
 ```bash
 bun run typecheck
 bun run test
-bun run check    # biome lint + format
+bun run check    # Oxlint + Oxfmt check
 ```

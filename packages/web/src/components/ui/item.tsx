@@ -1,14 +1,13 @@
-import type * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
-
-import { cn } from "@/lib/utils";
+import type * as React from "react";
 import { Separator } from "@/components/ui/separator";
+import { cn } from "@/lib/utils";
 
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
 	return (
-		// biome-ignore lint/a11y/useSemanticElements: Item groups can contain separators as well as items.
 		<div
+			// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Item groups can contain separators as well as items.
 			role="list"
 			data-slot="item-group"
 			className={cn(

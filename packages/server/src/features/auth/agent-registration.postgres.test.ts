@@ -45,9 +45,9 @@ function nonVerifiableHostJwt() {
 }
 
 describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
-	let auth: typeof import("./auth")["auth"];
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let auth: (typeof import("./auth"))["auth"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
 
 	const originalEnv = {

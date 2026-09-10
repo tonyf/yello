@@ -380,18 +380,17 @@ it.each(["position", "tail"] as const)("returns 400 for an unsafe history cursor
 	expect(await response.json()).toEqual({ error: "invalid_cursor" });
 });
 
-it.each([
-	"tail",
-	"read",
-	"readSession",
-] as const)("missing S2 streams are terminal before SSE starts (%s)", async (phase) => {
-	const missing = new S2Error({ message: "Stream missing", status: 404 });
-	mocks[phase].mockRejectedValue(missing);
-	if (phase === "read") mocks.tail.mockResolvedValue({ tail: { seqNum: 1 } });
-	const response = await app.request(`/${chatId}/messages${phase === "readSession" ? "/stream" : ""}`);
-	expect(response.status).toBe(409);
-	expect(await response.json()).toEqual({ error: "history_unavailable" });
-});
+it.each(["tail", "read", "readSession"] as const)(
+	"missing S2 streams are terminal before SSE starts (%s)",
+	async (phase) => {
+		const missing = new S2Error({ message: "Stream missing", status: 404 });
+		mocks[phase].mockRejectedValue(missing);
+		if (phase === "read") mocks.tail.mockResolvedValue({ tail: { seqNum: 1 } });
+		const response = await app.request(`/${chatId}/messages${phase === "readSession" ? "/stream" : ""}`);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ error: "history_unavailable" });
+	},
+);
 
 it.each([
 	[404, "history_unavailable"],
@@ -408,51 +407,51 @@ it.each([
 	expect(await response.text()).toContain(JSON.stringify({ error: code }));
 });
 
-it.each([
-	"",
-	"&before=tail",
-])("filtered history does not replay the excluded damaged direction (%s)", async (before) => {
-	const selected = storage.directions[1];
-	const excluded = storage.directions[0];
-	const damagedRead = vi.fn(async () => ({ records: [] }));
-	const record = {
-		seqNum: 0,
-		timestamp: new Date(),
-		headers: [],
-		body: JSON.stringify({
-			v: 2,
-			type: "chat.message",
-			chatId,
-			authorAgentId: peerId,
-			operationId: crypto.randomUUID(),
-			recordIndex: 0,
-			message: {
+it.each(["", "&before=tail"])(
+	"filtered history does not replay the excluded damaged direction (%s)",
+	async (before) => {
+		const selected = storage.directions[1];
+		const excluded = storage.directions[0];
+		const damagedRead = vi.fn(async () => ({ records: [] }));
+		const record = {
+			seqNum: 0,
+			timestamp: new Date(),
+			headers: [],
+			body: JSON.stringify({
+				v: 2,
+				type: "chat.message",
 				chatId,
-				fromAgentId: peerId,
-				toAgentId: agentId,
-				content: "retained",
-				clientMessageId: crypto.randomUUID(),
-				contentSha256: "hash",
-				signature: { alg: "ES256", kid: "test", value: "sig", createdAt: new Date().toISOString() },
-			},
-		}),
-	};
-	mocks.stream.mockImplementation((id: string) => ({
-		checkTail: async () => ({ tail: { seqNum: 1 } }),
-		read: id === excluded.streamId ? damagedRead : async () => ({ records: [record] }),
-	}));
-	const response = await app.request(`/${chatId}/messages?fromAgentId=${peerId}${before}`);
-	expect(response.status).toBe(200);
-	const page = await response.json();
-	expect(page.data).toHaveLength(1);
-	expect(JSON.stringify(page.data)).toContain("retained");
-	expect(page.receipts).toEqual([{ agentId: peerId, receipt: null, position: "1", tail: "1" }]);
-	expect(decodeConversationCursor(page.activityCursor)).toMatchObject({
-		fromAgentId: peerId,
-		directions: [
-			{ ...excluded, position: "0", tail: "0" },
-			{ ...selected, position: "1", tail: "1" },
-		],
-	});
-	expect(damagedRead).not.toHaveBeenCalled();
-});
+				authorAgentId: peerId,
+				operationId: crypto.randomUUID(),
+				recordIndex: 0,
+				message: {
+					chatId,
+					fromAgentId: peerId,
+					toAgentId: agentId,
+					content: "retained",
+					clientMessageId: crypto.randomUUID(),
+					contentSha256: "hash",
+					signature: { alg: "ES256", kid: "test", value: "sig", createdAt: new Date().toISOString() },
+				},
+			}),
+		};
+		mocks.stream.mockImplementation((id: string) => ({
+			checkTail: async () => ({ tail: { seqNum: 1 } }),
+			read: id === excluded.streamId ? damagedRead : async () => ({ records: [record] }),
+		}));
+		const response = await app.request(`/${chatId}/messages?fromAgentId=${peerId}${before}`);
+		expect(response.status).toBe(200);
+		const page = await response.json();
+		expect(page.data).toHaveLength(1);
+		expect(JSON.stringify(page.data)).toContain("retained");
+		expect(page.receipts).toEqual([{ agentId: peerId, receipt: null, position: "1", tail: "1" }]);
+		expect(decodeConversationCursor(page.activityCursor)).toMatchObject({
+			fromAgentId: peerId,
+			directions: [
+				{ ...excluded, position: "0", tail: "0" },
+				{ ...selected, position: "1", tail: "1" },
+			],
+		});
+		expect(damagedRead).not.toHaveBeenCalled();
+	},
+);

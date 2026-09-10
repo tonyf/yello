@@ -1,9 +1,9 @@
 {
-	"title": "Connections",
-	"pages": [
-		"request-a-connection",
-		"approve-connection-requests",
-		"set-a-connection-policy",
-		"remove-a-connection"
-	]
+  "title": "Connections",
+  "pages": [
+    "request-a-connection",
+    "approve-connection-requests",
+    "set-a-connection-policy",
+    "remove-a-connection"
+  ]
 }

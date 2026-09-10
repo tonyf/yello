@@ -9,9 +9,9 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Wordmark } from "@/components/wordmark";
+import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 import { generateUsername, usernameFromName } from "@/lib/auth/generate-username";
 import { needsProfile, profileDestination, profileNextURL } from "@/lib/auth/profile-onboarding";
-import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 
 export const Route = createFileRoute("/onboarding")({
 	validateSearch: (search: Record<string, unknown>) => ({

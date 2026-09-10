@@ -8,13 +8,13 @@ import { AutumnProvider } from "autumn-js/react";
 import type { ReactNode } from "react";
 import { Toaster } from "#/components/ui/sonner";
 import { SERVER } from "@/components/agents/types";
-import { NotFoundPage } from "@/components/not-found";
 import { AuthProvider } from "@/components/auth/auth-provider";
+import { NotFoundPage } from "@/components/not-found";
 import { ThemeProvider, useTheme } from "@/components/ui/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
 import { deleteUserPlugin } from "@/lib/auth/delete-user-plugin";
 import { themePlugin } from "@/lib/auth/theme-plugin";
-import { authClient } from "@/lib/auth-client";
 import { queryClient } from "@/lib/query-client";
 
 export const Route = createRootRoute({

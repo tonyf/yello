@@ -82,29 +82,27 @@ describe("relationship query cache scopes", () => {
 	});
 
 	it("keeps loaded pages while new sender eligibility is pending and exposes no stale result", async () => {
-		const pages = [1, 2].map(
-			(page): ConnectionListPage => ({
-				data: [
-					{
-						connectionId: null,
-						organizationId: null,
-						organizationRole: null,
-						hasSharedOrganization: false,
-						createdAt: "2026-08-21T00:00:00.000Z",
-						canStartCrossOwnerChat: false,
-						peer: {
-							id: `00000000-0000-4000-8000-00000000000${page}`,
-							name: `Peer ${page}`,
-							image: null,
-							username: `peer-${page}`,
-							displayUsername: `Peer ${page}`,
-							public: true,
-						},
+		const pages = [1, 2].map((page): ConnectionListPage => ({
+			data: [
+				{
+					connectionId: null,
+					organizationId: null,
+					organizationRole: null,
+					hasSharedOrganization: false,
+					createdAt: "2026-08-21T00:00:00.000Z",
+					canStartCrossOwnerChat: false,
+					peer: {
+						id: `00000000-0000-4000-8000-00000000000${page}`,
+						name: `Peer ${page}`,
+						image: null,
+						username: `peer-${page}`,
+						displayUsername: `Peer ${page}`,
+						public: true,
 					},
-				],
-				pagination: { page, pageSize: 24, hasMore: page === 1 },
-			}),
-		);
+				},
+			],
+			pagination: { page, pageSize: 24, hasMore: page === 1 },
+		}));
 		fetchMock.mockImplementation((input, init) => {
 			const url = String(input);
 			if (url.endsWith("/eligibility")) {

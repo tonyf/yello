@@ -1,5 +1,5 @@
-import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { createFileRoute } from "@tanstack/react-router";
+import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 import { DeviceApprovePage } from "./-approve-page";
 
 type ApproveSearch = {

@@ -36,11 +36,11 @@ export function formatDeviceUserCode(value: string) {
 }
 
 const terminalSequence =
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences are the input being removed.
+	// oxlint-disable-next-line eslint/no-control-regex -- terminal escape sequences are the input being removed.
 	/[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal string sequences are the input being removed.
+// oxlint-disable-next-line eslint/no-control-regex -- terminal string sequences are the input being removed.
 const terminalString = /(?:\u001b[\]PX^_]|\u0090|\u0098|\u009d|\u009e|\u009f)[\s\S]*?(?:\u0007|\u001b\\|\u009c|$)/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: unsafe control characters are the input being removed.
+// oxlint-disable-next-line eslint/no-control-regex -- unsafe control characters are the input being removed.
 const unsafeControl = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 // Directional formatting characters are invisible but can reorder surrounding
 // terminal text. Unicode's Bidi_Control property includes the marks, embeddings,

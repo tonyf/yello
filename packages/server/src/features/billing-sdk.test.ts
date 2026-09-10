@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("@server/db", () => ({ db: {} }));
 
 describe("shared Autumn client outage policy", () => {
-	let autumn: typeof import("./billing")["autumn"];
+	let autumn: (typeof import("./billing"))["autumn"];
 	const fetchMock = vi.fn();
 	beforeAll(async () => {
 		vi.stubEnv("AUTUMN_SECRET_KEY", "test-key-never-sent");

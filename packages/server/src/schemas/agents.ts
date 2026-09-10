@@ -136,3 +136,14 @@ export const AgentUnpublishResponse = z.object({
 });
 
 export const AgentPublishResponse = AgentUnpublishResponse.extend({ publicUrl: z.url() });
+
+export const AgentPublicationParams = z.object({ requestId: z.uuid() });
+
+const AgentPublicationCode = z.string().regex(/^[A-Fa-f0-9-]{16,19}$/);
+
+export const AgentPublicationApprovalQuery = z.object({ code: AgentPublicationCode });
+
+export const AgentPublicationDecisionBody = z.strictObject({
+	code: AgentPublicationCode,
+	action: z.enum(["approve", "deny"]),
+});

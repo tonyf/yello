@@ -14,7 +14,13 @@ import {
 	unpublishOwnedAgent,
 	updateOwnedAgent,
 } from "@server/features/agents/owned-agent-management";
-import { publishApproved } from "@server/features/agents/publication-approval";
+import {
+	decidePublication,
+	inspectPublicationApproval,
+	publicationStatus,
+	publishApproved,
+	startPublication,
+} from "@server/features/agents/publication-approval";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
 	requireAgent,
@@ -34,6 +40,9 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
+	AgentPublicationApprovalQuery,
+	AgentPublicationDecisionBody,
+	AgentPublicationParams,
 	AgentPublishBody,
 	AgentPublishResponse,
 	AgentSelfResponse,
@@ -552,6 +561,64 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!result.ok) return result.response;
 			return c.json(result.profile, 200);
 		},
+	);
+
+export const agentPublications = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.onError((error, c) => {
+		if (error instanceof OwnedAgentError) return c.json({ error: error.code, message: error.message }, error.status);
+		throw error;
+	})
+	.use("*", requireAuth)
+	.post("/", requireAgent, requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false), async (c) =>
+		c.json(
+			await startPublication({
+				profileId: c.get("agent").id,
+				runtimeId: c.get("agentSession").agent.id,
+				userId: c.get("user").id,
+			}),
+		),
+	)
+	.get(
+		"/:requestId/status",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profileRead, false),
+		validator("param", AgentPublicationParams),
+		async (c) =>
+			c.json(
+				await publicationStatus(
+					{ profileId: c.get("agent").id, runtimeId: c.get("agentSession").agent.id, userId: c.get("user").id },
+					c.req.valid("param").requestId,
+				),
+			),
+	)
+	.get(
+		"/:requestId/approval",
+		requireHuman,
+		validator("param", AgentPublicationParams),
+		validator("query", AgentPublicationApprovalQuery),
+		async (c) =>
+			c.json(
+				await inspectPublicationApproval(
+					c.req.valid("param").requestId,
+					c.req.valid("query").code,
+					c.get("user").id,
+				),
+			),
+	)
+	.post(
+		"/:requestId/approval",
+		requireHuman,
+		validator("param", AgentPublicationParams),
+		validator("json", AgentPublicationDecisionBody),
+		async (c) =>
+			c.json(
+				await decidePublication(
+					c.req.valid("param").requestId,
+					c.req.valid("json").code,
+					c.get("user").id,
+					c.req.valid("json").action,
+				),
+			),
 	);
 
 export default app;

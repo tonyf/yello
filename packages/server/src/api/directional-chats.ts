@@ -4,7 +4,12 @@ import { chatShareGrant, chatWriter } from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import { type AuthenticatedAuthType, requireAgent, requireAgentCapability } from "@server/features/auth";
 import { deriveClientMessageId, hashChatMessage, signChatMessage } from "@server/features/chat/chat-message";
-import { DirectionalError, DirectionalStore, decodeRecord } from "@server/features/chat/directional-store";
+import {
+	asDirectionalError,
+	DirectionalError,
+	DirectionalStore,
+	decodeRecord,
+} from "@server/features/chat/directional-store";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -112,7 +117,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 		await next();
 	})
 	.onError((error, c) => {
-		if (error instanceof DirectionalError) return c.json({ error: error.code }, error.status);
+		const directional = asDirectionalError(error);
+		if (directional) return c.json({ error: directional.code }, directional.status);
 		if (error instanceof PermissionRequiredError)
 			return c.json({ error: "permission_required", requests: error.requests }, 403);
 		if (error instanceof PermissionDeniedError)
@@ -297,8 +303,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 			let result: Awaited<ReturnType<DirectionalStore["append"]>>;
 			try {
 				result = await store.append(own, input.expectedPosition, input.fencingToken, records);
-			} catch {
-				throw new DirectionalError("append_requires_inspection", 503);
+			} catch (error) {
+				throw asDirectionalError(error) ?? new DirectionalError("append_requires_inspection", 503);
 			}
 			await markGrantRevealsDelivered(revealIds);
 			return c.json(result, 201);
@@ -412,7 +418,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 					if (!signal.aborted)
 						await stream.writeSSE({
 							event: "error",
-							data: JSON.stringify({ error: error instanceof DirectionalError ? error.code : "stream_failed" }),
+							data: JSON.stringify({ error: asDirectionalError(error)?.code ?? "stream_failed" }),
 						});
 				} finally {
 					connection.abort();

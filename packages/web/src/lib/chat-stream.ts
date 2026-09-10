@@ -45,6 +45,16 @@ export function acknowledged(
 			BigInt(r.nextPosition) > BigInt(entry.position),
 	);
 }
+export function mergeReceipt(receipts: Receipt[], receipt: Receipt): Receipt[] {
+	const sameSource = (current: Receipt) =>
+		current.authorAgentId === receipt.authorAgentId &&
+		current.peerStreamId === receipt.peerStreamId &&
+		current.peerGeneration === receipt.peerGeneration;
+	const current = receipts.find(sameSource);
+	if (current && BigInt(current.nextPosition) > BigInt(receipt.nextPosition)) return receipts;
+	return [...receipts.filter((value) => !sameSource(value)), receipt];
+}
+
 export function useChatMessages(chatId: string, enabled = true): ChatStreamState {
 	const loadEarlier = useRef<() => void>(() => {});
 	const [state, setState] = useState<Omit<ChatStreamState, "loadEarlier">>({
@@ -69,7 +79,7 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 		const receive = (entry: PositionedRecord, live: boolean, prepend = false) => {
 			if (entry.record?.type === "chat.receipt") {
 				const receipt = entry.record;
-				receipts = [...receipts.filter((r) => r.authorAgentId !== receipt.authorAgentId), receipt];
+				receipts = mergeReceipt(receipts, receipt);
 				events = events.map((e) => ({ ...e, acknowledged: acknowledged(e, receipts) }));
 			}
 			if (entry.record?.type !== "chat.message" || seen.has(messageKey(entry))) return;
@@ -159,7 +169,7 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 						publish("live");
 						const response = await api.chats[":chatId"].messages.stream.$get(
 							{ param: { chatId }, query: { cursor } },
-							{ init: { signal } },
+							{ init: { signal, headers: { Accept: "text/event-stream" } } },
 						);
 						if (!response.ok) throw new ApiError("Chat stream unavailable", response.status);
 						for await (const event of directionalEvents(response, signal)) {

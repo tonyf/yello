@@ -3,7 +3,7 @@ import { defineGroup } from "@/commands/group";
 import { deliveryIdentity } from "@/lib/delivery/identity";
 import { runNativeDelivery } from "@/lib/delivery/runner";
 import { CliError, printSuccess } from "@/lib/json-output";
-import { type AgentRuntime, withAgentRuntime } from "@/lib/runtime";
+import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const chatArg = { type: "string" as const, required: true as const, description: "Chat ID" };
 export async function localDeliveryRequest(action: string, body: unknown, runtime?: AgentRuntime) {
@@ -40,7 +40,7 @@ const inspect = define({
 	args: { chat: chatArg },
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) =>
-			printSuccess("delivery.inspect", await runtime.api.inspectDelivery(values.chat)),
+			printSuccess("delivery.inspect", await runtime.api.inspectDelivery(values.chat), runtimeMeta(runtime)),
 		),
 });
 const ack = define({
@@ -54,13 +54,19 @@ const ack = define({
 	},
 	run: ({ values }) =>
 		withAgentRuntime(async (runtime) =>
-			printSuccess("delivery.ack", await localDeliveryRequest("ack", values, runtime)),
+			printSuccess("delivery.ack", await localDeliveryRequest("ack", values, runtime), runtimeMeta(runtime)),
 		),
 });
 const status = define({
 	name: "status",
 	description: "Inspect the running coordinator, including uncertain operations",
-	run: async () => printSuccess("delivery.status", await localDeliveryRequest("status", {})),
+	run: async () => {
+		const { meta, ...data } = (await localDeliveryRequest("status", {})) as {
+			meta?: ReturnType<typeof runtimeMeta>;
+			[key: string]: unknown;
+		};
+		printSuccess("delivery.status", data, meta);
+	},
 });
 const run = define({
 	name: "run",

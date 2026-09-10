@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isTransientError } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
-import type { AgentRuntime } from "@/lib/runtime";
+import { type AgentRuntime, runtimeMeta } from "@/lib/runtime";
 import { waitForStreamRetry as delay, streamRetryDelay } from "@/lib/stream-retry";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
@@ -32,7 +32,7 @@ function errorResponse(error: unknown) {
 }
 export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runtime: AgentRuntime) {
 	const actions: Record<string, (body: unknown) => unknown> = {
-		"/status": () => coordinator.status(),
+		"/status": () => ({ ...coordinator.status(), meta: runtimeMeta(runtime) }),
 		"/ack": (body) => {
 			const input = AcknowledgeBatchInput.parse(body);
 			return coordinator.ack(input.batch, input.receipt, input.reply);

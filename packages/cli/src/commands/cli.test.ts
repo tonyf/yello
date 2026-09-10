@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import type { DeliveryCoordinator } from "@/lib/delivery/coordinator";
+import { ipcHandler } from "@/lib/delivery/runner";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import type { AgentRuntime } from "@/lib/runtime";
 
 const packageRoot = join(import.meta.dir, "..", "..");
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -2394,3 +2397,36 @@ test("chat follow advances past control frames without emitting them", async () 
 	expect(result.stdout).not.toContain("control-cursor");
 	expect(result.stderr).toContain("history_gap");
 });
+
+for (const command of ["inspect", "ack", "status"] as const) {
+	test(`delivery ${command} includes the acting runtime metadata`, async () => {
+		const serverUrl = await fixtureServer((request) =>
+			new URL(request.url).pathname === "/api/agents/self" ? json(profile()) : json({ receipt: null }),
+		);
+		const configDir = fixtureDir();
+		if (command !== "status") await seedAgent(configDir, serverUrl);
+		const chatId = crypto.randomUUID();
+		const runtime = { serverUrl, agent: profile(), authAgentId: "auth-self" } as unknown as AgentRuntime;
+		const coordinator = {
+			chatId,
+			status: () => ({ chatId, paused: true }),
+			ack: async () => ({ acknowledged: true }),
+		} as unknown as DeliveryCoordinator;
+		const socket = join(fixtureDir(), "ipc.sock");
+		const ipc = Bun.serve({ unix: socket, fetch: ipcHandler(coordinator, "token", runtime) });
+		cleanup.push(() => ipc.stop(true));
+		const args = ["delivery", command];
+		if (command !== "status") args.push("--chat", chatId);
+		if (command === "ack") args.push("--batch", "batch", "--receipt", "receipt");
+		const result = await runCli(args, {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+			YELLO_DELIVERY_SOCKET: socket,
+			YELLO_DELIVERY_TOKEN: "token",
+		});
+		expect(result.exitCode, result.stderr).toBe(0);
+		const output = JSON.parse(result.stdout);
+		expect(output.meta).toEqual({ serverUrl, agentId: "profile-self", handle: "alice/test-agent" });
+		expect(output.data.meta).toBeUndefined();
+	});
+}

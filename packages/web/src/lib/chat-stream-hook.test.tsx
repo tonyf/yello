@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "./api-client";
 import { useChatMessages } from "./chat-stream";
@@ -28,6 +29,7 @@ test("initial history is bounded and older pages load only on demand", async () 
 	const hook = renderHook(() => useChatMessages("chat"));
 	await waitFor(() => expect(hook.result.current.status).toBe("live"));
 	expect(mocks.history).toHaveBeenCalledTimes(1);
+	expect(mocks.stream.mock.calls[0][1].init.headers).toEqual({ Accept: "text/event-stream" });
 	expect(mocks.history.mock.calls[0][0].query).toEqual({ before: "tail", limit: "100" });
 	expect(hook.result.current.hasEarlier).toBe(true);
 	mocks.history.mockResolvedValue({ ...page, data: [entry(8)], hasMore: false });
@@ -86,3 +88,43 @@ for (const status of [403, 409]) {
 		hook.unmount();
 	});
 }
+
+test("an older replayed receipt cannot undo acknowledgment from initial metadata", async () => {
+	const chatId = crypto.randomUUID();
+	const [sender, receiver] = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()).directions;
+	const receipt = {
+		v: 2,
+		type: "chat.receipt",
+		chatId,
+		authorAgentId: receiver.agentId,
+		operationId: crypto.randomUUID(),
+		recordIndex: 0,
+		peerStreamId: sender.streamId,
+		peerGeneration: sender.generation,
+		nextPosition: "12",
+		batchId: "batch",
+	};
+	mocks.history.mockResolvedValue({ ...page, data: [{ ...entry(11), direction: sender }], receipts: [{ receipt }] });
+	const frame = {
+		direction: receiver,
+		position: "3",
+		timestamp: new Date().toISOString(),
+		record: { ...receipt, nextPosition: "10" },
+	};
+	mocks.stream.mockResolvedValueOnce(
+		new Response(
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(
+						new TextEncoder().encode(`event: receipt\nid: replayed-older\ndata: ${JSON.stringify(frame)}\n\n`),
+					);
+					controller.close();
+				},
+			}),
+		),
+	);
+	const hook = renderHook(() => useChatMessages(chatId));
+	await waitFor(() => expect(hook.result.current.latestCursor).toBe("replayed-older"));
+	expect(hook.result.current.events[0].acknowledged).toBe(true);
+	hook.unmount();
+});

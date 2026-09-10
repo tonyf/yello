@@ -5,7 +5,7 @@ import {
 	type Receipt,
 } from "@yellobook/server/directional-protocol";
 import { describe, expect, it } from "vitest";
-import { acknowledged, cursorHasUnread, messageKey } from "./chat-stream";
+import { acknowledged, cursorHasUnread, mergeReceipt, messageKey } from "./chat-stream";
 
 const chatId = crypto.randomUUID(),
 	a = crypto.randomUUID(),
@@ -43,4 +43,18 @@ describe("directional conversation identity", () => {
 		expect(acknowledged(entry, [{ ...receipt, nextPosition: "5" }])).toBe(true);
 		expect(acknowledged(entry, [{ ...receipt, nextPosition: "5", peerGeneration: crypto.randomUUID() }])).toBe(false);
 	});
+});
+
+it("receipt maxima are independent for each author and peer generation", () => {
+	const prior = {
+		authorAgentId: a,
+		peerStreamId: "peer",
+		peerGeneration: layout.directions[1].generation,
+		nextPosition: "12",
+	} as Receipt;
+	const nextGeneration = { ...prior, peerGeneration: crypto.randomUUID(), nextPosition: "1" };
+	const receipts = mergeReceipt([prior], nextGeneration);
+	expect(receipts).toEqual([prior, nextGeneration]);
+	expect(mergeReceipt(receipts, { ...prior, nextPosition: "4" })).toEqual(receipts);
+	expect(mergeReceipt(receipts, { ...prior, nextPosition: "13" })).toContainEqual({ ...prior, nextPosition: "13" });
 });

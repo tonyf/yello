@@ -1,3 +1,4 @@
+import { S2Error } from "@s2-dev/streamstore";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { newDirectionalLayout } from "@server/protocol/directional";
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	markDelivered: vi.fn(),
 	append: vi.fn(),
 	read: vi.fn(),
+	readSession: vi.fn(),
 	tail: vi.fn(),
 	remove: vi.fn(),
 	create: vi.fn(),
@@ -42,7 +44,7 @@ vi.mock("@server/features/auth", () => ({
 }));
 vi.mock("@server/infra/s2", () => {
 	const basin = {
-		stream: () => ({ append: mocks.append, read: mocks.read, checkTail: mocks.tail }),
+		stream: () => ({ append: mocks.append, read: mocks.read, readSession: mocks.readSession, checkTail: mocks.tail }),
 		streams: { delete: mocks.remove, create: mocks.create },
 	};
 	return {
@@ -100,6 +102,11 @@ beforeEach(() => {
 	});
 	mocks.tail.mockResolvedValue({ tail: { seqNum: 0 } });
 	mocks.read.mockResolvedValue({ records: [] });
+	mocks.readSession.mockImplementation(async () =>
+		(async function* () {
+			yield* [];
+		})(),
+	);
 	mocks.append.mockImplementation(async (input: { records: unknown[] }) => ({
 		start: { seqNum: 0 },
 		end: { seqNum: input.records.length },
@@ -362,4 +369,32 @@ it.each(["position", "tail"] as const)("returns 400 for an unsafe history cursor
 	const response = await app.request(`/${chatId}/messages?cursor=${encodeURIComponent(btoa(JSON.stringify(cursor)))}`);
 	expect(response.status).toBe(400);
 	expect(await response.json()).toEqual({ error: "invalid_cursor" });
+});
+
+it.each([
+	"tail",
+	"read",
+	"readSession",
+] as const)("missing S2 streams are terminal before SSE starts (%s)", async (phase) => {
+	const missing = new S2Error({ message: "Stream missing", status: 404 });
+	mocks[phase].mockRejectedValue(missing);
+	if (phase === "read") mocks.tail.mockResolvedValue({ tail: { seqNum: 1 } });
+	const response = await app.request(`/${chatId}/messages${phase === "readSession" ? "/stream" : ""}`);
+	expect(response.status).toBe(409);
+	expect(await response.json()).toEqual({ error: "history_unavailable" });
+});
+
+it.each([
+	[404, "history_unavailable"],
+	[503, "stream_failed"],
+] as const)("classifies S2 failures after SSE starts (%s)", async (status, code) => {
+	mocks.readSession.mockImplementation(async () =>
+		(async function* () {
+			yield* [];
+			throw new S2Error({ message: "Stream read failed", status });
+		})(),
+	);
+	const response = await app.request(`/${chatId}/messages/stream`);
+	expect(response.status).toBe(200);
+	expect(await response.text()).toContain(JSON.stringify({ error: code }));
 });

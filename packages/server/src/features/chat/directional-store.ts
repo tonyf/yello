@@ -21,6 +21,11 @@ export class DirectionalError extends Error {
 		super(code);
 	}
 }
+export function asDirectionalError(error: unknown): DirectionalError | undefined {
+	if (error instanceof DirectionalError) return error;
+	if (error instanceof S2Error && error.status === 404) return new DirectionalError("history_unavailable");
+}
+
 export function decodeRecord(chatId: string, direction: Direction, raw: ReadRecord): PositionedRecord {
 	positionNumber(String(raw.seqNum));
 	let record: DirectionalRecord | null;

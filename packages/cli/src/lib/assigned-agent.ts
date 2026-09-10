@@ -7,11 +7,12 @@ import { YelloApi } from "@/lib/api";
 import { acquireBootstrapLease, bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
-import { recoveryCommand } from "@/lib/recovery-command";
+import { recoveryCommand, standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
 export type AssignedAgentResult = AgentLoginResult & {
-	session: { source: string; requiredEnvironment: { YELLO_AGENT_SESSION: string } };
+	attemptId: string;
+	session: { source: string; requiredEnvironment: ReturnType<typeof standaloneEnvironment> };
 };
 
 type Options = {
@@ -155,7 +156,7 @@ async function resolveProfile(c: Context, api: YelloApi, attempt: ProvisioningAt
 async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Promise<AssignedAgentResult> {
 	if (attempt.phase === "cancelled")
 		throw new CliError(
-			"This provisioning attempt was cancelled. Create a new agent without --session.",
+			"This provisioning attempt was cancelled. Create a new agent without --resume.",
 			"provisioning_cancelled",
 		);
 	if (!attempt.agentId)
@@ -178,23 +179,34 @@ async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Pro
 		throw new CliError("The assigned session changed after provisioning.", "identity_conflict");
 	return {
 		identity: "agent",
+		attemptId: c.session,
 		authorized: true,
 		alreadyAuthorized: attempt.phase === "complete",
 		handle: agent.handle,
-		session: { source: "flag", requiredEnvironment: { YELLO_AGENT_SESSION: c.session } },
+		session: { source: "flag", requiredEnvironment: standaloneEnvironment(c.session) },
 		agent,
 		capabilities,
 	};
 }
 
 function provisioningError(c: Context, error: unknown): CliError {
+	if (error instanceof CliError && error.code === "provisioning_cancelled") {
+		const fresh = recoveryCommand(["agent", "create"], c.serverUrl);
+		return new CliError(
+			`This provisioning attempt was cancelled. Start a new attempt with: ${fresh}`,
+			error.code,
+			error.status,
+			{ recoveryCommand: fresh },
+		);
+	}
 	const attempt = c.storage.getProvisioning(c.key, c.serverUrl);
-	const retry = recoveryCommand(["agent", "create", "--session", c.session], c.serverUrl);
-	const cleanup = recoveryCommand(["logout", "--agent"], c.serverUrl, undefined, c.session);
+	const retry = recoveryCommand(["agent", "create", "--resume", c.session], c.serverUrl);
+	const cleanup = recoveryCommand(["agent", "create", "--resume", c.session, "--cancel"], c.serverUrl);
 	const cause = errorDocument(error).error;
 	return new CliError(`${cause.message}\nRetry: ${retry}\nCleanup: ${cleanup}`, cause.code, cause.status, {
 		cause,
-		session: { requiredEnvironment: { YELLO_AGENT_SESSION: c.session } },
+		attemptId: c.session,
+		session: { requiredEnvironment: standaloneEnvironment(c.session) },
 		agentId: attempt?.agentId,
 		recoveryCommand: retry,
 		cleanupCommand: cleanup,
@@ -235,7 +247,7 @@ export async function provisionAssignedAgent(options: Options): Promise<Assigned
 		const result = await finish(c, auth, loadAttempt(c));
 		if (options.emit !== false) {
 			if (options.pretty)
-				console.log(`Authorized as ${result.handle}\nFor later commands: export YELLO_AGENT_SESSION=${session}`);
+				console.log(`Authorized as ${result.handle}\nFor later commands: ${standaloneActivation(session)}`);
 			else
 				printSuccess(options.command ?? "agent.create", result, {
 					serverUrl: c.serverUrl,

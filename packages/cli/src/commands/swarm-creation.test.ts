@@ -372,23 +372,23 @@ test("failed provisioning exposes a session that resumes and returns the same as
 	const details = JSON.parse(failed.stderr).error.details;
 	const session = details.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	expect(details.agentId).toBeTruthy();
-	expect(details.recoveryCommand).toContain(`agent create --session ${session}`);
-	expect(details.cleanupCommand).toContain(`YELLO_AGENT_SESSION=${session} yello logout --agent`);
+	expect(details.recoveryCommand).toContain(`agent create --resume ${session}`);
+	expect(details.cleanupCommand).toContain(`agent create --resume ${session} --cancel`);
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("registering");
 	f.controls.failWorkerSelf = false;
 	for (const alreadyAuthorized of [false, true]) {
-		const resumed = await f.run(["agent", "create", "--session", session]);
+		const resumed = await f.run(["agent", "create", "--resume", session]);
 		expect(resumed.exitCode, resumed.stderr).toBe(0);
 		const data = JSON.parse(resumed.stdout).data;
 		expect(data.agent.agentAuthId).toBe(details.agentId);
 		expect(data.agent.username).toBe("recover-worker");
 		expect(data.alreadyAuthorized).toBe(alreadyAuthorized);
 	}
-	const login = await f.run(["login", "--agent"], session);
+	const login = await f.run(["agent", "create", "--resume", session], session);
 	expect(login.exitCode, login.stderr).toBe(0);
 	expect(JSON.parse(login.stdout).data.alreadyAuthorized).toBe(true);
-	const conflicting = await f.run(["agent", "create", "--session", session, "--username", "different"]);
-	expect(JSON.parse(conflicting.stderr).error.code).toBe("provisioning_options_conflict");
+	const conflicting = await f.run(["agent", "create", "--resume", session, "--username", "different"]);
+	expect(JSON.parse(conflicting.stderr).error.code).toBe("invalid_arguments");
 	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
 	expect(f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap")).toHaveLength(1);
 	expect(human.get(f.serverUrl)).toEqual(originalHuman);
@@ -401,7 +401,7 @@ test("lost bootstrap response recovers without registering or bootstrapping agai
 	const failed = await f.run(["agent", "create", "--username", "recover-worker"]);
 	const details = JSON.parse(failed.stderr).error.details;
 	const session = details.session.requiredEnvironment.YELLO_AGENT_SESSION;
-	const resumed = await f.run(["agent", "create", "--session", session]);
+	const resumed = await f.run(["agent", "create", "--resume", session]);
 	expect(resumed.exitCode, resumed.stderr).toBe(0);
 	expect(JSON.parse(resumed.stdout).data.agent.agentAuthId).toBe(details.agentId);
 	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
@@ -416,18 +416,30 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	const details = JSON.parse(failed.stderr).error.details;
 	const session = details.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	f.controls.failRevoke = true;
-	const rejected = await f.run(["logout", "--agent"], session);
-	expect(JSON.parse(rejected.stderr).error.code).toBe("provisioning_cleanup_failed");
+	const rejected = await f.run(["agent", "create", "--resume", session, "--cancel"], session);
+	const error = JSON.parse(rejected.stderr).error;
+	expect(error.code).toBe("provisioning_cleanup_failed");
+	expect(error.details.attemptId).toBe(session);
+	expect(error.details.recoveryCommand).toContain(`agent create --resume ${session} --cancel`);
+	expect(error.details.recoveryCommand).toContain(`YELLO_SERVER_URL=${f.serverUrl}`);
+	expect(error.message).not.toContain("retry logout");
 	expect(await f.storage.getAgentConnection(details.agentId)).not.toBeNull();
 	f.controls.failRevoke = false;
 	for (let i = 0; i < 2; i++) {
-		const cleaned = await f.run(["logout", "--agent"], session);
+		const cleaned = await f.run(["agent", "create", "--resume", session, "--cancel"], session);
 		expect(cleaned.exitCode, cleaned.stderr).toBe(0);
 	}
 	expect(await f.storage.getAgentConnection(details.agentId)).toBeNull();
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
-	const resumed = await f.run(["agent", "create", "--session", session]);
-	expect(JSON.parse(resumed.stderr).error.code).toBe("provisioning_cancelled");
+	const resumed = await f.run(["agent", "create", "--resume", session]);
+	const cancelled = JSON.parse(resumed.stderr).error;
+	expect(cancelled.code).toBe("provisioning_cancelled");
+	expect(cancelled.details.recoveryCommand).toContain("yello agent create");
+	expect(cancelled.details.recoveryCommand).not.toContain("--resume");
+	expect(cancelled.details.recoveryCommand).toContain(`YELLO_SERVER_URL=${f.serverUrl}`);
+	expect(cancelled.details.cleanupCommand).toBeUndefined();
+	expect(cancelled.message).not.toContain("--session");
+	expect(cancelled.message).not.toContain("--resume");
 	expect(f.storage.getSession("default", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(f.storage.getIdentity("alice/coordinator", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(new FileHumanCredentialStorage(join(f.configDir, "credentials.json")).get(f.serverUrl)?.accessToken).toBe(
@@ -441,7 +453,7 @@ test("an uncertain registration never silently registers a replacement", async (
 	const failed = await f.run(["agent", "create"]);
 	const session = JSON.parse(failed.stderr).error.details.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	f.controls.failRegistration = false;
-	const resumed = await f.run(["agent", "create", "--session", session]);
+	const resumed = await f.run(["agent", "create", "--resume", session]);
 	expect(JSON.parse(resumed.stderr).error.code).toBe("registration_outcome_unknown");
 	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
 });
@@ -456,13 +468,13 @@ test("swarm provisioning failure exposes worker recovery in JSON and pretty outp
 	expect(details.agentId).toBeTruthy();
 	const session = details.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	f.controls.failWorkerSelf = false;
-	const recovered = await f.run(["agent", "create", "--session", session]);
+	const recovered = await f.run(["agent", "create", "--resume", session]);
 	expect(recovered.exitCode, recovered.stderr).toBe(0);
 	expect(JSON.parse(recovered.stdout).data.agent.agentAuthId).toBe(details.agentId);
 	f.controls.failWorkerSelf = true;
 	const pretty = await f.run(["swarm", "create", "checkout-fix", "--spawn", "worker", "--pretty"]);
-	expect(pretty.stderr).toContain("agent create --session agent-");
-	expect(pretty.stderr).toContain("logout --agent");
+	expect(pretty.stderr).toContain("agent create --resume agent-");
+	expect(pretty.stderr).toContain("--cancel");
 });
 
 test("commit conflict preserves the same staged runtime and never overwrites another binding", async () => {
@@ -475,7 +487,7 @@ test("commit conflict preserves the same staged runtime and never overwrites ano
 	const key = `explicit:${session}`;
 	expect(f.storage.getRegistration(key, f.serverUrl)?.agentId).toBe(error.details.agentId);
 	f.controls.failCommit = false;
-	const retry = await f.run(["agent", "create", "--session", session]);
+	const retry = await f.run(["agent", "create", "--resume", session]);
 	expect(JSON.parse(retry.stderr).error.code).toBe("login_conflict");
 	expect(f.storage.getIdentity("alice/worker", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
@@ -512,7 +524,7 @@ test("recovery bootstrap waits for the host lease and pending approval can conti
 	const release = acquireLoginLease("host-bootstrap", f.serverUrl);
 	if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
 	else process.env.YELLO_CONFIG_DIR = previous;
-	const recovery = f.run(["agent", "create", "--session", session]);
+	const recovery = f.run(["agent", "create", "--resume", session]);
 	try {
 		await Bun.sleep(1300);
 		expect(f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap")).toHaveLength(1);
@@ -537,15 +549,15 @@ test("expired assignment login preserves cleanup credentials and named logout ca
 	const data = JSON.parse(created.stdout).data;
 	const session = data.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	f.controls.runtimeStatus = "expired";
-	const login = await f.run(["login", "--agent"], session);
+	const login = await f.run(["agent", "create", "--resume", session], session);
 	expect(JSON.parse(login.stderr).error.code).toBe("provisioning_not_active");
 	expect(await f.storage.getAgentConnection(data.agent.agentAuthId)).not.toBeNull();
 	expect(f.storage.getSession(`explicit:${session}`, f.serverUrl)?.agentId).toBe(data.agent.agentAuthId);
 	expect(f.requests.filter(({ path }) => path === "/api/auth/agent/register")).toHaveLength(1);
-	const logout = await f.run(["--as", data.handle, "logout"]);
+	const logout = await f.run(["agent", "logout", data.handle]);
 	expect(logout.exitCode, logout.stderr).toBe(0);
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
-	const repeat = await f.run(["logout", "--agent"], session);
+	const repeat = await f.run(["agent", "create", "--resume", session, "--cancel"], session);
 	expect(repeat.exitCode, repeat.stderr).toBe(0);
 });
 
@@ -559,4 +571,20 @@ test("pretty swarm peers sanitize terminal controls and line breaks without chan
 	const result = await f.run(["swarm", "peers", swarmId]);
 	expect(result.exitCode, result.stderr).toBe(0);
 	expect(JSON.parse(result.stdout).data.peers[0].description).toBe(f.controls.peerDescription);
+});
+
+test("unuse preserves a generated worker context and its credentials", async () => {
+	const f = await fixture();
+	const created = await f.run(["agent", "create"]);
+	expect(created.exitCode).toBe(0);
+	const worker = JSON.parse(created.stdout).data;
+	const session = worker.session.requiredEnvironment.YELLO_AGENT_SESSION;
+	const unused = await f.run(["agent", "unuse", "--session", session]);
+	expect(unused.exitCode).toBe(1);
+	expect(JSON.parse(unused.stderr).error.code).toBe("assigned_provisioning_session");
+	expect(f.storage.getAssignment(`explicit:${session}`)).toBeNull();
+	const who = await f.run(["agent", "whoami", "--session", session]);
+	expect(who.exitCode, who.stderr).toBe(0);
+	expect(JSON.parse(who.stdout).data.auth.status).toBe("active");
+	expect(JSON.parse(who.stdout).data.agent.agentAuthId).toBe(worker.agent.agentAuthId);
 });

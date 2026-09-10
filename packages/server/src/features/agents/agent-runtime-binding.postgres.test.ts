@@ -59,6 +59,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 		await db.insert(schema.user).values({
 			id: userId,
 			name: "Binding test owner",
+			username: "alice",
 			email: "agent-binding-test@yello.test",
 			emailVerified: true,
 			createdAt: now,
@@ -133,7 +134,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			agentId: id,
 			status: "pending",
 			userCodeHash: Buffer.from(digest).toString("base64url"),
-			bindingMessage: 'Bind this runtime to persistent profile "persistent-agent".',
+			bindingMessage: 'Bind this runtime to persistent profile "alice/persistent-agent".',
 			interval: 5,
 			expiresAt: new Date(Date.now() + 60_000),
 			createdAt: now,

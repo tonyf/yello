@@ -6,6 +6,7 @@ import { cli, define, isArgsValidationError, isCommandNotFoundError } from "guns
 import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
+import deliveryCommand from "@/commands/delivery";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import onboardCommand from "@/commands/onboard";
@@ -14,15 +15,25 @@ import skillCommand from "@/commands/skill";
 import swarmCommand from "@/commands/swarm";
 import updateCommand from "@/commands/update";
 import whoamiCommand from "@/commands/whoami";
-import { asArg, assertNoBooleanInlineValues, extractIdentityArg, normalizeUpdateVersionArg } from "@/lib/args";
+import {
+	asArg,
+	assertNoBooleanInlineValues,
+	extractIdentityArg,
+	extractSessionArg,
+	normalizeUpdateVersionArg,
+	sessionArg,
+	validateIdentityCommand,
+} from "@/lib/args";
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
 import { selectAgent } from "@/lib/runtime";
+import { resolveSessionContext, selectStandaloneSession } from "@/lib/session-context";
 import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
 const commands = {
+	delivery: deliveryCommand,
 	login: loginCommand,
 	logout: logoutCommand,
 	whoami: whoamiCommand,
@@ -57,13 +68,17 @@ const entry = define({
 $ yello agent create --name "Researcher"
 $ yello --as tony/researcher-k7q2 connections list
 $ yello --as tony/researcher-k7q2 swarm list`,
-	args: { as: asArg },
+	args: { as: asArg, session: sessionArg },
 	run: (ctx) => console.log(renderHelp(ctx)),
 });
 
 try {
 	const identity = extractIdentityArg(argv);
-	argv = normalizeUpdateVersionArg(identity.argv);
+	const context = extractSessionArg(identity.argv);
+	argv = normalizeUpdateVersionArg(context.argv);
+	validateIdentityCommand(argv, identity.handle, context.session);
+	if (context.session !== undefined) resolveSessionContext(context.session);
+	selectStandaloneSession(context.session);
 	selectAgent(identity.handle);
 	assertNoBooleanInlineValues(argv, { subCommands: commands });
 	await cli(argv, entry, {

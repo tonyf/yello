@@ -27,17 +27,31 @@ function revokeEndpoint(issuer: string, configured?: string): string {
 }
 
 /** Attempt a verifiable remote revoke without changing local credential state. */
-export async function revokeRemote(storage: FileAgentStorage, agentId: string): Promise<RemoteRevocation> {
+export async function revokeRemote(
+	storage: FileAgentStorage,
+	agentId: string,
+	assertCurrent?: () => void,
+): Promise<RemoteRevocation> {
 	const connection = await storage.getAgentConnection(agentId);
 	const host = await storage.getHostIdentity();
 	const provider = connection ? await storage.getProviderConfig(connection.issuer) : null;
-	if (!connection || !host || !provider) return { attempted: false, status: "unavailable" };
+	if (!connection || !host || !provider) {
+		assertCurrent?.();
+		return { attempted: false, status: "unavailable" };
+	}
 
-	let attempted = false;
+	let token: string;
+	let endpoint: string;
 	try {
-		const token = await signHostJWT({ hostKeypair: host.keypair, audience: provider.issuer });
-		const endpoint = revokeEndpoint(provider.issuer, provider.endpoints.revoke);
-		attempted = true;
+		token = await signHostJWT({ hostKeypair: host.keypair, audience: provider.issuer });
+		endpoint = revokeEndpoint(provider.issuer, provider.endpoints.revoke);
+	} catch (error) {
+		assertCurrent?.();
+		return { attempted: false, status: "failed", error: errorDocument(error).error };
+	}
+	// Check after asynchronous credential reads and signing, immediately before the request.
+	assertCurrent?.();
+	try {
 		const response = await requestWithTimeout(endpoint, {
 			method: "POST",
 			headers: {
@@ -59,6 +73,6 @@ export async function revokeRemote(storage: FileAgentStorage, agentId: string): 
 		);
 		return { attempted: true, status: "failed", error: errorDocument(error).error };
 	} catch (error) {
-		return { attempted, status: "failed", error: errorDocument(error).error };
+		return { attempted: true, status: "failed", error: errorDocument(error).error };
 	}
 }

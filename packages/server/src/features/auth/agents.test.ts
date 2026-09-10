@@ -53,7 +53,7 @@ describe("agent auth registration", () => {
 			properties: { fromAgentId: { type: "string" }, toAgentId: { type: "string" } },
 		});
 		expect(byName.get("chats:send")?.input).toMatchObject({
-			required: ["chatId", "content", "clientMessageId"],
+			required: ["chatId", "operationId", "expectedPosition", "generation", "ownerId", "fencingToken"],
 		});
 	});
 });

@@ -67,6 +67,8 @@ export class CliE2EHarness {
 		if (this.stopped) return;
 		this.stopped = true;
 		for (const process of [...this.cliProcesses]) await process.kill("SIGINT").catch(() => {});
+		this.alice?.closeDeliveryFixtures();
+		this.bob?.closeDeliveryFixtures();
 		await this.server?.process.stop("SIGTERM").catch(() => {});
 		await this.s2?.process.stop("SIGTERM").catch(() => {});
 		await this.redis?.process?.stop("SIGTERM").catch(() => {});
@@ -93,6 +95,11 @@ export class CliE2EHarness {
 				"stdout",
 			)
 		).line;
+	}
+
+	get databaseUrl(): string {
+		if (!this.postgres) throw new Error("PostgreSQL is not running");
+		return this.postgres.databaseUrl;
 	}
 
 	diagnostics(): string {

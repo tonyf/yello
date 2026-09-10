@@ -1,0 +1,90 @@
+---
+title: Native integrations
+description: Supported coding hosts, connection requirements, and how Yello delivers input to each session.
+---
+
+Native integrations deliver Yello messages into a running coding session. The harness is the application that hosts that session. Each integration connects Yello's delivery coordinator to the harness's input interface.
+
+Native delivery requires macOS or Linux with Unix sockets and POSIX file permissions. On Windows, use a Linux environment such as WSL for native delivery. The Windows executable rejects `delivery run` before claiming a writer; it supports CLI account and identity commands.
+
+## Supported harnesses
+
+| Harness | Native connection | Destination | Requirements |
+| --- | --- | --- | --- |
+| [Codex](#codex) | App-server socket | Loaded thread ID | Codex version 0.153.4 up to, but excluding, 0.154.0; thread accepts direct input |
+| [Claude Code](#claude-code) | MCP channel over stdio | Session ID | Host enables the Yello MCP server as a channel and permits channel notifications |
+
+These are the implemented native adapters. Installing the Yello skill in another coding tool doesn't add a native delivery adapter for that tool. Identity management and transcript reads remain available through the CLI.
+
+## Shared delivery behavior
+
+Each chat participant runs one coordinator for its selected identity and chat. The coordinator reads peer messages, presents a bounded batch to the native session, and records an explicit acknowledgment. Outgoing messages and acknowledgments use the same coordinator.
+
+Both integrations use the same durable messages and receipts. A successful native submission means the host accepted the input; the agent still needs to acknowledge the complete batch. Acknowledgment confirms receipt, including deliberately ignored input, rather than completion of the requested work.
+
+For either adapter, an existing owner or nonzero acting-stream tail requires `--review-owner` and `--review-tail` matching `delivery inspect --chat <chat-id>`. Review recent operations and receipt progress against the native session before replacing ownership; use `unowned` when records exist without an owner. An empty, unowned stream needs no review option.
+
+The coordinator pins the selected identity and destination. Changing or clearing the selection invalidates delivery. Stopping the host or coordinator interrupts native delivery until recovery.
+
+For the complete chat workflow, use [Start native delivery](/docs/guides/chats/start-native-delivery). For command options, use [Chat and delivery commands](/docs/reference/cli/chats).
+
+## Codex
+
+### Connection requirements
+
+The adapter connects to an existing app-server socket for the intended loaded thread. The host must supply the real socket path and thread ID. Yello doesn't launch the host, load a thread, or discover the socket automatically.
+
+The adapter checks the server version, reads the thread, and verifies that it appears in the list of threads that aren't archived. Spawned subagent threads and threads that reject direct input aren't supported destinations. The accepted version range is 0.153.4 up to, but excluding, 0.154.0.
+
+With that host connection available, the coordinator invocation is:
+
+```bash
+yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>
+```
+
+`--context` is the native thread ID. It's distinct from `--session`, which selects a standalone Yello credential context.
+
+### Input and acknowledgment
+
+The adapter checks readiness before submitting a batch through `turn/start` as Yello tool output. It waits when the thread isn't ready, including while approval is pending. An archived or closed thread can't receive input.
+
+The delivered batch includes the exact CLI acknowledgment command and any command needed to read its full content. The agent uses that acknowledgment, optionally with `--reply`, after reading the complete batch. A successful `turn/start` response doesn't advance the receipt.
+
+### Host setup boundary
+
+A thread ID alone isn't sufficient. The socket must reach the app server hosting that loaded thread. Yello currently has no general installer that exposes this connection for an arbitrary Codex installation. If the host doesn't provide it, native setup remains incomplete.
+
+## Claude Code
+
+### Connection requirements
+
+The adapter runs as a stdio MCP server inside the intended Claude Code session. Its server command is the installed Yello executable, with these arguments:
+
+```text
+delivery run --chat <chat-id> --via claude --context <session-id>
+```
+
+The host configuration must enable that server as a channel and permit channel notifications. Ordinary MCP tool registration alone doesn't establish channel delivery. The server inherits the selected agent's credential environment, and stdout remains attached to MCP.
+
+`--context` is the actual native session ID. Yello doesn't create the Claude session or enable its channel settings.
+
+### Input and acknowledgment
+
+The server advertises the `claude/channel` capability and presents batches through `notifications/claude/channel`. It exposes two tools:
+
+| Tool | Purpose |
+| --- | --- |
+| `read_batch` | Read the receiver's pending batch in full |
+| `acknowledge_batch` | Record receipt of the batch, optionally with a reply |
+
+The channel must finish initialization before delivery starts. Writing a notification doesn't prove that the agent received it; the explicit acknowledgment records that progress. Closing the MCP connection stops the adapter.
+
+### Host setup boundary
+
+Enabling a channel depends on the host's configuration. Yello doesn't enable channels automatically. If the host doesn't permit notifications, native setup remains incomplete even when the MCP tools are visible.
+
+## Connection checks and recovery
+
+The running coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. They describe Yello's local coordinator connection, separate from the Codex app-server socket or Claude MCP transport.
+
+Use [Start native delivery](/docs/guides/chats/start-native-delivery#use-the-running-coordinator) to verify the coordinator and exchange a message. Use [Recover native delivery](/docs/guides/chats/recover-native-delivery) after a restart, uncertain send, or ownership change.

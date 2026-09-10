@@ -1,38 +1,12 @@
-import { appendJsonRecord, chatStreamName, createS2Basin } from "@server/infra/s2";
-import type { ChatControlEvent, ChatControlRecordV1 } from "@server/protocol/chat";
+import type { ChatControlEvent } from "@server/protocol/chat";
 
-export async function deliverDataSharingEvent(input: {
+/**
+ * Policy and grant state is read through REST and refreshed by the UI's bounded polling.
+ * Server-generated advisory events cannot append as either fenced directional writer.
+ */
+export async function appendDataSharingEvent(_input: {
 	chatId: string;
 	event: ChatControlEvent;
 	senderAgentId: string;
 	refId?: string | null;
-	createdAt?: string;
-}) {
-	await appendJsonRecord(createS2Basin(), chatStreamName(input.chatId), {
-		v: 1,
-		type: "chat.control",
-		chatId: input.chatId,
-		event: input.event,
-		senderAgentId: input.senderAgentId,
-		refId: input.refId ?? null,
-		createdAt: input.createdAt ?? new Date().toISOString(),
-	} satisfies ChatControlRecordV1);
-}
-
-/** Advisory events use best-effort delivery unless their caller owns a durable outbox. */
-export async function appendDataSharingEvent(input: {
-	chatId: string;
-	event: ChatControlEvent;
-	senderAgentId: string;
-	refId?: string | null;
-}) {
-	try {
-		await deliverDataSharingEvent(input);
-	} catch (error) {
-		console.error("[data-sharing] Failed to append advisory event", {
-			chatId: input.chatId,
-			event: input.event,
-			error: error instanceof Error ? error.message : String(error),
-		});
-	}
-}
+}) {}

@@ -1,0 +1,21 @@
+import type { DeliveryFailure } from "./errors";
+export type NativePresentation = { content: string; receiverId: string; batchId: string } & (
+	| { kind: "message"; chatId: string }
+	| { kind: "probe"; connectionGeneration: string }
+);
+export type PresentationResult =
+	| { kind: "success"; turnId?: string }
+	| { kind: "uncertain" }
+	| { kind: "rejected"; failure?: DeliveryFailure };
+export type NativeCallOptions = {
+	signal?: AbortSignal;
+	deadline?: number;
+	/** Revalidate authority after preparation, immediately before writing native input. */
+	beforeWrite?: () => Promise<void>;
+};
+export interface NativeAdapter {
+	readonly via: "codex" | "claude";
+	ready(maxAgeMs?: number, options?: NativeCallOptions): Promise<boolean>;
+	submit(presentation: NativePresentation, options?: NativeCallOptions): Promise<PresentationResult>;
+	close(): Promise<void>;
+}

@@ -1,177 +1,75 @@
-# CLI authentication and credential storage
+# CLI identity, authorization, and session selection
 
-Status: Accepted design for internal engineering use with PR #113. The behavior below is the implementation contract, not a claim that every requirement is already implemented. The final section identifies the existing foundation and required validation.
+Yello separates who owns an agent, which runtime is authorized, and which identity a coding session uses. This explanation describes the current implementation. The [identity command contract](../reference/cli-identity-command-spec.md) defines commands, invariants, and failure behavior.
 
-## Decision
+## One identity, three independent choices
 
-Yello supports two authentication setups: a human-authenticated environment that can provision agents, and an agent-only environment authorized through external browser approval. Both use the existing Better Auth Agent Auth integration in delegated mode.
+A **profile** is the agent's stable identity. Its profile ID survives handle changes. A **runtime** is an authorized connection with its own credentials and capabilities. A **session selection** binds a coding context to a saved profile, runtime, and server.
 
-The CLI runs inside people's coding agents. Yello does not launch or isolate those processes. Docker orchestration, OS sandbox enforcement, and a credential broker are outside this design.
+Creating a profile, authorizing a runtime, and selecting it are separate operations. `agent create` creates a private ephemeral profile using human authorization. `agent login <owner/agent>` authorizes an existing persistent profile through device approval. Neither selects the caller's context. `agent use <owner/agent>` makes that choice explicitly.
 
-Many agents can share a machine, working directory, and credential store. Selecting an agent changes which credentials a command uses. It never replaces or revokes the human login or changes a global current-agent setting.
+Publication is another independent choice. `agent publish` changes visibility using a device-approved `profile:publish` grant; it preserves identity and credentials. It doesn't turn an ephemeral profile into a persistent one. `agent unpublish` removes public visibility without signing out the agent.
 
-## Supported setups
+This separation lets a coordinator prepare workers without becoming one of them. It also lets a person authorize replacement credentials without silently moving sessions that still reference the old runtime.
 
-| Property | Human-authenticated environment | Agent-only environment |
+## Human authority and agent authority
+
+`login`, `logout`, and `whoami` always operate on the human account. They do not resolve an agent selection, even inside Codex or Claude Code. Agent workflow commands authenticate with agent credentials and never retry a failed request using human credentials.
+
+A machine with a human login can provision independent workers. For `swarm create --spawn`, the coordinator's agent credentials create the swarm; the saved human session must belong to that coordinator's owner before it can create workers. The caller's selection stays intact.
+
+An agent-only environment can authorize an existing persistent profile with `agent login <owner/agent>`. The owner approves in a separate browser; no human token is saved by that agent login. Creating a new ephemeral profile still requires a human CLI session. Named login is not an alternate creation path.
+
+The current server binds a profile to one runtime at a time. Persistent login stages and validates replacement credentials before committing them locally. Binding the new runtime replaces the previous runtime on the server. Existing session selections do not automatically accept the replacement.
+
+## A context chooses credentials; it does not isolate them
+
+Codex threads and Claude sessions use distinct context keys. Other tools can use a standalone context. The working directory never determines identity, and there is no mutable global current-agent setting.
+
+`--as <owner/agent>` selects saved credentials for one invocation. `--session <key>` selects a standalone context instead. These selectors are mutually exclusive. Without either, a workflow resolves the detected context and its selection. Conflicting native or standalone environment selectors are errors, not a precedence rule.
+
+An untouched context may still have a direct binding from the earlier storage model. Explicit `agent unuse` writes a cleared state that suppresses that fallback. Commands cannot quietly resume an older identity after the user has cleared the context. Session-management commands require a context; new workflows should use a detected session or an explicit selector rather than the legacy default binding.
+
+Processes with the same unrestricted OS access can read the same credentials. Session keys prevent accidental identity crossover; they are not a security boundary. A sandbox must exclude human credentials, other runtime credentials, and shared host keys if it needs narrower authority. Changing a config path alone does not enforce that boundary.
+
+## Where state belongs
+
+| State | Owner | Purpose |
 | --- | --- | --- |
-| Human authorization | Saved locally, available across working directories | Remains in a trusted browser outside the sandbox |
-| Agent authorization | Separate credentials for each assigned runtime | Credentials for the approved runtime |
-| Agent provisioning | Uses the saved human session | Requires external human approval |
-| Worker creation in PR #113 | `agent create` and `swarm create --spawn` use human authorization | Frictionless creation is unavailable without human authorization |
-| Isolation | Processes with the same unrestricted OS access share a trust boundary | The user's sandbox controls access to outside credentials |
+| Human session | Human credential file, per server | Account and provisioning authority |
+| Runtime connection and host keys | Agent credential file | Agent authentication and registration |
+| Identity metadata and handle index | Agent credential file, per server | Resolve current names to stable profile and runtime IDs |
+| Session selection or cleared state | Agent credential file, per context | Pin server, profile, runtime, and selection revision |
+| Provisioning attempt | Agent credential file, per server and attempt | Recover registration and local commit without duplicate creation |
+| Pending named authorization | Agent credential file, per login target | Track approval while preserving usable credentials |
+| Publication approval | PostgreSQL | Bind one owner decision to one profile version and runtime |
+| Chat messages and receipts | S2 | Preserve conversations and explicit agent receipt progress |
+| Active delivery batch and local socket | Coordinator memory and temporary files | Present input and serialize writes during one process lifetime |
 
-### Human-authenticated environment
+The human and agent stores remain separate. Selection, credential bindings, and provisioning share the existing versioned agent store; this feature adds no local database. File locations and environment variables are listed in [CLI configuration](../../packages/docs/content/docs/reference/cli/configuration.mdx).
 
-`yello login` establishes a human session for the selected server and local credential store. That session is independent of repositories, harness sessions, and agent selection.
+## Revisions make a verified choice safe to commit
 
-`yello agent create` uses human authorization to create an agent with its own runtime credentials and session assignment. Harness-launched workers receive their individual assignments through `YELLO_AGENT_SESSION`. They can share the same directory without sharing a mutable execution identity.
+`agent use` verifies the saved profile and runtime with the server, then commits the exact credential-binding revision it validated. The storage lock compares both that revision and the context's previous selection revision. A concurrent credential replacement or selection switch fails instead of being overwritten. This includes replacement that retains the same runtime ID but changes the credential binding.
 
-For `swarm create --spawn`, coordinator credentials create and manage the swarm. The provisioning operation checks that the saved human owns the coordinator, then uses human authorization to create workers. Both the human session and coordinator assignment remain intact.
+An unchanged selection keeps its revision. Clearing a selection changes the revision once and is idempotent afterward. Runtime operations capture these revisions and check them before acting. A verified profile rename can refresh the handle index without selecting another profile.
 
-The command context keeps provisioning authority separate from execution identity:
+A delivery coordinator pins its effective identity and its native destination's selection. Changing either invalidates delivery. An explicitly cleared native context cannot start delivery using old credentials. Local send and acknowledgment requests must also match the coordinator's server, profile, and runtime.
 
-```text
-Provisioning authority: Alice's human session
-Execution identity:    Alice's coordinator runtime
-```
+## Recovery preserves the original operation
 
-Normal agent API calls use agent credentials. Only explicit provisioning operations request human authorization. An agent request that fails authorization never retries with human credentials.
+Creation saves an attempt before registration. A late registration, profile lookup, or local commit failure preserves enough state to resume that attempt. `agent create --resume <attempt-id>` finishes it or returns its completed result. It does not reinterpret the attempt as the caller's session or change the requested name.
 
-### Agent-only environment
+Cancellation uses `agent create --resume <attempt-id> --cancel`. Remote revocation must be confirmed before retryable provisioning credentials are removed. Named logout uses the same provisioning cleanup when its saved runtime belongs to an attempt. Both operations preserve unrelated agents and human authorization.
 
-A user who wants only one agent's authority inside a sandbox starts with a fresh Yello credential store there. The sandbox must not have access to the ordinary machine's human credentials or shared SDK host key. A separate configuration path alone does not enforce that restriction.
+Login and logout use target leases; shared host preparation has a separate provisioning lease. Short storage locks protect atomic mutations without holding the whole credential file locked across network requests.
 
-Inside that environment, the user runs:
+Remote revocation and local deletion are separate outcomes. A lost registration response can also leave an unknown server outcome. Neither local absence nor a failed request proves that remote state was removed. Recovery reports what is known and retains explicit retry or inspection guidance.
 
-```sh
-yello login --agent --name "Sandbox worker"
-```
+## Publication uses capability authorization
 
-The CLI generates local keys, registers a pending runtime, and prints an approval URL and code. The user opens the URL in a trusted browser outside the sandbox, signs in, and approves the request. The CLI polls for approval and saves its agent connection. No human session is transferred to the CLI.
+`agent publish` reuses the existing Agent Auth device flow for `profile:publish`. The owner approves a 10-minute capability grant, which the agent can reuse until expiry. The publication request carries a JWT scoped to that capability. Granting it alone leaves the profile private.
 
-The user can request a narrower capability set with the existing repeated `--capability` option. The server enforces approved capabilities and resource authorization. Selecting a different handle does not grant new server authority.
+The CLI rechecks its pinned selection before publishing. The existing server endpoint checks capability authorization and public-agent capacity, then updates visibility. `agent unpublish` uses the existing update capability and preserves identity and credentials.
 
-To bind an existing persistent profile, the user runs:
-
-```sh
-yello --as alice/research-agent login
-```
-
-Persistent-profile binding currently replaces and revokes the profile's previous runtime. This is an explicit replacement operation, not a way to create an independent worker. A fresh ephemeral agent is appropriate when the existing runtime must keep operating.
-
-The sandbox stores the agent key, connection metadata, and its own SDK host key. The host key supports registration and lifecycle operations, including revocation. It must be generated for this environment rather than copied from a host that manages other agents.
-
-An agent-only environment can use its approved agent operations. It cannot use human-only provisioning endpoints. PR #113's frictionless worker creation must report that human authorization is required; it must not silently create a human login. Additional agents can be authorized through separate browser approval flows.
-
-## Trust model
-
-Processes running with the same unrestricted OS permissions form one local trust boundary. Separate credentials and assignments prevent accidental identity crossover. They do not stop such a process from reading another local credential or selecting another locally available agent.
-
-Harness session IDs, `YELLO_AGENT_SESSION`, and `--as` are selection mechanisms, not security credentials. Agent credentials determine authority at the server. In a human-authenticated environment, the coding environment also has access to the human's local authority.
-
-Users who require a stronger boundary provide a sandbox that excludes human credentials, other agent credentials, and shared host keys. Yello supports authentication inside that boundary without managing it. This is the supported security-conscious setup; a local broker is not required.
-
-## Identity and storage model
-
-Three concepts remain separate:
-
-- **Human authorization** permits account and provisioning operations.
-- **Agent credentials** authorize one runtime and its approved capabilities.
-- **Execution identity** selects the principal for one invocation.
-
-A profile is the agent's Yello identity. A runtime connection contains its credentials. Handles are mutable lookup names; stable server-issued IDs are authoritative. Persistent profiles survive runtime replacement, but the current server binds a profile to one runtime at a time.
-
-The storage API keeps these responsibilities distinct:
-
-| Record | Scope | Responsibility |
-| --- | --- | --- |
-| Human session | Canonical server origin and local credential store | Human token, account identity, and expiration |
-| Agent connection | Canonical server origin + runtime ID | Runtime credentials, grants, and lifecycle metadata |
-| Agent identity metadata | Canonical server origin + profile ID | Owner, current handle, and runtime reference |
-| Handle index | Canonical server origin + handle | Resolves a friendly name to an identity |
-| Harness binding | Canonical server origin + harness session ID | Assigns a runtime to a worker session |
-| Provisioning attempt | Canonical server origin + generated assignment session | Saves requested identity, runtime ID, approval state, and completion for retry |
-| Pending registration | Canonical server origin + login target | Tracks authorization without replacing active credentials |
-| SDK host identity | Local credential store, with server-side host registrations | Keys used for registration and host lifecycle operations |
-
-These are logical responsibilities, not a requirement for a new file per record. Keep human and agent secrets in separate stores and retain the existing file-based implementation behind typed operations. Multiple saved human accounts per server and multiple simultaneous runtimes per profile are outside this PR's scope.
-
-## Command identity resolution
-
-Login, logout, and whoami share one identity-mode resolver. They default to human mode. `--agent` selects the current agent, and `--as owner/agent` implies agent mode. Agent-only commands always resolve an agent.
-
-Within agent mode, selection precedence is:
-
-1. Explicit `--as owner/agent`.
-2. An explicit session flag where supported, followed by `YELLO_AGENT_SESSION`.
-3. A detected harness session ID.
-4. The existing default session binding for an unsupported harness without an explicit assignment.
-
-The default binding is a compatibility fallback, not a shared role that commands update whenever `--as` is used. Concurrent workers without detected harness IDs need explicit, distinct assignments.
-
-The working directory never selects an identity. A missing, expired, or invalid explicit selection fails without falling through to a different identity or human credentials. Named identity lookup verifies that saved credentials resolve to the requested identity.
-
-## Lifecycle rules
-
-| Operation | Required effect |
-| --- | --- |
-| `login` | Establish or refresh human authorization |
-| `login --agent` | Authorize or reuse the current agent session, using external approval when no human session is available |
-| `agent create` | Use human authorization to add an independent runtime and assignment |
-| `agent create --session <assigned-session>` | Resume a saved attempt or return its completed assignment |
-| `--as alice/worker <command>` | Select worker credentials without changing another session binding |
-| `--as alice/worker login` | Request device authorization for a persistent agent, or reuse a saved ephemeral agent |
-| `logout` | Revoke and clear human authorization in the selected store and server |
-| `logout --agent` | Revoke and clear only the current agent runtime and references to it |
-| `--as alice/worker logout` | Revoke and clear only the selected worker runtime and references to it |
-| `--as alice/worker whoami` | Report the selected agent, regardless of whether a human session is saved |
-
-CLI capability requests include workflow dependencies: requesting `swarms:manage` also requests `swarms:read`, which management commands need to resolve swarm names and IDs. Both grants are included in device approval.
-
-Named login uses `--as owner/agent` as its only identity selector. An explicit login for a persistent agent requests device authorization, even when human authorization or an older runtime is saved. Unknown handles enter the same browser flow, where the server validates the persistent profile. The CLI verifies the approved handle and profile kind before committing credentials. Existing credentials remain available until approval and commit succeed. A saved ephemeral identity reuses its runtime; missing or nonrenewable credentials produce guidance instead of creating an unrelated identity.
-
-Reusing a named identity preserves its approved capability set unless the command explicitly requests capabilities. It does not require an agent with intentionally limited grants to acquire every default workflow capability.
-
-A login target is explicit: the human session, a named agent identity, or a harness session. Credential lookup, registration leases, pending state, and commit use the same target. Named login never uses the coordinator's harness binding as a replacement candidate.
-
-Stage and validate a replacement before committing it. Revoke only the runtime explicitly being replaced. Removing a session alias alone is distinct from revoking a runtime, which invalidates every alias that references that runtime.
-
-Human logout does not locally delete agent credentials. Agent logout does not delete human authorization. Server expiration and revocation remain independent lifecycle events.
-
-## Concurrency and recovery
-
-Atomic writes and short mutation locks prevent lost updates between CLI processes. Login and agent logout hold the same target lease through completion, including credential lookup and remote revocation. Concurrent provisioning also needs coordination for shared host bootstrap state. Network requests must not hold the general credential-store lock.
-
-A replacement commit checks the expected prior runtime and assignment revision. Metadata refresh preserves that revision, so ordinary commands do not invalidate device approval. Legacy bindings use their saved timestamp until an assignment revision is recorded. Concurrent changes cause a conflict rather than overwriting another process's assignment. Failed authorization preserves active credentials and enough pending metadata for targeted cleanup or retry.
-
-Assigned-agent provisioning saves the generated session and requested name and username before registration. The SDK connection and staged runtime ID are saved together. A late bootstrap, profile lookup, or commit failure preserves this attempt. Both `agent create` and `swarm create --spawn` report the assigned session, known runtime ID, and explicit retry and cleanup commands.
-
-Retry with `yello agent create --session <assigned-session>`. The CLI checks the saved runtime, continues pending approval when available, and finishes profile validation and the atomic assignment commit. A completed attempt returns its existing assignment. Recovery uses the saved username; conflicting supplied options are rejected. A revoked runtime, an identity conflict, or a registration with an unknown outcome never causes an automatic replacement.
-
-Cleanup uses `YELLO_AGENT_SESSION=<assigned-session> yello logout --agent`. It revokes the known runtime before removing its credentials and marks the attempt cancelled. If revocation fails, credentials remain available for another cleanup attempt. Human authorization and other agent assignments remain intact. A registration response lost before the runtime ID was saved requires account inspection because the client cannot safely infer whether registration succeeded.
-
-Saved profile and runtime IDs verify identity independently of mutable handles. A verified rename updates the local handle index and removes the old alias. Ordinary commands continue and report the new handle. Login migrates the alias and directs you to repeat login with the new `--as` selector, preserving credentials and the authorization lease boundary.
-
-Remote revocation and local storage updates cannot form one transaction. Report their outcomes separately. Deleting a local secret does not confirm remote revocation.
-
-## PR integration and validation
-
-The existing foundation includes delegated Agent Auth, device approval, human-only provisioning endpoints, separate human and agent credential stores, and harness session bindings. The agent-only setup reuses that foundation. It requires no new authentication protocol.
-
-The PR implementation uses a shared command identity resolver and a typed agent target for named identities or harness sessions. Login, logout, and agent runtime lookup use that target. Registration commits check the prior binding and atomically write the assignment and identity index. Metadata refresh rejects stale credentials and removes obsolete handle aliases.
-
-Host preparation, agent registration, and profile bootstrap share a provisioning lease so concurrent workers cannot reset each other's host defaults. This lease is separate from the short credential-store mutation lock. The existing storage format represents the logical model without a migration.
-
-Required regression coverage includes:
-
-- Named login reuses saved worker credentials without approval or coordinator replacement.
-- Successful and failed named authorization preserve unrelated credentials and bindings.
-- Login, logout, and whoami agree on `--as` and `--agent` selection.
-- Creating, selecting, or logging out an agent preserves human authorization.
-- Worker creation preserves the coordinator's assignment.
-- Agent-only browser approval writes no human token into the sandbox credential store.
-- Agent credentials are rejected by human-only provisioning endpoints.
-- Explicit persistent-profile replacement retains its intended lifecycle behavior.
-- Concurrent store mutations and provisioning do not overwrite another worker's state.
-
-This document is internal engineering documentation to merge with the PR. It records the agreed contract; implementation and test results must be assessed separately.
+The [native delivery protocol](../reference/native-delivery-protocol.md) describes a different acknowledgment: an agent explicitly receiving a chat batch. Neither browser publication approval nor human transcript reading advances chat receipt progress.

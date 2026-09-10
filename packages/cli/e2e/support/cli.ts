@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import type { CliResult, RunOptions, SpawnOptions } from "./types";
 
@@ -69,6 +70,11 @@ export class CliStreamingProcess {
 
 export class CliClient {
 	readonly configDirectory: string;
+	private readonly writers = new Map<string, { env: Record<string, string>; close: () => void }>();
+	closeDeliveryFixtures() {
+		for (const writer of this.writers.values()) writer.close();
+		this.writers.clear();
+	}
 
 	constructor(
 		private readonly executable: string,
@@ -83,11 +89,60 @@ export class CliClient {
 	}
 
 	async run(args: string[], options: RunOptions = {}): Promise<CliResult> {
+		const sendIndex = args.findIndex((arg, i) => arg === "chats" && args[i + 1] === "send");
+		if (sendIndex >= 0)
+			options = {
+				...options,
+				env: {
+					...options.env,
+					...(await this.deliveryEnvironment(args[sendIndex + 2]!, args.slice(0, sendIndex), options.env)),
+				},
+			};
 		const process = this.spawn(args, options);
 		try {
 			return await process.waitForExit(options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS);
 		} catch (error) {
 			await process.kill("SIGKILL").catch(() => {});
+			throw error;
+		}
+	}
+
+	async deliveryEnvironment(chatId: string, prefix: string[] = [], env?: Record<string, string>) {
+		const key = JSON.stringify([chatId, prefix, env?.YELLO_AGENT_SESSION]);
+		const existing = this.writers.get(key);
+		if (existing) return existing.env;
+		const native = fakeCodexServer("one");
+		const child = this.spawn(
+			[
+				...prefix,
+				"delivery",
+				"run",
+				"--chat",
+				chatId,
+				"--via",
+				"codex",
+				"--context",
+				"one",
+				"--native-socket",
+				native.path,
+			],
+			{ env },
+		);
+		try {
+			const { line } = await child.managed.waitForLine(
+				(line) => line.startsWith("YELLO_DELIVERY_SOCKET="),
+				20000,
+				"stderr",
+			);
+			const socket = /YELLO_DELIVERY_SOCKET='([^']+)'/.exec(line)?.[1],
+				token = /YELLO_DELIVERY_TOKEN=(\S+)/.exec(line)?.[1];
+			if (!socket || !token) throw new Error("Missing coordinator IPC credentials");
+			const ipc = { YELLO_DELIVERY_SOCKET: socket, YELLO_DELIVERY_TOKEN: token };
+			this.writers.set(key, { env: ipc, close: () => native.close() });
+			return ipc;
+		} catch (error) {
+			native.close();
+			await child.kill();
 			throw error;
 		}
 	}

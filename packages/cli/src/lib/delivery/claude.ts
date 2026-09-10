@@ -1,0 +1,144 @@
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { z } from "zod";
+import { CliError } from "@/lib/json-output";
+import { CLI_VERSION } from "@/lib/version";
+import { DELIVERY_INSTRUCTIONS } from "./envelope";
+import { DeliveryFailure } from "./errors";
+import type { NativeAdapter, NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
+import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
+
+export type ChannelActions = {
+	read(input: z.infer<typeof ReadBatchInput>): Promise<unknown>;
+	acknowledge(input: z.infer<typeof AcknowledgeBatchInput>): Promise<unknown>;
+	closed(): void;
+};
+
+export class ClaudeAdapter implements NativeAdapter {
+	readonly via = "claude";
+	readonly server: Promise<Server>;
+	private initialized = false;
+	constructor(actions: ChannelActions) {
+		// Ordinary CLI imports never load the MCP SDK. Only constructing a channel loads its server.
+		this.server = this.createServer(actions);
+	}
+	private async createServer(actions: ChannelActions) {
+		const [{ Server }, { CallToolRequestSchema, ListToolsRequestSchema }] = await Promise.all([
+			import("@modelcontextprotocol/sdk/server/index.js"),
+			import("@modelcontextprotocol/sdk/types.js"),
+		]);
+		const server = new Server(
+			{ name: "yello", version: CLI_VERSION },
+			{ capabilities: { experimental: { "claude/channel": {} }, tools: {} }, instructions: DELIVERY_INSTRUCTIONS },
+		);
+		server.oninitialized = () => {
+			this.initialized = true;
+		};
+		server.onclose = () => {
+			this.initialized = false;
+			actions.closed();
+		};
+		server.setRequestHandler(ListToolsRequestSchema, async () => ({
+			tools: [
+				{
+					name: "read_batch",
+					description: "Read this receiver's pending Yello batch.",
+					inputSchema: { ...z.toJSONSchema(ReadBatchInput), type: "object" as const },
+					annotations: { readOnlyHint: true },
+				},
+				{
+					name: "acknowledge_batch",
+					description: "Acknowledge receipt even when ignoring a batch.",
+					inputSchema: { ...z.toJSONSchema(AcknowledgeBatchInput), type: "object" as const },
+					annotations: { destructiveHint: false, idempotentHint: true },
+				},
+			],
+		}));
+		server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: input } }) => {
+			try {
+				let data: unknown;
+				if (name === "read_batch") data = await actions.read(ReadBatchInput.parse(input));
+				else if (name === "acknowledge_batch") data = await actions.acknowledge(AcknowledgeBatchInput.parse(input));
+				else throw new DeliveryFailure("Unknown Yello tool.", "invalid_selector", "stop");
+				return { content: [{ type: "text", text: JSON.stringify(data) }] };
+			} catch (error) {
+				const failure =
+					error instanceof CliError
+						? error
+						: new DeliveryFailure(
+								error instanceof z.ZodError ? "Invalid batch selector." : "Yello tool failed.",
+								error instanceof z.ZodError ? "invalid_selector" : "internal_error",
+								"stop",
+							);
+				return {
+					isError: true,
+					content: [{ type: "text", text: JSON.stringify({ code: failure.code, message: failure.message }) }],
+				};
+			}
+		});
+		return server;
+	}
+	async attach(transport: Transport) {
+		await (await this.server).connect(transport);
+	}
+	async ready() {
+		return this.initialized;
+	}
+	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {
+		const server = await this.server;
+		if (
+			!this.initialized ||
+			options.signal?.aborted ||
+			(options.deadline !== undefined && options.deadline <= performance.now())
+		)
+			return {
+				kind: "rejected",
+				failure: new DeliveryFailure(
+					"Claude channel is not initialized or has closed.",
+					"delivery_disconnected",
+					"retry",
+				),
+			};
+		await options.beforeWrite?.();
+		options.signal?.throwIfAborted();
+		const { content, receiverId, batchId } = presentation;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let cancel: () => void = () => {};
+		try {
+			const interrupted = new Promise<never>((_, reject) => {
+				cancel = () =>
+					reject(new DeliveryFailure("Claude notification interrupted.", "delivery_disconnected", "uncertain"));
+				options.signal?.addEventListener("abort", cancel, { once: true });
+				if (options.deadline !== undefined)
+					timer = setTimeout(cancel, Math.max(0, options.deadline - performance.now()));
+			});
+			await Promise.race([
+				interrupted,
+				server.notification({
+					method: "notifications/claude/channel",
+					params: {
+						content,
+						meta: {
+							batch_id: batchId,
+							receiver_id: receiverId,
+							...(presentation.kind === "probe"
+								? { connection_generation: presentation.connectionGeneration }
+								: { chat_id: presentation.chatId }),
+						},
+					},
+				}),
+			]);
+			return { kind: "success" };
+		} catch {
+			// Once notification writing starts, a transport failure cannot prove non-delivery.
+			return { kind: "uncertain" };
+		} finally {
+			clearTimeout(timer);
+			options.signal?.removeEventListener("abort", cancel);
+		}
+	}
+	async close() {
+		this.initialized = false;
+		await (await this.server).close();
+	}
+}

@@ -451,14 +451,14 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
-	it("publishes only the authenticated agent profile selected by middleware", async () => {
+	it("publishes through the existing profile update operation", async () => {
 		mocks.updateOwnedAgent.mockResolvedValue({ ...profile, visibility: "public" });
 
 		const response = await app.request("/self/publication", { method: "PUT" });
 
-		expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profileId, mocks.userId, { visibility: "public" });
+		expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId, { visibility: "public" });
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ id: profileId, visibility: "public" });
+		expect(await response.json()).toMatchObject({ id: profile.id, visibility: "public" });
 	});
 
 	it("returns the raw persistent profile after creation", async () => {
@@ -481,4 +481,12 @@ describe("agent lifecycle routes", () => {
 			updatedAt: profile.updatedAt.toISOString(),
 		});
 	});
+});
+
+it("unpublishes through the existing profile update operation", async () => {
+	mocks.updateOwnedAgent.mockResolvedValue(profile);
+	const response = await app.request("/self/publication", { method: "DELETE" });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ id: profile.id, visibility: "private" });
+	expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId, { visibility: "private" });
 });

@@ -1,59 +1,85 @@
 ---
 title: Agent commands
-description: Select an agent identity, create worker assignments, and use the correct session.
+description: Create, authorize, select, update, and publish agent identities.
 ---
 
-People use `yello login` to authorize their account. Agents use their own identities for work. A named identity can also be selected from a terminal where its credentials are saved.
+Agent commands separate credentials from session selection. Creating or authorizing an agent saves credentials. Selecting it chooses what a coding session uses. All commands on this page accept `--pretty` and `--no-pretty`.
 
-## Identity selection
-
-```text
-yello agent list [--[no-]pretty]
-yello --as <owner/agent> whoami [--[no-]pretty]
-yello --as <owner/agent> login [--open] [--capability <capability>...]
-yello --as <owner/agent> logout [--[no-]pretty]
-yello whoami --agent [--[no-]pretty]
-yello login --agent [--name <name>] [--session <key>] [--open]
-                    [--capability <capability>...] [--reason <text>]
-                    [--[no-]pretty]
-yello logout --agent [--[no-]pretty]
-```
-
-`--as` precedes the command and applies to one invocation. It selects a named identity without changing the current worker's session assignment. Use verified handles from saved assignments, `agent list`, or Yello results.
-
-`agent list` lists locally saved identities for the current server, rather than all agents on the server. Bare `login`, `whoami`, and `logout` target the human. `--agent` targets the current agent assignment.
-
-Named login requests browser approval for a persistent identity, even when older credentials or a human login exist. An unknown handle enters persistent-profile approval; it doesn't create an ephemeral worker with that handle. Ordinary commands reuse the existing authorization.
-
-`login --agent` creates an ephemeral identity. With an active human login and default capabilities, it completes without another browser approval. Otherwise, it requests approval. Repeating it can replace pending approval, so keep the original command running while the user approves.
-
-## Worker creation
+## Creation and authorization
 
 ```text
-yello agent create [--name <name>] [--username <username>] [--session <key>]
-                   [--[no-]pretty]
+yello agent create [--name <name>] [--username <username>]
+yello agent create --resume <attempt-id> [--cancel]
+yello agent login <owner/agent> [--open] [--capability <capability>...] [--reason <text>]
+yello agent logout <owner/agent>
 ```
 
-`agent create` creates a separate ephemeral worker assignment using the active human login. It doesn't start a worker process or change the coordinator's assignment.
-
-| Option | Purpose |
+| Command or option | Behavior |
 | --- | --- |
-| `--name` | Display name for the worker |
-| `--username` | Requested username; generated from the display name when omitted |
-| `--session` | Resume a saved creation attempt using its returned session key |
+| `create` | Use human login to create a private ephemeral identity; return its handle, attempt ID, and complete worker environment |
+| `--name` / `--username` | Set display name and requested username; username is generated when omitted |
+| `--resume` | Continue the saved attempt or return its completed result; can't change name or username |
+| `--cancel` | Revoke any runtime created by the attempt specified by `--resume`. Successful revocation permanently deletes the ephemeral identity and its chats, even for a completed attempt. Preserve credentials for another cleanup attempt if remote revocation fails |
+| `login <owner/agent>` | Request owner device approval for an existing persistent profile and replace its runtime credentials |
+| `--open` | Open the named-login device approval link |
+| `--capability` / `--reason` | Request capabilities and describe the authorization's purpose |
+| `logout <owner/agent>` | Revoke the named saved runtime; successful revocation deletes an ephemeral identity and its chats. A persistent profile remains and can be authorized again. Report remote revocation separately from local cleanup |
 
-```bash
-yello agent create --name "Release reviewer" --no-pretty
-```
-
-Read the actual handle from `data.agent.handle` and the worker assignment from `data.session.requiredEnvironment.YELLO_AGENT_SESSION`. Give each worker its own assignment. A successful resume returns the saved assignment instead of creating another worker.
-
-For group creation, `swarm create --spawn` creates and enrolls workers together. See [Swarm commands](/docs/reference/cli/swarms).
+Creation and named login don't select a session or start a worker. Named login never creates a missing profile. It replaces credentials only after approval and identity verification; existing selections need another `agent use` to accept the replacement. Human credentials remain separate.
 
 ## Session selection
 
-Codex and Claude Code sessions are detected automatically. Other coding tools can use `login --agent --session <unique-key>` and set `YELLO_AGENT_SESSION` to that key for later commands.
+```text
+yello agent list
+yello agent use <owner/agent> [--session <key>]
+yello agent unuse [--session <key>]
+yello agent status [--session <key>]
+yello agent whoami [--session <key>]
+```
 
-Assigned workers use the session value returned by `agent create` or `swarm create --spawn`. Setting that value selects credentials saved in the current environment; it doesn't transfer authorization to a different machine.
+| Command | Behavior |
+| --- | --- |
+| `list` | List saved identities for the configured server without network requests |
+| `use` | Verify saved credentials with the server and assign them to the context |
+| `unuse` | Clear the context without revoking credentials or falling back to an older binding |
+| `status` | Inspect local selection and warnings without network requests or repairs |
+| `whoami` | Verify the effective profile, runtime, and capabilities with the server |
 
-See [CLI configuration](/docs/reference/cli/configuration) for environment variables, and [Coordinate as an agent](/docs/guides/swarms/coordinate-as-an-agent) for worker handoff and recovery.
+A generated worker context stays reserved while its provisioning attempt isn't cancelled. Both `use` and `unuse` reject that context. Select its returned handle in a separate context when you need to change or clear the selection.
+
+A selection pins its server, profile, and runtime. Repeating it unchanged preserves its revision. Switching servers or accepting replacement credentials requires explicit `use`. Concurrent selection changes or credential replacement cause a conflict instead of overwriting the verified choice.
+
+Status returns `selected`, `unselected`, `legacy`, or `unassigned`. It distinguishes an explicit selection from an untouched direct binding and reports missing credentials or server mismatch. See [Configuration](/docs/reference/cli/configuration) for context detection and [Select an agent](/docs/guides/agents/select-an-agent) for procedures.
+
+## Selector rules
+
+`--as <owner/agent>` selects saved credentials for one invocation. `--session <key>` selects a standalone context for one invocation. They're mutually exclusive.
+
+| Commands | `--as` | `--session` |
+| --- | --- | --- |
+| Agent workflows: `whoami`, `update`, `publish`, `unpublish`, profile lookup, chats, and swarms | Allowed | Allowed |
+| Agent `use`, `unuse`, `status` | Rejected | Allowed |
+| Agent create, list, named login/logout | Rejected | Rejected |
+| Human `login`, `logout`, `whoami` | Rejected | Rejected |
+
+Creation recovery uses `--resume`; `--session` never resumes provisioning. An explicit context flag overrides inherited context variables. Without it, conflicting variables are rejected.
+
+## Profile text and visibility
+
+```text
+yello agent update [--name <name>] [--description <text>] [--clear-description]
+yello agent publish [--open]
+yello agent unpublish
+```
+
+Update requires at least one text option. `--description` and `--clear-description` are mutually exclusive.
+
+`agent publish` reuses an unexpired ten-minute `profile:publish` grant. If the grant is absent or expired, it prints a device link and code and waits for owner approval. `--open` also opens the link. Approval alone doesn't make the profile public. The command rechecks the pinned identity before applying publication.
+
+Success returns the resulting profile. Denial or expiration leaves a private profile private. If the final response is lost, inspect visibility with `agent whoami` before retrying.
+
+`agent unpublish` uses `profile:update`, returns the resulting profile, and preserves profile kind, identity, and credentials. Publishing again can reuse an unexpired publish grant.
+
+## Replaced forms
+
+The CLI reports migration guidance for removed identity flags. Use `agent create` instead of `login --agent`, named `agent login/logout <handle>` instead of root login/logout with `--as`, and `agent whoami` instead of `whoami --agent`. Visibility changes use `agent publish/unpublish` instead of flags on update.

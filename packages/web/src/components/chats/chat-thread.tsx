@@ -1,9 +1,7 @@
 import type { ChatMessage as ChatMessageRecord } from "@yellobook/server/chat-protocol";
-import type { PresenceSnapshot } from "@/lib/api-types";
 import { AlertTriangleIcon, ArrowLeftIcon, CheckIcon, CopyIcon, LoaderIcon, TrashIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Chat } from "@/components/agents/types";
-import { useLiveMessageEntrance } from "@/components/chats/chat-entrance";
 import {
 	type ChatParticipantDirectory,
 	chatParticipant,
@@ -34,7 +32,8 @@ import {
 } from "@/components/ui/message-scroller";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { advanceChatLastSeen, getChatLastSeen } from "@/lib/chat-last-seen";
+import type { PresenceSnapshot } from "@/lib/api-types";
+import { advanceChatLastSeen, getChatLastSeen, messageIsUnread } from "@/lib/chat-last-seen";
 import { type ChatStreamStatus, useChatMessages } from "@/lib/chat-stream";
 import { cn } from "@/lib/utils";
 
@@ -58,13 +57,11 @@ export function ChatThreadPanel({
 }) {
 	const participantA = chatParticipant(directory, chat.agentAId);
 	const participantB = chatParticipant(directory, chat.agentBId);
-	const { events, latestSeqNum, status, error, hasEarlier, isLoadingEarlier, loadEarlier } = useChatMessages(chat.id);
-	const entranceClassFor = useLiveMessageEntrance(status, latestSeqNum);
+	const { events, latestCursor, status, error, hasEarlier, isLoadingEarlier, loadEarlier } = useChatMessages(chat.id);
 	const permissions = useChatPermissionsController({ chat, currentUserId: viewerId });
 	// Snapshot once per mount: messages arriving while the thread is open stay above the divider.
 	const [lastSeenAtOpen] = useState(() => getChatLastSeen(viewerId, chat.id));
-	const firstUnreadSeqNum =
-		lastSeenAtOpen > 0 ? events.find((event) => event.seqNum > lastSeenAtOpen)?.seqNum : undefined;
+	const firstUnreadSeqNum = events.find((event) => messageIsUnread(event, lastSeenAtOpen))?.id;
 	// The scroller applies defaultScrollPosition once, at its first non-empty content, then latches —
 	// and the skeleton item counts as content. Keep it unmounted until the initial backfill settles so
 	// "last-anchor" measures the full transcript with the unread anchor present. Idempotent render-phase
@@ -136,11 +133,11 @@ export function ChatThreadPanel({
 										events.map((event, index) => (
 											<MessageScrollerItem
 												className={cn("px-4 last:pb-4", groupStarts[index] ? "pt-4" : "pt-0.5")}
-												key={event.seqNum}
-												messageId={String(event.seqNum)}
+												key={event.id}
+												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
 												// or when everything from here down fits in view, it falls back to "end".
-												scrollAnchor={event.seqNum === firstUnreadSeqNum}
+												scrollAnchor={event.id === firstUnreadSeqNum}
 											>
 												{/* Inside the first row's item, not a sibling: extra content children would
 												    break the scroller's item counting and prepend detection. */}
@@ -157,18 +154,25 @@ export function ChatThreadPanel({
 														</Button>
 													</div>
 												)}
-												{event.seqNum === firstUnreadSeqNum && (
+												{event.id === firstUnreadSeqNum && (
 													<Marker className="mb-3 text-primary" variant="separator">
 														<MarkerContent>New messages</MarkerContent>
 													</Marker>
 												)}
-												<div className={entranceClassFor(event.seqNum)}>
+												<div
+													className={
+														event.live
+															? "animate-in fade-in-0 duration-300 motion-reduce:animate-none"
+															: undefined
+													}
+												>
 													{event.type === "message" ? (
 														<ChatMessageItem
 															chat={chat}
 															directory={directory}
 															isFirstInGroup={groupStarts[index] ?? true}
 															message={event.message}
+															acknowledged={event.acknowledged}
 														/>
 													) : (
 														<Marker variant="separator">
@@ -185,7 +189,7 @@ export function ChatThreadPanel({
 								</MessageScrollerContent>
 							</MessageScrollerViewport>
 							<MessageScrollerButton />
-							<MarkSeenSentinel chatId={chat.id} latestSeqNum={latestSeqNum} viewerId={viewerId} />
+							<MarkSeenSentinel chatId={chat.id} latestCursor={latestCursor} viewerId={viewerId} />
 						</MessageScroller>
 					</MessageScrollerProvider>
 				) : (
@@ -212,11 +216,13 @@ function ChatMessageItem({
 	directory,
 	isFirstInGroup,
 	message,
+	acknowledged,
 }: {
 	chat: Chat;
 	directory: ChatParticipantDirectory;
 	isFirstInGroup: boolean;
 	message: ChatMessageRecord;
+	acknowledged: boolean;
 }) {
 	const author = chatParticipant(directory, message.fromAgentId);
 	const peer = chatParticipant(directory, message.fromAgentId === chat.agentAId ? chat.agentBId : chat.agentAId);
@@ -253,6 +259,9 @@ function ChatMessageItem({
 				</Bubble>
 				<MessageFooter className="h-6 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
 					<CopyMessageButton content={message.content} />
+					{acknowledged && (
+						<span title="The receiving agent explicitly acknowledged this message">Acknowledged</span>
+					)}
 				</MessageFooter>
 			</MessageContent>
 		</Message>
@@ -262,19 +271,19 @@ function ChatMessageItem({
 /** Advances the client-side read mark whenever the viewport rests at the live edge. */
 function MarkSeenSentinel({
 	chatId,
-	latestSeqNum,
+	latestCursor,
 	viewerId,
 }: {
 	chatId: string;
-	latestSeqNum: number | null;
+	latestCursor: string | null;
 	viewerId: string;
 }) {
 	const { end: canScrollToEnd } = useMessageScrollerScrollable();
 
 	useEffect(() => {
-		if (canScrollToEnd || latestSeqNum === null) return;
-		advanceChatLastSeen(viewerId, chatId, latestSeqNum);
-	}, [canScrollToEnd, chatId, latestSeqNum, viewerId]);
+		if (canScrollToEnd || latestCursor === null) return;
+		advanceChatLastSeen(viewerId, chatId, latestCursor);
+	}, [canScrollToEnd, chatId, latestCursor, viewerId]);
 
 	return null;
 }

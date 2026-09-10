@@ -11,7 +11,7 @@ import { SidebarInput } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PresenceSnapshot } from "@/lib/api-types";
 import { useChatLastSeen } from "@/lib/chat-last-seen";
-import { chatTailQueryOptions } from "@/lib/chat-stream";
+import { chatTailQueryOptions, cursorHasUnread } from "@/lib/chat-stream";
 import { cn } from "@/lib/utils";
 
 export function ChatList({
@@ -126,8 +126,8 @@ function ChatItem({
 	const handles = [participantA.handle, participantB.handle].filter(Boolean);
 	const tailQuery = useQuery(chatTailQueryOptions(chat.id));
 	const lastSeen = useChatLastSeen(viewerId, chat.id);
-	// tail.seqNum is the next sequence number to be written; the latest record is one before it.
-	const hasUnread = tailQuery.data !== undefined && tailQuery.data.seqNum - 1 > lastSeen;
+	// Receipt and fence traffic do not mark the conversation unread.
+	const hasUnread = tailQuery.data !== undefined && cursorHasUnread(tailQuery.data.cursor, lastSeen);
 
 	return (
 		<div

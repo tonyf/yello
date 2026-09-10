@@ -40,6 +40,14 @@ export class HumanClient {
 		});
 	}
 
+	approveCapabilities(agentId: string, userCode: string, capabilities: string[]) {
+		return this.request("/api/auth/agent/approve-capability", {
+			method: "POST",
+			headers: { origin: this.origin },
+			body: JSON.stringify({ agent_id: agentId, user_code: userCode, action: "approve", capabilities }),
+		});
+	}
+
 	getSwarm(swarmId: string): Promise<unknown> {
 		return this.request(`/api/swarms/${encodeURIComponent(swarmId)}`);
 	}

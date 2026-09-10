@@ -1,6 +1,7 @@
 import { Username } from "@yellobook/server/username";
 import { resolveSessionKey } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
+import { standaloneSession } from "./session-context";
 
 export type AgentHandle = { owner: string; username: string; handle: string };
 
@@ -35,7 +36,7 @@ export type AgentTarget =
 export function resolveAgentTarget(explicitSession?: string, useSelection = true): AgentTarget {
 	const selected = useSelection ? selectedAgentHandle() : undefined;
 	if (selected) return { kind: "named-agent", selected, key: `identity:${selected.handle}`, source: "identity" };
-	return { kind: "agent-session", ...resolveSessionKey(explicitSession) };
+	return { kind: "agent-session", ...resolveSessionKey(explicitSession ?? standaloneSession()) };
 }
 
 export function resolveCommandIdentity(agent: boolean): "human" | "agent" {

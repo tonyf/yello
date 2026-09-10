@@ -1,8 +1,12 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
+import {
+	type AppendOperation,
+	DirectionalStreamError,
+	directionalEvents,
+} from "@yellobook/server/directional-protocol";
 import { hc, type InferResponseType, parseResponse } from "hono/client";
 import type { Capability } from "@/lib/capabilities";
-import { parseChatRecord, parseChatStream } from "@/lib/chat";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
@@ -23,6 +27,7 @@ export class YelloApi {
 		private readonly auth: AgentAuthClient,
 		private readonly agentId: string,
 		fetchFn: typeof globalThis.fetch = globalThis.fetch,
+		private readonly assertCurrent?: () => void,
 	) {
 		this.serverUrl = normalizeServerUrl(serverUrl);
 		this.fetchFn = withRequestTimeout(fetchFn);
@@ -48,9 +53,11 @@ export class YelloApi {
 		if (!capability) {
 			throw new CliError("API request is missing an explicit capability scope.", "missing_request_scope");
 		}
+		this.assertCurrent?.();
 		const { token } = await this.auth.signJwt({ agentId: this.agentId, capabilities: [capability] });
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
+		this.assertCurrent?.();
 		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
 			...init,
 			headers,
@@ -131,43 +138,55 @@ export class YelloApi {
 		);
 	}
 
-	async sendMessage(chatId: string, content: string, clientMessageId: string) {
-		const send = () =>
-			this.rpc.chats[":chatId"].messages.$post(
-				{ param: { chatId }, json: { content, clientMessageId } },
+	async inspectDelivery(chatId: string) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"].delivery.$get({ param: { chatId } }, this.options("chats:read")),
+		);
+	}
+	async claimWriter(
+		chatId: string,
+		input: {
+			ownerId: string;
+			context: string;
+			generation: string;
+			expectedOwnerId: string | null;
+			expectedPosition: string;
+			reviewed: true;
+		},
+	) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"].delivery.owner.$post(
+				{ param: { chatId }, json: input },
 				this.options("chats:send"),
-			);
-		try {
-			return parseResponse(await send());
-		} catch (error) {
-			if (!isTransientError(error)) throw error;
-			return parseResponse(await send());
-		}
-	}
-
-	async cursor(chatId: string) {
-		return parseResponse(
-			await this.rpc.chats[":chatId"].cursor.$get({ param: { chatId } }, this.options("chats:read")),
+			),
 		);
 	}
-
-	async acknowledge(chatId: string, lastReadSeqNum: number) {
+	async checkWriter(
+		chatId: string,
+		input: Pick<AppendOperation, "ownerId" | "fencingToken" | "generation">,
+		signal?: AbortSignal,
+	) {
 		return parseResponse(
-			await this.rpc.chats[":chatId"].cursor.$patch(
-				{ param: { chatId }, json: { lastReadSeqNum } },
-				this.options("chats:read"),
+			await this.rpc.chats[":chatId"].delivery.owner.check.$post(
+				{ param: { chatId }, json: input },
+				{ ...this.options("chats:send"), init: { signal } },
 			),
 		);
 	}
 
-	async messages(chatId: string, startIdx: number, limit: number) {
-		const page = await parseResponse(
+	async appendOperation(chatId: string, input: AppendOperation) {
+		// Never automatically retry or retarget an uncertain append.
+		return parseResponse(
+			await this.rpc.chats[":chatId"].messages.$post({ param: { chatId }, json: input }, this.options("chats:send")),
+		);
+	}
+	async messages(chatId: string, cursor?: string, limit = 100, fromAgentId?: string) {
+		return parseResponse(
 			await this.rpc.chats[":chatId"].messages.$get(
-				{ param: { chatId }, query: { startIdx: String(startIdx), limit: String(limit) } },
+				{ param: { chatId }, query: { cursor, limit: String(limit), fromAgentId } },
 				this.options("chats:read"),
 			),
 		);
-		return { ...page, data: page.data.map((record) => parseChatRecord(record.seqNum, record.body)) };
 	}
 
 	async permissionRequests(chatId: string) {
@@ -297,16 +316,20 @@ export class YelloApi {
 		);
 	}
 
-	async *stream(chatId: string, startIdx: number, signal: AbortSignal) {
+	async *stream(
+		chatId: string,
+		query: { cursor?: string; fromAgentId?: string; mode?: "delivery"; generation?: string; position?: string },
+		signal: AbortSignal,
+	) {
 		const url = new URL(`${this.serverUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream`);
-		url.searchParams.set("startIdx", String(startIdx));
+		for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, value);
 		const response = await this.authorizedFetch(
 			url.toString(),
 			{ headers: { accept: "text/event-stream" }, signal },
 			"chats:read",
 			true,
 		);
-		yield* parseChatStream(response, signal);
+		yield* directionalEvents(response, signal);
 	}
 }
 
@@ -341,6 +364,7 @@ async function throwResponse(response: JsonResponse): Promise<never> {
 export function isTransientError(error: unknown): boolean {
 	return (
 		error instanceof TypeError ||
+		(error instanceof DirectionalStreamError && error.retryable) ||
 		(error instanceof CliError &&
 			error.status !== undefined &&
 			([408, 425, 429].includes(error.status) || error.status >= 500))
@@ -349,7 +373,10 @@ export function isTransientError(error: unknown): boolean {
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
 	if (!value) return undefined;
-	if (/^\d+$/.test(value)) return Number(value);
+	if (/^\d+$/.test(value)) {
+		const seconds = Number(value);
+		return Number.isSafeInteger(seconds) ? seconds : undefined;
+	}
 	const date = Date.parse(value);
 	return Number.isNaN(date) ? undefined : Math.max(0, Math.ceil((date - now) / 1000));
 }

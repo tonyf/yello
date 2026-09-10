@@ -263,6 +263,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		expect(await billing.countPublicAgents(scope)).toBe(1);
 		expect(await billing.countPublicAgents({ userId: owner, organizationId: org })).toBe(0);
 	});
+
 	it("uses the same quota for runtime publication and does not charge repeated publication", async () => {
 		const r = await runtime();
 		const p = await profile({ agentAuthId: r.id });
@@ -347,7 +348,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		await profile({ agentAuthId: a.id });
 		await profile({ agentAuthId: b.id });
 		const responses = await Promise.all(
-			[a, b].map((r) => request("/agents/self/publication", "PUT", undefined, null, r.id)),
+			[a, b].map(async (r) => request("/agents/self/publication", "PUT", undefined, null, r.id)),
 		);
 		expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
 		expect(await billing.countPublicAgents(scope)).toBe(1);

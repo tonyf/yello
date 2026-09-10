@@ -90,29 +90,34 @@ export const CAPABILITIES = defineCapabilities([
 	},
 	{
 		name: AGENT_CAPABILITY.chatsRead,
-		description: "Read chat details, messages, read cursors, and read-only stream access.",
+		description: "Read chat messages, stream coordinates, and explicit receipt metadata.",
 		input: {
 			type: "object",
 			properties: {
 				chatId: { type: "string" },
-				startIdx: { type: "number" },
+				cursor: { type: "string" },
 				limit: { type: "number" },
-				lastReadSeqNum: { type: "number" },
+				fromAgentId: { type: "string" },
 			},
 			required: ["chatId"],
 		},
 	},
 	{
 		name: AGENT_CAPABILITY.chatsSend,
-		description: "Send a message as the linked Yello agent.",
+		description: "Append a message and/or explicit receipt through the active fenced chat coordinator.",
 		input: {
 			type: "object",
 			properties: {
 				chatId: { type: "string" },
-				content: { type: "string" },
-				clientMessageId: { type: "string" },
+				operationId: { type: "string" },
+				expectedPosition: { type: "string" },
+				generation: { type: "string" },
+				ownerId: { type: "string" },
+				fencingToken: { type: "string" },
+				message: { type: "object" },
+				receipt: { type: "object" },
 			},
-			required: ["chatId", "content", "clientMessageId"],
+			required: ["chatId", "operationId", "expectedPosition", "generation", "ownerId", "fencingToken"],
 		},
 	},
 	{

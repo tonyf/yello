@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials } from "@/lib/agent-storage";
+import { FileAgentStorage, hasLegacyCredentials, type IdentityRecord } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { assignedAgent } from "./session-auth";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
 
@@ -34,6 +35,8 @@ export type AgentRuntime = {
 	api: YelloApi;
 	authAgentId: string;
 	agent: AgentSelf;
+	assertCurrent(): void;
+	validatedIdentity: Readonly<IdentityRecord>;
 };
 
 export type AgentAuthCallbacks = {
@@ -71,7 +74,7 @@ function requireSavedBinding(
 		const selectedAgent = target.selected;
 		const available = storage.listIdentities(serverUrl).map(({ handle }) => handle);
 		throw new CliError(
-			`No credentials are saved for ${selectedAgent.handle}. Run \`yello --as ${selectedAgent.handle} login\`.`,
+			`No credentials are saved for ${selectedAgent.handle}. Run \`yello agent login ${selectedAgent.handle}\`.`,
 			"unknown_identity",
 			undefined,
 			{ handle: selectedAgent.handle, available },
@@ -79,26 +82,36 @@ function requireSavedBinding(
 	}
 	if (hasLegacyCredentials()) {
 		throw new CliError(
-			"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
+			"Legacy Yello credentials are not used by CLI 0.2. Run `yello agent create` to authorize this agent session.",
 			"legacy_credentials",
 		);
 	}
-	throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
+	throw new CliError("Not authorized as an agent. Run `yello agent create`.", "not_authenticated");
 }
 
-export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
+function authorizationRecovery(binding: { handle?: string }, target: AgentTarget, assigned: boolean) {
+	const handle = binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : undefined);
+	if (!handle) return "Run `yello agent create` and select its returned handle.";
+	const selection = assigned
+		? ` Then run \`yello agent use ${handle}\` in the same session to select the renewed credentials.`
+		: "";
+	return `Run \`yello agent login ${handle}\` again.${selection} If the server reports that the profile is ephemeral, run \`yello agent create\` and select its returned handle.`;
+}
+
+export async function requireAgentRuntime(
+	callbacks: AgentAuthCallbacks = {},
+	explicitTarget?: AgentTarget,
+): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget();
+	const { target, context } = assignedAgent(explicitTarget ?? resolveAgentTarget(), serverUrl, storage);
 	const binding = requireSavedBinding(storage, serverUrl, target);
+	const recovery = authorizationRecovery(binding, target, Boolean(context));
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
 		storage.deleteBinding(target, serverUrl, binding.agentId);
-		throw new CliError(
-			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
-			"missing_credentials",
-		);
+		throw new CliError(`Saved agent credentials are unavailable. ${recovery}`, "missing_credentials");
 	}
 
 	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
@@ -109,17 +122,14 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 	} catch (error) {
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
-			throw new CliError(
-				"Agent authorization expired or was revoked. Run `yello login --agent` again.",
-				"auth_expired",
-				error.status,
-			);
+			throw new CliError(`Agent authorization expired or was revoked. ${recovery}`, "auth_expired", error.status);
 		}
 		throw error;
 	}
 
 	try {
 		assertSavedAgentIdentity(target, binding, agent);
+		storage.assertSelectionCurrent(target, serverUrl, binding, context);
 		storage.refreshIdentity(target, serverUrl, binding, {
 			handle: agent.handle,
 			name: agent.name,
@@ -131,13 +141,28 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		throw error;
 	}
 
+	const currentTarget: AgentTarget =
+		target.kind === "named-agent"
+			? { ...target, key: `identity:${agent.handle}`, selected: parseAgentHandle(agent.handle) }
+			: target;
+	const assertCurrent = () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
 	return {
 		serverUrl,
 		auth,
-		api,
+		api: new YelloApi(serverUrl, auth, binding.agentId, globalThis.fetch, assertCurrent),
 		authAgentId: binding.agentId,
+		validatedIdentity: Object.freeze({ ...binding, serverUrl, handle: agent.handle, profileId: agent.id }),
 		agent,
+		assertCurrent,
 	};
+}
+
+export async function requireNamedAgentRuntime(handle: string): Promise<AgentRuntime> {
+	const selected = parseAgentHandle(handle);
+	return requireAgentRuntime(
+		{},
+		{ kind: "named-agent", key: `identity:${selected.handle}`, source: "identity", selected },
+	);
 }
 
 /** Run one authenticated operation and always release the Agent Auth client. */
@@ -147,6 +172,7 @@ export async function withAgentRuntime<T>(
 ): Promise<T> {
 	const runtime = await requireAgentRuntime(callbacks);
 	try {
+		runtime.assertCurrent();
 		return await operation(runtime);
 	} finally {
 		runtime.auth.destroy();

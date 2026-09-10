@@ -134,7 +134,7 @@ JSON success results are inside `data`:
 
 Swarm status is `active` or `ended`. Membership status is `active`, `left`, or `removed`. An ended swarm can't be reopened.
 
-Each created worker assignment includes `agent.handle`, `session.requiredEnvironment.YELLO_AGENT_SESSION`, and `enrolled`. Pass the session assignment to that worker. Preserve successful assignments when setup is incomplete.
+Each created worker assignment includes `agent.handle`, the complete `session.requiredEnvironment`, and `enrolled`. Apply all returned environment values to that worker, including the cleared native selectors. Preserve successful assignments when setup is incomplete.
 
 ## Errors and recovery
 

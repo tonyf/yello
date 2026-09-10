@@ -1,0 +1,78 @@
+diff --git a/dist/index.js b/dist/index.js
+index ad2b1cf4bf51ce45440ed07d982f1915298fc22b..6731d17f664d5266b112585e7e1637ca59b1a4df 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -875,14 +875,23 @@ var AgentAuthClient = class {
+     if (resBody.status === "pending" && resBody.approval) {
+       const host = await this.storage.getHostIdentity();
+       if (host) {
++        const requested = opts.capabilities.map((capability) => typeof capability === "string" ? capability : capability.name);
++        const isReady = (status) => {
++          const grants = status.agent_capability_grants ?? [];
++          const granted = (capability) => grants.some((g) => g.capability === capability && g.status === "active" && (!g.expires_at || Date.parse(g.expires_at) > Date.now()));
++          return requested.every(granted) || grants.some((g) => requested.includes(g.capability) && (g.status === "denied" || g.status === "revoked"));
++        };
+         try {
+           const finalStatus = await this.waitForApproval(
+             config,
+             host,
+             opts.agentId,
+             resBody.approval,
+-            { signal: opts.signal }
++            { signal: opts.signal, isReady }
+           );
++          if (finalStatus.agent_capability_grants.some((g) => requested.includes(g.capability) && (g.status === "denied" || g.status === "revoked"))) {
++            throw new AgentAuthSDKError("agent_rejected", "Capability request was denied.");
++          }
+           conn.capabilityGrants = finalStatus.agent_capability_grants;
+           await this.storage.setAgentConnection(opts.agentId, conn);
+         } catch (err) {
+@@ -1483,7 +1492,8 @@ var AgentAuthClient = class {
+           host,
+           agentId,
+           approval.notification_url,
+-          signal
++          signal,
++          opts?.isReady
+         );
+       } catch (err) {
+         if (err instanceof AgentAuthSDKError && err.code !== "sse_failed") {
+@@ -1492,9 +1502,9 @@ var AgentAuthClient = class {
+         if (signal.aborted) throw err;
+       }
+     }
+-    return this.pollForApproval(config, host, agentId, approval, signal);
++    return this.pollForApproval(config, host, agentId, approval, signal, opts?.isReady);
+   }
+-  async waitForApprovalSSE(config, host, agentId, notificationUrl, signal) {
++  async waitForApprovalSSE(config, host, agentId, notificationUrl, signal, isReady) {
+     const deadline = Date.now() + this.approvalTimeoutMs;
+     return new Promise((resolve, reject) => {
+       if (signal.aborted) {
+@@ -1528,7 +1538,7 @@ var AgentAuthClient = class {
+           if (this.onApprovalStatusChange) {
+             await this.onApprovalStatusChange(data.status);
+           }
+-          if (data.status === "active" || data.status === "claimed") {
++          if ((data.status === "active" || data.status === "claimed") && (!isReady || isReady(data))) {
+             cleanup();
+             clearTimeout(timeoutId);
+             resolve(data);
+@@ -1556,7 +1566,7 @@ var AgentAuthClient = class {
+       };
+     });
+   }
+-  async pollForApproval(config, host, agentId, approval, signal) {
++  async pollForApproval(config, host, agentId, approval, signal, isReady) {
+     const interval = (approval.interval ?? 5) * 1e3;
+     const deadline = Date.now() + Math.min((approval.expires_in ?? 300) * 1e3, this.approvalTimeoutMs);
+     while (Date.now() < deadline) {
+@@ -1581,7 +1591,7 @@ var AgentAuthClient = class {
+         if (this.onApprovalStatusChange) {
+           await this.onApprovalStatusChange(status.status);
+         }
+-        if (status.status === "active" || status.status === "claimed") return status;
++        if ((status.status === "active" || status.status === "claimed") && (!isReady || isReady(status))) return status;
+         if (status.status === "rejected" || status.status === "revoked") {
+           throw new AgentAuthSDKError(
+             `agent_${status.status}`,

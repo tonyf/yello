@@ -24,7 +24,7 @@ export class OwnedAgentError extends Error {
 	}
 }
 
-async function lockOwnedAgent(tx: DbTransaction, agentId: string, userId: string) {
+export async function lockOwnedAgent(tx: DbTransaction, agentId: string, userId: string) {
 	const owned = and(eq(schema.agentProfile.id, agentId), eq(schema.agentProfile.userId, userId));
 	const [snapshot] = await tx.select().from(schema.agentProfile).where(owned);
 	if (!snapshot) throw new OwnedAgentError(404, "agent_not_found", "Agent not found");

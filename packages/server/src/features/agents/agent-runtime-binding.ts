@@ -84,7 +84,7 @@ export async function getPendingAgentApproval(input: DeviceApprovalLookup) {
 
 	const [runtime, capabilities] = await Promise.all([
 		db.query.agentAuth.findFirst({
-			where: { id: { eq: approval.agentId }, status: { eq: "pending" } },
+			where: { id: { eq: approval.agentId }, status: { in: ["pending", "active"] } },
 			columns: { id: true, name: true, status: true, mode: true },
 		}),
 		findPendingCapabilities(approval.agentId),
@@ -309,7 +309,9 @@ export async function bindPersistentAgentRuntime(
 	) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
 	}
-	if (approval.bindingMessage !== persistentAgentBindingMessage(target.username)) {
+	// Match the durable request to the authenticated owner before approving or replacing any runtime.
+	const owner = await db.query.user.findFirst({ where: { id: { eq: input.userId } } });
+	if (!owner?.username || approval.bindingMessage !== persistentAgentBindingMessage(owner.username, target.username)) {
 		return lifecycleFailure("binding_target_mismatch", "Approval was requested for a different profile", 409);
 	}
 

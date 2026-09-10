@@ -19,6 +19,7 @@ ENV VITE_SERVER_URL=$VITE_SERVER_URL \
 
 COPY package.json bun.lock .bun-version ./
 COPY packages ./packages
+COPY patches ./patches
 
 RUN bun install --ignore-scripts --frozen-lockfile
 RUN bun run --cwd packages/web build

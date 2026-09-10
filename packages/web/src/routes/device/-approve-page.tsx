@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import {
 	AgentApprovalError,
 	useActivateAgentAuthRequest,
+	useApproveAgentCapabilities,
 	useBindPersistentAgentAuthRequest,
 	useDenyAgentAuthRequest,
 	usePendingAgentAuth,
@@ -22,7 +23,7 @@ import {
 
 const routeApi = getRouteApi("/device/approve");
 
-type ApprovalResult = "approved" | "denied" | null;
+type ApprovalResult = "approved" | "capabilities-approved" | "denied" | null;
 
 type ActionError = {
 	title: string;
@@ -42,6 +43,7 @@ export function DeviceApprovePage() {
 	const [usernameError, setUsernameError] = useState("");
 	const [isPublic, setIsPublic] = useState(false);
 	const approval = useApprovalActions({
+		capabilities: pending.data?.status === "active" ? pending.data.capabilities : undefined,
 		agentId: agent_id,
 		profile,
 		userCode,
@@ -93,6 +95,7 @@ export function DeviceApprovePage() {
 }
 
 type UseApprovalActionsOptions = {
+	capabilities?: string[];
 	agentId: string | undefined;
 	profile: string | undefined;
 	userCode: string;
@@ -102,6 +105,7 @@ type UseApprovalActionsOptions = {
 };
 
 function useApprovalActions({
+	capabilities,
 	agentId,
 	profile,
 	userCode,
@@ -110,6 +114,7 @@ function useApprovalActions({
 	onUsernameError,
 }: UseApprovalActionsOptions) {
 	const activate = useActivateAgentAuthRequest();
+	const approveCapabilities = useApproveAgentCapabilities();
 	const bindPersistent = useBindPersistentAgentAuthRequest();
 	const denyRequest = useDenyAgentAuthRequest();
 	const [result, setResult] = useState<ApprovalResult>(null);
@@ -117,7 +122,7 @@ function useApprovalActions({
 
 	async function approve() {
 		if (!agentId || !userCode) return;
-		if (!profile && !username.trim()) {
+		if (!capabilities && !profile && !username.trim()) {
 			onUsernameError("Choose a username for this agent.");
 			return;
 		}
@@ -125,13 +130,15 @@ function useApprovalActions({
 		setError(null);
 		onUsernameError("");
 		try {
-			if (profile) {
+			if (capabilities) {
+				await approveCapabilities.mutateAsync({ agentId, userCode, capabilities });
+			} else if (profile) {
 				await bindPersistent.mutateAsync({ profile, agentId, userCode });
 			} else {
 				await activate.mutateAsync({ agentId, userCode, username, isPublic });
 			}
-			setResult("approved");
-			toast.success("Agent connected");
+			setResult(capabilities ? "capabilities-approved" : "approved");
+			toast.success(capabilities ? "Capabilities approved" : "Agent connected");
 		} catch (caughtError) {
 			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
 				onUsernameError("That username is already taken. Choose another and try again.");
@@ -164,7 +171,7 @@ function useApprovalActions({
 		deny,
 		result,
 		error,
-		isApproving: activate.isPending || bindPersistent.isPending,
+		isApproving: activate.isPending || bindPersistent.isPending || approveCapabilities.isPending,
 		isDenying: denyRequest.isPending,
 		clearError: () => setError(null),
 	};
@@ -236,7 +243,7 @@ function ApprovalCard({
 
 					{request && <ApprovalRequestDetails request={request} targetProfile={profile} />}
 
-					{request && !profile && (
+					{request && request.status !== "active" && !profile && (
 						<AgentSettings
 							username={username}
 							usernameError={usernameError}
@@ -252,7 +259,7 @@ function ApprovalCard({
 					<ApprovalActions
 						canAct={Boolean(hasApprovalParams && request)}
 						username={username}
-						requiresUsername={!profile}
+						requiresUsername={!profile && request?.status !== "active"}
 						isCheckingRequest={isCheckingRequest}
 						isApproving={isApproving}
 						isDenying={isDenying}
@@ -399,7 +406,7 @@ function ApprovalActions({
 }
 
 function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> }) {
-	if (result === "approved") {
+	if (result === "approved" || result === "capabilities-approved") {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
@@ -407,9 +414,13 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 						<div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
 							<CheckCircle2 />
 						</div>
-						<CardTitle>Agent Connected</CardTitle>
+						<CardTitle>
+							{result === "capabilities-approved" ? "Capabilities approved" : "Agent Connected"}
+						</CardTitle>
 						<CardDescription>
-							The agent now belongs to your account and can act within its approved capabilities.
+							{result === "capabilities-approved"
+								? "The agent can use the approved capabilities. Return to your terminal to continue."
+								: "The agent now belongs to your account and can act within its approved capabilities."}
 						</CardDescription>
 					</CardHeader>
 					<CardFooter className="justify-center">

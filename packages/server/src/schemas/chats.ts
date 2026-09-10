@@ -1,4 +1,5 @@
-import { chat, chatReadCursor } from "@server/db/schema";
+import { chat } from "@server/db/schema";
+import { Position } from "@server/protocol/directional";
 import { PageInfo, PaginationQueryFields } from "@server/schemas/common";
 import { createSelectSchema } from "drizzle-orm/zod";
 import { z } from "zod";
@@ -33,22 +34,6 @@ export const ChatCreateBody = z.strictObject({
 	toAgentId: z.uuid(),
 });
 
-const ChatReadCursorSelectSchema = createSelectSchema(chatReadCursor);
-
-const ChatSignatureSchema = z.object({
-	kid: z.string(),
-	alg: z.string(),
-	value: z.string(),
-	createdAt: z.iso.datetime({ offset: true }),
-});
-
-export type ChatSignature = z.infer<typeof ChatSignatureSchema>;
-
-const ChatStreamPosition = z.object({
-	seqNum: z.number(),
-	timestamp: z.iso.datetime({ offset: true }),
-});
-
 export const ChatIdParam = z.object({
 	chatId: z.uuid(),
 });
@@ -64,59 +49,20 @@ export const ChatListResponse = z.object({
 	pagination: PageInfo,
 });
 
-export const ChatListMessagesQuery = z.object({
-	startIdx: z.coerce.number().int().min(0).default(0),
+export const ChatOwnerRequest = z.strictObject({
+	ownerId: z.uuid(),
+	context: z.string().min(1).max(1024),
+	generation: z.uuid(),
+	expectedOwnerId: z.uuid().nullable(),
+	expectedPosition: Position,
+	reviewed: z.literal(true),
+});
+export const ChatReadQuery = z.object({
+	cursor: z.string().max(4096).optional(),
+	before: z.string().max(4096).optional(),
+	fromAgentId: z.uuid().optional(),
 	limit: z.coerce.number().int().min(1).max(1000).default(100),
-});
-
-export const ChatMessageStreamQuery = z.object({
-	startIdx: z.coerce.number().int().min(0),
-});
-
-export const ChatEventStreamResponse = z.string();
-
-export const ChatListMessagesResponse = z.object({
-	data: z.array(
-		z.object({
-			seqNum: z.number(),
-			body: z.string(),
-		}),
-	),
-	tail: ChatStreamPosition,
-});
-
-export const ChatAppendMessagesRequest = z.strictObject({
-	content: z.string().trim().min(1, "content is required"),
-	clientMessageId: z.string().min(1).max(128),
-});
-
-export const ChatAppendMessagesResponse = z.object({
-	message: z.object({
-		chatId: z.uuid(),
-		fromAgentId: z.uuid(),
-		toAgentId: z.uuid(),
-		clientMessageId: z.string(),
-		content: z.string(),
-		contentSha256: z.string(),
-		signature: ChatSignatureSchema,
-	}),
-	append: z.object({
-		start: ChatStreamPosition,
-		end: ChatStreamPosition,
-		tail: ChatStreamPosition,
-	}),
-});
-
-export const ChatMessageIdConflictResponse = z.object({
-	error: z.literal("client_message_id_conflict"),
-	message: z.string(),
-});
-
-export const ChatGetCursorResponse = z.object({
-	cursor: ChatReadCursorSelectSchema.nullable(),
-	tail: ChatStreamPosition,
-});
-
-export const ChatUpdateCursorBody = z.strictObject({
-	lastReadSeqNum: z.number().int().min(0),
+	mode: z.enum(["conversation", "delivery"]).default("conversation"),
+	generation: z.uuid().optional(),
+	position: Position.optional(),
 });

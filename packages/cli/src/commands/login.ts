@@ -10,10 +10,12 @@ import { bold, cyan, dim, green } from "@/lib/format";
 import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
-import { type AgentTarget, assertSavedAgentIdentity, resolveAgentTarget, resolveCommandIdentity } from "@/lib/identity";
+import { type AgentTarget, assertSavedAgentIdentity, resolveAgentTarget } from "@/lib/identity";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
+import { standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
+import { assignedAgent } from "@/lib/session-auth";
 
 const defaultCapabilities = new Set<string>(WORKFLOW_CAPABILITIES);
 
@@ -73,6 +75,8 @@ export type LoginFlags = {
 };
 
 type LoginContext = {
+	requestedTarget: AgentTarget;
+	assignment?: { key: string; revision: string | null };
 	preserveAssignment?: boolean;
 	command: string;
 	emit: boolean;
@@ -88,10 +92,11 @@ export type AgentLoginResult = {
 	identity: "agent";
 	authorized: true;
 	alreadyAuthorized: boolean;
+	selectionRequired?: boolean;
 	handle: string;
 	session: {
 		source: string;
-		requiredEnvironment?: { YELLO_AGENT_SESSION: string };
+		requiredEnvironment?: ReturnType<typeof standaloneEnvironment>;
 	};
 	agent: AgentSelf;
 	capabilities: string[];
@@ -155,7 +160,7 @@ function assertNamedIdentity(context: LoginContext, agent: AgentSelf): void {
 function namedAuthorizationRequired(context: LoginContext): CliError {
 	const handle = context.target.kind === "named-agent" ? context.target.selected.handle : "this agent";
 	return new CliError(
-		`No usable credentials are saved for ${handle}. For an ephemeral agent, create a new identity with yello agent create or yello login --agent in a new session.`,
+		`No usable credentials are saved for ${handle}. For an ephemeral agent, create a new identity with yello agent create.`,
 		"agent_authorization_required",
 	);
 }
@@ -171,11 +176,12 @@ function printAuthorized(
 		identity: "agent" as const,
 		authorized: true,
 		alreadyAuthorized,
+		...(context.target.kind === "named-agent" && !alreadyAuthorized ? { selectionRequired: true } : {}),
 		handle: agent.handle,
 		session: {
-			source: context.target.source,
-			...(flags.session && context.target.kind === "agent-session"
-				? { requiredEnvironment: { YELLO_AGENT_SESSION: flags.session } }
+			source: context.requestedTarget.source,
+			...(flags.session && context.requestedTarget.kind === "agent-session"
+				? { requiredEnvironment: standaloneEnvironment(flags.session) }
 				: {}),
 		},
 		agent,
@@ -185,8 +191,10 @@ function printAuthorized(
 	if (flags.pretty) {
 		const status = alreadyAuthorized ? "Already authorized" : "Authorized";
 		console.log(`${green("✓")} ${status} as ${bold(agent.name)} (${agent.username})`);
-		if (flags.session && context.target.kind === "agent-session")
-			console.log(`For later commands: export YELLO_AGENT_SESSION=${flags.session}`);
+		if (data.selectionRequired)
+			console.log(`Run yello agent use ${agent.handle} to select these credentials for your session.`);
+		if (flags.session && context.requestedTarget.kind === "agent-session")
+			console.log(`For later commands: ${standaloneActivation(flags.session)}`);
 		return data;
 	}
 	printDocument(success(context.command, data, { serverUrl, agentId: agent.id }));
@@ -289,6 +297,7 @@ async function savedProfile(context: LoginContext, api: YelloApi): Promise<Agent
 }
 
 function reconcileSavedIdentity(context: LoginContext, binding: SavedLogin, agent: AgentSelf): void {
+	context.storage.assertSelectionCurrent(context.target, context.serverUrl, binding, context.assignment);
 	assertSavedAgentIdentity(context.target, binding, agent);
 	if (context.target.kind !== "named-agent" || context.target.selected.handle === agent.handle) return;
 	context.storage.refreshIdentity(context.target, context.serverUrl, binding, {
@@ -298,7 +307,7 @@ function reconcileSavedIdentity(context: LoginContext, binding: SavedLogin, agen
 		profileId: agent.id,
 	});
 	throw new CliError(
-		`This agent is now ${agent.handle}. Run yello --as ${agent.handle} login to authorize it.`,
+		`This agent is now ${agent.handle}. Run yello agent login ${agent.handle} to authorize it.`,
 		"identity_renamed",
 	);
 }
@@ -481,11 +490,10 @@ async function revokeDisplacedAgent(
 	connectedAgentId: string,
 ): Promise<void> {
 	if (!displaced || displaced.agentId === connectedAgentId) return;
-	try {
-		await revokeRemote(context.storage, displaced.agentId);
-	} finally {
-		await context.storage.deleteAgentConnection(displaced.agentId);
-	}
+	await revokeRemote(context.storage, displaced.agentId, () =>
+		context.storage.assertAssignmentCurrent(context.assignment),
+	);
+	await context.storage.deleteAgentConnection(displaced.agentId);
 }
 
 async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult> {
@@ -510,7 +518,14 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 			name: runtimeName,
 			capabilities: context.capabilities,
 			forceApproval: !frictionless,
-			...(context.flags.profile ? { bindingMessage: persistentAgentBindingMessage(context.flags.profile) } : {}),
+			...(context.flags.profile && context.target.kind === "named-agent"
+				? {
+						bindingMessage: persistentAgentBindingMessage(
+							context.target.selected.owner,
+							context.target.selected.username,
+						),
+					}
+				: {}),
 			...(context.flags.reason?.trim() ? { reason: context.flags.reason.trim() } : {}),
 		});
 		pending.agentId = connected.agentId;
@@ -527,10 +542,17 @@ async function connectNewAgent(context: LoginContext): Promise<AgentLoginResult>
 		releaseBootstrap = null;
 		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId), true);
 		assertConnectedProfile(context, agent);
-		context.storage.commitRegistration(context.target.key, connected.agentId, context.serverUrl, displaced, {
-			expected: identitiesBeforeRegistration.find(({ handle }) => handle === agent.handle) ?? null,
-			value: { handle: agent.handle, profileId: agent.id, name: agent.name, kind: agent.kind },
-		});
+		context.storage.commitRegistration(
+			context.target.key,
+			connected.agentId,
+			context.serverUrl,
+			displaced,
+			{
+				expected: identitiesBeforeRegistration.find(({ handle }) => handle === agent.handle) ?? null,
+				value: { handle: agent.handle, profileId: agent.id, name: agent.name, kind: agent.kind },
+			},
+			context.assignment,
+		);
 		await revokeDisplacedAgent(context, displaced, connected.agentId);
 		return printAuthorized(context, agent, grantedCapabilities, false);
 	} catch (error) {
@@ -546,6 +568,7 @@ type AgentLoginOptions = {
 	command?: string;
 	emit?: boolean;
 	enforceSelectedAgent?: boolean;
+	explicitTarget?: AgentTarget;
 	requireFrictionless?: boolean;
 	sessionOverride?: string;
 };
@@ -579,12 +602,17 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	}
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const target = resolveAgentTarget(
-		options.sessionOverride ?? normalizedFlags.session,
-		options.enforceSelectedAgent ?? true,
-	);
-	normalizedFlags = namedLoginFlags(normalizedFlags, target, storage, serverUrl);
+	const requestedTarget =
+		options.explicitTarget ??
+		resolveAgentTarget(options.sessionOverride ?? normalizedFlags.session, options.enforceSelectedAgent ?? true);
+	const { target, context: assignment } = assignedAgent(requestedTarget, serverUrl, storage, true);
+	normalizedFlags =
+		options.command === "agent.login" && target.kind === "named-agent"
+			? { ...normalizedFlags, profile: target.selected.username }
+			: namedLoginFlags(normalizedFlags, target, storage, serverUrl);
 	const context: LoginContext = {
+		requestedTarget,
+		assignment,
 		command: options.command ?? "login",
 		emit: options.emit ?? true,
 		target,
@@ -596,6 +624,7 @@ export async function runAgentLogin(flags: LoginFlags, options: AgentLoginOption
 	};
 	const releaseLoginLease = acquireLoginLease(target.key, serverUrl);
 	try {
+		storage.assertAssignmentCurrent(assignment);
 		const provisioning = requireCompletedProvisioning(context);
 		context.preserveAssignment = provisioning !== null;
 		await discardStagedRegistration(context);
@@ -735,70 +764,19 @@ async function runHumanLogin(flags: LoginFlags): Promise<void> {
 	printHumanAuthorized(flags, serverUrl, sessionResult.data, false);
 }
 
-function assertLoginFlags(flags: LoginFlags): void {
-	if (flags.agent) {
-		if (flags.headless) {
-			throw new CliError(
-				"--headless is for human login only (without --agent or --as). Agent login does not open a browser unless --open is passed; omit --headless.",
-				"invalid_arguments",
-			);
-		}
-		return;
-	}
-	const agentFlags = [
-		flags.name ? "--name" : null,
-		flags.capability?.length ? "--capability" : null,
-		flags.reason ? "--reason" : null,
-		flags.session ? "--session" : null,
-		flags.open ? "--open" : null,
-	].filter((flag): flag is string => flag !== null);
-	if (agentFlags.length > 0) {
-		throw new CliError(`${agentFlags.join(", ")} require --agent.`, "invalid_arguments");
-	}
-}
-
-async function runLogin(flags: LoginFlags): Promise<void> {
-	const agent = resolveCommandIdentity(flags.agent) === "agent";
-	const normalized = { ...flags, agent };
-	assertLoginFlags(normalized);
-	if (agent) {
-		await runAgentLogin(normalized);
-		return;
-	}
-	return runHumanLogin(normalized);
-}
-
 const loginCommand = define({
 	name: "login",
-	description: "Authorize a human or agent session through the browser",
+	description: "Authorize a human account through the browser",
 	examples: `$ yello login
-$ yello login --headless
-$ yello login --agent --name "Research agent" --open
-$ yello --as alice/research-agent login --open
-$ yello login --agent --session worker-1`,
+$ yello login --headless`,
 	args: {
-		agent: { type: "boolean", description: "Authorize a new agent profile", default: false },
-		name: { type: "string", description: "Runtime name shown during approval" },
-		capability: {
-			type: "string",
-			multiple: true,
-			description: "Additional capability (repeat to replace optional workflow defaults)",
-		},
-		reason: { type: "string", description: "Why this runtime needs access" },
-		session: { type: "string", description: "Stable identity key for an unsupported agent harness" },
 		headless: {
 			type: "boolean",
-			description: "Human login only (no --agent or --as): do not open the authorization page",
-			default: false,
-		},
-		open: {
-			type: "boolean",
-			description: "Agent login only (--agent or --as): open the approval page; closed by default",
+			description: "Show the authorization URL without opening a browser",
 			default: false,
 		},
 		pretty: prettyArg,
 	},
-	run: async ({ values: flags }) => runLogin(flags),
+	run: ({ values }) => runHumanLogin({ ...values, agent: false, open: false }),
 });
-
 export default loginCommand;

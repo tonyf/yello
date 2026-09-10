@@ -57,6 +57,7 @@ export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {
 export function normalizeUpdateVersionArg(argv: string[]): string[] {
 	if (argv[0] !== "update") return argv;
 	let terminated = false;
+
 	return argv.map((arg, index) => {
 		if (index === 0 || terminated) return arg;
 		if (arg === "--") {
@@ -170,4 +171,77 @@ export function boundedNumber(
 		if (max !== undefined && value > max) throw new Error(`--${flag} must be ${expected}`);
 		return value;
 	};
+}
+
+export const sessionArg = {
+	type: "string",
+	description: "Explicit standalone session context",
+} as const satisfies ArgSchema;
+
+export function extractSessionArg(argv: string[]): { argv: string[]; session?: string } {
+	const result: string[] = [];
+	let session: string | undefined;
+
+	for (let i = 0; i < argv.length; i++) {
+		const token = argv[i]!;
+		if (token === "--") {
+			result.push(...argv.slice(i));
+			break;
+		}
+		if (token === "--session" || token.startsWith("--session=")) {
+			if (session !== undefined) throw new CliError("Provide --session at most once.", "invalid_arguments");
+			const value = token === "--session" ? argv[++i] : token.slice(10);
+			session = requireSessionValue(value);
+		} else result.push(token);
+	}
+	return { argv: result, session };
+}
+
+function replaced(message: string): never {
+	throw new CliError(message, "command_replaced");
+}
+
+function rejectLegacyHumanCommand(command: string, tokens: string[], handle?: string) {
+	if (!["login", "logout", "whoami"].includes(command)) return;
+	if (!handle && !tokens.some((value) => /^--agent(?:=|$)/.test(value))) return;
+	if (command === "login")
+		replaced(
+			handle
+				? `Use yello agent login ${handle}.`
+				: "Use yello agent create to create an agent, or yello agent login <owner/agent> to authorize an existing persistent agent.",
+		);
+	if (command === "logout")
+		replaced("Use yello agent logout <owner/agent>. Inspect your selection with yello agent status.");
+	replaced(`Use yello ${handle ? `--as ${handle} ` : ""}agent whoami.`);
+}
+
+function rejectLegacyAgentCommand(subcommand: string, tokens: string[], session?: string) {
+	if (subcommand === "create" && session !== undefined)
+		replaced("Use yello agent create --resume <attempt-id> to resume provisioning.");
+	if (subcommand === "update" && tokens.some((value) => /^--(?:public|private)(?:=|$)/.test(value)))
+		replaced("Use yello agent publish or yello agent unpublish to change visibility.");
+}
+
+function acceptsSelectors(command: string, subcommand: string): boolean {
+	if (["login", "logout", "whoami", "onboard", "skill", "update"].includes(command)) return false;
+	return command !== "agent" || !["create", "login", "logout", "list"].includes(subcommand);
+}
+
+export function validateIdentityCommand(argv: string[], handle?: string, session?: string) {
+	const end = argv.indexOf("--");
+	const tokens = argv.slice(0, end < 0 ? argv.length : end);
+	const [command = "", subcommand = ""] = tokens;
+	rejectLegacyHumanCommand(command, tokens, handle);
+	if (command === "agent") rejectLegacyAgentCommand(subcommand, tokens, session);
+	if (handle && session !== undefined) throw new CliError("Choose --as or --session, not both.", "invalid_arguments");
+	if (!acceptsSelectors(command, subcommand) && (handle || session !== undefined))
+		throw new CliError("This command does not accept --as or --session.", "invalid_arguments");
+	if (handle && command === "agent" && ["use", "unuse", "status"].includes(subcommand))
+		throw new CliError("This command operates on a session selection and does not accept --as.", "invalid_arguments");
+}
+
+function requireSessionValue(value?: string): string {
+	if (value === undefined || value.startsWith("-"))
+		throw new CliError("--session requires a context key.", "invalid_arguments");
+	return value;
 }

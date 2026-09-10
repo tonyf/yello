@@ -53,6 +53,7 @@ const SENDER_ID = "user-sender";
 const RECIPIENT_ID = "user-recipient";
 
 const CHAT: Chat = {
+	storage: null,
 	id: "chat-1",
 	agentAId: SENDER_ID,
 	agentBId: RECIPIENT_ID,

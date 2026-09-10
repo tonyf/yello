@@ -1,0 +1,305 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+	API_BODY_LIMIT_BYTES,
+	type AppendOperation,
+	type Direction,
+	type PositionedRecord,
+	type Receipt,
+	type WriterProof,
+} from "@yellobook/server/directional-protocol";
+import { CliError } from "@/lib/json-output";
+import { DELIVERY_INSTRUCTIONS } from "./envelope";
+import type { NativeAdapter } from "./offer";
+
+export type Inspection = { own: Direction; peer: Direction; tail: string; peerTail: string; receipt: Receipt | null };
+export type Batch = {
+	id: string;
+	handle: string;
+	start: string;
+	end: string;
+	messages: PositionedRecord[];
+	presented: boolean;
+	attempts: number;
+	lastAttempt: number | null;
+};
+export type Writer = { ownerId: string; fencingToken: string; nextPosition: string };
+/** One instance per chat. All correctness state is disposable memory. */
+export class DeliveryCoordinator {
+	private queue = Promise.resolve();
+	private pending: PositionedRecord[] = [];
+	private bytes = 0;
+	private firstAt = 0;
+	private lastAt = 0;
+	private scanPosition: string;
+	private watermark: string;
+	batch?: Batch;
+	uncertain?: AppendOperation;
+	paused = false;
+	private readonly sent = new Map<string, { hash: string; result: { nextPosition: string; requestId: string } }>();
+	private readonly completed = new Map<string, { handle: string; replyHash: string }>();
+	constructor(
+		readonly chatId: string,
+		readonly inspection: Inspection,
+		private writer: Writer,
+		private readonly append: (input: AppendOperation) => Promise<{ nextPosition: string }>,
+		private readonly validateWriter: (proof: WriterProof, signal?: AbortSignal) => Promise<unknown>,
+		private readonly adapter: NativeAdapter,
+		private readonly commandPrefix: string,
+		private readonly now = Date.now,
+		private readonly assertCurrent: () => void = () => {},
+	) {
+		this.watermark = inspection.receipt?.nextPosition ?? "0";
+		this.scanPosition = this.watermark;
+	}
+	get nextReadPosition() {
+		return this.scanPosition;
+	}
+	get blocked() {
+		return this.paused || !!this.batch;
+	}
+	private serial<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.queue.then(operation);
+		this.queue = result.then(
+			() => {},
+			() => {},
+		);
+		return result;
+	}
+	accept(entry: PositionedRecord): boolean {
+		if (this.blocked) return false;
+		if (
+			entry.direction.streamId !== this.inspection.peer.streamId ||
+			entry.direction.generation !== this.inspection.peer.generation ||
+			entry.direction.agentId !== this.inspection.peer.agentId ||
+			entry.position !== this.scanPosition
+		)
+			throw new Error("source_gap_or_generation_changed");
+		const record = entry.record;
+		if (record && (record.chatId !== this.chatId || record.authorAgentId !== this.inspection.peer.agentId))
+			throw new Error("invalid_source_record");
+		const size = record?.type === "chat.message" ? Buffer.byteLength(record.message.content) : 0;
+		if (this.pending.length && size + this.bytes > 65536) {
+			this.seal();
+			return false;
+		}
+		this.scanPosition = String(BigInt(entry.position) + 1n);
+		if (record?.type !== "chat.message") return true;
+		if (
+			record.message.toAgentId !== this.inspection.own.agentId ||
+			record.message.fromAgentId !== this.inspection.peer.agentId
+		)
+			throw new Error("invalid_message_recipient");
+		if (!this.pending.length) this.firstAt = this.now();
+		this.lastAt = this.now();
+		this.bytes += size;
+		this.pending.push(entry);
+		if (this.pending.length >= 20 || this.bytes >= 65536) this.seal();
+		return true;
+	}
+	private seal() {
+		if (!this.pending.length || this.batch) return;
+		const start = this.pending[0]?.position,
+			end = this.scanPosition;
+		const id = createHash("sha256")
+			.update(
+				JSON.stringify([this.chatId, this.inspection.own.agentId, this.inspection.peer.generation, start, end]),
+			)
+			.digest("hex");
+		this.batch = {
+			id,
+			handle: randomUUID(),
+			start,
+			end,
+			messages: this.pending,
+			presented: false,
+			attempts: 0,
+			lastAttempt: null,
+		};
+		this.pending = [];
+		this.bytes = 0;
+	}
+	async tick(signal?: AbortSignal) {
+		if (this.paused || signal?.aborted) return;
+		if (this.pending.length && (this.now() - this.lastAt >= 300 || this.now() - this.firstAt >= 1000)) this.seal();
+		const batch = this.batch;
+		if (!batch || batch.attempts >= 3 || (batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000))
+			return;
+		await this.serial(async () => {
+			this.assertCurrent();
+			const options = {
+				signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
+				deadline: performance.now() + 15000,
+			};
+			if (
+				this.batch !== batch ||
+				this.paused ||
+				batch.attempts >= 3 ||
+				(batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000) ||
+				!(await this.adapter.ready(undefined, options))
+			)
+				return;
+			await this.validateWriter(
+				{
+					ownerId: this.writer.ownerId,
+					fencingToken: this.writer.fencingToken,
+					generation: this.inspection.own.generation,
+				},
+				options.signal,
+			);
+			options.signal.throwIfAborted();
+			this.assertCurrent();
+			batch.attempts++;
+			batch.lastAttempt = this.now();
+			// Set before native submission: an immediate native ACK is valid, and uncertainty permits replay.
+			const previouslyPresented = batch.presented;
+			batch.presented = true;
+			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
+			const result = await this.adapter.submit(
+				{
+					kind: "message",
+					chatId: this.chatId,
+					receiverId: this.writer.ownerId,
+					batchId: batch.id,
+					content,
+				},
+				{
+					...options,
+					beforeWrite: async () => {
+						try {
+							await this.validateWriter(
+								{
+									ownerId: this.writer.ownerId,
+									fencingToken: this.writer.fencingToken,
+									generation: this.inspection.own.generation,
+								},
+								options.signal,
+							);
+							options.signal.throwIfAborted();
+							this.assertCurrent();
+						} catch (error) {
+							batch.presented = previouslyPresented;
+							batch.attempts--;
+							throw error;
+						}
+					},
+				},
+			);
+			if (result.kind === "rejected") {
+				batch.presented = previouslyPresented;
+				batch.attempts--;
+				if (result.failure?.disposition === "stop") this.paused = true;
+			}
+		});
+	}
+	read(batch: string, handle: string) {
+		this.assertCurrent();
+		if (!this.batch?.presented || this.batch.id !== batch || this.batch.handle !== handle)
+			throw new Error("invalid_receipt_handle");
+		return this.batch;
+	}
+	ack(batch: string, handle: string, reply?: string) {
+		return this.serial(async () => {
+			this.assertCurrent();
+			const replyHash = createHash("sha256")
+				.update(JSON.stringify(reply ?? null))
+				.digest("hex");
+			const completed = this.completed.get(batch);
+			if (completed?.handle === handle) {
+				if (replyHash !== completed.replyHash)
+					throw new CliError("This receipt was completed with different reply content.", "receipt_conflict");
+				return { acknowledged: true };
+			}
+			const current = this.read(batch, handle);
+			if (this.completed.size >= 10000)
+				throw new CliError(
+					"Review and restart this coordinator before acknowledging more batches.",
+					"receipt_capacity",
+				);
+			await this.write(reply, {
+				peerStreamId: this.inspection.peer.streamId,
+				peerGeneration: this.inspection.peer.generation,
+				nextPosition: current.end,
+				batchId: current.id,
+			});
+			this.watermark = current.end;
+			this.completed.set(batch, { handle, replyHash });
+			this.batch = undefined;
+			return { acknowledged: true };
+		});
+	}
+	send(content: string, requestId: string = randomUUID()) {
+		return this.serial(async () => {
+			this.assertCurrent();
+			const hash = createHash("sha256").update(content).digest("hex");
+			const previous = this.sent.get(requestId);
+			if (previous) {
+				if (previous.hash !== hash)
+					throw new CliError("Request ID was used for different content.", "send_request_conflict");
+				return previous.result;
+			}
+			if (this.sent.size >= 10000)
+				throw new CliError(
+					"Review and restart this coordinator before sending more messages.",
+					"send_request_capacity",
+				);
+			const result = { ...(await this.write(content, undefined, requestId)), requestId };
+			this.sent.set(requestId, { hash, result });
+			return result;
+		});
+	}
+	private async write(content?: string, receipt?: AppendOperation["receipt"], operationId: string = randomUUID()) {
+		this.assertCurrent();
+		if (this.paused) throw new Error("writer_requires_inspection");
+		const operation: AppendOperation = {
+			ownerId: this.writer.ownerId,
+			fencingToken: this.writer.fencingToken,
+			generation: this.inspection.own.generation,
+			expectedPosition: this.writer.nextPosition,
+			operationId,
+			...(content ? { message: { content, clientMessageId: operationId } } : {}),
+			...(receipt ? { receipt } : {}),
+		};
+		if (Buffer.byteLength(JSON.stringify(operation)) > API_BODY_LIMIT_BYTES)
+			throw new CliError(
+				`The encoded message and receipt exceed the ${API_BODY_LIMIT_BYTES}-byte request limit. Send a shorter message.`,
+				"message_too_large",
+				413,
+			);
+		try {
+			const result = await this.append(operation);
+			const expected = String(
+				BigInt(operation.expectedPosition) + BigInt(Number(!!operation.message) + Number(!!operation.receipt)),
+			);
+			if (result.nextPosition !== expected) throw new Error("invalid_append_ack");
+			this.writer.nextPosition = result.nextPosition;
+			return result;
+		} catch (error) {
+			if (
+				error instanceof CliError &&
+				[400, 403, 413, 422].includes(error.status ?? 0) &&
+				error.code !== "writer_fenced"
+			)
+				throw error;
+			this.paused = true;
+			this.uncertain = operation;
+			throw new CliError(
+				"Append outcome unknown. Inspect delivery before replacing the coordinator.",
+				"delivery_outcome_unknown",
+				error instanceof CliError ? error.status : undefined,
+				{ operationId, causeCode: error instanceof CliError ? error.code : undefined },
+			);
+		}
+	}
+	status() {
+		return {
+			chatId: this.chatId,
+			writer: { ownerId: this.writer.ownerId, nextPosition: this.writer.nextPosition },
+			watermark: this.watermark,
+			scanPosition: this.scanPosition,
+			paused: this.paused,
+			pending: this.batch,
+			uncertain: this.uncertain,
+			needsAttention: this.batch?.attempts === 3,
+		};
+	}
+}

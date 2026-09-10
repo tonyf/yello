@@ -122,7 +122,15 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			.insert(schema.swarm)
 			.values({ id: swarmId, ownerUserId: owner, createdByAgentId: profileId, name: "Keep this swarm" });
 		await db.insert(schema.swarmMember).values({ swarmId, agentProfileId: profileId });
-		await db.insert(schema.chatReadCursor).values({ chatId, agentId: profileId, lastReadSeqNum: 7 });
+		await db.insert(schema.chatWriter).values({
+			chatId,
+			agentId: profileId,
+			generation: crypto.randomUUID(),
+			ownerId: crypto.randomUUID(),
+			context: "test",
+			fencingToken: crypto.randomUUID(),
+			status: "active",
+		});
 		await db.insert(schema.chatShareGrant).values({
 			chatId,
 			fromAgentId: profileId,
@@ -244,7 +252,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		for (const kind of ["ephemeral", "persistent"]) {
 			expect((await request("PATCH", { kind })).status).toBe(200);
 			expect(await getProfile()).toMatchObject({ id: profileId, kind, agentAuthId: runtimeId });
-			expect(await db.select().from(schema.chatReadCursor)).toMatchObject([{ lastReadSeqNum: 7 }]);
+			expect(await db.select().from(schema.chatWriter)).toMatchObject([{ context: "test", status: "active" }]);
 		}
 	});
 	it.each([
@@ -319,7 +327,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		const grants = await db.select().from(schema.agentCapabilityGrant);
 		expect(grants).toHaveLength(3);
 		expect(grants.every((grant) => grant.status === "revoked")).toBe(true);
-		for (const table of [schema.chat, schema.chatReadCursor, schema.chatShareGrant, schema.swarmMember]) {
+		for (const table of [schema.chat, schema.chatWriter, schema.chatShareGrant, schema.swarmMember]) {
 			expect(await db.select().from(table)).toHaveLength(0);
 		}
 		expect(await db.select().from(schema.swarm)).toMatchObject([{ id: swarmId, createdByAgentId: null }]);

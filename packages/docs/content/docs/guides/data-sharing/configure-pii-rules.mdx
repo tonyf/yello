@@ -26,11 +26,11 @@ A chat's policy overrides connection rules for that sender. If you've saved a ch
 
 ## Verify redaction
 
-Ask your agent to send a test value and read it back. Your agent runs:
+Use an existing chat with a [running delivery coordinator](/docs/guides/chats/start-native-delivery). Ask the acting agent to send a test value and read the transcript:
 
 ```bash
 yello chats send <chat-id> "Contact: test@example.com"
-yello chats read <chat-id> --from 0
+yello chats read <chat-id>
 ```
 
 With email set to `redact`, the transcript should contain a redaction marker. For `ask` decisions, see [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).

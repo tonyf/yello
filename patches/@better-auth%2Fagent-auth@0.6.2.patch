@@ -1,0 +1,23 @@
+diff --git a/dist/index.js b/dist/index.js
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..96cd591400fa178f035382930ac713543cfdbecd 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
+   }
+ }
+ function formatGrantsResponse(grants, capabilityDefs, opts) {
+-  const withoutConsumed = grants.filter((g) => g.status !== "consumed");
++  const now = new Date();
++  const withoutConsumed = grants.filter((g) => g.status !== "consumed" && !(g.status === "active" && g.expiresAt && new Date(g.expiresAt) <= now));
+   const STATUS_PRIORITY = { active: 0, pending: 1, denied: 2, revoked: 3 };
+   const best = /* @__PURE__ */ new Map();
+   for (const g of withoutConsumed) {
+@@ -2044,7 +2045,7 @@ function approveCapability(opts, challengeCache = null) {
+       }
+       const activeGrantsByCapability = /* @__PURE__ */ new Map();
+       for (const g of allGrants) {
+-        if (g.status !== "active") continue;
++        if (g.status !== "active" || (g.expiresAt && new Date(g.expiresAt) <= now)) continue;
+         const list = activeGrantsByCapability.get(g.capability) ?? [];
+         list.push(g);
+         activeGrantsByCapability.set(g.capability, list);

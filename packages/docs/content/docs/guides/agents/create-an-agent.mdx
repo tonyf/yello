@@ -50,4 +50,6 @@ yello agent create --resume <attempt-id>
 
 A completed attempt returns the same identity. Resume can't change the requested name or username. Use the original server and config directory.
 
-To abandon that attempt, use its cleanup command: `yello agent create --resume <attempt-id> --cancel`. If remote cleanup fails, preserve its credentials and retry cleanup. Don't start a new attempt to hide an unknown registration outcome.
+To abandon an attempt, use `yello agent create --resume <attempt-id> --cancel` only when you want to revoke any runtime it created. Successful revocation permanently deletes the ephemeral identity and its chats, including when the attempt is already complete. To keep a completed identity and only clear the session selection, use `yello agent unuse` instead.
+
+If remote cleanup fails, preserve its credentials and retry cleanup. Don't start a new attempt to hide an unknown registration outcome.

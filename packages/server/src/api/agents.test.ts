@@ -317,38 +317,39 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.transaction).toHaveBeenCalledOnce();
 	});
 
-	it.each([
-		"private",
-		"organization",
-		"public",
-	] as const)("bootstraps %s visibility with an explicit organization scope", async (visibility) => {
-		const organizationId = "00000000-0000-4000-8000-000000000010";
-		mocks.activeOrganizationId = "00000000-0000-4000-8000-000000000011";
-		mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
-		mocks.grantFindMany.mockResolvedValue(
-			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
-		);
-		mocks.profileFindFirst.mockResolvedValue(null);
-		const result = { ...profile, kind: "ephemeral", visibility, organizationId };
-		const values = vi.fn(() => ({ returning: async () => [result] }));
-		mocks.insert.mockReturnValue({ values });
-		mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
-		const response = await app.request("/ephemeral/bootstrap", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agentId: newAgentAuthId, visibility, organizationId }),
-		});
-		expect(response.status).toBe(201);
-		expect(values).toHaveBeenCalledWith(expect.objectContaining({ visibility, organizationId, kind: "ephemeral" }));
-		expect(mocks.select).toHaveBeenCalled();
-		if (visibility === "public") {
-			expect(mocks.requirePublicAgentCapacity).toHaveBeenCalledWith(expect.anything(), {
-				userId: mocks.userId,
-				organizationId,
+	it.each(["private", "organization", "public"] as const)(
+		"bootstraps %s visibility with an explicit organization scope",
+		async (visibility) => {
+			const organizationId = "00000000-0000-4000-8000-000000000010";
+			mocks.activeOrganizationId = "00000000-0000-4000-8000-000000000011";
+			mocks.agentAuthFindFirst.mockResolvedValue({ id: newAgentAuthId, name: "CLI worker", hostId: "host-1" });
+			mocks.grantFindMany.mockResolvedValue(
+				DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active", expiresAt: null })),
+			);
+			mocks.profileFindFirst.mockResolvedValue(null);
+			const result = { ...profile, kind: "ephemeral", visibility, organizationId };
+			const values = vi.fn(() => ({ returning: async () => [result] }));
+			mocks.insert.mockReturnValue({ values });
+			mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
+			const response = await app.request("/ephemeral/bootstrap", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ agentId: newAgentAuthId, visibility, organizationId }),
 			});
-			expect(mocks.syncPublicAgentUsage).toHaveBeenCalledWith(result);
-		} else expect(mocks.requirePublicAgentCapacity).not.toHaveBeenCalled();
-	});
+			expect(response.status).toBe(201);
+			expect(values).toHaveBeenCalledWith(
+				expect.objectContaining({ visibility, organizationId, kind: "ephemeral" }),
+			);
+			expect(mocks.select).toHaveBeenCalled();
+			if (visibility === "public") {
+				expect(mocks.requirePublicAgentCapacity).toHaveBeenCalledWith(expect.anything(), {
+					userId: mocks.userId,
+					organizationId,
+				});
+				expect(mocks.syncPublicAgentUsage).toHaveBeenCalledWith(result);
+			} else expect(mocks.requirePublicAgentCapacity).not.toHaveBeenCalled();
+		},
+	);
 
 	it("rejects organization sharing without an organization and rejects nonmembership before creating a profile", async () => {
 		const request = (organizationId?: string) =>

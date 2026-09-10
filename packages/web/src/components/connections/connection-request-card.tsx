@@ -136,7 +136,7 @@ function AgentsPreview({
 }) {
 	if (isPending) {
 		return (
-			<div className="grid gap-3 sm:grid-cols-2">
+			<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
 				<Skeleton className="h-20 rounded-lg" />
 				<Skeleton className="h-20 rounded-lg" />
 			</div>
@@ -183,9 +183,9 @@ function AgentsPreview({
 	}
 
 	return (
-		<div className="grid gap-3 sm:grid-cols-2">
+		<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
 			{agents.map((agent) => (
-				<div className="flex items-start gap-3 rounded-lg border p-4" key={agent.agentId}>
+				<div className="flex min-w-0 items-start gap-3 rounded-lg border p-4" key={agent.agentId}>
 					<Avatar>
 						{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
 						<AvatarFallback>

@@ -155,10 +155,12 @@ function createAdapter(options: DeliveryRunOptions, getCoordinator: () => Delive
 		closed: stop,
 	});
 }
+export function currentCliArguments(executable = process.execPath, entrypoint = Bun.main) {
+	return entrypoint.startsWith("/$bunfs/") ? [executable] : [executable, "--no-env-file", entrypoint];
+}
 export function currentCliCommand(executable = process.execPath, entrypoint = Bun.main) {
 	const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-	const args = entrypoint.startsWith("/$bunfs/") ? [executable] : [executable, entrypoint];
-	return args.map(quote).join(" ");
+	return currentCliArguments(executable, entrypoint).map(quote).join(" ");
 }
 
 export function assertNativeDeliveryPlatform(platform: NodeJS.Platform = process.platform) {

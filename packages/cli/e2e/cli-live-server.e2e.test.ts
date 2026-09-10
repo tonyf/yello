@@ -7,6 +7,7 @@ import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
 import { exerciseOwnedAgentManagement } from "./support/owned-agent-management";
 import { exercisePublication } from "./support/publication";
+import { exerciseSessionHooks } from "./support/session-hooks";
 import type { AgentProfile, CliResult, RunOptions } from "./support/types";
 
 const runE2E = process.env.YELLO_RUN_CLI_E2E === "1";
@@ -394,6 +395,8 @@ liveDescribe("CLI live-server golden workflow", () => {
 				username: `bob-agent-${harness.runId}`,
 			}),
 		);
+
+		await harness.step("native session startup hooks", () => exerciseSessionHooks(harness));
 
 		await harness.step("publication approval contract", () => exercisePublication(harness, aliceAgent));
 

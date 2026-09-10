@@ -22,6 +22,7 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { acquireProcessLease } from "./process-lease";
 import { resolveSessionContext, type SessionAssignment } from "./session-context";
 
 export type SessionBinding = {
@@ -54,7 +55,20 @@ export type ProvisioningAttempt = {
 	identities: IdentityRecord[];
 };
 
+export type StartupRecord = {
+	version: 1;
+	contextKey: string;
+	serverUrl: string;
+	attemptId: string;
+	phase: "reserved" | "provisioned" | "selected";
+	expectedRevision: string | null;
+	identity?: IdentityRecord;
+	assignmentRevision?: string;
+	connection?: { registration: string; generation: string };
+};
+
 type AgentState = {
+	startups: Record<string, StartupRecord>;
 	version: 2;
 	assignments: Record<string, SessionAssignment>;
 	host: HostIdentity | null;
@@ -70,6 +84,7 @@ function emptyState(): AgentState {
 	return {
 		version: 2,
 		assignments: {},
+		startups: {},
 		host: null,
 		connections: {},
 		providers: {},
@@ -127,35 +142,11 @@ export function acquireLoginLease(sessionKey: string, serverUrl: string): () => 
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	const digest = createHash("sha256").update(`${serverUrl}\n${sessionKey}`).digest("hex");
 	const lease = join(root, `login-${digest}.lock`);
-	try {
-		mkdirSync(lease, { mode: 0o700 });
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-			try {
-				if (Date.now() - statSync(lease).mtimeMs > 15 * 60 * 1000) {
-					rmdirSync(lease);
-					mkdirSync(lease, { mode: 0o700 });
-				} else {
-					throw new CliError("A login is already in progress for this credential store.", "login_in_progress");
-				}
-			} catch (leaseError) {
-				if (leaseError instanceof CliError) throw leaseError;
-				throw new CliError("Unable to acquire the agent login lease.", "login_lease_error");
-			}
-		} else {
-			throw error;
-		}
-	}
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		try {
-			rmdirSync(lease);
-		} catch {
-			// The lease may already have been reclaimed after a forced shutdown.
-		}
-	};
+	return acquireProcessLease(
+		lease,
+		new CliError("A login is already in progress for this credential store.", "login_in_progress"),
+		15 * 60 * 1000,
+	);
 }
 
 function isFileSystemError(error: unknown, code: string): boolean {
@@ -360,6 +351,51 @@ export class FileAgentStorage implements Storage {
 		return Object.values(this.read().providers);
 	}
 
+	hasContextBinding(contextKey: string): boolean {
+		return hasContextBinding(this.read().sessions, contextKey);
+	}
+
+	getStartup(contextKey: string): StartupRecord | null {
+		return this.read().startups[contextKey] ?? null;
+	}
+
+	/** Reserve the recovery attempt and its native owner in the same durable write. */
+	reserveStartup(record: StartupRecord, attempt: ProvisioningAttempt): StartupRecord {
+		let reserved = record;
+		this.update((state) => {
+			const existing = state.startups[record.contextKey];
+			if (existing) {
+				reserved = existing;
+				return state;
+			}
+			assertAssignmentCurrent(state, { key: record.contextKey, revision: record.expectedRevision });
+			assertNoContextBinding(state.sessions, record.contextKey);
+			return {
+				...state,
+				startups: { ...state.startups, [record.contextKey]: record },
+				provisioning: {
+					...state.provisioning,
+					[sessionBindingKey(`explicit:${record.attemptId}`, record.serverUrl)]: attempt,
+				},
+			};
+		});
+		return reserved;
+	}
+
+	setStartupConnection(
+		contextKey: string,
+		revision: string | null,
+		connection: NonNullable<StartupRecord["connection"]>,
+	): void {
+		this.update((state) => {
+			assertAssignmentCurrent(state, { key: contextKey, revision });
+			const record = state.startups[contextKey];
+			if (!record || (record.assignmentRevision ?? record.expectedRevision) !== revision)
+				throw new CliError("Startup selection changed.", "assignment_changed");
+			return { ...state, startups: { ...state.startups, [contextKey]: { ...record, connection } } };
+		});
+	}
+
 	getAssignment(contextKey: string): SessionAssignment | null {
 		return this.read().assignments[contextKey] ?? null;
 	}
@@ -389,7 +425,12 @@ export class FileAgentStorage implements Storage {
 	}
 
 	/** Commit identity selection atomically with credential and assignment revision checks. */
-	assignSession(contextKey: string, expectedRevision: string | null, identity: IdentityRecord): SessionAssignment {
+	assignSession(
+		contextKey: string,
+		expectedRevision: string | null,
+		identity: IdentityRecord,
+		startupAttempt?: string,
+	): SessionAssignment {
 		let selected: SessionAssignment | undefined;
 		this.update((state) => {
 			assertContextNotReserved(state.provisioning, contextKey);
@@ -424,7 +465,15 @@ export class FileAgentStorage implements Storage {
 					revision: crypto.randomUUID(),
 				};
 			}
-			return { ...state, assignments: { ...state.assignments, [contextKey]: selected } };
+			const startups = { ...state.startups };
+			if (startupAttempt) {
+				assertNoContextBinding(state.sessions, contextKey);
+				const record = startups[contextKey];
+				if (!record || record.attemptId !== startupAttempt)
+					throw new CliError("Startup attempt changed.", "assignment_changed");
+				startups[contextKey] = { ...record, phase: "selected", identity, assignmentRevision: selected.revision };
+			}
+			return { ...state, startups, assignments: { ...state.assignments, [contextKey]: selected } };
 		});
 		if (!selected) throw new CliError("Session assignment was not saved.", "assignment_changed");
 		return selected;
@@ -675,7 +724,8 @@ export class FileAgentStorage implements Storage {
 			const provisioning = { ...state.provisioning };
 			const attempt = provisioning[storageKey];
 			if (attempt?.agentId === agentId) provisioning[storageKey] = { ...attempt, phase: "complete" };
-			return { ...state, registrations, sessions, provisioning };
+			const startups = provisionedStartups(state.startups, sessionKey, serverUrl, sessions, identity?.value.handle);
+			return { ...state, startups, registrations, sessions, provisioning };
 		});
 	}
 
@@ -741,6 +791,7 @@ function normalizeState(parsed: Partial<AgentState>): AgentState {
 	return {
 		version: 2,
 		assignments: parsed.assignments ?? {},
+		startups: parsed.startups ?? {},
 		host: parsed.host ?? null,
 		connections: parsed.connections ?? {},
 		providers: parsed.providers ?? {},
@@ -783,4 +834,36 @@ function renamedAssignments(
 				: assignment,
 		]),
 	);
+}
+
+function provisionedStartups(
+	startups: AgentState["startups"],
+	sessionKey: string,
+	serverUrl: string,
+	sessions: AgentState["sessions"],
+	handle?: string,
+): AgentState["startups"] {
+	if (!handle) return startups;
+	const identity = sessions[sessionBindingKey(`identity:${handle}`, serverUrl)] as IdentityRecord;
+	return Object.fromEntries(
+		Object.entries(startups).map(([key, record]) => [
+			key,
+			`explicit:${record.attemptId}` === sessionKey && record.serverUrl === serverUrl
+				? { ...record, phase: "provisioned", identity }
+				: record,
+		]),
+	);
+}
+
+function hasContextBinding(sessions: AgentState["sessions"], contextKey: string) {
+	return Object.keys(sessions).some(
+		(key) =>
+			key === contextKey ||
+			(key.startsWith("server-session:") &&
+				(JSON.parse(key.slice("server-session:".length)) as [string, string])[1] === contextKey),
+	);
+}
+function assertNoContextBinding(sessions: AgentState["sessions"], contextKey: string) {
+	if (hasContextBinding(sessions, contextKey))
+		throw new CliError("An independent identity is already bound to this thread.", "startup_selection_exists");
 }

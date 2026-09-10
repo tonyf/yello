@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "agents",
+    "hooks",
     "chats",
     "swarms",
     "json-output",

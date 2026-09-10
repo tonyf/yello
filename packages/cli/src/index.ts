@@ -7,6 +7,7 @@ import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
 import deliveryCommand from "@/commands/delivery";
+import hooksCommand from "@/commands/hooks";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import onboardCommand from "@/commands/onboard";
@@ -33,6 +34,7 @@ import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
 const commands = {
+	hooks: hooksCommand,
 	delivery: deliveryCommand,
 	login: loginCommand,
 	logout: logoutCommand,
@@ -99,7 +101,9 @@ try {
 			? new CliError(describeCliError(error).join("; "), "invalid_arguments")
 			: error;
 		if (!validationFailure && !(error instanceof CliError)) Sentry.captureException(error);
-		if (prefersPrettyOutput(argv)) {
+		if (argv[0] === "hooks" && (argv[1] === "session-start" || argv[1] === "connect")) {
+			process.stderr.write(`${describeCliError(outputError).join("; ")}\n`);
+		} else if (prefersPrettyOutput(argv)) {
 			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);
 		} else {
 			printError(outputError);
@@ -107,5 +111,5 @@ try {
 		process.exitCode = 1;
 	}
 } finally {
-	await Sentry.close(2_000);
+	await Sentry.close(argv[0] === "hooks" ? 1 : 2_000);
 }

@@ -1,0 +1,55 @@
+import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
+import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
+import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { CliError } from "@/lib/json-output";
+import { getServerUrl } from "@/lib/runtime";
+import type { SessionContext } from "@/lib/session-context";
+import { connectionFor } from "./host-connection";
+import { inspectStartup, startIdentity, startupLease, verifyStartupIdentity } from "./identity";
+import type { HookHost } from "./input";
+import { type StartupResult, startupFailure } from "./output";
+import { closeRegistration, registrationRequest } from "./registration";
+
+export { hookOutput } from "./output";
+
+export async function sessionStartup(
+	context: SessionContext,
+	via: HookHost,
+	nativeSocket: string | undefined,
+	signal: AbortSignal,
+): Promise<StartupResult> {
+	let release: (() => void) | undefined;
+	let record: StartupRecord | null = null;
+	let connection: Awaited<ReturnType<typeof connectionFor>> | undefined;
+	let bound = false;
+	let verified = false;
+	try {
+		assertNativeDeliveryPlatform();
+		const serverUrl = getServerUrl();
+		const storage = new FileAgentStorage();
+		release = await startupLease(context.key, signal);
+		const inspected = inspectStartup(storage, context.key, serverUrl);
+		if (inspected.skipped)
+			return { state: "skipped", action: "This thread's explicit identity selection is preserved." };
+		record = inspected.record;
+		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
+			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
+		connection = await connectionFor(context, via, serverUrl, record, nativeSocket, signal);
+		record = await startIdentity(storage, context, serverUrl, record, {
+			registration: connection.path,
+			generation: connection.registration.generation,
+		});
+		verified = true;
+		const result = await registrationRequest(connection.registration, "bind", record);
+		if (result.state === "unbound")
+			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
+		await verifyStartupIdentity(storage, record);
+		bound = true;
+		return { state: result.state, handle: record.identity?.handle, serverUrl };
+	} catch (error) {
+		return startupFailure(error, signal, verified ? record : null);
+	} finally {
+		if (connection?.owned && !bound) await closeRegistration(connection.registration).catch(() => {});
+		release?.();
+	}
+}

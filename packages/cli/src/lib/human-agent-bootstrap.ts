@@ -3,7 +3,7 @@ import { acquireLoginLease } from "@/lib/agent-storage";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
-import { requestWithTimeout } from "@/lib/request";
+import { assertRequestActive, requestDelay, requestWithTimeout } from "@/lib/request";
 
 type PrepareAgentHostOptions = {
 	serverUrl: string;
@@ -60,11 +60,12 @@ export async function getHumanSession(serverUrl: string) {
 export async function acquireBootstrapLease(serverUrl: string): Promise<() => void> {
 	const deadline = Date.now() + 30_000;
 	for (;;) {
+		assertRequestActive();
 		try {
 			return acquireLoginLease("host-bootstrap", serverUrl);
 		} catch (error) {
 			if (!(error instanceof CliError) || error.code !== "login_in_progress" || Date.now() >= deadline) throw error;
-			await Bun.sleep(50);
+			await requestDelay(50);
 		}
 	}
 }

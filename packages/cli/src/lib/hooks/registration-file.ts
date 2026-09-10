@@ -1,0 +1,53 @@
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { CliError } from "@/lib/json-output";
+import { acquireProcessLease } from "@/lib/process-lease";
+import { type NativeRegistration, readRegistration } from "./registration";
+
+async function assertStale(path: string) {
+	if (!existsSync(path)) return null;
+	const previous = readRegistration(path);
+	const original = readFileSync(path, "utf8");
+	if (await socketIsUnavailable(previous.socket)) return original;
+	throw new CliError(
+		"The configured registration still has a live or unverified owner.",
+		"native_registration_in_use",
+	);
+}
+
+export async function claimRegistration(path: string, registration: NativeRegistration) {
+	const release = acquireProcessLease(
+		`${path}.lock`,
+		new CliError("The native registration has another owner.", "native_registration_in_use"),
+	);
+	const temporary = `${path}.${registration.generation}.tmp`;
+	try {
+		const previous = await assertStale(path);
+		writeFileSync(temporary, JSON.stringify(registration), { mode: 0o600, flag: "wx" });
+		if ((existsSync(path) ? readFileSync(path, "utf8") : null) !== previous)
+			throw new CliError("The native registration changed during startup.", "native_registration_in_use");
+		renameSync(temporary, path);
+		return release;
+	} catch (error) {
+		release();
+		throw error;
+	} finally {
+		if (existsSync(temporary)) unlinkSync(temporary);
+	}
+}
+
+/** A refused or missing Unix socket proves there is no listener; timeouts and access errors do not. */
+export function socketIsUnavailable(path: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		const socket = createConnection({ path });
+		const finish = (unavailable: boolean) => {
+			socket.destroy();
+			resolve(unavailable);
+		};
+		socket.once("connect", () => finish(false));
+		socket.once("error", (error: NodeJS.ErrnoException) =>
+			finish(error.code === "ENOENT" || error.code === "ECONNREFUSED"),
+		);
+		socket.setTimeout(1000, () => finish(false));
+	});
+}

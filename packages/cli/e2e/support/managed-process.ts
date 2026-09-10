@@ -25,6 +25,7 @@ export function basicProcessEnvironment(): Record<string, string> {
 }
 
 type ManagedProcessOptions = {
+	input?: string;
 	name: string;
 	command: string[];
 	cwd?: string;
@@ -80,6 +81,7 @@ export class ManagedProcess {
 		this.process = Bun.spawn(options.command, {
 			cwd: options.cwd,
 			env: options.env,
+			stdin: options.input === undefined ? "ignore" : new Blob([options.input]),
 			stdout: "pipe",
 			stderr: "pipe",
 		});

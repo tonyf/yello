@@ -8,6 +8,7 @@ import { acquireBootstrapLease, bootstrapPrivateAgent, prepareAgentHost } from "
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { recoveryCommand, standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
+import { assertRequestActive, requestDelay, requestScope } from "@/lib/request";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
 export type AssignedAgentResult = AgentLoginResult & {
@@ -16,6 +17,9 @@ export type AssignedAgentResult = AgentLoginResult & {
 };
 
 type Options = {
+	/** Internal pinned origin used by native startup. */
+	serverUrl?: string;
+	nonInteractive?: boolean;
 	name?: string;
 	username?: string;
 	session?: string;
@@ -100,6 +104,7 @@ async function register(c: Context, auth: Auth, attempt: ProvisioningAttempt): P
 			name: attempt.name,
 			capabilities: [...WORKFLOW_CAPABILITIES],
 			forceApproval: false,
+			signal: requestScope.getStore(),
 		});
 		assertCapabilities(connected.capabilityGrants);
 		// Do not disconnect on bootstrap failure: the server may have committed it.
@@ -121,10 +126,16 @@ function assertCapabilities(grants: readonly { capability: string; status: strin
 
 async function approvedStatus(c: Context, auth: Auth, attempt: ProvisioningAttempt, agentId: string) {
 	let status = await waitForReadiness(() => auth.agentStatus(agentId), isAgentAuthenticationRace);
+	if (status.status === "pending" && c.options.nonInteractive)
+		throw new CliError(
+			"The saved runtime needs approval. Resume its provisioning explicitly.",
+			"provisioning_not_active",
+		);
 	if (status.status === "pending") printApproval(c, attempt);
 	const expires = attempt.approval ? Date.parse(attempt.approval.expiresAt) : Date.now();
 	while (status.status === "pending" && Date.now() < expires) {
-		await Bun.sleep(Math.min(1000, Math.max(1, expires - Date.now())));
+		assertRequestActive();
+		await requestDelay(Math.min(1000, Math.max(1, expires - Date.now())));
 		status = await waitForReadiness(() => auth.agentStatus(agentId), isAgentAuthenticationRace);
 	}
 	if (status.status !== "active")
@@ -221,7 +232,7 @@ export async function provisionAssignedAgent(options: Options): Promise<Assigned
 		options,
 		session,
 		key: resolveSessionKey(session).key,
-		serverUrl: getServerUrl(),
+		serverUrl: options.serverUrl ?? getServerUrl(),
 		storage: new FileAgentStorage(),
 	};
 	const release = acquireLoginLease(c.key, c.serverUrl);
@@ -239,6 +250,11 @@ export async function provisionAssignedAgent(options: Options): Promise<Assigned
 					};
 					c.storage.setProvisioning(c.key, c.serverUrl, updated);
 					printApproval(c, updated);
+					if (options.nonInteractive)
+						throw new CliError(
+							"The saved runtime needs approval. Resume its provisioning explicitly.",
+							"provisioning_not_active",
+						);
 				},
 			},
 			c.serverUrl,

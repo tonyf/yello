@@ -149,6 +149,7 @@ export class CliClient {
 
 	spawn(args: string[], options: SpawnOptions = {}): CliStreamingProcess {
 		const managed = new ManagedProcess({
+			input: options.input,
 			name: `yello ${args.join(" ") || "<root>"}`,
 			command: [this.executable, ...args],
 			env: {

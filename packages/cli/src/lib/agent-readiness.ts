@@ -2,6 +2,8 @@ import { AgentAuthSDKError } from "@auth/agent";
 import type { AgentSelf, YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 
+import { assertRequestActive, requestDelay } from "@/lib/request";
+
 const AGENT_READINESS_TIMEOUT_MS = 20_000;
 
 export async function waitForReadiness<T>(
@@ -12,12 +14,13 @@ export async function waitForReadiness<T>(
 	const deadline = Date.now() + timeoutMs;
 	let attempt = 0;
 	for (;;) {
+		assertRequestActive();
 		try {
 			return await operation();
 		} catch (error) {
 			const remaining = deadline - Date.now();
 			if (!shouldRetry(error) || remaining <= 0) throw error;
-			await Bun.sleep(Math.min(remaining, 1000, 100 + attempt * 100));
+			await requestDelay(Math.min(remaining, 1000, 100 + attempt * 100));
 			attempt += 1;
 		}
 	}

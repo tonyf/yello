@@ -60,6 +60,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		// /self retains its runtime-authenticated route. Owner mutations reject
 		// runtime and host credentials before profile resolution can return 401.
 		if (c.req.param("agentId") === "self") return next();
+
 		return requireOwnerHuman(c, next);
 	})
 	.use("*", requireAuth)
@@ -79,6 +80,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}),
 		async (c) => {
 			const user = c.get("user");
+
 			const agents = await db
 				.select({
 					agentId: schema.agentProfile.id,
@@ -99,6 +101,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
 				.where(and(eq(schema.agentProfile.userId, user.id), liveAgentProfileCondition()))
 				.orderBy(schema.agentProfile.createdAt);
+
 			return c.json({ agents }, 200);
 		},
 	)
@@ -133,8 +136,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				const created = await db.transaction(async (tx) => {
 					await requireAgentScopeMembership(tx, { userId: user.id, organizationId });
+
 					if (body.visibility === "public")
 						await requirePublicAgentCapacity(tx, { userId: user.id, organizationId });
+
 					const [profile] = await tx
 						.insert(schema.agentProfile)
 						.values({
@@ -151,14 +156,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							updatedAt: now,
 						})
 						.returning();
+
 					return profile;
 				});
+
 				if (!created) throw new Error("Unable to create persistent agent");
+
 				if (created.visibility === "public") void syncPublicAgentUsage(created);
 
 				return c.json(created, 201);
 			} catch (error) {
 				if (!isUniqueViolation(error)) throw error;
+
 				return c.json({ error: "username_taken", message: "Username is already taken" }, 409);
 			}
 		},
@@ -185,6 +194,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const user = c.get("user");
 			const body = c.req.valid("json");
+
 			const result = await activateEphemeralAgentRuntime({
 				headers: c.req.raw.headers,
 				agentId: body.agentId,
@@ -196,6 +206,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			});
 
 			if (!result.ok) return result.response;
+
 			return c.json(result.profile, result.created ? 201 : 200);
 		},
 	)
@@ -221,14 +232,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const user = c.get("user");
 			const { agentId, username, visibility, organizationId: requestedOrganization } = c.req.valid("json");
+
 			const organizationId =
 				requestedOrganization === undefined ? c.get("activeOrganizationId") : requestedOrganization;
+
 			if (visibility === "organization" && !organizationId)
 				return c.json(
 					{ error: "organization_required", message: "Select an organization before sharing an agent with it" },
 					400,
 				);
 			const now = new Date();
+
 			const [runtime, grants, existing] = await Promise.all([
 				db.query.agentAuth.findFirst({
 					where: { id: { eq: agentId }, userId: { eq: user.id }, status: { eq: "active" } },
@@ -244,11 +258,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			]);
 
 			if (!runtime) return c.json({ error: "Runtime not found" }, 404);
+
 			if (existing) return c.json(existing, 200);
 
 			const activeCapabilities = grants.filter(
 				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
 			);
+
 			if (
 				activeCapabilities.length !== defaultCapabilities.size ||
 				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
@@ -259,7 +275,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				const [created] = await db.transaction(async (tx) => {
 					await requireAgentScopeMembership(tx, { userId: user.id, organizationId });
+
 					if (visibility === "public") await requirePublicAgentCapacity(tx, { userId: user.id, organizationId });
+
 					const profile = await tx
 						.insert(schema.agentProfile)
 						.values({
@@ -276,25 +294,35 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							updatedAt: now,
 						})
 						.returning();
+
 					await tx
 						.update(schema.agentHost)
 						.set({ defaultCapabilities: "[]", updatedAt: now })
 						.where(eq(schema.agentHost.id, runtime.hostId));
+
 					return profile;
 				});
+
 				if (!created) throw new Error("Unable to create ephemeral agent");
+
 				if (created.visibility === "public") void syncPublicAgentUsage(created);
+
 				return c.json(created, 201);
 			} catch (error) {
 				const duplicate = isUniqueViolation(error);
+
 				if (!duplicate && !(error instanceof PublicAgentQuotaError)) throw error;
+
 				// A concurrent retry may have committed this runtime while our
 				// transaction waited on its unique constraint or public-agent quota lock.
 				const recovered = await db.query.agentProfile.findFirst({
 					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
 				});
+
 				if (recovered) return c.json(recovered, 200);
+
 				if (!duplicate) throw error;
+
 				return c.json({ error: "username_taken", message: "Username is already taken" }, 409);
 			}
 		},
@@ -316,6 +344,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("json", EphemeralAgentDenyBody),
 		async (c) => {
 			const body = c.req.valid("json");
+
 			const result = await denyEphemeralAgentRuntime({
 				headers: c.req.raw.headers,
 				agentId: body.agentId,
@@ -323,6 +352,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			});
 
 			if (!result.ok) return result.response;
+
 			return c.json({ agentId: result.agentId, status: "denied" as const }, 200);
 		},
 	)
@@ -346,9 +376,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { agentId } = c.req.valid("param");
 			const { code } = c.req.valid("query");
 			const approval = await getPendingAgentApproval({ agentId, userCode: code });
+
 			if (!approval) {
 				return c.json({ error: "approval_not_found", message: "Runtime request not found or expired" }, 404);
 			}
+
 			return c.json(approval, 200);
 		},
 	)
@@ -369,7 +401,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		(c) => {
 			const agent = c.get("agent");
 			const owner = c.get("user").username;
+
 			if (!owner) return c.json({ error: "Unauthorized" }, 401);
+
 			return c.json({ ...agent, handle: `${owner}/${agent.username}` }, 200);
 		},
 	)
@@ -392,12 +426,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const agent = c.get("agent");
 			const body = c.req.valid("json");
+
 			const [updated] = await db
 				.update(schema.agentProfile)
 				.set({ ...body, updatedAt: new Date() })
 				.where(eq(schema.agentProfile.id, agent.id))
 				.returning();
+
 			if (!updated) return c.json({ error: "Agent not found" }, 404);
+
 			return c.json(updated, 200);
 		},
 	)
@@ -419,6 +456,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const agent = c.get("agent");
 			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "public" });
+
 			return c.json(updated, 200);
 		},
 	)
@@ -440,6 +478,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const agent = c.get("agent");
 			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "private" });
+
 			return c.json(updated, 200);
 		},
 	)
@@ -515,6 +554,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const user = c.get("user");
 			const { agentId } = c.req.valid("param");
 			const body = c.req.valid("json");
+
 			const targetAgentId = AgentProfileId.safeParse(agentId).success
 				? agentId
 				: (
@@ -523,7 +563,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							columns: { id: true },
 						})
 					)?.id;
+
 			if (!targetAgentId) return c.json({ error: "agent_not_found", message: "Agent not found" }, 404);
+
 			const result = await bindPersistentAgentRuntime({
 				targetAgentId,
 				agentId: body.deviceCode,
@@ -534,6 +576,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			});
 
 			if (!result.ok) return result.response;
+
 			return c.json(result.profile, 200);
 		},
 	);

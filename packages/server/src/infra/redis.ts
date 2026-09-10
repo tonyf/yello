@@ -10,7 +10,8 @@ export function getRedisClient(): RedisClient | null {
 		const redisUrl = process.env.REDIS_URL;
 		// Resolve the constructor off the Bun global: a static `import from "bun"` breaks
 		// under vitest's node runtime, and type-only imports are erased at runtime.
-		const RedisCtor = (globalThis as { Bun?: { RedisClient?: new (url: string) => RedisClient } }).Bun?.RedisClient;
+		const RedisCtor = globalThis.Bun?.RedisClient;
+
 		if (!redisUrl || !RedisCtor) {
 			if (!redisUrl) console.warn("[redis] REDIS_URL is not set; Redis-backed features are degraded");
 			client = null;
@@ -18,6 +19,7 @@ export function getRedisClient(): RedisClient | null {
 			client = new RedisCtor(resolvePortlessUrl(redisUrl));
 		}
 	}
+
 	return client;
 }
 
@@ -25,5 +27,6 @@ export function closeRedisClient() {
 	if (client) {
 		client.close();
 	}
+
 	client = undefined;
 }

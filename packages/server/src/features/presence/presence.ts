@@ -56,8 +56,11 @@ export type PresenceLease = {
 };
 
 const DEFAULT_LEASE_TTL_SECONDS = 60;
+
 const DEFAULT_HEARTBEAT_SECONDS = 20;
+
 const DEFAULT_MAX_SESSIONS_PER_AGENT = 8;
+
 const DEFAULT_KEY_TTL_SECONDS = 5 * 60;
 
 /**

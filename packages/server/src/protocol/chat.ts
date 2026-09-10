@@ -36,6 +36,7 @@ export const CHAT_CONTROL_EVENTS = [
 ] as const;
 
 export const ChatControlEventSchema = z.compile(z.enum(CHAT_CONTROL_EVENTS));
+
 export type ChatControlEvent = z.infer<typeof ChatControlEventSchema>;
 
 export const ChatControlRecordV1Schema = z.compile(
@@ -63,20 +64,28 @@ export function parseChatStreamBlock(block: string): ChatStreamEvent | null {
 	let eventName = "";
 	let id = "";
 	const dataLines: string[] = [];
+
 	for (const line of block.split("\n")) {
 		if (line.startsWith(":")) continue;
+
 		if (line.startsWith("event:")) eventName = line.slice("event:".length).trim();
+
 		if (line.startsWith("id:")) id = line.slice("id:".length).trim();
+
 		if (line.startsWith("data:")) dataLines.push(line.slice("data:".length).trimStart());
 	}
+
 	if (eventName !== "message" || dataLines.length === 0) return null;
 	const seqNum = Number.parseInt(id, 10);
+
 	if (!Number.isSafeInteger(seqNum) || seqNum < 0) return null;
+
 	return parseChatRecord(seqNum, dataLines.join("\n"));
 }
 
 export function parseChatRecord(seqNum: number, raw: string): ChatStreamEvent {
 	let body: unknown;
+
 	try {
 		body = JSON.parse(raw);
 	} catch {
@@ -84,9 +93,11 @@ export function parseChatRecord(seqNum: number, raw: string): ChatStreamEvent {
 	}
 
 	const control = ChatControlRecordV1Schema.safeParse(body);
+
 	if (control.success) return { type: "control", seqNum, control: control.data };
 
 	const message = ChatMessageSchema.safeParse(body);
+
 	if (message.success) return { type: "message", seqNum, message: message.data };
 
 	return { type: "invalid", seqNum, raw };

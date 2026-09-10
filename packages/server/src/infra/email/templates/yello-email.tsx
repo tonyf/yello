@@ -26,6 +26,7 @@ export const emailTheme = {
 	primary: "#f5e000",
 	font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',
 };
+
 const paragraph: CSSProperties = {
 	color: emailTheme.foreground,
 	fontSize: "15px",
@@ -33,6 +34,7 @@ const paragraph: CSSProperties = {
 	margin: "0 0 16px",
 	overflowWrap: "anywhere",
 };
+
 export function EmailText({ children }: { children: ReactNode }) {
 	return (
 		<Text className="email-text" style={paragraph}>
@@ -40,6 +42,7 @@ export function EmailText({ children }: { children: ReactNode }) {
 		</Text>
 	);
 }
+
 export function EmailDetail({ children }: { children: ReactNode }) {
 	return (
 		<Text
@@ -123,7 +126,7 @@ export function YelloEmail({
 										display: image.theme === "light" ? "block" : "none",
 										margin: "0 auto",
 										border: 0,
-										...(image.theme === "dark" ? { msoHide: "all" } : {}),
+										...outlookWordmarkStyle(image.theme),
 									}}
 								/>
 							))}
@@ -222,4 +225,14 @@ export function YelloEmail({
 			</Body>
 		</Html>
 	);
+}
+
+type OutlookStyle = { msoHide?: string };
+
+function outlookWordmarkStyle(theme: string): OutlookStyle {
+	const style: OutlookStyle = {};
+
+	if (theme === "dark") style.msoHide = "all";
+
+	return style;
 }

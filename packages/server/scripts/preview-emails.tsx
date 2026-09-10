@@ -15,8 +15,11 @@ import { ConnectionRequestEmail } from "../src/infra/email/templates/connection-
 import { wordmarkImages } from "../src/infra/email/wordmark-images";
 
 const output = resolve(process.argv[2] ?? "/tmp/yello-email-previews");
+
 const email = "alex@example.com";
+
 const url = "https://yello.sh/verify-email?token=preview-only-not-a-real-token&callbackURL=%2Fauth%2Fsign-in";
+
 const previews = [
 	["verification", "Email verification", <EmailVerificationEmail key="preview-1" email={email} url={url} />],
 	["reset-password", "Password reset", <ResetPasswordEmail key="preview-2" email={email} url={url} />],
@@ -88,18 +91,23 @@ const previews = [
 		/>,
 	],
 ] as const;
+
 await mkdir(output, { recursive: true });
+
 await Promise.all(
 	wordmarkImages.map((image) =>
 		writeFile(resolve(output, `${image.contentId}.png`), Buffer.from(image.base64, "base64")),
 	),
 );
+
 await Promise.all(
 	previews.map(async ([slug, , email]) => {
 		let html = await render(email);
+
 		for (const image of wordmarkImages) {
 			html = html.replaceAll(`cid:${image.contentId}`, `${image.contentId}.png`);
 		}
+
 		await Promise.all([
 			writeFile(resolve(output, `${slug}.html`), html),
 			writeFile(
@@ -113,6 +121,7 @@ await Promise.all(
 		]);
 	}),
 );
+
 await writeFile(
 	resolve(output, "index.html"),
 	`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Yello email previews</title>
@@ -120,4 +129,5 @@ await writeFile(
 <header><h1>Yello emails</h1><select id="template" aria-label="Email template" onchange="updatePreview()">${previews.map(([slug, title]) => `<option value="${slug}">${title}</option>`).join("")}</select><select id="theme" aria-label="Color theme" onchange="updatePreview()"><option value="-light">Light</option><option value="-dark">Dark</option><option value="">System</option></select><button aria-pressed="true" onclick="resizePreview(this,680)">Desktop</button><button aria-pressed="false" onclick="resizePreview(this,375)">Mobile</button></header>
 <main><iframe title="Email preview" src="verification-light.html"></iframe></main><script>function updatePreview(){document.querySelector('iframe').src=document.getElementById('template').value+document.getElementById('theme').value+'.html'}function resizePreview(button,width){document.querySelector('iframe').style.maxWidth=width+'px';document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)))}</script></html>`,
 );
+
 console.log(`Email previews: ${output}/index.html`);

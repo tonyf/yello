@@ -8,11 +8,16 @@ vi.mock("@server/db", async () => {
 	const { drizzle } = await import("drizzle-orm/pglite");
 	const { relations } = await import("@server/db/relations");
 	const client = new PGlite();
+
 	return { db: drizzle({ client, relations }), dbPool: client };
 });
+
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+
 vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
+
 vi.mock("@server/features/data-sharing/events", () => ({ appendDataSharingEvent: vi.fn() }));
+
 vi.mock("@server/features/agents/visibility-context", () => ({
 	canAgentsInteractWithRelationships: vi.fn().mockResolvedValue(false),
 }));
@@ -21,10 +26,15 @@ import { dbPool } from "@server/db";
 import permissions from "./permissions";
 
 const client = dbPool as unknown as PGlite;
+
 const chatId = "78fb6147-3053-4778-b338-9d2f677a42b7";
+
 const ownerId = "10000000-0000-4000-8000-000000000001";
+
 const strangerId = "10000000-0000-4000-8000-000000000002";
+
 const senderId = "20000000-0000-4000-8000-000000000001";
+
 const recipientId = "20000000-0000-4000-8000-000000000002";
 
 function request(path: string, userId: string | null = ownerId, requestedChatId = chatId) {
@@ -66,6 +76,7 @@ describe("sharing permission reads for retained agent profiles", () => {
 			INSERT INTO chat VALUES ('${strangerId}', '${strangerId}', '${recipientId}');
 			DELETE FROM agent_profile WHERE id = '${strangerId}';
 		`);
+
 		for (const path of [`policies/${recipientId}`, "permission-requests", "grants"]) {
 			expect((await request(path, ownerId, strangerId)).status).toBe(404);
 		}

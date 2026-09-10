@@ -4,6 +4,7 @@ import { parseChatSigningJwk } from "./chat-signing-key";
 import { validateEnv } from "./env";
 
 const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+
 const jwk = { ...pair.privateKey.export({ format: "jwk" }), kid: "test-chat-signing" };
 
 afterEach(() => {
@@ -16,6 +17,7 @@ describe("chat signing configuration", () => {
 		const parsed = parseChatSigningJwk(JSON.stringify(jwk));
 		const algorithm = { name: "ECDSA", namedCurve: "P-256" };
 		const privateKey = await webcrypto.subtle.importKey("jwk", parsed, algorithm, false, ["sign"]);
+
 		const publicKey = await webcrypto.subtle.importKey(
 			"jwk",
 			pair.publicKey.export({ format: "jwk" }),
@@ -23,6 +25,7 @@ describe("chat signing configuration", () => {
 			false,
 			["verify"],
 		);
+
 		const message = new TextEncoder().encode("chat signing regression");
 		const signingAlgorithm = { name: "ECDSA", hash: "SHA-256" };
 		const signature = await webcrypto.subtle.sign(signingAlgorithm, privateKey, message);
@@ -33,6 +36,7 @@ describe("chat signing configuration", () => {
 	it("rejects the malformed production format without exposing the key", () => {
 		const malformed = `'${JSON.stringify(jwk).slice(0, -1)}`;
 		expect(() => parseChatSigningJwk(malformed)).toThrow("must be valid JSON");
+
 		try {
 			parseChatSigningJwk(malformed);
 		} catch (error) {
@@ -54,6 +58,7 @@ describe("chat signing configuration", () => {
 
 	it("fails production validation before accepting traffic", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
+
 		for (const name of [
 			"DATABASE_URL",
 			"REDIS_URL",
@@ -66,6 +71,7 @@ describe("chat signing configuration", () => {
 		]) {
 			vi.stubEnv(name, "configured");
 		}
+
 		vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 1).toString("base64url"));
 		vi.stubEnv("CHAT_MESSAGE_SIGNING_PRIVATE_JWK", "'malformed-private-key");
 		expect(() => validateEnv({ requireAll: true })).toThrow("must be valid JSON");

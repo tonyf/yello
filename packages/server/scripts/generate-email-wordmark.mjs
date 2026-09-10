@@ -9,15 +9,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Wordmark } from "../../web/src/components/wordmark.tsx";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
+
 const browser = await chromium.launch({
 	executablePath: process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 	headless: true,
 });
+
 try {
 	const page = await browser.newPage({ deviceScaleFactor: 3 });
 	const css = await readFile(new URL("../../web/src/styles.css", import.meta.url), "utf8");
 	const wordmarkStyles = css.match(/\.yello-wordmark[^{}]*\{[^}]*\}/g).join("\n");
 	const images = [];
+
 	for (const [theme, foreground] of [
 		["light", "#24221e"],
 		["dark", "#f0eee8"],
@@ -37,6 +40,7 @@ html { font-size: 16px; } body { margin: 0; }
 			base64: png.toString("base64"),
 		});
 	}
+
 	await writeFile(
 		new URL("../src/infra/email/wordmark-images.ts", import.meta.url),
 		`// Generated from the web Wordmark. Run scripts/generate-email-wordmark.mjs to refresh.\nexport const wordmarkImages = ${JSON.stringify(images, null, "\t")} as const;\n`,

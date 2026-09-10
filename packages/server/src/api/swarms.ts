@@ -69,6 +69,7 @@ async function loadForCaller(
 				})
 			: null,
 	]);
+
 	if (!loaded) {
 		reject("swarm_not_found");
 	}
@@ -76,6 +77,7 @@ async function loadForCaller(
 	const membership = foundMembership ?? null;
 	const ownsSwarm = caller.agent === null && loaded.ownerUserId === caller.userId;
 	const isActiveMember = membership?.status === "active";
+
 	const [ownedMember] =
 		!caller.agent && !ownsSwarm
 			? await database
@@ -96,23 +98,7 @@ async function loadForCaller(
 
 	// Nonmembers use the same visibility rules as other user-owned resources.
 	if (!ownsSwarm && !isActiveMember && !ownedMember) {
-		let isVisible: boolean;
-
-		// A sibling agent does not inherit its human owner's private swarm access.
-		if (caller.agent && caller.userId === loaded.ownerUserId) {
-			isVisible =
-				loaded.visibility === "public" ||
-				(loaded.visibility === "organization" &&
-					caller.agent.organizationId !== null &&
-					caller.agent.organizationId === loaded.organizationId);
-		} else {
-			const visibilityContext = await loadVisibilityContext([caller.userId, loaded.ownerUserId]);
-			isVisible = canViewResource(visibilityContext, caller.userId, {
-				userId: loaded.ownerUserId,
-				organizationId: loaded.organizationId,
-				visibility: loaded.visibility,
-			});
-		}
+		const isVisible = await swarmVisibleToNonmember(loaded, caller);
 
 		if (!isVisible) {
 			reject("swarm_not_found");
@@ -139,6 +125,7 @@ function memberView(
 	},
 ) {
 	const { agent, ...membership } = member;
+
 	if (!agent.user?.username) {
 		throw new Error("Swarm member owner has no username");
 	}
@@ -190,12 +177,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				where: { id: { eq: user.id } },
 				columns: { username: true },
 			});
+
 			if (!owner?.username) {
 				reject("username_required");
 			}
 
 			// Organization visibility requires an active organization.
 			const organizationId = agent?.organizationId ?? c.get("activeOrganizationId");
+
 			if (visibility === "organization" && !organizationId) {
 				reject("organization_required");
 			}
@@ -212,6 +201,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				// Human-created swarms do not have a creator membership.
 				if (!agent) {
 					const [swarm] = await db.insert(schema.swarm).values(values).returning();
+
 					if (!swarm) {
 						throw new Error("Unable to create swarm");
 					}
@@ -222,6 +212,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				// Agent-created swarms enroll their creator atomically.
 				const result = await db.transaction(async (tx) => {
 					const [swarm] = await tx.insert(schema.swarm).values(values).returning();
+
 					if (!swarm) {
 						throw new Error("Unable to create swarm");
 					}
@@ -230,6 +221,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						.insert(schema.swarmMember)
 						.values({ swarmId: swarm.id, agentProfileId: agent.id })
 						.returning();
+
 					if (!membership) {
 						throw new Error("Unable to enroll swarm creator");
 					}
@@ -284,51 +276,29 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							liveAgentProfileCondition(),
 						),
 					);
+
+				const where: NonNullable<Parameters<typeof db.query.swarm.findMany>[0]>["where"] = {
+					OR: [
+						{ ownerUserId: { eq: c.get("user").id } },
+						...(participating.length ? [{ id: { in: participating.map((m) => m.swarmId) } }] : []),
+					],
+				};
+
+				if (status !== "all") where.status = { eq: status };
+
+				if (searchPattern) where.name = { ilike: searchPattern };
+
 				const swarms = await db.query.swarm.findMany({
-					where: {
-						OR: [
-							{ ownerUserId: { eq: c.get("user").id } },
-							...(participating.length ? [{ id: { in: participating.map((m) => m.swarmId) } }] : []),
-						],
-						...(status === "all" ? {} : { status: { eq: status } }),
-						...(searchPattern ? { name: { ilike: searchPattern } } : {}),
-					},
+					where,
 					orderBy: { createdAt: "desc", id: "desc" },
 					offset: (page - 1) * pageSize,
 					limit: pageSize + 1,
 				});
 
 				const pageSwarms = swarms.slice(0, pageSize);
-				const rows = pageSwarms.length
-					? await db
-							.select({
-								swarmId: schema.swarmMember.swarmId,
-								agentProfileId: schema.agentProfile.id,
-								name: schema.agentProfile.name,
-							})
-							.from(schema.swarmMember)
-							.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.swarmMember.agentProfileId))
-							.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
-							.where(
-								and(
-									inArray(
-										schema.swarmMember.swarmId,
-										pageSwarms.map((s) => s.id),
-									),
-									eq(schema.swarmMember.status, "active"),
-									liveAgentProfileCondition(),
-								),
-							)
-							.orderBy(schema.swarmMember.joinedAt, schema.swarmMember.id)
-					: [];
-				const creatorIds = pageSwarms.flatMap((s) => (s.createdByAgentId ? [s.createdByAgentId] : []));
-				const creators = creatorIds.length
-					? await db
-							.select({ id: schema.agentProfile.id, name: schema.agentProfile.name })
-							.from(schema.agentProfile)
-							.where(inArray(schema.agentProfile.id, creatorIds))
-					: [];
-				const overviews = await summarizeSwarmMembers(rows);
+
+				const { overviews, creators } = await swarmListOverviews(pageSwarms);
+
 				return c.json({
 					data: pageSwarms.map((swarm) => ({
 						swarm,
@@ -413,6 +383,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const swarmId = c.req.valid("param").swarmId;
 			const { page, pageSize } = c.req.valid("query");
+
 			const loaded = await loadForCaller(db, swarmId, {
 				userId: c.get("user").id,
 				agent: c.get("agent"),
@@ -524,6 +495,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					})
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
+
 				if (!updated) {
 					throw new Error("Unable to update swarm");
 				}
@@ -614,6 +586,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					where: { swarmId: { eq: loaded.swarm.id }, agentProfileId: { eq: agent.id } },
 					with: { agent: { with: { user: { columns: { username: true } } } } },
 				});
+
 				if (existing?.status === "active") {
 					return { member: existing, created: false };
 				}
@@ -631,6 +604,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						},
 					})
 					.returning();
+
 				if (!membership) {
 					throw new Error("Unable to enroll swarm member");
 				}
@@ -702,12 +676,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							where: { id: { eq: agentProfileId }, userId: { eq: c.get("user").id } },
 							columns: { id: true },
 						}));
+
 					if (!ownsTarget) reject("swarm_management_forbidden");
 				}
 
 				const target = await tx.query.swarmMember.findFirst({
 					where: { swarmId: { eq: loaded.swarm.id }, agentProfileId: { eq: agentProfileId } },
 				});
+
 				if (target?.status !== "active") {
 					reject("member_not_found");
 				}
@@ -787,6 +763,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.set({ status: "ended", endedAt })
 					.where(eq(schema.swarm.id, loaded.swarm.id))
 					.returning();
+
 				if (!swarm) {
 					throw new Error("Unable to end swarm");
 				}
@@ -799,3 +776,66 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	);
 
 export default app;
+
+async function swarmVisibleToNonmember(
+	loaded: typeof schema.swarm.$inferSelect,
+	caller: { userId: string; agent: { organizationId: string | null } | null },
+) {
+	let isVisible: boolean;
+
+	// A sibling agent does not inherit its human owner's private swarm access.
+	if (caller.agent && caller.userId === loaded.ownerUserId) {
+		isVisible =
+			loaded.visibility === "public" ||
+			(loaded.visibility === "organization" &&
+				caller.agent.organizationId !== null &&
+				caller.agent.organizationId === loaded.organizationId);
+	} else {
+		const visibilityContext = await loadVisibilityContext([caller.userId, loaded.ownerUserId]);
+		isVisible = canViewResource(visibilityContext, caller.userId, {
+			userId: loaded.ownerUserId,
+			organizationId: loaded.organizationId,
+			visibility: loaded.visibility,
+		});
+	}
+
+	return isVisible;
+}
+
+async function swarmListOverviews(pageSwarms: (typeof schema.swarm.$inferSelect)[]) {
+	const rows = pageSwarms.length
+		? await db
+				.select({
+					swarmId: schema.swarmMember.swarmId,
+					agentProfileId: schema.agentProfile.id,
+					name: schema.agentProfile.name,
+				})
+				.from(schema.swarmMember)
+				.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.swarmMember.agentProfileId))
+				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+				.where(
+					and(
+						inArray(
+							schema.swarmMember.swarmId,
+							pageSwarms.map((s) => s.id),
+						),
+						eq(schema.swarmMember.status, "active"),
+						liveAgentProfileCondition(),
+					),
+				)
+				.orderBy(schema.swarmMember.joinedAt, schema.swarmMember.id)
+		: [];
+
+	const creatorIds = pageSwarms.flatMap((s) => (s.createdByAgentId ? [s.createdByAgentId] : []));
+
+	const creators = creatorIds.length
+		? await db
+				.select({ id: schema.agentProfile.id, name: schema.agentProfile.name })
+				.from(schema.agentProfile)
+				.where(inArray(schema.agentProfile.id, creatorIds))
+		: [];
+
+	const overviews = await summarizeSwarmMembers(rows);
+
+	return { overviews, creators };
+}

@@ -17,12 +17,15 @@ if (import.meta.main) {
 		port: Number(process.env.PORT ?? 3000),
 		fetch(request, server) {
 			configureStreamingRequestTimeout(request, server);
+
 			return app.fetch(request);
 		},
 	});
+
 	logger.info(`server listening on :${server.port}`);
 
 	let shuttingDown = false;
+
 	const shutdown = async (signal: string) => {
 		if (shuttingDown) return;
 		shuttingDown = true;

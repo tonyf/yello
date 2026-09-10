@@ -2,27 +2,29 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { AvatarValidationError } from "@server/features/avatars/image";
 import { deleteManagedAvatar, removeAvatar, replaceAvatar } from "@server/features/avatars/service";
-import type { BetterAuthPlugin } from "better-auth";
+import type { AuthContext, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, createAuthMiddleware, sessionMiddleware } from "better-auth/api";
 import { and, eq, isNull } from "drizzle-orm";
 import * as z from "zod";
 
 const uploadBody = z.object({ image: z.file() });
+
 const deletedUserAvatars = new Map<string, Array<string | null>>();
 
 function imageMatches(previousImage: string | null) {
 	return previousImage === null ? isNull(schema.user.image) : eq(schema.user.image, previousImage);
 }
 
-function avatarError(error: unknown): never {
-	if (error instanceof AvatarValidationError) {
-		throw new APIError("BAD_REQUEST", { message: error.message });
+function avatarError(cause: unknown): never {
+	if (cause instanceof AvatarValidationError) {
+		throw new APIError("BAD_REQUEST", { message: cause.message });
 	}
-	throw error;
+
+	throw cause;
 }
 
-function requireHumanSession(context: object) {
-	if ((context as { agentSession?: unknown }).agentSession) {
+function requireHumanSession(context: AuthContext) {
+	if ("agentSession" in context && context.agentSession) {
 		throw new APIError("FORBIDDEN", { message: "Human account required" });
 	}
 }
@@ -37,11 +39,13 @@ export const avatarPlugin = () =>
 				async (ctx) => {
 					requireHumanSession(ctx.context);
 					const userId = ctx.context.session.user.id;
+
 					const [current] = await db
 						.select({ image: schema.user.image })
 						.from(schema.user)
 						.where(eq(schema.user.id, userId))
 						.limit(1);
+
 					if (!current) throw new APIError("NOT_FOUND", { message: "User not found" });
 
 					try {
@@ -54,10 +58,13 @@ export const avatarPlugin = () =>
 									.set({ image: nextImage, updatedAt: new Date() })
 									.where(and(eq(schema.user.id, userId), imageMatches(previousImage)))
 									.returning({ id: schema.user.id });
+
 								return Boolean(updated);
 							},
 						});
+
 						if (!image) throw new APIError("CONFLICT", { message: "Avatar changed; try again" });
+
 						return ctx.json({ image });
 					} catch (error) {
 						return avatarError(error);
@@ -70,12 +77,15 @@ export const avatarPlugin = () =>
 				async (ctx) => {
 					requireHumanSession(ctx.context);
 					const userId = ctx.context.session.user.id;
+
 					const [current] = await db
 						.select({ image: schema.user.image })
 						.from(schema.user)
 						.where(eq(schema.user.id, userId))
 						.limit(1);
+
 					if (!current) throw new APIError("NOT_FOUND", { message: "User not found" });
+
 					if (!current.image) return ctx.json({ success: true });
 
 					const removed = await removeAvatar({
@@ -86,10 +96,13 @@ export const avatarPlugin = () =>
 								.set({ image: null, updatedAt: new Date() })
 								.where(and(eq(schema.user.id, userId), imageMatches(previousImage)))
 								.returning({ id: schema.user.id });
+
 							return Boolean(updated);
 						},
 					});
+
 					if (!removed) throw new APIError("CONFLICT", { message: "Avatar changed; try again" });
+
 					return ctx.json({ success: true });
 				},
 			),
@@ -113,6 +126,7 @@ export async function captureDeletedUserAvatars(user: { id: string; image?: stri
 		.select({ image: schema.agentProfile.image })
 		.from(schema.agentProfile)
 		.where(eq(schema.agentProfile.userId, user.id));
+
 	deletedUserAvatars.set(user.id, [user.image ?? null, ...agents.map((agent) => agent.image)]);
 }
 

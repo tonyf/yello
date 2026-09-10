@@ -6,11 +6,13 @@ import { relations } from "./relations";
 import { authRelations } from "./schema/auth";
 
 const databaseUrl = process.env.DATABASE_URL;
+
 if (!databaseUrl) {
 	throw new Error("DATABASE_URL is required.");
 }
 
 const resolvedDatabaseUrl = resolvePortlessUrl(databaseUrl);
+
 const isProduction = process.env.NODE_ENV === "production";
 
 export const dbPool = new SQL({

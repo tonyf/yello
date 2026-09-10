@@ -37,28 +37,37 @@ export function validateEnv(options: { requireAll?: boolean } = {}) {
 		if (requireAll) {
 			throw new Error(`[env] Missing required environment variables: ${missingRequired.join(", ")}`);
 		}
+
 		console.warn(`[env] Missing environment variables (required in production): ${missingRequired.join(", ")}`);
 	}
 
-	if (process.env.SECRETS_ENCRYPTION_KEY) {
-		try {
-			decodeSecretEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY);
-		} catch (error) {
-			if (requireAll) throw error;
-			console.warn(`[env] Invalid SECRETS_ENCRYPTION_KEY: ${(error as Error).message}`);
-		}
-	}
+	validateEncryptionKey(requireAll);
 
 	validateChatSigningKey(requireAll);
 }
 
 function validateChatSigningKey(requireAll: boolean) {
 	const raw = process.env.CHAT_MESSAGE_SIGNING_PRIVATE_JWK;
+
 	if (!raw) return;
+
 	try {
 		parseChatSigningJwk(raw);
 	} catch (error) {
 		if (requireAll) throw error;
-		console.warn(`[env] ${(error as Error).message}`);
+		console.warn(`[env] ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+function validateEncryptionKey(requireAll: boolean) {
+	if (process.env.SECRETS_ENCRYPTION_KEY) {
+		try {
+			decodeSecretEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY);
+		} catch (error) {
+			if (requireAll) throw error;
+			console.warn(
+				`[env] Invalid SECRETS_ENCRYPTION_KEY: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 	}
 }

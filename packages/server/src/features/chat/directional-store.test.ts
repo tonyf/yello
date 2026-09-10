@@ -12,17 +12,22 @@ import { createDirectionalStreams, DirectionalStore } from "./directional-store"
 
 function memoryBasin() {
 	const streams = new Map<string, { records: ReadRecord[]; fence?: string; trimmed: number }>();
+
 	const state = (name: string) => {
 		let s = streams.get(name);
+
 		if (!s) {
 			s = { records: [], trimmed: 0 };
 			streams.set(name, s);
 		}
+
 		return s;
 	};
+
 	const basin = {
 		stream(name: string) {
 			const s = state(name);
+
 			return {
 				checkTail: async () => ({ tail: { seqNum: s.records.length, timestamp: new Date() } }),
 				read: async (input: { start: { from: { seqNum: number } }; stop: { limits: { count: number } } }) => ({
@@ -33,8 +38,10 @@ function memoryBasin() {
 				}),
 				append: async (input: AppendInput) => {
 					if (input.matchSeqNum !== s.records.length) throw new Error("position_mismatch");
+
 					if (input.fencingToken !== undefined && input.fencingToken !== s.fence) throw new Error("fenced");
 					const start = s.records.length;
+
 					for (const r of input.records) {
 						if (r.headers?.some(([k, v]) => k === "" && v === "fence")) s.fence = String(r.body);
 						s.records.push({
@@ -44,21 +51,27 @@ function memoryBasin() {
 							timestamp: new Date(r.timestamp ?? 0),
 						});
 					}
+
 					return { start: { seqNum: start }, end: { seqNum: s.records.length } };
 				},
 			};
 		},
 	} as unknown as S2Basin;
+
 	return { basin, state };
 }
+
 const chatId = crypto.randomUUID(),
 	a = crypto.randomUUID(),
 	b = crypto.randomUUID();
+
 function setup() {
 	const memory = memoryBasin(),
 		layout = newDirectionalLayout(chatId, a, b),
 		store = new DirectionalStore(memory.basin, chatId, layout);
+
 	for (const d of layout.directions) memory.state(d.streamId).fence = "owner";
+
 	const message = (agentId: string, content: string): DirectionalRecord => ({
 		v: 2,
 		type: "chat.message",
@@ -76,6 +89,7 @@ function setup() {
 			signature: { kid: "test", alg: "ES256", value: "sig", createdAt: new Date().toISOString() },
 		},
 	});
+
 	const receipt = (nextPosition: string): Receipt => ({
 		v: 2,
 		type: "chat.receipt",
@@ -88,8 +102,10 @@ function setup() {
 		nextPosition,
 		batchId: "batch",
 	});
+
 	return { ...memory, store, layout, message, receipt, a, b, chatId };
 }
+
 describe("directional S2 storage", () => {
 	it("lets peers append independently and fences only the replaced direction", async () => {
 		const { store, state, a, b, message } = setup();
@@ -159,6 +175,7 @@ it("captures the peer tail after the own snapshot to preserve receipt causality"
 			await store.append(store.direction(b), "0", "owner", [message(b, "new")]);
 			await store.append(store.direction(a), "0", "owner", [receipt("1")]);
 		}
+
 		return tail(direction);
 	});
 	expect((await store.inspect(a)).receipt?.nextPosition).toBe("1");
@@ -166,6 +183,7 @@ it("captures the peer tail after the own snapshot to preserve receipt causality"
 
 it("loads bounded newest history pages without gaps or including later appends", async () => {
 	const { store, a, b, message } = setup();
+
 	for (const agent of [a, b])
 		for (let i = 0; i < 8; i++)
 			await store.append(store.direction(agent), String(i), "owner", [message(agent, String(i))]);
@@ -174,10 +192,12 @@ it("loads bounded newest history pages without gaps or including later appends",
 	expect(page.hasMore).toBe(true);
 	await store.append(store.direction(a), "8", "owner", [message(a, "later")]);
 	const entries = [...page.data];
+
 	while (page.hasMore) {
 		page = await store.historyBefore(3, null, page.cursor);
 		entries.push(...page.data);
 	}
+
 	expect(entries).toHaveLength(16);
 	expect(new Set(entries.map((r) => r.direction.agentId + r.position)).size).toBe(16);
 	expect(entries.some((r) => r.record?.type === "chat.message" && r.record.message.content === "later")).toBe(false);
@@ -188,6 +208,7 @@ it("cleans up a committed stream whose creation response was lost and its delaye
 	const deleted: string[] = [];
 	const created = new Set<string>();
 	const failure = new Error("create failed");
+
 	const basin = {
 		streams: {
 			create: async ({ stream }: { stream: string }) => {
@@ -195,6 +216,7 @@ it("cleans up a committed stream whose creation response was lost and its delaye
 					created.add(stream);
 					throw failure;
 				}
+
 				await Promise.resolve();
 				created.add(stream);
 			},
@@ -204,6 +226,7 @@ it("cleans up a committed stream whose creation response was lost and its delaye
 			},
 		},
 	} as unknown as S2Basin;
+
 	await expect(createDirectionalStreams(basin, layout)).rejects.toBe(failure);
 	expect(new Set(deleted)).toEqual(new Set(layout.directions.map((d) => d.streamId)));
 	expect(created.size).toBe(0);
@@ -241,6 +264,7 @@ it("indexes activity incrementally across history requests without replaying an 
 	const f = setup();
 	const own = f.store.direction(a);
 	await f.store.append(f.store.direction(b), "0", "owner", [f.message(b, "peer")]);
+
 	for (let start = 0; start < 1200; start += 600)
 		await f.store.append(
 			own,
@@ -250,14 +274,17 @@ it("indexes activity incrementally across history requests without replaying an 
 		);
 	await f.store.append(own, "1200", "owner", [f.receipt("1")]);
 	const persisted = new Map<string, string>();
+
 	const backend = () =>
 		({
 			get: async (key: string) => persisted.get(key) ?? null,
 			set: async (key: string, value: string) => {
 				persisted.set(key, value);
+
 				return "OK";
 			},
 		}) as unknown as ReturnType<typeof getRedisClient>;
+
 	const initial = new DirectionalStore(f.basin, f.chatId, f.layout, new DirectionalActivityIndex(backend));
 	const first = await initial.activity(a);
 	expect(first).toMatchObject({ tail: "1201", latestMessagePosition: "1200", receipt: { nextPosition: "1" } });
@@ -294,6 +321,7 @@ it("skips indexed receipt-only directions while paginating recent messages", asy
 		"owner",
 		Array.from({ length: 130 }, () => f.message(b, "incoming")),
 	);
+
 	for (let start = 0; start < 5000; start += 1000)
 		await f.store.append(
 			f.store.direction(a),

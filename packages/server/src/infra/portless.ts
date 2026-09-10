@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
-type PortlessRoute = {
-	hostname: string;
-	port: number;
-};
+const portlessRouteSchema = z.object({ hostname: z.string(), port: z.number().int().positive() });
+
+type PortlessRoute = z.infer<typeof portlessRouteSchema>;
 
 function getRoutesPath() {
 	return join(process.env.PORTLESS_STATE_DIR || join(homedir(), ".portless"), "routes.json");
@@ -14,23 +14,23 @@ function getRoutesPath() {
 
 function readRoutes(): PortlessRoute[] {
 	const routesPath = getRoutesPath();
+
 	if (!existsSync(routesPath)) {
 		return [];
 	}
 
 	try {
 		const parsed = JSON.parse(readFileSync(routesPath, "utf8"));
+
 		if (!Array.isArray(parsed)) {
 			return [];
 		}
 
-		return parsed.filter(
-			(route): route is PortlessRoute =>
-				typeof route?.hostname === "string" &&
-				typeof route?.port === "number" &&
-				Number.isInteger(route.port) &&
-				route.port > 0,
-		);
+		return parsed.flatMap((route) => {
+			const result = portlessRouteSchema.safeParse(route);
+
+			return result.success ? [result.data] : [];
+		});
 	} catch {
 		return [];
 	}
@@ -44,10 +44,13 @@ function readRoutes(): PortlessRoute[] {
  */
 function getEffectiveHostname(hostname: string) {
 	const baseName = hostname.split(".").slice(0, -1).join(".");
+
 	if (!baseName) return null;
 
 	const url = getPortlessPublicUrl(baseName);
+
 	if (!url) return null;
+
 	try {
 		return new URL(url).hostname;
 	} catch {
@@ -57,6 +60,7 @@ function getEffectiveHostname(hostname: string) {
 
 export function resolvePortlessUrl(rawUrl: string) {
 	let url: URL;
+
 	try {
 		url = new URL(rawUrl);
 	} catch {
@@ -65,20 +69,24 @@ export function resolvePortlessUrl(rawUrl: string) {
 
 	const routes = readRoutes();
 	const effectiveHostname = getEffectiveHostname(url.hostname);
+
 	const route =
 		routes.find((candidate) => candidate.hostname === effectiveHostname) ??
 		routes.find((candidate) => candidate.hostname === url.hostname);
+
 	if (!route) {
 		return rawUrl;
 	}
 
 	url.hostname = "127.0.0.1";
 	url.port = String(route.port);
+
 	return url.toString();
 }
 
 function isDevRuntime() {
 	const env = process.env.NODE_ENV;
+
 	return env === undefined || env === "development";
 }
 
@@ -87,20 +95,25 @@ const portlessUrlCache = new Map<string, string | null>();
 /** Public proxy URL for a Portless app (`portless get <name>`); dev-only, cached, null on failure. */
 function getPortlessPublicUrl(name: string) {
 	if (!isDevRuntime()) return null;
+
 	if (portlessUrlCache.has(name)) return portlessUrlCache.get(name) ?? null;
 
 	let url: string | null = null;
+
 	try {
 		const output = execFileSync("portless", ["get", name], {
 			encoding: "utf-8",
 			stdio: ["ignore", "pipe", "ignore"],
 			timeout: 3_000,
 		}).trim();
+
 		if (output) url = output;
 	} catch {
 		/* portless unavailable */
 	}
+
 	portlessUrlCache.set(name, url);
+
 	return url;
 }
 

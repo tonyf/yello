@@ -8,24 +8,32 @@ const mocks = vi.hoisted(() => ({
 	portal: vi.fn(),
 	seats: vi.fn(),
 }));
+
 vi.mock("better-auth/api", async (original) => ({
 	...(await original<typeof import("better-auth/api")>()),
 	getSessionFromCtx: mocks.session,
 }));
+
 vi.mock("@server/db", () => {
 	const tx = { query: { member: { findFirst: mocks.member } } };
+
 	return { db: { ...tx, transaction: (fn: (tx: unknown) => unknown) => fn(tx) } };
 });
+
 vi.mock("@server/features/billing", () => ({
 	autumn: { billing: { attach: mocks.purchase, update: mocks.update, openCustomerPortal: mocks.portal } },
 }));
+
 vi.mock("@server/features/organization-seats", () => ({ requireSeatPurchase: mocks.seats }));
 
 import { billingPlugin } from "./billing-plugin";
 
 const endpoints = billingPlugin().endpoints;
+
 const body = { planId: "org" as const, featureQuantities: [{ featureId: "seats" as const, quantity: 3 }] };
+
 const context = {} as never;
+
 beforeEach(() => {
 	vi.resetAllMocks();
 	mocks.session.mockResolvedValue({ user: { id: "user-1" }, session: { activeOrganizationId: "org-1" } });
@@ -33,6 +41,7 @@ beforeEach(() => {
 	mocks.purchase.mockResolvedValue({ checkoutUrl: null });
 	mocks.update.mockResolvedValue({ checkoutUrl: null });
 });
+
 describe("authorized seat purchases", () => {
 	it.each(["attach", "updateSubscription"] as const)(
 		"checks the member count before %s and derives customer from session",

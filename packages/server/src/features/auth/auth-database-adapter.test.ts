@@ -12,11 +12,15 @@ vi.mock("@better-auth/drizzle-adapter/relations-v2", () => ({
 }));
 
 vi.mock("@server/db", () => ({ db: mocks.db }));
+
 vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
+
 vi.mock("@server/features/billing", () => ({ autumn: { check: vi.fn() } }));
+
 vi.mock("@server/features/organization-billing", () => ({
 	organizationCreationAccess: mocks.organizationCreationAccess,
 }));
+
 vi.mock("@server/infra/email", () => ({
 	sendChangeEmailConfirmationEmail: vi.fn(),
 	sendDeleteAccountVerificationEmail: vi.fn(),
@@ -27,9 +31,13 @@ vi.mock("@server/infra/email", () => ({
 	sendResetPasswordEmail: vi.fn(),
 	sendVerificationEmail: vi.fn(),
 }));
+
 vi.mock("@server/infra/portless", () => ({ getWebUrl: () => "http://localhost:3000" }));
+
 vi.mock("autumn-js/better-auth", () => ({ autumn: vi.fn(() => ({ id: "autumn", endpoints: {} })) }));
+
 vi.mock("better-auth", () => ({ betterAuth: mocks.betterAuth }));
+
 vi.mock("better-auth/plugins", () => ({
 	admin: vi.fn(() => ({ id: "admin" })),
 	bearer: vi.fn(() => ({ id: "bearer" })),
@@ -37,10 +45,13 @@ vi.mock("better-auth/plugins", () => ({
 	organization: vi.fn(() => ({ id: "organization" })),
 	username: vi.fn(() => ({ id: "username" })),
 }));
+
 vi.mock("better-auth/plugins/device-authorization", () => ({
 	deviceAuthorization: vi.fn(() => ({ id: "device-authorization" })),
 }));
+
 vi.mock("./agents", () => ({ agentAuthPlugin: [] }));
+
 vi.mock("./avatar", () => ({
 	avatarPlugin: vi.fn(() => ({ id: "avatar" })),
 	captureDeletedUserAvatars: vi.fn(),
@@ -57,9 +68,11 @@ describe("Better Auth database adapter", () => {
 			allowed,
 			requiredPlanId: "org",
 		});
+
 		const options = vi.mocked(organization).mock.calls[0]?.[0] as {
 			allowUserToCreateOrganization: (user: { id: string; name: string; email: string }) => Promise<boolean>;
 		};
+
 		const user = { id: "personal-owner", name: "Owner", email: "owner@example.test" };
 		expect(await options.allowUserToCreateOrganization(user)).toBe(allowed);
 		expect(mocks.organizationCreationAccess).toHaveBeenLastCalledWith(user);
@@ -83,11 +96,14 @@ describe("Better Auth database adapter", () => {
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
 			advanced?: { database?: { generateId?: unknown } };
 		};
+
 		const generateId = options.advanced?.database?.generateId;
 		expect(generateId).toBeTypeOf("function");
+
 		if (typeof generateId !== "function") {
 			throw new TypeError("Better Auth generateId must be a function");
 		}
+
 		expect(generateId({ model: "user" })).toMatch(
 			/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
 		);
@@ -97,6 +113,7 @@ describe("Better Auth database adapter", () => {
 			options: options as never,
 			supportsUUIDs: true,
 		})({ customModelName: "agentHost", forceAllowId: true });
+
 		const thumbprint = "u7HlG-gV0x5D64uJX1BLhAmTjUq8omGqFSmCxT24CzE";
 
 		expect(hostIdField.transform.input(thumbprint)).toBe(thumbprint);
@@ -109,30 +126,36 @@ describe("Better Auth database adapter", () => {
 
 		expect(bearer).toHaveBeenCalledOnce();
 		expect(deviceAuthorization).toHaveBeenCalledOnce();
+
 		const options = vi.mocked(deviceAuthorization).mock.calls[0]?.[0] as {
 			validateClient?: (clientId: string) => boolean | Promise<boolean>;
 		};
+
 		expect(await options.validateClient?.("yello-cli")).toBe(true);
 		expect(await options.validateClient?.("unknown-client")).toBe(false);
 	});
 
 	it("allows credential-only accounts before profile onboarding", async () => {
 		await import("./auth");
+
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
 			databaseHooks?: { user?: { create?: { before?: unknown } } };
 			emailAndPassword?: { requireEmailVerification?: boolean };
 		};
+
 		expect(options.databaseHooks?.user?.create?.before).toBeUndefined();
 		expect(options.emailAndPassword?.requireEmailVerification).toBe(true);
 	});
 	it("replaces the default verification callback with sign-in", async () => {
 		await import("./auth");
 		const { sendVerificationEmail } = await import("@server/infra/email");
+
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
 			emailVerification: {
 				sendVerificationEmail: (input: { user: { email: string }; url: string }) => Promise<void>;
 			};
 		};
+
 		await options.emailVerification.sendVerificationEmail({
 			user: { email: "example@example.com" },
 			url: "http://localhost:3000/api/auth/verify-email?token=test-token&callbackURL=%2F",

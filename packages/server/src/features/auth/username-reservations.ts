@@ -3,13 +3,16 @@ import { handleRegistry, organization, user } from "@server/db/schema";
 import { normalizeUsername, Username } from "@server/protocol/username";
 import { eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
 import type { Reservation } from "./username-reservation-store";
 import * as store from "./username-reservation-store";
 
 export { RESERVATION_SECONDS, type Reservation } from "./username-reservation-store";
+
 export const RESERVATION_COOKIE = "yello_username_reservation";
 
 type OwnedReservation = Reservation & { token: string };
+
 type UsernameClaim = {
 	username: string;
 	lockToken: string;
@@ -32,7 +35,9 @@ export async function handleExists(username: string): Promise<boolean> {
 
 export async function usernameAvailable(username: string): Promise<boolean> {
 	const handle = normalizeUsername(username);
+
 	if (await store.isHandleLocked(handle)) return false;
+
 	return !(await handleExists(handle));
 }
 
@@ -48,6 +53,7 @@ export async function reserveUsername(username: string, token: string): Promise<
 
 	// Lock first so a competing auth write cannot race the database check.
 	const acquired = await store.createReservation(reservation, token);
+
 	if (!acquired) {
 		throw new HTTPException(409, { message: "That username is no longer available. Try another." });
 	}
@@ -78,9 +84,11 @@ export async function withUsernameClaim(
 
 	try {
 		const response = await operation();
+
 		if (claim.reservation) {
 			reservationConsumed = await hasPersistedClaim(response, username, expectedUserId);
 		}
+
 		return response;
 	} finally {
 		stopRenewal();
@@ -90,18 +98,22 @@ export async function withUsernameClaim(
 
 async function beginClaim(username: string, token?: string): Promise<UsernameClaim> {
 	let reservation: OwnedReservation | null = null;
+
 	if (token) {
 		const held = await currentReservation(token);
+
 		if (!held || held.username !== username) {
 			throw new HTTPException(410, {
 				message: "Your reservation expired. Reserve your username again to continue.",
 			});
 		}
+
 		reservation = { ...held, token };
 	}
 
 	const lockToken = token ? `${token}:${crypto.randomUUID()}` : crypto.randomUUID();
 	const acquired = await store.acquireClaim(username, lockToken, token);
+
 	if (!acquired) {
 		throw new HTTPException(409, { message: "That username is currently reserved. Try another." });
 	}
@@ -114,10 +126,12 @@ async function finishClaim({ username, lockToken, reservation }: UsernameClaim, 
 		// A failed claim keeps the owner's hold, but never extends its original deadline.
 		if (reservation && !reservationConsumed && reservation.expiresAt > Date.now()) {
 			await store.restoreReservation(reservation, lockToken, reservation.token);
+
 			return;
 		}
 
 		await store.releaseHandle(username, lockToken);
+
 		if (reservation) await store.deleteReservation(reservation.token);
 	} catch {
 		// Auth may already have committed. Preserve its response and let the lock expire.
@@ -133,18 +147,22 @@ async function hasPersistedClaim(response: Response, username: string, expectedU
 		.clone()
 		.json()
 		.catch(() => null);
-	const userId = expectedUserId ?? result?.user?.id;
-	if (typeof userId !== "string") return false;
+
+	const userId = z.string().safeParse(expectedUserId ?? result?.user?.id).data;
+
+	if (userId === undefined) return false;
 
 	try {
 		const owner = await db.query.user.findFirst({
 			where: { id: { eq: userId }, username: { eq: username } },
 			columns: { id: true },
 		});
+
 		return !!owner;
 	} catch {
 		// A verification outage must not discard a committed auth response or consume the hold.
 		console.warn("[username-reservations] Claim verification failed; preserving reservation");
+
 		return false;
 	}
 }

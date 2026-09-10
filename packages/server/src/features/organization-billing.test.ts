@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ getOrCreate: vi.fn(), check: vi.fn(), warn: vi.fn() }));
+
 vi.mock("@server/features/billing", () => ({
 	autumn: { customers: { getOrCreate: mocks.getOrCreate }, check: mocks.check },
 }));
+
 vi.mock("@server/infra/logger", () => ({ logger: { warn: mocks.warn } }));
 
 import {
@@ -13,6 +15,7 @@ import {
 } from "./organization-billing";
 
 const user = { id: "personal-user", name: "Owner", email: "owner@example.test" };
+
 const granted = { customerId: user.id, allowed: true, flag: { featureId: "organization" } };
 
 describe("organization creation billing access", () => {

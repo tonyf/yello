@@ -6,6 +6,7 @@ const ConnectionInstructionsSchema = z.object({
 	mode: z.literal("review"),
 	text: z.string().max(4000),
 });
+
 export const ConnectionPolicySchema = z.object({
 	version: z.literal(1),
 	rules: z

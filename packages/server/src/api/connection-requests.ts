@@ -20,6 +20,8 @@ import {
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
+import { HTTPException } from "hono/http-exception";
+import type { z } from "zod";
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -45,9 +47,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const user = c.get("user");
 			const { direction, page, pageSize, scope, status } = c.req.valid("query");
+
 			const activeStatuses: ("pending" | "pending_send_approval")[] =
 				direction === "incoming" ? ["pending"] : ["pending_send_approval", "pending"];
+
 			const statusFilter = status ? { eq: status } : scope === "active" ? { in: activeStatuses } : undefined;
+
+			const where: NonNullable<Parameters<typeof db.query.connectionRequest.findMany>[0]>["where"] =
+				direction === "incoming" ? { toUserId: { eq: user.id } } : { fromUserId: { eq: user.id } };
+
+			if (statusFilter) where.status = statusFilter;
 
 			const rows = await db.query.connectionRequest.findMany({
 				with: {
@@ -75,16 +84,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						},
 					},
 				},
-				where:
-					direction === "incoming"
-						? {
-								toUserId: { eq: user.id },
-								...(statusFilter ? { status: statusFilter } : {}),
-							}
-						: {
-								fromUserId: { eq: user.id },
-								...(statusFilter ? { status: statusFilter } : {}),
-							},
+				where,
 				orderBy: {
 					createdAt: "desc",
 					id: "desc",
@@ -100,6 +100,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					}
 
 					const { policy: _senderPolicy, ...incomingRequest } = row;
+
 					return { ...incomingRequest, direction };
 				}),
 				pagination: {
@@ -307,22 +308,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Connection request not found" }, 404);
 			}
 
+			validateRequestAction(request, user.id, action, policy);
 			const now = new Date();
 
 			/*
 			 * Sender approves an agent-proposed request.
 			 */
 			if (action === "approve_send") {
-				if (request.fromUserId !== user.id || request.status !== "pending_send_approval") {
-					return c.json({ error: "Invalid request action" }, 400);
-				}
+				const update: SendApprovalUpdate = { sendApprovedAt: now };
+
+				if (policy !== undefined) update.policy = toJsonb(policy);
 
 				const [updated] = await db
 					.update(schema.connectionRequest)
-					.set({
-						sendApprovedAt: now,
-						...(policy !== undefined ? { policy: toJsonb(policy) } : {}),
-					})
+					.set(update)
 					.where(eq(schema.connectionRequest.id, id))
 					.returning({
 						id: schema.connectionRequest.id,
@@ -336,19 +335,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * Sender denies an agent-proposed request.
 			 */
 			if (action === "deny_send") {
-				if (request.fromUserId !== user.id || request.status !== "pending_send_approval") {
-					return c.json({ error: "Invalid request action" }, 400);
-				}
-
-				if (policy !== undefined) {
-					return c.json(
-						{
-							error: "A policy cannot be attached when denying a request",
-						},
-						400,
-					);
-				}
-
 				const [updated] = await db
 					.update(schema.connectionRequest)
 					.set({
@@ -367,19 +353,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * Recipient rejects an incoming request.
 			 */
 			if (action === "reject") {
-				if (request.toUserId !== user.id || request.status !== "pending") {
-					return c.json({ error: "Invalid request action" }, 400);
-				}
-
-				if (policy !== undefined) {
-					return c.json(
-						{
-							error: "A policy cannot be attached when rejecting a request",
-						},
-						400,
-					);
-				}
-
 				const [updated] = await db
 					.update(schema.connectionRequest)
 					.set({
@@ -401,81 +374,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * directional connection preferences are committed atomically.
 			 */
 			if (action === "accept") {
-				if (request.toUserId !== user.id || request.status !== "pending") {
-					return c.json({ error: "Invalid request action" }, 400);
-				}
-
-				const [userAId, userBId] =
-					request.fromUserId < request.toUserId
-						? [request.fromUserId, request.toUserId]
-						: [request.toUserId, request.fromUserId];
-
-				const updated = await db.transaction(async (tx) => {
-					const [accepted] = await tx
-						.update(schema.connectionRequest)
-						.set({
-							acceptedAt: now,
-						})
-						.where(and(eq(schema.connectionRequest.id, id), eq(schema.connectionRequest.status, "pending")))
-						.returning({
-							id: schema.connectionRequest.id,
-							status: schema.connectionRequest.status,
-						});
-
-					if (!accepted) {
-						tx.rollback();
-					}
-
-					await tx
-						.insert(schema.connection)
-						.values({
-							userAId,
-							userBId,
-						})
-						.onConflictDoNothing({
-							target: [schema.connection.userAId, schema.connection.userBId],
-						});
-
-					/*
-					 * Sender -> recipient policy.
-					 */
-					if (request.policy !== null) {
-						await tx
-							.insert(schema.connectionPreference)
-							.values({
-								userId: request.fromUserId,
-								peerUserId: request.toUserId,
-								policy: toJsonb(request.policy),
-							})
-							.onConflictDoUpdate({
-								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-								set: {
-									policy: toJsonb(request.policy),
-								},
-							});
-					}
-
-					/*
-					 * Recipient -> sender policy.
-					 */
-					if (policy !== undefined) {
-						await tx
-							.insert(schema.connectionPreference)
-							.values({
-								userId: request.toUserId,
-								peerUserId: request.fromUserId,
-								policy: toJsonb(policy),
-							})
-							.onConflictDoUpdate({
-								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
-								set: {
-									policy: toJsonb(policy),
-								},
-							});
-					}
-
-					return accepted;
-				});
+				const updated = await acceptConnectionRequest(request, policy, now);
 
 				return c.json(updated, 200);
 			}
@@ -528,3 +427,112 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	);
 
 export default app;
+
+type ConnectionRequest = typeof schema.connectionRequest.$inferSelect;
+
+type RequestAction = z.infer<typeof ConnectionRequestActionBody>["action"];
+
+type RequestPolicy = z.infer<typeof ConnectionRequestActionBody>["policy"];
+
+function validateRequestAction(
+	request: ConnectionRequest,
+	userId: string,
+	action: RequestAction,
+	policy: RequestPolicy,
+) {
+	const sending = action === "approve_send" || action === "deny_send";
+
+	const valid = sending
+		? request.fromUserId === userId && request.status === "pending_send_approval"
+		: request.toUserId === userId && request.status === "pending";
+
+	if (!valid)
+		throw new HTTPException(400, { res: Response.json({ error: "Invalid request action" }, { status: 400 }) });
+
+	if (policy !== undefined && (action === "deny_send" || action === "reject")) {
+		const verb = action === "deny_send" ? "denying" : "rejecting";
+		throw new HTTPException(400, {
+			res: Response.json({ error: `A policy cannot be attached when ${verb} a request` }, { status: 400 }),
+		});
+	}
+}
+
+async function acceptConnectionRequest(request: ConnectionRequest, policy: RequestPolicy, now: Date) {
+	const id = request.id;
+
+	const [userAId, userBId] =
+		request.fromUserId < request.toUserId
+			? [request.fromUserId, request.toUserId]
+			: [request.toUserId, request.fromUserId];
+
+	const updated = await db.transaction(async (tx) => {
+		const [accepted] = await tx
+			.update(schema.connectionRequest)
+			.set({
+				acceptedAt: now,
+			})
+			.where(and(eq(schema.connectionRequest.id, id), eq(schema.connectionRequest.status, "pending")))
+			.returning({
+				id: schema.connectionRequest.id,
+				status: schema.connectionRequest.status,
+			});
+
+		if (!accepted) {
+			tx.rollback();
+		}
+
+		await tx
+			.insert(schema.connection)
+			.values({
+				userAId,
+				userBId,
+			})
+			.onConflictDoNothing({
+				target: [schema.connection.userAId, schema.connection.userBId],
+			});
+
+		/*
+		 * Sender -> recipient policy.
+		 */
+		if (request.policy !== null) {
+			await tx
+				.insert(schema.connectionPreference)
+				.values({
+					userId: request.fromUserId,
+					peerUserId: request.toUserId,
+					policy: toJsonb(request.policy),
+				})
+				.onConflictDoUpdate({
+					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
+					set: {
+						policy: toJsonb(request.policy),
+					},
+				});
+		}
+
+		/*
+		 * Recipient -> sender policy.
+		 */
+		if (policy !== undefined) {
+			await tx
+				.insert(schema.connectionPreference)
+				.values({
+					userId: request.toUserId,
+					peerUserId: request.fromUserId,
+					policy: toJsonb(policy),
+				})
+				.onConflictDoUpdate({
+					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
+					set: {
+						policy: toJsonb(policy),
+					},
+				});
+		}
+
+		return accepted;
+	});
+
+	return updated;
+}
+
+type SendApprovalUpdate = { sendApprovedAt: Date; policy?: ReturnType<typeof toJsonb> };

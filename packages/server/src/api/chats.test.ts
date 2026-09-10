@@ -21,10 +21,12 @@ const mocks = vi.hoisted(() => ({
 	deleted: vi.fn(),
 	inserted: vi.fn(),
 }));
+
 const agentId = "00000000-0000-4000-8000-000000000001",
 	peerId = "00000000-0000-4000-8000-000000000002",
 	chatId = "00000000-0000-4000-8000-000000000003",
 	userId = "00000000-0000-4000-8000-000000000004";
+
 vi.mock("@server/db", () => ({
 	db: {
 		query: { chat: { findFirst: mocks.find } },
@@ -33,6 +35,7 @@ vi.mock("@server/db", () => ({
 		delete: () => ({ where: () => ({ returning: mocks.deleted }) }),
 	},
 }));
+
 vi.mock("@server/features/auth", () => ({
 	requireAuth: async (c: { set(k: string, v: unknown): void }, next: () => Promise<void>) => {
 		c.set("agent", { id: agentId });
@@ -43,11 +46,13 @@ vi.mock("@server/features/auth", () => ({
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));
+
 vi.mock("@server/infra/s2", () => {
 	const basin = {
 		stream: mocks.stream,
 		streams: { delete: mocks.remove, create: mocks.create },
 	};
+
 	return {
 		createS2Basin: () => basin,
 		useChatStore: async (c: { set(k: string, v: unknown): void }, next: () => Promise<void>) => {
@@ -56,7 +61,9 @@ vi.mock("@server/infra/s2", () => {
 		},
 	};
 });
+
 vi.mock("@server/features/agents/visibility-context", () => ({ canAgentsInteractWithRelationships: async () => true }));
+
 vi.mock("@server/features/data-sharing/enforcement", () => ({
 	EmptySanitizedMessageError: class extends Error {},
 	PermissionDeniedError: class extends Error {},
@@ -67,10 +74,12 @@ vi.mock("@server/features/data-sharing/enforcement", () => ({
 		pendingRevealDeliveries: [],
 	}),
 }));
+
 vi.mock("@server/features/data-sharing/grant-reveals", () => ({
 	persistGrantReveals: async () => {},
 	markGrantRevealsDelivered: mocks.markDelivered,
 }));
+
 vi.mock("@server/features/chat/chat-message", () => ({
 	hashChatMessage: () => "hash",
 	deriveClientMessageId: () => "stable",
@@ -83,8 +92,10 @@ import chatRoutes from "./chats";
 const app = new Hono().route("/", chatRoutes);
 
 let storage = newDirectionalLayout(chatId, agentId, peerId);
+
 let ownerId = crypto.randomUUID(),
 	fencingToken = crypto.randomUUID();
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.stream.mockImplementation(() => ({
@@ -122,6 +133,7 @@ beforeEach(() => {
 	}));
 	mocks.deleted.mockResolvedValue([{ id: chatId, storage }]);
 });
+
 function body() {
 	return {
 		ownerId,
@@ -132,6 +144,7 @@ function body() {
 		message: { content: "hello", clientMessageId: crypto.randomUUID() },
 	};
 }
+
 function send(input: unknown) {
 	return app.request(`/${chatId}/messages`, {
 		method: "POST",
@@ -139,13 +152,16 @@ function send(input: unknown) {
 		body: JSON.stringify(input),
 	});
 }
+
 it("requires fence authority and rejects the removed legacy send shape", async () => {
 	expect((await send({ content: "hello", clientMessageId: "old" })).status).toBe(400);
 	expect((await send({ ...body(), fencingToken: crypto.randomUUID() })).status).toBe(403);
 	expect(mocks.append).not.toHaveBeenCalled();
 });
+
 it("appends message and explicit receipt in one S2 batch without a PostgreSQL journal", async () => {
 	const input = body();
+
 	const response = await send({
 		...input,
 		receipt: {
@@ -155,6 +171,7 @@ it("appends message and explicit receipt in one S2 batch without a PostgreSQL jo
 			batchId: "batch",
 		},
 	});
+
 	expect(response.status).toBe(201);
 	expect(mocks.append).toHaveBeenCalledTimes(1);
 	const append = mocks.append.mock.calls[0]?.[0];
@@ -166,6 +183,7 @@ it("appends message and explicit receipt in one S2 batch without a PostgreSQL jo
 		"chat.receipt",
 	]);
 });
+
 it("never retries an uncertain S2 append", async () => {
 	mocks.append.mockRejectedValue(new Error("response lost"));
 	const response = await send(body());
@@ -173,19 +191,23 @@ it("never retries an uncertain S2 append", async () => {
 	expect(await response.json()).toEqual({ error: "append_requires_inspection" });
 	expect(mocks.append).toHaveBeenCalledTimes(1);
 });
+
 it("rejects stale positions without appending", async () => {
 	expect((await send({ ...body(), expectedPosition: "1" })).status).toBe(409);
 	expect(mocks.append).not.toHaveBeenCalled();
 });
+
 it("rejects numeric cursors and foreign sender filters", async () => {
 	expect((await app.request(`/${chatId}/messages?startIdx=0`)).status).toBe(400);
 	expect((await app.request(`/${chatId}/messages?fromAgentId=${crypto.randomUUID()}`)).status).toBe(403);
 });
+
 it("deletes both directional streams after deleting the chat", async () => {
 	expect((await app.request(`/${chatId}`, { method: "DELETE" })).status).toBe(200);
 	expect(mocks.remove).toHaveBeenCalledTimes(2);
 	expect(mocks.deleted.mock.invocationCallOrder[0]).toBeLessThan(mocks.remove.mock.invocationCallOrder[0] ?? 0);
 });
+
 it("hides inaccessible chats", async () => {
 	mocks.find.mockResolvedValue(undefined);
 	expect((await app.request(`/${chatId}/messages`)).status).toBe(404);
@@ -202,11 +224,13 @@ it("returns an existing chat while stream provisioning is unavailable", async ()
 	});
 	mocks.create.mockRejectedValue(new Error("stream quota exceeded"));
 	mocks.remove.mockRejectedValue(new Error("stream cleanup unavailable"));
+
 	const response = await app.request("/", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
 	});
+
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({ id: chatId });
 	expect(mocks.create).not.toHaveBeenCalled();
@@ -215,9 +239,11 @@ it("returns an existing chat while stream provisioning is unavailable", async ()
 
 it("includes a receipt that arrives while the transcript snapshot is being captured", async () => {
 	let receipt: { nextPosition: string } | null = null;
+
 	const history = vi.spyOn(DirectionalStore.prototype, "history").mockImplementation(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 1));
 		receipt = { nextPosition: "1" };
+
 		return {
 			version: 2,
 			data: [],
@@ -226,6 +252,7 @@ it("includes a receipt that arrives while the transcript snapshot is being captu
 			hasMore: false,
 		};
 	});
+
 	const inspect = vi.spyOn(DirectionalStore.prototype, "activity").mockImplementation(async function (
 		this: DirectionalStore,
 		id: string,
@@ -240,6 +267,7 @@ it("includes a receipt that arrives while the transcript snapshot is being captu
 			latestMessagePosition: "1",
 		} as Awaited<ReturnType<DirectionalStore["inspect"]>>;
 	});
+
 	try {
 		const response = await app.request(`/${chatId}/messages`);
 		expect(response.status).toBe(200);
@@ -267,11 +295,13 @@ for (const code of ["ECONNREFUSED", "23503"]) {
 		mocks.create.mockResolvedValue({});
 		mocks.remove.mockResolvedValue(undefined);
 		mocks.inserted.mockRejectedValue(Object.assign(new Error("Database insert failed"), { code }));
+
 		const response = await app.request("/", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
 		});
+
 		expect(response.status).toBe(500);
 		expect(mocks.create).toHaveBeenCalledTimes(2);
 		expect(mocks.remove).toHaveBeenCalledTimes(2);
@@ -294,26 +324,31 @@ it("preserves streams when a lost database response hides a committed chat", asy
 	mocks.find.mockResolvedValueOnce(undefined).mockResolvedValue(chat);
 	mocks.create.mockResolvedValue({});
 	mocks.inserted.mockRejectedValue(new Error("Commit response lost"));
+
 	const response = await app.request("/", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
 	});
+
 	expect(response.status).toBe(201);
 	expect(mocks.remove).not.toHaveBeenCalled();
 });
 
 it("checks owner, fence, generation, and active status without exposing credentials", async () => {
 	const proof = { ownerId, fencingToken, generation: storage.directions[0].generation };
+
 	const check = (input: unknown) =>
 		app.request(`/${chatId}/delivery/owner/check`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify(input),
 		});
+
 	const response = await check(proof);
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ active: true });
+
 	for (const field of ["ownerId", "fencingToken", "generation"])
 		expect((await check({ ...proof, [field]: crypto.randomUUID() })).status).toBe(403);
 	mocks.select.mockReturnValue({ from: () => ({ where: async () => [{ ...proof, status: "pending" }] }) });
@@ -325,11 +360,13 @@ it("rejects an oversized encoded message before the append handler", async () =>
 	const limited = new Hono().use("*", apiBodyLimit).route("/", app);
 	const input = body();
 	input.message.content = "🦊".repeat(100000);
+
 	const response = await limited.request(`/${chatId}/messages`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(input),
 	});
+
 	expect(response.status).toBe(413);
 	expect(mocks.find).not.toHaveBeenCalled();
 	expect(mocks.append).not.toHaveBeenCalled();
@@ -346,10 +383,12 @@ it("recovers reveal grants with bounded bulk queries across many messages", asyn
 				expect(query.sql).toContain('"revokedAt" is null');
 				const batch = query.params.slice(0, -3) as string[];
 				batches.push(batch);
+
 				return batch.filter((_id, i) => i % 2 === 0).map((id) => ({ id }));
 			},
 		}),
 	});
+
 	const store = {
 		chatId,
 		direction: () => storage.directions[0],
@@ -360,6 +399,7 @@ it("recovers reveal grants with bounded bulk queries across many messages", asyn
 			yield { record: null };
 		},
 	} as unknown as DirectionalStore;
+
 	await recoverConfirmedReveals(store, agentId, "1201");
 	expect(batches.map((batch) => batch.length)).toEqual([500, 500, 200]);
 	expect(batches.flat()).toEqual(ids);
@@ -374,6 +414,7 @@ it.each(["position", "tail"] as const)("returns 400 for an unsafe history cursor
 		fromAgentId: null,
 		directions: storage.directions.map((d) => ({ ...d, position: "0", tail: "0" })),
 	};
+
 	cursor.directions[0]![field] = "9007199254740993";
 	const response = await app.request(`/${chatId}/messages?cursor=${encodeURIComponent(btoa(JSON.stringify(cursor)))}`);
 	expect(response.status).toBe(400);
@@ -385,6 +426,7 @@ it.each(["tail", "read", "readSession"] as const)(
 	async (phase) => {
 		const missing = new S2Error({ message: "Stream missing", status: 404 });
 		mocks[phase].mockRejectedValue(missing);
+
 		if (phase === "read") mocks.tail.mockResolvedValue({ tail: { seqNum: 1 } });
 		const response = await app.request(`/${chatId}/messages${phase === "readSession" ? "/stream" : ""}`);
 		expect(response.status).toBe(409);
@@ -413,6 +455,7 @@ it.each(["", "&before=tail"])(
 		const selected = storage.directions[1];
 		const excluded = storage.directions[0];
 		const damagedRead = vi.fn(async () => ({ records: [] }));
+
 		const record = {
 			seqNum: 0,
 			timestamp: new Date(),
@@ -435,6 +478,7 @@ it.each(["", "&before=tail"])(
 				},
 			}),
 		};
+
 		mocks.stream.mockImplementation((id: string) => ({
 			checkTail: async () => ({ tail: { seqNum: 1 } }),
 			read: id === excluded.streamId ? damagedRead : async () => ({ records: [record] }),

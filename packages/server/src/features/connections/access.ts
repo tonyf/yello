@@ -34,11 +34,13 @@ export async function usersShareOrganization(
 ): Promise<boolean> {
 	if (userId === peerUserId) return false;
 	const peerMember = alias(schema.member, "peer_member");
+
 	const conditions = [
 		eq(schema.member.userId, userId),
 		eq(peerMember.organizationId, schema.member.organizationId),
 		eq(peerMember.userId, peerUserId),
 	];
+
 	if (organizationId) conditions.push(eq(schema.member.organizationId, organizationId));
 
 	const [sharedOrganization] = await db
@@ -60,5 +62,6 @@ export async function usersAreConnected(userId: string, peerUserId: string): Pro
 		usersHaveExplicitConnection(userId, peerUserId),
 		usersShareOrganization(userId, peerUserId),
 	]);
+
 	return explicit || implicit;
 }

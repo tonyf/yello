@@ -4,7 +4,9 @@ import { PageInfo, PaginationQueryFields } from "@server/schemas/common";
 import { z } from "zod";
 
 export const SwarmMemberStatus = z.enum(["active", "removed", "left"]);
+
 export const SwarmStatus = z.enum(["active", "ended"]);
+
 export const SwarmVisibility = AgentVisibility;
 
 export const SwarmErrorType = z.enum({
@@ -20,6 +22,7 @@ export const SwarmErrorType = z.enum({
 	SwarmNotFound: "swarm_not_found",
 	UsernameRequired: "username_required",
 });
+
 export type SwarmErrorType = z.infer<typeof SwarmErrorType>;
 
 export const SwarmErrorMessage = z.enum({

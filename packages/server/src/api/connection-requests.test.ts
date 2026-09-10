@@ -74,6 +74,7 @@ describe("connection request targets", () => {
 			image: null,
 			bio: "I build dependable tools.",
 		};
+
 		mocks.selectRows = [target];
 
 		const response = await app.request("/lookup/alice");
@@ -140,8 +141,11 @@ describe("connection request targets", () => {
 });
 
 const senderId = "00000000-0000-4000-8000-000000000001";
+
 const recipientId = "00000000-0000-4000-8000-000000000002";
+
 const privateInstructions = "Never reveal the sender's private review rubric.";
+
 const policy = {
 	version: 1 as const,
 	rules: {
@@ -150,6 +154,7 @@ const policy = {
 		},
 	},
 };
+
 const request = {
 	id: "00000000-0000-4000-8000-000000000010",
 	fromUserId: senderId,

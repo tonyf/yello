@@ -43,5 +43,6 @@ export function mergeRelationDefinitions<
 			: rightTable;
 	}
 
+	// SAFETY: The loop preserves left-only tables and overlays every right table and relation, matching the mapped type.
 	return merged as MergedRelationDefinitions<Left, Right>;
 }

@@ -11,6 +11,7 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
 import { and, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
 
 type ApproveDeviceRuntimeInput = {
 	headers: Headers;
@@ -38,21 +39,29 @@ async function responseErrorCode(response: Response): Promise<string | null> {
 		.clone()
 		.json()
 		.catch(() => null);
-	if (!body || typeof body !== "object") return null;
-	const { error, code } = body as { error?: unknown; code?: unknown };
-	if (typeof error === "string") return error;
-	return typeof code === "string" ? code : null;
+
+	const parsed = z
+		.object({
+			error: z.string().optional().catch(undefined),
+			code: z.string().optional().catch(undefined),
+		})
+		.safeParse(body);
+
+	return parsed.data?.error ?? parsed.data?.code ?? null;
 }
 
 function normalizeDeviceApprovalCode(code: string) {
 	const stripped = code.replaceAll(/[^A-Z0-9]/gi, "").toUpperCase();
+
 	if (stripped.length !== 8) return code.toUpperCase();
+
 	return `${stripped.slice(0, 4)}-${stripped.slice(4)}`;
 }
 
 async function hashDeviceApprovalCode(code: string) {
 	const normalized = normalizeDeviceApprovalCode(code);
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+
 	return Buffer.from(digest).toString("base64url");
 }
 
@@ -72,12 +81,14 @@ async function findPendingCapabilities(agentId: string) {
 		where: { agentId: { eq: agentId }, status: { eq: "pending" } },
 		columns: { capability: true },
 	});
+
 	return [...new Set(grants.map((grant) => grant.capability))];
 }
 
 /** Return only code-verified, unexpired details needed by the approval page. */
 export async function getPendingAgentApproval(input: DeviceApprovalLookup) {
 	const approval = await findDeviceApproval(input);
+
 	if (!approval?.agentId || approval.status !== "pending" || approval.expiresAt.getTime() <= Date.now()) {
 		return null;
 	}
@@ -89,6 +100,7 @@ export async function getPendingAgentApproval(input: DeviceApprovalLookup) {
 		}),
 		findPendingCapabilities(approval.agentId),
 	]);
+
 	if (!runtime) return null;
 
 	return {
@@ -111,6 +123,7 @@ export async function denyEphemeralAgentRuntime(
 	input: DeviceApprovalLookup & { headers: Headers },
 ): Promise<LifecycleResult<{ agentId: string }>> {
 	const approval = await findDeviceApproval(input);
+
 	if (!approval?.agentId || approval.status !== "pending" || approval.expiresAt.getTime() <= Date.now()) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
 	}
@@ -124,6 +137,7 @@ export async function denyEphemeralAgentRuntime(
 		},
 		asResponse: true,
 	});
+
 	if (!response.ok) return { ok: false, response };
 
 	return { ok: true, agentId: approval.agentId };
@@ -144,23 +158,24 @@ export async function approveDeviceRuntime(
 		},
 		columns: { agentId: true, status: true },
 	});
+
 	if (!approval?.agentId) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found", 404);
 	}
 
 	if (approval.status !== "approved") {
-		const response = await auth.api.approveCapability({
-			headers: input.headers,
-			body: {
-				approval_id: input.approvalId,
-				user_code: input.userCode,
-				action: "approve",
-				...(input.capabilities?.length ? { capabilities: input.capabilities } : {}),
-			},
-			asResponse: true,
-		});
+		const body: Parameters<typeof auth.api.approveCapability>[0]["body"] = {
+			approval_id: input.approvalId,
+			user_code: input.userCode,
+			action: "approve",
+		};
+
+		if (input.capabilities?.length) body.capabilities = input.capabilities;
+		const response = await auth.api.approveCapability({ headers: input.headers, body, asResponse: true });
+
 		if (!response.ok) {
 			const errorCode = await responseErrorCode(response);
+
 			if (errorCode !== AGENT_AUTH_ERROR_CODES.CAPABILITY_REQUEST_ALREADY_RESOLVED.code) {
 				return { ok: false, response };
 			}
@@ -171,6 +186,7 @@ export async function approveDeviceRuntime(
 		where: { id: { eq: approval.agentId } },
 		columns: { id: true, name: true, status: true, userId: true },
 	});
+
 	if (runtime?.status !== "active" || runtime.userId !== input.userId) {
 		return lifecycleFailure("runtime_not_active", "Approved runtime is not active for this user", 409);
 	}
@@ -188,15 +204,13 @@ export async function activateEphemeralAgentRuntime(
 	},
 ): Promise<LifecycleResult<{ created: boolean; profile: AgentProfile }>> {
 	const approval = await findDeviceApproval(input);
-	if (
-		!approval?.agentId ||
-		(approval.status !== "pending" && approval.status !== "approved") ||
-		(approval.status === "pending" && approval.expiresAt.getTime() <= Date.now())
-	) {
+
+	if (!approval?.agentId || !approvalIsUsable(approval)) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
 	}
 
 	const capabilities = approval.status === "pending" ? await findPendingCapabilities(approval.agentId) : undefined;
+
 	const approved = await approveDeviceRuntime({
 		headers: input.headers,
 		approvalId: approval.id,
@@ -204,6 +218,7 @@ export async function activateEphemeralAgentRuntime(
 		capabilities,
 		userId: input.userId,
 	});
+
 	if (!approved.ok) return approved;
 
 	const result = await db.transaction(async (tx) => {
@@ -218,6 +233,7 @@ export async function activateEphemeralAgentRuntime(
 			.from(schema.agentAuth)
 			.where(eq(schema.agentAuth.id, approved.runtime.id))
 			.for("update");
+
 		if (
 			!runtime ||
 			runtime.status !== "active" ||
@@ -226,13 +242,17 @@ export async function activateEphemeralAgentRuntime(
 		)
 			return { created: false, profile: undefined, inactive: true };
 		const existing = await tx.query.agentProfile.findFirst({ where: { agentAuthId: { eq: approved.runtime.id } } });
+
 		if (existing) return { created: false, profile: existing, inactive: false };
 		await requireAgentScopeMembership(tx, input);
+
 		if (input.isPublic) await requirePublicAgentCapacity(tx, input);
+
 		// Wall-clock expiry can pass while waiting for the provider, despite the row lock.
 		if (runtime.expiresAt && runtime.expiresAt <= new Date())
 			return { created: false, profile: undefined, inactive: true };
 		const now = new Date();
+
 		const [created] = await tx
 			.insert(schema.agentProfile)
 			.values({
@@ -250,20 +270,28 @@ export async function activateEphemeralAgentRuntime(
 			})
 			.onConflictDoNothing()
 			.returning();
+
 		return { created: Boolean(created), profile: created, inactive: false };
 	});
+
 	if (result.inactive)
 		return lifecycleFailure("runtime_not_active", "Approved runtime is not active for this user", 409);
+
 	if (result.created && result.profile) {
 		if (result.profile.visibility === "public") void syncPublicAgentUsage(result.profile);
+
 		return { ok: true, created: true, profile: result.profile };
 	}
+
 	const existing =
 		result.profile ??
 		(await db.query.agentProfile.findFirst({ where: { agentAuthId: { eq: approved.runtime.id } } }));
+
 	if (existing?.kind === "ephemeral" && existing.userId === input.userId)
 		return { ok: true, created: false, profile: existing };
+
 	if (existing) return lifecycleFailure("binding_conflict", "Runtime is already linked to another agent", 409);
+
 	return lifecycleFailure("username_taken", "Username is already taken", 409);
 }
 
@@ -296,27 +324,30 @@ export async function bindPersistentAgentRuntime(
 			userId: { eq: input.userId },
 		},
 	});
+
 	if (!target) return lifecycleFailure("agent_not_found", "Agent not found", 404);
+
 	if (target.kind !== "persistent") {
 		return lifecycleFailure("not_persistent", "Only persistent agents can be bound", 409);
 	}
 
 	const approval = await findDeviceApproval(input);
-	if (
-		!approval?.agentId ||
-		(approval.status !== "pending" && approval.status !== "approved") ||
-		(approval.status === "pending" && approval.expiresAt.getTime() <= Date.now())
-	) {
+
+	if (!approval?.agentId || !approvalIsUsable(approval)) {
 		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
 	}
+
 	// Match the durable request to the authenticated owner before approving or replacing any runtime.
 	const owner = await db.query.user.findFirst({ where: { id: { eq: input.userId } } });
+
 	if (!owner?.username || approval.bindingMessage !== persistentAgentBindingMessage(owner.username, target.username)) {
 		return lifecycleFailure("binding_target_mismatch", "Approval was requested for a different profile", 409);
 	}
 
 	const approved = await approveDeviceRuntime({ ...input, approvalId: approval.id });
+
 	if (!approved.ok) return approved;
+
 	if (target.agentAuthId === approved.runtime.id) return { ok: true, profile: target };
 
 	try {
@@ -336,17 +367,36 @@ export async function bindPersistentAgentRuntime(
 			.returning();
 
 		if (!updated) return lifecycleFailure("binding_conflict", "Agent binding changed; try again", 409);
+
 		if (target.agentAuthId) await revokePreviousRuntime(input, target.agentAuthId);
+
 		return { ok: true, profile: updated };
 	} catch (error) {
 		if (!isUniqueViolation(error)) throw error;
 
-		const current = await db.query.agentProfile.findFirst({
-			where: { id: { eq: target.id }, userId: { eq: input.userId } },
-		});
-		if (current?.agentAuthId === approved.runtime.id) {
-			return { ok: true, profile: current };
-		}
-		return lifecycleFailure("binding_conflict", "Runtime or agent binding changed; try again", 409);
+		return recoverPersistentBinding(target.id, input.userId, approved.runtime.id);
 	}
+}
+
+function approvalIsUsable(approval: NonNullable<Awaited<ReturnType<typeof findDeviceApproval>>>) {
+	return (
+		(approval.status === "pending" || approval.status === "approved") &&
+		(approval.status !== "pending" || approval.expiresAt.getTime() > Date.now())
+	);
+}
+
+async function recoverPersistentBinding(
+	targetId: string,
+	userId: string,
+	runtimeId: string,
+): Promise<LifecycleResult<{ profile: AgentProfile }>> {
+	const current = await db.query.agentProfile.findFirst({
+		where: { id: { eq: targetId }, userId: { eq: userId } },
+	});
+
+	if (current?.agentAuthId === runtimeId) {
+		return { ok: true, profile: current };
+	}
+
+	return lifecycleFailure("binding_conflict", "Runtime or agent binding changed; try again", 409);
 }

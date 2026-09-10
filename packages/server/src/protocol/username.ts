@@ -32,17 +32,18 @@ export function normalizeUsername(value: string): string {
 }
 
 /** Raw-shape check used by better-auth's username plugin pre-normalization. */
-export function isValidUsernameShape(value: string): boolean {
+export function isValidUsernameSyntax(value: string): boolean {
 	return /^[a-zA-Z0-9-]+$/.test(value);
 }
 
 export const USERNAME_MIN_LENGTH = 3;
+
 export const USERNAME_MAX_LENGTH = 32;
 
 /** Options fragment for better-auth's username() plugin, wired to this rule. */
 export const usernamePluginOptions = {
 	minUsernameLength: USERNAME_MIN_LENGTH,
 	maxUsernameLength: USERNAME_MAX_LENGTH,
-	usernameValidator: isValidUsernameShape,
+	usernameValidator: isValidUsernameSyntax,
 	usernameNormalization: normalizeUsername,
 } as const;

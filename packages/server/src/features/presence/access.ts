@@ -74,13 +74,14 @@ export async function canReadPresence(
 	}
 
 	const visibilityContext = await loadVisibilityContext([userId, ...externalTargets.map((target) => target.userId)]);
+
 	return externalTargets.every((target) => canViewResource(visibilityContext, userId, target));
 }
 
-export function presenceUnavailable(error: unknown) {
-	logger.warn("presence write unavailable", serializeError(error));
+export function presenceUnavailable(cause: unknown) {
+	logger.warn("presence write unavailable", serializeError(cause));
 
 	return {
-		error: "Presence service unavailable",
+		cause: "Presence service unavailable",
 	} as const;
 }

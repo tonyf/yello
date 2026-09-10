@@ -15,6 +15,7 @@ export const requirePresenceReadAccess = createMiddleware<
 	const { agentIds } = c.req.valid("query");
 
 	const allowed = await canReadPresence(user.id, agent?.id ?? null, agentIds, activeOrganizationId);
+
 	if (!allowed) {
 		return c.json(
 			{

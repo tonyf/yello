@@ -1,10 +1,13 @@
 import { getRedisClient } from "@server/infra/redis";
 import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
 
 export const RESERVATION_SECONDS = 300;
+
 export type Reservation = { username: string; expiresAt: number };
 
 const handleKey = (username: string) => `username-reservation:handle:${username}`;
+
 const tokenKey = (token: string) => `username-reservation:token:${token}`;
 
 // Each comparison and write must be atomic: another request can acquire an expired key.
@@ -45,16 +48,19 @@ return 0
 
 function redisClient() {
 	const redis = getRedisClient();
+
 	if (!redis) {
 		throw new HTTPException(503, {
 			message: "Username reservations are temporarily unavailable. Try again shortly.",
 		});
 	}
+
 	return redis;
 }
 
 async function evaluate(script: string, keys: string[], args: string[]) {
 	const result = await redisClient().send("EVAL", [script, String(keys.length), ...keys, ...args]);
+
 	return Number(result) === 1;
 }
 
@@ -64,14 +70,17 @@ export async function isHandleLocked(username: string) {
 
 export async function readReservation(token: string): Promise<Reservation | null> {
 	const value = await redisClient().get(tokenKey(token));
+
 	if (!value) return null;
 
-	const reservation = JSON.parse(value) as Reservation;
+	const reservation = z.object({ username: z.string(), expiresAt: z.number() }).parse(JSON.parse(value));
+
 	if (reservation.expiresAt <= Date.now()) return null;
 
 	const holder = await redisClient().get(handleKey(reservation.username));
 	// A claim retains its owner's prefix so a second tab still sees the reservation.
 	const owned = holder === token || holder?.startsWith(`${token}:`);
+
 	return owned ? reservation : null;
 }
 
@@ -99,6 +108,7 @@ export async function acquireClaim(username: string, claimToken: string, reserva
 		"EX",
 		String(RESERVATION_SECONDS),
 	]);
+
 	return result === "OK";
 }
 

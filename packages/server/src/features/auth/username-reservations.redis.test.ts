@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
 	findClaim: vi.fn(),
 	session: vi.fn(),
 }));
+
 vi.mock("@server/infra/redis", () => ({ getRedisClient: () => mocks.redis }));
+
 vi.mock("@server/db", () => ({
 	db: {
 		query: { user: { findFirst: mocks.findClaim } },
@@ -20,6 +22,7 @@ vi.mock("@server/db", () => ({
 		}),
 	},
 }));
+
 vi.mock("@server/features/auth/auth", () => ({
 	auth: { handler: (request: Request) => mocks.auth(request), api: { getSession: mocks.session } },
 }));
@@ -29,10 +32,12 @@ import { guardUsernameClaim, handleAuthRequest } from "./auth-handler";
 import { currentReservation, reserveUsername, usernameAvailable, withUsernameClaim } from "./username-reservations";
 
 const hasRedis = spawnSync("redis-server", ["--version"]).status === 0;
+
 describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 	let server: ChildProcess;
 	let directory: string;
 	let socket: string;
+
 	function send(command: string, args: string[] = []) {
 		return JSON.parse(
 			execFileSync("redis-cli", ["-s", socket, "--json", command, ...args], {
@@ -41,12 +46,14 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			}),
 		);
 	}
+
 	beforeAll(async () => {
 		directory = mkdtempSync(join(tmpdir(), "yello-reserve-"));
 		socket = join(directory, "redis.sock");
 		server = spawn("redis-server", ["--port", "0", "--unixsocket", socket, "--save", "", "--appendonly", "no"], {
 			stdio: "ignore",
 		});
+
 		for (let i = 0; i < 100; i++) {
 			try {
 				if (send("PING") === "PONG") break;
@@ -54,6 +61,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 				await new Promise((resolve) => setTimeout(resolve, 10));
 			}
 		}
+
 		mocks.redis = {
 			send: async (command: string, args: string[]) => send(command, args),
 			get: async (key: string) => send("GET", [key]),
@@ -87,6 +95,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ username: "Foo--Bar" }),
 		});
+
 		expect(response.status).toBe(201);
 		expect(await response.json()).toMatchObject({ username: "foo-bar" });
 		expect(send("GET", ["username-reservation:handle:foo--bar"])).toBeNull();
@@ -103,6 +112,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 				mocks.auth,
 			),
 		).rejects.toMatchObject({ status: 409 });
+
 		const signup = await routes.request("https://yello.test/signup", {
 			method: "POST",
 			headers: {
@@ -111,6 +121,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			},
 			body: JSON.stringify({ name: "Test", email: "test@example.com", password: "long-password" }),
 		});
+
 		expect(signup.status).toBe(200);
 		expect(await mocks.auth.mock.calls[0][0].json()).toMatchObject({ username: "foo-bar" });
 	});
@@ -120,12 +131,14 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		const { memoryAdapter } = await import("better-auth/adapters/memory");
 		const { username } = await import("better-auth/plugins");
 		const { usernamePluginOptions } = await import("@server/protocol/username");
+
 		const realAuth = betterAuth({
 			baseURL: "https://yello.test",
 			secret: "reservation-regression-test-secret-123456789",
 			database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
 			plugins: [username(usernamePluginOptions)],
 		});
+
 		const check = (handle: string) =>
 			guardUsernameClaim(
 				new Request("https://yello.test/api/auth/is-username-available", {
@@ -135,6 +148,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 				}),
 				(request) => realAuth.handler(request),
 			);
+
 		await reserveUsername("foo-bar", "owner");
 		expect(await (await check("Foo--Bar")).json()).toEqual({ available: false });
 		expect(await (await check("free-name")).json()).toEqual({ available: true });
@@ -147,22 +161,28 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		const reservation = await reserveUsername("first-name", "owner");
 		const started = Promise.withResolvers<void>();
 		const finish = Promise.withResolvers<Response>();
+
 		const claim = withUsernameClaim(
 			"first-name",
 			() => {
 				started.resolve();
+
 				return finish.promise;
 			},
 			"owner",
 		);
+
 		await started.promise;
+
 		try {
 			expect(await currentReservation("owner")).toEqual(reservation);
+
 			const response = await routes.request("https://yello.test/", {
 				method: "POST",
 				headers: { "Content-Type": "application/json", Cookie: "yello_username_reservation=owner" },
 				body: JSON.stringify({ username: "second-name" }),
 			});
+
 			expect(response.status).toBe(409);
 			expect(await response.json()).toMatchObject({ code: "ACTIVE_RESERVATION" });
 			expect(response.headers.get("Set-Cookie")).toBeNull();
@@ -172,12 +192,14 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			finish.resolve(Response.json({ error: "Try again" }, { status: 400 }));
 			await claim;
 		}
+
 		expect(await currentReservation("owner")).toEqual(reservation);
 		expect(send("PEXPIRETIME", ["username-reservation:handle:first-name"])).toBe(reservation.expiresAt);
 	});
 
 	test("organization availability checks reservations while preserving auth errors", async () => {
 		await reserveUsername("foo-bar", "owner");
+
 		const check = (slug: string) =>
 			guardUsernameClaim(
 				new Request("https://yello.test/api/auth/organization/check-slug", {
@@ -187,6 +209,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 				}),
 				mocks.auth,
 			);
+
 		mocks.auth.mockImplementation(async () => Response.json({ status: true }));
 		expect(await (await check("foo-bar")).json()).toEqual({ status: false });
 		expect(await (await check("free-org")).json()).toEqual({ status: true });
@@ -202,6 +225,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 	});
 	test("normal signup and organization claims respect reservations", async () => {
 		await reserveUsername("tonyf", "alice");
+
 		for (const [path, body] of [
 			["sign-up/email", { username: "TonyF" }],
 			["sign-up/email", { displayUsername: "TonyF" }],
@@ -216,6 +240,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 				),
 			).rejects.toMatchObject({ status: 409 });
 		}
+
 		expect(mocks.auth).not.toHaveBeenCalled();
 	});
 	test("form signup uses the same reservation guard as the real auth parser", async () => {
@@ -224,6 +249,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		const { username } = await import("better-auth/plugins");
 		const { usernamePluginOptions } = await import("@server/protocol/username");
 		const database = { user: [], session: [], account: [], verification: [] };
+
 		const realAuth = betterAuth({
 			baseURL: "https://yello.test",
 			secret: "reservation-regression-test-secret-123456789",
@@ -231,6 +257,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			emailAndPassword: { enabled: true },
 			plugins: [username(usernamePluginOptions)],
 		});
+
 		const request = (handle: string, field = "username") =>
 			new Request("https://yello.test/api/auth/sign-up/email", {
 				method: "POST",
@@ -242,12 +269,15 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 					[field]: handle,
 				}),
 			});
+
 		await reserveUsername("reserved", "owner");
+
 		for (const field of ["username", "displayUsername"]) {
 			await expect(guardUsernameClaim(request("reserved", field), (r) => realAuth.handler(r))).rejects.toMatchObject(
 				{ status: 409 },
 			);
 		}
+
 		expect(database.user).toHaveLength(0);
 		const response = await guardUsernameClaim(request("available"), (r) => realAuth.handler(r));
 		expect(response.status).toBe(200);
@@ -258,10 +288,12 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 
 	test("duplicate form fields cannot hide the username auth will use", async () => {
 		await reserveUsername("reserved", "owner");
+
 		const body = new URLSearchParams([
 			["username", "available"],
 			["username", "reserved"],
 		]);
+
 		await expect(
 			guardUsernameClaim(
 				new Request("https://yello.test/api/auth/sign-up/email", { method: "POST", body }),
@@ -273,12 +305,14 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 
 	test("a different requested name is rejected while the original reservation stays valid", async () => {
 		const reservation = await reserveUsername("alice", "owner");
+
 		const post = (username: string) =>
 			routes.request("/", {
 				method: "POST",
 				headers: { Cookie: "yello_username_reservation=owner", "Content-Type": "application/json" },
 				body: JSON.stringify({ username }),
 			});
+
 		const response = await post("bob");
 		expect(response.status).toBe(409);
 		expect(await response.json()).toMatchObject({
@@ -314,6 +348,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		const { username } = await import("better-auth/plugins");
 		const { usernamePluginOptions } = await import("@server/protocol/username");
 		const database = { user: [] as { id: string; username: string }[], session: [], account: [], verification: [] };
+
 		const realAuth = betterAuth({
 			baseURL: "https://yello.test",
 			secret: "reservation-regression-test-secret-123456789",
@@ -321,6 +356,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			emailAndPassword: { enabled: true, requireEmailVerification: true },
 			plugins: [username(usernamePluginOptions)],
 		});
+
 		const signup = (handle: string, email: string) =>
 			realAuth.handler(
 				new Request("https://yello.test/api/auth/sign-up/email", {
@@ -329,6 +365,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 					body: JSON.stringify({ name: "Test", email, password: "long-password-123", username: handle }),
 				}),
 			);
+
 		mocks.findClaim.mockImplementation(async ({ where }) =>
 			database.user.find((user) => user.id === where.id.eq && user.username === where.username.eq),
 		);
@@ -357,12 +394,14 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 
 	test("authenticated reservation owners can update their username; other holders cannot", async () => {
 		await reserveUsername("tonyf", "owner");
+
 		const request = () =>
 			new Request("https://yello.test/api/auth/update-user", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ username: "tonyf" }),
 			});
+
 		await expect(
 			guardUsernameClaim(request(), mocks.auth, { token: "stranger", userId: "other" }),
 		).rejects.toMatchObject({ status: 409 });
@@ -385,6 +424,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			const response = Response.json(body, { headers: { "Set-Cookie": "session=committed; HttpOnly" } });
 			mocks.findClaim.mockRejectedValue(new Error("Database unavailable"));
 			const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+
 			try {
 				const result = await withUsernameClaim(
 					"tonyf",
@@ -392,6 +432,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 					"owner",
 					kind === "update" ? "existing" : undefined,
 				);
+
 				expect(result).toBe(response);
 				expect(result.status).toBe(200);
 				expect(result.headers.get("Set-Cookie")).toBe("session=committed; HttpOnly");
@@ -429,6 +470,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 
 	test("the auth entry point verifies session ownership and returns claim conflicts as JSON", async () => {
 		await reserveUsername("tonyf", "owner");
+
 		const request = () =>
 			new Request("https://yello.test/api/auth/update-user", {
 				method: "POST",
@@ -458,16 +500,21 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 			send: (command: string, args: string[]) => Promise<unknown>;
 			del: (key: string) => Promise<unknown>;
 		};
+
 		const originalSend = redis.send;
 		const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+
 		try {
 			const expected = new Response("created", { status: 201, headers: { "Set-Cookie": "session=example" } });
+
 			const response = await withUsernameClaim("tonyf", async () => {
 				redis.send = async () => {
 					throw new Error("Redis unavailable");
 				};
+
 				return expected;
 			});
+
 			expect(response).toBe(expected);
 			expect(response.headers.get("set-cookie")).toBe("session=example");
 			expect(warning).toHaveBeenCalled();
@@ -482,6 +529,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 		await withUsernameClaim("tonyf", async () => {
 			await expect(reserveUsername("tonyf", "alice")).rejects.toMatchObject({ status: 409 });
 			mocks.taken = true;
+
 			return Response.json({ ok: true });
 		});
 		expect(await usernameAvailable("tonyf")).toBe(false);
@@ -506,15 +554,18 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 	});
 	test("public endpoints validate input, set a private cookie, and bind signup to its reserved name", async () => {
 		expect((await routes.request("/availability?username=-bad")).status).toBe(400);
+
 		const response = await routes.request("/", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ username: "TonyF" }),
 		});
+
 		expect(response.status).toBe(201);
 		const cookie = response.headers.get("set-cookie") as string;
 		expect(cookie).toContain("HttpOnly");
 		expect(cookie).toContain("Max-Age=300");
+
 		const result = await routes.request("/signup", {
 			method: "POST",
 			headers: { Cookie: cookie.split(";")[0], "Content-Type": "application/json" },
@@ -525,6 +576,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 				username: "someoneelse",
 			}),
 		});
+
 		expect(result.status).toBe(200);
 		expect(await mocks.auth.mock.calls[0][0].json()).toMatchObject({ name: "Tony Francis", username: "tonyf" });
 	});
@@ -537,6 +589,7 @@ describe.skipIf(!hasRedis)("username reservations with real Redis", () => {
 	});
 	test("Redis failure fails closed instead of allowing an unprotected claim", async () => {
 		const redis = mocks.redis;
+
 		try {
 			mocks.redis = null;
 			await expect(withUsernameClaim("tonyf", mocks.auth)).rejects.toMatchObject({ status: 503 });

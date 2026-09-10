@@ -58,7 +58,11 @@ export const auth = betterAuth({
 								input: z.string().trim().max(500).nullable().optional(),
 							},
 							transform: {
-								input: (value) => (typeof value === "string" ? value.trim() || null : value),
+								input: (value) => {
+									const parsed = z.string().safeParse(value);
+
+									return parsed.success ? parsed.data.trim() || null : value;
+								},
 							},
 						},
 					},

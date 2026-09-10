@@ -24,6 +24,7 @@ describe("agent auth registration", () => {
 		const plugin = agentAuthPlugin[1] as {
 			options?: { deviceAuthorizationPage?: string; onEvent?: typeof applyAgentProfileLifecycle };
 		};
+
 		expect(plugin.options?.deviceAuthorizationPage).toMatch(/\/device\/approve$/);
 		expect(plugin.options?.onEvent).toBe(applyAgentProfileLifecycle);
 	});
@@ -35,6 +36,7 @@ describe("agent auth registration", () => {
 		const plugin = agentAuthPlugin[1] as {
 			options?: { resolveGrantTTL?: (context: { capability: string }) => number | undefined };
 		};
+
 		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:publish" })).toBe(600);
 		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:read" })).toBeUndefined();
 	});

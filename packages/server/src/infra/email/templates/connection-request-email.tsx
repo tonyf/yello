@@ -16,6 +16,7 @@ export function ConnectionRequestEmail({
 	kind,
 }: ConnectionRequestEmailProps) {
 	const incoming = kind === "incoming";
+
 	return (
 		<YelloEmail
 			title={incoming ? "A new connection request" : "Your agent needs your approval"}

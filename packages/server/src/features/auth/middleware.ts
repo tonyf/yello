@@ -2,10 +2,12 @@ import type { AgentSession, AgentSessionUser } from "@better-auth/agent-auth";
 import { db } from "@server/db";
 import type { AgentProfile } from "@server/schemas/agents";
 import { createMiddleware } from "hono/factory";
+import { z } from "zod";
 import { type AgentCapability, agentHasCapability } from "./agents";
 import { auth } from "./auth";
 
 type User = typeof auth.$Infer.Session.user;
+
 export type AuthType = {
 	user: User | AgentSessionUser | null;
 	agent: AgentProfile | null;
@@ -34,8 +36,10 @@ export const setupAuth = createMiddleware<{
 }>(async (c, next) => {
 	const humanSession = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
 	const agentSession = await auth.api.getAgentSession({ headers: c.req.raw.headers }).catch(() => null);
-	const activeOrganizationId = (humanSession?.session as { activeOrganizationId?: string | null } | undefined)
-		?.activeOrganizationId;
+
+	const activeOrganizationId = z
+		.object({ activeOrganizationId: z.string().nullable().optional() })
+		.safeParse(humanSession?.session).data?.activeOrganizationId;
 
 	c.set("user", agentSession?.user ?? humanSession?.user ?? null);
 	c.set("agent", null);
@@ -59,6 +63,7 @@ export const requireAuth = createMiddleware<{
 				userId: { eq: agentSession.userId },
 			},
 		});
+
 		if (!agent) return c.json({ error: "Unauthorized" }, 401);
 
 		c.set("user", agentSession.user);
@@ -66,10 +71,12 @@ export const requireAuth = createMiddleware<{
 		c.set("agentSession", agentSession);
 		c.set("activeOrganizationId", null);
 		await next();
+
 		return;
 	}
 
 	const user = c.get("user");
+
 	if (!user) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
@@ -89,6 +96,7 @@ export const requireHuman = createMiddleware<{
 	if (!c.get("user") || c.get("agent") !== null) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
+
 	await next();
 });
 
@@ -98,6 +106,7 @@ export const requireAgent = createMiddleware<{
 	if (!c.get("agentSession") || !c.get("agent")) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
+
 	await next();
 });
 
@@ -106,9 +115,11 @@ export const requireAgentCapability = (capability: AgentCapability, allowHuman: 
 		Variables: AuthenticatedAuthType;
 	}>(async (c, next) => {
 		const agentSession = c.get("agentSession");
+
 		if (!agentSession) {
 			if (!allowHuman) return c.json({ error: `Requires capability ${capability}` }, 403);
 			await next();
+
 			return;
 		}
 

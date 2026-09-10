@@ -3,6 +3,7 @@ import { PageInfo, PaginationQueryFields } from "./common";
 import { ConnectionPolicySchema } from "./connection-requests";
 
 const MAX_CONNECTION_TAGS = 10;
+
 const MAX_CONNECTION_TAG_LENGTH = 32;
 
 const INVALID_TAGS_ERROR = `Tags must be 1-${MAX_CONNECTION_TAG_LENGTH} chars of lowercase letters, numbers, and hyphens; at most ${MAX_CONNECTION_TAGS} per connection`;

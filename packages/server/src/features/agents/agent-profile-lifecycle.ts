@@ -2,6 +2,7 @@ import type { AgentAuthEvent } from "@better-auth/agent-auth";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { and, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { z } from "zod";
 
 /**
  * Persistent identities exist independently of a runtime. Ephemeral identities
@@ -21,8 +22,14 @@ export function liveAgentProfileCondition(now = new Date()) {
 
 function eventAgentIds(event: AgentAuthEvent): string[] {
 	if (event.type === "agent.revoked") return event.agentId ? [event.agentId] : [];
+
 	if (event.type !== "agent.cleanup" || !Array.isArray(event.metadata?.agentIds)) return [];
-	return event.metadata.agentIds.filter((id): id is string => typeof id === "string");
+
+	return event.metadata.agentIds.flatMap((id) => {
+		const parsed = z.string().safeParse(id);
+
+		return parsed.success ? [parsed.data] : [];
+	});
 }
 
 async function retireProfiles(agentIds: string[], unbindPersistent: boolean): Promise<void> {
@@ -47,11 +54,13 @@ async function retireProfiles(agentIds: string[], unbindPersistent: boolean): Pr
 export async function applyAgentProfileLifecycle(event: AgentAuthEvent): Promise<void> {
 	if (event.type === "agent.revoked") {
 		await retireProfiles(eventAgentIds(event), true);
+
 		return;
 	}
 
 	if (event.type === "agent.cleanup") {
 		await retireProfiles(eventAgentIds(event), false);
+
 		return;
 	}
 
@@ -60,6 +69,7 @@ export async function applyAgentProfileLifecycle(event: AgentAuthEvent): Promise
 			.select({ id: schema.agentAuth.id })
 			.from(schema.agentAuth)
 			.where(eq(schema.agentAuth.hostId, event.hostId));
+
 		await retireProfiles(
 			runtimes.map((runtime) => runtime.id),
 			true,

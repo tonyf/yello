@@ -24,15 +24,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const userId = c.get("user").id;
 			const organizationId = c.get("activeOrganizationId");
+
 			if (organizationId) {
 				const member = await db.query.member.findFirst({
 					where: { userId: { eq: userId }, organizationId: { eq: organizationId } },
 					columns: { id: true },
 				});
+
 				if (!member) return c.json({ error: "organization_not_found", message: "Organization not found" }, 404);
 			}
+
 			const scope = { userId, organizationId };
 			const status = await getPublicAgentBillingStatus(scope);
+
 			return c.json(
 				{ ...status, organizationMembers: organizationId ? await countOrganizationMembers(organizationId) : null },
 				200,

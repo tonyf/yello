@@ -2,6 +2,7 @@ import { ConnectionRequestEmail } from "@server/infra/email/templates/connection
 import type { ReactElement } from "react";
 import { render, toPlainText } from "react-email";
 import { Resend } from "resend";
+import { z } from "zod";
 import {
 	ChangeEmailConfirmationEmail,
 	DeleteAccountVerificationEmail,
@@ -16,32 +17,40 @@ import { wordmarkImages } from "./wordmark-images";
 
 function getResend() {
 	const key = process.env.RESEND_API_KEY;
+
 	if (!key) {
 		throw new Error("RESEND_API_KEY is not configured");
 	}
+
 	return new Resend(key);
 }
 
 function getFromEmail() {
 	const from = process.env.RESEND_FROM_EMAIL;
+
 	if (!from) {
 		throw new Error("RESEND_FROM_EMAIL is not configured");
 	}
+
 	const address = from.match(/<([^<>]+)>/)?.[1] ?? from.trim();
+
 	return `Yello <${address}>`;
 }
 
-function getResendErrorMessage(error: unknown) {
-	if (!error) {
+function getResendErrorMessage(cause: unknown) {
+	if (!cause) {
 		return null;
 	}
-	if (error instanceof Error) {
-		return error.message;
+
+	if (cause instanceof Error) {
+		return cause.message;
 	}
-	if (typeof error === "object" && "message" in error && typeof error.message === "string") {
-		return error.message;
-	}
-	return String(error);
+
+	const parsed = z.object({ message: z.string() }).safeParse(cause);
+
+	if (parsed.success) return parsed.data.message;
+
+	return String(cause);
 }
 
 async function sendReactEmail(
@@ -51,6 +60,7 @@ async function sendReactEmail(
 	options?: { idempotencyKey?: string },
 ) {
 	const html = await render(react);
+
 	const { error } = await getResend().emails.send(
 		{
 			from: getFromEmail(),
@@ -67,7 +77,9 @@ async function sendReactEmail(
 		},
 		options,
 	);
+
 	const errorMessage = getResendErrorMessage(error);
+
 	if (errorMessage) {
 		throw new Error(`Failed to send "${subject}" email through Resend: ${errorMessage}`);
 	}
@@ -149,6 +161,7 @@ export const sendConnectionRequestEmail = async (
 		input.kind === "incoming"
 			? `${input.sourcePersonName} sent you a connection request`
 			: `Approval needed: ${input.proposingAgentName ?? "Your agent"} wants to connect with ${input.targetPersonName}`;
+
 	await sendReactEmail(email, subject, <ConnectionRequestEmail {...input} />, options);
 };
 

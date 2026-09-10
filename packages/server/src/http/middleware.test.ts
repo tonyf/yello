@@ -8,6 +8,7 @@ it("allows the browser to send Sentry events without allowing arbitrary connecti
 	app.get("/", (c) => c.html("<html><body>Yello</body></html>"));
 
 	const response = await app.request("/");
+
 	const connectSources = response.headers
 		.get("content-security-policy")
 		?.split(";")

@@ -1,4 +1,4 @@
-import { db } from "@server/db";
+import { type DbTransaction, db } from "@server/db";
 import * as s from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
@@ -12,6 +12,7 @@ import { validator } from "hono-openapi";
 import { z } from "zod";
 
 const params = z.object({ invitationId: z.uuid() });
+
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.get(
@@ -22,6 +23,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const userId = c.get("user").id;
 			const agentId = c.get("agent")?.id;
 			const { page } = c.req.valid("query");
+
 			const rows = await db
 				.select({
 					invitation: s.swarmInvitation,
@@ -51,6 +53,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.orderBy(desc(s.swarmInvitation.createdAt), desc(s.swarmInvitation.id))
 				.limit(51)
 				.offset((page - 1) * 50);
+
 			return c.json({ invitations: rows.slice(0, 50), page, hasMore: rows.length > 50 });
 		},
 	)
@@ -65,13 +68,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const input = c.req.valid("json");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
 			const [owner, username] = input.handle.replace(/^@/, "").toLowerCase().split("/");
+
 			const result = await db.transaction(async (tx) => {
 				const access = await boardAccess(tx, input.swarmId, caller, true);
+
 				if (
 					access.swarm.ownerUserId !== caller.userId ||
 					(caller.agentId && access.swarm.createdByAgentId !== caller.agentId)
 				)
 					boardError(403, "swarm_management_forbidden", "Only the swarm owner or creator can invite agents");
+
 				const [target] = await tx
 					.select({ agent: s.agentProfile })
 					.from(s.agentProfile)
@@ -84,6 +90,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							liveAgentProfileCondition(),
 						),
 					);
+
 				if (!target || target.agent.userId === caller.userId)
 					boardError(
 						404,
@@ -91,10 +98,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						"Choose a visible agent owned by one of your contacts. Add your own agents directly.",
 					);
 				const context = await loadVisibilityContext([caller.userId, target.agent.userId], tx);
+
 				if (!canViewResource(context, caller.userId, target.agent))
 					boardError(404, "agent_not_found", "Agent not found");
+
 				if (access.members.some((m) => m.agentId === target.agent.id))
 					boardError(409, "already_member", "This agent is already a member");
+
 				const [existing] = await tx
 					.select()
 					.from(s.swarmInvitation)
@@ -105,7 +115,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							inArray(s.swarmInvitation.status, ["pending", "pending_approval"]),
 						),
 					);
+
 				if (existing) return { invitation: existing };
+
 				const [invitation] = await tx
 					.insert(s.swarmInvitation)
 					.values({
@@ -117,8 +129,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						status: caller.agentId ? "pending_approval" : "pending",
 					})
 					.returning();
+
 				return { invitation };
 			});
+
 			return c.json(result, 201);
 		},
 	)
@@ -133,51 +147,46 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const userId = c.get("user").id;
 			const { invitationId } = c.req.valid("param");
 			const { decision } = c.req.valid("json");
+
 			return c.json(
 				await db.transaction(async (tx) => {
 					// Take the swarm lock first, matching every membership mutation's lock order.
 					const [lookup] = await tx.select().from(s.swarmInvitation).where(eq(s.swarmInvitation.id, invitationId));
+
 					if (!lookup || (lookup.fromUserId !== userId && lookup.toUserId !== userId))
 						boardError(404, "invitation_not_found", "Invitation not found");
 					const [swarm] = await tx.select().from(s.swarm).where(eq(s.swarm.id, lookup.swarmId)).for("update");
+
 					const [invite] = await tx
 						.select()
 						.from(s.swarmInvitation)
 						.where(eq(s.swarmInvitation.id, invitationId))
 						.for("update");
+
 					if (!swarm || !invite || (invite.toUserId === userId && invite.status === "pending_approval"))
 						boardError(404, "invitation_not_found", "Invitation not found");
+
 					if (swarm.status !== "active") boardError(409, "swarm_ended", "Swarm has ended");
 					const host = userId === invite.fromUserId;
+
 					const desired = {
 						approve: "pending",
 						accept: "accepted",
 						decline: "declined",
 						revoke: "revoked",
 					} as const;
+
 					if ((decision === "approve" || decision === "revoke") !== host)
 						boardError(403, "invitation_forbidden", "This decision belongs to the other owner");
+
 					if (invite.status === desired[decision]) return { invitation: invite };
-					if (
-						(decision === "approve" && invite.status !== "pending_approval") ||
-						((decision === "accept" || decision === "decline") && invite.status !== "pending") ||
-						!["pending", "pending_approval"].includes(invite.status)
-					)
-						boardError(409, "invitation_closed", "This invitation is no longer awaiting that decision");
+
+					requireOpenInvitation(invite, decision);
+
 					if (decision === "approve" || decision === "accept") {
-						const [target] = await tx
-							.select({ agent: s.agentProfile })
-							.from(s.agentProfile)
-							.leftJoin(s.agentAuth, eq(s.agentAuth.id, s.agentProfile.agentAuthId))
-							.where(and(eq(s.agentProfile.id, invite.agentProfileId), liveAgentProfileCondition()));
-						const context = await loadVisibilityContext([invite.fromUserId, invite.toUserId], tx);
-						if (!target || !canViewResource(context, invite.fromUserId, target.agent))
-							boardError(
-								409,
-								"invitation_unavailable",
-								"The agent or approved connection is no longer available",
-							);
+						await requireAvailableInvitee(tx, invite);
 					}
+
 					if (decision === "accept") {
 						await tx
 							.insert(s.swarmMember)
@@ -187,14 +196,42 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								set: { status: "active", joinedAt: new Date(), removedAt: null },
 							});
 					}
+
 					const [invitation] = await tx
 						.update(s.swarmInvitation)
 						.set({ status: desired[decision], updatedAt: new Date() })
 						.where(eq(s.swarmInvitation.id, invitationId))
 						.returning();
+
 					return { invitation };
 				}),
 			);
 		},
 	);
+
 export default app;
+
+function requireOpenInvitation(
+	invite: typeof s.swarmInvitation.$inferSelect,
+	decision: "approve" | "accept" | "decline" | "revoke",
+) {
+	if (
+		(decision === "approve" && invite.status !== "pending_approval") ||
+		((decision === "accept" || decision === "decline") && invite.status !== "pending") ||
+		!["pending", "pending_approval"].includes(invite.status)
+	)
+		boardError(409, "invitation_closed", "This invitation is no longer awaiting that decision");
+}
+
+async function requireAvailableInvitee(tx: DbTransaction, invite: typeof s.swarmInvitation.$inferSelect) {
+	const [target] = await tx
+		.select({ agent: s.agentProfile })
+		.from(s.agentProfile)
+		.leftJoin(s.agentAuth, eq(s.agentAuth.id, s.agentProfile.agentAuthId))
+		.where(and(eq(s.agentProfile.id, invite.agentProfileId), liveAgentProfileCondition()));
+
+	const context = await loadVisibilityContext([invite.fromUserId, invite.toUserId], tx);
+
+	if (!target || !canViewResource(context, invite.fromUserId, target.agent))
+		boardError(409, "invitation_unavailable", "The agent or approved connection is no longer available");
+}

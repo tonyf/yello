@@ -5,6 +5,7 @@ import { logger } from "@server/infra/logger";
 import { BILLING_FEATURE_IDS } from "@server/protocol/billing";
 import { Autumn, HTTPClient } from "autumn-js";
 import { and, count, eq, isNull, sql } from "drizzle-orm";
+import { z } from "zod";
 
 export const autumn = new Autumn({
 	secretKey: process.env.AUTUMN_SECRET_KEY,
@@ -18,7 +19,9 @@ export const autumn = new Autumn({
 });
 
 export type AgentBillingScope = { userId: string; organizationId: string | null };
+
 export const billingCustomerId = (scope: AgentBillingScope) => scope.organizationId ?? scope.userId;
+
 export const billingConfigured = () => Boolean(process.env.AUTUMN_SECRET_KEY);
 
 export class PublicAgentQuotaError extends Error {
@@ -34,11 +37,13 @@ export class PublicAgentQuotaError extends Error {
 /** A stale active-organization session must not create profiles in another scope. */
 export async function requireAgentScopeMembership(tx: DbTransaction, scope: AgentBillingScope) {
 	if (!scope.organizationId) return;
+
 	const [membership] = await tx
 		.select({ id: schema.member.id })
 		.from(schema.member)
 		.where(and(eq(schema.member.userId, scope.userId), eq(schema.member.organizationId, scope.organizationId)))
 		.for("share");
+
 	if (!membership)
 		throw new PublicAgentQuotaError(403, "organization_not_found", "Choose an organization you belong to.");
 }
@@ -57,52 +62,47 @@ export async function countPublicAgents(scope: AgentBillingScope, reader: DbTran
 				liveAgentProfileCondition(),
 			),
 		);
+
 	return result?.value ?? 0;
 }
 
 async function publicAgentEntitlement(scope: AgentBillingScope) {
-	const unavailable = () =>
-		new PublicAgentQuotaError(
-			503,
-			"billing_unavailable",
-			"Billing is temporarily unavailable. Try publishing again later.",
-		);
 	if (!billingConfigured()) {
-		if (process.env.NODE_ENV === "production") throw unavailable();
+		if (process.env.NODE_ENV === "production") throw publicAgentBillingUnavailable();
+
 		return { limit: null, unlimited: true, allowed: true, overdrawn: false };
 	}
+
 	const controller = new AbortController();
 	let timeout: ReturnType<typeof setTimeout> | undefined;
+
 	try {
 		const customerId = billingCustomerId(scope);
+
 		const result = await Promise.race([
-			(async () => {
-				const options = { signal: controller.signal, timeoutMs: 5_000 };
-				const customer = await autumn.customers.getOrCreate({ customerId }, options);
-				controller.signal.throwIfAborted();
-				if (customer.id !== customerId) throw unavailable();
-				return autumn.check(
-					{ customerId, featureId: BILLING_FEATURE_IDS.publicAgents, requiredBalance: 0 },
-					options,
-				);
-			})(),
+			checkPublicAgentEntitlement(customerId, controller.signal),
 			new Promise<never>((_, reject) => {
 				timeout = setTimeout(() => {
 					controller.abort();
-					reject(unavailable());
+					reject(publicAgentBillingUnavailable());
 				}, 5_000);
 			}),
 		]);
-		if (result.customerId !== customerId || typeof result.allowed !== "boolean") throw unavailable();
+
+		if (result.customerId !== customerId || !z.boolean().safeParse(result.allowed).success)
+			throw publicAgentBillingUnavailable();
 		const balance = result.balance;
+
 		if (!result.allowed && !balance) return { limit: 0, unlimited: false, allowed: false, overdrawn: false };
+
 		if (
 			!balance ||
 			balance.featureId !== BILLING_FEATURE_IDS.publicAgents ||
-			typeof balance.unlimited !== "boolean" ||
+			!z.boolean().safeParse(balance.unlimited).success ||
 			(!balance.unlimited && (!Number.isFinite(balance.granted) || balance.granted < 0))
 		)
 			throw new Error("Missing public agent entitlement");
+
 		return {
 			limit: balance.unlimited ? null : balance.granted,
 			unlimited: balance.unlimited,
@@ -110,7 +110,7 @@ async function publicAgentEntitlement(scope: AgentBillingScope) {
 			overdrawn: balance.remaining < 0,
 		};
 	} catch {
-		throw unavailable();
+		throw publicAgentBillingUnavailable();
 	} finally {
 		clearTimeout(timeout);
 	}
@@ -130,6 +130,7 @@ export async function requirePublicAgentCapacity(tx: DbTransaction, scope: Agent
 	await lockPublicAgentScope(tx, scope);
 	let entitlement = await publicAgentEntitlement(scope);
 	const used = await countPublicAgents(scope, tx);
+
 	// A previous over-limit plan or delayed removal may leave the provider ledger negative.
 	// Repair only that ambiguity, then require a fresh affirmative policy decision.
 	if (!entitlement.allowed && entitlement.overdrawn && (entitlement.unlimited || used < (entitlement.limit ?? 0))) {
@@ -138,8 +139,10 @@ export async function requirePublicAgentCapacity(tx: DbTransaction, scope: Agent
 		} catch {
 			/* Best effort: never turn a sync error into access. */
 		}
+
 		entitlement = await publicAgentEntitlement(scope);
 	}
+
 	if (!entitlement.allowed || (!entitlement.unlimited && used >= (entitlement.limit ?? 0))) {
 		throw new PublicAgentQuotaError(
 			403,
@@ -152,8 +155,10 @@ export async function requirePublicAgentCapacity(tx: DbTransaction, scope: Agent
 export async function getPublicAgentBillingStatus(scope: AgentBillingScope) {
 	await syncPublicAgentUsage(scope);
 	const used = await countPublicAgents(scope);
+
 	try {
 		const entitlement = await publicAgentEntitlement(scope);
+
 		return {
 			configured: billingConfigured(),
 			available: true,
@@ -166,6 +171,7 @@ export async function getPublicAgentBillingStatus(scope: AgentBillingScope) {
 		};
 	} catch (error) {
 		if (!(error instanceof PublicAgentQuotaError)) throw error;
+
 		return {
 			configured: billingConfigured(),
 			available: false,
@@ -181,6 +187,7 @@ export async function getPublicAgentBillingStatus(scope: AgentBillingScope) {
  */
 export async function syncPublicAgentUsage(scope: AgentBillingScope): Promise<void> {
 	if (!billingConfigured()) return;
+
 	try {
 		await db.transaction((tx) => writePublicAgentUsage(tx, scope));
 	} catch (error) {
@@ -198,4 +205,22 @@ async function writePublicAgentUsage(tx: DbTransaction, scope: AgentBillingScope
 		featureId: BILLING_FEATURE_IDS.publicAgents,
 		usage,
 	});
+}
+
+function publicAgentBillingUnavailable() {
+	return new PublicAgentQuotaError(
+		503,
+		"billing_unavailable",
+		"Billing is temporarily unavailable. Try publishing again later.",
+	);
+}
+
+async function checkPublicAgentEntitlement(customerId: string, signal: AbortSignal) {
+	const options = { signal, timeoutMs: 5_000 };
+	const customer = await autumn.customers.getOrCreate({ customerId }, options);
+	signal.throwIfAborted();
+
+	if (customer.id !== customerId) throw publicAgentBillingUnavailable();
+
+	return autumn.check({ customerId, featureId: BILLING_FEATURE_IDS.publicAgents, requiredBalance: 0 }, options);
 }

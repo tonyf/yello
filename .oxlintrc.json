@@ -95,6 +95,79 @@
 					}
 				]
 			}
+		},
+		{
+			"files": ["packages/server/**"],
+			"rules": {
+				"typescript/no-explicit-any": "error",
+				"typescript/no-non-null-assertion": "error",
+				"react/exhaustive-deps": "error",
+				"react/no-array-index-key": "error",
+				"jsx-a11y/prefer-tag-over-role": "error",
+				"jsx-a11y/click-events-have-key-events": "error",
+				"unicorn/no-document-cookie": "error",
+				"react/refs": "error",
+				"react/set-state-in-effect": "error",
+				"react/incompatible-library": "error",
+				"react/preserve-manual-memoization": "error",
+				"jsx-a11y/no-autofocus": "error",
+				"jsx-a11y/anchor-has-content": "error",
+				"jsx-a11y/no-noninteractive-element-interactions": "error",
+				"complexity/complexity": [
+					"error",
+					{
+						"cognitive": 15,
+						"cyclomatic": 20,
+						"minLines": 0,
+						"enableExtraction": false
+					}
+				],
+				"anti-slop/no-array-filter-map": "error",
+				"anti-slop/no-reduce-accumulator-copy": "error",
+				"anti-slop/no-chained-type-assertions": "error",
+				"anti-slop/no-conditional-empty-object-spread": "error",
+				"anti-slop/no-known-value-widening": "error",
+				"anti-slop/no-module-mocking": "error",
+				"anti-slop/no-object-parameters": "error",
+				"anti-slop/no-reflect-apply": "error",
+				"anti-slop/no-reflect-get": "error",
+				"anti-slop/no-runtime-typeof": "error",
+				"anti-slop/no-unsafe-dictionary-type": "error",
+				"anti-slop/no-shape-in-symbol-names": "error",
+				"anti-slop/no-unknown-parameters": "error",
+				"anti-slop/no-unknown-returns": "error",
+				"anti-slop/no-unknown-type-aliases": "error",
+				"anti-slop/no-widen-then-assert": "error",
+				"anti-slop/require-readable-spacing": "error",
+				"anti-slop/require-safety-comment-for-type-assertion": "error",
+				"oxc/no-accumulating-spread": "error"
+			}
+		},
+		{
+			"files": ["packages/server/**/*.test.{ts,tsx,js,jsx}", "packages/server/**/*.spec.{ts,tsx,js,jsx}"],
+			"rules": {
+				"typescript/no-explicit-any": "off",
+				"typescript/no-non-null-assertion": "off",
+				"complexity/complexity": "off",
+				"anti-slop/no-array-filter-map": "off",
+				"anti-slop/no-reduce-accumulator-copy": "off",
+				"anti-slop/no-chained-type-assertions": "off",
+				"anti-slop/no-conditional-empty-object-spread": "off",
+				"anti-slop/no-known-value-widening": "off",
+				"anti-slop/no-module-mocking": "off",
+				"anti-slop/no-object-parameters": "off",
+				"anti-slop/no-reflect-apply": "off",
+				"anti-slop/no-reflect-get": "off",
+				"anti-slop/no-runtime-typeof": "off",
+				"anti-slop/no-unsafe-dictionary-type": "off",
+				"anti-slop/no-shape-in-symbol-names": "off",
+				"anti-slop/no-unknown-parameters": "off",
+				"anti-slop/no-unknown-returns": "off",
+				"anti-slop/no-unknown-type-aliases": "off",
+				"anti-slop/no-widen-then-assert": "off",
+				"anti-slop/require-safety-comment-for-type-assertion": "off",
+				"oxc/no-accumulating-spread": "off"
+			}
 		}
 	],
 	"jsPlugins": [

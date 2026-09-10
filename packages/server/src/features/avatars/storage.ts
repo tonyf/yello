@@ -1,11 +1,14 @@
 import { getWebUrl } from "@server/infra/portless";
 
 export const AVATAR_KEY_PREFIX = "avatars/";
+
 const AVATAR_FILENAME_SOURCE = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.webp";
+
 const AVATAR_FILENAME_PATTERN = new RegExp(`^${AVATAR_FILENAME_SOURCE}$`, "i");
 
 export function avatarKey(filename: string) {
 	if (!AVATAR_FILENAME_PATTERN.test(filename)) throw new Error("Invalid avatar filename");
+
 	return `${AVATAR_KEY_PREFIX}${filename}`;
 }
 
@@ -29,14 +32,17 @@ export function createAvatarKey() {
 
 export function avatarUrlForKey(key: string) {
 	const filename = key.slice(AVATAR_KEY_PREFIX.length);
+
 	return `${getWebUrl().replace(/\/$/, "")}/api/media/avatars/${filename}`;
 }
 
 export function avatarKeyFromUrl(value: string | null | undefined): string | null {
 	if (!value) return null;
+
 	try {
 		const pathname = new URL(value, getWebUrl()).pathname;
 		const match = pathname.match(new RegExp(`^/api/media/avatars/(${AVATAR_FILENAME_SOURCE})$`, "i"));
+
 		return match?.[1] ? `${AVATAR_KEY_PREFIX}${match[1]}` : null;
 	} catch {
 		return null;

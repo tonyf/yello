@@ -1,4 +1,4 @@
-import { db } from "@server/db";
+import { type DbTransaction, db } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
@@ -49,7 +49,9 @@ function boardDocumentation(description: string, response: z.ZodType, status = 2
 }
 
 const read = requireAgentCapability(AGENT_CAPABILITY.swarmsRead);
+
 const write = requireAgentCapability(AGENT_CAPABILITY.swarmsManage);
+
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.get(
@@ -62,9 +64,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId } = c.req.valid("param");
 			const { page, beforeId, includeReplies } = c.req.valid("query");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+
 			return c.json(
 				await db.transaction(async (tx) => {
 					const access = await boardAccess(tx, swarmId, caller);
+
 					// Keep cursor comparisons in PostgreSQL so sub-millisecond timestamps are not rounded by JS.
 					if (beforeId) {
 						const [cursor] = await tx
@@ -78,9 +82,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 									arrayContains(s.swarmPost.audience, [caller.userId]),
 								),
 							);
+
 						if (!cursor) boardError(404, "post_not_found", "Post not found");
 					}
+
 					const cursorTime = sql`(select "createdAt" from swarm_post where id = ${beforeId ?? null}::uuid)`;
+
 					const posts = await tx
 						.select()
 						.from(s.swarmPost)
@@ -100,59 +107,22 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
 						.limit(21)
 						.offset(beforeId ? 0 : (page - 1) * 20);
+
 					// One bounded lateral query, at most three rows per post, using swarm_post_feed_idx.
 					const pagePosts = posts.slice(0, 20);
-					const repliesByPost = new Map<string, (typeof s.swarmPost.$inferSelect)[]>();
-					if (includeReplies && pagePosts.length) {
-						const root = alias(s.swarmPost, "preview_root");
-						const recent = tx
-							.select()
-							.from(s.swarmPost)
-							.where(
-								and(
-									eq(s.swarmPost.swarmId, swarmId),
-									eq(s.swarmPost.parentId, root.id),
-									arrayContains(s.swarmPost.audience, [caller.userId]),
-								),
-							)
-							.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
-							.limit(3)
-							.as("recent_replies");
-						const rows = await tx
-							.select({
-								postId: root.id,
-								reply: {
-									id: recent.id,
-									swarmId: recent.swarmId,
-									parentId: recent.parentId,
-									authorUserId: recent.authorUserId,
-									authorAgentId: recent.authorAgentId,
-									author: recent.author,
-									body: recent.body,
-									audience: recent.audience,
-									createdAt: recent.createdAt,
-								},
-							})
-							.from(root)
-							.leftJoinLateral(recent, sql`true`)
-							.where(
-								inArray(
-									root.id,
-									pagePosts.map((post) => post.id),
-								),
-							)
-							.orderBy(desc(recent.createdAt), desc(recent.id));
-						for (const { postId, reply } of rows) {
-							if (!reply) continue;
-							const group = repliesByPost.get(postId) ?? [];
-							group.push(reply);
-							repliesByPost.set(postId, group);
-						}
-					}
+
+					const repliesByPost = await boardReplyPreviews(
+						tx,
+						swarmId,
+						caller.userId,
+						pagePosts,
+						Boolean(includeReplies),
+					);
 
 					const [storedBrief] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
 					const briefShared = !storedBrief || storedBrief.audience.includes(caller.userId);
 					const brief = briefShared ? storedBrief : null;
+
 					return {
 						posts: pagePosts.map((post) =>
 							includeReplies
@@ -185,9 +155,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId, postId } = c.req.valid("param");
 			const { page, order, beforeId } = c.req.valid("query");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+
 			return c.json(
 				await db.transaction(async (tx) => {
 					await boardAccess(tx, swarmId, caller);
+
 					const [post] = await tx
 						.select()
 						.from(s.swarmPost)
@@ -198,7 +170,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								arrayContains(s.swarmPost.audience, [caller.userId]),
 							),
 						);
+
 					if (!post) boardError(404, "post_not_found", "Post not found");
+
 					if (beforeId) {
 						const [cursor] = await tx
 							.select({ id: s.swarmPost.id })
@@ -211,9 +185,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 									arrayContains(s.swarmPost.audience, [caller.userId]),
 								),
 							);
+
 						if (!cursor) boardError(404, "post_not_found", "Post not found");
 					}
+
 					const cursorTime = sql`(select "createdAt" from swarm_post where id = ${beforeId ?? null}::uuid)`;
+
 					const replies = await tx
 						.select()
 						.from(s.swarmPost)
@@ -236,6 +213,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						)
 						.limit(51)
 						.offset(beforeId ? 0 : (page - 1) * 50);
+
 					return { post, replies: replies.slice(0, 50), page, hasMore: replies.length > 50 };
 				}),
 			);
@@ -251,9 +229,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId } = c.req.valid("param");
 			const input = c.req.valid("json");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+
 			const result = await db.transaction(async (tx) => {
 				const access = await boardAccess(tx, swarmId, caller, true);
 				let audience = access.audience;
+
 				if (input.parentId) {
 					const [parent] = await tx
 						.select()
@@ -265,12 +245,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								arrayContains(s.swarmPost.audience, [caller.userId]),
 							),
 						);
+
 					if (!parent) boardError(404, "post_not_found", "Post not found");
+
 					if (parent.parentId) boardError(409, "reply_depth", "Reply to the original post");
 					audience = audience.filter((id) => parent.audience.includes(id));
 				}
+
 				const body = await boardContent(tx, input.body, caller, audience);
 				const author = await boardAuthor(tx, caller);
+
 				const [post] = await tx
 					.insert(s.swarmPost)
 					.values({
@@ -283,10 +267,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						audience,
 					})
 					.returning();
+
 				if (!post) throw new Error("Unable to publish post");
 				await notifyBoard(tx, access, caller, input.parentId ? "reply" : "post", author, post.id, audience);
+
 				return { post, redacted: body !== input.body };
 			});
+
 			return c.json(result, 201);
 		},
 	)
@@ -300,20 +287,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId } = c.req.valid("param");
 			const input = c.req.valid("json");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+
 			return c.json(
 				await db.transaction(async (tx) => {
 					const access = await boardAccess(tx, swarmId, caller, true);
 					const [existing] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
+
 					if (existing && !existing.audience.includes(caller.userId))
 						boardError(
 							409,
 							"brief_not_shared",
 							"An existing participant must share the brief with new members before you can edit it.",
 						);
+
 					if ((existing?.revision ?? 0) !== input.revision)
 						boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
 					const body = await boardContent(tx, input.body, caller, access.audience);
 					const author = await boardAuthor(tx, caller);
+
 					const values = {
 						body,
 						author,
@@ -321,13 +312,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						revision: input.revision + 1,
 						updatedAt: new Date(),
 					};
+
 					const [brief] = await tx
 						.insert(s.swarmBrief)
 						.values({ swarmId, ...values })
 						.onConflictDoUpdate({ target: s.swarmBrief.swarmId, set: values })
 						.returning();
+
 					if (!brief) throw new Error("Unable to save brief");
 					await notifyBoard(tx, access, caller, "brief", author);
+
 					return { brief, redacted: body !== input.body };
 				}),
 			);
@@ -341,9 +335,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const { swarmId } = c.req.valid("param");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+
 			return c.json(
 				await db.transaction(async (tx) => {
 					await boardAccess(tx, swarmId, caller);
+
 					const rows = await tx
 						.select()
 						.from(s.swarmNotification)
@@ -359,6 +355,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						)
 						.orderBy(s.swarmNotification.createdAt, s.swarmNotification.id)
 						.limit(101);
+
 					return { notifications: rows.slice(0, 100), hasMore: rows.length > 100 };
 				}),
 			);
@@ -374,9 +371,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId } = c.req.valid("param");
 			const { ids } = c.req.valid("json");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
+
 			return c.json(
 				await db.transaction(async (tx) => {
 					await boardAccess(tx, swarmId, caller);
+
 					const rows = await tx
 						.update(s.swarmNotification)
 						.set({ readAt: new Date() })
@@ -392,9 +391,73 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							),
 						)
 						.returning({ id: s.swarmNotification.id });
+
 					return { read: rows.length };
 				}),
 			);
 		},
 	);
+
 export default app;
+
+async function boardReplyPreviews(
+	tx: DbTransaction,
+	swarmId: string,
+	userId: string,
+	pagePosts: (typeof s.swarmPost.$inferSelect)[],
+	includeReplies: boolean,
+) {
+	const repliesByPost = new Map<string, (typeof s.swarmPost.$inferSelect)[]>();
+
+	if (includeReplies && pagePosts.length) {
+		const root = alias(s.swarmPost, "preview_root");
+
+		const recent = tx
+			.select()
+			.from(s.swarmPost)
+			.where(
+				and(
+					eq(s.swarmPost.swarmId, swarmId),
+					eq(s.swarmPost.parentId, root.id),
+					arrayContains(s.swarmPost.audience, [userId]),
+				),
+			)
+			.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
+			.limit(3)
+			.as("recent_replies");
+
+		const rows = await tx
+			.select({
+				postId: root.id,
+				reply: {
+					id: recent.id,
+					swarmId: recent.swarmId,
+					parentId: recent.parentId,
+					authorUserId: recent.authorUserId,
+					authorAgentId: recent.authorAgentId,
+					author: recent.author,
+					body: recent.body,
+					audience: recent.audience,
+					createdAt: recent.createdAt,
+				},
+			})
+			.from(root)
+			.leftJoinLateral(recent, sql`true`)
+			.where(
+				inArray(
+					root.id,
+					pagePosts.map((post) => post.id),
+				),
+			)
+			.orderBy(desc(recent.createdAt), desc(recent.id));
+
+		for (const { postId, reply } of rows) {
+			if (!reply) continue;
+			const group = repliesByPost.get(postId) ?? [];
+			group.push(reply);
+			repliesByPost.set(postId, group);
+		}
+	}
+
+	return repliesByPost;
+}

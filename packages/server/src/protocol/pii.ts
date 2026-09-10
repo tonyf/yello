@@ -17,7 +17,9 @@ export const PII_CATEGORIES = [
 export type PiiCategory = (typeof PII_CATEGORIES)[number];
 
 export const PII_MODES = ["allow", "ask", "deny", "redact"] as const;
+
 export type PiiMode = (typeof PII_MODES)[number];
+
 export type PiiModes = Partial<Record<PiiCategory, PiiMode>>;
 
 export const DETERMINISTIC_PII_CATEGORIES = [
@@ -32,6 +34,7 @@ export const DETERMINISTIC_PII_CATEGORIES = [
 ] as const satisfies readonly PiiCategory[];
 
 export const MODEL_ONLY_PII_CATEGORIES = ["person", "address", "date"] as const satisfies readonly PiiCategory[];
+
 const MODEL_ONLY_SET: ReadonlySet<PiiCategory> = new Set(MODEL_ONLY_PII_CATEGORIES);
 
 export function piiModesForCategory(category: PiiCategory): readonly PiiMode[] {
@@ -57,6 +60,7 @@ export const DEFAULT_PII_MODES: Record<PiiCategory, PiiMode> = {
 };
 
 export const PII_REVEAL_ID_SOURCE = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+
 export const PII_REVEAL_TOKEN_SOURCE = `\\[\\[pii:(${PII_REVEAL_ID_SOURCE})\\]\\]`;
 
 export function createPiiRevealTokenPattern(): RegExp {
@@ -66,9 +70,12 @@ export function createPiiRevealTokenPattern(): RegExp {
 export function extractPiiRevealTokenIds(content: string): string[] {
 	if (!content.includes("[[pii:")) return [];
 	const ids: string[] = [];
+
 	for (const match of content.matchAll(createPiiRevealTokenPattern())) {
 		const id = match[1];
+
 		if (id && !ids.includes(id)) ids.push(id);
 	}
+
 	return ids;
 }

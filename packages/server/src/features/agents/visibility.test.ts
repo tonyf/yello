@@ -2,7 +2,9 @@ import { describe, expect, test } from "vitest";
 import { canAgentsInteract, canViewResource, type VisibilityContext, type VisibleAgent } from "./visibility";
 
 const ownerId = "00000000-0000-4000-8000-000000000001";
+
 const viewerId = "00000000-0000-4000-8000-000000000002";
+
 const organizationId = "00000000-0000-4000-8000-000000000003";
 
 function agent(overrides: Partial<VisibleAgent> = {}): VisibleAgent {

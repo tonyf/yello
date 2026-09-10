@@ -57,6 +57,7 @@ export const ChatOwnerRequest = z.strictObject({
 	expectedPosition: Position,
 	reviewed: z.literal(true),
 });
+
 export const ChatReadQuery = z.object({
 	cursor: z.string().max(4096).optional(),
 	before: z.string().max(4096).optional(),

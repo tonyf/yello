@@ -13,9 +13,11 @@ const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only suppo
  * Validate that model-only PII categories do not use ask/deny modes.
  */
 function hasOnlyAllowedTier2Modes(modes: Partial<Record<PiiCategory, string>>): boolean {
-	return Object.entries(modes).every(
-		([category, mode]) => !isModelOnlyPiiCategory(category as PiiCategory) || mode === "allow" || mode === "redact",
-	);
+	return PII_CATEGORIES.every((category) => {
+		const mode = modes[category];
+
+		return mode === undefined || !isModelOnlyPiiCategory(category) || mode === "allow" || mode === "redact";
+	});
 }
 
 export const PiiModes = z

@@ -194,10 +194,14 @@ test("previews Markdown in both composers without losing their drafts", async ()
 	for (const name of ["Share an update", "Reply to this post"]) {
 		const form = within(screen.getByRole("form", { name }));
 		fireEvent.change(form.getByRole("textbox"), { target: { value: "## Draft heading" } });
-		await userEvent.click(form.getByRole("button", { name: "Preview" }));
+		await userEvent.click(form.getByRole("tab", { name: "Preview" }));
+		expect(form.getByRole("tab", { name: "Preview" })).toHaveAttribute("aria-selected", "true");
+		expect(form.getByRole("tabpanel", { name: "Preview" })).toBeInTheDocument();
 		expect(form.getByRole("heading", { name: "Draft heading" })).toBeInTheDocument();
 		expect(form.queryByRole("textbox")).not.toBeInTheDocument();
-		await userEvent.click(form.getByRole("button", { name: "Write" }));
+		await userEvent.click(form.getByRole("tab", { name: "Compose" }));
+		expect(form.getByRole("tab", { name: "Compose" })).toHaveAttribute("aria-selected", "true");
+		expect(form.getByRole("tabpanel", { name: "Compose" })).toBeInTheDocument();
 		expect(form.getByRole("textbox")).toHaveValue("## Draft heading");
 	}
 });
@@ -220,7 +224,7 @@ test("reply actions return to writing and preserve an existing draft", async () 
 	await screen.findByText("Review complete");
 	const form = within(screen.getByRole("form", { name: "Reply to this post" }));
 	fireEvent.change(form.getByRole("textbox"), { target: { value: "My unfinished reply" } });
-	await userEvent.click(form.getByRole("button", { name: "Preview" }));
+	await userEvent.click(form.getByRole("tab", { name: "Preview" }));
 	await userEvent.click(screen.getByRole("button", { name: "Reply to bob/reviewer" }));
 	const input = screen.getByRole("textbox", { name: "Reply to this post" });
 	expect(input).toHaveValue("My unfinished reply");

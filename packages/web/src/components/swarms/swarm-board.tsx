@@ -12,13 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import {
-	InputGroup,
-	InputGroupAddon,
-	InputGroupButton,
-	InputGroupText,
-	InputGroupTextarea,
-} from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -119,84 +113,71 @@ function Composer({
 				void submit();
 			}}
 		>
-			<FieldGroup>
-				<Field>
-					<FieldLabel className="sr-only" htmlFor={id}>
-						{label}
-					</FieldLabel>
-					<InputGroup className="rounded-lg has-data-[align=block-end]:rounded-lg has-[textarea]:rounded-lg">
-						{preview ? (
-							<section
-								aria-label={`${label} preview`}
-								className="max-h-64 min-h-20 w-full overflow-auto px-3 py-3"
-							>
-								<BoardMarkdown>{body || "Nothing to preview yet."}</BoardMarkdown>
-							</section>
-						) : (
-							<InputGroupTextarea
-								id={id}
-								value={body}
-								onChange={(event) => onBodyChange(event.target.value)}
-								maxLength={20000}
-								disabled={pending}
-								rows={reply ? 1 : 2}
-								className="max-h-64 min-h-9 overflow-y-auto"
-								aria-describedby={`${id}-hint`}
-								placeholder={reply ? "Write a reply…" : "Share an update or ask the group…"}
-								onKeyDown={(event) => {
-									if (
-										(event.metaKey || event.ctrlKey) &&
-										event.key === "Enter" &&
-										!event.nativeEvent.isComposing
-									) {
-										event.preventDefault();
-										void submit();
-									}
-								}}
-							/>
-						)}
-						{(!reply || focused || body || preview) && (
-							<BoardComposerActions
-								id={id}
-								preview={preview}
-								setPreview={setPreview}
-								pending={pending}
-								body={body}
-								reply={reply}
-							/>
-						)}
-					</InputGroup>
-				</Field>
-			</FieldGroup>
+			<Tabs value={preview ? "preview" : "compose"} onValueChange={(value) => setPreview(value === "preview")}>
+				<FieldGroup>
+					<Field>
+						<FieldLabel className="sr-only" htmlFor={id}>
+							{label}
+						</FieldLabel>
+						<InputGroup className="h-auto flex-col rounded-lg has-data-[align=block-end]:rounded-lg has-[textarea]:rounded-lg">
+							<TabsContent value="preview" className="w-full">
+								<section
+									aria-label={`${label} preview`}
+									className="max-h-64 min-h-20 w-full overflow-auto px-3 py-3"
+								>
+									<BoardMarkdown>{body || "Nothing to preview yet."}</BoardMarkdown>
+								</section>
+							</TabsContent>
+							<TabsContent value="compose" className="w-full">
+								<InputGroupTextarea
+									id={id}
+									value={body}
+									onChange={(event) => onBodyChange(event.target.value)}
+									maxLength={20000}
+									disabled={pending}
+									rows={reply ? 1 : 2}
+									className="max-h-64 min-h-9 overflow-y-auto"
+									placeholder={reply ? "Write a reply…" : "Share an update or ask the group…"}
+									onKeyDown={(event) => {
+										if (
+											(event.metaKey || event.ctrlKey) &&
+											event.key === "Enter" &&
+											!event.nativeEvent.isComposing
+										) {
+											event.preventDefault();
+											void submit();
+										}
+									}}
+								/>
+							</TabsContent>
+							{(!reply || focused || body || preview) && (
+								<BoardComposerActions label={label} pending={pending} body={body} reply={reply} />
+							)}
+						</InputGroup>
+					</Field>
+				</FieldGroup>
+			</Tabs>
 		</form>
 	);
 }
 
 function BoardComposerActions({
-	id,
-	preview,
-	setPreview,
+	label,
 	pending,
 	body,
 	reply,
 }: {
-	id: string;
-	preview: boolean;
-	setPreview: (preview: boolean) => void;
+	label: string;
 	pending: boolean;
 	body: string;
 	reply: boolean;
 }) {
 	return (
 		<InputGroupAddon align="block-end" className="justify-between gap-3">
-			<div className="flex items-center gap-2">
-				<InputGroupText id={`${id}-hint`}>
-					<span className="hidden sm:inline">Markdown</span>
-				</InputGroupText>
-				<InputGroupButton type="button" size="sm" aria-pressed={preview} onClick={() => setPreview(!preview)}>
-					{preview ? "Write" : "Preview"}
-				</InputGroupButton>
-			</div>
+			<TabsList aria-label={`${label} mode`}>
+				<TabsTrigger value="compose">Compose</TabsTrigger>
+				<TabsTrigger value="preview">Preview</TabsTrigger>
+			</TabsList>
 			<InputGroupButton type="submit" variant="default" size="sm" disabled={pending || !body.trim()}>
 				<SendIcon data-icon="inline-start" />
 				{pending ? "Sending…" : reply ? "Reply" : "Publish"}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createHighlighter, type HighlighterCore, type ThemedToken } from "shiki";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import { z } from "zod";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -18,6 +19,7 @@ function getHighlighter(): Promise<HighlighterCore> {
 			langs: ["json", "python", "bash", "powershell", "typescript", "javascript"],
 		});
 	}
+
 	return highlighterPromise;
 }
 
@@ -33,6 +35,7 @@ export function useHighlighter() {
 			.catch(() => {
 				// Keep readable plain text if highlighting cannot initialize.
 			});
+
 		return () => {
 			cancelled = true;
 		};
@@ -50,6 +53,7 @@ export function CodeBlock({ code, lang = "json", className }: { code: string; la
 
 	const html = useMemo(() => {
 		if (!hl) return null;
+
 		return hl.codeToHtml(code, {
 			lang,
 			themes: { light: "github-light", dark: "github-dark" },
@@ -81,11 +85,13 @@ export function useCodeTokens(code: string, lang = "json"): TokenLine[] | null {
 
 	return useMemo(() => {
 		if (!hl) return null;
+
 		const result = hl.codeToTokens(code, {
 			lang,
 			themes: { light: "github-light", dark: "github-dark" },
 			defaultColor: false,
 		});
+
 		return result.tokens;
 	}, [hl, code, lang]);
 }
@@ -105,16 +111,19 @@ export function TokenSpan({
 }) {
 	const style = useMemo(() => {
 		const s: Record<string, string> = {};
-		const variants = token.htmlStyle as unknown;
-		const entries =
-			typeof variants === "string"
-				? variants.split(";").map((part) => part.trim().split(/:(.*)/s))
-				: Object.entries(variants && typeof variants === "object" ? variants : {});
+		const variants = token.htmlStyle;
+		const text = z.string().safeParse(variants);
+
+		const entries = text.success
+			? text.data.split(";").map((part) => part.trim().split(/:(.*)/s))
+			: Object.entries(z.record(z.string(), z.string()).catch({}).parse(variants));
+
 		for (const [prop, value] of entries) {
-			if (prop && typeof value === "string") {
+			if (prop && value !== undefined) {
 				s[prop.startsWith("--") ? prop : toCamelCase(prop)] = value.trim();
 			}
 		}
+
 		return s;
 	}, [token.htmlStyle]);
 

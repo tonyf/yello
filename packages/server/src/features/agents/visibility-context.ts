@@ -9,6 +9,7 @@ export async function loadVisibilityContext(
 ): Promise<VisibilityContext> {
 	const ids = [...new Set(userIds)];
 	const organizationIdsByUserId = new Map<string, Set<string>>();
+
 	if (ids.length < 2) return { connectionPairs: new Set(), organizationIdsByUserId };
 
 	const [connections, memberships] = await Promise.all([
@@ -21,11 +22,13 @@ export async function loadVisibilityContext(
 			.from(schema.member)
 			.where(inArray(schema.member.userId, ids)),
 	]);
+
 	for (const membership of memberships) {
 		const organizations = organizationIdsByUserId.get(membership.userId) ?? new Set<string>();
 		organizations.add(membership.organizationId);
 		organizationIdsByUserId.set(membership.userId, organizations);
 	}
+
 	return {
 		connectionPairs: new Set(connections.map(({ userAId, userBId }) => connectionKey(userAId, userBId))),
 		organizationIdsByUserId,
@@ -34,5 +37,6 @@ export async function loadVisibilityContext(
 
 export async function canAgentsInteractWithRelationships(agentA: VisibleAgent, agentB: VisibleAgent): Promise<boolean> {
 	const context = await loadVisibilityContext([agentA.userId, agentB.userId]);
+
 	return canAgentsInteract(context, agentA, agentB);
 }

@@ -28,6 +28,7 @@ vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: Record<string, unknown>) => {
 		mocks.routeOptions = options as typeof mocks.routeOptions;
+
 		return { ...options, useSearch: () => ({}), useNavigate: () => vi.fn() };
 	},
 	redirect: mocks.redirect,
@@ -47,7 +48,9 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 const { ConnectionRequestCard } = await import("./connection-requests");
+
 const legacyRoute = mocks.routeOptions;
+
 if (!legacyRoute) throw new Error("Legacy connection requests route was not registered");
 
 describe("legacy connection request links", () => {
@@ -139,6 +142,7 @@ describe("connection request policy privacy", () => {
 			requestId: string;
 			policy: { version: number; rules: { communication?: { pii?: { modes: unknown }; instructions?: unknown } } };
 		};
+
 		expect(payload.requestId).toBe("request-1");
 		expect(payload.policy.version).toBe(1);
 		expect(payload.policy.rules.communication?.pii?.modes).toEqual(DEFAULT_PII_MODES);
@@ -147,6 +151,7 @@ describe("connection request policy privacy", () => {
 
 	test("outgoing send approval keeps the source owner's own policy", async () => {
 		const privateSourceInstructions = "source-only-instructions-7d4f6d";
+
 		const request = connectionRequest({
 			id: "request-2",
 			direction: "outgoing",
@@ -168,6 +173,7 @@ describe("connection request policy privacy", () => {
 				},
 			},
 		});
+
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionRequestCard request={request} />);

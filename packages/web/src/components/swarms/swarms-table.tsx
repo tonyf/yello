@@ -17,11 +17,13 @@ export function SwarmsTable({ swarms, showEnded }: { swarms: SwarmSummary[]; sho
 				}
 			/>
 		);
+
 	return (
 		<ul className="workspace-table divide-y rounded-lg border">
 			{swarms.map((item) => {
 				const { swarm } = item;
 				const overview = "overview" in item ? item.overview : undefined;
+
 				return (
 					<li key={swarm.id}>
 						<Link

@@ -1,9 +1,14 @@
+FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS node-runtime
 FROM oven/bun:1.4.0-slim
+
+# Oxlint's JavaScript complexity plugin runs on Node.js.
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 
-COPY package.json bun.lock .bun-version tsconfig.json biome.json ./
+COPY package.json bun.lock .bun-version tsconfig.json .oxlintrc.json .oxfmtrc.json ./
 COPY packages ./packages
+COPY tools ./tools
 COPY patches ./patches
 
 RUN bun install --frozen-lockfile --ignore-scripts

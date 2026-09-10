@@ -1,18 +1,20 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
+import { z } from "zod";
+import { Settings } from "@/components/auth/settings/settings";
 import { PageHeader } from "@/components/page-header";
-import { type AppSettingsView, Settings } from "@/components/auth/settings/settings";
 
-const SETTINGS_VIEWS = new Set<AppSettingsView>(["account", "security", "organizations"]);
+const SettingsView = z.enum(["account", "security", "organizations"]);
 
 export const Route = createFileRoute("/dashboard/settings/$view")({
 	beforeLoad: ({ params }) => {
-		if (!SETTINGS_VIEWS.has(params.view as AppSettingsView)) throw notFound();
+		if (!SettingsView.safeParse(params.view).success) throw notFound();
 	},
 	component: SettingsPage,
 });
 
 function SettingsPage() {
 	const { view } = Route.useParams();
+
 	return (
 		<div className="workspace-page flex flex-1 flex-col gap-6">
 			<PageHeader
@@ -25,7 +27,7 @@ function SettingsPage() {
 							: "Update how you appear to connections and customize your workspace."
 				}
 			/>
-			<Settings className="max-w-4xl" view={view as AppSettingsView} />
+			<Settings className="max-w-4xl" view={SettingsView.parse(view)} />
 		</div>
 	);
 }

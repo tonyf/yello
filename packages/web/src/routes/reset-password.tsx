@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { ResetPasswordForm } from "@/components/reset-password-form";
 
 type ResetPasswordSearch = {
@@ -7,9 +8,9 @@ type ResetPasswordSearch = {
 };
 
 export const Route = createFileRoute("/reset-password")({
-	validateSearch: (search: Record<string, unknown>): ResetPasswordSearch => ({
-		token: typeof search.token === "string" && search.token ? search.token : undefined,
-		error: typeof search.error === "string" && search.error ? search.error : undefined,
+	validateSearch: (search): ResetPasswordSearch => ({
+		token: z.string().min(1).optional().catch(undefined).parse(search.token),
+		error: z.string().min(1).optional().catch(undefined).parse(search.error),
 	}),
 	component: ResetPasswordPage,
 });

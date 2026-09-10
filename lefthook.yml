@@ -1,25 +1,15 @@
 pre-commit:
   parallel: true
   jobs:
-    - name: root and server
-      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
-      exclude:
-        - "packages/cli/**"
-        - "packages/docs/**"
-        - "packages/web/**"
-      run: bunx --bun biome lint {staged_files}
+    - name: lint
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
+      run: bunx --no-install oxlint {staged_files}
 
-    - name: cli
-      root: "packages/cli/"
-      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
-      run: bunx --bun biome check --config-path . {staged_files}
+    - name: format
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc,css,html}"
+      run: bunx --no-install oxfmt --check --no-error-on-unmatched-pattern {staged_files}
 
-    - name: docs
-      root: "packages/docs/"
-      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
-      run: bunx --bun biome lint --config-path . {staged_files}
-
-    - name: web
+    - name: web class names
       root: "packages/web/"
-      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
-      run: bunx --bun biome lint --config-path . --no-errors-on-unmatched {staged_files}
+      glob: "*.{ts,tsx}"
+      run: bun run lint:classnames

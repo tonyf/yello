@@ -11,6 +11,7 @@ describe("agent profile schema invariants", () => {
 		const bindingForeignKey = getTableConfig(agentProfile).foreignKeys.find((foreignKey) =>
 			foreignKey.reference().columns.includes(agentProfile.agentAuthId),
 		);
+
 		expect(bindingForeignKey?.onDelete).toBe("set null");
 	});
 
@@ -26,6 +27,7 @@ describe("agent profile schema invariants", () => {
 		const agentHostForeignKey = getTableConfig(agentAuth).foreignKeys.find((foreignKey) =>
 			foreignKey.reference().columns.includes(agentAuth.hostId),
 		);
+
 		const approvalHostForeignKey = getTableConfig(approvalRequest).foreignKeys.find((foreignKey) =>
 			foreignKey.reference().columns.includes(approvalRequest.hostId),
 		);

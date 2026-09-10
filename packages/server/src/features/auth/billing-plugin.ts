@@ -25,39 +25,51 @@ const planChange = z.strictObject({
  */
 export function billingPlugin() {
 	const base = autumnPlugin({ customerScope: "user_and_organization" });
+
 	function changeEndpoint(operation: "attach" | "updateSubscription") {
 		return createAuthEndpoint(`/autumn/${operation}`, { method: "POST", body: planChange }, async (ctx) => {
 			const session = await getSessionFromCtx(ctx);
+
 			if (!session) throw new APIError("UNAUTHORIZED");
-			if ((ctx.context as { agentSession?: unknown }).agentSession)
+
+			if ("agentSession" in ctx.context && ctx.context.agentSession)
 				throw new APIError("FORBIDDEN", { message: "Human account required" });
-			const organizationId = (session.session as { activeOrganizationId?: string | null }).activeOrganizationId;
+			const organizationId = session.session.activeOrganizationId;
 			const params = { ...ctx.body, customerId: organizationId ?? session.user.id };
 			const seats = params.featureQuantities?.[0]?.quantity;
+
 			if (params.planId === BILLING_PLAN_IDS.org && seats === undefined)
 				throw new APIError("BAD_REQUEST", { message: "Choose the number of seats before purchasing Teams." });
+
 			if (params.planId !== BILLING_PLAN_IDS.org && seats !== undefined)
 				throw new APIError("BAD_REQUEST", { message: "Seats require the Teams plan." });
+
 			const purchase = () =>
 				operation === "attach" ? autumn.billing.attach(params) : autumn.billing.update(params);
+
 			if (!organizationId) return ctx.json(await purchase());
+
 			return ctx.json(
 				await db.transaction(async (tx) => {
 					const membership = await tx.query.member.findFirst({
 						where: { userId: { eq: session.user.id }, organizationId: { eq: organizationId } },
 					});
+
 					if (!membership?.role.split(",").some((role) => role === "owner" || role === "admin"))
 						throw new APIError("FORBIDDEN", {
 							message: "Only organization owners and admins can change billing.",
 						});
+
 					if (params.planId !== BILLING_PLAN_IDS.org || seats === undefined)
 						throw new APIError("BAD_REQUEST", { message: "Organizations require the Teams plan." });
 					await requireSeatPurchase(tx, organizationId, seats);
+
 					return purchase();
 				}),
 			);
 		});
 	}
+
 	return {
 		...base,
 		endpoints: {
@@ -72,20 +84,27 @@ export function billingPlugin() {
 				{ method: "POST", body: z.strictObject({ returnUrl: z.string().url().optional() }) },
 				async (ctx) => {
 					const session = await getSessionFromCtx(ctx);
+
 					if (!session) throw new APIError("UNAUTHORIZED");
-					if ((ctx.context as { agentSession?: unknown }).agentSession)
+
+					if ("agentSession" in ctx.context && ctx.context.agentSession)
 						throw new APIError("FORBIDDEN", { message: "Human account required" });
-					const organizationId = (session.session as { activeOrganizationId?: string | null })
-						.activeOrganizationId;
+
+					const organizationId = z
+						.object({ activeOrganizationId: z.string().nullable().optional() })
+						.safeParse(session.session).data?.activeOrganizationId;
+
 					if (organizationId) {
 						const membership = await db.query.member.findFirst({
 							where: { userId: { eq: session.user.id }, organizationId: { eq: organizationId } },
 						});
+
 						if (!membership?.role.split(",").some((role) => role === "owner" || role === "admin"))
 							throw new APIError("FORBIDDEN", {
 								message: "Only organization owners and admins can manage billing.",
 							});
 					}
+
 					return ctx.json(
 						await autumn.billing.openCustomerPortal({
 							customerId: organizationId ?? session.user.id,

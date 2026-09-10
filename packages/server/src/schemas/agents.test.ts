@@ -73,6 +73,7 @@ describe("owned agent schemas", () => {
 			visibility: "private",
 			organizationId: null,
 		};
+
 		expect(PublicAgentProfile.safeParse(profile).success).toBe(true);
 		expect(OwnedAgent.safeParse(profile).success).toBe(false);
 		expect(OwnedAgent.parse({ ...profile, hasActiveRuntime: false }).hasActiveRuntime).toBe(false);

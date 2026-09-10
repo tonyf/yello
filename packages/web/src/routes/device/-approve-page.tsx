@@ -1,6 +1,6 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -38,10 +38,14 @@ export function DeviceApprovePage() {
 	const userCode = code ?? user_code ?? "";
 	const pending = usePendingAgentAuth(agent_id, userCode);
 
-	const [username, setUsername] = useState("");
+	const [editedUsername, setUsername] = useState("");
 	const [usernameEdited, setUsernameEdited] = useState(false);
 	const [usernameError, setUsernameError] = useState("");
 	const [isPublic, setIsPublic] = useState(false);
+
+	const username =
+		usernameEdited || !pending.data ? editedUsername : suggestAgentUsername(pending.data.name, pending.data.agentId);
+
 	const approval = useApprovalActions({
 		capabilities: pending.data?.status === "active" ? pending.data.capabilities : undefined,
 		agentId: agent_id,
@@ -51,11 +55,6 @@ export function DeviceApprovePage() {
 		isPublic,
 		onUsernameError: setUsernameError,
 	});
-
-	useEffect(() => {
-		if (!pending.data || usernameEdited) return;
-		setUsername(suggestAgentUsername(pending.data.name, pending.data.agentId));
-	}, [pending.data, usernameEdited]);
 
 	function handleUsernameChange(value: string) {
 		setUsernameEdited(true);
@@ -122,13 +121,16 @@ function useApprovalActions({
 
 	async function approve() {
 		if (!agentId || !userCode) return;
+
 		if (!capabilities && !profile && !username.trim()) {
 			onUsernameError("Choose a username for this agent.");
+
 			return;
 		}
 
 		setError(null);
 		onUsernameError("");
+
 		try {
 			if (capabilities) {
 				await approveCapabilities.mutateAsync({ agentId, userCode, capabilities });
@@ -137,11 +139,13 @@ function useApprovalActions({
 			} else {
 				await activate.mutateAsync({ agentId, userCode, username, isPublic });
 			}
+
 			setResult(capabilities ? "capabilities-approved" : "approved");
 			toast.success(capabilities ? "Capabilities approved" : "Agent connected");
 		} catch (caughtError) {
 			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
 				onUsernameError("That username is already taken. Choose another and try again.");
+
 				return;
 			}
 
@@ -155,6 +159,7 @@ function useApprovalActions({
 		if (!agentId || !userCode) return;
 
 		setError(null);
+
 		try {
 			await denyRequest.mutateAsync({ agentId, userCode });
 			setResult("denied");
@@ -487,6 +492,7 @@ function suggestAgentUsername(name: string, agentId: string) {
 			.replaceAll(/[^a-z0-9]/gi, "")
 			.toLowerCase()
 			.slice(-6) || "agent";
+
 	const normalized = name
 		.trim()
 		.toLowerCase()
@@ -494,11 +500,12 @@ function suggestAgentUsername(name: string, agentId: string) {
 		.replace(/^-|-$/g, "")
 		.slice(0, 32 - suffix.length - 1)
 		.replace(/-$/g, "");
+
 	return `${normalized || "agent"}-${suffix}`;
 }
 
-function getErrorMessage(error: unknown) {
-	return error instanceof Error ? error.message : "Something went wrong";
+function getErrorMessage(cause: unknown) {
+	return cause instanceof Error ? cause.message : "Something went wrong";
 }
 
 function CenteredLayout({ children }: { children: React.ReactNode }) {

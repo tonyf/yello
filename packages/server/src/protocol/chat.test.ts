@@ -12,6 +12,7 @@ describe("chat protocol", () => {
 			refId: "request-1",
 			createdAt: "2026-01-01T00:00:00.000Z",
 		});
+
 		expect(parseChatRecord(4, raw)).toMatchObject({ type: "control", seqNum: 4 });
 	});
 
@@ -30,6 +31,7 @@ describe("chat protocol", () => {
 				createdAt: "2026-01-01T00:00:00.000Z",
 			},
 		});
+
 		expect(parseChatRecord(1, raw)).toMatchObject({ type: "message", seqNum: 1 });
 	});
 

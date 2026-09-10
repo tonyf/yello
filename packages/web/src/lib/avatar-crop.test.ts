@@ -10,12 +10,14 @@ describe("cropImageToAvatar", () => {
 		const blob = new Blob(["webp"], { type: "image/webp" });
 		const drawImage = vi.fn();
 		const context = { imageSmoothingEnabled: false, imageSmoothingQuality: "low", drawImage };
+
 		const canvas = {
 			width: 0,
 			height: 0,
 			getContext: vi.fn(() => context),
 			toBlob: vi.fn((callback: BlobCallback) => callback(blob)),
 		};
+
 		vi.spyOn(document, "createElement").mockReturnValue(canvas as unknown as HTMLCanvasElement);
 		const image = { naturalWidth: 2000, naturalHeight: 1000, width: 1000, height: 500 } as HTMLImageElement;
 

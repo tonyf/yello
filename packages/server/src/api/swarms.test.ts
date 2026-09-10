@@ -55,6 +55,7 @@ vi.mock("@server/db", () => {
 		select: () => queryBuilder([]),
 		update: mocks.update,
 	};
+
 	return { db: { ...db, transaction: (callback: (tx: typeof db) => unknown) => callback(db) } };
 });
 
@@ -67,8 +68,11 @@ import { setupAuth } from "@server/features/auth/middleware";
 import swarmRoutes from "./swarms";
 
 const userId = "00000000-0000-4000-8000-000000000001";
+
 const creatorId = "00000000-0000-4000-8000-000000000002";
+
 const swarmId = "00000000-0000-4000-8000-000000000003";
+
 const swarm = {
 	id: swarmId,
 	ownerUserId: userId,

@@ -6,6 +6,7 @@ describe("directional activity index", () => {
 		const index = new DirectionalActivityIndex(() => {
 			throw new Error("Redis unavailable");
 		});
+
 		const checkpoint = { tail: "10", latestMessagePosition: "9", receipt: null };
 		await index.set("one", checkpoint);
 		checkpoint.tail = "99";

@@ -44,13 +44,16 @@
 		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"search:reindex": "bun run scripts/reindex-agent-search.ts",
-		"format": "biome format --write --fix",
-		"lint": "bunx --bun @biomejs/biome lint src",
+		"format": "oxfmt .",
+		"lint": "oxlint .",
 		"test": "vitest run",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
 		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts src/features/organization-seats.postgres.test.ts",
 		"typecheck": "tsc --noEmit",
-		"billing": "bunx atmn push --config src/autumn.config.ts"
+		"billing": "bunx atmn push --config src/autumn.config.ts",
+		"format:check": "oxfmt --check .",
+		"lint:fix": "oxlint --fix .",
+		"check": "bun run lint && bun run format:check"
 	},
 	"dependencies": {
 		"@better-auth-ui/react": "^1.7.12",

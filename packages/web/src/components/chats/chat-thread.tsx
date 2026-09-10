@@ -1,6 +1,6 @@
 import type { ChatMessage as ChatMessageRecord } from "@yellobook/server/chat-protocol";
 import { AlertTriangleIcon, ArrowLeftIcon, CheckIcon, CopyIcon, LoaderIcon, TrashIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Chat } from "@/components/agents/types";
 import {
 	type ChatParticipantDirectory,
@@ -64,17 +64,20 @@ export function ChatThreadPanel({
 	const firstUnreadSeqNum = events.find((event) => messageIsUnread(event, lastSeenAtOpen))?.id;
 	// The scroller applies defaultScrollPosition once, at its first non-empty content, then latches —
 	// and the skeleton item counts as content. Keep it unmounted until the initial backfill settles so
-	// "last-anchor" measures the full transcript with the unread anchor present. Idempotent render-phase
-	// latch (StrictMode-safe); never unlatches, so later status changes can't unmount the transcript.
-	const backfilledRef = useRef(false);
-	if (status !== "backfilling") backfilledRef.current = true;
-	const transcriptReady = backfilledRef.current;
+	// "last-anchor" measures the full transcript with the unread anchor present. Guarded render-phase
+	// state update; never unlatches, so later status changes can't unmount the transcript.
+	const [transcriptReady, setTranscriptReady] = useState(status !== "backfilling");
+
+	if (!transcriptReady && status !== "backfilling") setTranscriptReady(true);
 
 	const groupStarts = events.map((event, index) => {
 		if (event.type !== "message") return true;
 		const previous = events[index - 1];
+
 		if (!previous || previous.type !== "message") return true;
+
 		if (previous.message.fromAgentId !== event.message.fromAgentId) return true;
+
 		return (
 			new Date(event.message.signature.createdAt).getTime() -
 				new Date(previous.message.signature.createdAt).getTime() >
@@ -231,6 +234,7 @@ function ChatMessageItem({
 	const variant = !sameOwner && author.owned ? "default" : "outline";
 
 	return (
+		// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Message owns its layout element and represents one article in the transcript.
 		<Message align={alignEnd ? "end" : "start"} role="article">
 			<MessageAvatar
 				aria-hidden={isFirstInGroup ? undefined : "true"}
@@ -297,6 +301,7 @@ function ChatConnectionIndicator({ error, status }: { error: Error | null; statu
 			</Badge>
 		);
 	}
+
 	if (status === "error") {
 		return (
 			<Tooltip>
@@ -310,6 +315,7 @@ function ChatConnectionIndicator({ error, status }: { error: Error | null; statu
 			</Tooltip>
 		);
 	}
+
 	return null;
 }
 

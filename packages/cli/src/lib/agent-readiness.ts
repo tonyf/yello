@@ -1,7 +1,6 @@
 import { AgentAuthSDKError } from "@auth/agent";
 import type { AgentSelf, YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
-
 import { assertRequestActive, requestDelay } from "@/lib/request";
 
 const AGENT_READINESS_TIMEOUT_MS = 20_000;

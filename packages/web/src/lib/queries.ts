@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import type {
-	AgentLifecycle,
 	Chat,
 	ChatPermissionRequest,
 	ChatPolicyModes,
@@ -25,6 +25,7 @@ import type {
 import { authClient } from "@/lib/auth-client";
 
 export type OwnerProfile = UserProfileResponse;
+
 export type PublicAgentProfile = AgentProfileResponse;
 
 export type OrganizationDetails = {
@@ -135,9 +136,11 @@ export function useBillingStatus(viewerId: string | undefined, organizationId: s
 		queryKey: queryKeys.billing.status(viewerId, organizationId),
 		queryFn: async () => {
 			const status = await parseApiResponse(api.billing.status.$get());
+
 			if (status.customerId !== (organizationId ?? viewerId)) {
 				throw new Error("Billing scope changed. Refresh to check this scope’s usage.");
 			}
+
 			return status;
 		},
 		enabled: !!viewerId,
@@ -159,18 +162,22 @@ export function useMeScopes(viewerId: string | undefined) {
 			// Composed client-side from the RESTful auth surface (organization
 			// list/members/teams); there is no monolithic scopes endpoint.
 			const organizations = await authClient.organization.list();
+
 			if (organizations.error) {
 				throw new Error(organizations.error.message ?? "Failed to load organizations");
 			}
+
 			const organizationScopes = await Promise.all(
 				(organizations.data ?? []).map(async (organization): Promise<Scope> => {
 					const [members, teams] = await Promise.all([
 						authClient.organization.listMembers({ query: { organizationId: organization.id } }),
 						authClient.organization.listTeams({ query: { organizationId: organization.id } }),
 					]);
+
 					const memberRows = members.data?.members ?? [];
 					const role = memberRows.find((member) => member.userId === viewerId)?.role ?? "member";
 					const roles = role.split(",").map((value) => value.trim());
+
 					return {
 						type: "organization",
 						id: organization.id,
@@ -183,6 +190,7 @@ export function useMeScopes(viewerId: string | undefined) {
 					};
 				}),
 			);
+
 			return { scopes: [{ type: "personal" }, ...organizationScopes] };
 		},
 		enabled: !!viewerId,
@@ -195,7 +203,9 @@ export function useOrganizations(enabled = true) {
 		queryKey: queryKeys.organizations.list(),
 		queryFn: async () => {
 			const { data, error } = await authClient.organization.list();
+
 			if (error) throw new Error(error.message ?? "Failed to load organizations");
+
 			return data ?? [];
 		},
 		enabled,
@@ -209,10 +219,12 @@ export function useOrganizationDetails(slug: string, viewerId: string | undefine
 			const { data, error } = await authClient.organization.getFullOrganization({
 				query: { organizationSlug: slug, membersLimit: 100 },
 			});
+
 			if (error || !data) {
 				throw new Error(error?.message ?? "Failed to load organization");
 			}
-			return data as OrganizationDetails;
+
+			return data;
 		},
 		enabled: enabled && !!slug && !!viewerId,
 		retry: false,
@@ -224,6 +236,7 @@ export function usePendingAgentAuth(agentId: string | undefined, userCode: strin
 		queryKey: [...queryKeys.agents.pendingRuntime(agentId ?? ""), userCode ?? ""],
 		queryFn: async () => {
 			if (!agentId || !userCode) throw new Error("Agent id and user code are required");
+
 			return parseApiResponse(
 				api.agents[":agentId"]["pending-approval"].$get({
 					param: { agentId },
@@ -246,20 +259,18 @@ export class AgentApprovalError extends Error {
 	}
 }
 
-function agentApprovalError(error: unknown, fallback: string) {
-	if (!(error instanceof ApiError) || !error.details || typeof error.details !== "object") {
-		return new AgentApprovalError(fallback);
-	}
-	const { error: errorCode, code } = error.details as { error?: unknown; code?: unknown };
-	return new AgentApprovalError(
-		error.message || fallback,
-		typeof errorCode === "string" ? errorCode : typeof code === "string" ? code : undefined,
-	);
+function agentApprovalError(cause: unknown, fallback: string) {
+	if (!(cause instanceof ApiError)) return new AgentApprovalError(fallback);
+
+	const details = z.object({ error: z.string().optional() }).safeParse(cause.details).data;
+
+	return new AgentApprovalError(cause.message || fallback, details?.error ?? cause.code);
 }
 
 /** Atomically approve Agent Auth and create the Yello ephemeral profile. */
 export function useActivateAgentAuthRequest() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: async (body: { agentId: string; userCode: string; username: string; isPublic: boolean }) => {
 			try {
@@ -278,6 +289,7 @@ export function useActivateAgentAuthRequest() {
 /** Approve a device registration and bind its runtime to an existing persistent profile. */
 export function useBindPersistentAgentAuthRequest() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: async (body: { profile: string; agentId: string; userCode: string }) => {
 			try {
@@ -301,6 +313,7 @@ export function useBindPersistentAgentAuthRequest() {
 /** Approve additional capabilities through the existing Agent Auth device flow. */
 export function useApproveAgentCapabilities() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: async (body: { agentId: string; userCode: string; capabilities: string[] }) => {
 			const { data, error } = await authClient.agent.approveCapability({
@@ -309,7 +322,9 @@ export function useApproveAgentCapabilities() {
 				action: "approve",
 				capabilities: body.capabilities,
 			});
+
 			if (error) throw new AgentApprovalError(error.message ?? "Failed to approve capabilities", error.code);
+
 			return data;
 		},
 		onSuccess: (_data, variables) => {
@@ -321,6 +336,7 @@ export function useApproveAgentCapabilities() {
 /** Denial goes through the code-verifying human endpoint; no Yello profile is created. */
 export function useDenyAgentAuthRequest() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: async (body: { agentId: string; userCode: string }) => {
 			return parseApiResponse(api.agents.ephemeral.deny.$post({ json: body }));
@@ -371,6 +387,7 @@ function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) 
 
 export function useCreatePersistentAgent() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: async (input: {
 			name: string;
@@ -378,7 +395,7 @@ export function useCreatePersistentAgent() {
 			description?: string;
 			visibility: "private" | "organization" | "public";
 		}) => {
-			return (await parseApiResponse(api.agents.$post({ json: input }))) as AgentLifecycle;
+			return await parseApiResponse(api.agents.$post({ json: input }));
 		},
 		onSuccess: () => invalidateOwnedAgentInventories(qc),
 	});
@@ -403,6 +420,7 @@ async function invalidateAgentSurfaces(qc: ReturnType<typeof useQueryClient>) {
 
 export function useUpdateAgent(agentId: string, viewerId?: string) {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (input: UpdateAgentRequest) =>
 			parseApiResponse(api.agents[":agentId"].$patch({ param: { agentId }, json: input })),
@@ -432,6 +450,7 @@ export function useUpdateAgent(agentId: string, viewerId?: string) {
 
 export function useDeleteAgent(agentId: string, viewerId?: string) {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: () => parseApiResponse(api.agents[":agentId"].$delete({ param: { agentId } })),
 		onSuccess: async ({ agentId: deletedAgentId, deletedChatIds }) => {
@@ -480,6 +499,7 @@ export function useChats(
 		],
 		queryFn: async ({ signal }) => {
 			const chats: Chat[] = [];
+
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
 					api.chats.$get(
@@ -487,13 +507,15 @@ export function useChats(
 							query: {
 								pageSize: "100",
 								page: String(page),
-								...(peerUserId ? { peerUserId } : {}),
+								peerUserId: peerUserId || undefined,
 							},
 						},
 						{ init: { signal } },
 					),
 				);
+
 				chats.push(...response.data);
+
 				if (!response.pagination.hasMore) return chats;
 			}
 		},
@@ -504,9 +526,10 @@ export function useChats(
 
 export function useDeleteChat() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: async (chatId: string) => {
-			return (await parseApiResponse(api.chats[":chatId"].$delete({ param: { chatId } }))) as Chat;
+			return await parseApiResponse(api.chats[":chatId"].$delete({ param: { chatId } }));
 		},
 		onSuccess: (_data, chatId) => {
 			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
@@ -519,8 +542,8 @@ export function useDeleteChat() {
 // Chat Permission Hooks (explicit PII sharing, YELLO-58)
 // ---------------------------------------------------------------------------
 
-export function isChatUnavailableError(error: unknown) {
-	return error instanceof ApiError && error.status === 404;
+export function isChatUnavailableError(cause: unknown) {
+	return cause instanceof ApiError && cause.status === 404;
 }
 
 function retryChatPermissions(failureCount: number, error: Error) {
@@ -550,6 +573,8 @@ export function useChatPermissionRequests(chatId: string | undefined, enabled = 
 			const response = await parseApiResponse(
 				api.chats[":chatId"]["permission-requests"].$get({ param: { chatId: chatId ?? "" } }),
 			);
+
+			// SAFETY: Permission request creation validates category against PII_CATEGORIES; the RPC type widens the database text column.
 			return response.data as ChatPermissionRequest[];
 		},
 		enabled: !!chatId && enabled,
@@ -560,6 +585,7 @@ export function useChatPermissionRequests(chatId: string | undefined, enabled = 
 
 export function useChatGrants(chatId: string | undefined) {
 	const qc = useQueryClient();
+
 	return useQuery<ChatShareGrant[]>({
 		queryKey: queryKeys.chats.grants(chatId ?? ""),
 		queryFn: async () => {
@@ -567,6 +593,8 @@ export function useChatGrants(chatId: string | undefined) {
 				const response = await parseApiResponse(
 					api.chats[":chatId"].grants.$get({ param: { chatId: chatId ?? "" } }),
 				);
+
+				// SAFETY: Grants retain the validated permission request category; the RPC type widens the database text column.
 				return response.data as ChatShareGrant[];
 			} catch (error) {
 				// Unlike a sender-specific policy 404, a grants 404 means the chat itself is
@@ -579,6 +607,7 @@ export function useChatGrants(chatId: string | undefined) {
 					void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 					void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
 				}
+
 				throw error;
 			}
 		},
@@ -591,6 +620,7 @@ export function useChatGrants(chatId: string | undefined) {
 
 export function useSetChatPolicy(chatId: string | undefined) {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (body: { senderAgentId: string; pii: Record<PiiCategory, PiiMode>; topics?: string[] }) =>
 			parseApiResponse(
@@ -609,6 +639,7 @@ export function useSetChatPolicy(chatId: string | undefined) {
 
 function useDecidePermissionRequest(chatId: string | undefined, status: "approved" | "denied") {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (requestId: string) =>
 			parseApiResponse(
@@ -635,6 +666,7 @@ export function useDenyPermissionRequest(chatId: string | undefined) {
 
 export function useRevokeChatGrant(chatId: string | undefined) {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (grantId: string) =>
 			parseApiResponse(
@@ -662,13 +694,16 @@ export function useConnectionRequests(
 		queryKey: queryKeys.connectionRequests.list(direction, viewerId, scope),
 		queryFn: async () => {
 			const requests: ConnectionRequest[] = [];
+
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
 					api.connections.requests.$get({
 						query: { direction, scope, page: String(page), pageSize: "100" },
 					}),
 				);
+
 				requests.push(...response.data);
+
 				if (!response.pagination.hasMore) return requests;
 			}
 		},
@@ -689,6 +724,7 @@ export function invalidateRelationshipQueries(qc: ReturnType<typeof useQueryClie
 
 export function useCreateConnectionRequest() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (body: CreateConnectionRequest) => parseApiResponse(api.connections.requests.$post({ json: body })),
 		onSuccess: () => invalidateRelationshipQueries(qc),
@@ -701,6 +737,7 @@ export function useAcceptConnectionRequest({
 	onConnectionsRefreshed?: () => void | Promise<void>;
 } = {}) {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: ({ requestId, policy }: { requestId: string; policy?: ConnectionPolicy }) =>
 			parseApiResponse(
@@ -726,6 +763,7 @@ export function useAcceptConnectionRequest({
 
 export function useApproveConnectionRequestSend() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: ({ requestId, policy }: { requestId: string; policy?: ConnectionPolicy }) =>
 			parseApiResponse(
@@ -740,6 +778,7 @@ export function useApproveConnectionRequestSend() {
 
 export function useDenyConnectionRequestSend() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (requestId: string) =>
 			parseApiResponse(
@@ -754,6 +793,7 @@ export function useDenyConnectionRequestSend() {
 
 export function useRejectConnectionRequest() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (requestId: string) =>
 			parseApiResponse(
@@ -768,6 +808,7 @@ export function useRejectConnectionRequest() {
 
 export function useWithdrawConnectionRequest() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (requestId: string) =>
 			parseApiResponse(api.connections.requests[":id"].$delete({ param: { id: requestId } })),

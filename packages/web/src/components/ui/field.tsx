@@ -66,8 +66,8 @@ function Field({
 	...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
 	return (
-		// biome-ignore lint/a11y/useSemanticElements: this layout primitive must remain a div and groups arbitrary controls.
 		<div
+			// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- this layout primitive must remain a div and groups arbitrary controls.
 			role="group"
 			data-slot="field"
 			data-orientation={orientation}

@@ -15,14 +15,17 @@ export function AgentProfilePage() {
 	const hasResolvedSessionState = !isSessionPending;
 	const hasResolvedSession = !isSessionPending && !!session;
 	const viewerId = hasResolvedSession ? session.user.id : undefined;
+
 	const { data, isPending, error } = useAgentProfile(slug, username, {
 		enabled: hasResolvedSessionState,
 		viewerId,
 	});
+
 	const { data: cachedChats = [] } = useChats(data?.agent.agentId, {
 		enabled: hasResolvedSession && !!data?.agent.agentId,
 		viewerId,
 	});
+
 	// Disabled TanStack queries can still expose warm cache data. Never derive an
 	// authenticated affordance from that data after the authorizing session is gone.
 	const chats = hasResolvedSession ? cachedChats : [];

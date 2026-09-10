@@ -12,16 +12,19 @@ import { reactCompilerOptions } from "./react-compiler.config.ts";
 // (sudo :443 or unprivileged :1355). Falls back to the standard URL.
 function resolveApiProxyTarget() {
 	if (process.env.API_PROXY_TARGET) return process.env.API_PROXY_TARGET;
+
 	try {
 		const url = execFileSync("portless", ["get", "api.yello.dev"], {
 			encoding: "utf-8",
 			stdio: ["ignore", "pipe", "ignore"],
 			timeout: 3_000,
 		}).trim();
+
 		if (url) return url;
 	} catch {
 		/* portless unavailable; use the default */
 	}
+
 	return "https://api.yello.dev.localhost";
 }
 

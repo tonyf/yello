@@ -7,12 +7,13 @@ import type { AppEnv } from "./types";
 const DATABASE_READY_TIMEOUT_MS = 5_000;
 
 export type SystemRouteDependencies = {
-	checkDatabase: () => Promise<unknown>;
-	getAgentConfiguration: () => Promise<unknown>;
+	checkDatabase: () => Promise<void>;
+	getAgentConfiguration: () => ReturnType<typeof auth.api.getAgentConfiguration>;
 };
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
+
 	try {
 		return await Promise.race([
 			promise,
@@ -26,7 +27,9 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 const productionDependencies: SystemRouteDependencies = {
-	checkDatabase: () => withTimeout(dbPool`select 1`, DATABASE_READY_TIMEOUT_MS),
+	checkDatabase: async () => {
+		await withTimeout(dbPool`select 1`, DATABASE_READY_TIMEOUT_MS);
+	},
 	getAgentConfiguration: () => auth.api.getAgentConfiguration(),
 };
 
@@ -35,9 +38,11 @@ export function createSystemRoutes(dependencies: SystemRouteDependencies = produ
 		.get("/api/ready", async (c) => {
 			try {
 				await dependencies.checkDatabase();
+
 				return c.json({ ready: true, checks: { database: "ok" } } as const);
 			} catch (error) {
 				logger.error("readiness: database check failed", serializeError(error));
+
 				return c.json({ ready: false, checks: { database: "unreachable" } } as const, 503);
 			}
 		})

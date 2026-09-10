@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import { z } from "zod";
 import { getRedisClient } from "./redis";
 
 /**
@@ -23,6 +24,7 @@ export type RateLimitOptions = {
 type Bucket = { count: number; resetAtMs: number };
 
 const memoryBuckets = new Map<string, Bucket>();
+
 const MEMORY_BUCKET_SWEEP_THRESHOLD = 10_000;
 
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
@@ -34,9 +36,11 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 		}
 
 		const limit = resolveLimit(envName, options.limit);
+
 		if (limit <= 0) return next();
 
 		const principal = options.keyFn ? options.keyFn(c) : defaultPrincipal(c);
+
 		if (!principal) return next();
 
 		const nowMs = Date.now();
@@ -50,6 +54,7 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 		if (count > limit) {
 			const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
 			c.header("Retry-After", String(retryAfterSeconds));
+
 			return c.json({ error: "Rate limit exceeded. Retry later." }, 429);
 		}
 
@@ -59,27 +64,34 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 
 function resolveLimit(envName: string, fallback: number) {
 	const raw = process.env[envName];
+
 	if (raw === undefined) return fallback;
 	const parsed = Number.parseInt(raw, 10);
+
 	return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 function defaultPrincipal(c: Context) {
-	const user = c.get("user") as { id?: string } | undefined;
+	const user = z.object({ id: z.string().optional() }).safeParse(c.get("user")).data;
+
 	if (user?.id) return `user:${user.id}`;
 	const forwarded = c.req.header("x-forwarded-for");
 	const ip = forwarded?.split(",")[0]?.trim() || c.req.header("x-real-ip");
+
 	return ip ? `ip:${ip}` : "anonymous";
 }
 
 async function incrementCount(key: string, windowSeconds: number, resetAtMs: number) {
 	const redis = getRedisClient();
+
 	if (redis) {
 		try {
 			const count = await redis.incr(key);
+
 			if (count === 1) {
 				await redis.expire(key, windowSeconds + 1);
 			}
+
 			return count;
 		} catch (error) {
 			console.warn("[rate-limit] Redis unavailable, using in-memory fallback", {
@@ -87,22 +99,29 @@ async function incrementCount(key: string, windowSeconds: number, resetAtMs: num
 			});
 		}
 	}
+
 	return incrementMemory(key, resetAtMs);
 }
 
 function incrementMemory(key: string, resetAtMs: number) {
 	const nowMs = Date.now();
+
 	if (memoryBuckets.size > MEMORY_BUCKET_SWEEP_THRESHOLD) {
 		for (const [k, bucket] of memoryBuckets) {
 			if (bucket.resetAtMs <= nowMs) memoryBuckets.delete(k);
 		}
 	}
+
 	const existing = memoryBuckets.get(key);
+
 	if (existing && existing.resetAtMs > nowMs) {
 		existing.count += 1;
+
 		return existing.count;
 	}
+
 	memoryBuckets.set(key, { count: 1, resetAtMs });
+
 	return 1;
 }
 

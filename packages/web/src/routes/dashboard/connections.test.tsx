@@ -55,6 +55,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: Record<string, unknown>) => {
 		mocks.routeComponent = options.component as React.ComponentType;
+
 		return {
 			...options,
 			useNavigate: () => mocks.navigate,
@@ -79,7 +80,9 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
+
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.isMobile }));
+
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
 		useSession: () => ({
@@ -92,10 +95,12 @@ vi.mock("@/lib/auth-client", () => ({
 		}),
 	},
 }));
+
 vi.mock("@/lib/discovery-queries", () => ({
 	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
 	useConnectionEligibility: (args: unknown) => {
 		mocks.connectionEligibilityArgs(args);
+
 		return {
 			data: mocks.connectionEligibility,
 			error: mocks.connectionEligibilityError,
@@ -107,6 +112,7 @@ vi.mock("@/lib/discovery-queries", () => ({
 	},
 	useConnections: (args: { query: string }) => {
 		mocks.connectionsArgs(args);
+
 		return {
 			data: { pages: [{ data: mocks.filterConnectionsOnSearch && args.query ? [] : mocks.connections }] },
 			error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
@@ -127,24 +133,30 @@ vi.mock("@/lib/discovery-queries", () => ({
 	}),
 	useUpdateConnectionPreference: () => ({ mutate: mocks.updatePreference, isPending: false }),
 }));
+
 vi.mock("@/components/connections/add-connection-dialog", () => ({
 	AddConnectionDialog: ({ open }: { open: boolean }) =>
 		open ? <input aria-label="Connection handle" defaultValue="" /> : null,
 }));
+
 vi.mock("@/components/connections/connection-requests-dialog", () => ({
 	ConnectionRequestsDialog: (props: unknown) => {
 		mocks.requestDialog(props);
+
 		return null;
 	},
 }));
+
 vi.mock("@/components/connections/request-detail", () => ({
 	RequestDetail: (props: { request: ConnectionRequest; onAccepted: () => void }) => {
 		mocks.requestDetail(props);
+
 		return (
 			<section aria-label="Selected connection request">Request details for {props.request.fromUser.name}</section>
 		);
 	},
 }));
+
 vi.mock("@/lib/queries", () => ({
 	useConnectionRequests: (direction: string) => ({
 		data:
@@ -159,6 +171,7 @@ vi.mock("@/lib/queries", () => ({
 	useOrganizations: () => ({ data: [] }),
 	useOwnedAgents: (...args: unknown[]) => {
 		mocks.ownedAgentsArgs(...args);
+
 		return {
 			data: mocks.ownerAgents,
 			error: mocks.ownerAgentsError,
@@ -169,6 +182,7 @@ vi.mock("@/lib/queries", () => ({
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		const [handle] = args;
+
 		return {
 			data:
 				mocks.profileError || mocks.profilePending || !handle
@@ -201,6 +215,7 @@ vi.mock("@/lib/queries", () => ({
 	},
 	useChats: (...args: unknown[]) => {
 		mocks.chats(...args);
+
 		return {
 			data: mocks.hasChats
 				? [
@@ -237,10 +252,15 @@ function render(ui: React.ReactElement) {
 }
 
 await import("./connections");
+
 const ConnectionsPage = mocks.routeComponent;
+
 if (!ConnectionsPage) throw new Error("Connections route component was not registered");
+
 const { PersonDetail } = await import("@/components/connections/person-detail");
+
 const { OwnerAgentsDetail } = await import("@/components/connections/owner-agents-detail");
+
 const { PeopleList } = await import("@/components/connections/people-list");
 
 beforeEach(() => {
@@ -639,10 +659,12 @@ describe("owned agent chats", () => {
 			}),
 		);
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
 		const agents = [
 			{ ...ownedAgent("agent-a"), name: "Agent A", username: "agent-a" },
 			{ ...ownedAgent("agent-b"), name: "Agent B", username: "agent-b" },
 		];
+
 		const detail = (
 			<OwnerAgentsDetail
 				agents={agents}
@@ -652,6 +674,7 @@ describe("owned agent chats", () => {
 				onRetry={() => undefined}
 			/>
 		);
+
 		const view = render(detail);
 
 		await user.click(screen.getByRole("combobox", { name: "From agent" }));
@@ -670,6 +693,7 @@ describe("owned agent chats", () => {
 
 	test("starts a new private chat between two owned private agents", async () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
 		const agents = [
 			{
 				agentId: "private-a",
@@ -723,6 +747,7 @@ describe("owned agent chats", () => {
 		const agentA = { ...ownedAgent("agent-a"), name: "Agent A", username: "agent-a" };
 		const agentB = { ...ownedAgent("agent-b"), name: "Agent B", username: "agent-b" };
 		const agentC = { ...ownedAgent("agent-c"), name: "Agent C", username: "agent-c" };
+
 		const view = render(
 			<OwnerAgentsDetail
 				agents={[agentA, agentB, agentC]}
@@ -765,6 +790,7 @@ describe("owned agent chats", () => {
 		const agentA = { ...ownedAgent("agent-a"), name: "Agent A", username: "agent-a" };
 		const agentB = { ...ownedAgent("agent-b"), name: "Agent B", username: "agent-b" };
 		const agentC = { ...ownedAgent("agent-c"), name: "Agent C", username: "agent-c" };
+
 		const view = render(
 			<OwnerAgentsDetail
 				agents={[agentA, agentB, agentC]}
@@ -1009,6 +1035,7 @@ describe("connections route", () => {
 			search: (previous: Record<string, string>) => Record<string, string | undefined>;
 			replace: boolean;
 		};
+
 		expect(navigation.replace).toBe(true);
 		expect(navigation.search({ person: connection().peer.id, modal: "add" })).toEqual({
 			person: undefined,
@@ -1194,6 +1221,7 @@ describe("connections route", () => {
 			search: (previous: Record<string, string>) => Record<string, string>;
 			replace: boolean;
 		};
+
 		expect(navigation.replace).toBe(true);
 		expect(navigation.search({ person: "peer-1" })).toEqual({ person: "peer-1", modal: "add" });
 	});
@@ -1234,10 +1262,12 @@ describe("connections route", () => {
 		view.rerender(<ConnectionsPage />);
 
 		await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+
 		const navigation = mocks.navigate.mock.calls.at(-1)?.[0] as {
 			search: (previous: Record<string, string>) => Record<string, string | undefined>;
 			replace: boolean;
 		};
+
 		expect(navigation.replace).toBe(true);
 		expect(navigation.search({ request: "request-1", modal: "add" })).toEqual({
 			request: undefined,
@@ -1307,9 +1337,11 @@ describe("connections route", () => {
 
 		expect(screen.getByText("Connection not found")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+
 		if (isMobile) {
 			expect(screen.queryByRole("searchbox", { name: "Search connections" })).not.toBeInTheDocument();
 		}
+
 		await user.click(screen.getByRole("button", { name: "Back to connections" }));
 		expect(mocks.navigate).toHaveBeenLastCalledWith({ search: {}, replace: true });
 	});

@@ -18,6 +18,7 @@ const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
 
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
 	const isMobile = useIsMobile();
+
 	if (agents.length === 0) {
 		return (
 			<PageEmpty

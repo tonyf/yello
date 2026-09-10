@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/react";
 
 const apiBaseUrl = new URL(`${(import.meta.env.VITE_SERVER_URL ?? "").replace(/\/$/, "")}/api`, window.location.origin);
+
 const escapedApiBaseUrl = apiBaseUrl.href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 Sentry.init({

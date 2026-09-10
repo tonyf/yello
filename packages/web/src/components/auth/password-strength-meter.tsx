@@ -2,7 +2,6 @@
 
 import { evaluatePasswordStrength, type PasswordStrengthLevel } from "@better-auth-ui/core";
 import { useAuth } from "@better-auth-ui/react";
-
 import { cn } from "@/lib/utils";
 
 /** Fixed segment identities, so the bars keep their own React keys. */

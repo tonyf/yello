@@ -32,10 +32,12 @@ export function OwnerAgentsDetail({
 	const peers = agents.filter((agent) => agent.agentId !== selectedSource?.agentId);
 	const selectedPeer = peers.find((agent) => agent.agentId === peerAgentId);
 
+	if (sourceAgentId && !selectedSource) setSourceAgentId(null);
+
+	if (peerAgentId && !agents.some((agent) => agent.agentId === peerAgentId)) setPeerAgentId(null);
+
 	useEffect(() => {
 		currentActionRef.current = null;
-		setSourceAgentId((id) => (id && agents.some((agent) => agent.agentId === id) ? id : null));
-		setPeerAgentId((id) => (id && agents.some((agent) => agent.agentId === id) ? id : null));
 	}, [agents]);
 
 	useEffect(() => {
@@ -48,11 +50,13 @@ export function OwnerAgentsDetail({
 		if (!selectedSource || !selectedPeer) return;
 		const action = Symbol();
 		currentActionRef.current = action;
+
 		try {
 			const chat = await createChat.mutateAsync({
 				sourceAgentId: selectedSource.agentId,
 				peerAgentId: selectedPeer.agentId,
 			});
+
 			if (currentActionRef.current !== action) return;
 			void navigate({ to: "/dashboard/chats", search: { chat: chat.id } });
 		} catch (error) {
@@ -84,58 +88,114 @@ export function OwnerAgentsDetail({
 				<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
 					Start a private chat between any two agents you own. Private agents are available here too.
 				</p>
-				{isPending ? (
-					<div aria-label="Loading your agents" className="mt-8 flex flex-col gap-3" role="status">
-						<Skeleton className="h-10" />
-						<Skeleton className="h-10" />
-					</div>
-				) : error ? (
-					<Alert className="mt-8" variant="destructive">
-						<AlertTitle>Your agents could not be loaded</AlertTitle>
-						<AlertDescription className="flex flex-col items-start gap-3">
-							<span>{error.message || "Try again."}</span>
-							<Button onClick={onRetry} size="sm" variant="outline">
-								Try again
-							</Button>
-						</AlertDescription>
-					</Alert>
-				) : agents.length < 2 ? (
-					<p className="mt-8 rounded-lg bg-muted/40 p-4 text-sm text-muted-foreground">
-						Create at least two agents to start a chat between them.
-					</p>
-				) : (
-					<div className="mt-8 flex flex-col gap-5 rounded-lg border p-5">
-						<AgentSelect
-							agents={agents}
-							label="From"
-							onValueChange={(id) => {
-								currentActionRef.current = null;
-								setSourceAgentId(id);
-								if (id === peerAgentId) setPeerAgentId(null);
-							}}
-							value={selectedSource?.agentId ?? null}
-						/>
-						<AgentSelect
-							agents={peers}
-							disabled={!selectedSource}
-							label="To"
-							onValueChange={(id) => {
-								currentActionRef.current = null;
-								setPeerAgentId(id);
-							}}
-							value={selectedPeer?.agentId ?? null}
-						/>
-						<Button
-							className="self-start"
-							disabled={!selectedSource || !selectedPeer || createChat.isPending}
-							onClick={() => void startChat()}
-						>
-							<MessageSquareIcon data-icon="inline-start" />
-							{createChat.isPending ? "Starting chat" : "Start chat"}
-						</Button>
-					</div>
-				)}
+				<OwnerAgentChatContent
+					isPending={isPending}
+					error={error}
+					onRetry={onRetry}
+					agents={agents}
+					currentActionRef={currentActionRef}
+					setSourceAgentId={setSourceAgentId}
+					peerAgentId={peerAgentId}
+					setPeerAgentId={setPeerAgentId}
+					selectedSource={selectedSource}
+					peers={peers}
+					selectedPeer={selectedPeer}
+					createChat={createChat}
+					startChat={startChat}
+				/>
 			</div>
+		</div>
+	);
+}
+
+function OwnerAgentChatContent({
+	isPending,
+	error,
+	onRetry,
+	agents,
+	currentActionRef,
+	setSourceAgentId,
+	peerAgentId,
+	setPeerAgentId,
+	selectedSource,
+	peers,
+	selectedPeer,
+	createChat,
+	startChat,
+}: {
+	isPending: boolean;
+	error: Error | null;
+	onRetry: () => void;
+	agents: readonly OwnerScopeAgent[];
+	currentActionRef: React.RefObject<symbol | null>;
+	setSourceAgentId: (id: string | null) => void;
+	peerAgentId: string | null;
+	setPeerAgentId: (id: string | null) => void;
+	selectedSource: OwnerScopeAgent | undefined;
+	peers: OwnerScopeAgent[];
+	selectedPeer: OwnerScopeAgent | undefined;
+	createChat: ReturnType<typeof useCreateAgentChat>;
+	startChat: () => Promise<void>;
+}) {
+	if (isPending)
+		return (
+			<output aria-label="Loading your agents" className="mt-8 flex flex-col gap-3">
+				<Skeleton className="h-10" />
+				<Skeleton className="h-10" />
+			</output>
+		);
+
+	if (error)
+		return (
+			<Alert className="mt-8" variant="destructive">
+				<AlertTitle>Your agents could not be loaded</AlertTitle>
+				<AlertDescription className="flex flex-col items-start gap-3">
+					<span>{error.message || "Try again."}</span>
+					<Button onClick={onRetry} size="sm" variant="outline">
+						Try again
+					</Button>
+				</AlertDescription>
+			</Alert>
+		);
+
+	if (agents.length < 2)
+		return (
+			<p className="mt-8 rounded-lg bg-muted/40 p-4 text-sm text-muted-foreground">
+				Create at least two agents to start a chat between them.
+			</p>
+		);
+
+	return (
+		<div className="mt-8 flex flex-col gap-5 rounded-lg border p-5">
+			<AgentSelect
+				agents={agents}
+				label="From"
+				onValueChange={(id) => {
+					currentActionRef.current = null;
+					setSourceAgentId(id);
+
+					if (id === peerAgentId) setPeerAgentId(null);
+				}}
+				value={selectedSource?.agentId ?? null}
+			/>
+			<AgentSelect
+				agents={peers}
+				disabled={!selectedSource}
+				label="To"
+				onValueChange={(id) => {
+					currentActionRef.current = null;
+					setPeerAgentId(id);
+				}}
+				value={selectedPeer?.agentId ?? null}
+			/>
+			<Button
+				className="self-start"
+				disabled={!selectedSource || !selectedPeer || createChat.isPending}
+				onClick={() => void startChat()}
+			>
+				<MessageSquareIcon data-icon="inline-start" />
+				{createChat.isPending ? "Starting chat" : "Start chat"}
+			</Button>
 		</div>
 	);
 }

@@ -29,19 +29,24 @@ export function OrgSwitcher() {
 	const [switching, setSwitching] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 
-	const user = session?.user as { name?: string | null; username?: string | null } | undefined;
+	const user = session?.user;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
 	const activeOrganization = organizations.find((organization) => organization.id === activeOrganizationId) ?? null;
 
 	async function switchScope(organizationId: string | null) {
 		if (switching) return;
+
 		if (organizationId === activeOrganizationId) {
 			closeMobileSidebar();
+
 			return;
 		}
+
 		setSwitching(true);
+
 		try {
 			const { error } = await authClient.organization.setActive({ organizationId });
+
 			if (error) throw new Error(error.message ?? "Failed to switch organization");
 			closeMobileSidebar();
 		} catch (error) {
@@ -67,9 +72,7 @@ export function OrgSwitcher() {
 								{activeOrganization ? <Building2Icon /> : <UserIcon />}
 							</div>
 							<div className="grid flex-1 gap-0.5 text-left leading-tight">
-								<span className="truncate text-xs text-muted-foreground">
-									Organization
-								</span>
+								<span className="truncate text-xs text-muted-foreground">Organization</span>
 								<span className="truncate text-sm font-medium">{activeOrganization?.name ?? "Personal"}</span>
 							</div>
 							<ChevronsUpDownIcon className="ml-auto" />

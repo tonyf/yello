@@ -3,10 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 type Values = { email: string; password: string; fetchOptions: object };
+
 type Callbacks = {
 	onError: (error: { error: { code: string } }, values: Values) => void;
 	onSuccess: (data: unknown) => void;
 };
+
 const mocks = vi.hoisted(() => ({
 	signIn: vi.fn(),
 	navigate: vi.fn(),
@@ -15,11 +17,17 @@ const mocks = vi.hoisted(() => ({
 	pending: false,
 	callbacks: undefined as Callbacks | undefined,
 }));
+
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-query")>()),
 	useIsMutating: () => Number(mocks.pending),
 }));
-vi.mock("@/lib/auth/use-sign-in-continuation", () => ({ useSignInContinuation: () => mocks.continuation }));
+
+vi.mock("@/lib/auth/use-sign-in-continuation", async (original) => ({
+	...(await original<typeof import("@/lib/auth/use-sign-in-continuation")>()),
+	useSignInContinuation: () => mocks.continuation,
+}));
+
 vi.mock("@better-auth-ui/react", () => ({
 	AuthPrompts: () => null,
 	useLastLoginMethod: () => ({ method: null, localization: {} }),
@@ -30,7 +38,7 @@ vi.mock("@better-auth-ui/react", () => ({
 		basePaths: { auth: "/auth" },
 		viewPaths: { auth: { signUp: "sign-up", verifyEmail: "verify-email" } },
 		navigate: mocks.navigate,
-		Link: (props: React.ComponentProps<"a">) => <a {...props} />,
+		Link: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a>,
 		emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128 },
 		localization: {
 			auth: {
@@ -47,6 +55,7 @@ vi.mock("@better-auth-ui/react", () => ({
 	useFetchOptions: () => ({ fetchOptions: {}, resetFetchOptions: mocks.resetFetchOptions }),
 	useSignInEmail: (_client: unknown, callbacks: Callbacks) => {
 		mocks.callbacks = callbacks;
+
 		return { mutate: mocks.signIn, isPending: mocks.pending };
 	},
 }));

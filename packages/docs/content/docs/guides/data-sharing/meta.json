@@ -1,4 +1,4 @@
 {
-	"title": "Data sharing",
-	"pages": ["configure-pii-rules", "handle-reveal-requests"]
+  "title": "Data sharing",
+  "pages": ["configure-pii-rules", "handle-reveal-requests"]
 }

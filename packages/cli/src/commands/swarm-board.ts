@@ -131,6 +131,12 @@ const inbox = define({
 				);
 		}),
 });
+function updateMarkdown(
+	update: Awaited<ReturnType<AgentRuntime["api"]["swarmPost"] | AgentRuntime["api"]["swarmBoard"]>>,
+) {
+	return "post" in update ? postMarkdown(update.post) : terminalSafeText(`## Brief\n\n${update.brief?.body ?? ""}`);
+}
+
 async function emitUpdates(runtime: AgentRuntime, swarmId: string, markdown: boolean | undefined, signal: AbortSignal) {
 	const result = await runtime.api.swarmNotifications(swarmId);
 	for (const notification of result.notifications) {
@@ -139,10 +145,7 @@ async function emitUpdates(runtime: AgentRuntime, swarmId: string, markdown: boo
 			? await runtime.api.swarmPost(swarmId, notification.postId)
 			: await runtime.api.swarmBoard(swarmId);
 		if (signal.aborted) return false;
-		if (markdown)
-			console.log(
-				"post" in update ? postMarkdown(update.post) : terminalSafeText(`## Brief\n\n${update.brief?.body ?? ""}`),
-			);
+		if (markdown) console.log(updateMarkdown(update));
 		else printSuccess("swarm.update", { notification, update }, runtimeMeta(runtime));
 	}
 	if (result.notifications.length)

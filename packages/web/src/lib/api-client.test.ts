@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError, api, parseApiResponse } from "./api-client";
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+
 vi.stubGlobal("fetch", fetchMock);
 
 afterEach(() => fetchMock.mockReset());

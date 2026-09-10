@@ -44,9 +44,11 @@ function policyForDialog(props: ConnectionPolicyDialogProps) {
 	if (props.action === "settings") {
 		return props.initialPolicy ?? DEFAULT_CONNECTION_POLICY;
 	}
+
 	if (props.action === "approve-send" && props.request.direction === "outgoing") {
 		return props.request.policy ?? DEFAULT_CONNECTION_POLICY;
 	}
+
 	return DEFAULT_CONNECTION_POLICY;
 }
 
@@ -55,12 +57,14 @@ export function ConnectionPolicyDialog(props: ConnectionPolicyDialogProps) {
 	const initialPolicy = policyForDialog(props);
 	const dialogId = action === "settings" ? props.dialogId : props.request.id;
 	const editor = useConnectionPolicyEditor(initialPolicy);
+
 	const peerName =
 		action === "settings"
 			? props.peerName
 			: action === "approve-send"
 				? props.request.toUser.name
 				: props.request.fromUser.name;
+
 	const submitLabel =
 		action === "settings" ? "Save changes" : action === "approve-send" ? "Approve and send" : "Accept connection";
 

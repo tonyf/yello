@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -63,12 +64,13 @@ export function ResetPasswordForm({ token, invalid, ...props }: ResetPasswordFor
 						e.preventDefault();
 						setError(null);
 
-						const form = e.target as HTMLFormElement;
-						const newPassword = (form.elements.namedItem("new-password") as HTMLInputElement).value;
-						const confirmPassword = (form.elements.namedItem("confirm-password") as HTMLInputElement).value;
+						const form = e.currentTarget;
+						const newPassword = z.string().parse(new FormData(form).get("new-password"));
+						const confirmPassword = z.string().parse(new FormData(form).get("confirm-password"));
 
 						if (newPassword !== confirmPassword) {
 							setError("Passwords do not match");
+
 							return;
 						}
 
@@ -83,6 +85,7 @@ export function ResetPasswordForm({ token, invalid, ...props }: ResetPasswordFor
 
 						if (error) {
 							setError(error.message ?? "Failed to reset password. The link may have expired.");
+
 							return;
 						}
 
@@ -97,12 +100,25 @@ export function ResetPasswordForm({ token, invalid, ...props }: ResetPasswordFor
 						)}
 						<Field>
 							<FieldLabel htmlFor="new-password">New Password</FieldLabel>
-							<Input id="new-password" type="password" autoComplete="new-password" minLength={8} required />
+							<Input
+								id="new-password"
+								name="new-password"
+								type="password"
+								autoComplete="new-password"
+								minLength={8}
+								required
+							/>
 							<FieldDescription>Must be at least 8 characters long.</FieldDescription>
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="confirm-password">Confirm Password</FieldLabel>
-							<Input id="confirm-password" type="password" autoComplete="new-password" required />
+							<Input
+								id="confirm-password"
+								name="confirm-password"
+								type="password"
+								autoComplete="new-password"
+								required
+							/>
 						</Field>
 						<Field>
 							<Button type="submit" disabled={loading}>

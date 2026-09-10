@@ -40,4 +40,5 @@ const app = routes.get(
 );
 
 export type ApiType = typeof app;
+
 export default app;

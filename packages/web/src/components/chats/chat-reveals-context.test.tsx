@@ -11,13 +11,17 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 const CHAT_ID = "chat-1";
+
 const UNKNOWN_GRANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+
 const SECOND_UNKNOWN_GRANT_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 
 type RevealsQuery = ReturnType<typeof useChatGrants>;
 
 const mockUseChatGrants = vi.mocked(useChatGrants);
+
 let queryState: RevealsQuery;
+
 let refetch: ReturnType<typeof vi.fn>;
 
 function makeQuery({

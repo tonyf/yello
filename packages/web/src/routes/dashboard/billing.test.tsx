@@ -91,6 +91,7 @@ vi.mock("@/lib/queries", () => ({
 
 function render(ui: React.ReactNode) {
 	const client = new QueryClient();
+
 	return renderUi(ui, {
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});

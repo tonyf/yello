@@ -12,8 +12,9 @@ import {
 	UserPlusIcon,
 	UsersIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import type { OrganizationTeam, Scope } from "@/components/agents/types";
 import { BillingCard, ORG_PLAN_ID, useEnsureActiveOrganization } from "@/components/billing/billing-scope-card";
 import {
@@ -65,7 +66,9 @@ export const Route = createFileRoute("/dashboard/settings/organizations/$slug")(
 type OrganizationScope = Extract<Scope, { type: "organization" }>;
 
 type OrgMember = OrganizationDetails["members"][number];
+
 type OrgInvitation = OrganizationDetails["invitations"][number];
+
 type OrgDetails = OrganizationDetails;
 
 function initials(name: string) {
@@ -79,6 +82,7 @@ function initials(name: string) {
 
 function currentHashTab() {
 	if (typeof window === "undefined") return "overview";
+
 	return window.location.hash === "#billing" ? "billing" : "overview";
 }
 
@@ -90,14 +94,12 @@ function OrgSettingsPage() {
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const viewerId = session?.user.id;
 	const { data: scopesData, isPending: scopesPending } = useMeScopes(viewerId);
+
 	const scope = scopesData?.scopes.find(
 		(item): item is OrganizationScope => item.type === "organization" && item.slug === slug,
 	);
-	const [tab, setTab] = useState(currentHashTab);
 
-	useEffect(() => {
-		setTab(currentHashTab());
-	}, []);
+	const [tab, setTab] = useState(currentHashTab);
 
 	const {
 		data: organization,
@@ -255,6 +257,7 @@ function OrgOverviewCard({ organization }: { organization: OrgDetails }) {
 
 function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canManage: boolean }) {
 	const ready = useEnsureActiveOrganization(scope.id);
+
 	if (!ready) {
 		return (
 			<Card>
@@ -264,6 +267,7 @@ function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canMana
 			</Card>
 		);
 	}
+
 	return <BillingCard scope={scope} canManage={canManage} />;
 }
 
@@ -282,6 +286,7 @@ export function OrganizationActivationCallout({
 	if (!canManage || !ready || isLoading || error || !customer) {
 		return null;
 	}
+
 	if (customer.subscriptions.some((subscription) => subscription.planId === ORG_PLAN_ID)) {
 		return null;
 	}
@@ -329,16 +334,21 @@ export function OrgMembersCard({
 	async function handleRoleChange(member: OrgMember, role: Role) {
 		if (role === member.role) return;
 		setUpdatingMemberId(member.id);
+
 		const { error } = await authClient.organization.updateMemberRole({
 			memberId: member.id,
 			role,
 			organizationId,
 		});
+
 		setUpdatingMemberId(null);
+
 		if (error) {
 			toast.error(error.message ?? "Failed to update role");
+
 			return;
 		}
+
 		toast.success("Role updated");
 		onChanged?.();
 	}
@@ -346,15 +356,20 @@ export function OrgMembersCard({
 	async function handleRemoveMember() {
 		if (!removingMember) return;
 		setRemoving(true);
+
 		const { error } = await authClient.organization.removeMember({
 			memberIdOrEmail: removingMember.id,
 			organizationId,
 		});
+
 		setRemoving(false);
+
 		if (error) {
 			toast.error(error.message ?? "Failed to remove member");
+
 			return;
 		}
+
 		toast.success("Member removed");
 		setRemovingMember(null);
 		onChanged?.();
@@ -401,6 +416,7 @@ export function OrgMembersCard({
 									const targetIsOwner = roles.includes("owner");
 									const canChangeRole = canManage && (isOwner || !targetIsOwner);
 									const canRemoveMember = canManage && (isOwner || !targetIsOwner);
+
 									return (
 										<TableRow key={member.id}>
 											<TableCell>
@@ -422,6 +438,7 @@ export function OrgMembersCard({
 															<div className="flex flex-wrap gap-1">
 																{displayedRoles.map((role) => {
 																	const meta = ROLE_META[role];
+
 																	return (
 																		<Badge
 																			key={role}
@@ -437,7 +454,12 @@ export function OrgMembersCard({
 														)}
 														<Select
 															value={roles.length === 1 ? roles[0] : undefined}
-															onValueChange={(value) => handleRoleChange(member, value as Role)}
+															onValueChange={(value) =>
+																handleRoleChange(
+																	member,
+																	z.enum(["owner", "admin", "member"]).parse(value),
+																)
+															}
 															disabled={updatingMemberId === member.id}
 														>
 															<SelectTrigger aria-label={`Role for ${member.user.name}`} size="sm">
@@ -456,6 +478,7 @@ export function OrgMembersCard({
 													<div className="flex flex-wrap gap-1">
 														{displayedRoles.map((role) => {
 															const meta = ROLE_META[role];
+
 															return (
 																<Badge key={role} variant={meta.variant} className="gap-1 capitalize">
 																	{meta.icon}
@@ -545,20 +568,26 @@ function InviteMemberDialog({
 	async function handleInvite(e: React.FormEvent) {
 		e.preventDefault();
 		const trimmedEmail = email.trim();
+
 		if (!trimmedEmail) return;
 		setInviting(true);
 		setFormError(null);
+
 		try {
 			const { error } = await authClient.organization.inviteMember({
 				email: trimmedEmail,
 				role,
 				organizationId,
 			});
+
 			setInviting(false);
+
 			if (error) {
 				setFormError(error.message ?? "Failed to send invitation");
+
 				return;
 			}
+
 			toast.success(`Invitation sent to ${trimmedEmail}`);
 			setEmail("");
 			setRole("member");
@@ -577,6 +606,7 @@ function InviteMemberDialog({
 			onOpenChange={(value) => {
 				if (!inviting) {
 					setOpen(value);
+
 					if (value) setFormError(null);
 				}
 			}}
@@ -608,7 +638,11 @@ function InviteMemberDialog({
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="invite-role">Role</FieldLabel>
-							<Select disabled={inviting} value={role} onValueChange={(value) => setRole(value as Role)}>
+							<Select
+								disabled={inviting}
+								value={role}
+								onValueChange={(value) => setRole(z.enum(["owner", "admin", "member"]).parse(value))}
+							>
 								<SelectTrigger id="invite-role" className="w-full">
 									<SelectValue />
 								</SelectTrigger>
@@ -662,15 +696,20 @@ export function OrgTeamsCard({
 	async function handleDeleteTeam() {
 		if (!deletingTeam) return;
 		setDeleting(true);
+
 		const { error } = await authClient.organization.removeTeam({
 			teamId: deletingTeam.id,
 			organizationId,
 		});
+
 		setDeleting(false);
+
 		if (error) {
 			toast.error(error.message ?? "Failed to delete team");
+
 			return;
 		}
+
 		toast.success("Team deleted");
 		setDeletingTeam(null);
 		onChanged?.();
@@ -751,19 +790,25 @@ function CreateTeamDialog({ organizationId, onCreated }: { organizationId: strin
 	async function handleCreate(e: React.FormEvent) {
 		e.preventDefault();
 		const teamName = name.trim();
+
 		if (!teamName) return;
 		setCreating(true);
 		setFormError(null);
+
 		try {
 			const { error } = await authClient.organization.createTeam({
 				name: teamName,
 				organizationId,
 			});
+
 			setCreating(false);
+
 			if (error) {
 				setFormError(error.message ?? "Failed to create team");
+
 				return;
 			}
+
 			toast.success("Team created");
 			setName("");
 			setOpen(false);
@@ -782,6 +827,7 @@ function CreateTeamDialog({ organizationId, onCreated }: { organizationId: strin
 			onOpenChange={(value) => {
 				if (!creating) {
 					setOpen(value);
+
 					if (value) setFormError(null);
 				}
 			}}
@@ -839,14 +885,19 @@ export function OrgDangerZone({ organization, isOwner }: { organization: OrgDeta
 
 	async function handleDelete() {
 		setDeleting(true);
+
 		const { error } = await authClient.organization.delete({
 			organizationId: organization.id,
 		});
+
 		setDeleting(false);
+
 		if (error) {
 			toast.error(error.message ?? "Failed to delete organization");
+
 			return;
 		}
+
 		toast.success("Organization deleted");
 		await queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
 		router.navigate({ to: "/dashboard/settings/$view", params: { view: "organizations" } });

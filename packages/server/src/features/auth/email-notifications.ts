@@ -17,6 +17,7 @@ export const authEmailNotificationsPlugin = () =>
 					matcher: (context) => context.path === "/change-password",
 					handler: createAuthMiddleware(async (context) => {
 						const email = context.context.session?.user.email;
+
 						if (email) {
 							await sendPasswordChangedEmail(email, `${getWebUrl()}/dashboard/settings/security`);
 						}

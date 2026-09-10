@@ -1,16 +1,21 @@
-type JsonObject = Record<string, unknown>;
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-function upgradeTupleSchemas(value: unknown): void {
+function upgradeTupleSchemas(value: JsonValue): void {
 	if (Array.isArray(value)) {
 		for (const item of value) upgradeTupleSchemas(item);
+
 		return;
 	}
-	if (!value || typeof value !== "object") return;
 
-	const object = value as JsonObject;
+	if (value === null || Object(value) !== value) return;
+
+	// SAFETY: Arrays returned above, and Object(value) identity excludes primitives, leaving JSON objects.
+	const object = value as { [key: string]: JsonValue };
+
 	if (Array.isArray(object.items)) {
 		object.prefixItems = object.items;
 		delete object.items;
+
 		if ("additionalItems" in object) {
 			object.items = object.additionalItems;
 			delete object.additionalItems;
@@ -22,6 +27,8 @@ function upgradeTupleSchemas(value: unknown): void {
 
 /** Upgrade draft-07 tuple keywords emitted by schema resolvers to OpenAPI 3.1's JSON Schema dialect. */
 export function normalizeOpenApi31Tuples<T>(document: T): T {
-	upgradeTupleSchemas(document);
+	// SAFETY: Callers supply generated OpenAPI JSON; traversal only changes JSON Schema tuple keywords.
+	upgradeTupleSchemas(document as JsonValue);
+
 	return document;
 }

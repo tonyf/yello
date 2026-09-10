@@ -32,8 +32,8 @@ const app = new Hono<{
 			limit: 60,
 			windowSeconds: 60,
 		}),
-		requireAgent,
 		requireAgentCapability("presence:write", false),
+		requireAgent,
 		describeRoute({
 			description: "Create a presence lease for the calling agent.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
@@ -50,7 +50,7 @@ const app = new Hono<{
 		}),
 		validator("json", PresenceSessionBody),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const { state } = c.req.valid("json");
 
 			try {
@@ -74,8 +74,8 @@ const app = new Hono<{
 			limit: 240,
 			windowSeconds: 60,
 		}),
-		requireAgent,
 		requireAgentCapability("presence:write", false),
+		requireAgent,
 		describeRoute({
 			description: "Renew a presence lease. Renewing an expired session recreates it.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
@@ -88,7 +88,7 @@ const app = new Hono<{
 		validator("param", PresenceSessionParams),
 		validator("json", PresenceSessionBody),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const { sessionId } = c.req.valid("param");
 			const { state } = c.req.valid("json");
 
@@ -113,8 +113,8 @@ const app = new Hono<{
 			limit: 240,
 			windowSeconds: 60,
 		}),
-		requireAgent,
 		requireAgentCapability("presence:write", false),
+		requireAgent,
 		describeRoute({
 			description: "Delete a presence lease.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
@@ -126,7 +126,7 @@ const app = new Hono<{
 		}),
 		validator("param", PresenceSessionParams),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const { sessionId } = c.req.valid("param");
 
 			try {

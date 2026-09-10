@@ -22,6 +22,7 @@ const palettes = {
 
 function WorkspacePreview({ theme }: { theme: keyof typeof palettes }) {
 	const colors = palettes[theme];
+
 	return (
 		<g>
 			<rect width="240" height="120" fill={colors.background} />
@@ -49,6 +50,7 @@ function WorkspacePreview({ theme }: { theme: keyof typeof palettes }) {
 
 export function ThemePreview({ theme }: { theme: "system" | "light" | "dark" }) {
 	const clipId = useId();
+
 	return (
 		<svg
 			viewBox="0 0 240 120"

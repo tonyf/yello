@@ -5,6 +5,7 @@ import { DeviceAuthorizePage } from "@/routes/device/authorize";
 
 const mocks = vi.hoisted(() => {
 	const device = Object.assign(vi.fn(), { approve: vi.fn(), deny: vi.fn() });
+
 	return {
 		device,
 		search: { user_code: "HUMN-CODE" as string | undefined },
@@ -99,49 +100,114 @@ describe("DeviceAuthorizePage", () => {
 		expect(await screen.findByRole("button", { name: "Authorize" })).toBeEnabled();
 	});
 
-	test.each([
-		"success",
-		"error",
-	])("ignores an old verification %s while the edited code is being verified", async (outcome) => {
-		const user = userEvent.setup();
-		let resolveOld!: (value: unknown) => void;
-		let resolveNew!: (value: unknown) => void;
-		mocks.device
-			.mockReturnValueOnce(
-				new Promise((done) => {
-					resolveOld = done;
-				}),
-			)
-			.mockReturnValueOnce(
-				new Promise((done) => {
-					resolveNew = done;
+	test.each(["success", "error"])(
+		"ignores an old verification %s while the edited code is being verified",
+		async (outcome) => {
+			const user = userEvent.setup();
+			let resolveOld!: (value: unknown) => void;
+			let resolveNew!: (value: unknown) => void;
+			mocks.device
+				.mockReturnValueOnce(
+					new Promise((done) => {
+						resolveOld = done;
+					}),
+				)
+				.mockReturnValueOnce(
+					new Promise((done) => {
+						resolveNew = done;
+					}),
+				);
+			render(<DeviceAuthorizePage />);
+			await user.clear(screen.getByLabelText("Device Code"));
+			await user.type(screen.getByLabelText("Device Code"), "NEXT-CODE");
+			await user.click(screen.getByRole("button", { name: "Continue" }));
+			expect(mocks.device).toHaveBeenLastCalledWith({ query: { user_code: "NEXTCODE" } });
+			await act(async () =>
+				resolveOld(
+					outcome === "success"
+						? { data: { status: "pending", client_id: "old-client" }, error: null }
+						: { data: null, error: { error_description: "Old code expired" } },
+				),
+			);
+			expect(screen.getByLabelText("Device Code")).toHaveValue("NEXT-CODE");
+			expect(screen.queryByText("old-client")).not.toBeInTheDocument();
+			expect(screen.queryByText("Old code expired")).not.toBeInTheDocument();
+			expect(mocks.toast.error).not.toHaveBeenCalled();
+			expect(screen.queryByRole("button", { name: "Authorize" })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /Loading\.\.\./ })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+			await act(async () => resolveNew({ data: { status: "pending", client_id: "new-client" }, error: null }));
+			expect(screen.getByText("new-client")).toBeInTheDocument();
+			expect(screen.getByLabelText("Device Code")).toHaveValue("NEXTCODE");
+			expect(mocks.device.approve).not.toHaveBeenCalled();
+			mocks.device.approve.mockResolvedValue({ data: { success: true }, error: null });
+			await user.click(screen.getByRole("button", { name: "Authorize" }));
+			expect(mocks.device.approve).toHaveBeenCalledWith({ userCode: "NEXTCODE" });
+		},
+	);
+	test.each(["Authorize", "Deny"])(
+		"clears the previous URL request before allowing %s for a new code",
+		async (action) => {
+			const user = userEvent.setup();
+			const page = render(<DeviceAuthorizePage />);
+			await screen.findByText("yello-cli");
+			let resolveNext!: (value: unknown) => void;
+			mocks.device.mockReturnValueOnce(
+				new Promise((resolve) => {
+					resolveNext = resolve;
 				}),
 			);
-		render(<DeviceAuthorizePage />);
-		await user.clear(screen.getByLabelText("Device Code"));
-		await user.type(screen.getByLabelText("Device Code"), "NEXT-CODE");
-		await user.click(screen.getByRole("button", { name: "Continue" }));
-		expect(mocks.device).toHaveBeenLastCalledWith({ query: { user_code: "NEXTCODE" } });
-		await act(async () =>
-			resolveOld(
-				outcome === "success"
-					? { data: { status: "pending", client_id: "old-client" }, error: null }
-					: { data: null, error: { error_description: "Old code expired" } },
-			),
+			mocks.search.user_code = "NEXT-CODE";
+			page.rerender(<DeviceAuthorizePage />);
+
+			expect(screen.queryByText("yello-cli")).not.toBeInTheDocument();
+			expect(screen.getByLabelText("Device Code")).toHaveValue("NEXTCODE");
+			expect(screen.getByRole("button", { name: /Loading/ })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+			await user.click(screen.getByRole("button", { name: /Loading/ }));
+			await user.click(screen.getByRole("button", { name: "Deny" }));
+			expect(mocks.device.approve).not.toHaveBeenCalled();
+			expect(mocks.device.deny).not.toHaveBeenCalled();
+
+			await act(async () => resolveNext({ data: { status: "pending", client_id: "next-client" }, error: null }));
+			expect(screen.getByText("next-client")).toBeInTheDocument();
+			mocks.device.approve.mockResolvedValue({ data: { success: true }, error: null });
+			mocks.device.deny.mockResolvedValue({ data: { success: true }, error: null });
+			await user.click(screen.getByRole("button", { name: action }));
+			expect(action === "Authorize" ? mocks.device.approve : mocks.device.deny).toHaveBeenCalledWith({
+				userCode: "NEXTCODE",
+			});
+		},
+	);
+
+	test("clears an old error while a new URL code is loading and after it succeeds", async () => {
+		mocks.device.mockResolvedValueOnce({ data: null, error: { error_description: "Previous code expired" } });
+		const page = render(<DeviceAuthorizePage />);
+		await screen.findByText("Previous code expired");
+		let resolveNext!: (value: unknown) => void;
+		mocks.device.mockReturnValueOnce(
+			new Promise((resolve) => {
+				resolveNext = resolve;
+			}),
 		);
-		expect(screen.getByLabelText("Device Code")).toHaveValue("NEXT-CODE");
-		expect(screen.queryByText("old-client")).not.toBeInTheDocument();
-		expect(screen.queryByText("Old code expired")).not.toBeInTheDocument();
-		expect(mocks.toast.error).not.toHaveBeenCalled();
-		expect(screen.queryByRole("button", { name: "Authorize" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /Loading\.\.\./ })).toBeDisabled();
+		mocks.search.user_code = "NEXT-CODE";
+		page.rerender(<DeviceAuthorizePage />);
+		expect(screen.queryByText("Previous code expired")).not.toBeInTheDocument();
+		expect(screen.queryByText("Unable to authorize device")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /Loading/ })).toBeDisabled();
+		await act(async () => resolveNext({ data: { status: "pending", client_id: "next-client" }, error: null }));
+		expect(screen.getByText("next-client")).toBeInTheDocument();
+		expect(screen.queryByText("Unable to authorize device")).not.toBeInTheDocument();
+	});
+
+	test("returns to an empty form when the URL code is removed", async () => {
+		const page = render(<DeviceAuthorizePage />);
+		await screen.findByText("yello-cli");
+		mocks.search.user_code = undefined;
+		page.rerender(<DeviceAuthorizePage />);
+		expect(screen.getByLabelText("Device Code")).toHaveValue("");
+		expect(screen.queryByText("yello-cli")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
-		await act(async () => resolveNew({ data: { status: "pending", client_id: "new-client" }, error: null }));
-		expect(screen.getByText("new-client")).toBeInTheDocument();
-		expect(screen.getByLabelText("Device Code")).toHaveValue("NEXTCODE");
-		expect(mocks.device.approve).not.toHaveBeenCalled();
-		mocks.device.approve.mockResolvedValue({ data: { success: true }, error: null });
-		await user.click(screen.getByRole("button", { name: "Authorize" }));
-		expect(mocks.device.approve).toHaveBeenCalledWith({ userCode: "NEXTCODE" });
 	});
 });

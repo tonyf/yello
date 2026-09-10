@@ -10,10 +10,14 @@ vi.mock("@server/db", async () => {
 	const { drizzle } = await import("drizzle-orm/pglite");
 	const { relations } = await import("@server/db/relations");
 	const client = new PGlite();
+
 	return { db: drizzle({ client, relations }), dbPool: client };
 });
+
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+
 vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
+
 vi.mock("@server/features/presence/presence", () => ({
 	queryPresenceSnapshots: async () => ({ available: false, snapshots: [] }),
 }));
@@ -25,13 +29,21 @@ import invitationRoutes from "./swarm-invitations";
 import swarmRoutes from "./swarms";
 
 const client = dbPool as unknown as PGlite;
+
 const alice = "10000000-0000-4000-8000-000000000001";
+
 const bob = "10000000-0000-4000-8000-000000000002";
+
 const outsider = "10000000-0000-4000-8000-000000000003";
+
 const coordinator = "20000000-0000-4000-8000-000000000001";
+
 const reviewer = "20000000-0000-4000-8000-000000000002";
+
 const sibling = "20000000-0000-4000-8000-000000000003";
+
 const group = "30000000-0000-4000-8000-000000000001";
+
 const runtimeId = (agentId: string) => agentId.replace(/^2/, "4");
 
 function request(
@@ -39,6 +51,7 @@ function request(
 	input: { userId?: string | null; agentId?: string; capability?: string; method?: string; body?: unknown } = {},
 ) {
 	const userId = input.userId === undefined ? alice : input.userId;
+
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (c, next) => {
 			const user = userId ? { id: userId, name: "Owner", email: "owner@example.test" } : null;
@@ -73,22 +86,28 @@ function request(
 				: { headers: { "content-type": "application/json" }, body: JSON.stringify(input.body) }),
 		});
 }
+
 async function post(body = "A project update", input: Parameters<typeof request>[1] = {}) {
 	const response = await request(`/swarms/${group}/posts`, { ...input, method: "POST", body: { body } });
 	expect(response.status).toBe(201);
+
 	return response.json();
 }
+
 async function enrollBob() {
 	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: reviewer });
 }
 
 beforeAll(async () => {
 	const directory = new URL("../../drizzle/", import.meta.url);
+
 	for (const folder of (await readdir(directory)).sort()) {
 		await client.exec(await readFile(new URL(`${folder}/migration.sql`, directory), "utf8"));
 	}
 }, 30000);
+
 afterAll(() => client.close());
+
 beforeEach(async () => {
 	await db.delete(s.user);
 	const now = new Date();
@@ -103,11 +122,13 @@ beforeEach(async () => {
 		})),
 	);
 	await db.insert(s.agentHost).values({ id: "board-test-host", createdAt: now, updatedAt: now }).onConflictDoNothing();
+
 	const agents = [
 		{ id: coordinator, userId: alice, username: "coordinator" },
 		{ id: reviewer, userId: bob, username: "reviewer" },
 		{ id: sibling, userId: alice, username: "sibling" },
 	];
+
 	await db.insert(s.agentAuth).values(
 		agents.map((a) => ({
 			id: runtimeId(a.id),
@@ -161,10 +182,12 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect(
 			(await (await request(`/swarms/${group}/notifications`, { agentId: coordinator })).json()).notifications,
 		).toHaveLength(0);
+
 		const response = await request(`/swarms/${group}/posts`, {
 			method: "POST",
 			body: { body: "Looks good", parentId: original.id },
 		});
+
 		expect(response.status).toBe(201);
 		const { post: reply } = await response.json();
 		expect((await (await request(`/swarms/${group}/posts/${original.id}`)).json()).replies).toMatchObject([
@@ -211,6 +234,7 @@ describe("swarm board with real PostgreSQL migrations", () => {
 	it("rejects stale brief saves and requires deliberate sharing with new owners", async () => {
 		const save = (body: string, revision: number, userId = alice) =>
 			request(`/swarms/${group}/brief`, { userId, method: "PUT", body: { body, revision } });
+
 		expect((await save("First brief", 0)).status).toBe(200);
 		expect((await save("Lost update", 0)).status).toBe(409);
 		await enrollBob();
@@ -248,6 +272,7 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		await enrollBob();
 		await post();
 		await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, reviewer));
+
 		for (const path of ["board", "notifications"])
 			expect((await request(`/swarms/${group}/${path}`, { userId: bob })).status).toBe(404);
 		await db.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
@@ -258,18 +283,22 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		await enrollBob();
 		const { post: root } = await post("Shared root");
 		const { post: empty } = await post("No replies");
+
 		for (let i = 0; i < 4; i++) {
 			const response = await request(`/swarms/${group}/posts`, {
 				method: "POST",
 				body: { body: `Reply ${i}`, parentId: root.id },
 			});
+
 			const { post: reply } = await response.json();
+
 			if (i === 3)
 				await db
 					.update(s.swarmPost)
 					.set({ audience: [alice] })
 					.where(eq(s.swarmPost.id, reply.id));
 		}
+
 		const previewResponse = await request(`/swarms/${group}/board?includeReplies=true`, { userId: bob });
 		expect(previewResponse.status).toBe(200);
 		const feed = await previewResponse.json();
@@ -289,12 +318,15 @@ describe("swarm board with real PostgreSQL migrations", () => {
 	it("uses stable cursor pagination when new posts arrive, and rejects invisible cursors", async () => {
 		const { post: privateRoot } = await post("Private cursor");
 		await enrollBob();
+
 		for (let i = 0; i < 24; i++) await post(`Cursor post ${i}`);
 		const first = await (await request(`/swarms/${group}/board?includeReplies=true`, { userId: bob })).json();
 		await post("New head after first page");
+
 		const second = await (
 			await request(`/swarms/${group}/board?beforeId=${first.posts.at(-1).id}&includeReplies=true`, { userId: bob })
 		).json();
+
 		expect(second.posts).toHaveLength(4);
 		expect(new Set([...first.posts, ...second.posts].map((p: { id: string }) => p.id)).size).toBe(24);
 		expect((await request(`/swarms/${group}/board?beforeId=${privateRoot.id}`, { userId: bob })).status).toBe(404);
@@ -318,12 +350,15 @@ describe("cross-owner swarm invitations", () => {
 			agentId: coordinator,
 			body: { swarmId: group, handle: "bob/reviewer" },
 		});
+
 		expect(response.status).toBe(201);
 		const { invitation } = await response.json();
 		expect(invitation.status).toBe("pending_approval");
 		expect((await (await request("/invitations", { userId: bob })).json()).invitations).toHaveLength(0);
+
 		const decide = (decision: string, userId = alice, agentId?: string) =>
 			request(`/invitations/${invitation.id}/decision`, { method: "POST", userId, agentId, body: { decision } });
+
 		expect((await decide("accept", bob)).status).toBe(404);
 		expect((await decide("approve", alice, coordinator)).status).toBe(403);
 		expect((await decide("approve")).status).toBe(200);
@@ -356,9 +391,11 @@ describe("cross-owner swarm invitations", () => {
 				})
 			).status,
 		).toBe(404);
+
 		const { invitation } = await (
 			await request("/invitations", { method: "POST", body: { swarmId: group, handle: "bob/reviewer" } })
 		).json();
+
 		await db.delete(s.connection);
 		expect(
 			(
@@ -400,6 +437,7 @@ it("searches visible swarm names before pagination and treats wildcards literall
 
 it("paginates newest replies without shifting when replies arrive between pages", async () => {
 	const { post: root } = await post("Root");
+
 	const values = Array.from({ length: 55 }, (_, i) => ({
 		swarmId: group,
 		parentId: root.id,
@@ -408,6 +446,7 @@ it("paginates newest replies without shifting when replies arrive between pages"
 		body: String(i),
 		audience: [alice],
 	}));
+
 	await db.insert(s.swarmPost).values(values);
 	const first = await (await request(`/swarms/${group}/posts/${root.id}?order=newest`)).json();
 	expect(first.replies).toHaveLength(50);

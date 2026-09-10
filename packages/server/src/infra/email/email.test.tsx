@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ send: vi.fn() }));
+
 vi.mock("resend", () => ({
 	Resend: class {
 		emails = { send: mocks.send };
@@ -20,13 +21,16 @@ import {
 } from "./index";
 
 const email = "alex@example.com";
+
 const url = "https://yello.example/verify-email?token=example-token&callbackURL=%2Fauth%2Fsign-in";
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.stubEnv("RESEND_API_KEY", "test-key");
 	vi.stubEnv("RESEND_FROM_EMAIL", "Old Product Name <hello@example.com>");
 	mocks.send.mockResolvedValue({ data: { id: "test" }, error: null });
 });
+
 afterEach(() => vi.unstubAllEnvs());
 
 const cases = [
@@ -79,6 +83,7 @@ describe("Yello outgoing emails", () => {
 		expect(message.to).toEqual([email]);
 		expect(message.html).toContain("Sent by Yello");
 		expect(message.html).toContain("#f5e000");
+
 		for (const theme of ["light", "dark"]) {
 			const contentId = `yello-wordmark-${theme}`;
 			expect(message.html).toContain(`src="cid:${contentId}"`);
@@ -88,6 +93,7 @@ describe("Yello outgoing emails", () => {
 			expect(image.subarray(1, 4).toString()).toBe("PNG");
 			expect(image.readUInt32BE(16)).toBeGreaterThan(200);
 		}
+
 		expect(message.html).not.toContain("Powered by");
 		expect(message.html).not.toMatch(/yellobook/i);
 		expect(

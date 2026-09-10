@@ -9,7 +9,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Wordmark } from "@/components/wordmark";
-import { ReservationError, reservationRequest } from "@/lib/auth/username-reservations";
+import { ReservationError, reservationRequest, UsernameAvailability } from "@/lib/auth/username-reservations";
 
 export const Route = createFileRoute("/reserve")({
 	component: ReserveUsernamePage,
@@ -28,11 +28,13 @@ export function ReserveUsernamePage() {
 	const navigate = useNavigate();
 	const [username, setUsername] = useState("");
 	const [forOrganization, setForOrganization] = useState(false);
+
 	const [availability, setAvailability] = useState<{
 		username: string;
 		available: boolean;
 		reserved?: boolean;
 	} | null>(null);
+
 	const [checking, setChecking] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
@@ -44,14 +46,17 @@ export function ReserveUsernamePage() {
 	useEffect(() => {
 		if (!valid) return;
 		const controller = new AbortController();
+
 		const timer = setTimeout(() => {
 			setChecking(true);
-			void reservationRequest<{ username: string; available: boolean; reserved?: boolean }>(
+			void reservationRequest(
 				`/availability?username=${encodeURIComponent(normalizeUsername(username))}`,
 				undefined,
 				controller.signal,
 			)
-				.then((value) => {
+				.then((payload) => {
+					const value = UsernameAvailability.parse(payload);
+
 					if (!controller.signal.aborted) setAvailability(value);
 				})
 				.catch((reason: Error) => {
@@ -61,6 +66,7 @@ export function ReserveUsernamePage() {
 					if (!controller.signal.aborted) setChecking(false);
 				});
 		}, 300);
+
 		return () => {
 			clearTimeout(timer);
 			controller.abort();
@@ -69,15 +75,18 @@ export function ReserveUsernamePage() {
 
 	async function reserve(event: React.FormEvent) {
 		event.preventDefault();
+
 		if (!available || pending) return;
 		setActiveReservation(false);
 		setPending(true);
 		setError("");
+
 		try {
 			await reservationRequest("", { username: normalized });
 			await navigate({ to: "/reserve/signup" });
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "Couldn't reserve your username. Try again.");
+
 			// Only a conflict invalidates availability; transient failures must allow a retry.
 			if (reason instanceof ReservationError && reason.status === 409) setAvailability(null);
 			setActiveReservation(reason instanceof ReservationError && reason.code === "ACTIVE_RESERVATION");
@@ -126,7 +135,7 @@ export function ReserveUsernamePage() {
 									<FieldLabel htmlFor="reserve-organization">This is for an organization</FieldLabel>
 								</Field>
 								{forOrganization && (
-									<FieldDescription id="reserve-organization-help" role="status">
+									<FieldDescription id="reserve-organization-help" aria-live="polite">
 										Claim a personal username first. You can create an organization after you sign up.
 									</FieldDescription>
 								)}
@@ -151,7 +160,7 @@ export function ReserveUsernamePage() {
 										aria-describedby="reserve-help reserve-status"
 									/>
 									<FieldDescription id="reserve-help">3–32 letters, numbers, or hyphens.</FieldDescription>
-									<div id="reserve-status" role="status" className="min-h-5 text-sm">
+									<output id="reserve-status" className="block min-h-5 text-sm">
 										<AvailabilityStatus
 											checking={checking}
 											available={available}
@@ -160,7 +169,7 @@ export function ReserveUsernamePage() {
 											username={normalized}
 											valid={valid}
 										/>
-									</div>
+									</output>
 								</Field>
 								{error && <FieldError role="alert">{error}</FieldError>}
 								{activeReservation && (
@@ -202,14 +211,19 @@ function AvailabilityStatus({
 	valid: boolean;
 }) {
 	if (checking) return "Checking availability…";
+
 	if (reserved) return `@${username} is reserved for you`;
+
 	if (available)
 		return (
 			<span className="flex items-center gap-2">
 				<Check className="size-4" aria-hidden="true" />@{username} is available
 			</span>
 		);
+
 	if (checked) return "That username is taken or reserved. Try another.";
+
 	if (username && !valid) return "Start and end with a letter or number. Use at least 3 characters.";
+
 	return null;
 }

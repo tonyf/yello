@@ -4,10 +4,12 @@ import type { BetterFetchError } from "better-auth/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 type SignUpValues = { name: string; email: string; password: string; username?: string };
+
 type MutationCallbacks = {
 	onSuccess: (data: unknown, values: SignUpValues) => void;
 	onError: (error: BetterFetchError) => void;
 };
+
 const mocks = vi.hoisted(() => ({
 	signUp: vi.fn(),
 	navigate: vi.fn(),
@@ -23,7 +25,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-query")>()),
 	useIsMutating: () => 0,
 }));
+
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
+
 vi.mock("@better-auth-ui/react", () => ({
 	AuthPrompts: () => null,
 	useAuth: () => ({
@@ -32,7 +36,7 @@ vi.mock("@better-auth-ui/react", () => ({
 		viewPaths: { auth: { signIn: "sign-in", verifyEmail: "verify-email" } },
 		redirectTo: "/dashboard/agents",
 		navigate: mocks.navigate,
-		Link: (props: React.ComponentProps<"a">) => <a {...props} />,
+		Link: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a>,
 		plugins: [],
 		socialProviders: [],
 		emailAndPassword: {
@@ -80,6 +84,7 @@ vi.mock("@better-auth-ui/react", () => ({
 	useFetchOptions: () => ({ fetchOptions: {}, resetFetchOptions: mocks.resetFetchOptions }),
 	useSignUpEmail: (_client: unknown, callbacks: MutationCallbacks) => {
 		mocks.callbacks = callbacks;
+
 		return { mutate: mocks.signUp, isPending: mocks.pending };
 	},
 }));
@@ -99,6 +104,7 @@ async function credentials(user: ReturnType<typeof userEvent.setup>, confirmatio
 	await user.type(screen.getByLabelText("Password", { exact: true }), "Private-test-password-47");
 	await user.type(screen.getByLabelText("Confirm password", { exact: true }), confirmation);
 }
+
 function serverError(code: string, message = code): BetterFetchError {
 	return { error: { code, message }, message } as BetterFetchError;
 }

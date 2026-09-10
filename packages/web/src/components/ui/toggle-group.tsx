@@ -2,6 +2,7 @@ import type { VariantProps } from "class-variance-authority";
 import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui";
 import * as React from "react";
 import { toggleVariants } from "@/components/ui/toggle";
+import { customStyle } from "@/lib/css-properties";
 import { cn } from "@/lib/utils";
 
 const ToggleGroupContext = React.createContext<
@@ -36,7 +37,7 @@ function ToggleGroup({
 			data-size={size}
 			data-spacing={spacing}
 			data-orientation={orientation}
-			style={{ "--gap": spacing } as React.CSSProperties}
+			style={customStyle({ "--gap": spacing })}
 			className={cn(
 				"group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] data-[spacing=0]:data-[variant=outline]:rounded-3xl data-vertical:flex-col data-vertical:items-stretch",
 				className,

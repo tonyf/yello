@@ -1,8 +1,7 @@
 import { useAuthPlugin } from "@better-auth-ui/react";
 import { Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
-
 import { ThemePreview } from "@/components/auth/theme/theme-preview";
+import { useIsHydrated } from "@/components/auth/use-is-hydrated";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -26,8 +25,7 @@ export function Appearance({ className }: AppearanceProps) {
 	const { useTheme, localization } = useAuthPlugin(themePlugin);
 	const { theme, setTheme, themes = [] } = useTheme();
 
-	const [isMounted, setIsMounted] = useState(false);
-	useEffect(() => setIsMounted(true), []);
+	const isMounted = useIsHydrated();
 
 	return (
 		<div>

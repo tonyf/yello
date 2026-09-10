@@ -4,11 +4,13 @@ import { expect, test } from "vitest";
 import { DataTable } from "@/components/ui/data-table";
 
 type Person = { id: string; name: string };
+
 const people: Person[] = [
 	{ id: "c", name: "Charlie" },
 	{ id: "a", name: "Alice" },
 	{ id: "b", name: "Bob" },
 ];
+
 const columns: ColumnDef<Person>[] = [
 	{
 		id: "select",
@@ -44,11 +46,13 @@ test("keeps sorting, pagination, selection, and filtering reactive", () => {
 			)}
 		</DataTable>,
 	);
+
 	const rows = () =>
 		within(screen.getByRole("table"))
 			.getAllByRole("row")
 			.slice(1)
 			.map((row) => row.textContent);
+
 	expect(rows()).toEqual(["Charlie", "Alice"]);
 	fireEvent.click(screen.getByRole("button", { name: "Sort by name" }));
 	expect(rows()).toEqual(["Alice", "Bob"]);

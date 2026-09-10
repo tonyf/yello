@@ -142,35 +142,35 @@ function fixtureDir() {
 }
 
 describe("onboard command", () => {
-	test.each([
-		false,
-		true,
-	])("prints the fetched guide without login or an output wrapper (redirect: %s)", async (redirect) => {
-		const markdown = readFileSync(join(packageRoot, "..", "web", "public", "onboarding.md"), "utf-8");
-		const requests: Array<{ path: string; method: string; authorization: string | null }> = [];
-		const serverUrl = await fixtureServer((request) => {
-			const path = new URL(request.url).pathname;
-			requests.push({ path, method: request.method, authorization: request.headers.get("authorization") });
-			if (redirect && path === "/onboarding.md") {
-				return new Response(null, { status: 302, headers: { location: "/guide.md" } });
-			}
-			return new Response(markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
-		});
-		const result = await runCli(["onboard"], {
-			YELLO_CONFIG_DIR: fixtureDir(),
-			YELLO_SERVER_URL: `${serverUrl}/`,
-		});
-		expect(result.exitCode, result.stderr).toBe(0);
-		expect(result.stdout).toBe(markdown);
-		expect(result.stderr).toBe("");
-		expect(requests).toEqual(
-			(redirect ? ["/onboarding.md", "/guide.md"] : ["/onboarding.md"]).map((path) => ({
-				path,
-				method: "GET",
-				authorization: null,
-			})),
-		);
-	});
+	test.each([false, true])(
+		"prints the fetched guide without login or an output wrapper (redirect: %s)",
+		async (redirect) => {
+			const markdown = readFileSync(join(packageRoot, "..", "web", "public", "onboarding.md"), "utf-8");
+			const requests: Array<{ path: string; method: string; authorization: string | null }> = [];
+			const serverUrl = await fixtureServer((request) => {
+				const path = new URL(request.url).pathname;
+				requests.push({ path, method: request.method, authorization: request.headers.get("authorization") });
+				if (redirect && path === "/onboarding.md") {
+					return new Response(null, { status: 302, headers: { location: "/guide.md" } });
+				}
+				return new Response(markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+			});
+			const result = await runCli(["onboard"], {
+				YELLO_CONFIG_DIR: fixtureDir(),
+				YELLO_SERVER_URL: `${serverUrl}/`,
+			});
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(result.stdout).toBe(markdown);
+			expect(result.stderr).toBe("");
+			expect(requests).toEqual(
+				(redirect ? ["/onboarding.md", "/guide.md"] : ["/onboarding.md"]).map((path) => ({
+					path,
+					method: "GET",
+					authorization: null,
+				})),
+			);
+		},
+	);
 
 	test.each([404, 503])("reports HTTP %s without printing the error response as a guide", async (status) => {
 		const serverUrl = await fixtureServer(() => new Response("Guide unavailable", { status }));
@@ -540,6 +540,7 @@ function handleCapabilityFailureFixture(
 	return json({ error: "unexpected" }, 500);
 }
 
+// oxlint-disable-next-line complexity/complexity -- This suite callback registers independent tests; each test is checked separately.
 describe("CLI 0.2 process contract", () => {
 	test("root help exposes the current human and agent workflow surface", async () => {
 		const help = await runCli(["--help"]);

@@ -57,18 +57,7 @@ export function renderHelp(ctx: HelpContext): string {
 		sections.push(commandsSection(ctx, children));
 		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args));
 	} else {
-		const positionals = positionalEntries(ctx.args);
-		const usage = [path, ...positionals.map(([name, schema]) => positionalHint(name, schema)), "[flags]"];
-		sections.push([bold("Usage:"), `${INDENT}${usage.join(" ")}`]);
-		if (positionals.length > 0) {
-			sections.push(
-				table(
-					bold("Arguments:"),
-					positionals.map(([name, schema]) => [name, schema.description ?? ""]),
-				),
-			);
-		}
-		sections.push(flagsSection(ctx.args));
+		sections.push(...leafSections(ctx, path));
 	}
 
 	const examples = typeof node.examples === "string" ? node.examples : undefined;
@@ -82,6 +71,23 @@ export function renderHelp(ctx: HelpContext): string {
 	}
 
 	return sections.map((lines) => lines.join("\n")).join("\n\n");
+}
+
+function leafSections(ctx: HelpContext, path: string): string[][] {
+	const sections: string[][] = [];
+	const positionals = positionalEntries(ctx.args);
+	const usage = [path, ...positionals.map(([name, schema]) => positionalHint(name, schema)), "[flags]"];
+	sections.push([bold("Usage:"), `${INDENT}${usage.join(" ")}`]);
+	if (positionals.length > 0) {
+		sections.push(
+			table(
+				bold("Arguments:"),
+				positionals.map(([name, schema]) => [name, schema.description ?? ""]),
+			),
+		);
+	}
+	sections.push(flagsSection(ctx.args));
+	return sections;
 }
 
 function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]>): string[] {

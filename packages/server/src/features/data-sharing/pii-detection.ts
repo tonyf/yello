@@ -19,6 +19,7 @@ export const CATEGORY_PATTERNS: Record<PiiCategory, RegExp> = {
 
 export function globalPiiPattern(category: PiiCategory): RegExp {
 	const pattern = CATEGORY_PATTERNS[category];
+
 	return new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
 }
 
@@ -38,20 +39,27 @@ export const REDACTION_LABELS: Record<PiiCategory, string> = {
 
 export function isLikelyCreditCard(candidate: string): boolean {
 	const digits = candidate.replace(/\D/g, "");
+
 	if (digits.length < 13 || digits.length > 19) return false;
 
 	let sum = 0;
 	let shouldDouble = false;
+
 	for (let index = digits.length - 1; index >= 0; index -= 1) {
 		const digit = Number.parseInt(digits[index] ?? "", 10);
+
 		if (!Number.isInteger(digit)) return false;
 		let next = digit;
+
 		if (shouldDouble) {
 			next *= 2;
+
 			if (next > 9) next -= 9;
 		}
+
 		sum += next;
 		shouldDouble = !shouldDouble;
 	}
+
 	return sum % 10 === 0;
 }

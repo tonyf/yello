@@ -5,11 +5,13 @@ import { ApiError } from "./api-client";
 import { useChatMessages } from "./chat-stream";
 
 const mocks = vi.hoisted(() => ({ history: vi.fn(), stream: vi.fn() }));
+
 vi.mock("./api-client", async (original) => ({
 	...(await original<typeof import("./api-client")>()),
 	api: { chats: { ":chatId": { messages: { $get: mocks.history, stream: { $get: mocks.stream } } } } },
 	parseApiResponse: (result: Promise<unknown>) => result,
 }));
+
 function entry(position: number) {
 	return {
 		direction: { streamId: "peer", generation: "generation", agentId: "peer" },
@@ -18,11 +20,14 @@ function entry(position: number) {
 		record: { type: "chat.message", message: { content: String(position) } },
 	};
 }
+
 const page = { data: [entry(9)], cursor: "earlier", liveCursor: "live", receipts: [], hasMore: true };
+
 beforeEach(() => {
 	mocks.history.mockReset().mockResolvedValue(page);
 	mocks.stream.mockReset().mockImplementation(() => Promise.resolve(new Response(new ReadableStream())));
 });
+
 afterEach(() => vi.useRealTimers());
 
 test("initial history is bounded and older pages load only on demand", async () => {
@@ -92,6 +97,7 @@ for (const status of [403, 409]) {
 test("an older replayed receipt cannot undo acknowledgment from initial metadata", async () => {
 	const chatId = crypto.randomUUID();
 	const [sender, receiver] = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()).directions;
+
 	const receipt = {
 		v: 2,
 		type: "chat.receipt",
@@ -104,13 +110,16 @@ test("an older replayed receipt cannot undo acknowledgment from initial metadata
 		nextPosition: "12",
 		batchId: "batch",
 	};
+
 	mocks.history.mockResolvedValue({ ...page, data: [{ ...entry(11), direction: sender }], receipts: [{ receipt }] });
+
 	const frame = {
 		direction: receiver,
 		position: "3",
 		timestamp: new Date().toISOString(),
 		record: { ...receipt, nextPosition: "10" },
 	};
+
 	mocks.stream.mockResolvedValueOnce(
 		new Response(
 			new ReadableStream({

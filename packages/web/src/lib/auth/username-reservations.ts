@@ -1,6 +1,24 @@
+import { z } from "zod";
 import { SERVER } from "@/components/agents/types";
 
-export type UsernameReservation = { username: string; expiresAt: number; remainingMs: number };
+export const UsernameReservation = z.object({ username: z.string(), expiresAt: z.number(), remainingMs: z.number() });
+
+export type UsernameReservation = z.infer<typeof UsernameReservation>;
+
+export const UsernameAvailability = z.object({
+	username: z.string(),
+	available: z.boolean(),
+	reserved: z.boolean().optional(),
+});
+
+type ReservationInput = { username: string } | { name: string; email: string; password: string };
+
+const ReservationFailure = z.object({
+	error: z.union([z.string(), z.object({ message: z.string() })]).optional(),
+	message: z.string().optional(),
+	code: z.string().optional(),
+});
+
 export class ReservationError extends Error {
 	constructor(
 		message: string,
@@ -11,7 +29,7 @@ export class ReservationError extends Error {
 	}
 }
 
-export async function reservationRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function reservationRequest(path: string, body?: ReservationInput, signal?: AbortSignal) {
 	const response = await fetch(`${SERVER}/api/username-reservations${path}`, {
 		method: body === undefined ? "GET" : "POST",
 		credentials: "include",
@@ -19,14 +37,21 @@ export async function reservationRequest<T>(path: string, body?: unknown, signal
 		body: body === undefined ? undefined : JSON.stringify(body),
 		signal,
 	});
+
 	const data = await response.json().catch(() => {
 		throw new ReservationError("Couldn't connect to Yello. Try again shortly.", response.status);
 	});
-	if (!response.ok)
+
+	if (!response.ok) {
+		const failure = ReservationFailure.safeParse(data).data;
+		const nestedMessage = z.object({ message: z.string() }).safeParse(failure?.error).data?.message;
+		const errorText = z.string().safeParse(failure?.error).data;
 		throw new ReservationError(
-			data.error?.message ?? data.error ?? data.message ?? "Something went wrong. Try again.",
+			nestedMessage ?? errorText ?? failure?.message ?? "Something went wrong. Try again.",
 			response.status,
-			data.code,
+			failure?.code,
 		);
-	return data as T;
+	}
+
+	return z.json().parse(data);
 }

@@ -2,7 +2,9 @@ import { addPresenceInvalidationListener } from "./fanout";
 import { queryPresenceSnapshots } from "./presence";
 
 const RECONCILE_INTERVAL_MS = 60_000;
+
 const KEEPALIVE_INTERVAL_MS = 25_000;
+
 const INVALIDATION_BATCH_MS = 100;
 
 const encoder = new TextEncoder();
@@ -43,7 +45,12 @@ export function createPresenceEventStream(input: { agentIds: string[]; signal: A
 				}
 			};
 
-			const sendEvent = (event: string, data: unknown) => {
+			const sendEvent = (
+				event: string,
+				data:
+					| Awaited<ReturnType<typeof queryPresenceSnapshots>>
+					| { available: boolean; asOf?: string; error?: string },
+			) => {
 				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 			};
 

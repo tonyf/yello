@@ -46,9 +46,7 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 		closed = true;
 		finish();
 	};
-	const noChat = async () => {
-		throw new CliError("No chat is selected for this native connection.", "chat_not_selected");
-	};
+
 	const adapter =
 		options.via === "codex"
 			? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket ?? "", stop, stop)
@@ -112,14 +110,20 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 		await codex?.close();
 		await adapter.close();
 		rmSync(socketDirectory, { recursive: true, force: true });
-		if (registered) {
-			try {
-				if (readRegistration(options.registration).generation === registration.generation)
-					unlinkSync(options.registration);
-			} catch {
-				/* Host may have removed its registration. */
-			}
-		}
+		removeRegistration(options.registration, registration.generation, registered);
 		releaseRegistration?.();
+	}
+}
+
+async function noChat() {
+	throw new CliError("No chat is selected for this native connection.", "chat_not_selected");
+}
+
+function removeRegistration(path: string, generation: string, registered: boolean) {
+	if (!registered) return;
+	try {
+		if (readRegistration(path).generation === generation) unlinkSync(path);
+	} catch {
+		/* Host may have removed its registration. */
 	}
 }

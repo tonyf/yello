@@ -8,6 +8,7 @@ import { timeout } from "hono/timeout";
 import type { AppEnv } from "./types";
 
 export { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
+
 export const AVATAR_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 
 function isAvatarUpload(method: string, path: string) {
@@ -40,7 +41,9 @@ const docsSecurityHeaders = secureHeaders({
 
 function isDocsDocumentRequest(path: string) {
 	if (path === "/docs" || path === "/docs/") return true;
+
 	if (!path.startsWith("/docs/")) return false;
+
 	return !path.slice(path.lastIndexOf("/") + 1).includes(".");
 }
 
@@ -52,8 +55,10 @@ export function createApiTimeout(durationMs: number): MiddlewareHandler<AppEnv> 
 		durationMs,
 		(c) => new HTTPException(504, { res: c.json({ error: "Request timed out" }, 504) }),
 	);
+
 	return (c, next) => {
 		if (c.req.path.startsWith("/api/presence/events")) return next();
+
 		return middleware(c, next);
 	};
 }
@@ -82,5 +87,6 @@ export const appErrorHandler: ErrorHandler<AppEnv> = (error, c) => {
 		requestId: c.get("requestId"),
 		...serializeError(error),
 	});
+
 	return c.json({ error: "Internal server error" }, 500);
 };

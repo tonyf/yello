@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createInstallerRoutes } from "./installers";
 
 const directories: string[] = [];
+
 afterEach(async () => {
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
@@ -17,6 +18,7 @@ describe("public installers", () => {
 		await writeFile(join(root, "install.ps1"), "Write-Output yello\n");
 		await writeFile(join(root, "onboarding.md"), "# Set up Yello\n");
 		const app = createInstallerRoutes(root);
+
 		for (const [name, body] of [
 			["install.sh", "#!/bin/sh\necho yello\n"],
 			["install.ps1", "Write-Output yello\n"],

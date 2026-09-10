@@ -48,9 +48,13 @@ import {
 } from "./agent-runtime-binding";
 
 const userId = "00000000-0000-4000-8000-000000000001";
+
 const profileId = "00000000-0000-4000-8000-000000000002";
+
 const newAgentAuthId = "00000000-0000-4000-8000-000000000003";
+
 const oldAgentAuthId = "00000000-0000-4000-8000-000000000004";
+
 const deviceCode = "00000000-0000-4000-8000-000000000005";
 
 const profile = {
@@ -75,6 +79,7 @@ const approval = {
 	bindingMessage: 'Bind this runtime to persistent profile "alice/researcher".',
 	expiresAt: new Date(Date.now() + 60_000),
 };
+
 const runtime = { id: newAgentAuthId, name: "Runtime agent", status: "active", userId };
 
 function approvalInput() {
@@ -116,6 +121,7 @@ function mockInsert(result: unknown[] | Error) {
 			onConflictDoNothing: () => ({
 				returning: async () => {
 					if (result instanceof Error) throw result;
+
 					return result;
 				},
 			}),
@@ -129,6 +135,7 @@ function mockUpdate(result: unknown[] | Error) {
 			where: () => ({
 				returning: async () => {
 					if (result instanceof Error) throw result;
+
 					return result;
 				},
 			}),
@@ -178,6 +185,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await approveDeviceRuntime(approvalInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(result.response.status).toBe(403);
 	});
 
@@ -202,6 +210,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await approveDeviceRuntime(approvalInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) {
 			expect(result.response.status).toBe(409);
 			expect(await result.response.json()).toMatchObject({ error: "runtime_not_active" });
@@ -295,6 +304,7 @@ describe("agent runtime lifecycle", () => {
 		});
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(result.response.status).toBe(404);
 		expect(mocks.approveCapability).not.toHaveBeenCalled();
 	});
@@ -339,6 +349,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await activateEphemeralAgentRuntime(ephemeralInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "username_taken" });
 	});
 
@@ -371,6 +382,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await bindPersistentAgentRuntime(bindInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(result.response.status).toBe(404);
 		expect(mocks.approveCapability).not.toHaveBeenCalled();
 	});
@@ -385,6 +397,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await bindPersistentAgentRuntime(bindInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_target_mismatch" });
 		expect(mocks.approveCapability).not.toHaveBeenCalled();
 	});
@@ -396,6 +409,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await bindPersistentAgentRuntime(bindInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_target_mismatch" });
 		expect(mocks.userFindFirst).toHaveBeenCalledWith({ where: { id: { eq: userId } } });
 		expect(mocks.approveCapability).not.toHaveBeenCalled();
@@ -442,6 +456,7 @@ describe("agent runtime lifecycle", () => {
 		const result = await bindPersistentAgentRuntime(bindInput());
 
 		expect(result.ok).toBe(false);
+
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_conflict" });
 		expect(mocks.revokeAgent).not.toHaveBeenCalled();
 	});

@@ -280,6 +280,7 @@ const app = new Hono<{
 			const recipientAgentId = senderIsAgentA ? chat.agentBId : chat.agentAId;
 
 			const encodedPolicy = toJsonb(policy);
+
 			const [updated] = await db
 				.insert(schema.chatPolicy)
 				.values({
@@ -454,7 +455,7 @@ const app = new Hono<{
 		validator("param", ChatIdParam),
 		validator("json", CreatePermissionRequestBody),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 
 			const { chatId } = c.req.valid("param");
 			const { category, value, context } = c.req.valid("json");
@@ -554,7 +555,7 @@ const app = new Hono<{
 		validator("param", ChatResourceParams),
 		validator("json", UpdatePermissionRequestBody),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const { chatId, id } = c.req.valid("param");
 			const { context } = c.req.valid("json");
 

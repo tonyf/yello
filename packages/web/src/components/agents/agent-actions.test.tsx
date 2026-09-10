@@ -17,20 +17,26 @@ const mocks = vi.hoisted(() => ({
 	scopesPending: false,
 	scopesError: false,
 }));
+
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { id: "viewer" } } }) } }));
+
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.mobile }));
+
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({ children, params }: { children: React.ReactNode; params: { agentId: string } }) => (
 		<a href={`/dashboard/agents/${params.agentId}`}>{children}</a>
 	),
 }));
+
 vi.mock("@/lib/queries", () => ({
 	useUpdateAgent: (agentId: string, viewerId?: string) => {
 		mocks.updateHook(agentId, viewerId);
+
 		return { mutateAsync: mocks.update, isPending: false };
 	},
 	useDeleteAgent: (agentId: string, viewerId?: string) => {
 		mocks.deleteHook(agentId, viewerId);
+
 		return { mutateAsync: mocks.remove, isPending: false };
 	},
 	useMeScopes: () => ({
@@ -53,6 +59,7 @@ const agent: EditableAgent = {
 	lastActiveAt: null,
 	hasActiveRuntime: true,
 };
+
 const organization: Scope = {
 	type: "organization",
 	id: "org-member",

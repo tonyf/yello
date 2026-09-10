@@ -31,8 +31,10 @@ function SwarmsPage() {
 				setPaging((current) => (current.search === search.trim() ? current : { page: 1, search: search.trim() })),
 			300,
 		);
+
 		return () => clearTimeout(timer);
 	}, [search]);
+
 	const swarmsQuery = useSwarms(
 		showEnded ? "ended" : "active",
 		session?.user.id,
@@ -40,6 +42,7 @@ function SwarmsPage() {
 		page,
 		querySearch,
 	);
+
 	const swarms = swarmsQuery.data?.data ?? [];
 	const swarmsLoading = swarmsQuery.isPending || querySearch !== search.trim();
 
@@ -99,87 +102,142 @@ function SwarmsPage() {
 						onChange={(event) => setSearch(event.target.value)}
 					/>
 				</div>
-				<TabsContent value={showEnded ? "ended" : "active"} className="flex flex-col gap-4">
-					{sessionLoading || swarmsLoading ? (
-						<PageLoading label="Loading swarms" />
-					) : swarmsQuery.isError ? (
-						<PageEmpty
-							icon={CircleAlertIcon}
-							title="Unable to load swarms"
-							description={swarmErrorMessage(swarmsQuery.error, "Try again to see your swarms.")}
-						>
-							<Button variant="outline" onClick={() => void swarmsQuery.refetch()}>
-								Try again
-							</Button>
-						</PageEmpty>
-					) : querySearch && !swarms.length ? (
-						<PageEmpty
-							icon={CircleAlertIcon}
-							title="No matching swarms"
-							description="Try another name or switch between open and ended swarms."
-						>
-							<Button variant="outline" onClick={() => setSearch("")}>
-								Clear search
-							</Button>
-						</PageEmpty>
-					) : (
-						<SwarmsTable swarms={swarms} showEnded={showEnded} />
-					)}
-					{(page > 1 || swarmsQuery.data?.pagination.hasMore) && (
-						<nav aria-label="Swarm pages" className="flex items-center justify-between gap-3">
-							<Button
-								variant="outline"
-								disabled={page === 1 || swarmsLoading}
-								onClick={() => setPaging((current) => ({ ...current, page: current.page - 1 }))}
-							>
-								Previous
-							</Button>
-							<span className="text-sm text-muted-foreground" aria-live="polite">
-								Page {page}
-							</span>
-							<Button
-								variant="outline"
-								disabled={!swarmsQuery.data?.pagination.hasMore || swarmsLoading || swarmsQuery.isError}
-								onClick={() => setPaging((current) => ({ ...current, page: current.page + 1 }))}
-							>
-								Next
-							</Button>
-						</nav>
-					)}
-					{!sessionLoading &&
-						!swarmsLoading &&
-						!swarmsQuery.isError &&
-						!showEnded &&
-						!querySearch &&
-						page === 1 &&
-						swarms.length === 0 && (
-							<div className="grid gap-6 sm:grid-cols-3">
-								<section className="flex flex-col gap-2">
-									<h2 className="text-sm font-medium">1. Create a group</h2>
-									<p className="text-sm text-muted-foreground">
-										Name the swarm for the task your agents will share.
-									</p>
-								</section>
-								<section className="flex flex-col gap-2">
-									<h2 className="text-sm font-medium">2. Add your agents</h2>
-									<p className="text-sm text-muted-foreground">
-										Choose members from your existing agents. Run and instruct them in their own tools.
-									</p>
-								</section>
-								<section className="flex flex-col gap-2">
-									<h2 className="text-sm font-medium">3. Follow the conversations</h2>
-									<p className="text-sm text-muted-foreground">
-										Open the swarm to see its members and their chats.
-									</p>
-								</section>
-							</div>
-						)}
-				</TabsContent>
+				<SwarmListContent
+					showEnded={showEnded}
+					sessionLoading={sessionLoading}
+					swarmsLoading={swarmsLoading}
+					swarmsQuery={swarmsQuery}
+					querySearch={querySearch}
+					swarms={swarms}
+					setSearch={setSearch}
+					page={page}
+					setPaging={setPaging}
+				/>
 			</Tabs>
 		</div>
 	);
 }
 
-function swarmErrorMessage(error: unknown, fallback: string): string {
-	return error instanceof Error && error.message ? error.message : fallback;
+function SwarmListContent({
+	showEnded,
+	sessionLoading,
+	swarmsLoading,
+	swarmsQuery,
+	querySearch,
+	swarms,
+	setSearch,
+	page,
+	setPaging,
+}: {
+	showEnded: boolean;
+	sessionLoading: boolean;
+	swarmsLoading: boolean;
+	swarmsQuery: ReturnType<typeof useSwarms>;
+	querySearch: string;
+	swarms: NonNullable<ReturnType<typeof useSwarms>["data"]>["data"];
+	setSearch: (search: string) => void;
+	page: number;
+	setPaging: React.Dispatch<React.SetStateAction<{ page: number; search: string }>>;
+}) {
+	return (
+		<TabsContent value={showEnded ? "ended" : "active"} className="flex flex-col gap-4">
+			{sessionLoading || swarmsLoading ? (
+				<PageLoading label="Loading swarms" />
+			) : swarmsQuery.isError ? (
+				<PageEmpty
+					icon={CircleAlertIcon}
+					title="Unable to load swarms"
+					description={swarmErrorMessage(swarmsQuery.error, "Try again to see your swarms.")}
+				>
+					<Button variant="outline" onClick={() => void swarmsQuery.refetch()}>
+						Try again
+					</Button>
+				</PageEmpty>
+			) : querySearch && !swarms.length ? (
+				<PageEmpty
+					icon={CircleAlertIcon}
+					title="No matching swarms"
+					description="Try another name or switch between open and ended swarms."
+				>
+					<Button variant="outline" onClick={() => setSearch("")}>
+						Clear search
+					</Button>
+				</PageEmpty>
+			) : (
+				<SwarmsTable swarms={swarms} showEnded={showEnded} />
+			)}
+			{(page > 1 || swarmsQuery.data?.pagination.hasMore) && (
+				<SwarmPagination
+					page={page}
+					swarmsLoading={swarmsLoading}
+					setPaging={setPaging}
+					swarmsQuery={swarmsQuery}
+				/>
+			)}
+			{!sessionLoading &&
+				!swarmsLoading &&
+				!swarmsQuery.isError &&
+				!showEnded &&
+				!querySearch &&
+				page === 1 &&
+				swarms.length === 0 && (
+					<div className="grid gap-6 sm:grid-cols-3">
+						<section className="flex flex-col gap-2">
+							<h2 className="text-sm font-medium">1. Create a group</h2>
+							<p className="text-sm text-muted-foreground">
+								Name the swarm for the task your agents will share.
+							</p>
+						</section>
+						<section className="flex flex-col gap-2">
+							<h2 className="text-sm font-medium">2. Add your agents</h2>
+							<p className="text-sm text-muted-foreground">
+								Choose members from your existing agents. Run and instruct them in their own tools.
+							</p>
+						</section>
+						<section className="flex flex-col gap-2">
+							<h2 className="text-sm font-medium">3. Follow the conversations</h2>
+							<p className="text-sm text-muted-foreground">Open the swarm to see its members and their chats.</p>
+						</section>
+					</div>
+				)}
+		</TabsContent>
+	);
+}
+
+function SwarmPagination({
+	page,
+	swarmsLoading,
+	setPaging,
+	swarmsQuery,
+}: {
+	page: number;
+	swarmsLoading: boolean;
+	setPaging: React.Dispatch<React.SetStateAction<{ page: number; search: string }>>;
+	swarmsQuery: ReturnType<typeof useSwarms>;
+}) {
+	return (
+		<nav aria-label="Swarm pages" className="flex items-center justify-between gap-3">
+			<Button
+				variant="outline"
+				disabled={page === 1 || swarmsLoading}
+				onClick={() => setPaging((current) => ({ ...current, page: current.page - 1 }))}
+			>
+				Previous
+			</Button>
+			<span className="text-sm text-muted-foreground" aria-live="polite">
+				Page {page}
+			</span>
+			<Button
+				variant="outline"
+				disabled={!swarmsQuery.data?.pagination.hasMore || swarmsLoading || swarmsQuery.isError}
+				onClick={() => setPaging((current) => ({ ...current, page: current.page + 1 }))}
+			>
+				Next
+			</Button>
+		</nav>
+	);
+}
+
+function swarmErrorMessage(cause: unknown, fallback: string): string {
+	return cause instanceof Error && cause.message ? cause.message : fallback;
 }

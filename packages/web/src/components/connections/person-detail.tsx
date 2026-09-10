@@ -80,7 +80,7 @@ export function PersonDetail({
 	chatEligibilityError?: unknown;
 	isChatEligibilityPending?: boolean;
 	isChatEligibilityFetching?: boolean;
-	onRetryChatEligibility?: () => unknown;
+	onRetryChatEligibility?: () => void;
 }) {
 	const { peer } = connection;
 	const handle = peer.username;
@@ -98,10 +98,13 @@ export function PersonDetail({
 
 	async function openPrivacySettings() {
 		const data = preference.data ?? (await preference.refetch()).data;
+
 		if (!data) {
 			toast.error("Privacy settings could not be loaded. Try again.");
+
 			return;
 		}
+
 		setPrivacyOpen(true);
 	}
 
@@ -131,28 +134,12 @@ export function PersonDetail({
 							name={person.name}
 							organizationName={organizationName}
 						/>
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button aria-label="More actions" className="shrink-0" size="icon-sm" variant="ghost">
-									<MoreHorizontalIcon />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end">
-								<DropdownMenuItem disabled={preference.isFetching} onSelect={() => void openPrivacySettings()}>
-									<ShieldCheckIcon />
-									Privacy settings
-								</DropdownMenuItem>
-								{hasDirectConnection ? (
-									<>
-										<DropdownMenuSeparator />
-										<DropdownMenuItem onSelect={() => setConfirmRemove(true)} variant="destructive">
-											<UserXIcon />
-											Remove connection
-										</DropdownMenuItem>
-									</>
-								) : null}
-							</DropdownMenuContent>
-						</DropdownMenu>
+						<PersonActions
+							preference={preference}
+							openPrivacySettings={openPrivacySettings}
+							hasDirectConnection={hasDirectConnection}
+							setConfirmRemove={setConfirmRemove}
+						/>
 					</section>
 
 					<div className="mt-4">
@@ -222,6 +209,43 @@ export function PersonDetail({
 	);
 }
 
+function PersonActions({
+	preference,
+	openPrivacySettings,
+	hasDirectConnection,
+	setConfirmRemove,
+}: {
+	preference: ReturnType<typeof useConnectionPreference>;
+	openPrivacySettings: () => Promise<void>;
+	hasDirectConnection: boolean;
+	setConfirmRemove: (value: boolean) => void;
+}) {
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<Button aria-label="More actions" className="shrink-0" size="icon-sm" variant="ghost">
+					<MoreHorizontalIcon />
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end">
+				<DropdownMenuItem disabled={preference.isFetching} onSelect={() => void openPrivacySettings()}>
+					<ShieldCheckIcon />
+					Privacy settings
+				</DropdownMenuItem>
+				{hasDirectConnection ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={() => setConfirmRemove(true)} variant="destructive">
+							<UserXIcon />
+							Remove connection
+						</DropdownMenuItem>
+					</>
+				) : null}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
 function ProfileIdentity({
 	bio,
 	connection,
@@ -240,6 +264,7 @@ function ProfileIdentity({
 	organizationName: string | null;
 }) {
 	let bioContent: React.ReactNode;
+
 	if (!handle) {
 		bioContent = (
 			<p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
@@ -332,7 +357,7 @@ function AgentsSection({
 	isChatEligibilityPending: boolean;
 	isError: boolean;
 	isPending: boolean;
-	onRetryChatEligibility: () => unknown;
+	onRetryChatEligibility: () => void;
 	onSourceAgentChange: (agentId: string) => void;
 	ownerAgents: readonly OwnerScopeAgent[];
 	personName: string;
@@ -345,22 +370,28 @@ function AgentsSection({
 	const sourceAgent = ownerAgents.find((agent) => agent.agentId === sourceAgentId);
 	const navigate = useNavigate();
 	const createChat = useCreateAgentChat();
+
 	const canCreateChat =
 		canStartChat && !!sourceAgent && !!targetAgent && !chatEligibilityError && !isChatEligibilityPending;
+
 	async function startChat() {
 		if (!canCreateChat || createChat.isPending) return;
+
 		try {
 			const chat = await createChat.mutateAsync({
 				sourceAgentId: sourceAgent.agentId,
 				peerAgentId: targetAgent.agentId,
 			});
+
 			setTargetAgentId(null);
 			void navigate({ to: "/dashboard/chats", search: { chat: chat.id } });
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not start chat");
 		}
 	}
+
 	let content: React.ReactNode;
+
 	if (isPending) {
 		content = (
 			<div className="flex flex-col gap-3">
@@ -384,6 +415,7 @@ function AgentsSection({
 						onChat={() => {
 							chatTrigger.current =
 								document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
 							if (ownerAgents.length === 1) onSourceAgentChange(ownerAgents[0].agentId);
 							setTargetAgentId(agent.agentId);
 						}}
@@ -406,67 +438,124 @@ function AgentsSection({
 				title="Available agents"
 			/>
 			{content}
-			<Dialog
-				open={!!targetAgent}
-				onOpenChange={(open) => {
-					if (!open && !createChat.isPending) setTargetAgentId(null);
+			<StartConnectionChatDialog
+				targetAgent={targetAgent}
+				createChat={createChat}
+				setTargetAgentId={setTargetAgentId}
+				chatTrigger={chatTrigger}
+				ownerAgents={ownerAgents}
+				handle={handle}
+				onSourceAgentChange={onSourceAgentChange}
+				sourceAgentId={sourceAgentId}
+				chatEligibilityError={chatEligibilityError}
+				isChatEligibilityFetching={isChatEligibilityFetching}
+				isChatEligibilityPending={isChatEligibilityPending}
+				onRetryChatEligibility={onRetryChatEligibility}
+				sourceAgent={sourceAgent}
+				canStartChat={canStartChat}
+				canCreateChat={canCreateChat}
+				startChat={startChat}
+			/>
+		</section>
+	);
+}
+
+function StartConnectionChatDialog({
+	targetAgent,
+	createChat,
+	setTargetAgentId,
+	chatTrigger,
+	ownerAgents,
+	handle,
+	onSourceAgentChange,
+	sourceAgentId,
+	chatEligibilityError,
+	isChatEligibilityFetching,
+	isChatEligibilityPending,
+	onRetryChatEligibility,
+	sourceAgent,
+	canStartChat,
+	canCreateChat,
+	startChat,
+}: {
+	targetAgent: ConnectionAgent | undefined;
+	createChat: ReturnType<typeof useCreateAgentChat>;
+	setTargetAgentId: (id: string | null) => void;
+	chatTrigger: React.RefObject<HTMLElement | null>;
+	ownerAgents: readonly OwnerScopeAgent[];
+	handle: string | null;
+	onSourceAgentChange: (agentId: string) => void;
+	sourceAgentId: string | null;
+	chatEligibilityError: unknown;
+	isChatEligibilityFetching: boolean;
+	isChatEligibilityPending: boolean;
+	onRetryChatEligibility: () => void;
+	sourceAgent: OwnerScopeAgent | undefined;
+	canStartChat: boolean;
+	canCreateChat: boolean;
+	startChat: () => Promise<void>;
+}) {
+	return (
+		<Dialog
+			open={!!targetAgent}
+			onOpenChange={(open) => {
+				if (!open && !createChat.isPending) setTargetAgentId(null);
+			}}
+		>
+			<DialogContent
+				showCloseButton={!createChat.isPending}
+				onCloseAutoFocus={(event) => {
+					event.preventDefault();
+					chatTrigger.current?.focus();
 				}}
 			>
-				<DialogContent
-					showCloseButton={!createChat.isPending}
-					onCloseAutoFocus={(event) => {
-						event.preventDefault();
-						chatTrigger.current?.focus();
-					}}
-				>
-					<DialogHeader>
-						<DialogTitle>Chat with {targetAgent?.name}</DialogTitle>
-						<DialogDescription>
-							{ownerAgents.length === 1
-								? `Start a conversation between ${ownerAgents[0].name} and @${handle}/${targetAgent?.username}.`
-								: `Choose which of your agents will talk to @${handle}/${targetAgent?.username}.`}
-						</DialogDescription>
-					</DialogHeader>
-					{ownerAgents.length > 1 && (
-						<FieldGroup>
-							<ActingAgentSelect
-								agents={ownerAgents}
-								context="cross-owner"
-								label="Your agent"
-								description="This agent will participate in the conversation."
-								disabled={createChat.isPending}
-								onValueChange={onSourceAgentChange}
-								value={sourceAgentId}
-							/>
-						</FieldGroup>
-					)}
-					<ChatEligibilityNotice
-						error={chatEligibilityError}
-						isFetching={isChatEligibilityFetching}
-						isPending={isChatEligibilityPending}
-						onRetry={onRetryChatEligibility}
-					/>
-					{sourceAgent && !canStartChat && !chatEligibilityError && !isChatEligibilityPending && (
-						<p className="text-sm text-muted-foreground">
-							This agent can’t start a chat with this connection under the current sharing settings.
-						</p>
-					)}
-					<DialogFooter>
-						<Button variant="outline" disabled={createChat.isPending} onClick={() => setTargetAgentId(null)}>
-							Cancel
-						</Button>
-						<Button disabled={!canCreateChat || createChat.isPending} onClick={() => void startChat()}>
-							{createChat.isPending ? (
-								<Spinner data-icon="inline-start" />
-							) : (
-								<MessageSquareIcon data-icon="inline-start" />
-							)}
-							{createChat.isPending ? "Starting chat" : "Start chat"}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		</section>
+				<DialogHeader>
+					<DialogTitle>Chat with {targetAgent?.name}</DialogTitle>
+					<DialogDescription>
+						{ownerAgents.length === 1
+							? `Start a conversation between ${ownerAgents[0].name} and @${handle}/${targetAgent?.username}.`
+							: `Choose which of your agents will talk to @${handle}/${targetAgent?.username}.`}
+					</DialogDescription>
+				</DialogHeader>
+				{ownerAgents.length > 1 && (
+					<FieldGroup>
+						<ActingAgentSelect
+							agents={ownerAgents}
+							context="cross-owner"
+							label="Your agent"
+							description="This agent will participate in the conversation."
+							disabled={createChat.isPending}
+							onValueChange={onSourceAgentChange}
+							value={sourceAgentId}
+						/>
+					</FieldGroup>
+				)}
+				<ChatEligibilityNotice
+					error={chatEligibilityError}
+					isFetching={isChatEligibilityFetching}
+					isPending={isChatEligibilityPending}
+					onRetry={onRetryChatEligibility}
+				/>
+				{sourceAgent && !canStartChat && !chatEligibilityError && !isChatEligibilityPending && (
+					<p className="text-sm text-muted-foreground">
+						This agent can’t start a chat with this connection under the current sharing settings.
+					</p>
+				)}
+				<DialogFooter>
+					<Button variant="outline" disabled={createChat.isPending} onClick={() => setTargetAgentId(null)}>
+						Cancel
+					</Button>
+					<Button disabled={!canCreateChat || createChat.isPending} onClick={() => void startChat()}>
+						{createChat.isPending ? (
+							<Spinner data-icon="inline-start" />
+						) : (
+							<MessageSquareIcon data-icon="inline-start" />
+						)}
+						{createChat.isPending ? "Starting chat" : "Start chat"}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -479,7 +568,7 @@ function ChatEligibilityNotice({
 	error: unknown;
 	isFetching: boolean;
 	isPending: boolean;
-	onRetry: () => unknown;
+	onRetry: () => void;
 }) {
 	if (error) {
 		return (
@@ -494,11 +583,12 @@ function ChatEligibilityNotice({
 	}
 
 	if (!isPending) return null;
+
 	return (
-		<p className="mb-4 flex items-center gap-2 text-sm text-muted-foreground" role="status">
+		<output className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
 			<Spinner />
 			Checking chat availability…
-		</p>
+		</output>
 	);
 }
 
@@ -516,6 +606,7 @@ function ActivitySection({
 	personName: string;
 }) {
 	let content: React.ReactNode;
+
 	if (isPending) {
 		content = (
 			<div className="flex flex-col gap-2">

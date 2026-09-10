@@ -4,7 +4,9 @@ import { Username } from "@server/protocol/username";
 import { z } from "zod";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
+
 export const AgentVisibility = z.enum(["private", "organization", "public"]);
+
 export type AgentVisibility = z.infer<typeof AgentVisibility>;
 
 export const PersistentAgentCreateBody = z.strictObject({
@@ -61,7 +63,7 @@ const PersistentAgentApprovalFields = {
 		.max(AGENT_CAPABILITY_NAMES.length)
 		.refine((capabilities) => new Set(capabilities).size === capabilities.length, "Capabilities must be unique")
 		.optional(),
-} satisfies z.ZodRawShape;
+};
 
 export const PersistentAgentBindBody = z.strictObject({
 	...PersistentAgentApprovalFields,

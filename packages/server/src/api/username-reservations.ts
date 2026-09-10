@@ -18,6 +18,7 @@ const app = new Hono()
 	// Return consistent JSON errors when reservation storage is unavailable.
 	.onError((error, c) => {
 		if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
+
 		return c.json({ error: "Username reservations are temporarily unavailable. Try again shortly." }, 503);
 	})
 
@@ -26,6 +27,7 @@ const app = new Hono()
 		c.header("Cache-Control", "no-store");
 
 		const origin = c.req.header("origin");
+
 		if (origin && origin !== new URL(getWebUrl()).origin && origin !== new URL(c.req.url).origin) {
 			return c.json({ error: "This request must come from Yello." }, 403);
 		}
@@ -39,6 +41,7 @@ const app = new Hono()
 	.get("/availability", async (c) => {
 		// Validate and normalize the handle before checking availability.
 		const parsed = ReservationUsername.safeParse(c.req.query("username"));
+
 		if (!parsed.success) {
 			return c.json({ error: "Use 3–32 letters, numbers, or hyphens. Start and end with a letter or number." }, 400);
 		}
@@ -46,12 +49,14 @@ const app = new Hono()
 		// A caller can continue with the username they already reserved.
 		const ownReservation = await currentReservation(getCookie(c, RESERVATION_COOKIE));
 		const reserved = ownReservation?.username === parsed.data;
+
 		return c.json({ username: parsed.data, available: reserved || (await usernameAvailable(parsed.data)), reserved });
 	})
 
 	// Return the original deadline so refreshing cannot extend a reservation.
 	.get("/current", async (c) => {
 		const reservation = await currentReservation(getCookie(c, RESERVATION_COOKIE));
+
 		if (!reservation) {
 			return c.json({ error: "Your reservation expired. Reserve your username again to continue." }, 410);
 		}
@@ -64,6 +69,7 @@ const app = new Hono()
 		// Validate the requested handle before creating an ownership token.
 		const body = await c.req.json().catch(() => null);
 		const parsed = ReservationUsername.safeParse(body?.username);
+
 		if (!parsed.success) {
 			return c.json({ error: "Enter a valid username using 3–32 letters, numbers, or hyphens." }, 400);
 		}
@@ -71,6 +77,7 @@ const app = new Hono()
 		// Reuse the current hold; another tab must not replace its ownership cookie.
 		const existingToken = getCookie(c, RESERVATION_COOKIE);
 		const existing = await currentReservation(existingToken);
+
 		if (existing) {
 			if (existing.username !== parsed.data) {
 				return c.json(
@@ -96,6 +103,7 @@ const app = new Hono()
 			path: "/api",
 			maxAge: RESERVATION_SECONDS,
 		});
+
 		return c.json({ ...reservation, remainingMs: Math.max(0, reservation.expiresAt - Date.now()) }, 201);
 	})
 
@@ -103,6 +111,7 @@ const app = new Hono()
 	.post("/signup", rateLimit({ name: "reserved-signup", limit: 10, windowSeconds: 300 }), async (c) => {
 		// Validate account details independently of the reserved username.
 		const parsed = ReservedSignupBody.safeParse(await c.req.json().catch(() => null));
+
 		if (!parsed.success) {
 			return c.json({ error: "Enter your name, a valid email, and a password with 8–128 characters." }, 400);
 		}
@@ -110,6 +119,7 @@ const app = new Hono()
 		// Require a live reservation owned by this browser.
 		const token = getCookie(c, RESERVATION_COOKIE);
 		const reservation = await currentReservation(token);
+
 		if (!reservation || !token) {
 			return c.json({ error: "Your reservation expired. Reserve your username again to continue." }, 410);
 		}

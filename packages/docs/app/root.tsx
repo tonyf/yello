@@ -1,3 +1,5 @@
+import { RootProvider } from "fumadocs-ui/provider/react-router";
+import "@fontsource-variable/geist-mono/index.css";
 import {
   isRouteErrorResponse,
   Links,
@@ -6,11 +8,9 @@ import {
   Scripts,
   ScrollRestoration,
 } from "react-router";
-import "@fontsource-variable/geist-mono/index.css";
-import { RootProvider } from "fumadocs-ui/provider/react-router";
-import type { Route } from "./+types/root";
-import "./app.css";
 import SearchDialog from "@/components/search";
+import "./app.css";
+import type { Route } from "./+types/root";
 import NotFound from "./routes/not-found";
 
 export const links: Route.LinksFunction = () => [

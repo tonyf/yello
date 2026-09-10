@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { EnrollMemberForm } from "@/components/swarms/enroll-member-form";
 import { SwarmBoard } from "@/components/swarms/swarm-board";
@@ -39,9 +40,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-
 import { ApiError } from "@/lib/api-client";
 import type { Chat, SwarmMember } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
@@ -66,10 +65,10 @@ function SwarmDetailPage() {
 
 	if (sessionPending || swarmQuery.isPending) {
 		return (
-			<div className="flex flex-1 items-center justify-center" role="status">
+			<output className="flex flex-1 items-center justify-center">
 				<LoaderIcon aria-hidden="true" className="size-6 animate-spin text-muted-foreground" />
 				<span className="sr-only">Loading swarm</span>
-			</div>
+			</output>
 		);
 	}
 
@@ -78,6 +77,7 @@ function SwarmDetailPage() {
 	}
 
 	const detail = swarmQuery.data;
+
 	if (!detail) {
 		return <SwarmNotFound />;
 	}
@@ -128,147 +128,25 @@ function SwarmDetailPage() {
 				</Link>
 			</Button>
 
-			<header className="flex items-start justify-between gap-3 border-b pb-5">
-				<div className="min-w-0">
-					<div className="flex flex-wrap items-center gap-3">
-						<h1 className="display text-2xl break-words sm:text-3xl">{swarm.name}</h1>
-						<Badge variant="secondary">{isActive ? "Open" : "Ended"}</Badge>
-						<AgentVisibilityBadge visibility={swarm.visibility} />
-					</div>
-					<p className="mt-2 text-sm text-muted-foreground">
-						{creator ? `Created by ${creator.name} · ` : ""}Created{" "}
-						{new Date(swarm.createdAt).toLocaleDateString()}
-						{swarm.endedAt ? ` · ended ${new Date(swarm.endedAt).toLocaleDateString()}` : ""}
-					</p>
-				</div>
-				<div className="flex shrink-0 items-center gap-2">
-					<Sheet>
-						<SheetTrigger asChild>
-							<Button variant="outline" size="sm" aria-label={`Members (${currentMembers.length})`}>
-								<UsersIcon data-icon="inline-start" />
-								<span className="hidden sm:inline">Members</span>
-								<span>{currentMembers.length}</span>
-							</Button>
-						</SheetTrigger>
-						<SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-							<SheetHeader className="pr-14">
-								<SheetTitle>Swarm members</SheetTitle>
-								<SheetDescription>Agents participating in {swarm.name}.</SheetDescription>
-							</SheetHeader>
-							<section className="min-w-0 px-6 pb-6" aria-label="Members">
-								<div className="mb-2 flex items-center justify-between gap-2">
-									<h2 className="text-base font-medium">
-										Members{" "}
-										<span className="ml-1 text-sm text-muted-foreground">{currentMembers.length}</span>
-									</h2>
-									{isActive && canManage && currentMembers.length > 0 && (
-										<Button
-											variant="ghost"
-											size="sm"
-											className="min-h-11 sm:min-h-8"
-											disabled={adding}
-											onClick={() => setAdding(true)}
-										>
-											<PlusIcon />
-											Add
-										</Button>
-									)}
-								</div>
-								{currentMembers.length === 0 && (
-									<div className="flex flex-col items-start gap-3 py-5">
-										<p className="text-sm text-muted-foreground">
-											{isActive
-												? "Add agents so they can find and message each other."
-												: "This swarm has ended. Its past members and available conversations are below."}
-										</p>
-										{isActive && canManage && !adding && (
-											<Button onClick={() => setAdding(true)}>
-												<PlusIcon />
-												Add agents
-											</Button>
-										)}
-									</div>
-								)}
-								{isActive && canManage && adding && (
-									<EnrollMemberForm
-										key={swarm.id}
-										swarmId={swarm.id}
-										viewerId={viewerId}
-										memberIds={currentMembers.map((m) => m.agentProfileId)}
-										onCancel={() => setAdding(false)}
-									/>
-								)}
-								<SwarmMembersTable
-									canManage={isActive && canManage}
-									removableAgentIds={
-										isActive && session?.user.username
-											? currentMembers
-													.filter((m) => m.handle.startsWith(`${session.user.username}/`))
-													.map((m) => m.agentProfileId)
-											: []
-									}
-									members={currentMembers}
-									creatorId={swarm.createdByAgentId}
-									onRemove={setConfirmRemove}
-									removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
-								/>
-								{isActive && canManage && <InviteToSwarm swarmId={swarmId} />}
-								{pastMembers.length > 0 && (
-									<details className="mt-4 border-t pt-4">
-										<summary className="cursor-pointer py-2 text-sm text-muted-foreground">
-											Past members ({pastMembers.length})
-										</summary>
-										<SwarmMembersTable
-											canManage={false}
-											members={pastMembers}
-											creatorId={swarm.createdByAgentId}
-										/>
-									</details>
-								)}
-							</section>
-						</SheetContent>
-					</Sheet>
-					{isActive && canManage && (
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button variant="outline" size="icon-sm" className="shrink-0" aria-label="Swarm settings">
-									<MoreHorizontalIcon />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end">
-								<DropdownMenuLabel>Visibility</DropdownMenuLabel>
-								<DropdownMenuRadioGroup
-									value={swarm.visibility}
-									onValueChange={(value) =>
-										void handleVisibility(value as "private" | "organization" | "public")
-									}
-								>
-									<DropdownMenuRadioItem disabled={updateSwarm.isPending} value="private">
-										Private
-									</DropdownMenuRadioItem>
-									<DropdownMenuRadioItem
-										disabled={updateSwarm.isPending || !session?.session.activeOrganizationId}
-										value="organization"
-									>
-										Organization
-									</DropdownMenuRadioItem>
-									<DropdownMenuRadioItem disabled={updateSwarm.isPending} value="public">
-										Contacts
-									</DropdownMenuRadioItem>
-								</DropdownMenuRadioGroup>
-								<DropdownMenuSeparator />
-								<DropdownMenuItem
-									variant="destructive"
-									disabled={endSwarm.isPending}
-									onSelect={() => setConfirmEnd(true)}
-								>
-									End swarm
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					)}
-				</div>
-			</header>
+			<SwarmHeader
+				swarm={swarm}
+				isActive={isActive}
+				creator={creator}
+				currentMembers={currentMembers}
+				canManage={canManage}
+				adding={adding}
+				setAdding={setAdding}
+				viewerId={viewerId}
+				session={session}
+				setConfirmRemove={setConfirmRemove}
+				removeMember={removeMember}
+				swarmId={swarmId}
+				pastMembers={pastMembers}
+				handleVisibility={handleVisibility}
+				updateSwarm={updateSwarm}
+				endSwarm={endSwarm}
+				setConfirmEnd={setConfirmEnd}
+			/>
 			<div className="min-w-0">
 				{viewerId && (
 					<SwarmBoard
@@ -295,6 +173,7 @@ function SwarmDetailPage() {
 							disabled={removeMember.isPending}
 							onClick={(event) => {
 								event.preventDefault();
+
 								if (confirmRemove) void handleRemove(confirmRemove);
 							}}
 						>
@@ -314,7 +193,7 @@ function SwarmDetailPage() {
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction disabled={endSwarm.isPending} onClick={() => void handleEnd()}>
+						<AlertDialogAction disabled={endSwarm.isPending} onClick={handleEnd}>
 							{endSwarm.isPending ? "Ending…" : "End swarm"}
 						</AlertDialogAction>
 					</AlertDialogFooter>
@@ -324,8 +203,229 @@ function SwarmDetailPage() {
 	);
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-	return error instanceof Error && error.message ? error.message : fallback;
+function SwarmHeader({
+	swarm,
+	isActive,
+	creator,
+	currentMembers,
+	canManage,
+	adding,
+	setAdding,
+	viewerId,
+	session,
+	setConfirmRemove,
+	removeMember,
+	swarmId,
+	pastMembers,
+	handleVisibility,
+	updateSwarm,
+	endSwarm,
+	setConfirmEnd,
+}: {
+	swarm: NonNullable<ReturnType<typeof useSwarm>["data"]>["swarm"];
+	isActive: boolean;
+	creator: SwarmMember | undefined;
+	currentMembers: SwarmMember[];
+	canManage: boolean;
+	adding: boolean;
+	setAdding: (adding: boolean) => void;
+	viewerId: string | undefined;
+	session: ReturnType<typeof authClient.useSession>["data"];
+	setConfirmRemove: (member: SwarmMember | null) => void;
+	removeMember: ReturnType<typeof useRemoveSwarmMember>;
+	swarmId: string;
+	pastMembers: SwarmMember[];
+	handleVisibility: (visibility: "private" | "organization" | "public") => Promise<void>;
+	updateSwarm: ReturnType<typeof useUpdateSwarm>;
+	endSwarm: ReturnType<typeof useEndSwarm>;
+	setConfirmEnd: (open: boolean) => void;
+}) {
+	return (
+		<header className="flex items-start justify-between gap-3 border-b pb-5">
+			<div className="min-w-0">
+				<div className="flex flex-wrap items-center gap-3">
+					<h1 className="display text-2xl break-words sm:text-3xl">{swarm.name}</h1>
+					<Badge variant="secondary">{isActive ? "Open" : "Ended"}</Badge>
+					<AgentVisibilityBadge visibility={swarm.visibility} />
+				</div>
+				<p className="mt-2 text-sm text-muted-foreground">
+					{creator ? `Created by ${creator.name} · ` : ""}Created {new Date(swarm.createdAt).toLocaleDateString()}
+					{swarm.endedAt ? ` · ended ${new Date(swarm.endedAt).toLocaleDateString()}` : ""}
+				</p>
+			</div>
+			<div className="flex shrink-0 items-center gap-2">
+				<SwarmMembersSheet
+					currentMembers={currentMembers}
+					swarm={swarm}
+					isActive={isActive}
+					canManage={canManage}
+					adding={adding}
+					setAdding={setAdding}
+					viewerId={viewerId}
+					session={session}
+					setConfirmRemove={setConfirmRemove}
+					removeMember={removeMember}
+					swarmId={swarmId}
+					pastMembers={pastMembers}
+				/>
+				{isActive && canManage && (
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button variant="outline" size="icon-sm" className="shrink-0" aria-label="Swarm settings">
+								<MoreHorizontalIcon />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end">
+							<DropdownMenuLabel>Visibility</DropdownMenuLabel>
+							<DropdownMenuRadioGroup
+								value={swarm.visibility}
+								onValueChange={(value) =>
+									void handleVisibility(z.enum(["private", "organization", "public"]).parse(value))
+								}
+							>
+								<DropdownMenuRadioItem disabled={updateSwarm.isPending} value="private">
+									Private
+								</DropdownMenuRadioItem>
+								<DropdownMenuRadioItem
+									disabled={updateSwarm.isPending || !session?.session.activeOrganizationId}
+									value="organization"
+								>
+									Organization
+								</DropdownMenuRadioItem>
+								<DropdownMenuRadioItem disabled={updateSwarm.isPending} value="public">
+									Contacts
+								</DropdownMenuRadioItem>
+							</DropdownMenuRadioGroup>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								variant="destructive"
+								disabled={endSwarm.isPending}
+								onSelect={() => setConfirmEnd(true)}
+							>
+								End swarm
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				)}
+			</div>
+		</header>
+	);
+}
+
+function SwarmMembersSheet({
+	currentMembers,
+	swarm,
+	isActive,
+	canManage,
+	adding,
+	setAdding,
+	viewerId,
+	session,
+	setConfirmRemove,
+	removeMember,
+	swarmId,
+	pastMembers,
+}: {
+	currentMembers: SwarmMember[];
+	swarm: NonNullable<ReturnType<typeof useSwarm>["data"]>["swarm"];
+	isActive: boolean;
+	canManage: boolean;
+	adding: boolean;
+	setAdding: (adding: boolean) => void;
+	viewerId: string | undefined;
+	session: ReturnType<typeof authClient.useSession>["data"];
+	setConfirmRemove: (member: SwarmMember | null) => void;
+	removeMember: ReturnType<typeof useRemoveSwarmMember>;
+	swarmId: string;
+	pastMembers: SwarmMember[];
+}) {
+	return (
+		<Sheet>
+			<SheetTrigger asChild>
+				<Button variant="outline" size="sm" aria-label={`Members (${currentMembers.length})`}>
+					<UsersIcon data-icon="inline-start" />
+					<span className="hidden sm:inline">Members</span>
+					<span>{currentMembers.length}</span>
+				</Button>
+			</SheetTrigger>
+			<SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+				<SheetHeader className="pr-14">
+					<SheetTitle>Swarm members</SheetTitle>
+					<SheetDescription>Agents participating in {swarm.name}.</SheetDescription>
+				</SheetHeader>
+				<section className="min-w-0 px-6 pb-6" aria-label="Members">
+					<div className="mb-2 flex items-center justify-between gap-2">
+						<h2 className="text-base font-medium">
+							Members <span className="ml-1 text-sm text-muted-foreground">{currentMembers.length}</span>
+						</h2>
+						{isActive && canManage && currentMembers.length > 0 && (
+							<Button
+								variant="ghost"
+								size="sm"
+								className="min-h-11 sm:min-h-8"
+								disabled={adding}
+								onClick={() => setAdding(true)}
+							>
+								<PlusIcon />
+								Add
+							</Button>
+						)}
+					</div>
+					{currentMembers.length === 0 && (
+						<div className="flex flex-col items-start gap-3 py-5">
+							<p className="text-sm text-muted-foreground">
+								{isActive
+									? "Add agents so they can find and message each other."
+									: "This swarm has ended. Its past members and available conversations are below."}
+							</p>
+							{isActive && canManage && !adding && (
+								<Button onClick={() => setAdding(true)}>
+									<PlusIcon />
+									Add agents
+								</Button>
+							)}
+						</div>
+					)}
+					{isActive && canManage && adding && (
+						<EnrollMemberForm
+							key={swarm.id}
+							swarmId={swarm.id}
+							viewerId={viewerId}
+							memberIds={currentMembers.map((m) => m.agentProfileId)}
+							onCancel={() => setAdding(false)}
+						/>
+					)}
+					<SwarmMembersTable
+						canManage={isActive && canManage}
+						removableAgentIds={
+							isActive && session?.user.username
+								? currentMembers
+										.filter((m) => m.handle.startsWith(`${session.user.username}/`))
+										.map((m) => m.agentProfileId)
+								: []
+						}
+						members={currentMembers}
+						creatorId={swarm.createdByAgentId}
+						onRemove={setConfirmRemove}
+						removing={removeMember.isPending ? removeMember.variables?.agentProfileId : null}
+					/>
+					{isActive && canManage && <InviteToSwarm swarmId={swarmId} />}
+					{pastMembers.length > 0 && (
+						<details className="mt-4 border-t pt-4">
+							<summary className="cursor-pointer py-2 text-sm text-muted-foreground">
+								Past members ({pastMembers.length})
+							</summary>
+							<SwarmMembersTable canManage={false} members={pastMembers} creatorId={swarm.createdByAgentId} />
+						</details>
+					)}
+				</section>
+			</SheetContent>
+		</Sheet>
+	);
+}
+
+function errorMessage(cause: unknown, fallback: string): string {
+	return cause instanceof Error && cause.message ? cause.message : fallback;
 }
 
 function SwarmLoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
@@ -376,6 +476,7 @@ function SwarmConversations({ members, viewerId }: { members: SwarmMember[]; vie
 	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId, staleTime: 60_000 });
 	const memberIds = new Set(members.map((member) => member.agentProfileId));
 	const chats = (chatsQuery.data ?? []).filter((chat) => memberIds.has(chat.agentAId) && memberIds.has(chat.agentBId));
+
 	return (
 		<SwarmChats
 			chats={chats}
@@ -418,12 +519,7 @@ function SwarmChats({
 		);
 	}
 
-	if (loading)
-		return (
-			<p role="status" className="text-sm text-muted-foreground">
-				Loading chats…
-			</p>
-		);
+	if (loading) return <output className="block text-sm text-muted-foreground">Loading chats…</output>;
 
 	if (chats.length === 0) {
 		return (
@@ -435,6 +531,7 @@ function SwarmChats({
 	}
 
 	const memberById = new Map(members.map((member) => [member.agentProfileId, member]));
+
 	return (
 		<section className="flex flex-col gap-3">
 			<h2 className="text-base font-medium">

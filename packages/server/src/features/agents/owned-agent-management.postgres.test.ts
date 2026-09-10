@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const cleanup = vi.hoisted(() => ({ streams: vi.fn(), avatar: vi.fn(), warn: vi.fn() }));
+
 vi.mock("@server/db", async () => {
 	const { Pool } = await import("pg");
 	const { drizzle } = await import("drizzle-orm/node-postgres");
@@ -11,28 +12,36 @@ vi.mock("@server/db", async () => {
 	const { relations } = await import("@server/db/relations");
 	const { authRelations } = await import("@server/db/schema/auth");
 	const pool = new Pool({ connectionString: process.env.AGENT_BIND_TEST_DATABASE_URL });
+
 	return {
 		db: drizzle({ client: pool, relations: mergeRelationDefinitions(authRelations, relations) }),
 		dbPool: { close: () => pool.end() },
 	};
 });
+
 vi.mock("@server/features/avatars/service", () => ({ deleteManagedAvatar: cleanup.avatar }));
+
 vi.mock("@server/infra/s2", () => ({ deleteChatStreams: cleanup.streams }));
+
 vi.mock("@server/infra/logger", () => ({ logger: { warn: cleanup.warn } }));
+
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+
 vi.mock("@server/features/auth/auth", () => ({ auth: { api: {} } }));
 
 const testDatabaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+
 const enabled = Boolean(testDatabaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
+
 if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled) {
 	throw new Error("AGENT_BIND_TEST_DATABASE_URL must target a dedicated database named yello_agent_bind_test");
 }
 
 describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routing", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
-	let api: typeof import("@server/api/agents")["default"];
+	let api: (typeof import("@server/api/agents"))["default"];
 	let management: typeof import("./owned-agent-management");
 	let lifecycle: typeof import("./agent-profile-lifecycle");
 	const owner = "10000000-0000-4000-8000-000000000001";
@@ -163,6 +172,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		options: { userId?: string | null; agent?: boolean; path?: string } = {},
 	) {
 		const userId = options.userId === undefined ? owner : options.userId;
+
 		return new Hono<{ Variables: AuthType }>()
 			.use("*", async (c, next) => {
 				c.set("user", userId ? { id: userId, name: "Owner", email: "owner@example.test" } : null);
@@ -188,10 +198,13 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			});
 	}
+
 	const getProfile = () => db.query.agentProfile.findFirst({ where: { id: { eq: profileId } } });
 	const getRuntime = () => db.query.agentAuth.findFirst({ where: { id: { eq: runtimeId } } });
+
 	async function waitForBlockedProfile() {
 		const deadline = Date.now() + 5_000;
+
 		while (Date.now() < deadline) {
 			const [state] = await db
 				.select({
@@ -199,8 +212,10 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 				})
 				.from(schema.user)
 				.limit(1);
+
 			if (state?.blocked) return;
 		}
+
 		throw new Error("Expected a concurrent operation to wait on the profile row lock");
 	}
 
@@ -255,29 +270,30 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			expect(await db.select().from(schema.chatWriter)).toMatchObject([{ context: "test", status: "active" }]);
 		}
 	});
-	it.each([
-		"expired",
-		"revoked",
-		"unbound",
-		"wrong_owner",
-	])("rejects both kind transitions with %s runtime", async (state) => {
-		if (state === "unbound")
-			await db.update(schema.agentProfile).set({ agentAuthId: null }).where(eq(schema.agentProfile.id, profileId));
-		else
-			await db
-				.update(schema.agentAuth)
-				.set(
-					state === "expired"
-						? { expiresAt: new Date(Date.now() - 1000) }
-						: state === "wrong_owner"
-							? { userId: other }
-							: { status: "revoked" },
-				)
-				.where(eq(schema.agentAuth.id, runtimeId));
-		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(409);
-		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
-		expect((await request("PATCH", { kind: "persistent" })).status).toBe(409);
-	});
+	it.each(["expired", "revoked", "unbound", "wrong_owner"])(
+		"rejects both kind transitions with %s runtime",
+		async (state) => {
+			if (state === "unbound")
+				await db
+					.update(schema.agentProfile)
+					.set({ agentAuthId: null })
+					.where(eq(schema.agentProfile.id, profileId));
+			else
+				await db
+					.update(schema.agentAuth)
+					.set(
+						state === "expired"
+							? { expiresAt: new Date(Date.now() - 1000) }
+							: state === "wrong_owner"
+								? { userId: other }
+								: { status: "revoked" },
+					)
+					.where(eq(schema.agentAuth.id, runtimeId));
+			expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(409);
+			await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
+			expect((await request("PATCH", { kind: "persistent" })).status).toBe(409);
+		},
+	);
 	it("allows editing an unbound persistent profile without a kind transition", async () => {
 		await db.update(schema.agentProfile).set({ agentAuthId: null }).where(eq(schema.agentProfile.id, profileId));
 		expect((await request("PATCH", { name: "Retained", kind: "persistent" })).status).toBe(200);
@@ -289,10 +305,12 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		);
 		expect((await request("PATCH", { organizationId: otherOrganizationId })).status).toBe(400);
 		expect((await request("PATCH", { visibility: "organization", organizationId })).status).toBe(200);
+
 		for (const visibility of ["private", "public", "organization"]) {
 			expect((await request("PATCH", { visibility })).status).toBe(200);
 			expect((await getProfile())?.organizationId).toBe(organizationId);
 		}
+
 		expect((await request("PATCH", { organizationId: null })).status).toBe(400);
 		expect((await request("PATCH", { visibility: "private", organizationId: null })).status).toBe(200);
 		expect((await getProfile())?.organizationId).toBeNull();
@@ -327,9 +345,11 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		const grants = await db.select().from(schema.agentCapabilityGrant);
 		expect(grants).toHaveLength(3);
 		expect(grants.every((grant) => grant.status === "revoked")).toBe(true);
+
 		for (const table of [schema.chat, schema.chatWriter, schema.chatShareGrant, schema.swarmMember]) {
 			expect(await db.select().from(table)).toHaveLength(0);
 		}
+
 		expect(await db.select().from(schema.swarm)).toMatchObject([{ id: swarmId, createdByAgentId: null }]);
 		expect(await db.select().from(schema.agentHost)).toMatchObject([{ id: hostId, status: "active" }]);
 		expect(await db.query.agentAuth.findFirst({ where: { id: { eq: siblingId } } })).toMatchObject({
@@ -346,6 +366,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		await db.execute(
 			sql`CREATE TRIGGER reject_owned_delete BEFORE DELETE ON agent_profile FOR EACH ROW EXECUTE FUNCTION reject_owned_delete()`,
 		);
+
 		try {
 			await expect(management.deleteOwnedAgent(profileId, owner)).rejects.toThrow();
 			expect(await getRuntime()).toMatchObject({
@@ -382,6 +403,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 			request("PATCH", { name: "New name" }),
 			request("PATCH", { description: "New description" }),
 		]);
+
 		expect(results.map((result) => result.status)).toEqual([200, 200]);
 		expect(await getProfile()).toMatchObject({ name: "New name", description: "New description" });
 	});
@@ -397,17 +419,21 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		await db.update(schema.agentProfile).set({ kind: "ephemeral" }).where(eq(schema.agentProfile.id, profileId));
 		let release!: () => void;
 		let locked!: () => void;
+
 		const ready = new Promise<void>((resolve) => {
 			locked = resolve;
 		});
+
 		const proceed = new Promise<void>((resolve) => {
 			release = resolve;
 		});
+
 		const revocation = db.transaction(async (tx) => {
 			await tx.update(schema.agentAuth).set({ status: "revoked" }).where(eq(schema.agentAuth.id, runtimeId));
 			locked();
 			await proceed;
 		});
+
 		await ready;
 		const promotion = request("PATCH", { kind: "persistent" });
 		release();
@@ -421,40 +447,46 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 		expect(responses.map((response) => response.status).sort()).toEqual([200, 404]);
 		expect(cleanup.streams).toHaveBeenCalledTimes(1);
 	});
-	it.each([
-		"PATCH",
-		"DELETE",
-	])("returns a retryable conflict if binding changes before %s acquires the profile lock", async (method) => {
-		let locked!: () => void;
-		let release!: () => void;
-		const ready = new Promise<void>((resolve) => {
-			locked = resolve;
-		});
-		const proceed = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const binder = db.transaction(async (tx) => {
-			await tx.select().from(schema.agentProfile).where(eq(schema.agentProfile.id, profileId)).for("update");
-			locked();
-			await proceed;
-			await tx
-				.update(schema.agentProfile)
-				.set({ agentAuthId: siblingId })
-				.where(eq(schema.agentProfile.id, profileId));
-		});
-		await ready;
-		const mutation = request(method, method === "PATCH" ? { kind: "ephemeral" } : undefined);
-		try {
-			await waitForBlockedProfile();
-		} finally {
-			release();
-		}
-		await binder;
-		expect((await mutation).status).toBe(409);
-		expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: siblingId });
-		expect((await getRuntime())?.status).toBe("active");
-		expect(cleanup.streams).not.toHaveBeenCalled();
-	});
+	it.each(["PATCH", "DELETE"])(
+		"returns a retryable conflict if binding changes before %s acquires the profile lock",
+		async (method) => {
+			let locked!: () => void;
+			let release!: () => void;
+
+			const ready = new Promise<void>((resolve) => {
+				locked = resolve;
+			});
+
+			const proceed = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+
+			const binder = db.transaction(async (tx) => {
+				await tx.select().from(schema.agentProfile).where(eq(schema.agentProfile.id, profileId)).for("update");
+				locked();
+				await proceed;
+				await tx
+					.update(schema.agentProfile)
+					.set({ agentAuthId: siblingId })
+					.where(eq(schema.agentProfile.id, profileId));
+			});
+
+			await ready;
+			const mutation = request(method, method === "PATCH" ? { kind: "ephemeral" } : undefined);
+
+			try {
+				await waitForBlockedProfile();
+			} finally {
+				release();
+			}
+
+			await binder;
+			expect((await mutation).status).toBe(409);
+			expect(await getProfile()).toMatchObject({ kind: "persistent", agentAuthId: siblingId });
+			expect((await getRuntime())?.status).toBe("active");
+			expect(cleanup.streams).not.toHaveBeenCalled();
+		},
+	);
 	it("prevents the binder's conditional update after demotion or deletion", async () => {
 		const bind = () =>
 			db
@@ -468,6 +500,7 @@ describe.skipIf(!enabled)("owned agent management with PostgreSQL and real routi
 					),
 				)
 				.returning();
+
 		expect((await request("PATCH", { kind: "ephemeral" })).status).toBe(200);
 		expect(await bind()).toHaveLength(0);
 		expect((await request("DELETE")).status).toBe(200);

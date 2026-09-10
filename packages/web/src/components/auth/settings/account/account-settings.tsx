@@ -1,6 +1,5 @@
 import { useAuth } from "@better-auth-ui/react";
 import type { ComponentProps } from "react";
-
 import { cn } from "@/lib/utils";
 import { ChangeEmail } from "./change-email";
 import { UserProfile } from "./user-profile";
@@ -29,6 +28,7 @@ export function AccountSettings({ className, ...props }: AccountSettingsProps & 
 
 	const ChangeEmailOverride = plugins.find((plugin) => plugin.cardOverrides?.account?.changeEmail)?.cardOverrides
 		?.account?.changeEmail;
+
 	const ChangeEmailCard = ChangeEmailOverride ?? ChangeEmail;
 
 	// A plugin that replaces the card brings its own way to confirm the change,

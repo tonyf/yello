@@ -5,7 +5,9 @@ import { agentProfile, organization, user } from "./auth";
 export const swarm = pgTable(
 	"swarm",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		ownerUserId: uuid("owner_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -39,7 +41,9 @@ export const swarm = pgTable(
 export const swarmMember = pgTable(
 	"swarm_member",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: uuid("id")
+			.default(sql`pg_catalog.gen_random_uuid()`)
+			.primaryKey(),
 		swarmId: uuid("swarm_id")
 			.notNull()
 			.references(() => swarm.id, { onDelete: "cascade" }),

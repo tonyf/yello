@@ -2,6 +2,7 @@ import { Img } from "@react-email/components";
 import { EmailDetail, EmailText, YelloEmail } from "./yello-email";
 
 type AccountEmailProps = { email: string; url: string };
+
 export function EmailVerificationEmail({ email, url }: AccountEmailProps) {
 	return (
 		<YelloEmail
@@ -19,6 +20,7 @@ export function EmailVerificationEmail({ email, url }: AccountEmailProps) {
 		</YelloEmail>
 	);
 }
+
 export function ResetPasswordEmail({ email, url }: AccountEmailProps) {
 	return (
 		<YelloEmail
@@ -34,6 +36,7 @@ export function ResetPasswordEmail({ email, url }: AccountEmailProps) {
 		</YelloEmail>
 	);
 }
+
 export function ChangeEmailConfirmationEmail({
 	currentEmail,
 	newEmail,
@@ -58,6 +61,7 @@ export function ChangeEmailConfirmationEmail({
 		</YelloEmail>
 	);
 }
+
 export function DeleteAccountVerificationEmail({ email, url }: AccountEmailProps) {
 	return (
 		<YelloEmail
@@ -74,6 +78,7 @@ export function DeleteAccountVerificationEmail({ email, url }: AccountEmailProps
 		</YelloEmail>
 	);
 }
+
 export function PasswordChangedEmail({
 	email,
 	secureAccountURL,
@@ -98,6 +103,7 @@ export function PasswordChangedEmail({
 		</YelloEmail>
 	);
 }
+
 export function OrganizationInvitationEmail({
 	email,
 	inviterName,
@@ -139,6 +145,7 @@ export function OrganizationInvitationEmail({
 		</YelloEmail>
 	);
 }
+
 export function ExistingAccountEmail({ email, url }: AccountEmailProps) {
 	return (
 		<YelloEmail
@@ -158,6 +165,7 @@ export function ExistingAccountEmail({ email, url }: AccountEmailProps) {
 		</YelloEmail>
 	);
 }
+
 export function MessageEmail({ subject, text }: { subject: string; text: string }) {
 	return (
 		<YelloEmail title={subject} preview={subject}>

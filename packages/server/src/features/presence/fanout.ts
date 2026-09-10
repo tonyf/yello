@@ -46,13 +46,9 @@ export async function publishPresenceInvalidation(agentId: string) {
 	notifyLocal(agentId);
 
 	try {
-		const redis = getRedisClient() as unknown as {
-			send?: (command: string, args: string[]) => Promise<unknown>;
-		};
+		const redis = getRedisClient();
 
-		if (typeof redis?.send !== "function") {
-			return;
-		}
+		if (!redis) return;
 
 		await redis.send("PUBLISH", [PRESENCE_PUBSUB_CHANNEL, agentId]);
 	} catch (error) {
@@ -89,10 +85,6 @@ function notifyLocal(agentId: string) {
 	}
 }
 
-type RedisPubSubClient = {
-	subscribe?: (channel: string, listener: (message: string) => void) => Promise<unknown> | unknown;
-};
-
 /**
  * Start the single Redis Pub/Sub subscriber used by this server process.
  *
@@ -108,13 +100,7 @@ function ensurePresenceSubscriber() {
 
 	const redisUrl = process.env.REDIS_URL;
 
-	const RedisCtor = (
-		globalThis as unknown as {
-			Bun?: {
-				RedisClient?: new (url: string) => RedisPubSubClient;
-			};
-		}
-	).Bun?.RedisClient;
+	const RedisCtor = globalThis.Bun?.RedisClient;
 
 	if (!redisUrl || !RedisCtor) {
 		return;
@@ -124,10 +110,6 @@ function ensurePresenceSubscriber() {
 
 	try {
 		const subscriber = new RedisCtor(redisUrl);
-
-		if (typeof subscriber.subscribe !== "function") {
-			return;
-		}
 
 		void subscriber.subscribe(PRESENCE_PUBSUB_CHANNEL, (agentId) => {
 			if (agentId) {

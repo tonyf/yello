@@ -16,6 +16,7 @@ export function BillingPage() {
 	const { data: scopesData, isPending: scopesPending } = useMeScopes(session?.user.id);
 	const { refetch } = useCustomer();
 	const isPending = sessionPending || scopesPending;
+
 	const orgScopes =
 		scopesData?.scopes.filter(
 			(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",
@@ -32,6 +33,7 @@ export function BillingPage() {
 
 	async function handleScopeChange(nextScopeId: string) {
 		setSwitching(true);
+
 		try {
 			await authClient.organization.setActive({
 				organizationId: nextScopeId === "personal" ? null : nextScopeId,

@@ -2,7 +2,9 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const provider = vi.hoisted(() => ({ check: vi.fn() }));
+
 vi.mock("@server/features/billing", () => ({ autumn: { check: provider.check }, billingConfigured: () => true }));
+
 vi.mock("@server/db", async () => {
 	const { Pool } = await import("pg");
 	const { drizzle } = await import("drizzle-orm/node-postgres");
@@ -10,22 +12,26 @@ vi.mock("@server/db", async () => {
 	const { relations } = await import("@server/db/relations");
 	const { authRelations } = await import("@server/db/schema/auth");
 	const pool = new Pool({ connectionString: process.env.AGENT_BIND_TEST_DATABASE_URL });
+
 	return {
 		db: drizzle({ client: pool, relations: mergeRelationDefinitions(authRelations, relations) }),
 		dbPool: { close: () => pool.end() },
 	};
 });
+
 const testUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+
 const enabled = Boolean(testUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
+
 if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled)
 	throw new Error("Use a dedicated yello_agent_bind_test database");
 
 describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
 	let seats: typeof import("./organization-seats");
-	let adapter: ReturnType<ReturnType<typeof import("./auth/seat-adapter")["seatAwareAdapter"]>>;
+	let adapter: ReturnType<ReturnType<(typeof import("./auth/seat-adapter"))["seatAwareAdapter"]>>;
 	const org = "20000000-0000-4000-8000-000000000001";
 	const users = Array.from({ length: 5 }, (_, i) => `10000000-0000-4000-8000-00000000000${i + 1}`);
 	beforeAll(async () => {
@@ -65,12 +71,14 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 		await db.delete(schema.organization);
 		await dbPool.close();
 	});
+
 	function add(index: number, role = "member") {
 		return adapter.create({
 			model: "member",
 			data: { organizationId: org, userId: users[index], role, createdAt: new Date() },
 		});
 	}
+
 	it("bootstraps only the first owner without a billing entitlement", async () => {
 		provider.check.mockRejectedValue(new Error("Unavailable"));
 		await expect(add(0)).rejects.toMatchObject({ status: "SERVICE_UNAVAILABLE" });
@@ -108,6 +116,7 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 		const { betterAuth } = await import("better-auth");
 		const { bearer, organization } = await import("better-auth/plugins");
 		const { seatAwareAdapter } = await import("./auth/seat-adapter");
+
 		const auth = betterAuth({
 			baseURL: "http://localhost:3000",
 			secret: "seat-test-secret-at-least-32-characters",
@@ -115,6 +124,7 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 			plugins: [bearer(), organization({ teams: { enabled: true, defaultTeam: { enabled: false } } })],
 			advanced: { database: { generateId: () => crypto.randomUUID() } },
 		});
+
 		const userId = users[3] ?? "";
 		await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, userId));
 		await db.insert(schema.session).values({
@@ -124,11 +134,14 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 			createdAt: new Date(),
 			updatedAt: new Date(),
 		});
+
 		const [team] = await db
 			.insert(schema.team)
 			.values({ organizationId: org, name: "Invited team", createdAt: new Date() })
 			.returning();
+
 		if (!team) throw new Error("Missing team");
+
 		const [invite] = await db
 			.insert(schema.invitation)
 			.values({
@@ -142,7 +155,9 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 				createdAt: new Date(),
 			})
 			.returning();
+
 		if (!invite) throw new Error("Missing invitation");
+
 		const response = await auth.handler(
 			new Request("http://localhost:3000/api/auth/organization/accept-invitation", {
 				method: "POST",
@@ -150,6 +165,7 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 				body: JSON.stringify({ invitationId: invite.id }),
 			}),
 		);
+
 		expect(response.status).toBe(403);
 		expect(await response.json()).toMatchObject({ code: "ORGANIZATION_SEAT_LIMIT_REACHED" });
 		expect(await db.query.invitation.findFirst({ where: { id: { eq: invite.id } } })).toMatchObject({
@@ -162,6 +178,7 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 			allowed: true,
 			balance: { featureId: "seats", granted: 4, unlimited: false },
 		});
+
 		const retry = await auth.handler(
 			new Request("http://localhost:3000/api/auth/organization/accept-invitation", {
 				method: "POST",
@@ -169,6 +186,7 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 				body: JSON.stringify({ invitationId: invite.id }),
 			}),
 		);
+
 		expect(retry.status).toBe(200);
 		expect(await seats.countOrganizationMembers(org)).toBe(4);
 		expect(await db.query.teamMember.findMany({ where: { userId: { eq: userId } } })).toHaveLength(1);
@@ -221,12 +239,15 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 		});
 		let release!: () => void;
 		let locked!: () => void;
+
 		const barrier = new Promise<void>((resolve) => {
 			release = resolve;
 		});
+
 		const started = new Promise<void>((resolve) => {
 			locked = resolve;
 		});
+
 		const purchase = db.transaction(async (tx) => {
 			await seats.requireSeatPurchase(tx, org, 3);
 			locked();
@@ -237,6 +258,7 @@ describe.skipIf(!enabled)("organization seat admission with PostgreSQL", () => {
 				balance: { featureId: "seats", granted: 3, unlimited: false },
 			});
 		});
+
 		await started;
 		const addition = add(3);
 		release();

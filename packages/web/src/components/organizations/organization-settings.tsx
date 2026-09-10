@@ -15,6 +15,7 @@ export function OrganizationSettings() {
 	const scopesQuery = useMeScopes(session?.user.id);
 	const { data, isPending, error } = scopesQuery;
 	const [createOpen, setCreateOpen] = useState(false);
+
 	const organizations = (data?.scopes ?? []).filter(
 		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",
 	);
@@ -35,9 +36,9 @@ export function OrganizationSettings() {
 			</CardHeader>
 			<CardContent>
 				{isPending ? (
-					<div className="flex justify-center py-8" role="status" aria-label="Loading organizations">
+					<output className="flex justify-center py-8" aria-label="Loading organizations">
 						<LoaderIcon className="animate-spin text-muted-foreground" />
-					</div>
+					</output>
 				) : error ? (
 					<Alert variant="destructive">
 						<AlertTitle>Organizations could not be loaded</AlertTitle>

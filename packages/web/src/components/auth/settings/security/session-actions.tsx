@@ -2,7 +2,6 @@ import { useAuth, useRevokeOtherSessions, useRevokeSessions } from "@better-auth
 import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-
 import {
 	AlertDialog,
 	AlertDialogCancel,
@@ -28,6 +27,7 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 			setAction(null);
 		},
 	});
+
 	const revokeSessions = useRevokeSessions(authClient, {
 		onSuccess: () =>
 			navigate({

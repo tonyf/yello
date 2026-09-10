@@ -8,8 +8,11 @@
  */
 
 const PREFIX = "enc:v1";
+
 const IV_LENGTH = 12;
+
 const KEY_LENGTH = 32;
+
 const GCM_TAG_LENGTH = 16;
 
 const KEY_ERROR = "SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes";
@@ -17,6 +20,7 @@ const KEY_ERROR = "SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes";
 const SECRET_ERROR = "Malformed encrypted secret";
 
 const encoder = new TextEncoder();
+
 const decoder = new TextDecoder();
 
 let cachedKey: Promise<CryptoKey> | undefined;

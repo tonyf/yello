@@ -3,24 +3,30 @@ import { useState } from "react";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 
 export const swarmBoardKey = (swarmId: string, viewerId: string) => ["swarm-board", swarmId, viewerId];
+
 export const swarmBoardReadOptions = {
 	staleTime: 30_000,
 	gcTime: 10 * 60_000,
 	refetchIntervalInBackground: false,
 	retry: (failures: number, error: Error) => failures < 1 && !(error instanceof ApiError && error.status < 500),
 };
+
 export function swarmPollInterval(error: Error | null, active: boolean) {
 	return active && !(error instanceof ApiError && error.status < 500) ? 30_000 : false;
 }
+
 export const loadSwarmBoard = (swarmId: string, beforeId?: string, signal?: AbortSignal) =>
 	parseApiResponse(
 		api.swarms[":swarmId"].board.$get(
-			{ param: { swarmId }, query: { includeReplies: "true", ...(beforeId ? { beforeId } : {}) } },
+			{ param: { swarmId }, query: { includeReplies: "true", beforeId: beforeId || undefined } },
 			{ init: { signal } },
 		),
 	);
+
 export type SwarmBoardData = Awaited<ReturnType<typeof loadSwarmBoard>>;
+
 type BasePost = Omit<SwarmBoardData["posts"][number], "replyPreview">;
+
 export type SwarmBoardPost = BasePost & { replyPreview?: { replies: BasePost[]; hasMore: boolean } };
 
 /** Only the newest page polls. Historical pages have a stable cursor and stay cached. */
@@ -28,6 +34,7 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 	const key = swarmBoardKey(swarmId, viewerId);
 	const qc = useQueryClient();
 	const [anchor, setAnchor] = useState<SwarmBoardData | null>(null);
+
 	const head = useQuery({
 		...swarmBoardReadOptions,
 		queryKey: [...key, "head"],
@@ -35,6 +42,7 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 		enabled: visible,
 		refetchInterval: (query) => swarmPollInterval(query.state.error, active && visible),
 	});
+
 	const history = useInfiniteQuery({
 		...swarmBoardReadOptions,
 		queryKey: [...key, "history", anchor?.posts.at(-1)?.id ?? null],
@@ -46,16 +54,9 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 	});
-	const pages = [anchor ?? head.data, ...(anchor ? (history.data?.pages ?? []) : [])].filter(
-		(page): page is SwarmBoardData => !!page,
-	);
-	// Refresh previews on overlapping head rows without inserting new posts above the reader.
-	const currentHead = new Map(head.data?.posts.map((post) => [post.id, post]));
-	const posts = [
-		...new Map<string, SwarmBoardPost>(
-			pages.flatMap((page) => page.posts).map((post) => [post.id, currentHead.get(post.id) ?? post]),
-		).values(),
-	];
+
+	const posts = combineSwarmPages(anchor, head.data, history.data?.pages);
+
 	return {
 		...head,
 		posts,
@@ -83,6 +84,7 @@ export const withSwarmReply = (page: SwarmBoardData, reply: BasePost): SwarmBoar
 		if (post.id !== reply.parentId) return post;
 		const previous = post.replyPreview;
 		const replies = [reply, ...(previous?.replies ?? []).filter((item) => item.id !== reply.id)];
+
 		return {
 			...post,
 			replyPreview: { replies: replies.slice(0, 2), hasMore: previous?.hasMore || replies.length > 2 },
@@ -103,4 +105,23 @@ export function cacheSwarmReply(qc: QueryClient, key: string[], reply: BasePost)
 	qc.setQueriesData<InfiniteData<SwarmBoardData>>({ queryKey: [...key, "history"] }, (data) =>
 		data ? { ...data, pages: data.pages.map((page) => withSwarmReply(page, reply)) } : data,
 	);
+}
+
+function combineSwarmPages(
+	anchor: SwarmBoardData | null,
+	head: SwarmBoardData | undefined,
+	history: SwarmBoardData[] | undefined,
+) {
+	const pages = [anchor ?? head, ...(anchor ? (history ?? []) : [])].filter((page): page is SwarmBoardData => !!page);
+
+	// Refresh previews on overlapping head rows without inserting new posts above the reader.
+	const currentHead = new Map(head?.posts.map((post) => [post.id, post]));
+
+	const posts = [
+		...new Map<string, SwarmBoardPost>(
+			pages.flatMap((page) => page.posts).map((post) => [post.id, currentHead.get(post.id) ?? post]),
+		).values(),
+	];
+
+	return posts;
 }

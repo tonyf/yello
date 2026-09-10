@@ -1,13 +1,14 @@
 import { getAuthLinkURL, isPasswordCompromisedError } from "@better-auth-ui/core";
 import { useAuth, useResetPassword } from "@better-auth-ui/react";
-import { Eye, EyeOff } from "lucide-react";
 import { type SyntheticEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
-
+import { z } from "zod";
+import { passwordValidationMessage } from "@/components/auth/input-validation";
+import { PasswordVisibilityToggle } from "@/components/auth/password-visibility-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { PasswordStrengthMeter } from "./password-strength-meter";
@@ -55,7 +56,7 @@ export function ResetPassword({ className }: ResetPasswordProps) {
 
 	useEffect(() => {
 		const searchParams = new URLSearchParams(window.location.search);
-		const token = searchParams.get("token") as string;
+		const token = searchParams.get("token");
 
 		if (!token) {
 			toast.error(localization.auth.invalidResetPasswordToken);
@@ -67,20 +68,22 @@ export function ResetPassword({ className }: ResetPasswordProps) {
 		e.preventDefault();
 
 		const searchParams = new URLSearchParams(window.location.search);
-		const token = searchParams.get("token") as string;
+		const token = searchParams.get("token");
 
 		if (!token) {
 			toast.error(localization.auth.invalidResetPasswordToken);
 			navigate({ to: signInURL });
+
 			return;
 		}
 
 		const formData = new FormData(e.currentTarget);
-		const password = formData.get("password") as string;
-		const confirmPassword = formData.get("confirmPassword") as string;
+		const password = z.string().parse(formData.get("password"));
+		const confirmPassword = z.string().nullable().parse(formData.get("confirmPassword"));
 
 		if (emailAndPassword?.confirmPassword && password !== confirmPassword) {
 			toast.error(localization.auth.passwordsDoNotMatch);
+
 			return;
 		}
 
@@ -120,14 +123,11 @@ export function ResetPassword({ className }: ResetPasswordProps) {
 									}}
 									onInvalid={(e) => {
 										e.preventDefault();
-										const el = e.target as HTMLInputElement;
+										const el = e.currentTarget;
 										const min = emailAndPassword?.minPasswordLength;
 										const max = emailAndPassword?.maxPasswordLength;
-										const msg = el.validity.valueMissing
-											? localization.auth.fieldRequired
-											: el.validity.tooShort
-												? localization.auth.tooShort.replace("{{min}}", String(min))
-												: localization.auth.tooLong.replace("{{max}}", String(max));
+
+										const msg = passwordValidationMessage(el, localization.auth, min, max);
 
 										setFieldErrors((prev) => ({
 											...prev,
@@ -138,20 +138,13 @@ export function ResetPassword({ className }: ResetPasswordProps) {
 								/>
 
 								<InputGroupAddon align="inline-end">
-									<InputGroupButton
-										size="icon-xs"
-										aria-label={
-											isPasswordVisible ? localization.auth.hidePassword : localization.auth.showPassword
-										}
-										title={
-											isPasswordVisible ? localization.auth.hidePassword : localization.auth.showPassword
-										}
-										onClick={() => {
+									<PasswordVisibilityToggle
+										visible={isPasswordVisible}
+										onToggle={() => {
 											setIsPasswordVisible((visible) => !visible);
 										}}
-									>
-										{isPasswordVisible ? <EyeOff /> : <Eye />}
-									</InputGroupButton>
+										showTitle
+									/>
 								</InputGroupAddon>
 							</InputGroup>
 
@@ -183,14 +176,11 @@ export function ResetPassword({ className }: ResetPasswordProps) {
 										}}
 										onInvalid={(e) => {
 											e.preventDefault();
-											const el = e.target as HTMLInputElement;
+											const el = e.currentTarget;
 											const min = emailAndPassword?.minPasswordLength;
 											const max = emailAndPassword?.maxPasswordLength;
-											const msg = el.validity.valueMissing
-												? localization.auth.fieldRequired
-												: el.validity.tooShort
-													? localization.auth.tooShort.replace("{{min}}", String(min))
-													: localization.auth.tooLong.replace("{{max}}", String(max));
+
+											const msg = passwordValidationMessage(el, localization.auth, min, max);
 
 											setFieldErrors((prev) => ({
 												...prev,
@@ -201,24 +191,13 @@ export function ResetPassword({ className }: ResetPasswordProps) {
 									/>
 
 									<InputGroupAddon align="inline-end">
-										<InputGroupButton
-											size="icon-xs"
-											aria-label={
-												isConfirmPasswordVisible
-													? localization.auth.hidePassword
-													: localization.auth.showPassword
-											}
-											title={
-												isConfirmPasswordVisible
-													? localization.auth.hidePassword
-													: localization.auth.showPassword
-											}
-											onClick={() => {
+										<PasswordVisibilityToggle
+											visible={isConfirmPasswordVisible}
+											onToggle={() => {
 												setIsConfirmPasswordVisible((visible) => !visible);
 											}}
-										>
-											{isConfirmPasswordVisible ? <EyeOff /> : <Eye />}
-										</InputGroupButton>
+											showTitle
+										/>
 									</InputGroupAddon>
 								</InputGroup>
 

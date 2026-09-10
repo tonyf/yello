@@ -9,19 +9,29 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
 
 const testDatabaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+
 const enabled = Boolean(testDatabaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
+
 if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled) {
 	throw new Error("AGENT_BIND_TEST_DATABASE_URL must target a dedicated database named yello_agent_bind_test");
 }
 
 const baseUrl = "http://agent-registration.test";
+
 const issuer = `${baseUrl}/api/auth`;
+
 const hostThumbprint = "sdk-host-jwk-thumbprint-not-a-uuid-value";
+
 const probeAgentName = "Host UUID mismatch registration probe";
+
 const probeHostName = "host-uuid-mismatch-registration-probe";
+
 const validAgentName = "SDK registration integration probe";
+
 const validHostName = "sdk-registration-integration-probe";
+
 const probeNames = [probeAgentName, validAgentName];
+
 const probeHostNames = [probeHostName, validHostName];
 
 function encodeJwtPart(value: unknown) {
@@ -45,9 +55,9 @@ function nonVerifiableHostJwt() {
 }
 
 describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
-	let auth: typeof import("./auth")["auth"];
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let auth: (typeof import("./auth"))["auth"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
 
 	const originalEnv = {
@@ -74,10 +84,13 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 			.select({ id: schema.agentAuth.id })
 			.from(schema.agentAuth)
 			.where(inArray(schema.agentAuth.name, probeNames));
+
 		const agentIds = agents.map(({ id }) => id);
+
 		if (agentIds.length > 0) {
 			await db.delete(schema.agentProfile).where(inArray(schema.agentProfile.agentAuthId, agentIds));
 		}
+
 		await db.delete(schema.agentAuth).where(inArray(schema.agentAuth.name, probeNames));
 		await db.delete(schema.agentHost).where(inArray(schema.agentHost.name, probeHostNames));
 	}
@@ -90,6 +103,7 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 			db.select({ value: count() }).from(schema.approvalRequest),
 			db.select({ value: count() }).from(schema.agentProfile),
 		]);
+
 		return {
 			hosts: Number(hosts[0]?.value ?? 0),
 			agents: Number(agents[0]?.value ?? 0),
@@ -104,6 +118,7 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 
 	afterAll(async () => {
 		if (enabled && db) await cleanProbeRows();
+
 		if (enabled && dbPool) await dbPool.close();
 
 		for (const [name, value] of [
@@ -119,6 +134,7 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 
 	it("rejects an SDK-style non-UUID host issuer without writing registration state", async () => {
 		const before = await registrationRowCounts();
+
 		const response = await auth.handler(
 			new Request(`${issuer}/agent/register`, {
 				method: "POST",
@@ -142,6 +158,7 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 		const before = await registrationRowCounts();
 		const hostKeypair = await generateKeypair();
 		const agentKeypair = await generateKeypair();
+
 		const hostJwt = await signHostJWT({
 			hostKeypair,
 			agentPublicKey: agentKeypair.publicKey,
@@ -166,6 +183,7 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 		);
 
 		expect(response.status).toBe(200);
+
 		const body = (await response.json()) as {
 			agent_id: string;
 			host_id: string;
@@ -173,6 +191,7 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 			agent_capability_grants: Array<{ capability?: string; status?: string }>;
 			approval?: { method?: string; device_code?: string };
 		};
+
 		expect(body).toMatchObject({
 			status: "pending",
 			approval: { method: "device_authorization" },
@@ -186,12 +205,15 @@ describe.skipIf(!enabled)("agent registration PostgreSQL contract", () => {
 
 		const host = await db.query.agentHost.findFirst({ where: { id: { eq: body.host_id } } });
 		const agent = await db.query.agentAuth.findFirst({ where: { id: { eq: body.agent_id } } });
+
 		const grants = await db.query.agentCapabilityGrant.findMany({
 			where: { agentId: { eq: body.agent_id } },
 		});
+
 		const approvals = await db.query.approvalRequest.findMany({
 			where: { agentId: { eq: body.agent_id } },
 		});
+
 		const profiles = await db.query.agentProfile.findMany({
 			where: { agentAuthId: { eq: body.agent_id } },
 		});

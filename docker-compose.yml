@@ -82,10 +82,12 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./packages:/app/packages
+      - ./tools:/app/tools:ro
       - ./package.json:/app/package.json:ro
       - ./bun.lock:/app/bun.lock:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
-      - ./biome.json:/app/biome.json:ro
+      - ./.oxlintrc.json:/app/.oxlintrc.json:ro
+      - ./.oxfmtrc.json:/app/.oxfmtrc.json:ro
 
   web:
     build:
@@ -101,10 +103,12 @@ services:
       - server
     volumes:
       - ./packages:/app/packages
+      - ./tools:/app/tools:ro
       - ./package.json:/app/package.json:ro
       - ./bun.lock:/app/bun.lock:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
-      - ./biome.json:/app/biome.json:ro
+      - ./.oxlintrc.json:/app/.oxlintrc.json:ro
+      - ./.oxfmtrc.json:/app/.oxfmtrc.json:ro
 
   docs:
     build:
@@ -117,10 +121,12 @@ services:
       PORT: "3001"
     volumes:
       - ./packages:/app/packages
+      - ./tools:/app/tools:ro
       - ./package.json:/app/package.json:ro
       - ./bun.lock:/app/bun.lock:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
-      - ./biome.json:/app/biome.json:ro
+      - ./.oxlintrc.json:/app/.oxlintrc.json:ro
+      - ./.oxfmtrc.json:/app/.oxfmtrc.json:ro
 
 volumes:
   pgdata:

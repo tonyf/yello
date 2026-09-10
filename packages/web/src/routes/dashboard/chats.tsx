@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import type { Chat } from "@/components/agents/types";
 import { ChatList } from "@/components/chats/chat-list";
 import { useChatParticipantDirectory } from "@/components/chats/chat-participants";
@@ -30,11 +31,13 @@ import { useChats, useDeleteChat } from "@/lib/queries";
 type ChatSearch = { chat?: string };
 
 export const Route = createFileRoute("/dashboard/chats")({
-	validateSearch: (search: Record<string, unknown>): ChatSearch => ({
-		chat: typeof search.chat === "string" ? search.chat : undefined,
+	validateSearch: (search): ChatSearch => ({
+		chat: z.string().optional().catch(undefined).parse(search.chat),
 	}),
 	component: ChatsPage,
 });
+
+const EMPTY_CHATS: Chat[] = [];
 
 function ChatsPage() {
 	const navigate = useNavigate({ from: "/dashboard/chats" });
@@ -43,7 +46,7 @@ function ChatsPage() {
 	const viewerId = session?.user.id ?? null;
 	const isMobile = useIsMobile();
 	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId: viewerId ?? undefined });
-	const chats = chatsQuery.data ?? [];
+	const chats = chatsQuery.data ?? EMPTY_CHATS;
 	const directory = useChatParticipantDirectory(chats, viewerId);
 	const presenceQuery = usePresenceSnapshots(directory.ownedIds);
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
@@ -56,6 +59,7 @@ function ChatsPage() {
 		if (hasAutoSelectedRef.current || requestedChatId || isMobile || chats.length === 0) return;
 		hasAutoSelectedRef.current = true;
 		const latest = [...chats].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+
 		if (latest) void navigate({ search: { chat: latest.id }, replace: true });
 	}, [chats, isMobile, navigate, requestedChatId]);
 
@@ -110,7 +114,56 @@ function ChatsPage() {
 		/>
 	);
 
-	const thread = selectedChat ? (
+	const thread = (
+		<ChatSelection
+			selectedChat={selectedChat}
+			directory={directory}
+			selectChat={selectChat}
+			setChatToDelete={setChatToDelete}
+			presence={presence}
+			viewerId={viewerId}
+		/>
+	);
+
+	return (
+		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
+		// has no definite ancestor and the page would grow to content height instead of scrolling.
+		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
+			<ChatWorkspacePanels isMobile={isMobile} selectedChat={selectedChat} thread={thread} list={list} />
+			<DeleteChatDialog
+				canDelete={
+					chatToDelete !== null &&
+					directory.ownedIds.includes(chatToDelete.agentAId) &&
+					directory.ownedIds.includes(chatToDelete.agentBId)
+				}
+				chat={chatToDelete}
+				onClose={() => setChatToDelete(null)}
+				onDeleted={(chatId) => {
+					setChatToDelete(null);
+
+					if (selectedChat?.id === chatId) selectChat(null);
+				}}
+			/>
+		</div>
+	);
+}
+
+function ChatSelection({
+	selectedChat,
+	directory,
+	selectChat,
+	setChatToDelete,
+	presence,
+	viewerId,
+}: {
+	selectedChat: Chat | null;
+	directory: ReturnType<typeof useChatParticipantDirectory>;
+	selectChat: (id: string | null) => void;
+	setChatToDelete: (chat: Chat | null) => void;
+	presence: Map<string, NonNullable<ReturnType<typeof usePresenceSnapshots>["data"]>["snapshots"][number]>;
+	viewerId: string;
+}) {
+	return selectedChat ? (
 		<ChatThreadPanel
 			chat={selectedChat}
 			directory={directory}
@@ -131,40 +184,35 @@ function ChatsPage() {
 			</EmptyHeader>
 		</Empty>
 	);
+}
 
+function ChatWorkspacePanels({
+	isMobile,
+	selectedChat,
+	thread,
+	list,
+}: {
+	isMobile: boolean;
+	selectedChat: Chat | null;
+	thread: React.ReactNode;
+	list: React.ReactNode;
+}) {
 	return (
-		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
-		// has no definite ancestor and the page would grow to content height instead of scrolling.
-		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
-			<div className="min-h-0 flex-1">
-				{isMobile ? (
-					<div className="h-full min-h-0">{selectedChat ? thread : list}</div>
-				) : (
-					<ResizablePanelGroup orientation="horizontal">
-						{/* Each pane scrolls internally — the list has its own overflow-y-auto and the thread
-						    has the scroller viewport — so the pane itself must never become a scroll box.
-						    The style prop is the library's route to the panel's inner content div. */}
-						<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" style={{ overflow: "hidden" }}>
-							{list}
-						</ResizablePanel>
-						<ResizableHandle />
-						<ResizablePanel style={{ overflow: "hidden" }}>{thread}</ResizablePanel>
-					</ResizablePanelGroup>
-				)}
-			</div>
-			<DeleteChatDialog
-				canDelete={
-					chatToDelete !== null &&
-					directory.ownedIds.includes(chatToDelete.agentAId) &&
-					directory.ownedIds.includes(chatToDelete.agentBId)
-				}
-				chat={chatToDelete}
-				onClose={() => setChatToDelete(null)}
-				onDeleted={(chatId) => {
-					setChatToDelete(null);
-					if (selectedChat?.id === chatId) selectChat(null);
-				}}
-			/>
+		<div className="min-h-0 flex-1">
+			{isMobile ? (
+				<div className="h-full min-h-0">{selectedChat ? thread : list}</div>
+			) : (
+				<ResizablePanelGroup orientation="horizontal">
+					{/* Each pane scrolls internally — the list has its own overflow-y-auto and the thread
+                    has the scroller viewport — so the pane itself must never become a scroll box.
+                    The style prop is the library's route to the panel's inner content div. */}
+					<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" style={{ overflow: "hidden" }}>
+						{list}
+					</ResizablePanel>
+					<ResizableHandle />
+					<ResizablePanel style={{ overflow: "hidden" }}>{thread}</ResizablePanel>
+				</ResizablePanelGroup>
+			)}
 		</div>
 	);
 }
@@ -185,6 +233,7 @@ function DeleteChatDialog({
 
 	async function handleDelete() {
 		if (!chat || !canDelete) return;
+
 		try {
 			await deleteChat.mutateAsync(chat.id);
 			toast.success("Chat deleted");

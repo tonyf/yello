@@ -3,7 +3,7 @@ import { sentinelClient } from "@better-auth/infra/client";
 import { queryOptions } from "@tanstack/react-query";
 import { deviceAuthorizationClient, organizationClient, usernameClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { avatarClient } from "@/lib/auth/avatar-client";
 import { queryClient } from "@/lib/query-client";
 
@@ -44,6 +44,7 @@ export const sessionQueryOptions = queryOptions({
  */
 export function invalidateSessionQuery() {
 	queryClient.removeQueries({ queryKey: sessionQueryOptions.queryKey });
+
 	return Promise.resolve();
 }
 
@@ -56,11 +57,7 @@ export const useSession = () => {
 	const { data, isPending, error, refetch } = authClient.useSession();
 	const [isInitialPending, setIsInitialPending] = useState(true);
 
-	useEffect(() => {
-		if (error || data || !isPending) {
-			setIsInitialPending(false);
-		}
-	}, [data, error, isPending]);
+	if (isInitialPending && (error || data || !isPending)) setIsInitialPending(false);
 
 	return {
 		data,
@@ -73,4 +70,5 @@ export const useSession = () => {
 };
 
 export type Session = typeof authClient.$Infer.Session;
+
 export type User = typeof authClient.$Infer.Session.user;

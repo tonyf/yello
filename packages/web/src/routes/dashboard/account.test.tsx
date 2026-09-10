@@ -62,6 +62,7 @@ function renderWithQueryClient(ui: React.ReactNode) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
+
 	return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
@@ -107,30 +108,30 @@ describe("CreateOrganizationDialog", () => {
 			hash: "billing",
 		});
 	});
-	test.each([
-		"Free",
-		"Standard",
-	])("denies %s creation and opens personal billing from an active organization", async () => {
-		accessMock.data.allowed = false;
-		const user = userEvent.setup({ pointerEventsCheck: 0 });
-		renderWithQueryClient(
-			<CreateOrganizationDialog open onOpenChange={vi.fn()}>
-				<span />
-			</CreateOrganizationDialog>,
-		);
-		expect(screen.getByRole("button", { name: /^Create organization$/ })).toBeDisabled();
-		await user.click(screen.getByRole("button", { name: "View personal plans" }));
-		expect(setActiveMock).toHaveBeenCalledWith({ organizationId: null });
-		expect(refetchCustomerMock).toHaveBeenCalledWith({ throwOnError: true });
-		expect(setActiveMock.mock.invocationCallOrder[0]).toBeLessThan(
-			refetchCustomerMock.mock.invocationCallOrder[0] ?? 0,
-		);
-		expect(refetchCustomerMock.mock.invocationCallOrder[0]).toBeLessThan(
-			navigateMock.mock.invocationCallOrder[0] ?? 0,
-		);
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/dashboard/billing" });
-		expect(createOrgMock).not.toHaveBeenCalled();
-	});
+	test.each(["Free", "Standard"])(
+		"denies %s creation and opens personal billing from an active organization",
+		async () => {
+			accessMock.data.allowed = false;
+			const user = userEvent.setup({ pointerEventsCheck: 0 });
+			renderWithQueryClient(
+				<CreateOrganizationDialog open onOpenChange={vi.fn()}>
+					<span />
+				</CreateOrganizationDialog>,
+			);
+			expect(screen.getByRole("button", { name: /^Create organization$/ })).toBeDisabled();
+			await user.click(screen.getByRole("button", { name: "View personal plans" }));
+			expect(setActiveMock).toHaveBeenCalledWith({ organizationId: null });
+			expect(refetchCustomerMock).toHaveBeenCalledWith({ throwOnError: true });
+			expect(setActiveMock.mock.invocationCallOrder[0]).toBeLessThan(
+				refetchCustomerMock.mock.invocationCallOrder[0] ?? 0,
+			);
+			expect(refetchCustomerMock.mock.invocationCallOrder[0]).toBeLessThan(
+				navigateMock.mock.invocationCallOrder[0] ?? 0,
+			);
+			expect(navigateMock).toHaveBeenCalledWith({ to: "/dashboard/billing" });
+			expect(createOrgMock).not.toHaveBeenCalled();
+		},
+	);
 
 	test.each(["provider", "network"])("denies creation on a %s outage even with cached permission", (failure) => {
 		accessMock.data.available = failure !== "provider";

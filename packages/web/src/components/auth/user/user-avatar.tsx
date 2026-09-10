@@ -3,7 +3,6 @@ import { useAuth, useSession } from "@better-auth-ui/react";
 import type { User } from "better-auth";
 import { User2 } from "lucide-react";
 import type { ReactNode } from "react";
-
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -13,7 +12,10 @@ export type UserAvatarProps = {
 	fallback?: ReactNode;
 	isPending?: boolean;
 	/** @remarks `User` */
-	user?: User & { username?: string | null; displayUsername?: string | null };
+	user?: Partial<Pick<User, "name" | "email" | "image">> & {
+		username?: string | null;
+		displayUsername?: string | null;
+	};
 };
 
 /**
@@ -29,6 +31,7 @@ export type UserAvatarProps = {
  */
 export function UserAvatar({ className, user, isPending, fallback }: UserAvatarProps) {
 	const { authClient } = useAuth<UsernameAuthClient>();
+
 	const { data: session, isPending: sessionPending } = useSession(authClient, {
 		enabled: !user && !isPending,
 	});

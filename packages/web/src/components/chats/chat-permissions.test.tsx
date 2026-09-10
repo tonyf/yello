@@ -50,6 +50,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 const SENDER_ID = "user-sender";
+
 const RECIPIENT_ID = "user-recipient";
 
 const CHAT: Chat = {
@@ -184,10 +185,12 @@ describe("useChatPermissionsController", () => {
 		const thirdAgentId = "user-third";
 		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }, { agentId: thirdAgentId }];
 		const secondChat = { ...CHAT, id: "chat-2", agentAId: RECIPIENT_ID, agentBId: thirdAgentId };
+
 		const props: { chat: Chat; selectedSenderAgentId: string | null } = {
 			chat: CHAT,
 			selectedSenderAgentId: null,
 		};
+
 		const { rerender, result } = renderHook(
 			({ chat, selectedSenderAgentId }) =>
 				useChatPermissionsController({ chat, currentUserId: "human-owner", selectedSenderAgentId }),
@@ -272,6 +275,7 @@ describe("useChatPermissionsController", () => {
 	test("persists an explicit ambiguous sender through the route callback", () => {
 		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
 		const onSenderAgentIdChange = vi.fn();
+
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
@@ -445,6 +449,7 @@ describe("ChatPermissionsDialog", () => {
 			...POLICY,
 			modes: { ...POLICY.modes, email: "allow" as const },
 		};
+
 		rerender(<ChatPermissionsDialog controller={makeController({ policy: refreshedPolicy })} />);
 
 		await waitFor(() => expect(screen.getByRole("combobox", { name: /email mode/i })).toHaveTextContent("Allow"));
@@ -463,6 +468,7 @@ describe("ChatPermissionsDialog", () => {
 			...POLICY,
 			modes: { ...POLICY.modes, email: "deny" as const, phone: "allow" as const },
 		};
+
 		rerender(<ChatPermissionsDialog controller={makeController({ policy: refreshedPolicy })} />);
 
 		await waitFor(() => expect(screen.getByRole("combobox", { name: /phone mode/i })).toHaveTextContent("Allow"));

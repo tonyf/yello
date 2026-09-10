@@ -26,6 +26,7 @@ function RequestPolicyBadges({ request }: { request: ConnectionRequest }) {
 	if (request.direction !== "outgoing" || !request.policy) return null;
 
 	const redactionCategories = redactionCategoriesFromPolicy(request.policy);
+
 	if (redactionCategories.length === 0) return null;
 
 	return (
@@ -85,13 +86,16 @@ function initials(name: string) {
 		.slice(0, 2)
 		.map((part) => part[0]?.toUpperCase())
 		.join("");
+
 	return value || "?";
 }
 
 function RequestContext({ request }: { request: ConnectionRequest }) {
 	const hasProposer = !!request.proposedByAgent && request.direction === "outgoing";
+
 	const hasPolicy =
 		request.direction === "outgoing" && !!request.policy && redactionCategoriesFromPolicy(request.policy).length > 0;
+
 	if (!request.reason && !hasProposer && !hasPolicy) return null;
 
 	return (
@@ -132,7 +136,7 @@ function AgentsPreview({
 }) {
 	if (isPending) {
 		return (
-			<div className="grid gap-3 sm:grid-cols-2">
+			<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
 				<Skeleton className="h-20 rounded-lg" />
 				<Skeleton className="h-20 rounded-lg" />
 			</div>
@@ -156,8 +160,10 @@ function AgentsPreview({
 	if (agents.length === 0) {
 		const isPastRequest =
 			requestStatus === "accepted" || requestStatus === "rejected" || requestStatus === "send_denied";
+
 		const title =
 			requestStatus === "accepted" ? "Agents available from Connections" : "Agents hidden until connected";
+
 		const description =
 			requestStatus === "accepted"
 				? "Open this person from Connections to see the agents they share with you."
@@ -177,9 +183,9 @@ function AgentsPreview({
 	}
 
 	return (
-		<div className="grid gap-3 sm:grid-cols-2">
+		<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
 			{agents.map((agent) => (
-				<div className="flex items-start gap-3 rounded-lg border p-4" key={agent.agentId}>
+				<div className="flex min-w-0 items-start gap-3 rounded-lg border p-4" key={agent.agentId}>
 					<Avatar>
 						{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
 						<AvatarFallback>
@@ -333,14 +339,16 @@ function OutgoingRequestActions({ isMutating, withdrawPending, onWithdraw }: Con
 	);
 }
 
-function showRequestActionError(error: unknown, fallback: string) {
-	if (error instanceof ApiError && error.status === 409) {
+function showRequestActionError(cause: unknown, fallback: string) {
+	if (cause instanceof ApiError && cause.status === 409) {
 		toast.error("This connection request was already updated", {
 			description: "Refreshing the request list with its current state.",
 		});
+
 		return;
 	}
-	toast.error(error instanceof Error ? error.message : fallback);
+
+	toast.error(cause instanceof Error ? cause.message : fallback);
 }
 
 export function ConnectionRequestCard({
@@ -375,6 +383,7 @@ export function ConnectionRequestCard({
 	const withdrawMutation = useWithdrawConnectionRequest();
 	const [uncontrolledPolicyAction, setUncontrolledPolicyAction] = useState<ConnectionPolicyAction | null>(null);
 	const policyAction = controlledPolicyAction === undefined ? uncontrolledPolicyAction : controlledPolicyAction;
+
 	const setPolicyAction = (action: ConnectionPolicyAction | null) => {
 		if (controlledPolicyAction === undefined) setUncontrolledPolicyAction(action);
 		onPolicyActionChange?.(action);
@@ -386,66 +395,28 @@ export function ConnectionRequestCard({
 		approveSendMutation.isPending ||
 		denySendMutation.isPending ||
 		withdrawMutation.isPending;
+
 	const peer = request.direction === "incoming" ? request.fromUser : request.toUser;
 	const bio = profileBio?.trim();
+
 	const actions = (
-		<ConnectionRequestActions
+		<RequestActionControls
 			request={request}
 			isMutating={isMutating}
-			acceptPending={acceptMutation.isPending}
-			rejectPending={rejectMutation.isPending}
-			approvePending={approveSendMutation.isPending}
-			denyPending={denySendMutation.isPending}
-			withdrawPending={withdrawMutation.isPending}
-			onAccept={() => setPolicyAction("accept")}
-			onReject={() =>
-				rejectMutation.mutate(request.id, {
-					onError: (error) => showRequestActionError(error, "Could not reject connection request"),
-					onSuccess: onCompleted,
-				})
-			}
-			onApprove={() => setPolicyAction("approve-send")}
-			onDeny={() =>
-				denySendMutation.mutate(request.id, {
-					onError: (error) => showRequestActionError(error, "Could not deny sending connection request"),
-					onSuccess: onCompleted,
-				})
-			}
-			onWithdraw={() => {
-				if (!window.confirm(`Withdraw the connection request to ${request.toUser.name}?`)) return;
-				withdrawMutation.mutate(request.id, {
-					onError: (error) => showRequestActionError(error, "Could not withdraw connection request"),
-					onSuccess: onCompleted,
-				});
-			}}
+			acceptMutation={acceptMutation}
+			rejectMutation={rejectMutation}
+			approveSendMutation={approveSendMutation}
+			denySendMutation={denySendMutation}
+			withdrawMutation={withdrawMutation}
+			setPolicyAction={setPolicyAction}
+			onCompleted={onCompleted}
 		/>
 	);
 
 	return (
 		<div className={compact ? "min-w-0" : "flex min-h-full flex-col bg-background"}>
 			{compact ? (
-				<section aria-label="Connection request" className="rounded-xl border bg-card p-4">
-					<div className="flex items-start gap-3">
-						<Avatar size="lg">
-							{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
-							<AvatarFallback>{initials(peer.name)}</AvatarFallback>
-						</Avatar>
-						<div className="min-w-0 flex-1">
-							<h3 className="break-words font-medium">{peer.name}</h3>
-							<p className="break-all text-xs text-muted-foreground">
-								{peer.username ? `@${peer.username}` : "Yello member"}
-							</p>
-						</div>
-					</div>
-					<RequestContext request={request} />
-					<div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-						<div>
-							<p className="text-sm">{requestState(request)}</p>
-							<time className="text-xs text-muted-foreground">{requestTimestamp(request)}</time>
-						</div>
-						{actions}
-					</div>
-				</section>
+				<CompactConnectionRequest peer={peer} request={request} actions={actions} />
 			) : (
 				<>
 					<aside aria-label="Connection request" className="bg-muted/40">
@@ -522,6 +493,7 @@ export function ConnectionRequestCard({
 									onError: (error) => showRequestActionError(error, "Could not accept connection request"),
 								},
 							);
+
 							return;
 						}
 
@@ -537,5 +509,95 @@ export function ConnectionRequestCard({
 				/>
 			)}
 		</div>
+	);
+}
+
+function RequestActionControls({
+	request,
+	isMutating,
+	acceptMutation,
+	rejectMutation,
+	approveSendMutation,
+	denySendMutation,
+	withdrawMutation,
+	setPolicyAction,
+	onCompleted,
+}: {
+	request: ConnectionRequest;
+	isMutating: boolean;
+	acceptMutation: ReturnType<typeof useAcceptConnectionRequest>;
+	rejectMutation: ReturnType<typeof useRejectConnectionRequest>;
+	approveSendMutation: ReturnType<typeof useApproveConnectionRequestSend>;
+	denySendMutation: ReturnType<typeof useDenyConnectionRequestSend>;
+	withdrawMutation: ReturnType<typeof useWithdrawConnectionRequest>;
+	setPolicyAction: (action: ConnectionPolicyAction | null) => void;
+	onCompleted: (() => void | Promise<void>) | undefined;
+}) {
+	return (
+		<ConnectionRequestActions
+			request={request}
+			isMutating={isMutating}
+			acceptPending={acceptMutation.isPending}
+			rejectPending={rejectMutation.isPending}
+			approvePending={approveSendMutation.isPending}
+			denyPending={denySendMutation.isPending}
+			withdrawPending={withdrawMutation.isPending}
+			onAccept={() => setPolicyAction("accept")}
+			onReject={() =>
+				rejectMutation.mutate(request.id, {
+					onError: (error) => showRequestActionError(error, "Could not reject connection request"),
+					onSuccess: onCompleted,
+				})
+			}
+			onApprove={() => setPolicyAction("approve-send")}
+			onDeny={() =>
+				denySendMutation.mutate(request.id, {
+					onError: (error) => showRequestActionError(error, "Could not deny sending connection request"),
+					onSuccess: onCompleted,
+				})
+			}
+			onWithdraw={() => {
+				if (!window.confirm(`Withdraw the connection request to ${request.toUser.name}?`)) return;
+				withdrawMutation.mutate(request.id, {
+					onError: (error) => showRequestActionError(error, "Could not withdraw connection request"),
+					onSuccess: onCompleted,
+				});
+			}}
+		/>
+	);
+}
+
+function CompactConnectionRequest({
+	peer,
+	request,
+	actions,
+}: {
+	peer: ConnectionRequest["fromUser"];
+	request: ConnectionRequest;
+	actions: React.ReactNode;
+}) {
+	return (
+		<section aria-label="Connection request" className="rounded-xl border bg-card p-4">
+			<div className="flex items-start gap-3">
+				<Avatar size="lg">
+					{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
+					<AvatarFallback>{initials(peer.name)}</AvatarFallback>
+				</Avatar>
+				<div className="min-w-0 flex-1">
+					<h3 className="break-words font-medium">{peer.name}</h3>
+					<p className="break-all text-xs text-muted-foreground">
+						{peer.username ? `@${peer.username}` : "Yello member"}
+					</p>
+				</div>
+			</div>
+			<RequestContext request={request} />
+			<div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+				<div>
+					<p className="text-sm">{requestState(request)}</p>
+					<time className="text-xs text-muted-foreground">{requestTimestamp(request)}</time>
+				</div>
+				{actions}
+			</div>
+		</section>
 	);
 }

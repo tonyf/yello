@@ -212,52 +212,54 @@ test("manual selection and credential replacement win over delayed startup selec
 	expect(() => inspectStartup(storage, other.contextKey, "https://other.example")).toThrow("original Yello server");
 });
 
-test.each([
-	false,
-	true,
-])("Claude MCP initialization and hook binding commute (initialize first: %s)", async (initializeFirst) => {
-	const directory = fixture();
-	environment({ YELLO_CONFIG_DIR: directory });
-	const storage = new FileAgentStorage();
-	const record = await selected(storage, startup("claude:one"));
-	const path = join(directory, "registration.json");
-	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
-	const client = new Client({ name: "host", version: "1" });
-	const running = runConnector(
-		{
-			via: "claude",
-			contextKey: record.contextKey,
-			serverUrl: record.serverUrl,
+test.each([false, true])(
+	"Claude MCP initialization and hook binding commute (initialize first: %s)",
+	async (initializeFirst) => {
+		const directory = fixture();
+		environment({ YELLO_CONFIG_DIR: directory });
+		const storage = new FileAgentStorage();
+		const record = await selected(storage, startup("claude:one"));
+		const path = join(directory, "registration.json");
+		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+		const client = new Client({ name: "host", version: "1" });
+		const running = runConnector(
+			{
+				via: "claude",
+				contextKey: record.contextKey,
+				serverUrl: record.serverUrl,
+				registration: path,
+				channelEnabled: true,
+			},
+			serverTransport,
+		);
+		const registration = await waitFile(path);
+		cleanup.push(async () => {
+			await client.close();
+			await closeRegistration(registration).catch(() => {});
+			await running;
+		});
+		if (initializeFirst) await client.connect(clientTransport);
+		storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
 			registration: path,
-			channelEnabled: true,
-		},
-		serverTransport,
-	);
-	const registration = await waitFile(path);
-	cleanup.push(async () => {
-		await client.close();
-		await closeRegistration(registration).catch(() => {});
-		await running;
-	});
-	if (initializeFirst) await client.connect(clientTransport);
-	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
-		registration: path,
-		generation: registration.generation,
-	});
-	expect((await registrationRequest(registration, "bind", record)).state).toBe(initializeFirst ? "ready" : "pending");
-	if (!initializeFirst) await client.connect(clientTransport);
-	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
-	const result = await client.callTool({
-		name: "read_batch",
-		arguments: { chat: crypto.randomUUID(), batch: "batch", receipt: crypto.randomUUID() },
-	});
-	expect(result.isError).toBe(true);
-	expect(JSON.stringify(result)).toContain("chat_not_selected");
-	const wrong = { ...registration, contextKey: "claude:two" };
-	await expect(registrationRequest(wrong, "bind", record)).rejects.toThrow();
-	storage.clearAssignment(record.contextKey, record.assignmentRevision ?? null);
-	await expect(registrationRequest(registration, "status")).rejects.toThrow();
-});
+			generation: registration.generation,
+		});
+		expect((await registrationRequest(registration, "bind", record)).state).toBe(
+			initializeFirst ? "ready" : "pending",
+		);
+		if (!initializeFirst) await client.connect(clientTransport);
+		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
+		const result = await client.callTool({
+			name: "read_batch",
+			arguments: { chat: crypto.randomUUID(), batch: "batch", receipt: crypto.randomUUID() },
+		});
+		expect(result.isError).toBe(true);
+		expect(JSON.stringify(result)).toContain("chat_not_selected");
+		const wrong = { ...registration, contextKey: "claude:two" };
+		await expect(registrationRequest(wrong, "bind", record)).rejects.toThrow();
+		storage.clearAssignment(record.contextKey, record.assignmentRevision ?? null);
+		await expect(registrationRequest(registration, "status")).rejects.toThrow();
+	},
+);
 
 test("Codex connection accepts a busy thread, remains live, and never submits input", async () => {
 	const directory = fixture();

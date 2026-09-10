@@ -17,12 +17,13 @@ export const Route = createFileRoute("/dashboard/agents/")({
 
 export function AgentsPage() {
 	const { data: session, isPending: sessionLoading } = authClient.useSession();
-	const ownerHandle = (session?.user as { username?: string | null } | undefined)?.username ?? undefined;
+	const ownerHandle = session?.user.username ?? undefined;
 	const agentsQuery = useOwnedAgents(session?.user.id);
 	const { data: agents = [], isPending: agentsLoading } = agentsQuery;
 	const [search, setSearch] = useState("");
 	const [kind, setKind] = useState("all");
 	const query = search.trim().toLowerCase();
+
 	const filtered = agents.filter(
 		(agent) =>
 			(kind === "all" || agent.kind === kind) &&
@@ -77,59 +78,103 @@ export function AgentsPage() {
 					</div>
 				</>
 			) : (
-				<section className="flex flex-col gap-4" aria-label="Agent inventory">
-					<div className="flex flex-wrap items-center justify-between gap-3">
-						<fieldset className="flex flex-wrap gap-1" aria-label="Agent kind">
-							{[
-								["all", "All agents"],
-								["persistent", "Persistent"],
-								["ephemeral", "Ephemeral"],
-							].map(([value, label]) => (
-								<Button
-									key={value}
-									variant={kind === value ? "secondary" : "ghost"}
-									aria-pressed={kind === value}
-									onClick={() => setKind(value)}
-								>
-									{label}
-									<span className="text-muted-foreground">
-										{agents.filter((agent) => value === "all" || agent.kind === value).length}
-									</span>
-								</Button>
-							))}
-						</fieldset>
-						<Input
-							className="w-full sm:max-w-xs"
-							aria-label="Search agents"
-							placeholder="Search by name, handle, or description"
-							value={search}
-							onChange={(event) => setSearch(event.target.value)}
-						/>
-					</div>
-					{filtered.length ? (
-						<AgentsTable agents={filtered} ownerHandle={ownerHandle ?? ""} />
-					) : (
-						<PageEmpty
-							icon={BotIcon}
-							title="No matching agents"
-							description="Try another name or choose a different agent kind."
-						>
-							<Button
-								variant="outline"
-								onClick={() => {
-									setSearch("");
-									setKind("all");
-								}}
-							>
-								Clear filters
-							</Button>
-						</PageEmpty>
-					)}
-					<p className="text-xs text-muted-foreground">
-						Persistent profiles stay with you across runtimes. Ephemeral identities belong to a temporary runtime.
-					</p>
-				</section>
+				<AgentInventory
+					kind={kind}
+					setKind={setKind}
+					agents={agents}
+					search={search}
+					setSearch={setSearch}
+					filtered={filtered}
+					ownerHandle={ownerHandle}
+				/>
 			)}
 		</div>
+	);
+}
+
+function AgentInventory({
+	kind,
+	setKind,
+	agents,
+	search,
+	setSearch,
+	filtered,
+	ownerHandle,
+}: {
+	kind: string;
+	setKind: (kind: string) => void;
+	agents: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>;
+	search: string;
+	setSearch: (search: string) => void;
+	filtered: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>;
+	ownerHandle: string | undefined;
+}) {
+	return (
+		<section className="flex flex-col gap-4" aria-label="Agent inventory">
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<AgentKindFilter kind={kind} setKind={setKind} agents={agents} />
+				<Input
+					className="w-full sm:max-w-xs"
+					aria-label="Search agents"
+					placeholder="Search by name, handle, or description"
+					value={search}
+					onChange={(event) => setSearch(event.target.value)}
+				/>
+			</div>
+			{filtered.length ? (
+				<AgentsTable agents={filtered} ownerHandle={ownerHandle ?? ""} />
+			) : (
+				<PageEmpty
+					icon={BotIcon}
+					title="No matching agents"
+					description="Try another name or choose a different agent kind."
+				>
+					<Button
+						variant="outline"
+						onClick={() => {
+							setSearch("");
+							setKind("all");
+						}}
+					>
+						Clear filters
+					</Button>
+				</PageEmpty>
+			)}
+			<p className="text-xs text-muted-foreground">
+				Persistent profiles stay with you across runtimes. Ephemeral identities belong to a temporary runtime.
+			</p>
+		</section>
+	);
+}
+
+function AgentKindFilter({
+	kind,
+	setKind,
+	agents,
+}: {
+	kind: string;
+	setKind: (kind: string) => void;
+	agents: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>;
+}) {
+	return (
+		<fieldset className="flex flex-wrap gap-1" aria-label="Agent kind">
+			{[
+				["all", "All agents"],
+				["persistent", "Persistent"],
+				["ephemeral", "Ephemeral"],
+			].map(([value, label]) => (
+				<Button
+					key={value}
+					variant={kind === value ? "secondary" : "ghost"}
+					aria-pressed={kind === value}
+					onClick={() => setKind(value)}
+				>
+					{label}
+					<span className="text-muted-foreground">
+						{agents.filter((agent) => value === "all" || agent.kind === value).length}
+					</span>
+				</Button>
+			))}
+		</fieldset>
 	);
 }

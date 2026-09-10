@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const viewerId = "00000000-0000-4000-8000-000000000001";
+
 const sourceAgentId = "00000000-0000-4000-8000-000000000002";
+
 const peerA = "00000000-0000-4000-8000-000000000003";
+
 const peerB = "00000000-0000-4000-8000-000000000004";
 
 const mocks = vi.hoisted(() => ({
@@ -18,9 +21,11 @@ function queryBuilder(result: unknown[]) {
 		where: ReturnType<typeof vi.fn>;
 		innerJoin: ReturnType<typeof vi.fn>;
 	};
+
 	builder.from = vi.fn(() => builder);
 	builder.where = vi.fn(() => builder);
 	builder.innerJoin = vi.fn(() => builder);
+
 	return builder;
 }
 
@@ -83,6 +88,7 @@ describe("exact connection eligibility", () => {
 
 	it("rejects the whole request when relationship churn makes a requested peer unauthorized", async () => {
 		mocks.connectedIds = [peerA];
+
 		const response = await app.request("/eligibility", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -99,6 +105,7 @@ describe("exact connection eligibility", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ sourceAgentId, peerUserIds: ["not-a-uuid"] }),
 		});
+
 		expect(response.status).toBe(400);
 
 		const oversizedResponse = await app.request("/eligibility", {
@@ -112,6 +119,7 @@ describe("exact connection eligibility", () => {
 				),
 			}),
 		});
+
 		expect(oversizedResponse.status).toBe(400);
 	});
 });

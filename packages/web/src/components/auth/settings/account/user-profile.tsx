@@ -1,12 +1,16 @@
 "use client";
 
-import { type AdditionalFieldValue, parseAdditionalFieldValue } from "@better-auth-ui/core";
+import {
+	type AdditionalFieldValue,
+	type AdditionalField as AdditionalFieldConfig,
+	parseAdditionalFieldValue,
+} from "@better-auth-ui/core";
 import type { UsernameAuthClient } from "@better-auth-ui/core/plugins/username";
 import { useAuth, useUpdateUser } from "@better-auth-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { type SyntheticEvent, useState } from "react";
 import { toast } from "sonner";
-
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -18,6 +22,8 @@ import { queryKeys } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AdditionalField } from "../../additional-field";
 import { ChangeAvatar } from "./change-avatar";
+
+const AdditionalValue = z.union([z.string(), z.number(), z.boolean(), z.date()]).nullish().catch(undefined);
 
 export type UserProfileProps = {
 	className?: string;
@@ -51,22 +57,15 @@ export function UserProfile({ className }: UserProfileProps) {
 		e.preventDefault();
 
 		const formData = new FormData(e.currentTarget);
-		const name = formData.get("name") as string;
+		const name = z.string().parse(formData.get("name"));
 
-		const additionalFieldValues: Record<string, unknown> = {};
+		const additionalFieldValues: Record<string, AdditionalFieldValue | null> = {};
 
 		for (const field of additionalFields ?? []) {
 			if (field.profile === false || field.readOnly) continue;
-			const value = parseAdditionalFieldValue(field, formData.get(field.name) as string | null);
+			const value = parseAdditionalFieldValue(field, z.string().nullable().parse(formData.get(field.name)));
 
-			if (field.validate) {
-				try {
-					await field.validate(value);
-				} catch (error) {
-					toast.error(error instanceof Error ? error.message : String(error));
-					return;
-				}
-			}
+			if (!(await validateProfileField(field, value))) return;
 
 			// `null` = explicit clear (forward to backend); `undefined` = omitted.
 			if (value !== undefined) {
@@ -109,11 +108,13 @@ export function UserProfile({ className }: UserProfileProps) {
 										}));
 									}}
 									onInvalid={(e) => {
+										const inputElement = e.currentTarget;
+
 										e.preventDefault();
 
 										setFieldErrors((prev) => ({
 											...prev,
-											name: (e.target as HTMLInputElement).validationMessage,
+											name: inputElement.validationMessage,
 										}));
 									}}
 									aria-invalid={!!fieldErrors.name}
@@ -142,7 +143,7 @@ export function UserProfile({ className }: UserProfileProps) {
 								);
 							}
 
-							const value = (session.user as Record<string, unknown>)[field.name];
+							const value = z.object({ [field.name]: AdditionalValue }).parse(session.user)[field.name];
 
 							// Re-mount when the session value loads so the field's
 							// uncontrolled `defaultValue` reflects the latest data.
@@ -156,7 +157,7 @@ export function UserProfile({ className }: UserProfileProps) {
 										...field,
 										// `defaultValue` is sign-up-only; on the profile we
 										// always seed from the session.
-										defaultValue: value as AdditionalFieldValue | null,
+										defaultValue: value,
 									}}
 									isPending={isPending}
 								/>
@@ -175,4 +176,16 @@ export function UserProfile({ className }: UserProfileProps) {
 			</form>
 		</div>
 	);
+}
+
+async function validateProfileField(field: AdditionalFieldConfig, value: AdditionalFieldValue | null | undefined) {
+	try {
+		await field.validate?.(value);
+
+		return true;
+	} catch (cause) {
+		toast.error(cause instanceof Error ? cause.message : String(cause));
+
+		return false;
+	}
 }

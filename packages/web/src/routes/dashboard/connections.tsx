@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LoaderIcon, UsersRoundIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
+import { useIsHydrated } from "@/components/auth/use-is-hydrated";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
 import {
@@ -15,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { useIsMobile } from "@/hooks/use-mobile";
-import type { Connection } from "@/lib/api-types";
+import type { Connection, ConnectionRequest } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 import { shouldFetchNextConnectionPage } from "@/lib/connection-deep-link";
 import { useConnectionEligibility, useConnections } from "@/lib/discovery-queries";
@@ -48,10 +50,10 @@ function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
 }
 
 export const Route = createFileRoute("/dashboard/connections")({
-	validateSearch: (search: Record<string, unknown>): ConnectionsSearch => ({
+	validateSearch: (search): ConnectionsSearch => ({
 		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
-		person: typeof search.person === "string" ? search.person : undefined,
-		request: typeof search.request === "string" ? search.request : undefined,
+		person: z.string().optional().catch(undefined).parse(search.person),
+		request: z.string().optional().catch(undefined).parse(search.request),
 		tab: search.tab === "outgoing" ? "outgoing" : search.tab === "incoming" ? "incoming" : undefined,
 		view: search.view === "agents" ? "agents" : undefined,
 	}),
@@ -62,21 +64,19 @@ function useDebouncedValue(value: string) {
 	const [debounced, setDebounced] = useState(value);
 
 	useEffect(() => {
-		if (!value) {
-			setDebounced("");
-			return;
-		}
 		const timeout = window.setTimeout(() => setDebounced(value.trim()), 300);
+
 		return () => window.clearTimeout(timeout);
 	}, [value]);
 
-	return debounced;
+	return value ? debounced : "";
 }
 
-function ConnectionsPage() {
+function useConnectionsController() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
+
 	const {
 		modal,
 		person: requestedPersonId,
@@ -84,184 +84,102 @@ function ConnectionsPage() {
 		tab: requestHistoryTab,
 		view,
 	} = Route.useSearch();
+
 	const navigate = Route.useNavigate();
 	const isMobile = useIsMobile();
 	const [search, setSearch] = useState("");
 	const [policyDialog, setPolicyDialog] = useState<PolicyDialogState>(null);
-	const ownerAgentsQuery = useOwnedAgents(viewerId ?? undefined);
-	const ownerAgents = ownerAgentsQuery.data ?? [];
 	const [selectedSourceAgentId, setSelectedSourceAgentId] = useState<string | null>(null);
-	const sourceAgentId = ownerAgents.some((agent) => agent.agentId === selectedSourceAgentId)
-		? selectedSourceAgentId
-		: null;
-	const [viewportReady, setViewportReady] = useState(false);
+
+	const viewportReady = useIsHydrated();
 	const normalizedSearch = search.trim().toLowerCase();
 	const query = useDebouncedValue(normalizedSearch);
 
-	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query });
-	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+	const {
+		connectionsQuery,
+		connections,
+		incomingQuery,
+		outgoingQuery,
+		requests,
+		organizationName,
+		ownerAgentsQuery,
+		ownerAgents,
+	} = useConnectionLists(viewerId, activeOrganizationId, query);
+
+	const sourceAgentId = ownerAgents.some((agent) => agent.agentId === selectedSourceAgentId)
+		? selectedSourceAgentId
+		: null;
+
 	const connectionEligibility = useConnectionEligibility({
 		viewerId,
 		pages: connectionsQuery.data?.pages ?? [],
 		sourceAgentId,
 	});
+
 	const isSearching =
 		normalizedSearch !== query || (connectionsQuery.isFetching && !connectionsQuery.isFetchingNextPage);
-	const incomingQuery = useConnectionRequests("incoming", viewerId ?? undefined, "active");
-	const outgoingQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "active");
-	const requests = [
-		...(incomingQuery.data ?? []).filter((request) => request.status === "pending"),
-		...(outgoingQuery.data ?? []).filter(
-			(request) => request.status === "pending" || request.status === "pending_send_approval",
-		),
-	];
-	const organizationsQuery = useOrganizations(!!viewerId && !!activeOrganizationId);
-	const organizationName =
-		organizationsQuery.data?.find((organization) => organization.id === activeOrganizationId)?.name ?? null;
 
 	const queriedSelectedConnection = connections.find((connection) => connection.peer.id === requestedPersonId) ?? null;
-	const resolvedPersonSelectionRef = useRef<{
-		viewerId: string | null;
-		organizationId: string | null;
-		connection: Connection;
-	} | null>(null);
-	if (queriedSelectedConnection) {
-		resolvedPersonSelectionRef.current = {
-			viewerId,
-			organizationId: activeOrganizationId,
-			connection: queriedSelectedConnection,
-		};
-	}
-	const resolvedSelectedConnection =
-		queriedSelectedConnection ??
-		(normalizedSearch &&
-		resolvedPersonSelectionRef.current?.viewerId === viewerId &&
-		resolvedPersonSelectionRef.current?.organizationId === activeOrganizationId &&
-		resolvedPersonSelectionRef.current.connection.peer.id === requestedPersonId
-			? resolvedPersonSelectionRef.current.connection
-			: null);
-	const resolvedEligibilityRef = useRef<{
-		viewerId: string | null;
-		organizationId: string | null;
-		peerId: string;
-		sourceAgentId: string;
-		value: boolean;
-	} | null>(null);
-	if (
-		resolvedSelectedConnection &&
-		sourceAgentId &&
-		connectionEligibility.data.has(resolvedSelectedConnection.peer.id)
-	) {
-		resolvedEligibilityRef.current = {
-			viewerId,
-			organizationId: activeOrganizationId,
-			peerId: resolvedSelectedConnection.peer.id,
-			sourceAgentId,
-			value: connectionEligibility.data.get(resolvedSelectedConnection.peer.id) ?? false,
-		};
-	}
-	const retainedEligibility =
-		!queriedSelectedConnection &&
-		normalizedSearch &&
-		resolvedSelectedConnection &&
-		sourceAgentId &&
-		resolvedEligibilityRef.current?.viewerId === viewerId &&
-		resolvedEligibilityRef.current?.organizationId === activeOrganizationId &&
-		resolvedEligibilityRef.current.peerId === resolvedSelectedConnection.peer.id &&
-		resolvedEligibilityRef.current.sourceAgentId === sourceAgentId
-			? resolvedEligibilityRef.current.value
-			: undefined;
-	const hasSelectedEligibility =
-		!!resolvedSelectedConnection &&
-		(connectionEligibility.data.has(resolvedSelectedConnection.peer.id) || retainedEligibility !== undefined);
-	const selectedEligibilityError =
-		sourceAgentId && resolvedSelectedConnection && !hasSelectedEligibility && connectionEligibility.isError
-			? connectionEligibility.error
-			: null;
-	const isSelectedEligibilityPending =
-		!!sourceAgentId &&
-		!!resolvedSelectedConnection &&
-		!hasSelectedEligibility &&
-		!selectedEligibilityError &&
-		(connectionEligibility.isPending || connectionEligibility.isFetching);
-	const selectedConnection = resolvedSelectedConnection
-		? {
-				...resolvedSelectedConnection,
-				canStartCrossOwnerChat:
-					connectionEligibility.data.get(resolvedSelectedConnection.peer.id) ?? retainedEligibility ?? false,
-			}
-		: null;
+
+	const resolvedSelectedConnection = useRetainedPerson({
+		queriedSelectedConnection,
+		viewerId,
+		activeOrganizationId,
+		normalizedSearch,
+		requestedPersonId,
+	});
+
+	const retainedEligibility = useRetainedEligibility({
+		viewerId,
+		activeOrganizationId,
+		sourceAgentId,
+		resolvedSelectedConnection,
+		queriedSelectedConnection,
+		normalizedSearch,
+		eligibility: connectionEligibility.data,
+	});
+
+	const { selectedConnection, selectedEligibilityError, isSelectedEligibilityPending } = selectedChatEligibility({
+		resolvedSelectedConnection,
+		sourceAgentId,
+		retainedEligibility,
+		connectionEligibility,
+	});
+
 	const selectedRequest = requests.find((request) => request.id === requestedRequestId) ?? null;
-	const selected: ConnectionsSelection | null = resolvedSelectedConnection
-		? { kind: "person", id: resolvedSelectedConnection.peer.id }
-		: selectedRequest
-			? { kind: "request", id: selectedRequest.id }
-			: view === "agents"
-				? { kind: "agents" }
-				: null;
-	const routeSelectionKey = requestedRequestId
-		? `request:${requestedRequestId}`
-		: requestedPersonId
-			? `person:${requestedPersonId}`
-			: view === "agents"
-				? "agents"
-				: null;
-	const lastRouteSelectionKeyRef = useRef(routeSelectionKey);
+
+	const selected = resolvedSelection(resolvedSelectedConnection, selectedRequest, view);
+	const routeSelectionKey = requestedSelectionKey(requestedRequestId, requestedPersonId, view);
+
+	const [lastRouteSelectionKey, setLastRouteSelectionKey] = useState(routeSelectionKey);
 	const intendedSelectionKeyRef = useRef(routeSelectionKey);
-	const previousOrganizationIdRef = useRef(activeOrganizationId);
-	const previousViewerIdRef = useRef(viewerId);
-	const scopedPersonSelectionRef = useRef<{
-		viewerId: string;
-		organizationId: string | null;
-		personId: string;
-		isDirect: boolean;
-	} | null>(null);
-	if (lastRouteSelectionKeyRef.current !== routeSelectionKey) {
-		lastRouteSelectionKeyRef.current = routeSelectionKey;
+
+	if (lastRouteSelectionKey !== routeSelectionKey) {
+		setLastRouteSelectionKey(routeSelectionKey);
+		setPolicyDialog(null);
+	}
+
+	useLayoutEffect(() => {
 		intendedSelectionKeyRef.current = routeSelectionKey;
-	}
-	if (
-		previousViewerIdRef.current === viewerId &&
-		previousOrganizationIdRef.current === activeOrganizationId &&
-		queriedSelectedConnection &&
-		requestedPersonId &&
-		viewerId
-	) {
-		scopedPersonSelectionRef.current = {
-			viewerId,
-			organizationId: activeOrganizationId,
-			personId: requestedPersonId,
-			isDirect: !!queriedSelectedConnection.connectionId,
-		};
-	}
-	const organizationChanged = previousOrganizationIdRef.current !== activeOrganizationId;
-	const viewerChanged = previousViewerIdRef.current !== viewerId;
-	const shouldResetScopedPerson =
-		(organizationChanged || viewerChanged) &&
-		!!requestedPersonId &&
-		scopedPersonSelectionRef.current?.viewerId === previousViewerIdRef.current &&
-		scopedPersonSelectionRef.current?.organizationId === previousOrganizationIdRef.current &&
-		scopedPersonSelectionRef.current.personId === requestedPersonId &&
-		!scopedPersonSelectionRef.current.isDirect;
+	}, [routeSelectionKey]);
+
+	const shouldResetScopedPerson = useScopedPersonReset({
+		viewerId,
+		activeOrganizationId,
+		queriedSelectedConnection,
+		requestedPersonId,
+	});
 
 	useEffect(() => {
-		setViewportReady(true);
-	}, []);
+		if (!shouldResetScopedPerson) return;
+		intendedSelectionKeyRef.current = null;
+		void navigate({
+			search: (previous) => ({ ...previous, person: undefined }),
+			replace: true,
+		});
+	}, [navigate, shouldResetScopedPerson]);
 
-	useEffect(() => {
-		if (shouldResetScopedPerson) {
-			intendedSelectionKeyRef.current = null;
-			setPolicyDialog(null);
-			void navigate({
-				search: (previous) => ({ ...previous, person: undefined }),
-				replace: true,
-			});
-			return;
-		}
-		previousOrganizationIdRef.current = activeOrganizationId;
-		previousViewerIdRef.current = viewerId;
-	}, [activeOrganizationId, navigate, shouldResetScopedPerson, viewerId]);
-
+	const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = connectionsQuery;
 	useEffect(() => {
 		if (
 			shouldResetScopedPerson ||
@@ -269,18 +187,18 @@ function ConnectionsPage() {
 				requestedPersonId,
 				hasSelectedConnection: !!queriedSelectedConnection,
 				search: normalizedSearch,
-				hasNextPage: connectionsQuery.hasNextPage,
-				isFetchingNextPage: connectionsQuery.isFetchingNextPage,
-				isFetchNextPageError: connectionsQuery.isFetchNextPageError,
+				hasNextPage: hasNextPage,
+				isFetchingNextPage: isFetchingNextPage,
+				isFetchNextPageError: isFetchNextPageError,
 			})
 		)
 			return;
-		void connectionsQuery.fetchNextPage();
+		void fetchNextPage();
 	}, [
-		connectionsQuery.fetchNextPage,
-		connectionsQuery.hasNextPage,
-		connectionsQuery.isFetchNextPageError,
-		connectionsQuery.isFetchingNextPage,
+		fetchNextPage,
+		hasNextPage,
+		isFetchNextPageError,
+		isFetchingNextPage,
 		normalizedSearch,
 		requestedPersonId,
 		queriedSelectedConnection,
@@ -294,15 +212,9 @@ function ConnectionsPage() {
 				: `${selection.kind}:${selection.id}`
 			: null;
 		setPolicyDialog(null);
+
 		return navigate({
-			search:
-				selection === null
-					? {}
-					: selection.kind === "agents"
-						? { view: "agents" }
-						: selection.kind === "person"
-							? { person: selection.id }
-							: { request: selection.id },
+			search: selectionSearch(selection),
 			replace,
 		});
 	};
@@ -324,10 +236,11 @@ function ConnectionsPage() {
 		) {
 			return;
 		}
+
 		const staleSelectionKey = `request:${requestedRequestId}`;
+
 		if (intendedSelectionKeyRef.current !== staleSelectionKey) return;
 		intendedSelectionKeyRef.current = null;
-		setPolicyDialog(null);
 		void navigate({
 			search: (previous) =>
 				previous.request === requestedRequestId ? { ...previous, request: undefined } : previous,
@@ -347,43 +260,103 @@ function ConnectionsPage() {
 
 	// Land on something useful on desktop: the first incoming request if one is waiting,
 	// otherwise the first person. On mobile the list is the landing view.
-	const hasAutoSelectedRef = useRef(false);
 	const requestsPending = incomingQuery.isPending || outgoingQuery.isPending;
-	useEffect(() => {
-		if (
-			hasAutoSelectedRef.current ||
-			!viewportReady ||
-			connectionsQuery.isPending ||
-			requestsPending ||
-			ownerAgentsQuery.isPending ||
-			isMobile ||
-			requestedPersonId ||
-			requestedRequestId ||
-			modal ||
-			view
-		) {
-			return;
-		}
-		hasAutoSelectedRef.current = true;
-		const incoming = requests.find((request) => request.direction === "incoming");
-		if (incoming) void select({ kind: "request", id: incoming.id }, true);
-		else if (connections[0]) void select({ kind: "person", id: connections[0].peer.id }, true);
+	useInitialConnectionSelection({
+		viewportReady,
+		connectionsQuery,
+		requestsPending,
+		ownerAgentsQuery,
+		isMobile,
+		requestedPersonId,
+		requestedRequestId,
+		modal,
+		view,
+		requests,
+		connections,
+		intendedSelectionKeyRef,
+		navigate,
 	});
 
-	if (!viewerId) return null;
+	const { openAdd, closeAdd, openRequestHistory, closeRequestHistory } = connectionDialogActions(navigate);
 
-	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }), replace: true });
-	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
-	const openRequestHistory = (tab: ConnectionRequestsTab = "incoming") =>
-		void navigate({ search: (previous) => ({ ...previous, modal: "requests", tab }), replace: true });
-	const closeRequestHistory = () =>
-		void navigate({
-			search: (previous) => ({ ...previous, modal: undefined, tab: undefined }),
-			replace: true,
-		});
+	return {
+		modal,
+		openAdd,
+		closeAdd,
+		requestHistoryTab,
+		openRequestHistory,
+		closeRequestHistory,
+		connectionsQuery,
+		incomingQuery,
+		outgoingQuery,
+		connections,
+		isSearching,
+		requestsPending,
+		setSearch,
+		select,
+		organizationName,
+		requests,
+		search,
+		selected,
+		requestedPersonId,
+		resolvedSelectedConnection,
+		ownerAgents,
+		ownerAgentsQuery,
+		selectedConnection,
+		selectedEligibilityError,
+		connectionEligibility,
+		isSelectedEligibilityPending,
+		setSelectedSourceAgentId,
+		sourceAgentId,
+		viewerId,
+		selectedRequest,
+		intendedSelectionKeyRef,
+		policyDialog,
+		setPolicyDialog,
+		isMobile,
+	};
+}
+
+function ConnectionsPage() {
+	const controller = useConnectionsController();
+
+	if (!controller.viewerId) return null;
+
+	return <ConnectionsView controller={{ ...controller, viewerId: controller.viewerId }} />;
+}
+
+type ConnectionsController = ReturnType<typeof useConnectionsController> & { viewerId: string };
+
+function ConnectionsView({ controller }: { controller: ConnectionsController }) {
+	const {
+		modal,
+		openAdd,
+		closeAdd,
+		requestHistoryTab,
+		openRequestHistory,
+		closeRequestHistory,
+		connectionsQuery,
+		incomingQuery,
+		outgoingQuery,
+		connections,
+		isSearching,
+		requestsPending,
+		setSearch,
+		select,
+		organizationName,
+		requests,
+		search,
+		selected,
+		requestedPersonId,
+		resolvedSelectedConnection,
+		policyDialog,
+		isMobile,
+	} = controller;
+
 	const addDialog = (
 		<AddConnectionDialog onOpenChange={(open) => (open ? openAdd() : closeAdd())} open={modal === "add"} />
 	);
+
 	const dialogs = (
 		<>
 			{addDialog}
@@ -395,6 +368,7 @@ function ConnectionsPage() {
 			/>
 		</>
 	);
+
 	const renderPage = (body: ReactNode) => (
 		<>
 			{body}
@@ -419,8 +393,8 @@ function ConnectionsPage() {
 			onRetryConnections={() => void connectionsQuery.refetch()}
 			onRetryRequests={() => void Promise.all([incomingQuery.refetch(), outgoingQuery.refetch()])}
 			onSearchChange={setSearch}
-			onSelect={(selection) => void select(selection)}
-			onViewRequestHistory={() => openRequestHistory()}
+			onSelect={select}
+			onViewRequestHistory={openRequestHistory}
 			organizationName={organizationName}
 			requestError={requestError}
 			requests={requests}
@@ -428,131 +402,23 @@ function ConnectionsPage() {
 			selected={selected}
 		/>
 	);
-	const resolvingRequestedPerson =
-		!!requestedPersonId &&
-		!resolvedSelectedConnection &&
-		!connectionError &&
-		!connectionsQuery.isFetchNextPageError &&
-		(connectionsQuery.isPending ||
-			connectionsQuery.isFetching ||
-			connectionsQuery.hasNextPage ||
-			connectionsQuery.isFetchingNextPage);
-	const requestedPersonLoadFailed =
-		!!requestedPersonId &&
-		!resolvedSelectedConnection &&
-		(!!connectionError || connectionsQuery.isFetchNextPageError);
-	const requestedPersonNotFound =
-		!!requestedPersonId &&
-		!resolvedSelectedConnection &&
-		!connectionError &&
-		!connectionsQuery.isPending &&
-		!connectionsQuery.isFetching &&
-		!connectionsQuery.hasNextPage &&
-		!connectionsQuery.isFetchingNextPage &&
-		!connectionsQuery.isFetchNextPageError;
 
-	const detail =
-		selected?.kind === "agents" ? (
-			<OwnerAgentsDetail
-				agents={ownerAgents}
-				error={ownerAgentsQuery.error}
-				isPending={ownerAgentsQuery.isPending}
-				onBack={() => void select(null, true)}
-				onRetry={() => void ownerAgentsQuery.refetch()}
-			/>
-		) : selectedConnection ? (
-			<PersonDetail
-				chatEligibilityError={selectedEligibilityError}
-				connection={selectedConnection}
-				isChatEligibilityFetching={connectionEligibility.isFetching}
-				isChatEligibilityPending={isSelectedEligibilityPending}
-				key={selectedConnection.peer.id}
-				onBack={() => void select(null, true)}
-				onRemoved={() => void select(null, true)}
-				onRetryChatEligibility={connectionEligibility.refetch}
-				onSourceAgentChange={setSelectedSourceAgentId}
-				ownerAgents={ownerAgents}
-				organizationName={organizationName}
-				sourceAgentId={sourceAgentId}
-				viewerId={viewerId}
-			/>
-		) : selectedRequest ? (
-			<RequestDetail
-				key={selectedRequest.id}
-				onAccepted={() => {
-					if (intendedSelectionKeyRef.current !== `request:${selectedRequest.id}`) return;
-					setSearch("");
-					return select({ kind: "person", id: requestPeer(selectedRequest).id }, true);
-				}}
-				onBack={() => void select(null, true)}
-				onCompleted={() => select(null, true)}
-				onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action, isMobile))}
-				policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
-				request={selectedRequest}
-				viewerId={viewerId}
-			/>
-		) : requestedPersonLoadFailed ? (
-			<Empty className="h-full rounded-none border-none">
-				<EmptyHeader>
-					<EmptyMedia variant="icon">
-						<UsersRoundIcon />
-					</EmptyMedia>
-					<EmptyTitle>Connection could not be loaded</EmptyTitle>
-					<EmptyDescription>
-						Try loading this connection again, or return to the connections list.
-					</EmptyDescription>
-					<div className="flex flex-wrap justify-center gap-2 pt-2">
-						<Button
-							onClick={() =>
-								void (connectionsQuery.isFetchNextPageError
-									? connectionsQuery.fetchNextPage()
-									: connectionsQuery.refetch())
-							}
-						>
-							Try again
-						</Button>
-						<Button onClick={() => void select(null, true)} variant="outline">
-							Back to connections
-						</Button>
-					</div>
-				</EmptyHeader>
-			</Empty>
-		) : resolvingRequestedPerson ? (
-			<div className="flex h-full items-center justify-center">
-				<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
-			</div>
-		) : requestedPersonNotFound ? (
-			<Empty className="h-full rounded-none border-none">
-				<EmptyHeader>
-					<EmptyMedia variant="icon">
-						<UsersRoundIcon />
-					</EmptyMedia>
-					<EmptyTitle>Connection not found</EmptyTitle>
-					<EmptyDescription>
-						This person is not in your connections. Return to the list to choose someone else.
-					</EmptyDescription>
-					<div className="pt-2">
-						<Button onClick={() => void select(null, true)} variant="outline">
-							Back to connections
-						</Button>
-					</div>
-				</EmptyHeader>
-			</Empty>
-		) : (
-			<Empty className="h-full rounded-none border-none">
-				<EmptyHeader>
-					<EmptyMedia variant="icon">
-						<UsersRoundIcon />
-					</EmptyMedia>
-					<EmptyTitle>Select a connection or request</EmptyTitle>
-					<EmptyDescription>
-						Review requests and manage shared agents here. To connect with someone new, use Add contact above the
-						list.
-					</EmptyDescription>
-				</EmptyHeader>
-			</Empty>
-		);
+	const personStatus = requestedPersonStatus(connectionsQuery, requestedPersonId, resolvedSelectedConnection);
+	const resolvingRequestedPerson = personStatus === "loading";
+	const requestedPersonLoadFailed = personStatus === "error";
+	const requestedPersonNotFound = personStatus === "missing";
+
+	const detail = (
+		<ConnectionsDetail
+			controller={controller}
+			requestedPersonLoadFailed={requestedPersonLoadFailed}
+			resolvingRequestedPerson={resolvingRequestedPerson}
+			requestedPersonNotFound={requestedPersonNotFound}
+		/>
+	);
+
 	const mobileLayout = policyDialog ? policyDialog.layout === "mobile" : isMobile;
+
 	const showMobileDetail =
 		!!selected || resolvingRequestedPerson || requestedPersonLoadFailed || requestedPersonNotFound;
 
@@ -576,4 +442,430 @@ function ConnectionsPage() {
 			</div>
 		</div>,
 	);
+}
+
+type PersonSelectionScope = {
+	viewerId: string | null;
+	activeOrganizationId: string | null;
+	queriedSelectedConnection: Connection | null;
+	requestedPersonId: string | undefined;
+};
+
+type RetainedPersonOptions = PersonSelectionScope & { normalizedSearch: string };
+
+function useRetainedPerson(options: RetainedPersonOptions) {
+	const { queriedSelectedConnection, normalizedSearch, requestedPersonId } = options;
+	const [retained, setRetained] = useState<PersonSelectionScope | null>(null);
+
+	if (
+		queriedSelectedConnection &&
+		(!samePersonScope(retained, options) || retained?.queriedSelectedConnection !== queriedSelectedConnection)
+	) {
+		setRetained(options);
+	}
+
+	if (queriedSelectedConnection) return queriedSelectedConnection;
+
+	if (!normalizedSearch || !samePersonScope(retained, options)) return null;
+	const connection = retained?.queriedSelectedConnection;
+
+	return connection && connection.peer.id === requestedPersonId ? connection : null;
+}
+
+function samePersonScope(a: PersonSelectionScope | null, b: PersonSelectionScope) {
+	return a?.viewerId === b.viewerId && a?.activeOrganizationId === b.activeOrganizationId;
+}
+
+function useScopedPersonReset(options: PersonSelectionScope) {
+	const [previous, setPrevious] = useState(options);
+	const sameScope = samePersonScope(previous, options);
+	const previousConnection = previous.queriedSelectedConnection;
+
+	const shouldReset =
+		!sameScope &&
+		!!options.requestedPersonId &&
+		previousConnection?.peer.id === options.requestedPersonId &&
+		!previousConnection.connectionId;
+
+	if (
+		!shouldReset &&
+		(!sameScope || (options.queriedSelectedConnection && previousConnection !== options.queriedSelectedConnection))
+	) {
+		setPrevious(options);
+	}
+
+	return shouldReset;
+}
+
+type RetainedEligibilityOptions = {
+	viewerId: string | null;
+	activeOrganizationId: string | null;
+	sourceAgentId: string | null;
+	resolvedSelectedConnection: Connection | null;
+	queriedSelectedConnection: Connection | null;
+	normalizedSearch: string;
+	eligibility: ReadonlyMap<string, boolean>;
+};
+
+function useRetainedEligibility(options: RetainedEligibilityOptions) {
+	const { resolvedSelectedConnection, queriedSelectedConnection, normalizedSearch, eligibility } = options;
+	const peerId = resolvedSelectedConnection?.peer.id;
+	const scope = JSON.stringify([options.viewerId, options.activeOrganizationId, options.sourceAgentId, peerId]);
+	const [retained, setRetained] = useState<{ scope: string; value: boolean } | null>(null);
+	const value = peerId ? eligibility.get(peerId) : undefined;
+
+	if (options.sourceAgentId && value !== undefined && (retained?.scope !== scope || retained.value !== value)) {
+		setRetained({ scope, value });
+	}
+
+	if (queriedSelectedConnection || !normalizedSearch || !options.sourceAgentId || !peerId) return undefined;
+
+	return retained?.scope === scope ? retained.value : undefined;
+}
+
+function ConnectionsDetail({
+	controller,
+	requestedPersonLoadFailed,
+	resolvingRequestedPerson,
+	requestedPersonNotFound,
+}: {
+	controller: ConnectionsController;
+	requestedPersonLoadFailed: boolean;
+	resolvingRequestedPerson: boolean;
+	requestedPersonNotFound: boolean;
+}) {
+	const {
+		connectionsQuery,
+		select,
+		organizationName,
+		selected,
+		ownerAgents,
+		ownerAgentsQuery,
+		selectedConnection,
+		selectedEligibilityError,
+		connectionEligibility,
+		isSelectedEligibilityPending,
+		setSelectedSourceAgentId,
+		sourceAgentId,
+		viewerId,
+		selectedRequest,
+		policyDialog,
+		setPolicyDialog,
+		isMobile,
+	} = controller;
+
+	const clearSelection = () => select(null, true);
+
+	if (selected?.kind === "agents")
+		return (
+			<OwnerAgentsDetail
+				agents={ownerAgents}
+				error={ownerAgentsQuery.error}
+				isPending={ownerAgentsQuery.isPending}
+				onBack={clearSelection}
+				onRetry={() => void ownerAgentsQuery.refetch()}
+			/>
+		);
+
+	if (selectedConnection)
+		return (
+			<PersonDetail
+				chatEligibilityError={selectedEligibilityError}
+				connection={selectedConnection}
+				isChatEligibilityFetching={connectionEligibility.isFetching}
+				isChatEligibilityPending={isSelectedEligibilityPending}
+				key={selectedConnection.peer.id}
+				onBack={clearSelection}
+				onRemoved={clearSelection}
+				onRetryChatEligibility={connectionEligibility.refetch}
+				onSourceAgentChange={setSelectedSourceAgentId}
+				ownerAgents={ownerAgents}
+				organizationName={organizationName}
+				sourceAgentId={sourceAgentId}
+				viewerId={viewerId}
+			/>
+		);
+
+	if (selectedRequest)
+		return (
+			<RequestDetail
+				key={selectedRequest.id}
+				onAccepted={() => acceptSelectedRequest(controller, selectedRequest)}
+				onBack={clearSelection}
+				onCompleted={clearSelection}
+				onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action, isMobile))}
+				policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
+				request={selectedRequest}
+				viewerId={viewerId}
+			/>
+		);
+
+	if (requestedPersonLoadFailed)
+		return (
+			<Empty className="h-full rounded-none border-none">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<UsersRoundIcon />
+					</EmptyMedia>
+					<EmptyTitle>Connection could not be loaded</EmptyTitle>
+					<EmptyDescription>
+						Try loading this connection again, or return to the connections list.
+					</EmptyDescription>
+					<div className="flex flex-wrap justify-center gap-2 pt-2">
+						<Button
+							onClick={() =>
+								void (connectionsQuery.isFetchNextPageError
+									? connectionsQuery.fetchNextPage()
+									: connectionsQuery.refetch())
+							}
+						>
+							Try again
+						</Button>
+						<Button onClick={clearSelection} variant="outline">
+							Back to connections
+						</Button>
+					</div>
+				</EmptyHeader>
+			</Empty>
+		);
+
+	if (resolvingRequestedPerson)
+		return (
+			<div className="flex h-full items-center justify-center">
+				<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
+			</div>
+		);
+
+	if (requestedPersonNotFound)
+		return (
+			<Empty className="h-full rounded-none border-none">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<UsersRoundIcon />
+					</EmptyMedia>
+					<EmptyTitle>Connection not found</EmptyTitle>
+					<EmptyDescription>
+						This person is not in your connections. Return to the list to choose someone else.
+					</EmptyDescription>
+					<div className="pt-2">
+						<Button onClick={clearSelection} variant="outline">
+							Back to connections
+						</Button>
+					</div>
+				</EmptyHeader>
+			</Empty>
+		);
+
+	return (
+		<Empty className="h-full rounded-none border-none">
+			<EmptyHeader>
+				<EmptyMedia variant="icon">
+					<UsersRoundIcon />
+				</EmptyMedia>
+				<EmptyTitle>Select a connection or request</EmptyTitle>
+				<EmptyDescription>
+					Review requests and manage shared agents here. To connect with someone new, use Add contact above the
+					list.
+				</EmptyDescription>
+			</EmptyHeader>
+		</Empty>
+	);
+}
+
+function selectedChatEligibility({
+	resolvedSelectedConnection,
+	sourceAgentId,
+	retainedEligibility,
+	connectionEligibility,
+}: {
+	resolvedSelectedConnection: Connection | null;
+	sourceAgentId: string | null;
+	retainedEligibility: boolean | undefined;
+	connectionEligibility: ReturnType<typeof useConnectionEligibility>;
+}) {
+	const hasSelectedEligibility =
+		!!resolvedSelectedConnection &&
+		(connectionEligibility.data.has(resolvedSelectedConnection.peer.id) || retainedEligibility !== undefined);
+
+	const selectedEligibilityError =
+		sourceAgentId && resolvedSelectedConnection && !hasSelectedEligibility && connectionEligibility.isError
+			? connectionEligibility.error
+			: null;
+
+	const isSelectedEligibilityPending =
+		!!sourceAgentId &&
+		!!resolvedSelectedConnection &&
+		!hasSelectedEligibility &&
+		!selectedEligibilityError &&
+		(connectionEligibility.isPending || connectionEligibility.isFetching);
+
+	const selectedConnection = resolvedSelectedConnection
+		? {
+				...resolvedSelectedConnection,
+				canStartCrossOwnerChat:
+					connectionEligibility.data.get(resolvedSelectedConnection.peer.id) ?? retainedEligibility ?? false,
+			}
+		: null;
+
+	return { selectedConnection, selectedEligibilityError, isSelectedEligibilityPending };
+}
+
+function resolvedSelection(
+	connection: Connection | null,
+	request: ConnectionRequest | null,
+	view: ConnectionsSearch["view"],
+): ConnectionsSelection | null {
+	if (connection) return { kind: "person", id: connection.peer.id };
+
+	if (request) return { kind: "request", id: request.id };
+
+	return view === "agents" ? { kind: "agents" } : null;
+}
+
+function requestedSelectionKey(
+	requestId: string | undefined,
+	personId: string | undefined,
+	view: ConnectionsSearch["view"],
+) {
+	if (requestId) return `request:${requestId}`;
+
+	if (personId) return `person:${personId}`;
+
+	return view === "agents" ? "agents" : null;
+}
+
+function selectionSearch(selection: ConnectionsSelection | null): ConnectionsSearch {
+	if (!selection) return {};
+
+	if (selection.kind === "agents") return { view: "agents" };
+
+	return selection.kind === "person" ? { person: selection.id } : { request: selection.id };
+}
+
+function requestedPersonStatus(
+	query: ReturnType<typeof useConnections>,
+	personId: string | undefined,
+	selected: Connection | null,
+) {
+	if (!personId || selected) return "none";
+
+	if (query.error || query.isFetchNextPageError) return "error";
+
+	if (query.isPending || query.isFetching || query.hasNextPage || query.isFetchingNextPage) return "loading";
+
+	return "missing";
+}
+
+function useConnectionLists(viewerId: string | null, activeOrganizationId: string | null, query: string) {
+	const ownerAgentsQuery = useOwnedAgents(viewerId ?? undefined);
+	const ownerAgents = ownerAgentsQuery.data ?? [];
+	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query });
+	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+	const incomingQuery = useConnectionRequests("incoming", viewerId ?? undefined, "active");
+	const outgoingQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "active");
+
+	const requests = [
+		...(incomingQuery.data ?? []).filter((request) => request.status === "pending"),
+		...(outgoingQuery.data ?? []).filter(
+			(request) => request.status === "pending" || request.status === "pending_send_approval",
+		),
+	];
+
+	const organizationsQuery = useOrganizations(!!viewerId && !!activeOrganizationId);
+
+	const organizationName =
+		organizationsQuery.data?.find((organization) => organization.id === activeOrganizationId)?.name ?? null;
+
+	return {
+		connectionsQuery,
+		connections,
+		incomingQuery,
+		outgoingQuery,
+		requests,
+		organizationName,
+		ownerAgentsQuery,
+		ownerAgents,
+	};
+}
+
+function useInitialConnectionSelection({
+	viewportReady,
+	connectionsQuery,
+	requestsPending,
+	ownerAgentsQuery,
+	isMobile,
+	requestedPersonId,
+	requestedRequestId,
+	modal,
+	view,
+	requests,
+	connections,
+	intendedSelectionKeyRef,
+	navigate,
+}: {
+	viewportReady: boolean;
+	connectionsQuery: ReturnType<typeof useConnections>;
+	requestsPending: boolean;
+	ownerAgentsQuery: ReturnType<typeof useOwnedAgents>;
+	isMobile: boolean;
+	requestedPersonId: string | undefined;
+	requestedRequestId: string | undefined;
+	modal: ConnectionsSearch["modal"];
+	view: ConnectionsSearch["view"];
+	requests: ConnectionRequest[];
+	connections: Connection[];
+	intendedSelectionKeyRef: RefObject<string | null>;
+	navigate: ReturnType<typeof Route.useNavigate>;
+}) {
+	const hasAutoSelectedRef = useRef(false);
+	useEffect(() => {
+		if (
+			hasAutoSelectedRef.current ||
+			!viewportReady ||
+			connectionsQuery.isPending ||
+			requestsPending ||
+			ownerAgentsQuery.isPending ||
+			isMobile ||
+			requestedPersonId ||
+			requestedRequestId ||
+			modal ||
+			view
+		) {
+			return;
+		}
+
+		hasAutoSelectedRef.current = true;
+		const incoming = requests.find((request) => request.direction === "incoming");
+
+		if (incoming) {
+			intendedSelectionKeyRef.current = `request:${incoming.id}`;
+			void navigate({ search: { request: incoming.id }, replace: true });
+		} else if (connections[0]) {
+			intendedSelectionKeyRef.current = `person:${connections[0].peer.id}`;
+			void navigate({ search: { person: connections[0].peer.id }, replace: true });
+		}
+	});
+}
+
+function acceptSelectedRequest(controller: ConnectionsController, request: ConnectionRequest) {
+	if (controller.intendedSelectionKeyRef.current !== `request:${request.id}`) return;
+	controller.setSearch("");
+
+	return controller.select({ kind: "person", id: requestPeer(request).id }, true);
+}
+
+function connectionDialogActions(navigate: ReturnType<typeof Route.useNavigate>) {
+	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }), replace: true });
+	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
+
+	const openRequestHistory = (tab: ConnectionRequestsTab = "incoming") =>
+		void navigate({ search: (previous) => ({ ...previous, modal: "requests", tab }), replace: true });
+
+	const closeRequestHistory = () =>
+		void navigate({
+			search: (previous) => ({ ...previous, modal: undefined, tab: undefined }),
+			replace: true,
+		});
+
+	return { openAdd, closeAdd, openRequestHistory, closeRequestHistory };
 }

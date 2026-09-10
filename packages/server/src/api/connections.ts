@@ -23,6 +23,7 @@ import connectionRequests from "./connection-requests";
 
 async function canManagePeerPreferences(userId: string, peerUserId: string, activeOrganizationId: string | null) {
 	const [userAId, userBId] = userId < peerUserId ? [userId, peerUserId] : [peerUserId, userId];
+
 	const [directConnection] = await db
 		.select({ id: schema.connection.id })
 		.from(schema.connection)
@@ -30,6 +31,7 @@ async function canManagePeerPreferences(userId: string, peerUserId: string, acti
 		.limit(1);
 
 	if (directConnection) return true;
+
 	if (activeOrganizationId === null) return false;
 
 	const [peerMembership] = await db
@@ -81,15 +83,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { q, page, pageSize, sourceAgentId } = c.req.valid("query");
 
 			const userId = agent?.userId ?? user.id;
+
 			if (agent && sourceAgentId && sourceAgentId !== agent.id) {
 				return c.json({ error: "Source agent not found" }, 404);
 			}
+
 			const sourceAgent = sourceAgentId
 				? await db.query.agentProfile.findFirst({
 						where: { id: { eq: sourceAgentId }, userId: { eq: userId } },
 						columns: { id: true, userId: true, organizationId: true, visibility: true },
 					})
 				: null;
+
 			if (sourceAgentId && !sourceAgent) return c.json({ error: "Source agent not found" }, 404);
 
 			/*
@@ -210,6 +215,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			const hasMore = results.length > pageSize;
 			const connections = results.slice(0, pageSize);
+
 			const visibilityContext = sourceAgent
 				? await loadVisibilityContext([sourceAgent.userId, ...connections.map(({ peer }) => peer.id)])
 				: null;
@@ -249,15 +255,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const user = c.get("user");
 			const activeOrganizationId = c.get("activeOrganizationId");
 			const { sourceAgentId, peerUserIds } = c.req.valid("json");
+
 			const sourceAgent = await db.query.agentProfile.findFirst({
 				where: { id: { eq: sourceAgentId }, userId: { eq: user.id } },
 				columns: { id: true, userId: true, organizationId: true, visibility: true },
 			});
+
 			if (!sourceAgent) return c.json({ error: "Source agent not found" }, 404);
 
 			const direct = alias(schema.connection, "eligibility_direct_connection");
 			const viewerMember = alias(schema.member, "eligibility_viewer_member");
 			const peerMember = alias(schema.member, "eligibility_peer_member");
+
 			const connectedPeerIds = await db
 				.select({ id: schema.user.id })
 				.from(schema.user)
@@ -299,11 +308,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						),
 					),
 				);
+
 			if (connectedPeerIds.length !== peerUserIds.length) {
 				return c.json({ error: "One or more peers are not connected" }, 403);
 			}
 
 			const visibilityContext = await loadVisibilityContext([sourceAgent.userId, ...peerUserIds]);
+
 			return c.json({
 				data: peerUserIds.map((peerUserId) => ({
 					peerUserId,
@@ -401,6 +412,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const encodedPolicy = policy === null || policy === undefined ? policy : toJsonb(policy);
+
 			const values = {
 				userId: user.id,
 				peerUserId,

@@ -9,28 +9,27 @@ export type ChatStore = {
 
 function requireEnv(name: "S2_ACCESS_TOKEN" | "S2_BASIN") {
 	const value = process.env[name];
+
 	if (!value) {
 		throw new Error(`${name} is not configured`);
 	}
+
 	return value;
 }
 
 export function createS2Basin() {
 	const basinEndpoint = process.env.S2_BASIN_ENDPOINT;
 
-	return new S2({
+	const options: ConstructorParameters<typeof S2>[0] = {
 		accessToken: requireEnv("S2_ACCESS_TOKEN"),
 		retry: {
 			appendRetryPolicy: "noSideEffects",
 		},
-		...(basinEndpoint
-			? {
-					endpoints: {
-						basin: basinEndpoint,
-					},
-				}
-			: {}),
-	}).basin(requireEnv("S2_BASIN"));
+	};
+
+	if (basinEndpoint) options.endpoints = { basin: basinEndpoint };
+
+	return new S2(options).basin(requireEnv("S2_BASIN"));
 }
 
 /** Delete every generation belonging to a deleted chat. */
@@ -39,8 +38,8 @@ export async function deleteChatStreams(chatId: string, basin = createS2Basin())
 		await deleteStreamIfPresent(basin, stream.name);
 }
 
-export function isMissingS2Stream(error: unknown) {
-	return error instanceof S2Error && error.status === 404;
+export function isMissingS2Stream(cause: unknown) {
+	return cause instanceof S2Error && cause.status === 404;
 }
 
 async function deleteStreamIfPresent(basin: S2Basin, stream: string) {

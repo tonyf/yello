@@ -114,8 +114,6 @@ body {
   text-transform: uppercase;
 }
 
-
-
 .prose h1,
 .prose h2 {
   font-family: var(--font-display);
@@ -190,6 +188,17 @@ html > body[data-scroll-locked] {
 }
 
 /* Local pressure at y/e and o/dot; the y and l stems stay native text. */
-.yello-wordmark-terminal { display: inline-block; width: 0.66em; height: 1em; vertical-align: -0.26em; }
+.yello-wordmark-terminal {
+  display: inline-block;
+  width: 0.66em;
+  height: 1em;
+  vertical-align: -0.26em;
+}
 
-.yello-wordmark-e { display: inline-block; width: 0.5777em; height: 1em; margin-right: -0.06em; vertical-align: -0.26em; }
+.yello-wordmark-e {
+  display: inline-block;
+  width: 0.5777em;
+  height: 1em;
+  margin-right: -0.06em;
+  vertical-align: -0.26em;
+}

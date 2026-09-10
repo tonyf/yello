@@ -33,10 +33,12 @@ export function ChatList({
 }) {
 	const [search, setSearch] = useState("");
 	const query = search.trim().toLowerCase();
+
 	const filtered = query
 		? chats.filter((chat) =>
 				[chat.agentAId, chat.agentBId].some((agentId) => {
 					const participant = chatParticipant(directory, agentId);
+
 					return (
 						participant.name.toLowerCase().includes(query) ||
 						(participant.handle ?? "").toLowerCase().includes(query)

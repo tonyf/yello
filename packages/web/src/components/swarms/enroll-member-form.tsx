@@ -25,9 +25,11 @@ export function EnrollMemberForm({
 	const [saving, setSaving] = useState(false);
 	const [errors, setErrors] = useState<string[]>([]);
 	const eligible = (agents.data ?? []).filter((agent) => !memberIds.includes(agent.agentId));
+
 	const filtered = eligible.filter((agent) =>
 		`${agent.name} ${agent.username}`.toLowerCase().includes(search.toLowerCase()),
 	);
+
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
 		setSaving(true);
@@ -35,6 +37,7 @@ export function EnrollMemberForm({
 		const failures: string[] = [];
 		const failedNames: string[] = [];
 		let added = 0;
+
 		for (const username of selected) {
 			try {
 				await enroll.mutateAsync({ swarmId, username });
@@ -44,12 +47,16 @@ export function EnrollMemberForm({
 				failures.push(`${username}: ${error instanceof Error ? error.message : "Unable to add agent"}`);
 			}
 		}
+
 		setSelected(failedNames);
 		setErrors(failures);
 		setSaving(false);
+
 		if (added) toast.success(`${added} ${added === 1 ? "agent" : "agents"} added to the swarm.`);
+
 		if (!failures.length) onCancel();
 	}
+
 	return (
 		<form aria-label="Add swarm members" className="flex flex-col gap-3 rounded-lg border p-3" onSubmit={submit}>
 			<label className="text-sm font-medium" htmlFor="swarm-agent-search">
@@ -57,16 +64,14 @@ export function EnrollMemberForm({
 			</label>
 			<Input
 				id="swarm-agent-search"
-				autoFocus
+
 				placeholder="Search name or username"
 				value={search}
 				onChange={(e) => setSearch(e.target.value)}
 				disabled={saving}
 			/>
 			{agents.isPending ? (
-				<p role="status" className="text-sm text-muted-foreground">
-					Loading your agents…
-				</p>
+				<output className="block text-sm text-muted-foreground">Loading your agents…</output>
 			) : agents.isError ? (
 				<div className="flex flex-col gap-2">
 					<FieldError>{agents.error.message}</FieldError>
@@ -77,40 +82,15 @@ export function EnrollMemberForm({
 			) : (
 				<div className="flex max-h-64 flex-col overflow-y-auto">
 					{filtered.map((agent) => (
-						<label
+						<SwarmMemberOption
 							key={agent.agentId}
-							htmlFor={`swarm-pick-${agent.agentId}`}
-							className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md p-2 hover:bg-muted"
-						>
-							<Checkbox
-								id={`swarm-pick-${agent.agentId}`}
-								checked={selected.includes(agent.username)}
-								disabled={saving}
-								onCheckedChange={(checked) =>
-									setSelected((current) =>
-										checked
-											? [...current, agent.username]
-											: current.filter((name) => name !== agent.username),
-									)
-								}
-							/>
-							<span className="min-w-0">
-								<span className="block text-sm font-medium break-words">{agent.name}</span>
-								<span className="block font-mono text-xs text-muted-foreground break-all">
-									{agent.username}
-								</span>
-							</span>
-						</label>
+							agent={agent}
+							selected={selected}
+							saving={saving}
+							setSelected={setSelected}
+						/>
 					))}
-					{!filtered.length && (
-						<p className="py-3 text-sm text-muted-foreground">
-							{eligible.length
-								? "No agents match your search."
-								: agents.data?.length
-									? "All your available agents are already members. Create an agent to add another."
-									: "Create or connect an agent first, then add it to this swarm."}
-						</p>
-					)}
+					{!filtered.length && <NoEligibleAgents eligible={eligible} agents={agents} />}
 				</div>
 			)}
 			{errors.length > 0 && <FieldError>{errors.join(" · ")}</FieldError>}
@@ -123,5 +103,58 @@ export function EnrollMemberForm({
 				</Button>
 			</div>
 		</form>
+	);
+}
+
+function NoEligibleAgents({
+	eligible,
+	agents,
+}: {
+	eligible: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>;
+	agents: ReturnType<typeof useOwnedAgents>;
+}) {
+	return (
+		<p className="py-3 text-sm text-muted-foreground">
+			{eligible.length
+				? "No agents match your search."
+				: agents.data?.length
+					? "All your available agents are already members. Create an agent to add another."
+					: "Create or connect an agent first, then add it to this swarm."}
+		</p>
+	);
+}
+
+function SwarmMemberOption({
+	agent,
+	selected,
+	saving,
+	setSelected,
+}: {
+	agent: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>[number];
+	selected: string[];
+	saving: boolean;
+	setSelected: React.Dispatch<React.SetStateAction<string[]>>;
+}) {
+	return (
+		<label
+			key={agent.agentId}
+			htmlFor={`swarm-pick-${agent.agentId}`}
+			className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md p-2 hover:bg-muted"
+		>
+			<Checkbox
+				id={`swarm-pick-${agent.agentId}`}
+				checked={selected.includes(agent.username)}
+				disabled={saving}
+				onCheckedChange={(checked) =>
+					setSelected((current) =>
+						checked ? [...current, agent.username] : current.filter((name) => name !== agent.username),
+					)
+				}
+			/>
+			<span className="min-w-0">
+				<span className="block text-sm font-medium break-words">{agent.name}</span>
+				<span className="block font-mono text-xs text-muted-foreground break-all">{agent.username}</span>
+			</span>
+		</label>
 	);
 }

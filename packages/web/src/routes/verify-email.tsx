@@ -1,28 +1,30 @@
-import { verificationSignInURL } from "@/lib/auth/verification-redirect";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { z } from "zod";
+import { verificationSignInURL } from "@/lib/auth/verification-redirect";
 
 export const Route = createFileRoute("/verify-email")({
-	validateSearch: (search: Record<string, unknown>) => ({
-		token: (search.token as string) || "",
-		callbackURL: typeof search.callbackURL === "string" ? search.callbackURL : "/auth/sign-in",
+	validateSearch: (search) => ({
+		token: z.string().catch("").parse(search.token),
+		callbackURL: z.string().catch("/auth/sign-in").parse(search.callbackURL),
 	}),
 	component: VerifyEmailPage,
 });
 
 function VerifyEmailPage() {
 	const { token, callbackURL } = Route.useSearch();
+
+	return <VerifyEmailResult key={token} token={token} callbackURL={callbackURL} />;
+}
+
+function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL: string }) {
 	const navigate = useNavigate();
 	const signInURL = verificationSignInURL(callbackURL, window.location.origin);
-	const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
-	const [errorMessage, setErrorMessage] = useState("");
+	const [status, setStatus] = useState<"loading" | "success" | "error">(token ? "loading" : "error");
+	const [errorMessage, setErrorMessage] = useState(token ? "" : "No verification token provided.");
 
 	useEffect(() => {
-		if (!token) {
-			setStatus("error");
-			setErrorMessage("No verification token provided.");
-			return;
-		}
+		if (!token) return;
 
 		const verify = async () => {
 			try {
@@ -72,6 +74,7 @@ function VerifyEmailPage() {
 								strokeLinecap="round"
 								strokeLinejoin="round"
 								className="text-green-600 dark:text-green-400"
+								// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This inline SVG supplies the named status graphic; an img cannot contain its vector paths.
 								role="img"
 							>
 								<title>Success</title>
@@ -79,9 +82,7 @@ function VerifyEmailPage() {
 							</svg>
 						</div>
 						<h1 className="display text-2xl">Email verified</h1>
-						<p className="mt-2 text-muted-foreground">
-							Your email is verified. Taking you to sign in&hellip;
-						</p>
+						<p className="mt-2 text-muted-foreground">Your email is verified. Taking you to sign in&hellip;</p>
 					</>
 				)}
 
@@ -99,6 +100,7 @@ function VerifyEmailPage() {
 								strokeLinecap="round"
 								strokeLinejoin="round"
 								className="text-red-600 dark:text-red-400"
+								// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This inline SVG supplies the named status graphic; an img cannot contain its vector paths.
 								role="img"
 							>
 								<title>Error</title>

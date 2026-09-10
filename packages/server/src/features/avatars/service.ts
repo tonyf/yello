@@ -4,6 +4,7 @@ import { avatarKeyFromUrl, avatarUrlForKey, createAvatarKey, deleteAvatar, store
 
 export async function deleteManagedAvatar(image: string | null | undefined) {
 	const key = avatarKeyFromUrl(image);
+
 	if (!key) return;
 	await deleteAvatar(key).catch((error) => logger.warn("avatar cleanup failed", { key, error: String(error) }));
 }
@@ -20,10 +21,12 @@ export async function replaceAvatar(input: {
 
 	if (!(await input.commit(image, input.previousImage))) {
 		await deleteAvatar(key).catch(() => undefined);
+
 		return null;
 	}
 
 	await deleteManagedAvatar(input.previousImage);
+
 	return image;
 }
 
@@ -33,5 +36,6 @@ export async function removeAvatar(input: {
 }) {
 	if (!(await input.commit(input.previousImage))) return false;
 	await deleteManagedAvatar(input.previousImage);
+
 	return true;
 }

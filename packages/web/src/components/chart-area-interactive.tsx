@@ -120,25 +120,30 @@ const chartConfig = {
 
 export function ChartAreaInteractive() {
 	const isMobile = useIsMobile();
-	const [timeRange, setTimeRange] = React.useState("90d");
+	const [timeRange, setTimeRange] = React.useState(isMobile ? "7d" : "90d");
 
-	React.useEffect(() => {
-		if (isMobile) {
-			setTimeRange("7d");
-		}
-	}, [isMobile]);
+	const [previousIsMobile, setPreviousIsMobile] = React.useState(isMobile);
+
+	if (previousIsMobile !== isMobile) {
+		setPreviousIsMobile(isMobile);
+
+		if (isMobile) setTimeRange("7d");
+	}
 
 	const filteredData = chartData.filter((item) => {
 		const date = new Date(item.date);
 		const referenceDate = new Date("2024-06-30");
 		let daysToSubtract = 90;
+
 		if (timeRange === "30d") {
 			daysToSubtract = 30;
 		} else if (timeRange === "7d") {
 			daysToSubtract = 7;
 		}
+
 		const startDate = new Date(referenceDate);
 		startDate.setDate(startDate.getDate() - daysToSubtract);
+
 		return date >= startDate;
 	});
 
@@ -206,6 +211,7 @@ export function ChartAreaInteractive() {
 							minTickGap={32}
 							tickFormatter={(value) => {
 								const date = new Date(value);
+
 								return date.toLocaleDateString("en-US", {
 									month: "short",
 									day: "numeric",

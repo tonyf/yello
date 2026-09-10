@@ -1,0 +1,185 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y"],
+	"categories": {
+		"correctness": "error"
+	},
+	"rules": {
+		"typescript/no-explicit-any": "warn",
+		"typescript/no-non-null-assertion": "warn",
+		"react/exhaustive-deps": "warn",
+		"react/rules-of-hooks": "error",
+		"react/no-array-index-key": "warn",
+		"jsx-a11y/prefer-tag-over-role": "warn",
+		"jsx-a11y/click-events-have-key-events": "warn",
+		"unicorn/no-document-cookie": "warn",
+		"react/refs": "warn",
+		"react/set-state-in-effect": "warn",
+		"react/incompatible-library": "warn",
+		"react/preserve-manual-memoization": "warn",
+		"jsx-a11y/no-autofocus": "warn",
+		"jsx-a11y/anchor-has-content": "warn",
+		"jsx-a11y/no-noninteractive-element-interactions": "warn",
+		"complexity/complexity": [
+			"warn",
+			{
+				"cognitive": 15,
+				"cyclomatic": 20,
+				"minLines": 0,
+				"enableExtraction": false
+			}
+		],
+		"anti-slop/no-array-filter-map": "warn",
+		"anti-slop/no-reduce-accumulator-copy": "warn",
+		"anti-slop/no-chained-type-assertions": "warn",
+		"anti-slop/no-conditional-empty-object-spread": "warn",
+		"anti-slop/no-known-value-widening": "warn",
+		"anti-slop/no-module-mocking": "warn",
+		"anti-slop/no-object-parameters": "warn",
+		"anti-slop/no-reflect-apply": "warn",
+		"anti-slop/no-reflect-get": "warn",
+		"anti-slop/no-runtime-typeof": "warn",
+		"anti-slop/no-unsafe-dictionary-type": "warn",
+		"anti-slop/no-shape-in-symbol-names": "warn",
+		"anti-slop/no-unknown-parameters": "warn",
+		"anti-slop/no-unknown-returns": "warn",
+		"anti-slop/no-unknown-type-aliases": "warn",
+		"anti-slop/no-widen-then-assert": "warn",
+		"anti-slop/require-readable-spacing": "warn",
+		"anti-slop/require-safety-comment-for-type-assertion": "warn",
+		"oxc/no-accumulating-spread": "warn"
+	},
+	"ignorePatterns": [
+		"**/node_modules/**",
+		"**/dist/**",
+		"**/build/**",
+		"**/.source/**",
+		"**/.react-router/**",
+		"**/coverage/**",
+		"**/routeTree.gen.ts",
+		"**/cn-tables.ts",
+		".agents/**",
+		".claude/**",
+		".github/skills/**",
+		"patches/**",
+		"skills-lock.json",
+		"tools/oxlint/anti-slop/**",
+		".codex/**",
+		".cursor/**",
+		".github/hooks/**"
+	],
+	"overrides": [
+		{
+			"files": ["packages/docs/**"],
+			"rules": {
+				"eslint/no-empty-pattern": "off",
+				"complexity/complexity": "off"
+			}
+		},
+		{
+			"files": ["packages/web/**"],
+			"rules": {
+				"react/no-danger": "off"
+			}
+		},
+		{
+			"files": ["packages/cli/**"],
+			"rules": {
+				"complexity/complexity": [
+					"error",
+					{
+						"cognitive": 15,
+						"cyclomatic": 20,
+						"minLines": 0,
+						"enableExtraction": false
+					}
+				]
+			}
+		},
+		{
+			"files": ["packages/server/**", "packages/web/**"],
+			"rules": {
+				"typescript/no-explicit-any": "error",
+				"typescript/no-non-null-assertion": "error",
+				"react/exhaustive-deps": "error",
+				"react/no-array-index-key": "error",
+				"jsx-a11y/prefer-tag-over-role": "error",
+				"jsx-a11y/click-events-have-key-events": "error",
+				"unicorn/no-document-cookie": "error",
+				"react/refs": "error",
+				"react/set-state-in-effect": "error",
+				"react/incompatible-library": "error",
+				"react/preserve-manual-memoization": "error",
+				"jsx-a11y/no-autofocus": "error",
+				"jsx-a11y/anchor-has-content": "error",
+				"jsx-a11y/no-noninteractive-element-interactions": "error",
+				"complexity/complexity": [
+					"error",
+					{
+						"cognitive": 15,
+						"cyclomatic": 20,
+						"minLines": 0,
+						"enableExtraction": false
+					}
+				],
+				"anti-slop/no-array-filter-map": "error",
+				"anti-slop/no-reduce-accumulator-copy": "error",
+				"anti-slop/no-chained-type-assertions": "error",
+				"anti-slop/no-conditional-empty-object-spread": "error",
+				"anti-slop/no-known-value-widening": "error",
+				"anti-slop/no-module-mocking": "error",
+				"anti-slop/no-object-parameters": "error",
+				"anti-slop/no-reflect-apply": "error",
+				"anti-slop/no-reflect-get": "error",
+				"anti-slop/no-runtime-typeof": "error",
+				"anti-slop/no-unsafe-dictionary-type": "error",
+				"anti-slop/no-shape-in-symbol-names": "error",
+				"anti-slop/no-unknown-parameters": "error",
+				"anti-slop/no-unknown-returns": "error",
+				"anti-slop/no-unknown-type-aliases": "error",
+				"anti-slop/no-widen-then-assert": "error",
+				"anti-slop/require-readable-spacing": "error",
+				"anti-slop/require-safety-comment-for-type-assertion": "error",
+				"oxc/no-accumulating-spread": "error"
+			}
+		},
+		{
+			"files": [
+				"packages/server/**/*.test.{ts,tsx,js,jsx}",
+				"packages/server/**/*.spec.{ts,tsx,js,jsx}",
+				"packages/web/**/*.test.{ts,tsx,js,jsx}",
+				"packages/web/**/*.spec.{ts,tsx,js,jsx}"
+			],
+			"rules": {
+				"typescript/no-explicit-any": "off",
+				"typescript/no-non-null-assertion": "off",
+				"complexity/complexity": "off",
+				"anti-slop/no-array-filter-map": "off",
+				"anti-slop/no-reduce-accumulator-copy": "off",
+				"anti-slop/no-chained-type-assertions": "off",
+				"anti-slop/no-conditional-empty-object-spread": "off",
+				"anti-slop/no-known-value-widening": "off",
+				"anti-slop/no-module-mocking": "off",
+				"anti-slop/no-object-parameters": "off",
+				"anti-slop/no-reflect-apply": "off",
+				"anti-slop/no-reflect-get": "off",
+				"anti-slop/no-runtime-typeof": "off",
+				"anti-slop/no-unsafe-dictionary-type": "off",
+				"anti-slop/no-shape-in-symbol-names": "off",
+				"anti-slop/no-unknown-parameters": "off",
+				"anti-slop/no-unknown-returns": "off",
+				"anti-slop/no-unknown-type-aliases": "off",
+				"anti-slop/no-widen-then-assert": "off",
+				"anti-slop/require-safety-comment-for-type-assertion": "off",
+				"oxc/no-accumulating-spread": "off"
+			}
+		}
+	],
+	"jsPlugins": [
+		"oxlint-plugin-complexity",
+		{
+			"name": "anti-slop",
+			"specifier": "./tools/oxlint/anti-slop/index.ts"
+		}
+	]
+}

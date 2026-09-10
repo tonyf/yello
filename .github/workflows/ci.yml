@@ -56,8 +56,8 @@ jobs:
 
       - uses: ./.github/actions/setup-bun
 
-      - name: Lint
-        run: bun run lint
+      - name: Lint and check formatting
+        run: bun run check
 
       - name: Test publishing and CI installer scripts
         run: |

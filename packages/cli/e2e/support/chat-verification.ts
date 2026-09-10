@@ -37,16 +37,21 @@ export async function firstSseMessage(response: Response): Promise<{ seqNum: num
 			while (boundary >= 0) {
 				const frame = pending.slice(0, boundary).split("\n");
 				pending = pending.slice(boundary + 2);
-				const data = frame
-					.filter((line) => line.startsWith("data: "))
-					.map((line) => line.slice(6))
-					.join("\n");
-				const id = frame.find((line) => line.startsWith("id: "))?.slice(4);
-				if (data && id !== undefined) return { seqNum: Number(id), message: JSON.parse(data) };
+				const message = parseSseMessage(frame);
+				if (message) return message;
 				boundary = pending.indexOf("\n\n");
 			}
 		}
 	} finally {
 		await reader.cancel().catch(() => {});
 	}
+}
+
+function parseSseMessage(frame: string[]): { seqNum: number; message: unknown } | undefined {
+	const data = frame
+		.filter((line) => line.startsWith("data: "))
+		.map((line) => line.slice(6))
+		.join("\n");
+	const id = frame.find((line) => line.startsWith("id: "))?.slice(4);
+	if (data && id !== undefined) return { seqNum: Number(id), message: JSON.parse(data) };
 }

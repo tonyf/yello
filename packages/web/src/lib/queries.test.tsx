@@ -33,10 +33,12 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+
 vi.stubGlobal("fetch", fetchMock);
 
 function wrapper({ children }: { children: ReactNode }) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 	return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
@@ -61,17 +63,21 @@ afterEach(() => {
 describe("current API queries", () => {
 	test("billing usage is isolated by viewer and scope, and rejects a response from the wrong customer", async () => {
 		const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 		const body = {
 			configured: true,
 			available: true,
 			customerId: "viewer-1",
 			publicAgents: { used: 1, limit: 1, unlimited: false },
 		};
+
 		fetchMock.mockResolvedValue(jsonResponse(body));
+
 		const { result, rerender } = renderHook(({ organizationId }) => useBillingStatus("viewer-1", organizationId), {
 			wrapper: wrapperFor(qc),
 			initialProps: { organizationId: null as string | null },
 		});
+
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/billing/status");
 		expect(result.current.data?.publicAgents.used).toBe(1);
@@ -155,6 +161,7 @@ describe("current API queries", () => {
 		fetchMock.mockImplementation(async (input) =>
 			jsonResponse(String(input).endsWith("/policies/sender") ? { policy: null, modes: {} } : { data: [] }),
 		);
+
 		const { result } = renderHook(
 			() => ({
 				policy: useChatPolicy("chat", "sender"),
@@ -163,7 +170,9 @@ describe("current API queries", () => {
 			}),
 			{ wrapper },
 		);
+
 		await waitFor(() => expect(Object.values(result.current).every((query) => query.isSuccess)).toBe(true));
+
 		for (const path of ["policies/sender", "permission-requests", "grants"]) {
 			expect(fetchMock).toHaveBeenCalledWith(
 				`/api/chats/chat/${path}`,
@@ -206,6 +215,7 @@ describe("current API queries", () => {
 			}),
 		);
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 		const { result } = renderHook(() => useOwnedAgents("viewer-1"), {
 			wrapper: wrapperFor(queryClient),
 		});
@@ -223,6 +233,7 @@ describe("current API queries", () => {
 			.mockResolvedValueOnce(jsonResponse({ agents: [{ agentId: "agent-a" }] }))
 			.mockResolvedValueOnce(jsonResponse({ agents: [{ agentId: "agent-b" }] }));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 		const { result, rerender } = renderHook(({ viewerId }) => useOwnedAgents(viewerId), {
 			initialProps: { viewerId: "viewer-a" },
 			wrapper: wrapperFor(queryClient),
@@ -387,9 +398,11 @@ describe("current API queries", () => {
 
 	test("keeps existing connections visible while a normalized search loads", async () => {
 		let resolveSearch: (response: Response) => void = () => undefined;
+
 		const searchResponse = new Promise<Response>((resolve) => {
 			resolveSearch = resolve;
 		});
+
 		fetchMock
 			.mockResolvedValueOnce(
 				jsonResponse({
@@ -398,6 +411,7 @@ describe("current API queries", () => {
 				}),
 			)
 			.mockReturnValueOnce(searchResponse);
+
 		const { result, rerender } = renderHook(({ query }) => useConnections({ viewerId: "viewer-1", query }), {
 			initialProps: { query: "" },
 			wrapper,
@@ -436,6 +450,7 @@ describe("current API queries", () => {
 				}),
 			)
 			.mockReturnValueOnce(new Promise<Response>(() => undefined));
+
 		const { result, rerender } = renderHook(
 			({ activeOrganizationId }) => useConnections({ activeOrganizationId, viewerId: "viewer-1", query: "" }),
 			{ initialProps: { activeOrganizationId: "org-a" }, wrapper },
@@ -457,6 +472,7 @@ describe("current API queries", () => {
 				}),
 			)
 			.mockReturnValueOnce(new Promise<Response>(() => undefined));
+
 		const { result, rerender } = renderHook(
 			({ viewerId }) => useConnections({ activeOrganizationId: null, viewerId, query: "" }),
 			{ initialProps: { viewerId: "viewer-a" }, wrapper },
@@ -480,6 +496,7 @@ describe("current API queries", () => {
 				},
 			}),
 		);
+
 		const { result } = renderHook(() => useConnectionRequestTarget({ username: "  ALICE  ", viewerId: "viewer-1" }), {
 			wrapper,
 		});
@@ -511,6 +528,7 @@ describe("relationship cache invalidation", () => {
 		queryClient.setQueryData(firstPolicyKey, { pii: {}, topics: [] });
 		queryClient.setQueryData(secondPolicyKey, { pii: {}, topics: [] });
 		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+
 		const { result } = renderHook(() => useUpdateConnectionPreference({ peerUserId, viewerId }), {
 			wrapper: wrapperFor(queryClient),
 		});
@@ -533,6 +551,7 @@ describe("relationship cache invalidation", () => {
 		invalidateQueries.mockImplementation(async (filters) => {
 			acceptOrder.push(filters?.queryKey?.join("/") ?? "");
 		});
+
 		const { result } = renderHook(
 			() => ({
 				accept: useAcceptConnectionRequest({
@@ -582,6 +601,7 @@ describe("relationship cache invalidation", () => {
 		fetchMock.mockImplementation(async (input) =>
 			jsonResponse(String(input).includes("/policies/") ? { policy: null, modes: {} } : { data: [] }),
 		);
+
 		const { result, unmount } = renderHook(
 			() => ({
 				grants: useChatGrants("lost"),
@@ -590,6 +610,7 @@ describe("relationship cache invalidation", () => {
 			}),
 			{ wrapper: wrapperFor(qc) },
 		);
+
 		await waitFor(() => expect(Object.values(result.current).every((q) => q.isSuccess)).toBe(true));
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 		fetchMock.mockImplementation(async () => jsonResponse({ error: "Chat unavailable" }, 404));

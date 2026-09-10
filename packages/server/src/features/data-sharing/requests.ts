@@ -40,12 +40,23 @@ export const permissionRequestSelection = {
 
 export async function resetPermissionRequest(requestId: string, context?: string | null, tx?: DbTransaction) {
 	const expiresAt = new Date(Date.now() + PERMISSION_REQUEST_TTL_MS);
+
+	const update: Partial<typeof schema.chatPermissionRequest.$inferInsert> = {
+		approvedAt: null,
+		deniedAt: null,
+		expiresAt,
+	};
+
+	if (context !== undefined) update.context = context;
+
 	const [row] = await (tx ?? db)
 		.update(schema.chatPermissionRequest)
-		.set({ approvedAt: null, deniedAt: null, expiresAt, ...(context !== undefined ? { context } : {}) })
+		.set(update)
 		.where(eq(schema.chatPermissionRequest.id, requestId))
 		.returning();
+
 	if (!row) throw new Error("Permission request disappeared before it could be reset");
+
 	return row;
 }
 

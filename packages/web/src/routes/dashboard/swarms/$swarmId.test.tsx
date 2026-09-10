@@ -44,6 +44,7 @@ vi.mock("@/components/swarms/swarm-board", () => ({
 		<div>Shared board{conversations}</div>
 	),
 }));
+
 vi.mock("@/components/swarms/swarm-invitations", () => ({ InviteToSwarm: () => <div>Invite a contact's agent</div> }));
 
 vi.mock("sonner", () => ({
@@ -103,6 +104,7 @@ vi.mock("@/lib/queries", () => ({
 vi.mock("@/lib/presence", () => ({
 	usePresenceSnapshots: () => ({ data: { available: false, snapshots: [] }, isError: false }),
 }));
+
 const SwarmDetailPage = Route.options.component as ComponentType;
 
 async function openRemovalConfirmation() {
@@ -111,6 +113,7 @@ async function openRemovalConfirmation() {
 	await userEvent.click(screen.getByRole("button", { name: "Actions for tony/parser-x9q2" }));
 	await userEvent.click(screen.getByRole("menuitem", { name: "Remove Parser" }));
 	expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
 	return view;
 }
 

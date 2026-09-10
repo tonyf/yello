@@ -240,27 +240,27 @@ test("classifyTurnStart uses numeric codes and typed write evidence, never arbit
 	).toMatchObject({ kind: "rejected" });
 });
 
-test.each([
-	"thread/archived",
-	"thread/closed",
-] as const)("%s ignores other threads and exposes the current thread's end", async (method) => {
-	const server = fakeCodexServer();
-	const ended = Promise.withResolvers<string>();
-	const adapter = CodexAdapter.forSocket("one", server.path, (reason) => ended.resolve(reason));
-	try {
-		await adapter.ready();
-		server.notify(method, { threadId: "other" });
-		await Bun.sleep(5);
-		expect(adapter.ended).toBeUndefined();
-		server.notify(method, { threadId: "one" });
-		expect(await ended.promise).toBe(method);
-		expect(adapter.ended).toBe(method);
-		await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_thread_unavailable" });
-	} finally {
-		await adapter.close();
-		server.close();
-	}
-});
+test.each(["thread/archived", "thread/closed"] as const)(
+	"%s ignores other threads and exposes the current thread's end",
+	async (method) => {
+		const server = fakeCodexServer();
+		const ended = Promise.withResolvers<string>();
+		const adapter = CodexAdapter.forSocket("one", server.path, (reason) => ended.resolve(reason));
+		try {
+			await adapter.ready();
+			server.notify(method, { threadId: "other" });
+			await Bun.sleep(5);
+			expect(adapter.ended).toBeUndefined();
+			server.notify(method, { threadId: "one" });
+			expect(await ended.promise).toBe(method);
+			expect(adapter.ended).toBe(method);
+			await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_thread_unavailable" });
+		} finally {
+			await adapter.close();
+			server.close();
+		}
+	},
+);
 
 test("cancellation during a readiness read rejects definitively without writing turn/start", async () => {
 	const server = fakeCodexServer();

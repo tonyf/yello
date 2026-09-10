@@ -10,14 +10,17 @@ const mocks = vi.hoisted(() => ({
 	remove: vi.fn(),
 	agents: [] as EditableAgent[],
 }));
+
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => () => ({ useParams: () => ({ agentId: "agent-1" }) }),
 	useNavigate: () => mocks.navigate,
 	Link: ({ children, to }: { children: React.ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
+
 vi.mock("@/lib/auth-client", () => ({
 	authClient: { useSession: () => ({ data: { user: { id: "viewer", username: "alice" } }, isPending: false }) },
 }));
+
 vi.mock("@/lib/queries", () => ({
 	useOwnedAgents: () => ({ data: mocks.agents, isPending: false, isError: false }),
 	useChats: () => ({ data: [], isPending: false, isError: false }),

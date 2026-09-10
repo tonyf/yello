@@ -8,11 +8,16 @@ vi.mock("@server/db", async () => {
 	const { drizzle } = await import("drizzle-orm/pglite");
 	const { relations } = await import("@server/db/relations");
 	const client = new PGlite();
+
 	return { db: drizzle({ client, relations }), dbPool: client };
 });
+
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+
 vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
+
 vi.mock("@server/features/data-sharing/events", () => ({ appendDataSharingEvent: vi.fn() }));
+
 vi.mock("@server/features/agents/visibility-context", () => ({
 	canAgentsInteractWithRelationships: vi.fn().mockResolvedValue(false),
 }));
@@ -21,10 +26,15 @@ import { dbPool } from "@server/db";
 import permissions from "./permissions";
 
 const client = dbPool as unknown as PGlite;
+
 const chatId = "78fb6147-3053-4778-b338-9d2f677a42b7";
+
 const ownerId = "10000000-0000-4000-8000-000000000001";
+
 const strangerId = "10000000-0000-4000-8000-000000000002";
+
 const senderId = "20000000-0000-4000-8000-000000000001";
+
 const recipientId = "20000000-0000-4000-8000-000000000002";
 
 function request(path: string, userId: string | null = ownerId, requestedChatId = chatId) {
@@ -66,33 +76,31 @@ describe("sharing permission reads for retained agent profiles", () => {
 			INSERT INTO chat VALUES ('${strangerId}', '${strangerId}', '${recipientId}');
 			DELETE FROM agent_profile WHERE id = '${strangerId}';
 		`);
+
 		for (const path of [`policies/${recipientId}`, "permission-requests", "grants"]) {
 			expect((await request(path, ownerId, strangerId)).status).toBe(404);
 		}
 	});
-	it.each([
-		`policies/${senderId}`,
-		"permission-requests",
-		"grants",
-	])("returns 404 for %s on a missing chat", async (path) =>
-		expect((await request(path, ownerId, strangerId)).status).toBe(404));
+	it.each([`policies/${senderId}`, "permission-requests", "grants"])(
+		"returns 404 for %s on a missing chat",
+		async (path) => expect((await request(path, ownerId, strangerId)).status).toBe(404),
+	);
 	it("does not let an owner read a policy for an unrelated agent", async () => {
 		expect((await request(`policies/${strangerId}`)).status).toBe(404);
 	});
-	it.each([
-		`policies/${senderId}`,
-		"permission-requests",
-		"grants",
-	])("lets the human owner read %s without an active runtime", async (path) => {
-		const response = await request(path);
-		expect(await response.json()).not.toHaveProperty("error");
-		expect(response.status).toBe(200);
-	});
-	it.each([
-		`policies/${senderId}`,
-		"permission-requests",
-		"grants",
-	])("denies another human access to %s", async (path) => expect((await request(path, strangerId)).status).toBe(404));
+	it.each([`policies/${senderId}`, "permission-requests", "grants"])(
+		"lets the human owner read %s without an active runtime",
+		async (path) => {
+			const response = await request(path);
+			expect(await response.json()).not.toHaveProperty("error");
+			expect(response.status).toBe(200);
+		},
+	);
+	it.each([`policies/${senderId}`, "permission-requests", "grants"])(
+		"denies another human access to %s",
+		async (path) => expect((await request(path, strangerId)).status).toBe(404),
+	);
 	it.each([`policies/${senderId}`, "permission-requests", "grants"])("requires authentication for %s", async (path) =>
-		expect((await request(path, null)).status).toBe(401));
+		expect((await request(path, null)).status).toBe(401),
+	);
 });

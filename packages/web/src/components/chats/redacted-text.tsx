@@ -19,7 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  */
 
 /** Friendly names for the rampart labels the guard can mint. Unknown labels are not chipped. */
-const DEVICE_TOKEN_LABELS: Record<string, string> = {
+const DEVICE_TOKEN_LABELS = {
 	SSN: "SSN",
 	CREDIT_CARD: "Card",
 	IP_ADDRESS: "IP address",
@@ -43,7 +43,7 @@ const DEVICE_TOKEN_LABELS: Record<string, string> = {
 };
 
 /** Friendly names for the server sanitizer's `[redacted …]` markers. */
-const SERVER_TOKEN_LABELS: Record<string, string> = {
+const SERVER_TOKEN_LABELS = {
 	email: "Email",
 	phone: "Phone",
 	ssn: "SSN",
@@ -58,7 +58,7 @@ const SERVER_TOKEN_LABELS: Record<string, string> = {
 };
 
 /** Friendly names for granted PII reveal categories. */
-const GRANT_CATEGORY_LABELS: Record<string, string> = {
+const GRANT_CATEGORY_LABELS = {
 	email: "Email",
 	phone: "Phone",
 	ssn: "SSN",
@@ -100,12 +100,15 @@ export type RedactedSegment =
 export function parseRedactedSegments(text: string): RedactedSegment[] {
 	const matches = [...text.matchAll(TOKEN_PATTERN)].filter((m) => {
 		const deviceLabel = m[1];
+
 		return deviceLabel === undefined || deviceLabel in DEVICE_TOKEN_LABELS;
 	});
+
 	if (matches.length === 0) return [{ kind: "text", text }];
 
 	// Surface entity numbers only for labels where they disambiguate (2+ distinct entities).
 	const entityNumbers = new Map<string, Set<string>>();
+
 	for (const m of matches) {
 		if (m[1] === undefined || m[2] === undefined) continue;
 		const seen = entityNumbers.get(m[1]) ?? new Set<string>();
@@ -115,42 +118,25 @@ export function parseRedactedSegments(text: string): RedactedSegment[] {
 
 	const segments: RedactedSegment[] = [];
 	let cursor = 0;
+
 	for (const m of matches) {
 		const start = m.index;
+
 		if (start > cursor) segments.push({ kind: "text", text: text.slice(cursor, start) });
-		const [raw, deviceLabel, entity, serverCategory, grantId] = m;
-		if (deviceLabel !== undefined && entity !== undefined) {
-			const numbered = (entityNumbers.get(deviceLabel)?.size ?? 0) > 1;
-			segments.push({
-				kind: "token",
-				label: DEVICE_TOKEN_LABELS[deviceLabel] ?? deviceLabel,
-				index: numbered ? Number(entity) : null,
-				origin: "device",
-				raw,
-			});
-		} else if (serverCategory !== undefined) {
-			segments.push({
-				kind: "token",
-				label: SERVER_TOKEN_LABELS[serverCategory] ?? serverCategory,
-				index: null,
-				origin: "server",
-				raw,
-			});
-		} else if (grantId !== undefined) {
-			segments.push({
-				kind: "token",
-				origin: "grant",
-				grantId,
-				raw,
-			});
-		}
-		cursor = start + raw.length;
+		const token = redactionToken(m, entityNumbers);
+
+		if (token) segments.push(token);
+
+		cursor = start + m[0].length;
 	}
+
 	if (cursor < text.length) segments.push({ kind: "text", text: text.slice(cursor) });
+
 	return segments;
 }
 
 type RedactionTokenSegment = Extract<RedactedSegment, { kind: "token"; origin: "device" | "server" }>;
+
 type GrantTokenSegment = Extract<RedactedSegment, { kind: "token"; origin: "grant" }>;
 
 function RedactionChip({ segment }: { segment: RedactionTokenSegment }) {
@@ -190,13 +176,15 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 	const reveals = useChatReveals();
 	const reveal = reveals.byId.get(segment.grantId);
 	const isPendingReveal = reveal !== undefined && reveal.value === null && !reveal.revoked;
+
 	const shouldReportUnknown =
 		reveals.status === "ready" &&
 		((reveal === undefined && !reveals.missingIds.has(segment.grantId)) || isPendingReveal);
 
+	const { reportUnknownGrantId } = reveals;
 	useEffect(() => {
-		if (shouldReportUnknown) reveals.reportUnknownGrantId(segment.grantId);
-	}, [segment.grantId, shouldReportUnknown, reveals.reportUnknownGrantId]);
+		if (shouldReportUnknown) reportUnknownGrantId(segment.grantId);
+	}, [segment.grantId, shouldReportUnknown, reportUnknownGrantId]);
 
 	if (reveals.status === "loading") {
 		return <SharedInfoChip />;
@@ -219,6 +207,7 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 	if (isPendingReveal || shouldReportUnknown) return <SharedInfoChip />;
 
 	const label = reveal?.revoked ? `${GRANT_CATEGORY_LABELS[reveal.category] ?? "Value"} revoked` : "Revoked";
+
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -234,24 +223,63 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 
 function TokenChip({ segment }: { segment: Extract<RedactedSegment, { kind: "token" }> }) {
 	if (segment.origin === "grant") return <GrantChip segment={segment} />;
+
 	return <RedactionChip segment={segment} />;
 }
 
 /** Message text with redaction tokens rendered as chips. Plain text passes through untouched. */
 export function RedactedText({ text }: { text: string }) {
 	const segments = useMemo(() => parseRedactedSegments(text), [text]);
+
 	if (segments.length === 1 && segments[0]?.kind === "text") return <>{text}</>;
+
 	return (
 		<>
 			{segments.map((segment, i) =>
 				segment.kind === "text" ? (
-					// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and re-parsed wholesale on text change
+					// oxlint-disable-next-line react/no-array-index-key -- segments are positional and re-parsed wholesale on text change
 					<Fragment key={i}>{segment.text}</Fragment>
 				) : (
-					// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and re-parsed wholesale on text change
+					// oxlint-disable-next-line react/no-array-index-key -- segments are positional and re-parsed wholesale on text change
 					<TokenChip key={i} segment={segment} />
 				),
 			)}
 		</>
 	);
+}
+
+function redactionToken(
+	match: RegExpMatchArray,
+	entityNumbers: ReadonlyMap<string, ReadonlySet<string>>,
+): RedactedSegment | null {
+	const [raw, deviceLabel, entity, serverCategory, grantId] = match;
+
+	if (deviceLabel !== undefined && entity !== undefined) {
+		const numbered = (entityNumbers.get(deviceLabel)?.size ?? 0) > 1;
+
+		return {
+			kind: "token",
+			label: Object.entries(DEVICE_TOKEN_LABELS).find(([key]) => key === deviceLabel)?.[1] ?? deviceLabel,
+			index: numbered ? Number(entity) : null,
+			origin: "device",
+			raw,
+		};
+	} else if (serverCategory !== undefined) {
+		return {
+			kind: "token",
+			label: Object.entries(SERVER_TOKEN_LABELS).find(([key]) => key === serverCategory)?.[1] ?? serverCategory,
+			index: null,
+			origin: "server",
+			raw,
+		};
+	} else if (grantId !== undefined) {
+		return {
+			kind: "token",
+			origin: "grant",
+			grantId,
+			raw,
+		};
+	}
+
+	return null;
 }

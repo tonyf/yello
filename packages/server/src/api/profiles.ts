@@ -46,6 +46,7 @@ type VisibleAgentRow = {
 
 function publicAgent(agent: VisibleAgentRow, includeLastActive: boolean) {
 	const { userId: _userId, ...publicFields } = agent;
+
 	return {
 		...publicFields,
 		lastActiveAt: includeLastActive ? publicFields.lastActiveAt : null,
@@ -121,7 +122,9 @@ const app = new Hono<{
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
 				.where(and(eq(schema.agentProfile.userId, owner.id), liveAgentProfileCondition()))
 				.orderBy(schema.agentProfile.createdAt);
+
 			const visibilityContext = await loadVisibilityContext([viewer.id, owner.id]);
+
 			const agents = candidates
 				.filter((agent) => canViewResource(visibilityContext, viewer.id, agent))
 				.map((agent) => publicAgent(agent, viewer.id === owner.id));
@@ -204,6 +207,7 @@ const app = new Hono<{
 			}
 
 			const visibilityContext = await loadVisibilityContext([viewer.id, owner.id]);
+
 			if (!canViewResource(visibilityContext, viewer.id, target)) {
 				return c.json({ error: "Agent not found" }, 404);
 			}

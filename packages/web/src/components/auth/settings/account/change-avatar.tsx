@@ -27,6 +27,7 @@ import { cropImageToAvatar } from "@/lib/avatar-crop";
 import { cn } from "@/lib/utils";
 
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+
 const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export type ChangeAvatarProps = { className?: string };
@@ -56,32 +57,42 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
 	function closeEditor() {
 		setSourceUrl(null);
 		setCrop(undefined);
+
 		if (fileInputRef.current) fileInputRef.current.value = "";
 	}
 
 	function selectFile(file: File | undefined) {
 		if (!file) return;
+
 		if (!ACCEPTED_TYPES.has(file.type)) {
 			toast.error("Choose a JPEG, PNG, or WebP image");
+
 			return;
 		}
+
 		if (file.size > MAX_SOURCE_BYTES) {
 			toast.error("Choose an image smaller than 10 MB");
+
 			return;
 		}
+
 		setSourceUrl(URL.createObjectURL(file));
 	}
 
 	async function saveCrop() {
 		const element = imageRef.current;
+
 		if (!element || !crop?.width || !crop.height) return;
 		setIsUploading(true);
+
 		try {
 			const pixels = convertToPixelCrop(crop, element.width, element.height);
 			const blob = await cropImageToAvatar(element, pixels);
+
 			const { error } = await authClient.avatar.upload({
 				image: new File([blob], "avatar.webp", { type: "image/webp" }),
 			});
+
 			if (error) throw new Error(error.message ?? "Failed to update profile image");
 			closeEditor();
 			toast.success(localization.settings.avatarChangedSuccess);
@@ -94,8 +105,10 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
 
 	async function handleDelete() {
 		setIsDeleting(true);
+
 		try {
 			const { error } = await authClient.avatar.remove();
+
 			if (error) throw new Error(error.message ?? "Failed to remove profile image");
 			toast.success(localization.settings.avatarDeletedSuccess);
 		} catch (error) {

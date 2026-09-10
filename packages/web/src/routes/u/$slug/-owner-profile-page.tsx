@@ -21,6 +21,7 @@ function initials(name: string) {
 export function OwnerProfilePage() {
 	const { slug } = routeApi.useParams();
 	const { data: session, isPending: sessionPending } = authClient.useSession();
+
 	const { data, isPending, error } = useProfile(slug, {
 		enabled: !sessionPending,
 		viewerId: session?.user.id,

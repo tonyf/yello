@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -25,9 +26,11 @@ export function CreateSwarmForm({
 	const createSwarm = useCreateSwarm();
 	const [name, setName] = useState("");
 	const [visibility, setVisibility] = useState<"private" | "organization" | "public">("private");
+
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
 		onPendingChange?.(true);
+
 		try {
 			const result = await createSwarm.mutateAsync({ name: name.trim().toLowerCase(), visibility });
 			await navigate({ to: "/dashboard/swarms/$swarmId", params: { swarmId: result.swarm.id } });
@@ -37,6 +40,7 @@ export function CreateSwarmForm({
 			onPendingChange?.(false);
 		}
 	}
+
 	return (
 		<form
 			aria-label="Create swarm"
@@ -51,7 +55,7 @@ export function CreateSwarmForm({
 					<Input
 						id="swarm-name"
 						placeholder="product-launch"
-						autoFocus
+
 						required
 						minLength={3}
 						maxLength={32}
@@ -70,7 +74,7 @@ export function CreateSwarmForm({
 					<Select
 						value={visibility}
 						disabled={createSwarm.isPending}
-						onValueChange={(value) => setVisibility(value as typeof visibility)}
+						onValueChange={(value) => setVisibility(z.enum(["private", "organization", "public"]).parse(value))}
 					>
 						<SelectTrigger id="new-swarm-visibility" className="w-full">
 							<SelectValue />

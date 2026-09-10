@@ -18,17 +18,21 @@ export function SwarmVirtualList<T extends { id: string }>({
 	const virtualized = items.length > 10;
 	useLayoutEffect(() => {
 		const element = container.current;
+
 		if (!element || !virtualized) return;
 		const measure = () => setScrollMargin(element.getBoundingClientRect().top + window.scrollY);
 		measure();
 		const observer = new ResizeObserver(measure);
 		// Composer growth, responsive headers, and other threads can change this offset.
 		let parent: HTMLElement | null = element;
+
 		while (parent) {
 			observer.observe(parent);
 			parent = parent.parentElement;
 		}
+
 		window.addEventListener("resize", measure);
+
 		return () => {
 			observer.disconnect();
 			window.removeEventListener("resize", measure);
@@ -36,6 +40,7 @@ export function SwarmVirtualList<T extends { id: string }>({
 	}, [virtualized]);
 	const getItemKey = useCallback((index: number) => items[index].id, [items]);
 	const focusedIndex = items.findIndex((item) => item.id === focusedId);
+
 	const virtualizer = useWindowVirtualizer<HTMLLIElement>({
 		count: items.length,
 		estimateSize: () => 240,
@@ -45,10 +50,12 @@ export function SwarmVirtualList<T extends { id: string }>({
 		enabled: virtualized,
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
+
 			// Keep a keyboard-focused composer mounted even when it scrolls off screen.
 			return focusedIndex < 0 ? indexes : [...new Set([...indexes, focusedIndex])].sort((a, b) => a - b);
 		},
 	});
+
 	return (
 		<ul
 			ref={container}
@@ -59,6 +66,7 @@ export function SwarmVirtualList<T extends { id: string }>({
 			{virtualized
 				? virtualizer.getVirtualItems().map((row) => {
 						const item = items[row.index];
+
 						return (
 							<li
 								key={item.id}

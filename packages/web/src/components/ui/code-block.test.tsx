@@ -5,6 +5,7 @@ import { CodeBlock } from "./code-block";
 test("highlights setup commands without WebAssembly compilation", async () => {
 	const compile = vi.spyOn(WebAssembly, "compile").mockRejectedValue(new Error("Blocked by CSP"));
 	const instantiate = vi.spyOn(WebAssembly, "instantiate").mockRejectedValue(new Error("Blocked by CSP"));
+
 	try {
 		const { container } = render(<CodeBlock code="yello login --agent" lang="bash" />);
 		expect(screen.getByText("yello login --agent")).toBeInTheDocument();

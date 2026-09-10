@@ -3,9 +3,10 @@
 import { authQueryKeys } from "@better-auth-ui/core";
 import { useAuth, useAuthPlugin, useDeleteUser, useListAccounts } from "@better-auth-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 import { toast } from "sonner";
+import { PasswordVisibilityToggle } from "@/components/auth/password-visibility-toggle";
 import {
 	AlertDialog,
 	AlertDialogCancel,
@@ -20,7 +21,7 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { deleteUserPlugin } from "@/lib/auth/delete-user-plugin";
 import { cn } from "@/lib/utils";
@@ -59,9 +60,7 @@ export function DeleteAccount({ className }: DeleteAccountProps) {
 	const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
 		e.preventDefault();
 
-		const params = {
-			...(needsPassword ? { password } : {}),
-		};
+		const params = needsPassword ? { password } : {};
 
 		deleteUser(params, {
 			onSuccess: () => {
@@ -131,24 +130,13 @@ export function DeleteAccount({ className }: DeleteAccountProps) {
 										/>
 
 										<InputGroupAddon align="inline-end">
-											<InputGroupButton
-												size="icon-xs"
-												aria-label={
-													isPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												title={
-													isPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												onClick={() => {
+											<PasswordVisibilityToggle
+												visible={isPasswordVisible}
+												onToggle={() => {
 													setIsPasswordVisible((visible) => !visible);
 												}}
-											>
-												{isPasswordVisible ? <EyeOff /> : <Eye />}
-											</InputGroupButton>
+												showTitle
+											/>
 										</InputGroupAddon>
 									</InputGroup>
 

@@ -11,6 +11,7 @@ export function onboardingURL(redirectTo: string) {
 export function profileDestination(redirectTo: string | undefined, origin: string) {
 	const target = getSafeRedirectTo(redirectTo, origin);
 	const pathname = new URL(target, origin).pathname;
+
 	return pathname === "/" || pathname === "/onboarding" || pathname === "/onboarding/" ? "/dashboard/agents" : target;
 }
 
@@ -18,9 +19,12 @@ export function profileDestination(redirectTo: string | undefined, origin: strin
 export function profileNextURL(redirectTo: string, origin: string) {
 	const destination = profileDestination(redirectTo, origin);
 	let target = new URL(destination, origin);
+
 	if (target.pathname === "/auth/redirect") {
 		target = new URL(getSafeRedirectTo(target.searchParams.get("redirectTo"), origin), origin);
 	}
+
 	if (target.pathname === "/device/authorize" || target.pathname === "/device/approve") return destination;
+
 	return `${onboardingURL(destination)}&step=cli`;
 }

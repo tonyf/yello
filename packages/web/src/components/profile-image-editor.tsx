@@ -16,6 +16,7 @@ import {
 import { cropImageToAvatar } from "@/lib/avatar-crop";
 
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+
 const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 function initials(name: string) {
@@ -58,26 +59,34 @@ export function ProfileImageEditor({
 	function closeEditor() {
 		setSourceUrl(null);
 		setCrop(undefined);
+
 		if (inputRef.current) inputRef.current.value = "";
 	}
 
 	function selectFile(file: File | undefined) {
 		if (!file) return;
+
 		if (!ACCEPTED_TYPES.has(file.type)) {
 			toast.error("Choose a JPEG, PNG, or WebP image");
+
 			return;
 		}
+
 		if (file.size > MAX_SOURCE_BYTES) {
 			toast.error("Choose an image smaller than 10 MB");
+
 			return;
 		}
+
 		setSourceUrl(URL.createObjectURL(file));
 	}
 
 	async function saveCrop() {
 		const element = imageRef.current;
+
 		if (!element || !crop?.width || !crop.height) return;
 		setSaving(true);
+
 		try {
 			const pixels = convertToPixelCrop(crop, element.width, element.height);
 			await onUpload(await cropImageToAvatar(element, pixels));
@@ -91,6 +100,7 @@ export function ProfileImageEditor({
 
 	async function removeImage() {
 		setRemoving(true);
+
 		try {
 			await onRemove();
 		} catch (error) {

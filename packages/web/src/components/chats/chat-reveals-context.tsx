@@ -18,7 +18,9 @@ export type ChatRevealsContextValue = {
 };
 
 const EMPTY_REVEALS = new Map<string, ChatRevealValue>();
+
 const EMPTY_MISSING_IDS = new Set<string>();
+
 const noopReportUnknownGrantId = () => {};
 
 export const ChatRevealsContext = createContext<ChatRevealsContextValue>({
@@ -33,30 +35,26 @@ export function useChatReveals() {
 }
 
 export function ChatRevealsProvider({ chatId, children }: { chatId: string | undefined; children: ReactNode }) {
-	const reveals = useChatGrants(chatId);
-	const chatIdRef = useRef(chatId);
-	const dataUpdatedAtRef = useRef(reveals.dataUpdatedAt);
-	const refetchRef = useRef(reveals.refetch);
-	const reportedIdsRef = useRef<Set<string>>(new Set());
-	const reportedAtRef = useRef<Map<string, number>>(new Map());
-	const [missingState, setMissingState] = useState<{ chatId: string | undefined; ids: ReadonlySet<string> }>(() => ({
-		chatId,
-		ids: EMPTY_MISSING_IDS,
-	}));
+	return (
+		<ChatRevealsForChat key={chatId} chatId={chatId}>
+			{children}
+		</ChatRevealsForChat>
+	);
+}
 
-	if (chatIdRef.current !== chatId) {
-		chatIdRef.current = chatId;
-		reportedIdsRef.current = new Set();
-		reportedAtRef.current = new Map();
-	}
-	dataUpdatedAtRef.current = reveals.dataUpdatedAt;
-	refetchRef.current = reveals.refetch;
+function ChatRevealsForChat({ chatId, children }: { chatId: string | undefined; children: ReactNode }) {
+	const reveals = useChatGrants(chatId);
+	const { dataUpdatedAt, refetch } = reveals;
+	const reportedIds = useRef(new Set<string>());
+	const [reportedAt, setReportedAt] = useState<ReadonlyMap<string, number>>(() => new Map());
 
 	const byId = useMemo(() => {
 		const next = new Map<string, ChatRevealValue>();
+
 		for (const grant of reveals.data ?? []) {
 			next.set(grant.id, { category: grant.category, value: grant.value, revoked: grant.revokedAt !== null });
 		}
+
 		return next;
 	}, [reveals.data]);
 
@@ -65,51 +63,40 @@ export function ChatRevealsProvider({ chatId, children }: { chatId: string | und
 	const status: ChatRevealsContextValue["status"] =
 		chatId && (reveals.isPending || reveals.isError) ? "loading" : "ready";
 
-	const reportUnknownGrantId = useCallback((grantId: string) => {
-		if (!chatIdRef.current || reportedIdsRef.current.has(grantId)) return;
-		reportedIdsRef.current.add(grantId);
-		reportedAtRef.current.set(grantId, dataUpdatedAtRef.current);
-		void refetchRef.current();
-	}, []);
-
-	useEffect(() => {
-		setMissingState({ chatId, ids: EMPTY_MISSING_IDS });
-	}, [chatId]);
+	const reportUnknownGrantId = useCallback(
+		(grantId: string) => {
+			if (!chatId || reportedIds.current.has(grantId)) return;
+			reportedIds.current.add(grantId);
+			setReportedAt((current) => new Map(current).set(grantId, dataUpdatedAt));
+			void refetch();
+		},
+		[chatId, dataUpdatedAt, refetch],
+	);
 
 	useEffect(() => {
 		if (status !== "ready") return;
 
-		const nextMissing = new Set<string>();
-		for (const id of Array.from(reportedIdsRef.current)) {
-			const reveal = byId.get(id);
-			if (reveal && (reveal.value !== null || reveal.revoked)) {
-				reportedIdsRef.current.delete(id);
-				reportedAtRef.current.delete(id);
-			} else if (!reveal && reveals.dataUpdatedAt > (reportedAtRef.current.get(id) ?? 0)) {
-				nextMissing.add(id);
-			}
+		for (const [id, reveal] of byId) {
+			if (reveal.value !== null || reveal.revoked) reportedIds.current.delete(id);
+		}
+	}, [byId, status]);
+
+	const missingIds = useMemo(() => {
+		const missing = new Set<string>();
+
+		if (status !== "ready") return missing;
+
+		for (const [id, reportedTime] of reportedAt) {
+			if (!byId.has(id) && dataUpdatedAt > reportedTime) missing.add(id);
 		}
 
-		setMissingState((current) => {
-			const nextIds = nextMissing.size === 0 ? EMPTY_MISSING_IDS : nextMissing;
-			if (current.chatId === chatId && setsEqual(current.ids, nextIds)) return current;
-			return { chatId, ids: nextIds };
-		});
-	}, [byId, chatId, reveals.dataUpdatedAt, status]);
+		return missing;
+	}, [byId, dataUpdatedAt, reportedAt, status]);
 
-	const missingIds = missingState.chatId === chatId ? missingState.ids : EMPTY_MISSING_IDS;
 	const value = useMemo(
 		() => ({ status, byId, missingIds, reportUnknownGrantId }),
 		[status, byId, missingIds, reportUnknownGrantId],
 	);
 
 	return <ChatRevealsContext.Provider value={value}>{children}</ChatRevealsContext.Provider>;
-}
-
-function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>) {
-	if (a.size !== b.size) return false;
-	for (const value of a) {
-		if (!b.has(value)) return false;
-	}
-	return true;
 }

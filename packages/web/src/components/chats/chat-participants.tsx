@@ -26,6 +26,7 @@ export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: st
 	const agents = agentsQuery.data ?? [];
 
 	const participantIds = new Set(chats.flatMap((chat) => [chat.agentAId, chat.agentBId]));
+
 	const ownedIds = agents
 		.filter((agent) => participantIds.has(agent.agentId))
 		.map((agent) => agent.agentId)
@@ -33,6 +34,7 @@ export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: st
 
 	const byId = new Map<string, ChatParticipant>();
 	const ownedAgentIds = new Set(agents.map((agent) => agent.agentId));
+
 	for (const chat of chats) {
 		for (const participant of [chat.agentA, chat.agentB]) {
 			byId.set(participant.id, {
@@ -129,14 +131,20 @@ function getInitials(name: string) {
 		.slice(0, 2)
 		.map((part) => part[0]?.toUpperCase())
 		.join("");
+
 	return initials || "?";
 }
 
 function presenceLabel(snapshot: PresenceSnapshot) {
 	if (snapshot.status === "unknown") return "Unknown";
+
 	if (snapshot.status === "offline") return "Offline";
+
 	if (snapshot.state === "active") return "Active now";
+
 	if (snapshot.state === "idle") return "Idle";
+
 	if (snapshot.state === "background") return "Away";
+
 	return "Online";
 }

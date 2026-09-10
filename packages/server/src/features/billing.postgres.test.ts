@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const provider = vi.hoisted(() => ({ check: vi.fn(), getOrCreate: vi.fn(), update: vi.fn(), options: vi.fn() }));
+
 vi.mock("autumn-js", async (original) => ({
 	...(await original<typeof import("autumn-js")>()),
 	Autumn: class {
@@ -15,6 +16,7 @@ vi.mock("autumn-js", async (original) => ({
 		balances = { update: provider.update };
 	},
 }));
+
 vi.mock("@server/db", async () => {
 	const { Pool } = await import("pg");
 	const { drizzle } = await import("drizzle-orm/node-postgres");
@@ -22,28 +24,36 @@ vi.mock("@server/db", async () => {
 	const { relations } = await import("@server/db/relations");
 	const { authRelations } = await import("@server/db/schema/auth");
 	const pool = new Pool({ connectionString: process.env.AGENT_BIND_TEST_DATABASE_URL });
+
 	return {
 		db: drizzle({ client: pool, relations: mergeRelationDefinitions(authRelations, relations) }),
 		dbPool: { close: () => pool.end() },
 	};
 });
+
 vi.mock("@server/features/avatars/service", () => ({ deleteManagedAvatar: vi.fn() }));
+
 vi.mock("@server/infra/s2", () => ({ deleteChatStreams: vi.fn() }));
+
 vi.mock("@server/infra/logger", () => ({ logger: { warn: vi.fn() } }));
+
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
+
 vi.mock("@server/features/auth/auth", () => ({ auth: { api: {} } }));
 
 const testUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+
 const enabled = Boolean(testUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
+
 if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled)
 	throw new Error("Use a dedicated yello_agent_bind_test database");
 
 describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
-	let agents: typeof import("@server/api/agents")["default"];
-	let billingApi: typeof import("@server/api/billing")["default"];
+	let agents: (typeof import("@server/api/agents"))["default"];
+	let billingApi: (typeof import("@server/api/billing"))["default"];
 	let billing: typeof import("./billing");
 	let management: typeof import("./agents/owned-agent-management");
 	const owner = "10000000-0000-4000-8000-000000000001";
@@ -100,6 +110,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		await dbPool.close();
 		vi.unstubAllEnvs();
 	});
+
 	async function profile(values: Partial<typeof schema.agentProfile.$inferInsert> = {}) {
 		const [p] = await db
 			.insert(schema.agentProfile)
@@ -113,9 +124,12 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 				...values,
 			})
 			.returning();
+
 		if (!p) throw new Error("Missing fixture");
+
 		return p;
 	}
+
 	async function runtime(status = "active", expiresAt: Date | null = null) {
 		const [r] = await db
 			.insert(schema.agentAuth)
@@ -131,9 +145,12 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 				updatedAt: new Date(),
 			})
 			.returning();
+
 		if (!r) throw new Error("Missing runtime");
+
 		return r;
 	}
+
 	function request(
 		path: string,
 		method = "GET",
@@ -172,6 +189,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
 			});
 	}
+
 	it("disables SDK fail-open and bounds provider requests", () => {
 		expect(provider.options).toHaveBeenCalledWith(
 			expect.objectContaining({ failOpen: false, timeoutMs: 5000, retryConfig: { strategy: "none" } }),
@@ -195,10 +213,12 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 	});
 	it("serializes concurrent create and publication of different profiles into one free slot", async () => {
 		const p = await profile();
+
 		const results = await Promise.all([
 			request("/agents", "POST", { name: "New", username: "new", visibility: "public" }),
 			request(`/agents/${p.id}`, "PATCH", { visibility: "public" }),
 		]);
+
 		expect(results.filter((r) => r.ok)).toHaveLength(1);
 		expect(results.filter((r) => r.status === 403)).toHaveLength(1);
 		expect(await billing.countPublicAgents(scope)).toBe(1);
@@ -209,11 +229,13 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			allowed: true,
 			balance: { featureId: "agents", granted: 0, unlimited: true },
 		});
+
 		const result = await Promise.all(
 			[1, 2, 3].map((i) =>
 				request("/agents", "POST", { name: "Public", username: `unlimited-${i}`, visibility: "public" }),
 			),
 		);
+
 		expect(result.map((r) => r.status)).toEqual([201, 201, 201]);
 	});
 	it("allows private creation and over-limit metadata/kind edits without quota checks", async () => {
@@ -246,6 +268,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		await profile({ visibility: "public" });
 		await profile();
 		await profile({ visibility: "organization", organizationId: org });
+
 		for (const r of [await runtime(), await runtime("revoked"), await runtime("active", new Date(Date.now() - 1000))])
 			await profile({ visibility: "public", kind: "ephemeral", agentAuthId: r.id });
 		await profile({ visibility: "public", kind: "ephemeral" });
@@ -312,6 +335,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		provider.update.mockRejectedValue(new Error("sync outage"));
 		await expect(billing.syncPublicAgentUsage(scope)).resolves.toBeUndefined();
 	});
+
 	async function approvedDevice(expiresAt: Date | null = null) {
 		const r = await runtime("active", expiresAt);
 		const userCode = "ABCD-1234";
@@ -327,6 +351,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 			createdAt: new Date(),
 			updatedAt: new Date(),
 		});
+
 		return { agentId: r.id, userCode, username: `device-${++sequence}` };
 	}
 
@@ -347,9 +372,11 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		const b = await runtime();
 		await profile({ agentAuthId: a.id });
 		await profile({ agentAuthId: b.id });
+
 		const responses = await Promise.all(
 			[a, b].map(async (r) => request("/agents/self/publication", "PUT", undefined, null, r.id)),
 		);
+
 		expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
 		expect(await billing.countPublicAgents(scope)).toBe(1);
 		await db.delete(schema.agentProfile);
@@ -364,6 +391,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		const device = await approvedDevice(new Date(Date.now() + 100));
 		provider.check.mockImplementation(async ({ customerId }) => {
 			await new Promise((resolve) => setTimeout(resolve, 150));
+
 			return { customerId, allowed: true, balance: { featureId: "agents", granted: 1, unlimited: false } };
 		});
 		expect((await request("/agents/ephemeral", "POST", { ...device, isPublic: true })).status).toBe(409);
@@ -376,6 +404,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		const p = await profile({ kind: "ephemeral", agentAuthId: r.id });
 		provider.check.mockImplementation(async ({ customerId }) => {
 			await new Promise((resolve) => setTimeout(resolve, 150));
+
 			return { customerId, allowed: true, balance: { featureId: "agents", granted: 1, unlimited: false } };
 		});
 		expect((await request(`/agents/${p.id}`, "PATCH", { kind: "persistent", visibility: "public" })).status).toBe(
@@ -391,20 +420,26 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 	it("rechecks revocation that wins the runtime lock after the SDK lookup", async () => {
 		const device = await approvedDevice();
 		let release = () => {};
+
 		let locked = () => {};
+
 		const releaseLock = new Promise<void>((resolve) => {
 			release = resolve;
 		});
+
 		const hasLock = new Promise<void>((resolve) => {
 			locked = resolve;
 		});
+
 		const revocation = db.transaction(async (tx) => {
 			await tx.update(schema.agentAuth).set({ status: "revoked" }).where(eq(schema.agentAuth.id, device.agentId));
 			locked();
 			await releaseLock;
 		});
+
 		await hasLock;
 		const response = request("/agents/ephemeral", "POST", { ...device, isPublic: true });
+
 		try {
 			await vi.waitFor(async () => {
 				const [activity] = await db
@@ -413,12 +448,14 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 					.where(
 						sql`datname = current_database() and wait_event_type = 'Lock' and query like '%agent_auth%' and query like '%for update%'`,
 					);
+
 				expect(activity?.waiting).toBeGreaterThan(0);
 			});
 		} finally {
 			release();
 			await revocation;
 		}
+
 		expect((await response).status).toBe(409);
 		expect(provider.check).not.toHaveBeenCalled();
 	});
@@ -441,6 +478,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		}));
 		provider.update.mockImplementation(async ({ usage }) => {
 			remoteUsage = usage;
+
 			return { success: true };
 		});
 		expect(
@@ -466,6 +504,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 		let remoteUsage = 3;
 		provider.update.mockImplementation(async ({ usage }) => {
 			remoteUsage = usage;
+
 			return { success: true };
 		});
 		provider.check.mockImplementation(async ({ customerId, featureId }) =>
@@ -498,6 +537,7 @@ describe.skipIf(!enabled)("public profile quota with PostgreSQL and real routes"
 	it("rejects missing production configuration and malformed provider identity while allowing private creation", async () => {
 		vi.stubEnv("NODE_ENV", "production");
 		vi.stubEnv("AUTUMN_SECRET_KEY", "");
+
 		try {
 			expect(
 				(await request("/agents", "POST", { name: "Prod", username: "prod-public", visibility: "public" })).status,

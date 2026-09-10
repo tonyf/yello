@@ -10,13 +10,15 @@ export function SignoutPage() {
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
 	const performSignOut = useCallback(async () => {
-		setErrorMessage(null);
 		try {
 			const { error } = await authClient.signOut();
+
 			if (error) {
 				setErrorMessage(error.message ?? "Could not sign out. Check your connection and try again.");
+
 				return;
 			}
+
 			queryClient.clear();
 			await navigate({ to: "/" });
 		} catch {
@@ -25,6 +27,7 @@ export function SignoutPage() {
 	}, [navigate, queryClient]);
 
 	useEffect(() => {
+		// oxlint-disable-next-line react/set-state-in-effect -- State updates occur only after the network request settles; initial loading state is initialized above.
 		void performSignOut();
 	}, [performSignOut]);
 
@@ -34,7 +37,13 @@ export function SignoutPage() {
 				{errorMessage ? (
 					<>
 						<p className="text-sm text-destructive">{errorMessage}</p>
-						<Button type="button" onClick={() => void performSignOut()}>
+						<Button
+							type="button"
+							onClick={() => {
+								setErrorMessage(null);
+								void performSignOut();
+							}}
+						>
 							Try again
 						</Button>
 					</>

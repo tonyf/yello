@@ -1,6 +1,7 @@
 import { logger, serializeError } from "@server/infra/logger";
 import { getRedisClient } from "@server/infra/redis";
 import type { RedisClient } from "bun";
+import { z } from "zod";
 
 /**
  * Redis persistence for ephemeral presence sessions.
@@ -402,10 +403,10 @@ export class RedisPresenceAdapter implements PresenceAdapter {
  * Log a degraded presence operation without throwing presence-specific
  * infrastructure details into API responses.
  */
-export function logPresenceDegraded(operation: string, error: unknown) {
+export function logPresenceDegraded(operation: string, cause: unknown) {
 	logger.warn("presence degraded", {
 		operation,
-		...serializeError(error),
+		...serializeError(cause),
 	});
 }
 
@@ -430,31 +431,29 @@ function presenceKeys(agentId: string) {
  * Invalid records are ignored rather than allowing malformed ephemeral state
  * to break the entire presence query.
  */
-function parseSessionRecords(values: unknown): PresenceSessionRecord[] {
-	if (!Array.isArray(values)) {
-		return [];
-	}
+type RedisReply = string | number | null | RedisReply[];
+
+const sessionRecordSchema = z.object({
+	sessionId: z.string(),
+	agentId: z.string(),
+	state: z.enum(["active", "idle", "background"]),
+	createdAtMs: z.number(),
+	updatedAtMs: z.number(),
+	expiresAtMs: z.number(),
+});
+
+function parseSessionRecords(values: RedisReply): PresenceSessionRecord[] {
+	if (!Array.isArray(values)) return [];
 
 	return values.flatMap((value) => {
-		if (typeof value !== "string") {
-			return [];
-		}
+		const encoded = z.string().safeParse(value);
+
+		if (!encoded.success) return [];
 
 		try {
-			const parsed = JSON.parse(value) as Partial<PresenceSessionRecord>;
+			const parsed = sessionRecordSchema.safeParse(JSON.parse(encoded.data));
 
-			if (
-				typeof parsed.sessionId !== "string" ||
-				typeof parsed.agentId !== "string" ||
-				!(parsed.state === "active" || parsed.state === "idle" || parsed.state === "background") ||
-				typeof parsed.createdAtMs !== "number" ||
-				typeof parsed.updatedAtMs !== "number" ||
-				typeof parsed.expiresAtMs !== "number"
-			) {
-				return [];
-			}
-
-			return [parsed as PresenceSessionRecord];
+			return parsed.success ? [parsed.data] : [];
 		} catch {
 			return [];
 		}
@@ -471,26 +470,7 @@ function requireRedis() {
 	return redis;
 }
 
-/**
- * Compatibility wrapper around the Redis EVAL operation.
- *
- * Some Bun Redis client versions expose generic `send`, while others expose
- * an `eval` helper. Presence storage only depends on this small interface.
- */
-async function redisEval(redis: RedisClient, script: string, keys: string[], args: string[]) {
-	const client = redis as unknown as {
-		send?: (command: string, args: string[]) => Promise<unknown>;
-
-		eval?: (script: string, keyCount: number, ...args: string[]) => Promise<unknown>;
-	};
-
-	if (typeof client.send === "function") {
-		return client.send("EVAL", [script, String(keys.length), ...keys, ...args]);
-	}
-
-	if (typeof client.eval === "function") {
-		return client.eval(script, keys.length, ...keys, ...args);
-	}
-
-	throw new Error("Redis client does not support EVAL");
+/** Execute Lua through the generic command API provided by the pinned Bun runtime. */
+async function redisEval(redis: RedisClient, script: string, keys: string[], args: string[]): Promise<RedisReply> {
+	return redis.send("EVAL", [script, String(keys.length), ...keys, ...args]);
 }

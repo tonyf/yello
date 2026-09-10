@@ -11,16 +11,19 @@ async function unusedPort() {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const port = (server.address() as AddressInfo).port;
 	await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+
 	return port;
 }
 
 async function acceptsConnections(port: number) {
 	return new Promise<boolean>((resolve) => {
 		const socket = connect({ host: "127.0.0.1", port });
+
 		const finish = (accepted: boolean) => {
 			socket.destroy();
 			resolve(accepted);
 		};
+
 		socket.once("connect", () => finish(true));
 		socket.once("error", () => finish(false));
 		socket.setTimeout(100, () => finish(false));
@@ -34,11 +37,13 @@ it("exits the actual production server on a malformed signing key before opening
 	await writeFile(dotenvPath, "");
 	const port = await unusedPort();
 	let dependencyPort = await unusedPort();
+
 	while (dependencyPort === port) dependencyPort = await unusedPort();
 	const origin = `http://127.0.0.1:${port}`;
 	const syntheticMalformedKey = "'synthetic-startup-key-never-log-this";
 	let accepted = false;
 	const probes: Promise<void>[] = [];
+
 	const probe = () => {
 		probes.push(
 			acceptsConnections(port).then((open) => {
@@ -46,7 +51,9 @@ it("exits the actual production server on a malformed signing key before opening
 			}),
 		);
 	};
+
 	const timer = setInterval(probe, 20);
+
 	try {
 		const result = await new Promise<{ error: Error | null; stdout: string; stderr: string }>((resolve) => {
 			execFile(
@@ -81,6 +88,7 @@ it("exits the actual production server on a malformed signing key before opening
 				(error, stdout, stderr) => resolve({ error, stdout, stderr }),
 			);
 		});
+
 		clearInterval(timer);
 		await Promise.all(probes);
 		expect(result.error).toMatchObject({ code: 1, killed: false });

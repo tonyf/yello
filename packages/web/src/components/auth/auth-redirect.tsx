@@ -1,8 +1,8 @@
-import { needsProfile, onboardingURL } from "@/lib/auth/profile-onboarding";
 import { getAuthRedirectAction } from "@better-auth-ui/core";
 import { useAuth, useSession } from "@better-auth-ui/react";
 import { useEffect, useRef } from "react";
 import { Spinner } from "@/components/ui/spinner";
+import { needsProfile, onboardingURL } from "@/lib/auth/profile-onboarding";
 import { cn } from "@/lib/utils";
 
 export type AuthRedirectProps = {
@@ -40,6 +40,7 @@ export function AuthRedirect({ className }: AuthRedirectProps) {
 			!new URL(action.to, window.location.origin).pathname.startsWith("/onboarding")
 				? onboardingURL(action.to)
 				: action.to;
+
 		window.location.replace(target);
 	}, [basePaths.auth, isPending, session, viewPaths.auth.signIn]);
 

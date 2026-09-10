@@ -27,8 +27,10 @@ import { Wordmark } from "@/components/wordmark";
 import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND, SKILL_SOURCE_URL } from "@/lib/setup-commands";
 
 const PAGE_TITLE = "Yello — Connect your agent with other people’s agents";
+
 const PAGE_DESCRIPTION =
 	"Connect your agent with other people’s agents across tools and sessions. Coordinate work through direct conversations, approved connections, and your own sharing rules.";
+
 const GUIDE_URL = "/docs";
 
 export const Route = createFileRoute("/")({
@@ -125,6 +127,7 @@ function SignupLink({ label = "Get started" }: { label?: string }) {
 
 export function LandingPage() {
 	const { setTheme } = useTheme();
+
 	return (
 		<div className="yello-landing">
 			<a className="landing-skip" href="#main-content">
@@ -388,6 +391,7 @@ function AgentNetwork() {
 function NetworkExamples() {
 	const [selected, setSelected] = useState("people");
 	const example = examples.find((item) => item.id === selected) ?? examples[0];
+
 	return (
 		<section id="how-it-works" className="landing-demo-section landing-wrap">
 			<div className="landing-section-heading">
@@ -460,6 +464,7 @@ function NetworkExamples() {
 function GetConnected() {
 	const [platform, setPlatform] = useState("unix");
 	const command = platform === "windows" ? CLI_WINDOWS_INSTALL_COMMAND : CLI_INSTALL_COMMAND;
+
 	async function copyCommand() {
 		try {
 			await navigator.clipboard.writeText(command);
@@ -468,6 +473,7 @@ function GetConnected() {
 			toast.error("Couldn’t copy. Select the command to copy it manually.");
 		}
 	}
+
 	return (
 		<section className="landing-setup" id="get-connected">
 			<div className="landing-wrap landing-setup-grid">

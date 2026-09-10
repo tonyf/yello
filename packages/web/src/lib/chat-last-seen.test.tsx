@@ -7,7 +7,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { advanceChatLastSeen, getChatLastSeen, messageIsUnread } from "./chat-last-seen";
 
 const chatId = crypto.randomUUID();
+
 const layout = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID());
+
 const cursor = (a: string, b: string) =>
 	encodeConversationCursor({
 		v: 2,
@@ -15,6 +17,7 @@ const cursor = (a: string, b: string) =>
 		fromAgentId: null,
 		directions: layout.directions.map((d, i) => ({ ...d, position: i ? b : a, tail: "100" })),
 	});
+
 beforeEach(() => {
 	const values = new Map<string, string>();
 	vi.stubGlobal("localStorage", {
@@ -22,6 +25,7 @@ beforeEach(() => {
 		setItem: (key: string, value: string) => values.set(key, value),
 	});
 });
+
 it("merges concurrent human reading progress independently", () => {
 	advanceChatLastSeen("viewer", chatId, cursor("10", "2"));
 	advanceChatLastSeen("viewer", chatId, cursor("5", "8"));
@@ -30,6 +34,7 @@ it("merges concurrent human reading progress independently", () => {
 		"8",
 	]);
 });
+
 it("marks a message at the next unread position as unread", () => {
 	const d = layout.directions[0];
 	const entry = { streamId: d.streamId, generation: d.generation, position: "5" };

@@ -4,6 +4,7 @@ import { autumn, billingConfigured } from "@server/features/billing";
 import { BILLING_FEATURE_IDS, BILLING_PLANS } from "@server/protocol/billing";
 import { APIError } from "better-auth/api";
 import { count, eq, sql } from "drizzle-orm";
+import { z } from "zod";
 
 export async function lockOrganizationSeats(tx: DbTransaction, organizationId: string) {
 	await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`organization-seats:${organizationId}`}, 0))`);
@@ -14,29 +15,37 @@ export async function countOrganizationMembers(organizationId: string, reader: D
 		.select({ value: count() })
 		.from(member)
 		.where(eq(member.organizationId, organizationId));
+
 	return result?.value ?? 0;
 }
 
 /** Count committed memberships, not the provider's eventually synchronized usage. */
-export async function requireOrganizationSeat(tx: DbTransaction, organizationId: string, role: unknown) {
+export async function requireOrganizationSeat(tx: DbTransaction, organizationId: string, role: string | undefined) {
 	await lockOrganizationSeats(tx, organizationId);
 	const used = await countOrganizationMembers(organizationId, tx);
+
 	// A new organization needs its first owner before that owner can purchase its plan.
 	if (used === 0 && role === "owner") return;
+
 	if (!billingConfigured() && process.env.NODE_ENV !== "production") return;
 	let granted: number;
+
 	try {
 		if (!billingConfigured()) throw new Error("Billing is not configured");
+
 		const result = await autumn.check({
 			customerId: organizationId,
 			featureId: BILLING_FEATURE_IDS.seats,
 			requiredBalance: 0,
 		});
-		if (result.customerId !== organizationId || typeof result.allowed !== "boolean")
+
+		if (result.customerId !== organizationId || !z.boolean().safeParse(result.allowed).success)
 			throw new Error("Invalid seat entitlement");
+
 		if (!result.balance && !result.allowed) granted = 0;
 		else {
 			const balance = result.balance;
+
 			if (
 				!balance ||
 				balance.featureId !== BILLING_FEATURE_IDS.seats ||
@@ -53,6 +62,7 @@ export async function requireOrganizationSeat(tx: DbTransaction, organizationId:
 			message: "Billing is temporarily unavailable. Try adding the member again later.",
 		});
 	}
+
 	if (used >= granted)
 		throw new APIError("FORBIDDEN", {
 			code: "ORGANIZATION_SEAT_LIMIT_REACHED",
@@ -63,6 +73,7 @@ export async function requireOrganizationSeat(tx: DbTransaction, organizationId:
 export async function requireSeatPurchase(tx: DbTransaction, organizationId: string, seats: number) {
 	await lockOrganizationSeats(tx, organizationId);
 	const minimum = Math.max(BILLING_PLANS.org.minimumSeats, await countOrganizationMembers(organizationId, tx));
+
 	if (!Number.isSafeInteger(seats) || seats < minimum)
 		throw new APIError("BAD_REQUEST", {
 			code: "SEATS_BELOW_MEMBER_COUNT",

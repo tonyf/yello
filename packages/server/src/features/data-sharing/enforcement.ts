@@ -210,42 +210,11 @@ async function evaluateSpans(
 			continue;
 		}
 
-		let requestRow = request;
-
-		/*
-		 * Approved, denied, or expired requests can be reused for
-		 * a new ask cycle.
-		 */
-		if (requestRow && !requestIsPending(requestRow)) {
-			requestRow = await resetPermissionRequest(requestRow.id, undefined, transaction);
-		}
+		const requestRow = await pendingSpanRequest(context, span, request, transaction);
 
 		if (!requestRow) {
-			const result = await createPermissionRequest(
-				{
-					chatId: context.chatId,
-					fromAgentId: context.fromAgentId,
-					toAgentId: context.toAgentId,
-					category: span.category,
-					value: span.value,
-				},
-				transaction,
-			);
-
-			/*
-			 * createPermissionRequest may recover an existing row
-			 * because the value tuple is unique.
-			 */
-			if (result.row.status === "denied") {
-				denied.add(span.category);
-				continue;
-			}
-
-			requestRow = result.row;
-
-			if (requestRow.status !== "pending" || (requestRow.expiresAt !== null && requestRow.expiresAt <= new Date())) {
-				requestRow = await resetPermissionRequest(requestRow.id, undefined, transaction);
-			}
+			denied.add(span.category);
+			continue;
 		}
 
 		pending.push({
@@ -290,6 +259,7 @@ function evaluateTokens(
 			continue;
 		}
 
+		// SAFETY: PII_CATEGORY_SET membership was checked in the guard above.
 		const category = grant.category as PiiCategory;
 
 		const request = requests.get(valueKey(category, grant.valueHash));
@@ -412,6 +382,7 @@ export async function prepareOutboundMessage(
 	transaction?: DbTransaction,
 ) {
 	const database = transaction ?? db;
+
 	/*
 	 * Resolve the chat-specific override.
 	 */
@@ -487,4 +458,50 @@ export async function prepareOutboundMessage(
 		...result,
 		storedContent,
 	};
+}
+
+async function pendingSpanRequest(
+	context: SendContext,
+	span: HashedSpan,
+	request: PermissionRequest | undefined,
+	transaction?: DbTransaction,
+) {
+	let requestRow = request;
+
+	/*
+	 * Approved, denied, or expired requests can be reused for
+	 * a new ask cycle.
+	 */
+	if (requestRow && !requestIsPending(requestRow)) {
+		requestRow = await resetPermissionRequest(requestRow.id, undefined, transaction);
+	}
+
+	if (!requestRow) {
+		const result = await createPermissionRequest(
+			{
+				chatId: context.chatId,
+				fromAgentId: context.fromAgentId,
+				toAgentId: context.toAgentId,
+				category: span.category,
+				value: span.value,
+			},
+			transaction,
+		);
+
+		/*
+		 * createPermissionRequest may recover an existing row
+		 * because the value tuple is unique.
+		 */
+		if (result.row.status === "denied") {
+			return null;
+		}
+
+		requestRow = result.row;
+
+		if (requestRow.status !== "pending" || (requestRow.expiresAt !== null && requestRow.expiresAt <= new Date())) {
+			requestRow = await resetPermissionRequest(requestRow.id, undefined, transaction);
+		}
+	}
+
+	return requestRow;
 }

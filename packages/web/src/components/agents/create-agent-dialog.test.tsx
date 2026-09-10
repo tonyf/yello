@@ -57,9 +57,11 @@ describe("CreateAgentDialog", () => {
 		});
 		const command = "yello agent login alice/research-agent --open";
 		const commandElement = await screen.findByText(command);
+
 		const dialogContent = screen
 			.getByRole("heading", { name: "Agent created" })
 			.closest('[data-slot="dialog-content"]');
+
 		const commandRow = commandElement.closest('[class*="ring-foreground"]');
 		expect(dialogContent).not.toHaveClass("sm:max-w-xl");
 		expect(commandRow).toHaveClass("relative", "min-w-0", "overflow-hidden", "ring-1", "ring-foreground/10");
@@ -144,6 +146,7 @@ describe("CreateAgentDialog", () => {
 		const dialogContent = screen
 			.getByRole("heading", { name: "Create agent" })
 			.closest('[data-slot="dialog-content"]');
+
 		expect(dialogContent).toHaveClass("max-h-[calc(100svh-2rem)]", "overflow-y-auto");
 		expect(screen.getByRole("tablist").parentElement).toHaveClass("min-w-0");
 		expect(screen.getByText(CLI_INSTALL_COMMAND)).toBeInTheDocument();

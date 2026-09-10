@@ -16,16 +16,18 @@ vi.mock("@server/features/auth/auth", () => ({
 }));
 
 const testDatabaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+
 const enabled = Boolean(testDatabaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));
+
 if (process.env.AGENT_BIND_REQUIRE_DATABASE === "1" && !enabled) {
 	throw new Error("AGENT_BIND_TEST_DATABASE_URL must target a dedicated database named yello_agent_bind_test");
 }
 
 describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
-	let db: typeof import("@server/db")["db"];
-	let dbPool: typeof import("@server/db")["dbPool"];
+	let db: (typeof import("@server/db"))["db"];
+	let dbPool: (typeof import("@server/db"))["dbPool"];
 	let schema: typeof import("@server/db/schema");
-	let bindPersistentAgentRuntime: typeof import("./agent-runtime-binding")["bindPersistentAgentRuntime"];
+	let bindPersistentAgentRuntime: (typeof import("./agent-runtime-binding"))["bindPersistentAgentRuntime"];
 	let approvalBarrier: (() => Promise<void>) | null = null;
 
 	const userId = "10000000-0000-4000-8000-000000000001";
@@ -76,9 +78,11 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 
 		authMocks.approveCapability.mockImplementation(async (input: { body: { approval_id?: string } }) => {
 			await approvalBarrier?.();
+
 			const approval = await db.query.approvalRequest.findFirst({
 				where: { id: { eq: input.body.approval_id } },
 			});
+
 			if (!approval?.agentId) return Response.json({ error: "approval_not_found" }, { status: 404 });
 
 			await db
@@ -89,6 +93,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 				.update(schema.agentAuth)
 				.set({ status: "active", userId, updatedAt: new Date() })
 				.where(eq(schema.agentAuth.id, approval.agentId));
+
 			return Response.json({ status: "approved", agentId: approval.agentId });
 		});
 		authMocks.revokeAgent.mockImplementation(async (input: { body: { agent_id?: string } }) => {
@@ -97,6 +102,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 				.update(schema.agentAuth)
 				.set({ status: "revoked", updatedAt: new Date() })
 				.where(eq(schema.agentAuth.id, input.body.agent_id));
+
 			return Response.json({ status: "revoked" });
 		});
 	}, 30_000);
@@ -125,6 +131,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			createdAt: now,
 			updatedAt: now,
 		});
+
 		if (!approvalId) return;
 		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ABCD-1234"));
 
@@ -171,11 +178,14 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 
 		let arrivals = 0;
 		let release: (() => void) | undefined;
+
 		const ready = new Promise<void>((resolve) => {
 			release = resolve;
 		});
+
 		approvalBarrier = async () => {
 			arrivals += 1;
+
 			if (arrivals === 2) release?.();
 			await ready;
 		};

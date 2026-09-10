@@ -3,7 +3,6 @@
 import type { UsernameAuthClient } from "@better-auth-ui/core/plugins/username";
 import { useAuth, useSession } from "@better-auth-ui/react";
 import type { User } from "better-auth";
-
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "./user-avatar";
@@ -34,6 +33,7 @@ export type UserViewProps = {
  */
 export function UserView({ className, isPending, hideSubtitle = false, user }: UserViewProps) {
 	const { authClient } = useAuth<UsernameAuthClient>();
+
 	const { data: session, isPending: sessionPending } = useSession(authClient, {
 		enabled: !user && !isPending,
 	});
@@ -56,7 +56,7 @@ export function UserView({ className, isPending, hideSubtitle = false, user }: U
 
 	return (
 		<div className={cn("flex items-center gap-2 min-w-0", className)}>
-			<UserAvatar user={resolvedUser as User | undefined} />
+			<UserAvatar user={resolvedUser} />
 
 			<div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
 				<span className="truncate font-medium text-foreground">

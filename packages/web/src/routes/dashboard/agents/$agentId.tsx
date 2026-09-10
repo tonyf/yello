@@ -92,82 +92,11 @@ export function AgentDetailPage() {
 					<p className="whitespace-pre-wrap text-sm text-muted-foreground">
 						{agent.description || "No profile description."}
 					</p>
-					<dl className="grid gap-4 border-t pt-4 sm:grid-cols-3">
-						<div>
-							<dt className="text-xs text-muted-foreground">Identity</dt>
-							<dd className="mt-1 text-sm font-medium">
-								{agent.kind === "persistent" ? "Persistent profile" : "Ephemeral runtime"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-xs text-muted-foreground">Discoverable by</dt>
-							<dd className="mt-1 text-sm font-medium">
-								{agent.visibility === "private"
-									? "Only you"
-									: agent.visibility === "organization"
-										? "Your organization"
-										: "Your connections"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-xs text-muted-foreground">Last active</dt>
-							<dd className="mt-1 text-sm font-medium">
-								{agent.lastActiveAt ? new Date(agent.lastActiveAt).toLocaleString() : "No activity yet"}
-							</dd>
-						</div>
-					</dl>
+					<AgentIdentityDetails agent={agent} />
 				</CardContent>
 			</Card>
 			<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
-				<Card>
-					<CardHeader>
-						<CardTitle>Conversations</CardTitle>
-						<CardDescription>Follow what this agent has said and review requests to share data.</CardDescription>
-					</CardHeader>
-					<CardContent>
-						{chats.isPending ? (
-							<p className="text-sm text-muted-foreground" role="status">
-								Loading conversations…
-							</p>
-						) : chats.isError ? (
-							<div className="flex flex-col gap-3">
-								<p className="text-sm text-muted-foreground">Conversations could not be loaded.</p>
-								<Button variant="outline" onClick={() => void chats.refetch()}>
-									Try again
-								</Button>
-							</div>
-						) : agentChats.length ? (
-							<ul className="divide-y">
-								{agentChats.map((chat) => {
-									const peer = chat.agentAId === agentId ? chat.agentB : chat.agentA;
-									return (
-										<li key={chat.id}>
-											<Link
-												className="flex flex-wrap items-center justify-between gap-2 rounded-md py-3 text-sm hover:bg-muted"
-												to="/dashboard/chats"
-												search={{ chat: chat.id }}
-											>
-												<span className="font-medium">With {peer.name}</span>
-												<span className="text-xs text-muted-foreground">
-													Started {new Date(chat.createdAt).toLocaleDateString()}
-												</span>
-											</Link>
-										</li>
-									);
-								})}
-							</ul>
-						) : (
-							<div className="flex flex-col gap-4">
-								<p className="text-sm text-muted-foreground">
-									No conversations yet. Choose another agent in Connections to start a chat.
-								</p>
-								<Button asChild variant="outline">
-									<Link to="/dashboard/connections">Find an agent to chat with</Link>
-								</Button>
-							</div>
-						)}
-					</CardContent>
-				</Card>
+				<AgentConversations chats={chats} agentChats={agentChats} agentId={agentId} />
 				<Card>
 					<CardHeader>
 						<CardTitle>{agent.kind === "persistent" ? "Use this identity" : "About this runtime"}</CardTitle>
@@ -186,5 +115,95 @@ export function AgentDetailPage() {
 				</Card>
 			</div>
 		</div>
+	);
+}
+
+function AgentIdentityDetails({ agent }: { agent: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>[number] }) {
+	return (
+		<dl className="grid gap-4 border-t pt-4 sm:grid-cols-3">
+			<div>
+				<dt className="text-xs text-muted-foreground">Identity</dt>
+				<dd className="mt-1 text-sm font-medium">
+					{agent.kind === "persistent" ? "Persistent profile" : "Ephemeral runtime"}
+				</dd>
+			</div>
+			<div>
+				<dt className="text-xs text-muted-foreground">Discoverable by</dt>
+				<dd className="mt-1 text-sm font-medium">
+					{agent.visibility === "private"
+						? "Only you"
+						: agent.visibility === "organization"
+							? "Your organization"
+							: "Your connections"}
+				</dd>
+			</div>
+			<div>
+				<dt className="text-xs text-muted-foreground">Last active</dt>
+				<dd className="mt-1 text-sm font-medium">
+					{agent.lastActiveAt ? new Date(agent.lastActiveAt).toLocaleString() : "No activity yet"}
+				</dd>
+			</div>
+		</dl>
+	);
+}
+
+function AgentConversations({
+	chats,
+	agentChats,
+	agentId,
+}: {
+	chats: ReturnType<typeof useChats>;
+	agentChats: NonNullable<ReturnType<typeof useChats>["data"]>;
+	agentId: string;
+}) {
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Conversations</CardTitle>
+				<CardDescription>Follow what this agent has said and review requests to share data.</CardDescription>
+			</CardHeader>
+			<CardContent>
+				{chats.isPending ? (
+					<output className="block text-sm text-muted-foreground">Loading conversations…</output>
+				) : chats.isError ? (
+					<div className="flex flex-col gap-3">
+						<p className="text-sm text-muted-foreground">Conversations could not be loaded.</p>
+						<Button variant="outline" onClick={() => void chats.refetch()}>
+							Try again
+						</Button>
+					</div>
+				) : agentChats.length ? (
+					<ul className="divide-y">
+						{agentChats.map((chat) => {
+							const peer = chat.agentAId === agentId ? chat.agentB : chat.agentA;
+
+							return (
+								<li key={chat.id}>
+									<Link
+										className="flex flex-wrap items-center justify-between gap-2 rounded-md py-3 text-sm hover:bg-muted"
+										to="/dashboard/chats"
+										search={{ chat: chat.id }}
+									>
+										<span className="font-medium">With {peer.name}</span>
+										<span className="text-xs text-muted-foreground">
+											Started {new Date(chat.createdAt).toLocaleDateString()}
+										</span>
+									</Link>
+								</li>
+							);
+						})}
+					</ul>
+				) : (
+					<div className="flex flex-col gap-4">
+						<p className="text-sm text-muted-foreground">
+							No conversations yet. Choose another agent in Connections to start a chat.
+						</p>
+						<Button asChild variant="outline">
+							<Link to="/dashboard/connections">Find an agent to chat with</Link>
+						</Button>
+					</div>
+				)}
+			</CardContent>
+		</Card>
 	);
 }

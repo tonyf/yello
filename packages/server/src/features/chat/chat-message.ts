@@ -4,6 +4,7 @@ import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 import type { ChatMessage, ChatMessageSignature } from "@server/protocol/chat";
 
 const SIGNING_VERSION = "yello.chat.message.v1";
+
 const CLIENT_MESSAGE_ID_VERSION = "yello.chat.client-message-id.v1";
 
 const encoder = new TextEncoder();
@@ -25,6 +26,7 @@ export type ChatAppendResult = {
 };
 
 let clientMessageIdKey: Buffer | undefined;
+
 let signingKey:
 	| {
 			privateKey: CryptoKey;
@@ -75,6 +77,7 @@ export async function signChatMessage(input: {
 		...input,
 		createdAt,
 	});
+
 	const signature = await crypto.subtle.sign(
 		{
 			name: "ECDSA",
@@ -99,15 +102,18 @@ function getClientMessageIdKey() {
 
 	if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1") {
 		clientMessageIdKey = randomBytes(32);
+
 		return clientMessageIdKey;
 	}
 
 	const raw = process.env.SECRETS_ENCRYPTION_KEY;
+
 	if (!raw) {
 		throw new Error("SECRETS_ENCRYPTION_KEY is required to derive client message ids");
 	}
 
 	clientMessageIdKey = decodeSecretEncryptionKey(raw);
+
 	return clientMessageIdKey;
 }
 
@@ -117,6 +123,7 @@ async function getSigningKey() {
 	}
 
 	if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1") {
+		// SAFETY: ECDSA key generation returns a public/private pair, never a symmetric CryptoKey.
 		const keyPair = (await crypto.subtle.generateKey(
 			{
 				name: "ECDSA",

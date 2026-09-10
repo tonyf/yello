@@ -7,11 +7,16 @@ import {
 } from "@better-auth-ui/core";
 import { oneTapMutationKeys } from "@better-auth-ui/core/plugins/one-tap";
 import { matchMutation, matchQuery, useQueryClient } from "@tanstack/react-query";
-import type { BetterFetchError } from "better-auth/react";
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 
-export function getSignUpErrorMessage(error: BetterFetchError): string {
+const AuthFailure = z.object({
+	message: z.string(),
+	error: z.object({ code: z.string().optional(), message: z.string().optional() }).optional().catch(undefined),
+});
+
+export function getSignUpErrorMessage(error: z.infer<typeof AuthFailure>): string {
 	switch (error.error?.code) {
 		case "USERNAME_IS_ALREADY_TAKEN":
 			return "That username is taken. Try another one.";
@@ -35,11 +40,18 @@ export function ErrorToaster() {
 			previousQueryOnError?.(error, query);
 
 			if (!matchQuery({ queryKey: authQueryKeys.all }, query)) return;
+
 			if (getAuthErrorPresentation(query.meta) !== "toast") return;
+
 			if (isSessionNotFreshError(error)) return;
 
-			const err = error as BetterFetchError;
+			const parsed = AuthFailure.safeParse(error);
+
+			if (!parsed.success) return;
+			const err = parsed.data;
+
 			if (err?.error?.code === "EMAIL_NOT_VERIFIED") return;
+
 			if (err?.error) toast.error(err.error.message);
 		};
 
@@ -52,22 +64,31 @@ export function ErrorToaster() {
 			if (!matchMutation({ mutationKey: authMutationKeys.all }, mutation)) {
 				return;
 			}
+
 			if (getAuthErrorPresentation(mutation.meta) !== "toast") return;
+
 			if (isSessionNotFreshError(error)) return;
+
 			// Every form that sets a new password renders this one against the
 			// password field, so a toast would just repeat it.
 			if (isPasswordCompromisedError(error)) return;
 
-			const err = error as BetterFetchError;
+			const parsed = AuthFailure.safeParse(error);
+
+			if (!parsed.success) return;
+			const err = parsed.data;
+
 			if (
 				err.error?.code === "EMAIL_NOT_VERIFIED" &&
 				!matchMutation({ mutationKey: oneTapMutationKeys.prompt }, mutation)
 			) {
 				return;
 			}
+
 			const message = matchMutation({ mutationKey: authMutationKeys.signUp.all }, mutation)
 				? getSignUpErrorMessage(err)
 				: err.error?.message || err.message;
+
 			toast.error(message);
 		};
 

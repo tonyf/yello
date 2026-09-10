@@ -38,7 +38,7 @@ export function hookOutput(result: StartupResult) {
 	};
 }
 const ACTIONS: Record<string, string> = {
-	invalid_directory_config: "Fix this directory's .yello.json sharing settings, then resume the thread.",
+	invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 	organization_not_found:
 		"Check membership in the organization saved for this startup attempt, then resume the thread.",
 	public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",

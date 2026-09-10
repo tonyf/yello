@@ -55,7 +55,7 @@ Validation: the full CLI suite passed 333 tests with 3 skips, followed by a pass
 
 ## Directory sharing and native questions
 
-The directory-default extension was validated against merged `main` at `60d998bf` on 2026-09-10.
+The directory-default extension was validated against merged `main` at `60d998bf` on 2026-09-10. These initial runs used `.yello.json`; validation of the final `.yello/config.json` location follows below.
 
 - The CLI suite passed 350 tests with 3 skips and 1,535 assertions. Coverage includes all three visibility settings, exact-directory lookup, symlink handling, malformed files, preservation of unrelated config, visibility changes without a default write, explicit saves, recovery after a config change, and preservation of organization scope.
 - The server suite passed 312 tests with 67 database-dependent skips using `--maxWorkers=2`. New cases cover explicit organization membership, public-agent capacity, concurrent idempotent bootstrap, and preservation of an existing profile on retries.
@@ -67,3 +67,9 @@ Real Codex 0.153.4 emitted the initial structured visibility question and a seco
 Real Claude Code, driven through the Agent SDK with its installed executable and normal sign-in, invoked `AskUserQuestion` twice with the expected visibility and save-default options. A simulated user chose Public, then No. The profile became public, the agent remained ephemeral, and no `.yello.json` was written. The SDK's permission callback approved only the test's local sharing commands; there were no permission denials or subagents.
 
 The Codex smoke initially resolved an older global Yello executable through its login shell. Generated setup and save commands now pin the hook's executable, server, and credential directory. The Claude smoke exercised those absolute source commands successfully. All native tests used synthetic Yello accounts and local services. Test connectors, host processes, hook entries, and temporary credentials were cleaned up afterward.
+
+### Config directory
+
+The final config location is `.yello/config.json`. The directory-sharing and hook-command suites passed 29 tests with 230 assertions after this change. These cover reading without creating `.yello`, creating the folder on an explicit save, applying defaults during startup, preserving unrelated JSON fields, and rejecting a symbolic link or file at `.yello`.
+
+CLI type checking and lint for the changed source files passed. Prose checks for the three updated public reference pages passed with two existing warnings. No additional native model runs were needed for this path change.

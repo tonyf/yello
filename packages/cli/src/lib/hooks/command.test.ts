@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FileAgentStorage } from "@/lib/agent-storage";
@@ -169,8 +169,9 @@ test("visibility-only changes preserve organization scope and offer that scope a
 
 test("malformed directory config creates no runtime or saved startup attempt", async () => {
 	const f = fixture();
-	writeFileSync(join(f.directory, ".yello.json"), '{"agent":{"visibility":"organization"}}');
-	expect(state((await f.run()).stdout)).toContain("Fix this directory's .yello.json");
+	mkdirSync(join(f.directory, ".yello"));
+	writeFileSync(join(f.directory, ".yello", "config.json"), '{"agent":{"visibility":"organization"}}');
+	expect(state((await f.run()).stdout)).toContain("Fix this directory's .yello/config.json");
 	expect(f.api.state.registrations).toBe(0);
 	expect(f.storage.getStartup("codex:one")).toBeNull();
 });

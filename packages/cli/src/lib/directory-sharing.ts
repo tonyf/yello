@@ -14,8 +14,18 @@ export const AgentSharing = z
 	});
 export type AgentSharing = z.infer<typeof AgentSharing>;
 export type DirectorySharing = { path: string; sharing: AgentSharing | null };
-const filename = ".yello.json";
 const limit = 65536;
+
+function configPath(directory: string): string {
+	const path = join(directory, ".yello");
+	try {
+		if (!lstatSync(path).isDirectory()) throw new Error("Invalid config directory");
+	} catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+			throw new CliError(".yello must be a directory, not a symbolic link or file.", "invalid_directory_config");
+	}
+	return join(path, "config.json");
+}
 
 function contents(path: string): string | null {
 	try {
@@ -32,21 +42,24 @@ function parse(text: string | null): { document: Record<string, unknown>; sharin
 		const document = z.record(z.string(), z.unknown()).parse(JSON.parse(text ?? "{}"));
 		return { document, sharing: document.agent === undefined ? null : AgentSharing.parse(document.agent) };
 	} catch {
-		throw new CliError("Fix agent.visibility and agent.organizationId in .yello.json.", "invalid_directory_config");
+		throw new CliError(
+			"Fix agent.visibility and agent.organizationId in .yello/config.json.",
+			"invalid_directory_config",
+		);
 	}
 }
 
 /** Only this physical directory applies; parent directories never widen sharing. */
 export function readDirectorySharing(directory: string): DirectorySharing {
 	const path = realpathSync(directory);
-	return { path, sharing: parse(contents(join(path, filename))).sharing };
+	return { path, sharing: parse(contents(configPath(path))).sharing };
 }
 
 /** Called only by the explicit defaults command, after the user chooses to save. */
 export function saveDirectorySharing(directory: string, sharing: AgentSharing): DirectorySharing {
 	const value = AgentSharing.parse(sharing);
 	const path = realpathSync(directory);
-	const target = join(path, filename);
+	const target = configPath(path);
 	const release = acquireProcessLease(
 		`${target}.lock`,
 		new CliError("Another process is updating this directory default. Retry the command.", "directory_config_busy"),

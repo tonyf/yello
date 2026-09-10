@@ -57,7 +57,7 @@ A manual identity selection or `agent unuse` prevents automatic setup. Changed s
 
 ## Directory sharing defaults
 
-Startup reads `.yello.json` from the exact `cwd` supplied by the host. Parent directories aren't searched. Symbolic links to directories resolve to the same physical directory; the config file itself must be a regular file.
+Startup reads `.yello/config.json` from the exact `cwd` supplied by the host. Parent directories aren't searched. Symbolic links to the starting directory resolve to the same physical directory. The `.yello` folder must be a directory, and `config.json` must be a regular file; neither can be a symbolic link.
 
 ```json
 {

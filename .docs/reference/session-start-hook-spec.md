@@ -112,7 +112,7 @@ Capture the previous assignment revision before provisioning. Commit selection w
 
 ## Directory sharing and first-turn questions
 
-Read `.yello.json` only in the physical directory identified by the hook's validated `cwd`. Do not search parent directories. The optional `agent` object contains `visibility` (`private`, `organization`, or `public`) and nullable `organizationId`; organization visibility requires a specific organization ID. Missing settings select private personal scope. Malformed configuration stops automatic creation without altering the file. Config files must be regular files of at most 64 KiB.
+Read `.yello/config.json` only in the physical directory identified by the hook's validated `cwd`. Do not search parent directories. The optional `agent` object contains `visibility` (`private`, `organization`, or `public`) and nullable `organizationId`; organization visibility requires a specific organization ID. Missing settings select private personal scope. Malformed configuration stops automatic creation without altering the file. The `.yello` folder must be a directory, not a symbolic link. Config files must be regular files of at most 64 KiB.
 
 Capture these settings in the durable provisioning attempt before registration, so retries use the same creation parameters. A resume, compaction, or later folder config change does not rewrite a selected agent's permissions. The profile remains ephemeral at creation regardless of visibility.
 
@@ -120,7 +120,7 @@ When a new chat has no saved default, SessionStart supplies context asking the m
 
 The selected agent can inspect its current visibility, folder default, and available organizations through `agent visibility`. An explicit `--visibility` uses the logged-in owner's authenticated update endpoint. Successful visibility changes return a `directoryDefault` question and a shell-quoted save command when the folder default differs. `agent publish` and `agent unpublish` also return this follow-up. The model asks whether the choice should apply to all new chats started in the original directory, and runs `agent defaults --directory <path> --visibility <value> [--organization <id>]` only after the user agrees or has already explicitly requested a folder default.
 
-Saving merges `.yello.json` atomically under a process-owned lock, preserves unrelated fields, and rejects malformed files or concurrent external changes. A folder default does not publish the host's native conversation transcript or change existing chats.
+Saving creates `.yello` if needed and merges `.yello/config.json` atomically under a process-owned lock, preserves unrelated fields, and rejects malformed files or concurrent external changes. Reading never creates the folder. A folder default does not publish the host's native conversation transcript or change existing chats.
 
 ## Saved startup state
 

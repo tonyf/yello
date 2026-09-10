@@ -92,7 +92,7 @@ yello agent defaults [--directory <path>]
 yello agent defaults --visibility <private|organization|public> [--organization <organization-id>] [--directory <path>]
 ```
 
-Without `--visibility`, this command reads the default. With it, the command writes `.yello.json` in the specified directory, or the current directory when omitted. Saving preserves unrelated config fields and doesn't change existing chats. Both forms return the physical directory path and its sharing settings; absent settings return `sharing: null`.
+Without `--visibility`, this command reads the default. With it, the command writes `.yello/config.json` in the specified directory, or the current directory when omitted. Saving creates the `.yello` folder if needed, preserves unrelated config fields, and doesn't change existing chats. Both forms return the physical directory path and its sharing settings; absent settings return `sharing: null`.
 
 The startup question offers to save a default for the native session's starting directory, even if later commands run elsewhere. Direct commands without a startup record use their current working directory. Defaults apply only to new ephemeral agents created by [session hooks](/docs/reference/cli/hooks#directory-sharing-defaults) in that exact directory.
 

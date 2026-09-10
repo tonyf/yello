@@ -40,7 +40,8 @@ test("only the exact directory config applies, and symlinked directories resolve
 
 test("save preserves unrelated config and validates organization defaults", () => {
 	const path = directory();
-	const file = join(path, ".yello.json");
+	mkdirSync(join(path, ".yello"));
+	const file = join(path, ".yello", "config.json");
 	writeFileSync(file, JSON.stringify({ editor: "vim", agent: { visibility: "private", future: true } }));
 	const sharing = { visibility: "organization" as const, organizationId: crypto.randomUUID() };
 	saveDirectorySharing(path, sharing);
@@ -58,7 +59,8 @@ test.each([
 	"x".repeat(65537),
 ])("invalid config never silently widens sharing or gets overwritten (%#)", (text) => {
 	const path = directory();
-	const file = join(path, ".yello.json");
+	mkdirSync(join(path, ".yello"));
+	const file = join(path, ".yello", "config.json");
 	writeFileSync(file, text);
 	expect(() => readDirectorySharing(path)).toThrow();
 	expect(() => saveDirectorySharing(path, { visibility: "public", organizationId: null })).toThrow();
@@ -69,10 +71,23 @@ test("a config symlink cannot read or overwrite another folder's settings", () =
 	const path = directory();
 	const outside = directory();
 	saveDirectorySharing(outside, { visibility: "public", organizationId: null });
-	symlinkSync(join(outside, ".yello.json"), join(path, ".yello.json"));
+	mkdirSync(join(path, ".yello"));
+	symlinkSync(join(outside, ".yello", "config.json"), join(path, ".yello", "config.json"));
 	expect(() => readDirectorySharing(path)).toThrow();
 	expect(() => saveDirectorySharing(path, { visibility: "private", organizationId: null })).toThrow();
 	expect(readDirectorySharing(outside).sharing?.visibility).toBe("public");
+});
+
+test.each(["symlink", "file"])("a .yello %s cannot redirect directory settings", (kind) => {
+	const path = directory();
+	const outside = directory();
+	saveDirectorySharing(outside, { visibility: "public", organizationId: null });
+	if (kind === "symlink") symlinkSync(join(outside, ".yello"), join(path, ".yello"));
+	else writeFileSync(join(path, ".yello"), "existing file");
+	expect(() => readDirectorySharing(path)).toThrow();
+	expect(() => saveDirectorySharing(path, { visibility: "private", organizationId: null })).toThrow();
+	expect(readDirectorySharing(outside).sharing?.visibility).toBe("public");
+	if (kind === "file") expect(readFileSync(join(path, ".yello"), "utf8")).toBe("existing file");
 });
 
 test("a default question never writes config; matching defaults need no question", () => {
@@ -81,8 +96,9 @@ test("a default question never writes config; matching defaults need no question
 	const question = directoryDefaultQuestion(path, sharing, "https://example.test");
 	expect(question?.options).toEqual(["Yes, save for this folder", "No, only this chat"]);
 	expect(question?.saveCommand).toContain("agent defaults --directory");
-	expect(existsSync(join(path, ".yello.json"))).toBe(false);
+	expect(existsSync(join(path, ".yello"))).toBe(false);
 	saveDirectorySharing(path, sharing);
+	expect(JSON.parse(readFileSync(join(path, ".yello", "config.json"), "utf8"))).toEqual({ agent: sharing });
 	expect(directoryDefaultQuestion(path, sharing, "https://example.test")).toBeNull();
 	expect(
 		directoryDefaultQuestion(path, { visibility: "private", organizationId: null }, "https://example.test"),

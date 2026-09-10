@@ -33,6 +33,10 @@
 		"./directional-protocol": {
 			"types": "./src/protocol/directional.ts",
 			"default": "./src/protocol/directional.ts"
+		},
+		"./chat-discovery": {
+			"types": "./src/protocol/chat-discovery.ts",
+			"default": "./src/protocol/chat-discovery.ts"
 		}
 	},
 	"scripts": {

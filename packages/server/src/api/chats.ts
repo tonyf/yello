@@ -6,6 +6,7 @@ import { chatWriter } from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { deriveClientMessageId, hashChatMessage, signChatMessage } from "@server/features/chat/chat-message";
 import {
 	asDirectionalError,
@@ -48,6 +49,7 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { streamSSE } from "hono/streaming";
 import type { z } from "zod";
+import { chatDiscovery } from "./chat-discovery";
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
 	if (peerUserId) {
@@ -143,6 +145,7 @@ const app = new Hono<{
 	Variables: AuthenticatedAuthType & ChatStore & { directional: DirectionalStore };
 }>()
 	.use("*", requireAuth)
+	.route("/discovery", chatDiscovery)
 	.use("/:chatId/*", useChatStore)
 
 	/*
@@ -322,6 +325,9 @@ const app = new Hono<{
 			if (!chat) {
 				throw new Error("Failed to create or resolve chat");
 			}
+
+			publishDiscoveryInvalidation({ profileId: agentAId });
+			publishDiscoveryInvalidation({ profileId: agentBId });
 
 			return c.json(chat, created ? 201 : 200);
 		},
@@ -571,6 +577,8 @@ const app = new Hono<{
 			} catch (error) {
 				throw asDirectionalError(error) ?? new DirectionalError("append_requires_inspection", 503);
 			}
+
+			if (input.message) publishDiscoveryInvalidation({ profileId: peer.agentId, chatId: store.chatId });
 
 			await markGrantRevealsDelivered(revealIds);
 

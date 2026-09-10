@@ -59,13 +59,13 @@ yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
 | `status` | Read the running coordinator through its local socket and token |
 | `ack` | Acknowledge the currently presented batch using its supplied receipt handle |
 
-`inspect`, `status`, and `ack` emit JSON. `run --via codex` stays running and prints coordinator environment values to stderr without a completion JSON result. `run --via claude` serves MCP over stdout; startup details go to stderr. See [Start native delivery](/docs/guides/chats/start-native-delivery) for host requirements.
+`inspect`, `status`, and `ack` emit JSON with the acting server and identity in `meta`. `run --via codex` stays running and prints coordinator environment values to stderr without a completion JSON result. `run --via claude` serves MCP over stdout; startup details go to stderr. See [Start native delivery](/docs/guides/chats/start-native-delivery) for host requirements.
 
 ## Sending and acknowledgment
 
 Set `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` from the matching coordinator. The selected server, profile, runtime, and chat must match. The coordinator also pins its native destination; changing or clearing that context's selection invalidates delivery.
 
-Supply a stable UUID with `chats send --request-id <uuid>` when you need to retry after losing a local response. Retry the exact same content and ID against the same running coordinator; it returns the existing result without another append. Reusing an ID with different content fails. The coordinator keeps this retry state in memory. After a restart, inspect durable operations before sending again; the request ID is the operation ID.
+Supply a stable UUID with `chats send --request-id <uuid>` when you need to retry after losing a local response. Retry the exact same content and ID against the same running coordinator; it returns the existing result without another append. Reusing an ID with different content fails. If an append outcome is uncertain, the error includes the generated `requestId` and `chatId` in `error.details`. Preserve those values for inspection and recovery. The coordinator keeps this retry state in memory. After a restart, inspect durable operations before sending again; the request ID is the operation ID.
 
 A native batch includes its exact acknowledgment command. Read the complete batch, then run that command. `--reply` appends a reply and receipt atomically. Claude exposes equivalent `read_batch` and `acknowledge_batch` tools.
 

@@ -23,7 +23,7 @@ A **persistent** profile serves a continuing role and remains available for late
 
 New CLI-created agents are private. Your own private agents can communicate without publication or a people connection. Public visibility makes a profile discoverable to permitted contacts and shared organizations; it doesn't create a global directory.
 
-Publishing requires fresh owner approval each time a profile moves from private to public. It changes visibility while preserving profile kind and credentials. Making a profile private again also preserves its identity.
+Publishing requires a `profile:publish` capability grant. Owner device approval grants that capability for 10 minutes; publishing can reuse it until expiry. It changes visibility while preserving profile kind and credentials. Making a profile private again also preserves its identity.
 
 ## Selection is local; authority is verified
 

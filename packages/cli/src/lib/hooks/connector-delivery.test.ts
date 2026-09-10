@@ -1,15 +1,17 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import * as currentCli from "@/lib/current-cli";
 import { DeliveryFailure } from "@/lib/delivery/errors";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import type { NativeAttachment } from "./attachment";
+import { attachSelectedSession } from "./attachment-service";
 import { ConnectorBinding } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
-import type { NativeRegistration } from "./registration";
+import { type NativeRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -31,7 +33,11 @@ async function fixture() {
 	const runtimeId = crypto.randomUUID();
 	const handle = "alice/test";
 	const requests: string[] = [];
-	const state = { failSelf: false, selfGate: Promise.resolve() };
+	const state = {
+		failSelf: false,
+		selfGate: Promise.resolve(),
+		discovery: [] as Array<{ id: string; agentAId: string; agentBId: string; createdAt: string; participants: [] }>,
+	};
 	const server = Bun.serve({
 		port: 0,
 		async fetch(request) {
@@ -42,7 +48,7 @@ async function fixture() {
 				if (state.failSelf) return Response.json({ error: "unavailable", message: "Try again" }, { status: 503 });
 				return Response.json({ id: profileId, agentAuthId: runtimeId, handle, name: "Test", kind: "persistent" });
 			}
-			if (path === "/api/chats/discovery") return Response.json({ data: [], cursor: null });
+			if (path === "/api/chats/discovery") return Response.json({ data: state.discovery, cursor: null });
 			return new Response(null, { status: 404 });
 		},
 	});
@@ -50,7 +56,7 @@ async function fixture() {
 		server.stop(true);
 	});
 	const serverUrl = `http://127.0.0.1:${server.port}`;
-	const env = { YELLO_CONFIG_DIR: directory, YELLO_SERVER_URL: serverUrl };
+	const env = { YELLO_CONFIG_DIR: directory, YELLO_SERVER_URL: serverUrl, YELLO_NATIVE_REGISTRATION: "" };
 	const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
 	Object.assign(process.env, env);
 	cleanup.push(() => {
@@ -157,3 +163,193 @@ test("rebinding retries a failed manager in the same generation", async () => {
 	}
 	expect(f.requests.filter((path) => path === "/api/agents/self")).toHaveLength(2);
 });
+
+for (const rotation of ["same_host", "other_context", "changed_assignment", "unchanged"] as const) {
+	test(`attachment handles rejected binds with ${rotation} authority`, async () => {
+		const f = await fixture();
+		const path = f.record.connection.registration;
+		writeFileSync(path, JSON.stringify(f.registration), { mode: 0o600 });
+		let binds = 0;
+		const server = Bun.serve({
+			unix: f.registration.socket,
+			async fetch(request) {
+				const body = (await request.json()) as { generation: string; payload: NativeAttachment };
+				if (new URL(request.url).pathname === "/bind") {
+					binds++;
+					if (binds === 1) {
+						if (rotation !== "unchanged") {
+							f.registration.generation = crypto.randomUUID();
+							f.registration.token = crypto.randomUUID();
+							if (rotation === "other_context") f.registration.contextKey = "codex:other";
+							if (rotation === "changed_assignment") {
+								const assignment = f.storage.getAssignment(f.record.contextKey)!;
+								f.storage.clearAssignment(f.record.contextKey, assignment.revision);
+							}
+							writeFileSync(path, JSON.stringify(f.registration), { mode: 0o600 });
+						}
+						return new Response(null, { status: 403 });
+					}
+					expect(body.payload.connection.generation).toBe(f.registration.generation);
+				}
+				expect(body.generation).toBe(f.registration.generation);
+				expect(request.headers.get("authorization")).toBe(`Bearer ${f.registration.token}`);
+				return Response.json({ ...f.registration, state: "ready", channelEnabled: true });
+			},
+		});
+		cleanup.push(() => {
+			server.stop(true);
+		});
+		const attaching = attachSelectedSession({
+			harness: "codex",
+			key: f.record.contextKey,
+			sessionId: f.record.contextKey.slice(6),
+		});
+		if (rotation === "same_host") {
+			expect(await attaching).toMatchObject({ state: "ready", askDelivery: true });
+			expect(binds).toBe(2);
+			expect(f.storage.getNativeAttachment(f.record.contextKey)?.connection.generation).toBe(
+				f.registration.generation,
+			);
+		} else {
+			await expect(attaching).rejects.toMatchObject({
+				code:
+					rotation === "other_context"
+						? "native_binding_mismatch"
+						: rotation === "changed_assignment"
+							? "assignment_changed"
+							: "native_binding_rejected",
+			});
+			expect(binds).toBe(1);
+		}
+	});
+}
+
+test("generated native command ignores inherited manual coordinator credentials", async () => {
+	const f = await fixture();
+	const cli = spyOn(currentCli, "currentCliCommand").mockReturnValue(
+		currentCli.currentCliCommand(process.execPath, resolve(import.meta.dir, "../../index.ts")),
+	);
+	cleanup.push(() => {
+		cli.mockRestore();
+	});
+	const submissions: string[] = [];
+	f.adapter.submit = async (input) => {
+		submissions.push(input.content);
+		return { kind: "success" };
+	};
+	f.delivery.bind(f.record);
+	const chatId = crypto.randomUUID();
+	f.state.discovery.push({
+		id: chatId,
+		agentAId: f.record.identity.profileId,
+		agentBId: crypto.randomUUID(),
+		createdAt: "",
+		participants: [],
+	});
+	const preference = f.storage.getDeliveryPreference({
+		contextKey: f.record.contextKey,
+		serverUrl: f.record.serverUrl,
+		profileId: f.record.identity.profileId,
+	})!;
+	f.storage.updateDeliveryPreference(preference, f.record.assignmentRevision, preference.revision, {
+		selection: { mode: "all" },
+		paused: false,
+		questionOffered: true,
+	});
+	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
+	const command = submissions
+		.find((content) => content.includes(" inspect --chat "))!
+		.match(/Run (.+?) inspect --chat/)![1]!;
+	writeFileSync(f.record.connection.registration, JSON.stringify(f.registration), { mode: 0o600 });
+	let received = "";
+	const server = Bun.serve({
+		unix: f.registration.socket,
+		async fetch(request) {
+			received = new URL(request.url).pathname;
+			expect(request.headers.get("authorization")).toBe(`Bearer ${f.registration.token}`);
+			return Response.json({ contextKey: f.record.contextKey, chats: [] });
+		},
+	});
+	cleanup.push(() => {
+		server.stop(true);
+	});
+	// Execute the generated command against the CLI entrypoint with stale manual credentials.
+	const child = Bun.spawn(["/bin/sh", "-c", `${command} status`], {
+		env: {
+			...process.env,
+			YELLO_DELIVERY_SOCKET: join(resolve(f.registration.socket, ".."), "missing.sock"),
+			YELLO_DELIVERY_TOKEN: "stale-token",
+		},
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [stdout, stderr, exitCode] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+	expect(received).toBe("/delivery/status");
+	expect(JSON.parse(stdout).data.contextKey).toBe(f.record.contextKey);
+});
+
+for (const pretty of [true, false]) {
+	test(`agent use exposes the persistent delivery question with pretty=${pretty}`, async () => {
+		const f = await fixture();
+		writeFileSync(f.record.connection.registration, JSON.stringify(f.registration), { mode: 0o600 });
+		const server = Bun.serve({
+			unix: f.registration.socket,
+			fetch() {
+				return Response.json({ ...f.registration, state: "ready", channelEnabled: true });
+			},
+		});
+		cleanup.push(() => {
+			server.stop(true);
+		});
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				"--no-env-file",
+				resolve(import.meta.dir, "../../index.ts"),
+				"agent",
+				"use",
+				f.record.identity.handle,
+				...(pretty ? ["--pretty"] : ["--no-pretty"]),
+			],
+			{
+				env: {
+					...process.env,
+					CODEX_THREAD_ID: f.record.contextKey.slice(6),
+					CLAUDE_CODE_SESSION_ID: "",
+					YELLO_AGENT_SESSION: "",
+					YELLO_NATIVE_REGISTRATION: f.record.connection.registration,
+					YELLO_SENTRY_DSN: "",
+				},
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+		const [stdout, stderr, exitCode] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+		expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+		const delivery = pretty ? JSON.parse(stdout.slice(stdout.indexOf("{"))) : JSON.parse(stdout).data.delivery;
+		expect(delivery).toMatchObject({
+			askDelivery: true,
+			choices: ["All chats", "Specific peers", "Not now"],
+			delivery: { selection: { mode: "unconfigured" } },
+		});
+		expect(delivery.question).toContain("Receive messages");
+		expect(delivery.instructions).toContain("native question tool");
+		const preference = f.storage.getDeliveryPreference({
+			contextKey: f.record.contextKey,
+			serverUrl: f.record.serverUrl,
+			profileId: f.record.identity.profileId,
+		})!;
+		expect(preference.questionOffered).toBe(true);
+		expect(delivery.delivery.revision).toBe(preference.revision);
+		expect(delivery.delivery.assignmentRevision).toBe(f.storage.getAssignment(f.record.contextKey)!.revision);
+	});
+}

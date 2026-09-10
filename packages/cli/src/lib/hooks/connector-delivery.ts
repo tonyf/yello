@@ -79,7 +79,7 @@ export class ConnectorDelivery {
 
 					const contextVariable = this.registration.via === "codex" ? "CODEX_THREAD_ID" : "CLAUDE_CODE_SESSION_ID";
 					const otherVariable = this.registration.via === "codex" ? "CLAUDE_CODE_SESSION_ID" : "CODEX_THREAD_ID";
-					const commandPrefix = `${contextVariable}=${quote(record.contextKey.slice(this.registration.via.length + 1))} ${otherVariable}='' YELLO_AGENT_SESSION='' YELLO_NATIVE_REGISTRATION=${quote(this.path)} ${currentRecoveryCommand(["--as", record.identity.handle, "delivery"], record.serverUrl)}`;
+					const commandPrefix = `${contextVariable}=${quote(record.contextKey.slice(this.registration.via.length + 1))} ${otherVariable}='' YELLO_AGENT_SESSION='' YELLO_DELIVERY_SOCKET='' YELLO_DELIVERY_TOKEN='' YELLO_NATIVE_REGISTRATION=${quote(this.path)} ${currentRecoveryCommand(["--as", record.identity.handle, "delivery"], record.serverUrl)}`;
 					this.manager = new SessionDeliveryManager({
 						profileId: runtime.agent.id,
 						contextKey: record.contextKey,

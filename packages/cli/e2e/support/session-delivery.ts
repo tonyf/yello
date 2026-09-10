@@ -211,7 +211,16 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		);
 		const oldInput = receipt(notifications.find((text) => text.includes("excluded peer backlog"))!);
 		const previousGeneration = readRegistration(claudePath).generation;
-		await run(["agent", "use", target.handle], claudeEnv);
+		const switched = await run(["agent", "use", target.handle], claudeEnv);
+		expect(switched.delivery).toMatchObject({ state: "ready", handle: target.handle });
+		await until(async () => {
+			const status = await harness.alice.spawn(["delivery", "status"], { env: claudeEnv }).waitForExit();
+			return status.exitCode === 0;
+		}, "replacement identity delivery manager");
+		expect(await run(["delivery", "status"], claudeEnv)).toMatchObject({
+			profileId: target.profileId,
+			connection: "ready",
+		});
 		expect(readRegistration(claudePath).generation).not.toBe(previousGeneration);
 		expect((await claude.callTool({ name: "acknowledge_batch", arguments: oldInput })).isError).toBe(true);
 	} finally {

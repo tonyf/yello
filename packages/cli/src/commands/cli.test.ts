@@ -3,11 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
+import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
-import type { DeliveryCoordinator } from "@/lib/delivery/coordinator";
+import { DeliveryCoordinator } from "@/lib/delivery/coordinator";
 import { ipcHandler } from "@/lib/delivery/runner";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 
 const packageRoot = join(import.meta.dir, "..", "..");
@@ -2428,5 +2430,48 @@ for (const command of ["inspect", "ack", "status"] as const) {
 		const output = JSON.parse(result.stdout);
 		expect(output.meta).toEqual({ serverUrl, agentId: "profile-self", handle: "alice/test-agent" });
 		expect(output.data.meta).toBeUndefined();
+	});
+}
+
+for (const failure of ["request_timeout", "append_requires_inspection", "message_too_large"] as const) {
+	test(`send reports its generated retry ID only for an uncertain append (${failure})`, async () => {
+		const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+		const chatId = crypto.randomUUID();
+		const [own, peer] = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()).directions;
+		const runtime = { serverUrl, agent: profile(), authAgentId: "auth-self" } as unknown as AgentRuntime;
+		const coordinator = new DeliveryCoordinator(
+			chatId,
+			{ own, peer, tail: "0", peerTail: "0", receipt: null },
+			{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+			async () => {
+				throw new CliError("Append failed", failure, failure === "message_too_large" ? 413 : 503);
+			},
+			async () => {},
+			{ via: "codex", ready: async () => true, submit: async () => ({ kind: "success" }), close: async () => {} },
+			"yello delivery",
+		);
+		const socket = join(fixtureDir(), "ipc.sock");
+		const ipc = Bun.serve({ unix: socket, fetch: ipcHandler(coordinator, "token", runtime) });
+		cleanup.push(() => ipc.stop(true));
+		const result = await runCli(["chats", "send", chatId, "hello"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+			YELLO_DELIVERY_SOCKET: socket,
+			YELLO_DELIVERY_TOKEN: "token",
+		});
+		expect(result.exitCode).toBe(1);
+		const error = JSON.parse(result.stderr).error;
+		if (failure === "message_too_large") {
+			expect(error.code).toBe(failure);
+			expect(coordinator.uncertain).toBeUndefined();
+		} else {
+			expect(error.code).toBe("delivery_outcome_unknown");
+			expect(error.details.requestId).toBe(coordinator.uncertain?.operationId);
+			expect(error.details.cause.causeCode).toBe(failure);
+			expect(error.message).toContain(`--request-id ${coordinator.uncertain?.operationId}`);
+			expect(coordinator.paused).toBe(true);
+		}
 	});
 }

@@ -327,25 +327,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore & { directio
 				? store.historyBefore(limit, fromAgentId ?? null, before === "tail" ? undefined : before)
 				: store.history(limit, fromAgentId ?? null, cursor));
 			const receipts = await Promise.all(
-				store.layout.directions.map(async (d) => {
-					const inspection = await store.activity(d.agentId);
-					return {
-						agentId: d.agentId,
-						receipt: inspection.receipt,
-						position: inspection.latestMessagePosition,
-						tail: inspection.tail,
-					};
-				}),
+				store.layout.directions
+					.filter((d) => !fromAgentId || d.agentId === fromAgentId)
+					.map(async (d) => {
+						const inspection = await store.activity(d.agentId);
+						return {
+							agentId: d.agentId,
+							receipt: inspection.receipt,
+							position: inspection.latestMessagePosition,
+							tail: inspection.tail,
+						};
+					}),
 			);
 			const activityCursor = encodeConversationCursor({
 				v: 2,
 				chatId: store.chatId,
 				fromAgentId: fromAgentId ?? null,
-				directions: store.layout.directions.map((d, i) => ({
-					...d,
-					position: receipts[i]?.position ?? "0",
-					tail: receipts[i]?.tail ?? "0",
-				})),
+				directions: store.layout.directions.map((d) => {
+					const activity = receipts.find((receipt) => receipt.agentId === d.agentId);
+					return { ...d, position: activity?.position ?? "0", tail: activity?.tail ?? "0" };
+				}),
 			});
 			return c.json({ ...page, receipts, activityCursor });
 		},

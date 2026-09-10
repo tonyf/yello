@@ -30,12 +30,12 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 			try {
 				result = await localDeliveryRequest("send", { chat: flags.chat, content, requestId }, runtime);
 			} catch (error) {
-				if (error instanceof CliError) throw error;
+				if (error instanceof CliError && error.code !== "delivery_outcome_unknown") throw error;
 				throw new CliError(
 					`Send outcome unknown. Retry through the same coordinator with --request-id ${requestId}. Inspect delivery before replacing the coordinator.`,
 					"delivery_outcome_unknown",
 					undefined,
-					{ requestId, chatId: flags.chat },
+					{ requestId, chatId: flags.chat, cause: error instanceof CliError ? error.details : undefined },
 				);
 			}
 			if (flags.pretty) {

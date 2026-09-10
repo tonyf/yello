@@ -162,7 +162,27 @@ export class DeliveryCoordinator {
 					batchId: batch.id,
 					content,
 				},
-				options,
+				{
+					...options,
+					beforeWrite: async () => {
+						try {
+							await this.validateWriter(
+								{
+									ownerId: this.writer.ownerId,
+									fencingToken: this.writer.fencingToken,
+									generation: this.inspection.own.generation,
+								},
+								options.signal,
+							);
+							options.signal.throwIfAborted();
+							this.assertCurrent();
+						} catch (error) {
+							batch.presented = previouslyPresented;
+							batch.attempts--;
+							throw error;
+						}
+					},
+				},
 			);
 			if (result.kind === "rejected") {
 				batch.presented = previouslyPresented;
@@ -262,7 +282,12 @@ export class DeliveryCoordinator {
 				throw error;
 			this.paused = true;
 			this.uncertain = operation;
-			throw error;
+			throw new CliError(
+				"Append outcome unknown. Inspect delivery before replacing the coordinator.",
+				"delivery_outcome_unknown",
+				error instanceof CliError ? error.status : undefined,
+				{ operationId, causeCode: error instanceof CliError ? error.code : undefined },
+			);
 		}
 	}
 	status() {

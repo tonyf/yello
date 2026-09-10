@@ -235,6 +235,7 @@ export class CodexAdapter implements NativeAdapter {
 	}
 	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {
 		const { content } = presentation;
+		let rpc: CodexConnection;
 		try {
 			// Readiness is refreshed after reservation because approval state can change between ticks.
 			if (!(await this.ready(0, options)))
@@ -242,21 +243,7 @@ export class CodexAdapter implements NativeAdapter {
 					kind: "not_written",
 					failure: new DeliveryFailure("Codex is not ready for input.", "codex_unavailable", "retry"),
 				});
-			const rpc = await this.attach(options);
-			try {
-				const { turn } = await rpc.request(
-					"turn/start",
-					{
-						threadId: this.threadId,
-						input: [],
-						toolOutput: { name: "yello_events", namespace: "yello", output: content },
-					},
-					options,
-				);
-				return classifyTurnStart({ kind: "success", turnId: turn.id });
-			} catch (error) {
-				return classifyTurnStart({ kind: "error", error });
-			}
+			rpc = await this.attach(options);
 		} catch (error) {
 			// A readiness failure occurs before turn/start and cannot have presented the reserved content.
 			return classifyTurnStart({
@@ -266,6 +253,22 @@ export class CodexAdapter implements NativeAdapter {
 						? error
 						: new DeliveryFailure("Codex readiness failed.", "internal_error", "stop"),
 			});
+		}
+		await options.beforeWrite?.();
+		options.signal?.throwIfAborted();
+		try {
+			const { turn } = await rpc.request(
+				"turn/start",
+				{
+					threadId: this.threadId,
+					input: [],
+					toolOutput: { name: "yello_events", namespace: "yello", output: content },
+				},
+				options,
+			);
+			return classifyTurnStart({ kind: "success", turnId: turn.id });
+		} catch (error) {
+			return classifyTurnStart({ kind: "error", error });
 		}
 	}
 	async close() {

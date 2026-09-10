@@ -5,8 +5,10 @@ import {
 	type PositionedRecord,
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
+import { CodexAdapter } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
+import { fakeCodexServer } from "./fixtures/fake-codex-server";
 import type { NativeAdapter } from "./offer";
 import { present } from "./runner";
 
@@ -341,4 +343,45 @@ test("immediate native readiness failures back off without consuming presentatio
 	expect(f.coordinator.batch?.attempts).toBe(1);
 	expect(f.coordinator.paused).toBe(false);
 	expect(f.writes).toHaveLength(0);
+});
+
+test("ownership handed off during Codex's forced readiness refresh prevents native writing", async () => {
+	const server = fakeCodexServer();
+	const adapter = CodexAdapter.forSocket("one", server.path);
+	const f = fixture();
+	let active = true;
+	let checks = 0;
+	try {
+		const rpc = await adapter.attach();
+		const request = rpc.request.bind(rpc);
+		const refresh = spyOn(rpc, "request").mockImplementation(async (...args) => {
+			const result = await request(...args);
+			if (args[0] === "thread/read" && checks > 0) active = false;
+			return result;
+		});
+		const coordinator = new DeliveryCoordinator(
+			f.chatId,
+			f.inspection,
+			{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+			async () => {
+				throw new Error("No append expected");
+			},
+			async () => {
+				checks++;
+				if (!active) throw new CliError("Replaced", "writer_fenced", 403);
+			},
+			adapter,
+			"yello delivery",
+			() => 1000,
+		);
+		for (let i = 0; i < 20; i++) coordinator.accept(f.entry(i));
+		await expect(coordinator.tick()).rejects.toMatchObject({ code: "writer_fenced" });
+		expect(checks).toBe(2);
+		expect(server.requests.some(({ method }) => method === "turn/start")).toBe(false);
+		expect(coordinator.batch).toMatchObject({ presented: false, attempts: 0 });
+		refresh.mockRestore();
+	} finally {
+		await adapter.close();
+		server.close();
+	}
 });

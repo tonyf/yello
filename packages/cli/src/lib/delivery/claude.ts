@@ -99,6 +99,8 @@ export class ClaudeAdapter implements NativeAdapter {
 					"retry",
 				),
 			};
+		await options.beforeWrite?.();
+		options.signal?.throwIfAborted();
 		const { content, receiverId, batchId } = presentation;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let cancel: () => void = () => {};

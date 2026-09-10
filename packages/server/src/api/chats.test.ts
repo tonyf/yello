@@ -1,7 +1,7 @@
 import { S2Error } from "@s2-dev/streamstore";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
-import { newDirectionalLayout } from "@server/protocol/directional";
+import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
@@ -9,6 +9,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	find: vi.fn(),
+	stream: vi.fn(),
 	select: vi.fn(),
 	markDelivered: vi.fn(),
 	append: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("@server/features/auth", () => ({
 }));
 vi.mock("@server/infra/s2", () => {
 	const basin = {
-		stream: () => ({ append: mocks.append, read: mocks.read, readSession: mocks.readSession, checkTail: mocks.tail }),
+		stream: mocks.stream,
 		streams: { delete: mocks.remove, create: mocks.create },
 	};
 	return {
@@ -84,6 +85,12 @@ let ownerId = crypto.randomUUID(),
 	fencingToken = crypto.randomUUID();
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.stream.mockImplementation(() => ({
+		append: mocks.append,
+		read: mocks.read,
+		readSession: mocks.readSession,
+		checkTail: mocks.tail,
+	}));
 	storage = newDirectionalLayout(chatId, agentId, peerId);
 	ownerId = crypto.randomUUID();
 	fencingToken = crypto.randomUUID();
@@ -397,4 +404,53 @@ it.each([
 	const response = await app.request(`/${chatId}/messages/stream`);
 	expect(response.status).toBe(200);
 	expect(await response.text()).toContain(JSON.stringify({ error: code }));
+});
+
+it.each([
+	"",
+	"&before=tail",
+])("filtered history does not replay the excluded damaged direction (%s)", async (before) => {
+	const selected = storage.directions[1];
+	const excluded = storage.directions[0];
+	const damagedRead = vi.fn(async () => ({ records: [] }));
+	const record = {
+		seqNum: 0,
+		timestamp: new Date(),
+		headers: [],
+		body: JSON.stringify({
+			v: 2,
+			type: "chat.message",
+			chatId,
+			authorAgentId: peerId,
+			operationId: crypto.randomUUID(),
+			recordIndex: 0,
+			message: {
+				chatId,
+				fromAgentId: peerId,
+				toAgentId: agentId,
+				content: "retained",
+				clientMessageId: crypto.randomUUID(),
+				contentSha256: "hash",
+				signature: { alg: "ES256", kid: "test", value: "sig", createdAt: new Date().toISOString() },
+			},
+		}),
+	};
+	mocks.stream.mockImplementation((id: string) => ({
+		checkTail: async () => ({ tail: { seqNum: 1 } }),
+		read: id === excluded.streamId ? damagedRead : async () => ({ records: [record] }),
+	}));
+	const response = await app.request(`/${chatId}/messages?fromAgentId=${peerId}${before}`);
+	expect(response.status).toBe(200);
+	const page = await response.json();
+	expect(page.data).toHaveLength(1);
+	expect(JSON.stringify(page.data)).toContain("retained");
+	expect(page.receipts).toEqual([{ agentId: peerId, receipt: null, position: "1", tail: "1" }]);
+	expect(decodeConversationCursor(page.activityCursor)).toMatchObject({
+		fromAgentId: peerId,
+		directions: [
+			{ ...excluded, position: "0", tail: "0" },
+			{ ...selected, position: "1", tail: "1" },
+		],
+	});
+	expect(damagedRead).not.toHaveBeenCalled();
 });

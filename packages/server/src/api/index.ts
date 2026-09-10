@@ -3,7 +3,7 @@ import { handleAuthRequest } from "@server/features/auth/auth-handler";
 import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
 import { openAPIRouteHandler } from "hono-openapi";
-import agents, { agentPublications } from "./agents";
+import agents from "./agents";
 import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
@@ -22,7 +22,6 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/agents", agents)
-	.route("/agent-publications", agentPublications)
 	.route("/billing", billing)
 	.route("/profiles", profiles)
 	.route("/connections", connections)

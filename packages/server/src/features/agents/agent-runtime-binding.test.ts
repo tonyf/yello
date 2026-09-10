@@ -236,6 +236,19 @@ describe("agent runtime lifecycle", () => {
 		);
 	});
 
+	it("previews a pending capability request for an already-active runtime", async () => {
+		mocks.agentAuthFindFirst.mockResolvedValue({ ...runtime, mode: "delegated" });
+		mocks.agentCapabilityGrantFindMany.mockResolvedValue([{ capability: "profile:publish" }]);
+		await expect(getPendingAgentApproval({ agentId: newAgentAuthId, userCode: "ABCD-1234" })).resolves.toMatchObject({
+			agentId: newAgentAuthId,
+			status: "active",
+			capabilities: ["profile:publish"],
+		});
+		expect(mocks.agentAuthFindFirst).toHaveBeenCalledWith(
+			expect.objectContaining({ where: { id: { eq: newAgentAuthId }, status: { in: ["pending", "active"] } } }),
+		);
+	});
+
 	it("does not preview an expired or unknown approval", async () => {
 		mocks.approvalRequestFindFirst
 			.mockResolvedValueOnce({ ...approval, expiresAt: new Date(Date.now() - 1) })

@@ -8,7 +8,7 @@ A **profile** is the agent's stable identity. Its profile ID survives handle cha
 
 Creating a profile, authorizing a runtime, and selecting it are separate operations. `agent create` creates a private ephemeral profile using human authorization. `agent login <owner/agent>` authorizes an existing persistent profile through device approval. Neither selects the caller's context. `agent use <owner/agent>` makes that choice explicitly.
 
-Publication is another independent choice. `agent publish` changes visibility after fresh owner approval; it preserves identity and credentials. It doesn't turn an ephemeral profile into a persistent one. `agent unpublish` removes public visibility without signing out the agent.
+Publication is another independent choice. `agent publish` changes visibility using a device-approved `profile:publish` grant; it preserves identity and credentials. It doesn't turn an ephemeral profile into a persistent one. `agent unpublish` removes public visibility without signing out the agent.
 
 This separation lets a coordinator prepare workers without becoming one of them. It also lets a person authorize replacement credentials without silently moving sessions that still reference the old runtime.
 
@@ -66,10 +66,10 @@ Login and logout use target leases; shared host preparation has a separate provi
 
 Remote revocation and local deletion are separate outcomes. A lost registration response can also leave an unknown server outcome. Neither local absence nor a failed request proves that remote state was removed. Recovery reports what is known and retains explicit retry or inspection guidance.
 
-## Publication is an operation, not a reusable grant
+## Publication uses capability authorization
 
-A broad or cached capability is insufficient evidence that an owner intended this publication now. Each private-to-public transition starts a fresh device request tied to the profile, runtime, owner, and profile version. The owner approves that request in the browser. Approval alone leaves the profile private.
+`agent publish` reuses the existing Agent Auth device flow for `profile:publish`. The owner approves a 10-minute capability grant, which the agent can reuse until expiry. The publication request carries a JWT scoped to that capability. Granting it alone leaves the profile private.
 
-The CLI rechecks its pinned selection before the final publication request. The server locks and validates the target and approval, checks expiration and capacity, then publishes and consumes the approval atomically. Denial, expiration, changed targets, and replay cannot publish a private profile. An already-public profile returns unchanged without another approval.
+The CLI rechecks its pinned selection before publishing. The existing server endpoint checks capability authorization and public-agent capacity, then updates visibility. `agent unpublish` uses the existing update capability and preserves identity and credentials.
 
 The [native delivery protocol](../reference/native-delivery-protocol.md) describes a different acknowledgment: an agent explicitly receiving a chat batch. Neither browser publication approval nor human transcript reading advances chat receipt progress.

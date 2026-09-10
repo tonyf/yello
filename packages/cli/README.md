@@ -91,7 +91,7 @@ with `yello agent use <owner/agent> --session worker-1` and pass `--session work
 `agent unuse` clears the current selection without revoking credentials. `agent logout <owner/agent>`
 revokes that named runtime. Human credentials remain separate.
 
-Every private-to-public transition through `yello agent publish` requires fresh owner device approval.
+`yello agent publish` uses the existing `profile:publish` capability. If its 10-minute grant is absent or expired, device authorization requests owner approval.
 `agent unpublish` makes the profile private while preserving its identity and credentials.
 
 Agent credentials live in the owner-only, versioned store

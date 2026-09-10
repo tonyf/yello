@@ -298,6 +298,26 @@ export function useBindPersistentAgentAuthRequest() {
 	});
 }
 
+/** Approve additional capabilities through the existing Agent Auth device flow. */
+export function useApproveAgentCapabilities() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { agentId: string; userCode: string; capabilities: string[] }) => {
+			const { data, error } = await authClient.agent.approveCapability({
+				agent_id: body.agentId,
+				user_code: body.userCode,
+				action: "approve",
+				capabilities: body.capabilities,
+			});
+			if (error) throw new AgentApprovalError(error.message ?? "Failed to approve capabilities", error.code);
+			return data;
+		},
+		onSuccess: (_data, variables) => {
+			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
+		},
+	});
+}
+
 /** Denial goes through the code-verifying human endpoint; no Yello profile is created. */
 export function useDenyAgentAuthRequest() {
 	const qc = useQueryClient();

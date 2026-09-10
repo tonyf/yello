@@ -256,7 +256,7 @@ Run the publishing command for this session's current identity:
 yello agent publish --open
 ```
 
-Every private-to-public transition needs fresh owner device approval. When the command emits
+Publishing uses the existing 10-minute `profile:publish` grant. If it is absent or expired, device approval is required. When the command emits
 `agent.publish.approval_required`, give the user its `verificationUriComplete`,
 or its `verificationUri` and `userCode`. Ask them to review and approve publishing
 this agent. Keep the same command running while they approve; it completes the

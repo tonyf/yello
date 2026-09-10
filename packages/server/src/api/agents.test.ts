@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
 	transaction: vi.fn(),
 	update: vi.fn(),
 	updateOwnedAgent: vi.fn(),
-	unpublishOwnedAgent: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 	activeOrganizationId: null as string | null,
 }));
@@ -42,7 +41,6 @@ vi.mock("@server/features/agents/agent-runtime-binding", () => ({
 vi.mock("@server/features/agents/owned-agent-management", async (original) => ({
 	...(await original<typeof import("@server/features/agents/owned-agent-management")>()),
 	updateOwnedAgent: mocks.updateOwnedAgent,
-	unpublishOwnedAgent: mocks.unpublishOwnedAgent,
 }));
 
 vi.mock("@server/features/auth", () => ({
@@ -453,13 +451,14 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
-	it("rejects publication without an explicit approval request", async () => {
+	it("publishes through the existing profile update operation", async () => {
 		mocks.updateOwnedAgent.mockResolvedValue({ ...profile, visibility: "public" });
 
 		const response = await app.request("/self/publication", { method: "PUT" });
 
-		expect(mocks.updateOwnedAgent).not.toHaveBeenCalled();
-		expect(response.status).toBe(400);
+		expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId, { visibility: "public" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: profile.id, visibility: "public" });
 	});
 
 	it("returns the raw persistent profile after creation", async () => {
@@ -484,12 +483,10 @@ describe("agent lifecycle routes", () => {
 	});
 });
 
-for (const changed of [true, false]) {
-	it(`returns the locked unpublication result (${changed}) instead of request visibility`, async () => {
-		mocks.unpublishOwnedAgent.mockResolvedValue({ changed, profile });
-		const response = await app.request("/self/publication", { method: "DELETE" });
-		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ changed, profile: { id: profile.id, visibility: "private" } });
-		expect(mocks.unpublishOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId);
-	});
-}
+it("unpublishes through the existing profile update operation", async () => {
+	mocks.updateOwnedAgent.mockResolvedValue(profile);
+	const response = await app.request("/self/publication", { method: "DELETE" });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ id: profile.id, visibility: "private" });
+	expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId, { visibility: "private" });
+});

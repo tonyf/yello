@@ -24,5 +24,9 @@
 	"trustedDependencies": [
 		"@vvago/vale",
 		"lefthook"
-	]
+	],
+	"patchedDependencies": {
+		"@better-auth/agent-auth@0.6.2": "patches/@better-auth%2Fagent-auth@0.6.2.patch",
+		"@auth/agent@0.6.2": "patches/@auth%2Fagent@0.6.2.patch"
+	}
 }

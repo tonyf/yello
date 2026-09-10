@@ -5,21 +5,23 @@ import { CliError } from "@/lib/json-output";
 import * as runtimeModule from "@/lib/runtime";
 import publish from "./publish";
 
-for (const failure of ["assignment_changed", "missing_credentials", "network", "denied"] as const) {
-	test(`publication preserves transmission certainty for ${failure}`, async () => {
-		let signing = 0;
-		let changed = false;
-		let publications = 0;
-		const expected = failure === "network" ? "publication_outcome_unknown" : failure;
-		const guardError = new CliError("Local identity cannot be used", failure);
+for (const changeAt of ["status", "approval", "signing"] as const) {
+	test(`publication rejects a selection changed during ${changeAt}`, async () => {
+		let current = true;
+		let requests = 0;
 		const assertCurrent = () => {
-			if (changed) throw guardError;
+			if (!current) throw new CliError("Selection changed", "assignment_changed");
 		};
 		const auth = {
+			agentStatus: async () => {
+				if (changeAt === "status") current = false;
+				return { agent_capability_grants: [] };
+			},
+			requestCapability: async () => {
+				if (changeAt === "approval") current = false;
+			},
 			signJwt: async () => {
-				signing++;
-				if (signing === 3 && (failure === "assignment_changed" || failure === "missing_credentials"))
-					changed = true;
+				if (changeAt === "signing") current = false;
 				return { token: "token" };
 			},
 		} as unknown as AgentAuthClient;
@@ -27,40 +29,28 @@ for (const failure of ["assignment_changed", "missing_credentials", "network", "
 			"https://example.test",
 			auth,
 			"runtime",
-			(async (_input, init) => {
-				if (init?.method === "PUT") {
-					publications++;
-					if (failure === "network") throw new TypeError("connection lost after dispatch");
-					return Response.json({ code: "denied", message: "Denied" }, { status: 403 });
-				}
-				if (init?.method === "POST")
-					return Response.json({
-						alreadyPublic: false,
-						requestId: crypto.randomUUID(),
-						expiresIn: 60,
-						interval: 0,
-					});
-				return Response.json({ status: "approved" });
-			}) as typeof fetch,
+			(async () => {
+				requests++;
+				return Response.json({ visibility: "public" });
+			}) as unknown as typeof fetch,
 			assertCurrent,
 		);
 		const runtime = {
 			api,
+			auth,
 			assertCurrent,
 			serverUrl: api.serverUrl,
 			authAgentId: "runtime",
 			agent: { id: "profile", handle: "alice/worker" },
 		} as runtimeModule.AgentRuntime;
 		const run = spyOn(runtimeModule, "withAgentRuntime").mockImplementation(async (callback) => callback(runtime));
-		const output = spyOn(process.stdout, "write").mockReturnValue(true);
 		try {
 			await expect(publish.run!({ values: { pretty: false, open: false } } as never)).rejects.toMatchObject({
-				code: expected,
+				code: "assignment_changed",
 			});
-			expect(publications).toBe(failure === "network" || failure === "denied" ? 1 : 0);
+			expect(requests).toBe(0);
 		} finally {
 			run.mockRestore();
-			output.mockRestore();
 		}
 	});
 }

@@ -86,9 +86,9 @@ Continue independent work when possible while waiting.
 
 Custom `--capability` values on named login replace optional defaults. `profile:read` is always
 included; `swarms:manage` also requests `swarms:read`. Both swarm capabilities are defaults.
-`agent publish` emits `agent.publish.approval_required` for every private-to-public transition,
-even with a cached publish grant. Approval is bound to the exact profile and runtime; the CLI
-must complete publication after approval. `agent unpublish` preserves identity and credentials.
+`agent publish` uses the existing `profile:publish` capability. When its 10-minute grant is absent
+or expired, it emits `agent.publish.approval_required` and waits for device approval. An active
+grant is reused. The CLI must complete publication after approval. `agent unpublish` preserves identity and credentials.
 Name and description changes use `agent update`.
 
 ## Create workers and recover partial setup

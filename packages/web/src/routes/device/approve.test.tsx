@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
 	};
 	return {
 		activate: vi.fn(),
+		approveCapabilities: vi.fn(),
 		bindPersistent: vi.fn(),
 		deny: vi.fn(),
 		pendingArgs: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 			mocks.pendingArgs(agentId, userCode);
 			return mocks.pending;
 		},
+		useApproveAgentCapabilities: () => ({ mutateAsync: mocks.approveCapabilities, isPending: false }),
 		useActivateAgentAuthRequest: () => ({ mutateAsync: mocks.activate, isPending: false }),
 		useBindPersistentAgentAuthRequest: () => ({ mutateAsync: mocks.bindPersistent, isPending: false }),
 		useDenyAgentAuthRequest: () => ({ mutateAsync: mocks.deny, isPending: false }),
@@ -69,6 +71,8 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 describe("DeviceApprovePage", () => {
 	beforeEach(() => {
 		mocks.activate.mockReset();
+		mocks.approveCapabilities.mockReset();
+		mocks.pendingData.status = "pending_approval";
 		mocks.bindPersistent.mockReset();
 		mocks.deny.mockReset();
 		mocks.pendingArgs.mockClear();
@@ -184,5 +188,29 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByText("Device code has expired")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
+	});
+
+	test("existing-agent capability approval uses auth without creating or binding a profile", async () => {
+		mocks.pendingData.status = "active";
+		mocks.pendingData.capabilities = ["profile:publish"];
+		mocks.approveCapabilities.mockResolvedValue({ status: "approved" });
+		try {
+			render(<DeviceApprovePage />);
+			expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+			await waitFor(() =>
+				expect(mocks.approveCapabilities).toHaveBeenCalledWith({
+					agentId: "agent-1",
+					userCode: "ABCD-1234",
+					capabilities: ["profile:publish"],
+				}),
+			);
+			expect(mocks.activate).not.toHaveBeenCalled();
+			expect(mocks.bindPersistent).not.toHaveBeenCalled();
+			expect(await screen.findByText("Capabilities approved")).toBeInTheDocument();
+		} finally {
+			mocks.pendingData.status = "pending_approval";
+			mocks.pendingData.capabilities = ["chats:list", "connections:list"];
+		}
 	});
 });

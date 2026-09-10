@@ -81,17 +81,20 @@ async function loginAgent(input: {
 		await publish.readJsonLine((value) => record(value).type === "agent.publish.approval_required", 30000),
 	);
 	const data = record(approval.data);
-	expect(await input.human.publicationApproval(string(data.requestId), string(data.userCode))).toMatchObject({
-		status: "pending",
-		profile: { id: agent.id },
+	const approvalUrl = new URL(string(data.verificationUriComplete));
+	const runtimeId = string(approvalUrl.searchParams.get("agent_id"));
+	const code = string(data.userCode);
+	expect(await input.human.previewAgentApproval(runtimeId, code)).toMatchObject({
+		status: "active",
+		capabilities: ["profile:publish"],
 	});
-	await input.human.decidePublication(string(data.requestId), string(data.userCode), "approve");
+	await input.human.approveCapabilities(runtimeId, code, ["profile:publish"]);
 	const published = await publish.waitForExit();
 	expect(published.exitCode, published.stderr).toBe(0);
 	const final = jsonLines(published.stdout)
 		.map((value) => record(value))
 		.find((line) => line.command === "agent.publish");
-	expect(final).toMatchObject({ data: { changed: true, profile: { id: agent.id, visibility: "public" } } });
+	expect(final).toMatchObject({ data: { id: agent.id, visibility: "public" } });
 	await success(input.client, ["logout"], "logout");
 	return { ...agent, visibility: "public" } as AgentProfile;
 }
@@ -392,7 +395,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 			}),
 		);
 
-		await harness.step("publication approval contract", () => exercisePublication(harness, aliceAgent, bobAgent));
+		await harness.step("publication approval contract", () => exercisePublication(harness, aliceAgent));
 
 		await harness.step("identity commands", async () => {
 			for (const [client, agent] of [

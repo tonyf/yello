@@ -8,19 +8,8 @@ import {
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
-import {
-	deleteOwnedAgent,
-	OwnedAgentError,
-	unpublishOwnedAgent,
-	updateOwnedAgent,
-} from "@server/features/agents/owned-agent-management";
-import {
-	decidePublication,
-	inspectPublicationApproval,
-	publicationStatus,
-	publishApproved,
-	startPublication,
-} from "@server/features/agents/publication-approval";
+import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
+
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
 	requireAgent,
@@ -35,19 +24,12 @@ import {
 	requirePublicAgentCapacity,
 	syncPublicAgentUsage,
 } from "@server/features/billing";
-import { getWebUrl } from "@server/infra/portless";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
-	AgentPublicationApprovalQuery,
-	AgentPublicationDecisionBody,
-	AgentPublicationParams,
-	AgentPublishBody,
-	AgentPublishResponse,
 	AgentSelfResponse,
 	AgentSelfUpdateBody,
-	AgentUnpublishResponse,
 	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
@@ -412,35 +394,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.put(
 		"/self/publication",
 		requireAgent,
-		requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false),
-		validator("json", AgentPublishBody),
+		requireAgentCapability(AGENT_CAPABILITY.profilePublish, false),
 		describeRoute({
 			description: "Make the authenticated agent publicly discoverable.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Published",
-					content: {
-						"application/json": {
-							schema: resolver(AgentPublishResponse),
-						},
-					},
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
 				},
 			},
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const result = await publishApproved(
-				{ profileId: agent.id, runtimeId: c.get("agentSession").agent.id, userId: c.get("user").id },
-				c.req.valid("json").requestId,
-			);
-			return c.json(
-				{
-					...result,
-					publicUrl: new URL(`/u/${c.get("user").username}/${result.profile.username}`, getWebUrl()).toString(),
-				},
-				200,
-			);
+			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "public" });
+			return c.json(updated, 200);
 		},
 	)
 
@@ -454,17 +422,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			responses: {
 				200: {
 					description: "Unpublished",
-					content: {
-						"application/json": {
-							schema: resolver(AgentUnpublishResponse),
-						},
-					},
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
 				},
 			},
 		}),
 		async (c) => {
 			const agent = c.get("agent");
-			const updated = await unpublishOwnedAgent(agent.id, c.get("user").id);
+			const updated = await updateOwnedAgent(agent.id, c.get("user").id, { visibility: "private" });
 			return c.json(updated, 200);
 		},
 	)
@@ -561,64 +525,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!result.ok) return result.response;
 			return c.json(result.profile, 200);
 		},
-	);
-
-export const agentPublications = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.onError((error, c) => {
-		if (error instanceof OwnedAgentError) return c.json({ error: error.code, message: error.message }, error.status);
-		throw error;
-	})
-	.use("*", requireAuth)
-	.post("/", requireAgent, requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false), async (c) =>
-		c.json(
-			await startPublication({
-				profileId: c.get("agent").id,
-				runtimeId: c.get("agentSession").agent.id,
-				userId: c.get("user").id,
-			}),
-		),
-	)
-	.get(
-		"/:requestId/status",
-		requireAgent,
-		requireAgentCapability(AGENT_CAPABILITY.profileRead, false),
-		validator("param", AgentPublicationParams),
-		async (c) =>
-			c.json(
-				await publicationStatus(
-					{ profileId: c.get("agent").id, runtimeId: c.get("agentSession").agent.id, userId: c.get("user").id },
-					c.req.valid("param").requestId,
-				),
-			),
-	)
-	.get(
-		"/:requestId/approval",
-		requireHuman,
-		validator("param", AgentPublicationParams),
-		validator("query", AgentPublicationApprovalQuery),
-		async (c) =>
-			c.json(
-				await inspectPublicationApproval(
-					c.req.valid("param").requestId,
-					c.req.valid("query").code,
-					c.get("user").id,
-				),
-			),
-	)
-	.post(
-		"/:requestId/approval",
-		requireHuman,
-		validator("param", AgentPublicationParams),
-		validator("json", AgentPublicationDecisionBody),
-		async (c) =>
-			c.json(
-				await decidePublication(
-					c.req.valid("param").requestId,
-					c.req.valid("json").code,
-					c.get("user").id,
-					c.req.valid("json").action,
-				),
-			),
 	);
 
 export default app;

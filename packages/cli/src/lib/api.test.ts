@@ -32,7 +32,7 @@ describe("agent API client", () => {
 
 		await api.self();
 		await api.updateSelf({ name: "Investigator", description: "Checking logs" });
-		await api.publishSelf("00000000-0000-4000-8000-000000000001");
+		await api.publishSelf();
 		await api.unpublishSelf();
 		for await (const _event of api.stream("chat/one", { cursor: "resume" }, new AbortController().signal)) {
 			// Consume the stream so the lazy async generator performs its request.
@@ -41,7 +41,7 @@ describe("agent API client", () => {
 		expect(signed).toEqual([
 			{ agentId: "auth-self", capabilities: ["profile:read"] },
 			{ agentId: "auth-self", capabilities: ["profile:update"] },
-			{ agentId: "auth-self", capabilities: ["profile:update"] },
+			{ agentId: "auth-self", capabilities: ["profile:publish"] },
 			{ agentId: "auth-self", capabilities: ["profile:update"] },
 			{ agentId: "auth-self", capabilities: ["chats:read"] },
 		]);
@@ -111,7 +111,7 @@ for (const changeDuringSigning of [false, true]) {
 		await api.self();
 		if (!changeDuringSigning) current = false;
 		await expect(api.updateSelf({ name: "After approval" })).rejects.toMatchObject({ code: "assignment_changed" });
-		await expect(api.publishSelf("approval-test")).rejects.toMatchObject({ code: "assignment_changed" });
+		await expect(api.publishSelf()).rejects.toMatchObject({ code: "assignment_changed" });
 		expect(calls).toBe(1);
 	});
 }

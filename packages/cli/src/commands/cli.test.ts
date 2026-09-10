@@ -2124,43 +2124,84 @@ test("session switch during swarm lookup prevents the subsequent mutation", asyn
 	expect(JSON.parse(result.stderr).error.code).toBe("assignment_changed");
 	expect(mutations).toBe(0);
 });
-for (const outcome of ["approved", "denied", "changed"] as const) {
-	test(`publication ${outcome} respects owner decision and pinned selection`, async () => {
+for (const outcome of ["approved", "denied", "changed", "granted", "expired"] as const) {
+	test(`publication reuses capability device authorization (${outcome})`, async () => {
 		let storage: FileAgentStorage;
 		let published = 0;
-		const serverUrl = await fixtureServer((request) => {
+		let requested = false;
+		let approvalPolls = 0;
+		const calls: string[] = [];
+		function publicationGrants() {
+			if (requested && approvalPolls < 3) return [...grants(), { capability: "profile:publish", status: "pending" }];
+			if (requested && outcome === "denied")
+				return [...grants(), { capability: "profile:publish", status: "denied" }];
+			if (requested || outcome === "granted")
+				return [...grants(), { capability: "profile:publish", status: "active" }];
+			if (outcome === "expired")
+				return [
+					...grants(),
+					{
+						capability: "profile:publish",
+						status: "active",
+						expires_at: new Date(Date.now() - 1000).toISOString(),
+					},
+				];
+			return grants();
+		}
+
+		const serverUrl = await fixtureServer(async (request) => {
 			const path = new URL(request.url).pathname;
-			if (path === "/api/agent-publications" && request.method === "POST")
+			calls.push(path);
+			if (path === "/api/auth/agent/request-capability") {
+				requested = true;
+				expect(await request.json()).toMatchObject({ capabilities: ["profile:publish"] });
 				return json({
-					alreadyPublic: false,
-					requestId: "request-one",
-					userCode: "ABCD",
-					verificationUri: "https://example.com/device/publish",
-					verificationUriComplete: "https://example.com/device/publish?request=request-one&code=ABCD",
-					expiresAt: new Date(Date.now() - 600_000).toISOString(),
-					expiresIn: 5,
-					interval: 0.001,
+					agent_id: "auth-self",
+					status: "pending",
+					agent_capability_grants: [{ capability: "profile:publish", status: "pending" }],
+					approval: {
+						method: "device_authorization",
+						verification_uri: `${serverUrl}/device/approve`,
+						verification_uri_complete: `${serverUrl}/device/approve?agent_id=auth-self&code=ABCD`,
+						user_code: "ABCD",
+						expires_in: 60,
+						interval: 0,
+					},
 				});
-			if (path === "/api/agent-publications/request-one/status") {
-				if (outcome === "changed")
+			}
+			if (path === "/api/auth/agent/status") {
+				if (requested) approvalPolls++;
+				if (requested && outcome === "changed")
 					storage.clearAssignment(
 						"codex:publish-context",
 						storage.getAssignment("codex:publish-context")!.revision,
 					);
-				return json({ status: outcome === "denied" ? "denied" : "approved" });
+				return json({
+					agent_id: "auth-self",
+					host_id: "host-self",
+					name: "Test agent",
+					mode: "delegated",
+					status: "active",
+					agent_capability_grants: publicationGrants(),
+				});
 			}
 			if (path === "/api/agents/self/publication" && request.method === "PUT") {
 				published++;
-				return json({
-					changed: true,
-					profile: { ...profile(), visibility: "public" },
-					publicUrl: "https://example.com/u/alice/test-agent",
-				});
+				const jwt = request.headers.get("authorization")!.slice(7).split(".")[1]!;
+				expect(JSON.parse(Buffer.from(jwt, "base64url").toString()).capabilities).toEqual(["profile:publish"]);
+				return json({ ...profile(), visibility: "public" });
 			}
 			return handleCommandFixture(request, []);
 		});
 		const configDir = fixtureDir();
 		storage = await seedAgent(configDir, serverUrl);
+		if (outcome === "granted") {
+			const connection = (await storage.getAgentConnection("auth-self"))!;
+			await storage.setAgentConnection("auth-self", {
+				...connection,
+				capabilityGrants: [...connection.capabilityGrants, { capability: "profile:publish", status: "active" }],
+			});
+		}
 		storage.assignSession("codex:publish-context", null, storage.getIdentity("alice/test-agent", serverUrl)!);
 		const result = await runCli(["agent", "publish"], {
 			YELLO_CONFIG_DIR: configDir,
@@ -2170,25 +2211,27 @@ for (const outcome of ["approved", "denied", "changed"] as const) {
 		const events = result.stdout
 			.trim()
 			.split("\n")
+			.filter(Boolean)
 			.map((line) => JSON.parse(line));
-		expect(events[0]).toMatchObject({
-			type: "agent.publish.approval_required",
-			data: { target: { profileId: "profile-self", runtimeId: "auth-self" } },
-		});
-		if (outcome === "approved") {
+		if (outcome !== "granted")
+			expect(events[0]).toMatchObject({ type: "agent.publish.approval_required", data: { userCode: "ABCD" } });
+		if (outcome === "approved" || outcome === "granted" || outcome === "expired") {
 			expect(result.exitCode, result.stderr).toBe(0);
 			expect(published).toBe(1);
-			expect(events[1]).toMatchObject({
+			expect(events.at(-1)).toMatchObject({
 				command: "agent.publish",
-				data: { changed: true, profile: { visibility: "public" } },
+				data: { id: "profile-self", visibility: "public" },
 			});
 		} else {
 			expect(result.exitCode).toBe(1);
 			expect(published).toBe(0);
 			expect(JSON.parse(result.stderr).error.code).toBe(
-				outcome === "denied" ? "publication_denied" : "assignment_changed",
+				outcome === "denied" ? "agent_rejected" : "assignment_changed",
 			);
 		}
+		expect(requested).toBe(outcome !== "granted");
+		if (requested) expect(approvalPolls).toBeGreaterThanOrEqual(3);
+		expect(calls.some((path) => path.startsWith("/api/agent-publications"))).toBe(false);
 	});
 }
 
@@ -2321,34 +2364,18 @@ test("expired credentials with stale ephemeral metadata suggest named recovery f
 	expect(error.message.indexOf("agent login")).toBeLessThan(error.message.indexOf("agent create"));
 });
 
-for (const changed of [true, false]) {
-	test(`unpublish uses the authoritative server result when cached visibility disagrees (${changed})`, async () => {
-		let deletes = 0;
-		const serverUrl = await fixtureServer((request) => {
-			const path = new URL(request.url).pathname;
-			if (path === "/api/agents/self")
-				return json({
-					...profile("profile-self"),
-					visibility: changed ? "private" : "public",
-					agentAuthId: "auth-self",
-				});
-			if (path === "/api/agents/self/publication" && request.method === "DELETE") {
-				deletes++;
-				return json({
-					changed,
-					profile: { ...profile("profile-self"), visibility: "private", agentAuthId: "auth-self" },
-				});
-			}
-			return handleCommandFixture(request, []);
-		});
-		const configDir = fixtureDir();
-		await seedAgent(configDir, serverUrl);
-		const result = await runCli(["agent", "unpublish"], { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl });
-		expect(result.exitCode, result.stderr).toBe(0);
-		expect(deletes).toBe(1);
-		expect(JSON.parse(result.stdout).data).toMatchObject({ changed, profile: { visibility: "private" } });
-	});
-}
+test("unpublish returns the updated profile through existing update authorization", async () => {
+	const serverUrl = await fixtureServer((request) =>
+		new URL(request.url).pathname === "/api/agents/self/publication"
+			? json({ ...profile(), visibility: "private" })
+			: handleCommandFixture(request, []),
+	);
+	const configDir = fixtureDir();
+	await seedAgent(configDir, serverUrl);
+	const result = await runCli(["agent", "unpublish"], { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl });
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout).data).toMatchObject({ id: "profile-self", visibility: "private" });
+});
 test("send preserves its request ID and honors explicit pretty output", async () => {
 	const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
 	const configDir = fixtureDir();

@@ -112,24 +112,20 @@ For migration, an untouched context may continue resolving an existing direct se
 
 ## Publication and device approval
 
-For a private agent, `agent publish` must perform this sequence:
+`agent publish` replaces `agent update --public` and reuses its existing authorization flow:
 
 1. Resolve and pin the effective server, profile, runtime, and selection revision.
-2. Start device authorization specifically for publishing that profile. Display the approval URL and user code. `--open` additionally opens the URL in the browser.
-3. Wait for approval by the authorized human owner, honoring the provider's polling interval and expiration.
-4. Recheck the pinned selection and credentials. If either changed, stop without publishing.
-5. Apply the publication change through the authenticated server API.
-6. Return the public profile URL and the resulting agent profile, including visibility and kind.
+2. Check for an active, unexpired `profile:publish` grant. Reuse it when available.
+3. Otherwise request that capability through Agent Auth device authorization. Display its approval URL and user code; `--open` also opens the browser.
+4. Wait for the owner's decision using the provider's existing approval mechanism.
+5. Recheck the pinned selection and credentials, then call the existing publication endpoint with a JWT scoped to `profile:publish`.
+6. Return the resulting agent profile as `agent.publish` output.
 
-Each private-to-public transition requires owner approval. A cached human login or an existing broad `profile:publish` grant must not silently bypass that approval. Calling `publish` for an already-public profile returns success with `changed: false` and its URL, without a new approval.
+The publication grant lasts 10 minutes and is reusable until expiry. This command rename introduces no separate publication approval request, table, or page. `agent.publish.approval_required` includes the verification URL, user code, expiration, and polling interval. Never include credentials in output.
 
-Approval must be bound to the exact profile, runtime, and intended publication action. Approval for one agent cannot publish another. The server must enforce this contract; a CLI-only prompt is insufficient. The current reusable capability check may require an operation-scoped approval mechanism or an equivalent server-enforced change. This is an implementation requirement, not a claim that the existing endpoint already provides it.
+Approval alone does not change visibility. Denial, expiration, or a changed selection prevents publication. If the final response is lost, inspect `agent whoami` before retrying.
 
-Emit `agent.publish.approval_required` with the verification URL, user code, expiration, polling interval, and target identity. Never include credentials in output. A final `agent.publish` success includes `changed`, the resulting profile, and `publicUrl`.
-
-Denial or expiration returns a nonzero result and leaves the profile private. Losing the CLI process before publication must not publish as a side effect of granting approval. If the publication response is lost, report an uncertain outcome; a retry checks current visibility before asking for another approval. Never report success solely because device approval succeeded.
-
-`agent unpublish` uses the effective agent's existing update authorization and does not request publication approval. Return `changed: false` when already private. It preserves identity and credentials. Publishing again requires a new device approval.
+`agent unpublish` replaces `agent update --private`. It uses `profile:update`, returns the resulting profile, and preserves identity and credentials. Publishing again can reuse an unexpired publish grant.
 
 ## Compatibility and implementation scope
 
@@ -148,7 +144,7 @@ This is a prelaunch command replacement, not a second permanent command vocabula
 
 Audit the legacy top-level `profile` group and remove aliases that duplicate agent commands. Preserve distinct human-owned profile management until its commands have an explicit replacement; changing unrelated human profile behavior is outside this spec.
 
-Put identity commands and publication approval in a separate PR above #153. Keep native delivery implementation in #152 and adapt it to the final selectors and errors. If publication requires additional server/auth work, implement it as an explicit dependency before shipping `agent publish`; do not weaken approval semantics to fit the current endpoint.
+Keep identity command renames separate from native delivery. Reuse the existing server publication and capability authorization contracts.
 
 ## Acceptance criteria
 
@@ -158,9 +154,9 @@ Put identity commands and publication approval in a separate PR above #153. Keep
 - Session selection rejects credential replacement after validation, including replacement with the same runtime ID and a different binding revision.
 - Unuse preserves credentials, invalidates active selection guards, and suppresses all fallback to old bindings.
 - Standalone activation and cleanup work under inherited Codex and Claude environments and preserve unrelated credentials.
-- Publication requires owner device approval for each private-to-public transition, even with a cached publish grant or human login.
+- Publication reuses an unexpired `profile:publish` grant and requests device approval when the grant is absent or expired.
 - Wrong-owner approval, denial, expiration, and selection changes cannot publish a profile.
 - Approval without the final publication request does not make the agent public. Retrying after a lost publication response does not duplicate the transition.
-- Unpublish preserves identity and credentials; a subsequent publish requires approval again.
+- Unpublish preserves identity and credentials; a subsequent publish can reuse the existing grant.
 - Pretty and JSON output identify the same effective target, and approval event streams remain valid NDJSON.
 - Existing session and credential files remain readable. Provisioning recovery continues to target the original attempt, server, and credential store.

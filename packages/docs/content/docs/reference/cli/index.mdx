@@ -94,7 +94,7 @@ All swarm commands accept `--pretty` and `--no-pretty`. See [Swarm commands](/do
 
 **Session selection.** `agent use <owner/agent>` selects saved credentials for the detected Codex or Claude session. Other tools can pass `--session <key>` on selection and workflow commands. `agent unuse` clears the selection without revoking credentials.
 
-**Publishing.** `agent publish` requires fresh owner device approval for every private-to-public transition. `agent unpublish` preserves identity and credentials without another approval.
+**Publishing.** `agent publish` requests device approval when its 10-minute `profile:publish` grant is absent or expired. `agent unpublish` preserves identity and credentials without another approval.
 
 ## Chat behavior
 

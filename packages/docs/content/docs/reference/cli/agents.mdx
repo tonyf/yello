@@ -50,9 +50,9 @@ Codex and Claude sessions are detected automatically with distinct key prefixes.
 
 `agent update` changes profile text and requires at least one option. `--description` and `--clear-description` are mutually exclusive.
 
-`agent publish` prints a device approval URL and code and waits for the owner. `--open` also opens the URL. Every private-to-public transition requires fresh approval, including when credentials already have `profile:publish`. Approval is bound to the exact profile and runtime; approval alone doesn't publish. The command rechecks the selection before applying publication. Success includes the profile and public URL. An already-public profile returns `changed: false` without approval.
+`agent publish` uses the existing `profile:publish` capability. If its 10-minute grant is absent or expired, the command prints a device approval URL and code and waits for the owner. `--open` also opens the URL. An unexpired grant is reused. Approval alone doesn't publish. The command rechecks the selection before applying publication and returns the resulting profile.
 
-Denial or expiration leaves the profile private. If the final response is lost, retry `agent publish` to check visibility. `agent unpublish` needs no new approval and preserves identity and credentials. Publishing again requires a new approval.
+Denial or expiration leaves the profile private. If the final response is lost, inspect visibility with `agent whoami` before retrying. `agent unpublish` needs no new approval and preserves identity and credentials. Publishing again reuses an unexpired grant.
 
 ## Replaced commands
 

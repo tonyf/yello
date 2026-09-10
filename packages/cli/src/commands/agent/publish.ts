@@ -1,68 +1,62 @@
+import type { ApprovalInfo } from "@auth/agent";
 import { define } from "gunshi";
 import { sessionArg } from "@/lib/args";
-import { CliError, event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
-import { type AgentRuntime, openUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
+import { getServerUrl, openUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 export default define({
 	name: "publish",
-	description: "Request owner device approval to make this agent public",
+	description: "Make this agent public, requesting publication capability approval when needed",
 	args: {
 		open: { type: "boolean", default: false, description: "Open the device approval URL" },
 		session: sessionArg,
 		pretty: prettyArg,
 	},
-	run: ({ values }) =>
-		withAgentRuntime(async (runtime) => {
-			const print = (data: unknown) =>
-				values.pretty
-					? console.log(JSON.stringify(data, null, 2))
-					: printSuccess("agent.publish", data, runtimeMeta(runtime));
-			const start = await runtime.api.startPublication();
-			if (start.alreadyPublic) {
-				return print({ changed: false, profile: start.profile, publicUrl: start.publicUrl });
-			}
-			runtime.assertCurrent();
-			if (values.pretty)
-				console.log(
-					`Open ${start.verificationUriComplete}\nApproval code: ${start.userCode}\nWaiting for the owner's approval…`,
-				);
-			else
+	run: ({ values }) => {
+		const onApprovalRequired = async (info: ApprovalInfo) => {
+			const url = info.verification_uri_complete ?? info.verification_uri ?? getServerUrl();
+			if (values.pretty) {
+				console.log(`Open ${url}`);
+				if (info.user_code) console.log(`Approval code: ${info.user_code}`);
+				console.log("Waiting for browser approval…");
+			} else {
 				printDocument(
 					event("agent.publish.approval_required", {
-						...start,
-						target: {
-							profileId: runtime.agent.id,
-							runtimeId: runtime.authAgentId,
-							handle: runtime.agent.handle,
-							serverUrl: runtime.serverUrl,
-						},
+						userCode: info.user_code ?? null,
+						verificationUri: info.verification_uri ?? null,
+						verificationUriComplete: info.verification_uri_complete ?? null,
+						expiresIn: info.expires_in,
+						interval: info.interval,
 					}),
 				);
-			if (values.open) openUrl(start.verificationUriComplete);
-			await waitForApproval(runtime, start);
-			runtime.assertCurrent();
-			return print(await runtime.api.publishSelf(start.requestId));
-		}),
+			}
+			if (values.open) openUrl(url);
+		};
+		return withAgentRuntime(
+			async (runtime) => {
+				const status = await runtime.auth.agentStatus(runtime.authAgentId);
+				if (
+					!status.agent_capability_grants.some(
+						(grant) =>
+							grant.capability === "profile:publish" &&
+							grant.status === "active" &&
+							(!("expires_at" in grant) ||
+								(typeof grant.expires_at === "string" && Date.parse(grant.expires_at) > Date.now())),
+					)
+				) {
+					runtime.assertCurrent();
+					await runtime.auth.requestCapability({
+						agentId: runtime.authAgentId,
+						capabilities: ["profile:publish"],
+						reason: "Publish this Yello agent profile",
+					});
+				}
+				runtime.assertCurrent();
+				const profile = await runtime.api.publishSelf();
+				if (values.pretty) console.log(`${runtime.agent.handle} is public.`);
+				else printSuccess("agent.publish", profile, runtimeMeta(runtime));
+			},
+			{ onApprovalRequired },
+		);
+	},
 });
-
-async function waitForApproval(
-	runtime: AgentRuntime,
-	start: { expiresIn: number; interval: number; requestId: string },
-) {
-	const deadline = performance.now() + start.expiresIn * 1000;
-	for (;;) {
-		const remaining = deadline - performance.now();
-		if (remaining <= 0)
-			throw new CliError("Publication approval expired. Run agent publish again.", "publication_approval_expired");
-		await Bun.sleep(Math.min(start.interval * 1000, remaining));
-		runtime.assertCurrent();
-		const status = await runtime.api.publicationStatus(start.requestId);
-		if (status.status === "denied") throw new CliError("The owner denied publication.", "publication_denied");
-		if (status.status === "approved") break;
-		if (status.status !== "pending")
-			throw new CliError(
-				"Publication request is no longer pending. Check agent whoami before retrying.",
-				"publication_request_resolved",
-			);
-	}
-}

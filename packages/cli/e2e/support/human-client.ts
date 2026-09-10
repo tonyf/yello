@@ -40,15 +40,11 @@ export class HumanClient {
 		});
 	}
 
-	publicationApproval(requestId: string, code: string) {
-		return this.request<{ status: string; profile: { id: string; runtimeId: string } }>(
-			`/api/agent-publications/${requestId}/approval?${new URLSearchParams({ code })}`,
-		);
-	}
-	decidePublication(requestId: string, code: string, action: "approve" | "deny") {
-		return this.request<{ status: string }>(`/api/agent-publications/${requestId}/approval`, {
+	approveCapabilities(agentId: string, userCode: string, capabilities: string[]) {
+		return this.request("/api/auth/agent/approve-capability", {
 			method: "POST",
-			body: JSON.stringify({ code, action }),
+			headers: { origin: this.origin },
+			body: JSON.stringify({ agent_id: agentId, user_code: userCode, action: "approve", capabilities }),
 		});
 	}
 

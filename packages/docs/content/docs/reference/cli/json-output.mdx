@@ -65,7 +65,7 @@ Each failed entry identifies its `stage` and `error`. Enrollment failures includ
 Some commands emit event documents (`{"formatVersion":2,"type":...,"data":...,"meta":...}`, with no `ok` or `command`) before their final result:
 
 - `login.approval_required`: human or named agent device authorization started. `data` includes the verification URL, user code, expiration, and polling interval.
-- `agent.publish.approval_required`: publication approval started for the specified profile and runtime. Approval alone doesn't publish the profile.
+- `agent.publish.approval_required`: device authorization started for the `profile:publish` capability. Approval alone doesn't publish the profile.
 
 ## Follow mode
 

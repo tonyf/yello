@@ -32,13 +32,8 @@ export class YelloApi {
 		this.serverUrl = normalizeServerUrl(serverUrl);
 		this.fetchFn = withRequestTimeout(fetchFn);
 		this.streamingFetchFn = fetchFn;
-		this.rpc = this.createClient();
-	}
-
-	private createClient(onDispatch?: () => void) {
-		return hc<ApiType>(`${this.serverUrl}/api`, {
-			fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-				this.authorizedFetch(input, init, undefined, false, onDispatch),
+		this.rpc = hc<ApiType>(`${this.serverUrl}/api`, {
+			fetch: (input: RequestInfo | URL, init?: RequestInit) => this.authorizedFetch(input, init),
 		});
 	}
 
@@ -51,7 +46,6 @@ export class YelloApi {
 		init?: RequestInit,
 		explicitCapability?: Capability,
 		stream = false,
-		onDispatch?: () => void,
 	): Promise<Response> {
 		const headers = new Headers(init?.headers);
 		const capability = explicitCapability ?? (headers.get(CAPABILITY_HEADER) as Capability | null);
@@ -64,7 +58,6 @@ export class YelloApi {
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
 		this.assertCurrent?.();
-		onDispatch?.();
 		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
 			...init,
 			headers,
@@ -82,33 +75,8 @@ export class YelloApi {
 		return parseResponse(await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update")));
 	}
 
-	async startPublication() {
-		return parseResponse(await this.rpc["agent-publications"].$post({}, this.options("profile:update")));
-	}
-	async publicationStatus(requestId: string) {
-		return parseResponse(
-			await this.rpc["agent-publications"][":requestId"].status.$get(
-				{ param: { requestId } },
-				this.options("profile:read"),
-			),
-		);
-	}
-	async publishSelf(requestId: string) {
-		let dispatched = false;
-		const rpc = this.createClient(() => {
-			dispatched = true;
-		});
-		try {
-			return await parseResponse(
-				await rpc.agents.self.publication.$put({ json: { requestId } }, this.options("profile:update")),
-			);
-		} catch (error) {
-			if (!dispatched || (error instanceof CliError && error.status && error.status < 500)) throw error;
-			throw new CliError(
-				"The publication outcome is uncertain. Run agent publish again to check current visibility before requesting approval.",
-				"publication_outcome_unknown",
-			);
-		}
+	async publishSelf() {
+		return parseResponse(await this.rpc.agents.self.publication.$put({}, this.options("profile:publish")));
 	}
 
 	async unpublishSelf() {

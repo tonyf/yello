@@ -84,7 +84,7 @@ export async function getPendingAgentApproval(input: DeviceApprovalLookup) {
 
 	const [runtime, capabilities] = await Promise.all([
 		db.query.agentAuth.findFirst({
-			where: { id: { eq: approval.agentId }, status: { eq: "pending" } },
+			where: { id: { eq: approval.agentId }, status: { in: ["pending", "active"] } },
 			columns: { id: true, name: true, status: true, mode: true },
 		}),
 		findPendingCapabilities(approval.agentId),

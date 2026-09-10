@@ -1,39 +1,13 @@
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
-import { deliveryIdentity } from "@/lib/delivery/identity";
+import { localDeliveryRequest } from "@/lib/delivery/client";
+import { configureDelivery } from "@/lib/delivery/preferences";
+export { localDeliveryRequest } from "@/lib/delivery/client";
 import { runNativeDelivery } from "@/lib/delivery/runner";
-import { CliError, printSuccess } from "@/lib/json-output";
-import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { printSuccess } from "@/lib/json-output";
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const chatArg = { type: "string" as const, required: true as const, description: "Chat ID" };
-export async function localDeliveryRequest(action: string, body: unknown, runtime?: AgentRuntime) {
-	const socket = process.env.YELLO_DELIVERY_SOCKET,
-		token = process.env.YELLO_DELIVERY_TOKEN;
-	if (!socket || !token)
-		throw new CliError(
-			"Use the socket and token printed by yello delivery run or supplied in the native envelope.",
-			"delivery_coordinator_required",
-		);
-	runtime?.assertCurrent();
-	const response = await fetch(`http://localhost/${action}`, {
-		unix: socket,
-		method: "POST",
-		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-		body: JSON.stringify({ identity: runtime ? deliveryIdentity(runtime) : undefined, payload: body }),
-		signal: AbortSignal.timeout(30000),
-	});
-	const result = await response.json();
-	if (!response.ok) {
-		const error = result as { error?: string; message?: string; details?: unknown };
-		throw new CliError(
-			error.message ?? error.error ?? "Coordinator request failed",
-			error.error ?? "delivery_request_failed",
-			response.status,
-			error.details,
-		);
-	}
-	return result;
-}
 const inspect = define({
 	name: "inspect",
 	description: "Inspect durable S2 receipts, recent operations, and writer ownership",
@@ -59,14 +33,83 @@ const ack = define({
 });
 const status = define({
 	name: "status",
-	description: "Inspect the running coordinator, including uncertain operations",
-	run: async () => {
-		const { meta, ...data } = (await localDeliveryRequest("status", {})) as {
-			meta?: ReturnType<typeof runtimeMeta>;
-			[key: string]: unknown;
-		};
-		printSuccess("delivery.status", data, meta);
+	description: "Inspect delivery selection, discovery, and per-chat recovery",
+	args: { chat: { type: "string" }, offset: { type: "number", default: 0 } },
+	run: async ({ values }) => {
+		if (process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
+			const { meta, ...data } = (await localDeliveryRequest("status", values)) as {
+				meta?: ReturnType<typeof runtimeMeta>;
+				[key: string]: unknown;
+			};
+			printSuccess("delivery.status", data, meta);
+			return;
+		}
+		return withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.status", await localDeliveryRequest("status", values, runtime), runtimeMeta(runtime)),
+		);
 	},
+});
+const read = define({
+	name: "read",
+	description: "Read the complete presented batch",
+	args: { chat: chatArg, batch: { type: "string", required: true }, receipt: { type: "string", required: true } },
+	run: ({ values }) =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.read", await localDeliveryRequest("read", values, runtime), runtimeMeta(runtime)),
+		),
+});
+const listen = define({
+	name: "listen",
+	description: "Choose incoming delivery for all chats or specific peer handles or profile IDs",
+	args: {
+		all: { type: "boolean" },
+		peer: { type: "string", multiple: true },
+		"not-now": { type: "boolean" },
+		"assignment-revision": { type: "string" },
+		"preference-revision": { type: "string" },
+		cursor: { type: "string" },
+	},
+	run: ({ values }) =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.listen", await configureDelivery(runtime, "listen", values), runtimeMeta(runtime)),
+		),
+});
+const pause = define({
+	name: "pause",
+	description: "Pause incoming delivery while preserving its selection",
+	run: () =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.pause", await configureDelivery(runtime, "pause", {}), runtimeMeta(runtime)),
+		),
+});
+const resume = define({
+	name: "resume",
+	description: "Resume the saved incoming delivery selection",
+	run: () =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.resume", await configureDelivery(runtime, "resume", {}), runtimeMeta(runtime)),
+		),
+});
+const recover = define({
+	name: "recover",
+	description: "Recover one chat using explicitly reviewed writer state",
+	args: {
+		chat: chatArg,
+		"review-owner": { type: "string", required: true },
+		"review-tail": { type: "string", required: true },
+	},
+	run: ({ values }) =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess(
+				"delivery.recover",
+				await localDeliveryRequest(
+					"recover",
+					{ chat: values.chat, owner: values["review-owner"], tail: values["review-tail"] },
+					runtime,
+				),
+				runtimeMeta(runtime),
+			),
+		),
 });
 const run = define({
 	name: "run",
@@ -88,5 +131,5 @@ const run = define({
 export default defineGroup({
 	name: "delivery",
 	description: "Native session delivery and explicit S2 receipts",
-	commands: [run, inspect, ack, status],
+	commands: [run, inspect, ack, read, status, listen, pause, resume, recover],
 });

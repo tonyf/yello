@@ -10,6 +10,8 @@ export type StartupResult = {
 	visibility?: string;
 	directory?: string;
 	askSharing?: boolean;
+	askDelivery?: boolean;
+	delivery?: { selection: { mode: string }; paused: boolean; revision: string; assignmentRevision: string };
 };
 export function hookOutput(result: StartupResult) {
 	const identity =
@@ -18,10 +20,11 @@ export function hookOutput(result: StartupResult) {
 			: "";
 	const connection =
 		result.state === "ready"
-			? " Its native connection is ready. No chat delivery has started."
+			? " Its native connection is ready."
 			: result.state === "pending"
 				? " Its registered native connector is initializing."
 				: "";
+	const delivery = deliveryContext(result);
 	const sharing = result.visibility ? ` Its Yello agent visibility is ${result.visibility}.` : "";
 	const sharingChanges = result.visibility
 		? " After a user-requested visibility change, ask whether to save it as this folder's default, using the command's directoryDefault question when present."
@@ -33,7 +36,7 @@ export function hookOutput(result: StartupResult) {
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${identity}${connection}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${identity}${connection}${delivery}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
 		},
 	};
 }
@@ -67,4 +70,22 @@ export function startupFailure(error: unknown, signal: AbortSignal, verified: St
 			: (ACTIONS[code] ??
 				"Yello setup could not be verified. Check the native connector and use yello agent status to inspect this thread before retrying."),
 	};
+}
+
+function deliveryContext(result: StartupResult) {
+	const delivery = result.delivery
+		? ` Incoming delivery is ${deliveryDescription(result.delivery)}. Run yello delivery status to inspect per-chat readiness or recovery requirements.`
+		: "";
+	const deliveryQuestion =
+		result.askDelivery && result.serverUrl && result.delivery
+			? ` Use the host's native question tool to ask where to receive this persistent identity's messages: All chats, Specific peers, or Not now. Run ${currentRecoveryCommand(["delivery", "listen", "--assignment-revision", result.delivery.assignmentRevision, "--preference-revision", result.delivery.revision], result.serverUrl)} with --all, --peer for each selected immutable peer profile ID, or --not-now. Run delivery listen without arguments to list available peers first. If the question is unavailable or dismissed, leave delivery unconfigured. Do not choose for the user.`
+			: "";
+	return delivery + deliveryQuestion;
+}
+
+function deliveryDescription(delivery: NonNullable<StartupResult["delivery"]>) {
+	if (delivery.paused) return "paused";
+	if (delivery.selection.mode === "all") return "enabled for all current and future chats";
+	if (delivery.selection.mode === "peers") return "enabled for the selected peers";
+	return "awaiting your selection";
 }

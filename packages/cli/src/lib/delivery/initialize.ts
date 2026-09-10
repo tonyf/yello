@@ -1,0 +1,101 @@
+import type { YelloApi } from "@/lib/api";
+import { CliError } from "@/lib/json-output";
+import { DeliveryCoordinator } from "./coordinator";
+import type { NativeAdapter } from "./offer";
+
+export type DeliveryApi = Pick<
+	YelloApi,
+	"inspectDelivery" | "claimWriter" | "appendOperation" | "checkWriter" | "stream"
+>;
+
+export type WriterReview = { owner: string; tail: string };
+
+export type CoordinatorOptions = {
+	chatId: string;
+	contextKey: string;
+	api: DeliveryApi;
+	adapter: NativeAdapter;
+	commandPrefix: string;
+	assertCurrent(): void;
+	receivingAllowed?(): boolean;
+	review?: WriterReview;
+	inspection?: Awaited<ReturnType<DeliveryApi["inspectDelivery"]>>;
+	onFenced?(): void;
+	classifyConflict?: boolean;
+	now?: () => number;
+};
+
+export async function initializeCoordinator(options: CoordinatorOptions) {
+	const { api, chatId, assertCurrent } = options;
+	assertCurrent();
+	const inspection = options.inspection ?? (await api.inspectDelivery(chatId));
+	assertCurrent();
+	assertReviewed(inspection, options.contextKey, options.review, options.classifyConflict);
+
+	const owner = await claim(api, chatId, {
+		ownerId: crypto.randomUUID(),
+		context: options.contextKey,
+		generation: inspection.own.generation,
+		expectedOwnerId: inspection.owner?.ownerId ?? null,
+		expectedPosition: inspection.tail,
+		reviewed: true,
+	});
+
+	assertCurrent();
+
+	return new DeliveryCoordinator(
+		chatId,
+		inspection,
+		{ ...owner.owner, nextPosition: owner.nextPosition },
+		(input) => {
+			assertCurrent();
+
+			return api.appendOperation(chatId, input);
+		},
+		async (proof, signal) => {
+			assertCurrent();
+
+			try {
+				return await api.checkWriter(chatId, proof, signal);
+			} catch (error) {
+				if (error instanceof CliError && error.code === "writer_fenced") options.onFenced?.();
+				throw error;
+			}
+		},
+		options.adapter,
+		options.commandPrefix,
+		options.now ?? Date.now,
+		assertCurrent,
+		options.receivingAllowed,
+	);
+}
+
+export function assertReviewed(
+	inspection: Awaited<ReturnType<DeliveryApi["inspectDelivery"]>>,
+	contextKey: string,
+	review?: WriterReview,
+	classifyConflict = false,
+) {
+	if (!inspection.owner && inspection.tail === "0" && !review) return;
+
+	if (review?.owner === (inspection.owner?.ownerId ?? "unowned") && review?.tail === inspection.tail) return;
+	const conflict = classifyConflict && inspection.owner && inspection.owner.context !== contextKey;
+	throw new CliError(
+		"Inspect recent operations and the owner context, then recover with the exact reviewed owner and tail.",
+		conflict ? "ownership_conflict" : "startup_review_required",
+		undefined,
+		{ ownerId: inspection.owner?.ownerId ?? "unowned", context: inspection.owner?.context, tail: inspection.tail },
+	);
+}
+
+async function claim(api: DeliveryApi, chatId: string, input: Parameters<DeliveryApi["claimWriter"]>[1]) {
+	try {
+		return await api.claimWriter(chatId, input);
+	} catch (error) {
+		if (error instanceof CliError && [400, 401, 403].includes(error.status ?? 0)) throw error;
+		throw new CliError(
+			"Writer claim requires inspection before another attempt.",
+			"fence_installation_requires_inspection",
+		);
+	}
+}

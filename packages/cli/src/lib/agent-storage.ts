@@ -22,7 +22,17 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import {
+	initialPreference,
+	normalizeSelection,
+	parsePreference,
+	preferenceKey,
+	type DeliveryPreference,
+	type PreferenceChange,
+	type PreferenceTarget,
+} from "./delivery/subscription";
 import type { AgentSharing, DirectorySharing } from "./directory-sharing";
+import { parseNativeAttachment, type NativeAttachment } from "./hooks/attachment";
 import { acquireProcessLease } from "./process-lease";
 import { resolveSessionContext, type SessionAssignment } from "./session-context";
 
@@ -72,6 +82,8 @@ export type StartupRecord = {
 };
 
 type AgentState = {
+	deliveryPreferences: Record<string, DeliveryPreference>;
+	nativeAttachments: Record<string, NativeAttachment>;
 	startups: Record<string, StartupRecord>;
 	version: 2;
 	assignments: Record<string, SessionAssignment>;
@@ -87,6 +99,8 @@ type AgentState = {
 function emptyState(): AgentState {
 	return {
 		version: 2,
+		deliveryPreferences: {},
+		nativeAttachments: {},
 		assignments: {},
 		startups: {},
 		host: null,
@@ -357,6 +371,73 @@ export class FileAgentStorage implements Storage {
 
 	hasContextBinding(contextKey: string): boolean {
 		return hasContextBinding(this.read().sessions, contextKey);
+	}
+
+	getNativeAttachment(contextKey: string): NativeAttachment | null {
+		const record = this.read().nativeAttachments[contextKey];
+		return record ? parseNativeAttachment(record, contextKey) : null;
+	}
+
+	setNativeAttachment(record: NativeAttachment): void {
+		this.update((state) => {
+			assertAssignmentCurrent(state, { key: record.contextKey, revision: record.assignmentRevision });
+			return { ...state, nativeAttachments: { ...state.nativeAttachments, [record.contextKey]: record } };
+		});
+	}
+
+	getDeliveryPreference(target: PreferenceTarget): DeliveryPreference | null {
+		const saved = this.read().deliveryPreferences[preferenceKey(target)];
+		if (!saved) return null;
+		const parsed = parsePreference(saved);
+		if (preferenceKey(parsed) !== preferenceKey(target))
+			throw new CliError("Saved delivery selection belongs to another context.", "invalid_delivery_preference");
+		return parsed;
+	}
+
+	initializeDeliveryPreference(
+		target: PreferenceTarget,
+		kind: "ephemeral" | "persistent",
+		assignmentRevision: string,
+	) {
+		let result = initialPreference(target, kind);
+		this.update((state) => {
+			assertPreferenceAssignment(state, target, assignmentRevision);
+			const key = preferenceKey(target);
+			const saved = state.deliveryPreferences[key];
+			result = saved ? parsePreference(saved) : result;
+			if (preferenceKey(result) !== key)
+				throw new CliError("Saved delivery selection is mismatched.", "invalid_delivery_preference");
+			return saved ? state : { ...state, deliveryPreferences: { ...state.deliveryPreferences, [key]: result } };
+		});
+		return result;
+	}
+
+	updateDeliveryPreference(
+		target: PreferenceTarget,
+		assignmentRevision: string,
+		revision: string,
+		change: PreferenceChange,
+	) {
+		let result: DeliveryPreference | undefined;
+		const normalized = { ...change, selection: normalizeSelection(change.selection) };
+		this.update((state) => {
+			assertPreferenceAssignment(state, target, assignmentRevision);
+			const key = preferenceKey(target);
+			const saved = parsePreference(state.deliveryPreferences[key]);
+			if (preferenceKey(saved) !== key || saved.revision !== revision)
+				throw new CliError(
+					"Delivery selection changed. Read its current state before updating it.",
+					"preference_changed",
+				);
+			const same =
+				JSON.stringify(saved.selection) === JSON.stringify(normalized.selection) &&
+				saved.paused === normalized.paused &&
+				saved.questionOffered === normalized.questionOffered;
+			result = same ? saved : parsePreference({ ...saved, ...normalized, revision: crypto.randomUUID() });
+			return same ? state : { ...state, deliveryPreferences: { ...state.deliveryPreferences, [key]: result } };
+		});
+		if (!result) throw new CliError("Delivery selection was not saved.", "preference_changed");
+		return result;
 	}
 
 	getStartup(contextKey: string): StartupRecord | null {
@@ -807,6 +888,8 @@ export class FileAgentStorage implements Storage {
 function normalizeState(parsed: Partial<AgentState>): AgentState {
 	return {
 		version: 2,
+		deliveryPreferences: parsed.deliveryPreferences ?? {},
+		nativeAttachments: parsed.nativeAttachments ?? {},
 		assignments: parsed.assignments ?? {},
 		startups: parsed.startups ?? {},
 		host: parsed.host ?? null,
@@ -883,4 +966,11 @@ function hasContextBinding(sessions: AgentState["sessions"], contextKey: string)
 function assertNoContextBinding(sessions: AgentState["sessions"], contextKey: string) {
 	if (hasContextBinding(sessions, contextKey))
 		throw new CliError("An independent identity is already bound to this thread.", "startup_selection_exists");
+}
+
+function assertPreferenceAssignment(state: AgentState, target: PreferenceTarget, revision: string) {
+	assertAssignmentCurrent(state, { key: target.contextKey, revision });
+	const assignment = state.assignments[target.contextKey];
+	if (assignment?.cleared || assignment?.identityId !== target.profileId || assignment.serverUrl !== target.serverUrl)
+		throw new CliError("Delivery selection no longer matches this thread.", "assignment_changed");
 }

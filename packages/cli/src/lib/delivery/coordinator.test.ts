@@ -385,3 +385,39 @@ test("ownership handed off during Codex's forced readiness refresh prevents nati
 		server.close();
 	}
 });
+
+test("suspending discards unseen input without advancing receipts and resumes from the watermark", async () => {
+	const f = fixture();
+	f.coordinator.accept(f.entry(0));
+	f.coordinator.setReceiving(false);
+	f.advance(1000);
+	await f.coordinator.tick();
+	expect(f.native).toHaveLength(0);
+	expect(f.coordinator.nextReadPosition).toBe("0");
+	expect(f.coordinator.bufferedBytes).toBe(0);
+	expect(f.coordinator.accept(f.entry(0))).toBe(false);
+	f.coordinator.setReceiving(true);
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+	await f.coordinator.tick();
+	expect(f.native).toHaveLength(1);
+	expect(f.writes).toHaveLength(0);
+});
+
+test("an already presented batch accepts a late ACK after exclusion without redelivering", async () => {
+	const f = fixture();
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+	await f.coordinator.tick();
+	const batch = f.coordinator.batch!;
+	f.coordinator.setReceiving(false);
+	f.advance(120000);
+	await f.coordinator.tick();
+	expect(f.native).toHaveLength(1);
+	expect(f.coordinator.read(batch.id, batch.handle)).toBe(batch);
+	await f.coordinator.ack(batch.id, batch.handle, "received before pausing");
+	expect(f.writes[0]?.receipt?.nextPosition).toBe("1");
+	expect(f.coordinator.bufferedBytes).toBe(0);
+	f.coordinator.setReceiving(true);
+	expect(f.coordinator.nextReadPosition).toBe("1");
+});

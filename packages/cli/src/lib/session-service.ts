@@ -2,7 +2,7 @@ import { FileAgentStorage } from "./agent-storage";
 import { CliError } from "./json-output";
 import { getServerUrl, requireNamedAgentRuntime } from "./runtime";
 import { assignedAgent } from "./session-auth";
-import { resolveSessionContext, standaloneSession } from "./session-context";
+import { resolveSessionContext, standaloneSession, type SessionContext } from "./session-context";
 
 export async function selectSession(handle: string, explicitSession?: string) {
 	const context = resolveSessionContext(explicitSession ?? standaloneSession());
@@ -12,9 +12,22 @@ export async function selectSession(handle: string, explicitSession?: string) {
 	try {
 		runtime.assertCurrent();
 		const assignment = storage.assignSession(context.key, before?.revision ?? null, runtime.validatedIdentity);
-		return { context, assignment };
+		const delivery = context.harness === "standalone" ? undefined : await attachSelection(context);
+		return { context, assignment, delivery };
 	} finally {
 		runtime.auth.destroy();
+	}
+}
+
+async function attachSelection(context: SessionContext) {
+	const { attachSelectedSession } = await import("./hooks/attachment-service");
+	try {
+		return await attachSelectedSession(context, process.env.YELLO_CODEX_NATIVE_SOCKET);
+	} catch (error) {
+		return {
+			state: "needs_action" as const,
+			code: error instanceof CliError ? error.code : "native_connection_failed",
+		};
 	}
 }
 

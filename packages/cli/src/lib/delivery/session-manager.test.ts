@@ -1,0 +1,476 @@
+import { afterEach, expect, test } from "bun:test";
+import type { DiscoveryChat, DiscoveryEvent } from "@yellobook/server/chat-discovery";
+import {
+	newDirectionalLayout,
+	type AppendOperation,
+	type PositionedRecord,
+} from "@yellobook/server/directional-protocol";
+import { CliError } from "@/lib/json-output";
+import { requestDelay } from "@/lib/request";
+import type { NativeAdapter, NativePresentation } from "./offer";
+import { SessionDeliveryManager, type SessionDeliveryOptions } from "./session-manager";
+import { initialPreference, type DeliverySelection } from "./subscription";
+
+const cleanup: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+	while (cleanup.length) await cleanup.pop()?.();
+});
+
+async function until(predicate: () => boolean, timeout = 3500) {
+	const deadline = Date.now() + timeout;
+
+	while (!predicate()) {
+		if (Date.now() >= deadline) throw new Error("Condition timed out");
+		await Bun.sleep(10);
+	}
+}
+
+// oxlint-disable-next-line complexity/complexity -- The fake API and native adapter intentionally share one isolated state and teardown scope.
+function fixture(kind: "ephemeral" | "persistent" = "ephemeral", overrides: Partial<SessionDeliveryOptions> = {}) {
+	const profileId = crypto.randomUUID(),
+		contextKey = "codex:test";
+
+	let preference = initialPreference({ contextKey, serverUrl: "https://test.example", profileId }, kind);
+
+	const entries = new Map<string, PositionedRecord[]>(),
+		chats: DiscoveryChat[] = [];
+
+	const inspections = new Map<
+		string,
+		{
+			own: PositionedRecord["direction"];
+			peer: PositionedRecord["direction"];
+			tail: string;
+			peerTail: string;
+			receipt: null;
+			owner: { ownerId: string; context: string } | null;
+		}
+	>();
+
+	const events: DiscoveryEvent[] = [],
+		submissions: NativePresentation[] = [],
+		claims: string[] = [],
+		writes: Array<{ chat: string; input: AppendOperation }> = [];
+
+	const reads: Array<{ chat: string; position: string }> = [],
+		fatal: unknown[] = [];
+
+	let activeReads = 0,
+		maxReads = 0,
+		activeNative = 0,
+		maxNative = 0,
+		pages = 0;
+
+	const failures = new Map<string, Error>();
+
+	const adapter: NativeAdapter = {
+		via: "codex",
+		ready: async () => true,
+		close: async () => {},
+		async submit(input, options) {
+			activeNative++;
+			maxNative = Math.max(maxNative, activeNative);
+
+			try {
+				await Bun.sleep(15);
+				await options?.beforeWrite?.();
+
+				if (input.kind !== "notice") submissions.push(input);
+
+				return { kind: "success" };
+			} finally {
+				activeNative--;
+			}
+		},
+	};
+
+	const api = {
+		async discoveryPage() {
+			pages++;
+
+			return { data: [...chats], cursor: null };
+		},
+		async *discoveryEvents(signal: AbortSignal) {
+			yield { type: "ready" as const };
+
+			while (!signal.aborted) {
+				const event = events.shift();
+
+				if (event) yield event;
+				else await requestDelay(5, signal).catch(() => {});
+			}
+		},
+		async inspectDelivery(chat: string) {
+			if (failures.has(chat)) throw failures.get(chat);
+			const value = inspections.get(chat);
+
+			if (!value) throw new CliError("Missing", "chat_not_found", 404);
+
+			return value;
+		},
+		async claimWriter(chat: string, input: { expectedPosition: string; ownerId: string; context: string }) {
+			claims.push(chat);
+			const inspection = inspections.get(chat)!;
+			inspection.owner = { ownerId: input.ownerId, context: input.context };
+			inspection.tail = String(BigInt(input.expectedPosition) + 1n);
+
+			return { owner: { ownerId: input.ownerId, fencingToken: crypto.randomUUID() }, nextPosition: inspection.tail };
+		},
+		async checkWriter() {
+			return {};
+		},
+		async appendOperation(chat: string, input: AppendOperation) {
+			writes.push({ chat, input });
+
+			return {
+				nextPosition: String(
+					BigInt(input.expectedPosition) + BigInt(Number(!!input.message) + Number(!!input.receipt)),
+				),
+			};
+		},
+		async *stream(chat: string, query: { position: string }, signal: AbortSignal) {
+			reads.push({ chat, position: query.position });
+			activeReads++;
+			maxReads = Math.max(maxReads, activeReads);
+
+			try {
+				for (const entry of entries.get(chat) ?? [])
+					if (BigInt(entry.position) >= BigInt(query.position)) yield { entry };
+				await requestDelay(10000, signal).catch(() => {});
+			} finally {
+				activeReads--;
+			}
+		},
+	} as unknown as SessionDeliveryOptions["api"];
+
+	const manager = new SessionDeliveryManager({
+		profileId,
+		contextKey,
+		api,
+		adapter,
+		preference: () => preference,
+		assertCurrent() {},
+		fatal: (error) => fatal.push(error),
+		commandPrefix: "yello delivery",
+		sweepMs: 100,
+		readSliceMs: 40,
+		...overrides,
+	});
+
+	cleanup.push(() => manager.close());
+
+	function add(peerId = crypto.randomUUID(), discover = true) {
+		const id = crypto.randomUUID();
+		const directions = newDirectionalLayout(id, profileId, peerId).directions;
+
+		const own = directions.find((direction) => direction.agentId === profileId)!,
+			peer = directions.find((direction) => direction.agentId === peerId)!;
+
+		const chat = { id, agentAId: profileId, agentBId: peerId, createdAt: new Date().toISOString(), participants: [] };
+
+		if (discover) chats.push(chat);
+		inspections.set(id, { own, peer, tail: "0", peerTail: "0", receipt: null, owner: null });
+		entries.set(id, []);
+
+		return chat;
+	}
+
+	function message(chat: DiscoveryChat, content = "hello") {
+		const inspection = inspections.get(chat.id)!,
+			list = entries.get(chat.id)!;
+
+		list.push({
+			direction: inspection.peer,
+			position: String(list.length),
+			timestamp: new Date().toISOString(),
+			record: {
+				v: 2,
+				type: "chat.message",
+				chatId: chat.id,
+				authorAgentId: inspection.peer.agentId,
+				operationId: crypto.randomUUID(),
+				recordIndex: 0,
+				message: {
+					chatId: chat.id,
+					fromAgentId: inspection.peer.agentId,
+					toAgentId: profileId,
+					content,
+					clientMessageId: crypto.randomUUID(),
+					contentSha256: "hash",
+					signature: { alg: "ES256", kid: "test", value: "signature", createdAt: new Date().toISOString() },
+				},
+			},
+		});
+		inspection.peerTail = String(list.length);
+	}
+
+	function select(selection: DeliverySelection, paused = false) {
+		preference = { ...preference, selection, paused, revision: crypto.randomUUID() };
+		manager.refreshPreference();
+	}
+
+	function batch(chat: string) {
+		const presentation = submissions.find((item) => item.kind === "message" && item.chatId === chat)!;
+
+		if (presentation.kind === "notice") throw new Error("Expected batch");
+		const receipt = /--receipt (\S+)/.exec(presentation.content)?.[1];
+
+		if (!receipt) throw new Error("No receipt in submitted envelope");
+
+		return { id: presentation.batchId, receipt };
+	}
+
+	return {
+		manager,
+		api,
+		adapter,
+		add,
+		message,
+		select,
+		batch,
+		claims,
+		writes,
+		reads,
+		submissions,
+		inspections,
+		failures,
+		events,
+		chats,
+		fatal,
+		stats: () => ({ maxReads, maxNative, activeReads, pages }),
+		preference: () => preference,
+	};
+}
+
+test("ephemeral delivery finds existing and future chats including lost membership and activity hints", async () => {
+	const f = fixture();
+	const first = f.add();
+	f.message(first);
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	const second = f.add();
+	f.message(second, "first message before discovery");
+	await until(() => f.submissions.length === 2);
+	expect(f.claims).toEqual([first.id, second.id]);
+	expect(f.writes).toEqual([]);
+	const batch = f.batch(first.id);
+	await f.manager.ack(first.id, batch.id, batch.receipt);
+	f.message(first, "activity hint lost");
+	await until(() => f.submissions.length === 3);
+	expect(f.reads.some((read) => read.chat === first.id && read.position === "1")).toBe(true);
+	expect(f.writes).toHaveLength(1);
+	expect(f.stats().maxNative).toBe(1);
+});
+
+test("persistent selection defaults unconfigured and follows immutable peer IDs across new chats", async () => {
+	const f = fixture("persistent");
+
+	const selected = f.add(),
+		excluded = f.add();
+
+	f.message(selected);
+	f.message(excluded);
+	f.manager.start();
+	await until(() => f.manager.status().total === 2);
+	expect(f.claims).toHaveLength(0);
+	f.select({ mode: "peers", peerProfileIds: [selected.agentBId] });
+	await until(() => f.submissions.length === 1);
+	const future = f.add(selected.agentBId);
+	f.message(future);
+	await until(() => f.submissions.length === 2);
+	expect(f.claims).not.toContain(excluded.id);
+});
+
+test("removing a peer preserves read and late reply-with-ACK without receiving later messages", async () => {
+	const f = fixture();
+	const chat = f.add();
+	f.message(chat);
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	const batch = f.batch(chat.id);
+	f.select({ mode: "peers", peerProfileIds: [crypto.randomUUID()] });
+	expect(f.manager.read(chat.id, batch.id, batch.receipt).messages).toHaveLength(1);
+	await f.manager.ack(chat.id, batch.id, batch.receipt, "received");
+	f.message(chat, "later");
+	await Bun.sleep(450);
+	expect(f.submissions).toHaveLength(1);
+	expect(f.writes[0]?.input).toMatchObject({ message: { content: "received" }, receipt: { nextPosition: "1" } });
+	f.select({ mode: "all" });
+	await until(() => f.submissions.length === 2);
+	expect(f.claims).toHaveLength(1);
+});
+
+test("filter change during native preparation is checked again before writing and does not ACK", async () => {
+	const f = fixture();
+	const chat = f.add();
+	f.message(chat);
+	let prepared = false;
+	f.adapter.submit = async (_input, options) => {
+		prepared = true;
+		f.select({ mode: "all" }, true);
+		await options?.beforeWrite?.();
+		throw new Error("Must not write");
+	};
+
+	f.manager.start();
+	await until(() => prepared);
+	await Bun.sleep(100);
+	expect(f.writes).toHaveLength(0);
+	expect(f.manager.status(chat.id).chats[0]?.pending).toBeUndefined();
+});
+
+test("explicit send outside a persistent filter uses a send-only writer and does not expand the filter", async () => {
+	const f = fixture("persistent");
+	const chat = f.add();
+	f.message(chat);
+	f.manager.start();
+	const result = await f.manager.send(chat.id, "outgoing", crypto.randomUUID());
+	expect(result.listening).toBe(false);
+	expect(f.preference().selection.mode).toBe("unconfigured");
+	await Bun.sleep(500);
+	expect(f.submissions).toHaveLength(0);
+	expect(f.writes).toHaveLength(1);
+});
+
+test("one chat needing reviewed recovery does not block other chats or silently take ownership", async () => {
+	const f = fixture();
+
+	const blocked = f.add(),
+		fresh = f.add();
+
+	f.message(blocked);
+	f.message(fresh);
+	f.inspections.get(blocked.id)!.owner = { ownerId: "old-owner", context: "codex:other" };
+	f.inspections.get(blocked.id)!.tail = "4";
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	expect(f.manager.status(blocked.id).chats[0]).toMatchObject({
+		state: "ownership_conflict",
+		ownerContext: "codex:other",
+	});
+	expect(f.claims).toEqual([fresh.id]);
+	await expect(f.manager.recover(blocked.id, { owner: "old-owner", tail: "3" })).rejects.toMatchObject({
+		code: "ownership_conflict",
+	});
+	expect(f.claims).toHaveLength(1);
+	await f.manager.recover(blocked.id, { owner: "old-owner", tail: "4" });
+	await until(() => f.submissions.length === 2);
+	expect(f.claims).toHaveLength(2);
+});
+
+test("same-context restart with durable writer state still requires explicit review", async () => {
+	const f = fixture();
+	const chat = f.add();
+	f.inspections.get(chat.id)!.owner = { ownerId: "old", context: "codex:test" };
+	f.manager.start();
+	await until(() => f.manager.status(chat.id).chats[0]?.state === "startup_review_required");
+	expect(f.claims).toHaveLength(0);
+});
+
+test("bounded read slots rotate through many chats and do not wait for another chat's ACK", async () => {
+	const f = fixture();
+	const chats = Array.from({ length: 20 }, () => f.add());
+
+	for (const chat of chats) f.message(chat);
+	f.manager.start();
+	await until(() => f.submissions.length === chats.length, 6000);
+	expect(new Set(f.submissions.map((input) => input.kind === "message" && input.chatId)).size).toBe(20);
+	expect(f.stats().maxReads).toBeLessThanOrEqual(8);
+	expect(f.stats().maxNative).toBe(1);
+	expect(f.writes).toHaveLength(0);
+});
+
+test("global content budget leaves rejected records unread and resumes after an ACK", async () => {
+	const f = fixture("ephemeral", { bufferLimit: 100 });
+
+	const a = f.add(),
+		b = f.add();
+
+	f.message(a, "a".repeat(80));
+	f.message(b, "b".repeat(80));
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	expect(f.manager.status().bufferedBytes).toBe(80);
+	const submitted = f.submissions[0]!;
+
+	if (submitted.kind !== "message") throw new Error("Expected batch");
+	const batch = f.batch(submitted.chatId);
+	await f.manager.ack(submitted.chatId, batch.id, batch.receipt);
+	await until(() => f.submissions.length === 2);
+	expect(f.manager.status().bufferedBytes).toBe(80);
+});
+
+test("loss of one chat's access stays local; identity revocation aborts every child", async () => {
+	const f = fixture();
+
+	const a = f.add(),
+		b = f.add();
+
+	f.message(b);
+	f.failures.set(a.id, new CliError("Denied", "forbidden", 403));
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	expect(f.fatal).toHaveLength(0);
+	const c = f.add();
+	f.failures.set(c.id, new CliError("Expired", "auth_expired", 401));
+	await until(() => f.fatal.length === 1);
+	await until(() => f.stats().activeReads === 0);
+});
+
+test("a recovered chat cancels a notice already being prepared for native submission", async () => {
+	const f = fixture();
+	const chat = f.add();
+	f.inspections.get(chat.id)!.owner = { ownerId: "old", context: "codex:other" };
+	let preparing = false;
+	let attempted = false;
+	let written = false;
+	const release = Promise.withResolvers<void>();
+	f.adapter.submit = async (input, options) => {
+		if (input.kind === "notice") {
+			preparing = true;
+			await release.promise;
+			attempted = true;
+			await options?.beforeWrite?.();
+			written = true;
+		}
+		return { kind: "success" };
+	};
+	f.manager.start();
+	try {
+		await until(() => preparing);
+		await f.manager.recover(chat.id, { owner: "old", tail: "0" });
+	} finally {
+		release.resolve();
+	}
+	await until(() => attempted);
+	await Bun.sleep(50);
+	expect(written).toBe(false);
+	expect(f.fatal).toHaveLength(0);
+	expect(f.manager.status(chat.id).chats[0]?.state).not.toBe("ownership_conflict");
+});
+
+test("pending native connection defers adapter readiness checks and writer claims until setup completes", async () => {
+	let connected = false;
+	const f = fixture("ephemeral", { connectionReady: () => connected });
+	const chat = f.add();
+	f.message(chat);
+	let checks = 0;
+	f.adapter.ready = async () => {
+		checks++;
+		if (!connected) throw new Error("A pending destination must not be checked for delivery yet");
+		return true;
+	};
+	f.manager.start();
+	await until(() => f.manager.status().total === 1);
+	await expect(f.manager.send(chat.id, "too early", crypto.randomUUID())).rejects.toMatchObject({
+		code: "delivery_initializing",
+	});
+	await Bun.sleep(200);
+	expect(checks).toBe(0);
+	expect(f.claims).toHaveLength(0);
+	connected = true;
+	await until(() => f.submissions.length === 1);
+	expect(checks).toBeGreaterThan(0);
+	expect(f.fatal).toHaveLength(0);
+});

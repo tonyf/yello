@@ -14,10 +14,10 @@ afterEach(async () => {
 	while (cleanup.length) await cleanup.pop()?.();
 });
 const entrypoint = resolve(import.meta.dir, "../../index.ts");
-function fixture() {
+function fixture(sessionId = "one") {
 	const directory = mkdtempSync(join(tmpdir(), "yello-hook-command-"));
 	const api = provisioningServer();
-	const native = fakeCodexServer();
+	const native = fakeCodexServer(sessionId);
 	const storage = new FileAgentStorage(join(directory, "agent-auth-v2", "state.json"));
 	new FileHumanCredentialStorage(join(directory, "credentials.json")).set(api.origin, {
 		accessToken: "test-only-human",
@@ -25,7 +25,7 @@ function fixture() {
 		expiresAt: new Date(Date.now() + 60000).toISOString(),
 	});
 	cleanup.push(async () => {
-		const registration = storage.getStartup("codex:one")?.connection?.registration;
+		const registration = storage.getStartup(`codex:${sessionId}`)?.connection?.registration;
 		try {
 			if (registration) await closeRegistration(readRegistration(registration));
 		} catch {
@@ -62,7 +62,8 @@ function fixture() {
 					...options.env,
 				},
 				stdin: new Blob([
-					options.input ?? JSON.stringify({ hook_event_name: "SessionStart", session_id: "one", cwd: directory }),
+					options.input ??
+						JSON.stringify({ hook_event_name: "SessionStart", session_id: sessionId, cwd: directory }),
 				]),
 				stdout: "pipe",
 				stderr: "pipe",
@@ -257,7 +258,7 @@ test("revoked credentials never cause automatic replacement and unexpected appro
 	f.api.state.profileStatus = 403;
 	expect(state((await f.run()).stdout)).toContain("needs_action");
 	expect(f.api.state.registrations).toBe(1);
-	const pending = fixture();
+	const pending = fixture("pending");
 	pending.api.state.pending = true;
 	const result = await pending.run();
 	expect(state(result.stdout)).toContain("needs_action");

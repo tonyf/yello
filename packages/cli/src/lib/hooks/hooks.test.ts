@@ -253,7 +253,7 @@ test.each([false, true])(
 			arguments: { chat: crypto.randomUUID(), batch: "batch", receipt: crypto.randomUUID() },
 		});
 		expect(result.isError).toBe(true);
-		expect(JSON.stringify(result)).toContain("chat_not_selected");
+		expect(JSON.stringify(result)).toContain("native_connector_upgrade_required");
 		const wrong = { ...registration, contextKey: "claude:two" };
 		await expect(registrationRequest(wrong, "bind", record)).rejects.toThrow();
 		storage.clearAssignment(record.contextKey, record.assignmentRevision ?? null);
@@ -508,7 +508,7 @@ test("a killed Claude owner can restart at the same registration path without di
 	});
 	await client.connect(clientTransport);
 	const [duplicateTransport] = InMemoryTransport.createLinkedPair();
-	await expect(runConnector(options, duplicateTransport)).rejects.toThrow("another owner");
+	await expect(runConnector(options, duplicateTransport)).rejects.toMatchObject({ code: "native_session_in_use" });
 	expect(readRegistration(path)).toEqual(current);
 	expect((await verifyRegistration(current, options.contextKey, options.serverUrl)).state).toBe("unbound");
 });

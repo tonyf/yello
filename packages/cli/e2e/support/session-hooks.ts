@@ -6,6 +6,7 @@ import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-serv
 import { closeRegistration, readRegistration, verifyRegistration } from "../../src/lib/hooks/registration";
 import { exerciseDirectorySharing } from "./directory-sharing";
 import type { CliE2EHarness } from "./harness";
+import { exerciseSessionDelivery } from "./session-delivery";
 
 export async function exerciseSessionHooks(harness: CliE2EHarness) {
 	const sql = new SQL(harness.databaseUrl);
@@ -75,6 +76,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		for (const native of [first, second])
 			expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
 		await exerciseDirectorySharing(harness);
+		await exerciseSessionDelivery(harness);
 	} finally {
 		for (const key of ["codex:hook-one", "codex:hook-two"]) {
 			const reference = storage.getStartup(key)?.connection;

@@ -193,7 +193,9 @@ for (const reviewedTail of [undefined, "1", "2"]) {
 				"review-owner": "same-owner",
 				"review-tail": reviewedTail,
 			}),
-		).rejects.toMatchObject({ code: reviewedTail === "2" ? "claim_reached" : "startup_review_required" });
+		).rejects.toMatchObject({
+			code: reviewedTail === "2" ? "fence_installation_requires_inspection" : "startup_review_required",
+		});
 		if (reviewedTail === "2") expect(claim).toMatchObject({ expectedOwnerId: "same-owner", expectedPosition: "2" });
 		else expect(claim).toBeUndefined();
 	});

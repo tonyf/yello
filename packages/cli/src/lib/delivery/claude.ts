@@ -101,7 +101,21 @@ export class ClaudeAdapter implements NativeAdapter {
 			};
 		await options.beforeWrite?.();
 		options.signal?.throwIfAborted();
-		const { content, receiverId, batchId } = presentation;
+		const { content } = presentation;
+		const meta =
+			presentation.kind === "notice"
+				? {
+						notice_id: presentation.noticeId,
+						context_key: presentation.contextKey,
+						...(presentation.chatId ? { chat_id: presentation.chatId } : {}),
+					}
+				: {
+						batch_id: presentation.batchId,
+						receiver_id: presentation.receiverId,
+						...(presentation.kind === "probe"
+							? { connection_generation: presentation.connectionGeneration }
+							: { chat_id: presentation.chatId }),
+					};
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let cancel: () => void = () => {};
 		try {
@@ -118,13 +132,7 @@ export class ClaudeAdapter implements NativeAdapter {
 					method: "notifications/claude/channel",
 					params: {
 						content,
-						meta: {
-							batch_id: batchId,
-							receiver_id: receiverId,
-							...(presentation.kind === "probe"
-								? { connection_generation: presentation.connectionGeneration }
-								: { chat_id: presentation.chatId }),
-						},
+						meta,
 					},
 				}),
 			]);

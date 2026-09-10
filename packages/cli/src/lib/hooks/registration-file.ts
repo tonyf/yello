@@ -51,3 +51,18 @@ export function socketIsUnavailable(path: string): Promise<boolean> {
 		socket.setTimeout(1000, () => finish(false));
 	});
 }
+
+/** Caller holds the registration lease; rotate authority before accepting a new identity. */
+export function rotateRegistration(path: string, registration: NativeRegistration) {
+	if (readRegistration(path).generation !== registration.generation)
+		throw new CliError("Native registration ownership changed.", "native_registration_in_use");
+	const next = { ...registration, generation: crypto.randomUUID(), token: crypto.randomUUID() + crypto.randomUUID() };
+	const temporary = `${path}.${next.generation}.tmp`;
+	try {
+		writeFileSync(temporary, JSON.stringify(next), { mode: 0o600, flag: "wx" });
+		renameSync(temporary, path);
+		Object.assign(registration, next);
+	} finally {
+		if (existsSync(temporary)) unlinkSync(temporary);
+	}
+}

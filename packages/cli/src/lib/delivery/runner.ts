@@ -5,14 +5,16 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isTransientError } from "@/lib/api";
 import { currentCliCommand } from "@/lib/current-cli";
+import { claimNativeContext } from "@/lib/hooks/native-owner";
 import { CliError } from "@/lib/json-output";
 import { type AgentRuntime, runtimeMeta } from "@/lib/runtime";
 import { waitForStreamRetry as delay, streamRetryDelay } from "@/lib/stream-retry";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
-import { DeliveryCoordinator } from "./coordinator";
+import type { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
 import { assertDeliveryIdentity, deliveryIdentity, guardDeliveryContext } from "./identity";
+import { initializeCoordinator, assertReviewed } from "./initialize";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
 export type DeliveryRunOptions = {
 	chat: string;
@@ -169,20 +171,24 @@ export function assertNativeDeliveryPlatform(platform: NodeJS.Platform = process
 
 export async function runNativeDelivery(runtime: AgentRuntime, options: DeliveryRunOptions) {
 	assertNativeDeliveryPlatform();
+	guardDeliveryContext(runtime, options.via, options.context)();
+	const release = claimNativeContext(`${options.via}:${options.context}`);
+	try {
+		return await runOwnedDelivery(runtime, options);
+	} finally {
+		release();
+	}
+}
+async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptions) {
+	assertNativeDeliveryPlatform();
+	const review =
+		options["review-owner"] || options["review-tail"]
+			? { owner: options["review-owner"] ?? "", tail: options["review-tail"] ?? "" }
+			: undefined;
+	const inspection = await runtime.api.inspectDelivery(options.chat);
+	assertReviewed(inspection, `${options.via}:${options.context}`, review);
 	const assertCurrent = guardDeliveryContext(runtime, options.via, options.context);
 	assertCurrent();
-	const inspection = await runtime.api.inspectDelivery(options.chat);
-	if (
-		(inspection.owner || inspection.tail !== "0" || options["review-owner"] || options["review-tail"]) &&
-		(options["review-owner"] !== (inspection.owner?.ownerId ?? "unowned") ||
-			options["review-tail"] !== inspection.tail)
-	)
-		throw new CliError(
-			"Inspect recent operations and native context, then run with --review-owner and --review-tail matching the inspected owner ID and tail.",
-			"startup_review_required",
-			undefined,
-			inspection,
-		);
 	const lifetime = new AbortController(),
 		stop = () => lifetime.abort();
 	let coordinator: DeliveryCoordinator | undefined;
@@ -202,47 +208,26 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 		if (adapter instanceof CodexAdapter) await adapter.attach();
 		lifetime.signal.throwIfAborted();
 		assertCurrent();
-		const owner = await runtime.api.claimWriter(options.chat, {
-			ownerId: crypto.randomUUID(),
-			context: `${options.via}:${options.context}`,
-			generation: inspection.own.generation,
-			expectedOwnerId: inspection.owner?.ownerId ?? null,
-			expectedPosition: inspection.tail,
-			reviewed: true,
-		});
 		const socket = join(directory, "ipc.sock"),
 			token = randomBytes(32).toString("hex");
 		const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 		const config = process.env.YELLO_CONFIG_DIR ? ` YELLO_CONFIG_DIR=${quote(process.env.YELLO_CONFIG_DIR)}` : "";
 		const prefix = `YELLO_DELIVERY_SOCKET=${quote(socket)} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
-		coordinator = new DeliveryCoordinator(
-			options.chat,
-			inspection,
-			{ ...owner.owner, nextPosition: owner.nextPosition },
-			(input) => {
-				assertCurrent();
-				return runtime.api.appendOperation(options.chat, input);
-			},
-			async (proof, signal) => {
-				try {
-					return await runtime.api.checkWriter(options.chat, proof, signal);
-				} catch (error) {
-					if (error instanceof CliError && error.code === "writer_fenced") {
-						process.stderr.write("Writer ownership changed; stopping native delivery.\n");
-						stop();
-					}
-					throw error;
-				}
-			},
+		coordinator = await initializeCoordinator({
+			chatId: options.chat,
+			contextKey: `${options.via}:${options.context}`,
+			api: runtime.api,
 			adapter,
-			prefix,
-			Date.now,
+			commandPrefix: prefix,
 			assertCurrent,
-		);
+			inspection,
+			review,
+			onFenced: stop,
+		});
 		server = Bun.serve({ unix: socket, maxRequestBodySize: 1048576, fetch: ipcHandler(coordinator, token, runtime) });
 		await chmod(socket, 0o600);
 		process.stderr.write(
-			`${prefix}\nWriter ${owner.owner.ownerId} active. Recovery: stop, inspect, and restart with --review-owner and --review-tail.\n`,
+			`${prefix}\nWriter ${coordinator.status().writer.ownerId} active. Recovery: stop, inspect, and restart with --review-owner and --review-tail.\n`,
 		);
 		if (adapter instanceof ClaudeAdapter) {
 			const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");

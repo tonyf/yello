@@ -1,14 +1,30 @@
 import type { FileAgentStorage, StartupRecord } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
+import type { NativeAttachment } from "./attachment";
 import { matchesRegistration, type NativeRegistration } from "./registration";
 
 export class ConnectorBinding {
-	private binding?: StartupRecord;
+	private binding?: StartupRecord | NativeAttachment;
+	clear() {
+		this.binding = undefined;
+	}
 	constructor(
 		private readonly storage: FileAgentStorage,
 		private readonly registration: NativeRegistration,
 		private readonly path: string,
 	) {}
+	connectionReplaced() {
+		if (!this.binding) return false;
+		const saved =
+			"kind" in this.binding
+				? this.storage.getNativeAttachment(this.binding.contextKey)
+				: this.storage.getStartup(this.binding.contextKey);
+		return (
+			saved?.assignmentRevision === this.binding.assignmentRevision &&
+			(saved?.connection?.generation !== this.registration.generation ||
+				saved?.connection?.registration !== this.path)
+		);
+	}
 	get selected() {
 		return this.binding !== undefined;
 	}
@@ -16,7 +32,7 @@ export class ConnectorBinding {
 		if (!this.binding) return;
 		this.assertRecord(this.binding);
 	}
-	bind(candidate: StartupRecord | undefined) {
+	bind(candidate: StartupRecord | NativeAttachment | undefined) {
 		if (
 			!candidate ||
 			candidate.contextKey !== this.registration.contextKey ||
@@ -28,12 +44,18 @@ export class ConnectorBinding {
 		this.assertRecord(candidate);
 		this.binding = candidate;
 	}
-	private assertRecord(record: StartupRecord) {
+	private assertRecord(record: StartupRecord | NativeAttachment) {
 		if (!record.identity || !record.assignmentRevision)
 			throw new CliError("No selected startup identity.", "native_binding_mismatch");
-		const saved = this.storage.getStartup(record.contextKey);
+		const saved =
+			"kind" in record
+				? this.storage.getNativeAttachment(record.contextKey)
+				: this.storage.getStartup(record.contextKey);
 		if (
-			JSON.stringify(saved?.identity) !== JSON.stringify(record.identity) ||
+			saved?.identity?.agentId !== record.identity.agentId ||
+			saved?.identity?.profileId !== record.identity.profileId ||
+			saved?.identity?.serverUrl !== record.identity.serverUrl ||
+			saved?.identity?.assignmentRevision !== record.identity.assignmentRevision ||
 			saved?.assignmentRevision !== record.assignmentRevision ||
 			saved?.connection?.generation !== this.registration.generation ||
 			saved?.connection?.registration !== this.path
@@ -50,16 +72,27 @@ export class ConnectorBinding {
 export function connectorHandler(
 	registration: NativeRegistration,
 	binding: ConnectorBinding,
-	native: { closed(): boolean; initialized(): Promise<boolean>; channelEnabled: boolean; stop(): void },
+	native: {
+		closed(): boolean;
+		initialized(): Promise<boolean>;
+		channelEnabled: boolean;
+		stop(): void;
+		refresh?(): void;
+		bound?(record: StartupRecord | NativeAttachment): void;
+		request?(action: string, payload: unknown, identity: unknown): Promise<unknown>;
+		deliveryState?(): unknown;
+	},
 ) {
 	return async (request: Request) => {
+		native.refresh?.();
 		if (!authorized(request, registration, native.closed())) return new Response(null, { status: 403 });
 		try {
 			const body = (await request.json()) as {
 				generation?: string;
 				contextKey?: string;
 				serverUrl?: string;
-				payload?: StartupRecord;
+				payload?: StartupRecord | NativeAttachment;
+				identity?: unknown;
 			};
 			if (!matchesRegistration(body, registration)) return new Response(null, { status: 409 });
 			const action = new URL(request.url).pathname;
@@ -67,8 +100,13 @@ export function connectorHandler(
 				native.stop();
 				return new Response(null, { status: 204 });
 			}
-			if (action === "/bind" && native.channelEnabled) binding.bind(body.payload);
-			else if (action !== "/status") return new Response(null, { status: 409 });
+			if (action === "/bind" && native.channelEnabled) {
+				binding.bind(body.payload);
+				if (body.payload) native.bound?.(body.payload);
+			} else if (action.startsWith("/delivery/") && native.request) {
+				binding.assertCurrent();
+				return Response.json(await native.request(action.slice(10), body.payload, body.identity));
+			} else if (action !== "/status") return new Response(null, { status: 409 });
 			binding.assertCurrent();
 			const initialized = await native.initialized();
 			if (native.closed()) return new Response(null, { status: 409 });
@@ -78,9 +116,10 @@ export function connectorHandler(
 				serverUrl: registration.serverUrl,
 				state: connectionState(binding.selected, initialized),
 				channelEnabled: native.channelEnabled,
+				delivery: native.deliveryState?.(),
 			});
-		} catch {
-			return new Response(null, { status: 409 });
+		} catch (error) {
+			return connectorError(error);
 		}
 	};
 }
@@ -94,4 +133,13 @@ function authorized(request: Request, registration: NativeRegistration, closed: 
 	return (
 		!closed && request.method === "POST" && request.headers.get("authorization") === `Bearer ${registration.token}`
 	);
+}
+
+function connectorError(error: unknown) {
+	if (error instanceof CliError)
+		return Response.json(
+			{ error: error.code, message: error.message, details: error.details },
+			{ status: error.status ?? 409 },
+		);
+	return Response.json({ error: "native_request_failed", message: "Native request failed." }, { status: 409 });
 }

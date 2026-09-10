@@ -111,7 +111,8 @@ export class CliClient {
 		const key = JSON.stringify([chatId, prefix, env?.YELLO_AGENT_SESSION]);
 		const existing = this.writers.get(key);
 		if (existing) return existing.env;
-		const native = fakeCodexServer("one");
+		const context = crypto.randomUUID();
+		const native = fakeCodexServer(context);
 		const child = this.spawn(
 			[
 				...prefix,
@@ -122,7 +123,7 @@ export class CliClient {
 				"--via",
 				"codex",
 				"--context",
-				"one",
+				context,
 				"--native-socket",
 				native.path,
 			],

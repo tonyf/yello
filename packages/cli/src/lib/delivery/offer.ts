@@ -1,8 +1,10 @@
 import type { DeliveryFailure } from "./errors";
-export type NativePresentation = { content: string; receiverId: string; batchId: string } & (
-	| { kind: "message"; chatId: string }
-	| { kind: "probe"; connectionGeneration: string }
-);
+export type NativePresentation =
+	| ({ content: string; receiverId: string; batchId: string } & (
+			| { kind: "message"; chatId: string }
+			| { kind: "probe"; connectionGeneration: string }
+	  ))
+	| { kind: "notice"; content: string; noticeId: string; contextKey: string; chatId?: string };
 export type PresentationResult =
 	| { kind: "success"; turnId?: string }
 	| { kind: "uncertain" }

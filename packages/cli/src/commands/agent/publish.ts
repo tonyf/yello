@@ -1,5 +1,6 @@
 import type { ApprovalInfo } from "@auth/agent";
 import { define } from "gunshi";
+import { directoryDefaultQuestion, sharingDirectory } from "@/lib/agent-sharing";
 import { sessionArg } from "@/lib/args";
 import { event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
 import { getServerUrl, openUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
@@ -53,8 +54,16 @@ export default define({
 				}
 				runtime.assertCurrent();
 				const profile = await runtime.api.publishSelf();
-				if (values.pretty) console.log(`${runtime.agent.handle} is public.`);
-				else printSuccess("agent.publish", profile, runtimeMeta(runtime));
+				const directoryDefault = directoryDefaultQuestion(
+					sharingDirectory(runtime),
+					{ visibility: "public", organizationId: profile.organizationId },
+					runtime.serverUrl,
+				);
+				if (values.pretty) {
+					console.log(`${runtime.agent.handle} is public.`);
+					if (directoryDefault)
+						console.log(`${directoryDefault.question}\nTo save: ${directoryDefault.saveCommand}`);
+				} else printSuccess("agent.publish", { ...profile, directoryDefault }, runtimeMeta(runtime));
 			},
 			{ onApprovalRequired },
 		);

@@ -2,6 +2,7 @@ import { acquireLoginLease, type FileAgentStorage, type StartupRecord } from "@/
 import { friendlyAgentUsername } from "@/lib/agent-username";
 import { YelloApi } from "@/lib/api";
 import { provisionAssignedAgent } from "@/lib/assigned-agent";
+import { readDirectorySharing } from "@/lib/directory-sharing";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
@@ -42,9 +43,11 @@ export async function startIdentity(
 	serverUrl: string,
 	existing: StartupRecord | null,
 	connection: NonNullable<StartupRecord["connection"]>,
+	cwd = process.cwd(),
 ) {
 	let record = existing;
 	if (!record) {
+		const directory = readDirectorySharing(cwd);
 		if (!(await getHumanSession(serverUrl)))
 			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
 		const name = `${context.harness} ${context.key.slice(-8)}`;
@@ -58,11 +61,13 @@ export async function startIdentity(
 				phase: "reserved",
 				expectedRevision: null,
 				connection,
+				directory,
 			},
 			{
 				name,
 				username,
 				phase: "ready",
+				sharing: directory.sharing ?? { visibility: "private", organizationId: null },
 				identities: storage.listIdentities(serverUrl).filter(({ handle }) => handle.split("/").at(-1) === username),
 			},
 		);
@@ -111,6 +116,7 @@ export async function verifyStartupIdentity(storage: FileAgentStorage, record: S
 				"identity_mismatch",
 			);
 		storage.assertSelectionCurrent(target, record.serverUrl, identity, context);
+		return profile;
 	} finally {
 		auth.destroy();
 	}

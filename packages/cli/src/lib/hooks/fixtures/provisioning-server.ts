@@ -1,4 +1,11 @@
 import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import type { AgentSharing } from "@/lib/directory-sharing";
+
+type SharingUpdate = Pick<AgentSharing, "visibility"> & Partial<Pick<AgentSharing, "organizationId">>;
+
+function sharingInput(body: Partial<AgentSharing>): AgentSharing {
+	return { visibility: body.visibility ?? "private", organizationId: body.organizationId ?? null };
+}
 
 /** Minimal Agent Auth boundary for command fault injection; live integration uses CliE2EHarness. */
 export function provisioningServer() {
@@ -14,6 +21,10 @@ export function provisioningServer() {
 		pending: false,
 		profileStatus: 200,
 		username: "",
+		sharing: { visibility: "private", organizationId: null } as AgentSharing,
+		bootstrapInputs: [] as Array<Record<string, unknown>>,
+		sharingUpdates: [] as SharingUpdate[],
+		organizations: [] as Array<{ id: string; name: string }>,
 		afterBootstrap: () => {},
 	};
 	const capabilities = DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active" }));
@@ -43,9 +54,9 @@ export function provisioningServer() {
 		handle: `alice/${state.username}`,
 		description: null,
 		image: null,
-		visibility: "private",
+		visibility: state.sharing.visibility,
 		userId: "user",
-		organizationId: null,
+		organizationId: state.sharing.organizationId,
 		agentAuthId: runtimeId,
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
@@ -56,6 +67,14 @@ export function provisioningServer() {
 			const path = new URL(request.url).pathname;
 			requests.push(path);
 			switch (path) {
+				case "/api/auth/organization/list":
+					return Response.json(state.organizations);
+				case "/api/agents/profile-hook": {
+					const sharing = (await request.json()) as SharingUpdate;
+					state.sharingUpdates.push(sharing);
+					state.sharing = { ...state.sharing, ...sharing };
+					return Response.json(profile());
+				}
 				case "/.well-known/agent-configuration":
 					return Response.json({
 						version: "1",
@@ -96,8 +115,10 @@ export function provisioningServer() {
 				case "/api/auth/agent/status":
 					return Response.json(status());
 				case "/api/agents/ephemeral/bootstrap": {
-					const body = (await request.json()) as { username: string };
+					const body = (await request.json()) as { username: string } & Partial<AgentSharing>;
+					state.bootstrapInputs.push(body);
 					state.username = body.username;
+					state.sharing = sharingInput(body);
 					state.afterBootstrap();
 					return state.failBootstrap
 						? new Response(null, { status: 503 })

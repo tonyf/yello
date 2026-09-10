@@ -22,6 +22,7 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import type { AgentSharing, DirectorySharing } from "./directory-sharing";
 import { acquireProcessLease } from "./process-lease";
 import { resolveSessionContext, type SessionAssignment } from "./session-context";
 
@@ -47,6 +48,7 @@ type SessionOptions = {
 type PendingRegistrationBinding = SessionBinding;
 
 export type ProvisioningAttempt = {
+	sharing?: AgentSharing;
 	name: string;
 	username: string;
 	phase: "ready" | "registering" | "complete" | "cancelled";
@@ -56,6 +58,8 @@ export type ProvisioningAttempt = {
 };
 
 export type StartupRecord = {
+	directory?: DirectorySharing;
+	sharingQuestionOffered?: boolean;
 	version: 1;
 	contextKey: string;
 	serverUrl: string;
@@ -357,6 +361,19 @@ export class FileAgentStorage implements Storage {
 
 	getStartup(contextKey: string): StartupRecord | null {
 		return this.read().startups[contextKey] ?? null;
+	}
+
+	markSharingQuestionOffered(contextKey: string, revision: string): void {
+		this.update((state) => {
+			assertAssignmentCurrent(state, { key: contextKey, revision });
+			const record = state.startups[contextKey];
+			if (!record || record.assignmentRevision !== revision)
+				throw new CliError("Startup selection changed.", "assignment_changed");
+			return {
+				...state,
+				startups: { ...state.startups, [contextKey]: { ...record, sharingQuestionOffered: true } },
+			};
+		});
 	}
 
 	/** Reserve the recovery attempt and its native owner in the same durable write. */

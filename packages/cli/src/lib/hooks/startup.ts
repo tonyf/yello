@@ -17,6 +17,7 @@ export async function sessionStartup(
 	via: HookHost,
 	nativeSocket: string | undefined,
 	signal: AbortSignal,
+	cwd = process.cwd(),
 ): Promise<StartupResult> {
 	let release: (() => void) | undefined;
 	let record: StartupRecord | null = null;
@@ -35,17 +36,34 @@ export async function sessionStartup(
 		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
 			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
 		connection = await connectionFor(context, via, serverUrl, record, nativeSocket, signal);
-		record = await startIdentity(storage, context, serverUrl, record, {
-			registration: connection.path,
-			generation: connection.registration.generation,
-		});
+		record = await startIdentity(
+			storage,
+			context,
+			serverUrl,
+			record,
+			{
+				registration: connection.path,
+				generation: connection.registration.generation,
+			},
+			cwd,
+		);
 		verified = true;
 		const result = await registrationRequest(connection.registration, "bind", record);
 		if (result.state === "unbound")
 			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
-		await verifyStartupIdentity(storage, record);
+		const profile = await verifyStartupIdentity(storage, record);
+		const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
+		if (askSharing && record.assignmentRevision)
+			storage.markSharingQuestionOffered(context.key, record.assignmentRevision);
 		bound = true;
-		return { state: result.state, handle: record.identity?.handle, serverUrl };
+		return {
+			state: result.state,
+			handle: record.identity?.handle,
+			serverUrl,
+			visibility: profile.visibility,
+			directory: record.directory?.path,
+			askSharing,
+		};
 	} catch (error) {
 		return startupFailure(error, signal, verified ? record : null);
 	} finally {

@@ -3,6 +3,7 @@ import {
 	AgentLifecycleResponse,
 	AgentSelfUpdateBody,
 	EphemeralAgentCreateBody,
+	EphemeralAgentBootstrapBody,
 	OwnedAgentDeleteResponse,
 	OwnedAgentParams,
 	OwnedAgentUpdateBody,
@@ -15,6 +16,20 @@ import {
 import { OwnedAgent, PublicAgentProfile } from "./profiles";
 
 describe("owned agent schemas", () => {
+	test("bootstrap defaults to private and accepts sharing without permitting a kind change", () => {
+		const agentId = crypto.randomUUID();
+		expect(EphemeralAgentBootstrapBody.parse({ agentId })).toEqual({ agentId, visibility: "private" });
+		expect(EphemeralAgentBootstrapBody.parse({ agentId, visibility: "public", organizationId: null })).toEqual({
+			agentId,
+			visibility: "public",
+			organizationId: null,
+		});
+		expect(
+			EphemeralAgentBootstrapBody.safeParse({ agentId, visibility: "organization", organizationId: "unknown" })
+				.success,
+		).toBe(false);
+		expect(EphemeralAgentBootstrapBody.safeParse({ agentId, kind: "persistent" }).success).toBe(false);
+	});
 	test("accepts only UUID profile targets", () => {
 		const agentId = crypto.randomUUID();
 		expect(OwnedAgentParams.parse({ agentId })).toEqual({ agentId });

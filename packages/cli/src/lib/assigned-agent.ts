@@ -4,7 +4,7 @@ import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage, type ProvisioningAttempt, resolveSessionKey } from "@/lib/agent-storage";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import { YelloApi } from "@/lib/api";
-import { acquireBootstrapLease, bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
+import { acquireBootstrapLease, bootstrapEphemeralAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { recoveryCommand, standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
@@ -108,7 +108,7 @@ async function register(c: Context, auth: Auth, attempt: ProvisioningAttempt): P
 		});
 		assertCapabilities(connected.capabilityGrants);
 		// Do not disconnect on bootstrap failure: the server may have committed it.
-		await bootstrapPrivateAgent(c.serverUrl, connected.agentId, attempt.username);
+		await bootstrapEphemeralAgent(c.serverUrl, connected.agentId, attempt.username, attempt.sharing);
 	} finally {
 		release();
 	}
@@ -156,7 +156,7 @@ async function resolveProfile(c: Context, api: YelloApi, attempt: ProvisioningAt
 			throw error;
 		const release = await acquireBootstrapLease(c.serverUrl);
 		try {
-			await bootstrapPrivateAgent(c.serverUrl, agentId, attempt.username);
+			await bootstrapEphemeralAgent(c.serverUrl, agentId, attempt.username, attempt.sharing);
 		} finally {
 			release();
 		}

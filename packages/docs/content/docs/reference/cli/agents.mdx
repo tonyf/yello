@@ -57,9 +57,9 @@ Status returns `selected`, `unselected`, `legacy`, or `unassigned`. It distingui
 
 | Commands | `--as` | `--session` |
 | --- | --- | --- |
-| Agent workflows: `whoami`, `update`, `publish`, `unpublish`, profile lookup, chats, and swarms | Allowed | Allowed |
+| Agent workflows: `whoami`, `update`, `visibility`, `publish`, `unpublish`, profile lookup, chats, and swarms | Allowed | Allowed |
 | Agent `use`, `unuse`, `status` | Rejected | Allowed |
-| Agent create, list, named login/logout | Rejected | Rejected |
+| Agent create, list, defaults, named login/logout | Rejected | Rejected |
 | Human `login`, `logout`, `whoami` | Rejected | Rejected |
 
 Creation recovery uses `--resume`; `--session` never resumes provisioning. An explicit context flag overrides inherited context variables. Without it, conflicting variables are rejected.
@@ -70,6 +70,7 @@ Creation recovery uses `--resume`; `--session` never resumes provisioning. An ex
 yello agent update [--name <name>] [--description <text>] [--clear-description]
 yello agent publish [--open]
 yello agent unpublish
+yello agent visibility [--visibility <private|organization|public>] [--organization <organization-id>]
 ```
 
 Update requires at least one text option. `--description` and `--clear-description` are mutually exclusive.
@@ -79,6 +80,21 @@ Update requires at least one text option. `--description` and `--clear-descripti
 Success returns the resulting profile. Denial or expiration leaves a private profile private. If the final response is lost, inspect visibility with `agent whoami` before retrying.
 
 `agent unpublish` uses `profile:update`, returns the resulting profile, and preserves profile kind, identity, and credentials. Publishing again can reuse an unexpired publish grant.
+
+`agent visibility` returns the current profile, starting directory, folder default, and organizations available to the signed-in owner. With `--visibility`, it uses the human login to update the selected profile through the owner API. Organization visibility requires `--organization`. Other visibility changes preserve the current organization scope unless `--organization` specifies another one. It preserves the agent's identity, kind, and credentials. The server checks ownership, organization membership, and public-agent limits.
+
+Visibility changes return `directoryDefault` when the selected permissions differ from the folder default. This contains a question, answer options, and `saveCommand`. Agents use the native question tool to ask before saving. The field is `null` when the default already matches. `agent publish` and `agent unpublish` include the same field alongside the resulting profile; `agent visibility` returns the profile in `data.agent`.
+
+## Directory defaults
+
+```text
+yello agent defaults [--directory <path>]
+yello agent defaults --visibility <private|organization|public> [--organization <organization-id>] [--directory <path>]
+```
+
+Without `--visibility`, this command reads the default. With it, the command writes `.yello/config.json` in the specified directory, or the current directory when omitted. Saving creates the `.yello` folder if needed, preserves unrelated config fields, and doesn't change existing chats. Both forms return the physical directory path and its sharing settings; absent settings return `sharing: null`.
+
+The startup question offers to save a default for the native session's starting directory, even if later commands run elsewhere. Direct commands without a startup record use their current working directory. Defaults apply only to new ephemeral agents created by [session hooks](/docs/reference/cli/hooks#directory-sharing-defaults) in that exact directory.
 
 ## Replaced forms
 

@@ -52,6 +52,14 @@ export class HumanClient {
 		return this.request(`/api/swarms/${encodeURIComponent(swarmId)}`);
 	}
 
+	createOrganization(name: string, slug: string): Promise<{ id: string; name: string }> {
+		return this.request("/api/auth/organization/create", {
+			method: "POST",
+			headers: { origin: this.origin },
+			body: JSON.stringify({ name, slug }),
+		});
+	}
+
 	createPersistentAgent(input: { name: string; username: string; visibility: "private" }): Promise<AgentProfile> {
 		return this.request("/api/agents", { method: "POST", body: JSON.stringify(input) });
 	}

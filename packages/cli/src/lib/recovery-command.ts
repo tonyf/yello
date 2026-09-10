@@ -1,5 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { currentCliCommand } from "@/lib/current-cli";
 
 export function credentialConfigDirectory(): string {
 	return resolve(dirname(dirname(new FileAgentStorage().file)));
@@ -25,6 +26,7 @@ export function recoveryCommand(
 	serverUrl: string,
 	configDir = credentialConfigDirectory(),
 	agentSession?: string,
+	command = "yello",
 ): string {
 	const session =
 		agentSession === undefined
@@ -32,5 +34,9 @@ export function recoveryCommand(
 			: ` ${Object.entries(standaloneEnvironment(agentSession))
 					.map(([key, value]) => `${key}=${shellWord(value)}`)
 					.join(" ")}`;
-	return `YELLO_SERVER_URL=${shellWord(serverUrl)} YELLO_CONFIG_DIR=${shellWord(configDir)}${session} yello ${args.map(shellWord).join(" ")}`;
+	return `YELLO_SERVER_URL=${shellWord(serverUrl)} YELLO_CONFIG_DIR=${shellWord(configDir)}${session} ${command} ${args.map(shellWord).join(" ")}`;
+}
+
+export function currentRecoveryCommand(args: string[], serverUrl: string) {
+	return recoveryCommand(args, serverUrl, undefined, undefined, currentCliCommand());
 }

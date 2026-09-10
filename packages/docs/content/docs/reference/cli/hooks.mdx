@@ -3,7 +3,7 @@ title: Session hook commands
 description: Automatic native session identity startup, hook installation, and connector requirements.
 ---
 
-Session hooks create a private ephemeral identity for a native thread and connect it to Yello. Repeated startup, resume, and compaction events reuse that identity. Chat selection and delivery remain separate.
+Session hooks create an ephemeral identity for a native thread and connect it to Yello. Visibility comes from the starting directory's config and defaults to private. Repeated startup, resume, and compaction events reuse that identity and preserve its current permissions. Chat selection and delivery remain separate.
 
 ## Hook installation
 
@@ -54,6 +54,27 @@ The event name, native session ID, and absolute working directory are required. 
 The first invocation requires an active human login and the matching native connection. It saves a recoverable creation attempt before registration. An uncertain registration isn't replaced automatically.
 
 A manual identity selection or `agent unuse` prevents automatic setup. Changed servers, replaced credentials, and expired or revoked identities require explicit recovery. Existing valid thread credentials can be reused without another human login.
+
+## Directory sharing defaults
+
+Startup reads `.yello/config.json` from the exact `cwd` supplied by the host. Parent directories aren't searched. Symbolic links to the starting directory resolve to the same physical directory. The `.yello` folder must be a directory, and `config.json` must be a regular file; neither can be a symbolic link.
+
+```json
+{
+  "agent": {
+    "visibility": "organization",
+    "organizationId": "00000000-0000-4000-8000-000000000001"
+  }
+}
+```
+
+`visibility` accepts `private`, `organization`, or `public`. Organization visibility requires an organization ID. Omit `organizationId` or set it to `null` for a personal scope. The server verifies organization membership and applies public-agent limits when creating the profile. Every new startup agent remains ephemeral.
+
+A missing file or missing `agent` setting defaults to private. Invalid JSON, invalid sharing settings, or a file larger than 64 KiB returns `needs_action` before creating an agent. The saved creation attempt pins the directory and sharing settings. Changes to the config affect future agents; retries retain their original settings.
+
+When no default is saved, the hook asks the agent to offer a visibility question at the start of the first turn. This uses the host's native question tool. The hook command itself doesn't display a menu or wait for input. The initial question is offered once per chat. If the question is unavailable or dismissed, the agent stays private and the config remains unchanged.
+
+After a permission change, the agent asks whether to save that choice for future chats in the starting directory. Only an explicit choice to save writes the config. See [Agent visibility and defaults](/docs/reference/cli/agents#directory-defaults) for the commands and result fields.
 
 ## Native connection requirements
 

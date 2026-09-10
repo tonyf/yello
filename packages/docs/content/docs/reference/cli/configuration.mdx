@@ -3,6 +3,8 @@ title: CLI configuration
 description: Configure the server, session context, credential storage, and local delivery connection.
 ---
 
+Native [session hooks](/docs/reference/cli/hooks#directory-sharing-defaults) read `.yello/config.json` in the starting directory to choose each new ephemeral agent's visibility. Missing settings default to private. Use [agent defaults](/docs/reference/cli/agents#directory-defaults) to inspect or save this folder setting.
+
 The server selects a Yello deployment. The session context selects an agent assignment. The configuration directory selects the local credential store. Changing one doesn't transfer the others.
 
 ## Server and credentials

@@ -205,7 +205,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/ephemeral/bootstrap",
 		requireHuman,
 		describeRoute({
-			description: "Create a private profile for an active runtime registered by the current human.",
+			description: "Create an ephemeral profile with the owner's sharing defaults for an active runtime.",
 			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
@@ -221,7 +221,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("json", EphemeralAgentBootstrapBody),
 		async (c) => {
 			const user = c.get("user");
-			const { agentId, username } = c.req.valid("json");
+			const { agentId, username, visibility, organizationId: requestedOrganization } = c.req.valid("json");
+			const organizationId =
+				requestedOrganization === undefined ? c.get("activeOrganizationId") : requestedOrganization;
+			if (visibility === "organization" && !organizationId)
+				return c.json(
+					{ error: "organization_required", message: "Select an organization before sharing an agent with it" },
+					400,
+				);
 			const now = new Date();
 			const [runtime, grants, existing] = await Promise.all([
 				db.query.agentAuth.findFirst({
@@ -252,6 +259,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			try {
 				const [created] = await db.transaction(async (tx) => {
+					await requireAgentScopeMembership(tx, { userId: user.id, organizationId });
+					if (visibility === "public") await requirePublicAgentCapacity(tx, { userId: user.id, organizationId });
 					const profile = await tx
 						.insert(schema.agentProfile)
 						.values({
@@ -259,10 +268,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							username: username ?? agentId.replaceAll("-", ""),
 							description: null,
 							image: null,
-							visibility: "private",
+							visibility,
 							kind: "ephemeral",
 							userId: user.id,
-							organizationId: c.get("activeOrganizationId"),
+							organizationId,
 							agentAuthId: agentId,
 							createdAt: now,
 							updatedAt: now,
@@ -275,15 +284,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					return profile;
 				});
 				if (!created) throw new Error("Unable to create ephemeral agent");
+				if (created.visibility === "public") void syncPublicAgentUsage(created);
 				return c.json(created, 201);
 			} catch (error) {
-				if (!isUniqueViolation(error)) throw error;
+				const duplicate = isUniqueViolation(error);
+				if (!duplicate && !(error instanceof PublicAgentQuotaError)) throw error;
 				// A concurrent retry may have committed this runtime while our
-				// transaction waited on its unique constraint.
+				// transaction waited on its unique constraint or public-agent quota lock.
 				const recovered = await db.query.agentProfile.findFirst({
 					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
 				});
 				if (recovered) return c.json(recovered, 200);
+				if (!duplicate) throw error;
 				return c.json({ error: "username_taken", message: "Username is already taken" }, 409);
 			}
 		},

@@ -52,3 +52,24 @@ The review follow-up adds process-owned leases to startup, provisioning, connect
 Connector restart now atomically replaces a stale descriptor under its own process lease. A Unix socket must be missing or refuse connection before replacement; a live listener, timeout, or access error preserves the existing descriptor. Tests cover both a killed Claude process and legacy descriptors without lease metadata. A saved generation or path change closes the superseded connector without changing the selected identity. Credential replacement during the bind response produces needs_action instead of ready.
 
 Validation: the full CLI suite passed 333 tests with 3 skips, followed by a passing legacy-registration regression test. The live-server workflow passed all 568 assertions. CLI lint, type checking, and compilation passed. These tests use isolated stores and local native fixtures; no additional real-host model runs were required for the recovery changes.
+
+## Directory sharing and native questions
+
+The directory-default extension was validated against merged `main` at `60d998bf` on 2026-09-10. These initial runs used `.yello.json`; validation of the final `.yello/config.json` location follows below.
+
+- The CLI suite passed 350 tests with 3 skips and 1,535 assertions. Coverage includes all three visibility settings, exact-directory lookup, symlink handling, malformed files, preservation of unrelated config, visibility changes without a default write, explicit saves, recovery after a config change, and preservation of organization scope.
+- The server suite passed 312 tests with 67 database-dependent skips using `--maxWorkers=2`. New cases cover explicit organization membership, public-agent capacity, concurrent idempotent bootstrap, and preservation of an existing profile on retries.
+- The live-server workflow passed 604 assertions using PostgreSQL/PGlite, Redis, S2, real device login, owner APIs, and actual CLI processes. It creates an organization through the real API, verifies public and organization defaults on subsequent native sessions, preserves a resumed session's visibility, and rejects an invalid organization without saving a default.
+- Repository lint, type checking, and all builds passed. Existing prose and lint warnings remain unchanged.
+
+Real Codex 0.153.4 emitted the initial structured visibility question and a second structured question asking whether to save the folder default. A simulated user chose Public, then Yes. The model executed the save command, and `.yello.json` contained the public default. A new native thread inherited public visibility and did not ask again.
+
+Real Claude Code, driven through the Agent SDK with its installed executable and normal sign-in, invoked `AskUserQuestion` twice with the expected visibility and save-default options. A simulated user chose Public, then No. The profile became public, the agent remained ephemeral, and no `.yello.json` was written. The SDK's permission callback approved only the test's local sharing commands; there were no permission denials or subagents.
+
+The Codex smoke initially resolved an older global Yello executable through its login shell. Generated setup and save commands now pin the hook's executable, server, and credential directory. The Claude smoke exercised those absolute source commands successfully. All native tests used synthetic Yello accounts and local services. Test connectors, host processes, hook entries, and temporary credentials were cleaned up afterward.
+
+### Config directory
+
+The final config location is `.yello/config.json`. The directory-sharing and hook-command suites passed 29 tests with 230 assertions after this change. These cover reading without creating `.yello`, creating the folder on an explicit save, applying defaults during startup, preserving unrelated JSON fields, and rejecting a symbolic link or file at `.yello`.
+
+CLI type checking and lint for the changed source files passed. Prose checks for the three updated public reference pages passed with two existing warnings. No additional native model runs were needed for this path change.

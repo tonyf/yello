@@ -19,13 +19,14 @@ const start = define({
 		if (via === "claude" && values["native-socket"])
 			throw new CliError("--native-socket is Codex only.", "invalid_arguments");
 		const signal = AbortSignal.timeout(30000);
-		const { context } = parseHookInput(await readHookInput(signal), via);
+		const { context, cwd } = parseHookInput(await readHookInput(signal), via);
 		const result = await requestScope.run(signal, () =>
 			sessionStartup(
 				context,
 				via,
 				values["native-socket"] ?? (via === "codex" ? process.env.YELLO_CODEX_NATIVE_SOCKET : undefined),
 				signal,
+				cwd,
 			),
 		);
 		console.log(JSON.stringify(hookOutput(result)));

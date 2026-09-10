@@ -9,6 +9,7 @@ import logoutCommand from "./logout";
 import publishCommand from "./publish";
 import unpublishCommand from "./unpublish";
 import unuseCommand from "./unuse";
+import { defaultsCommand, visibilityCommand } from "./visibility";
 import whoamiCommand from "./whoami";
 
 export default defineGroup({
@@ -26,5 +27,7 @@ export default defineGroup({
 		unuseCommand,
 		publishCommand,
 		unpublishCommand,
+		visibilityCommand,
+		defaultsCommand,
 	],
 });

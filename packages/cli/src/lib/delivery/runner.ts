@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { isTransientError } from "@/lib/api";
+import { currentCliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import { type AgentRuntime, runtimeMeta } from "@/lib/runtime";
 import { waitForStreamRetry as delay, streamRetryDelay } from "@/lib/stream-retry";
@@ -155,13 +156,8 @@ function createAdapter(options: DeliveryRunOptions, getCoordinator: () => Delive
 		closed: stop,
 	});
 }
-export function currentCliArguments(executable = process.execPath, entrypoint = Bun.main) {
-	return entrypoint.startsWith("/$bunfs/") ? [executable] : [executable, "--no-env-file", entrypoint];
-}
-export function currentCliCommand(executable = process.execPath, entrypoint = Bun.main) {
-	const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-	return currentCliArguments(executable, entrypoint).map(quote).join(" ");
-}
+
+export { currentCliArguments, currentCliCommand } from "@/lib/current-cli";
 
 export function assertNativeDeliveryPlatform(platform: NodeJS.Platform = process.platform) {
 	if (platform === "win32")

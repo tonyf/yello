@@ -124,7 +124,7 @@ function Composer({
 					<FieldLabel className="sr-only" htmlFor={id}>
 						{label}
 					</FieldLabel>
-					<InputGroup>
+					<InputGroup className="rounded-lg has-data-[align=block-end]:rounded-lg has-[textarea]:rounded-lg">
 						{preview ? (
 							<section
 								aria-label={`${label} preview`}

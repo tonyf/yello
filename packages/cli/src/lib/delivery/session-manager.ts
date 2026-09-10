@@ -173,8 +173,7 @@ export class SessionDeliveryManager {
 		} catch (error) {
 			this.nativeReady = false;
 
-			if (error instanceof DeliveryFailure && error.disposition === "stop") this.fail(error);
-			else this.checkFatal(error);
+			this.checkFatal(error);
 		}
 	}
 
@@ -249,18 +248,33 @@ export class SessionDeliveryManager {
 						: "This server does not support session chat discovery. Upgrade the server before automatic delivery can start."
 				} This is a local status notice; it has no message receipt to acknowledge.`;
 
-				const result = await this.options.adapter.submit(
-					{ kind: "notice", content, chatId, contextKey: this.options.contextKey, noticeId: crypto.randomUUID() },
-					{
-						signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]),
-						deadline: performance.now() + 15000,
-						beforeWrite: async () => {
-							this.assertNoticeCurrent(key, code, chatId);
+				const result = await this.options.adapter
+					.submit(
+						{
+							kind: "notice",
+							content,
+							chatId,
+							contextKey: this.options.contextKey,
+							noticeId: crypto.randomUUID(),
 						},
-					},
-				);
+						{
+							signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]),
+							deadline: performance.now() + 15000,
+							beforeWrite: async () => {
+								this.assertNoticeCurrent(key, code, chatId);
+							},
+						},
+					)
+					.catch((error) => {
+						this.checkFatal(error);
+						throw error;
+					});
 
-				if (result.kind !== "rejected" && this.notices.get(key)?.code === code)
+				if (result.kind === "rejected") {
+					this.checkFatal(result.failure);
+					return;
+				}
+				if (this.notices.get(key)?.code === code)
 					this.notices.set(key, { code, retryAt: Number.POSITIVE_INFINITY });
 			})
 			.catch((error) => this.checkFatal(error));
@@ -305,8 +319,9 @@ export class SessionDeliveryManager {
 					assertCurrent: () => {
 						this.assertCurrent();
 						child.lifetime.signal.throwIfAborted();
-
-						if (!child.coordinator && !explicit && !child.eligible(this.options.preference()))
+					},
+					beforeClaim: () => {
+						if (!explicit && !child.eligible(this.options.preference()))
 							throw new CliError("This chat is no longer listening.", "delivery_suspended");
 					},
 					receivingAllowed: () => child.eligible(this.options.preference()),
@@ -408,7 +423,12 @@ export class SessionDeliveryManager {
 				this.refreshPreference();
 
 				if (!child.eligible(this.preference) || !child.coordinator?.presentationDue) return;
-				await child.coordinator.tick(AbortSignal.any([this.lifetime.signal, child.lifetime.signal]));
+				try {
+					await child.coordinator.tick(AbortSignal.any([this.lifetime.signal, child.lifetime.signal]));
+				} catch (error) {
+					// Stop shared adapter failures before the native queue starts another chat.
+					this.childFailure(child, error);
+				}
 			})
 			.catch((error) => this.childFailure(child, error));
 	}
@@ -435,6 +455,10 @@ export class SessionDeliveryManager {
 	}
 
 	private checkFatal(error: unknown) {
+		if (error instanceof DeliveryFailure && error.disposition === "stop") {
+			this.fail(error);
+			return true;
+		}
 		if (!(error instanceof CliError)) return false;
 
 		if (
@@ -450,6 +474,7 @@ export class SessionDeliveryManager {
 	}
 
 	private fail(error: unknown) {
+		if (this.lifetime.signal.aborted) return;
 		this.lifetime.abort();
 
 		for (const child of this.children.values()) child.stop();

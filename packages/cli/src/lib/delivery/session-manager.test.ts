@@ -7,6 +7,7 @@ import {
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
+import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativePresentation } from "./offer";
 import { SessionDeliveryManager, type SessionDeliveryOptions } from "./session-manager";
 import { initialPreference, type DeliverySelection } from "./subscription";
@@ -473,4 +474,138 @@ test("pending native connection defers adapter readiness checks and writer claim
 	await until(() => f.submissions.length === 1);
 	expect(checks).toBeGreaterThan(0);
 	expect(f.fatal).toHaveLength(0);
+});
+
+test.each([
+	["message", "rejected"],
+	["notice", "rejected"],
+	["message", "thrown"],
+	["notice", "thrown"],
+] as const)("terminal native %s failure (%s) stops the shared manager", async (kind, outcome) => {
+	const f = fixture();
+	const first = f.add();
+	const second = f.add();
+	f.message(first);
+	f.message(second);
+	if (kind === "notice") f.inspections.get(first.id)!.owner = { ownerId: "old", context: "codex:other" };
+	const attempts: NativePresentation[] = [];
+	const failure = new DeliveryFailure("Invalid native protocol", "codex_rejected", "stop");
+	f.adapter.submit = async (input) => {
+		attempts.push(input);
+		if (outcome === "thrown") throw failure;
+		return { kind: "rejected", failure };
+	};
+	f.manager.start();
+	await until(() => f.fatal.length > 0);
+	expect(f.fatal).toEqual([failure]);
+	expect(attempts).toHaveLength(1);
+	expect(attempts[0]?.kind).toBe(kind);
+	const claims = f.claims.length;
+	const future = f.add();
+	f.message(future);
+	await until(() => f.stats().activeReads === 0);
+	await Bun.sleep(250);
+	expect(f.claims).toHaveLength(claims);
+	expect(attempts).toHaveLength(1);
+	expect(f.writes).toHaveLength(0);
+	await expect(f.manager.send(future.id, "stopped", crypto.randomUUID())).rejects.toThrow();
+});
+
+test.each(["pause", "filter"] as const)(
+	"%s during a successful claim retains the writer for resume",
+	async (change) => {
+		const f = fixture();
+		const chat = f.add();
+		f.message(chat);
+		const claim = f.api.claimWriter.bind(f.api);
+		const release = Promise.withResolvers<void>();
+		f.api.claimWriter = async (...args) => {
+			const owner = await claim(...args);
+			await release.promise;
+			return owner;
+		};
+		f.manager.start();
+		try {
+			await until(() => f.claims.length === 1);
+			if (change === "pause") f.select({ mode: "all" }, true);
+			else f.select({ mode: "peers", peerProfileIds: [crypto.randomUUID()] });
+		} finally {
+			release.resolve();
+		}
+		await until(() => f.manager.status(chat.id).chats[0]?.state !== "initializing");
+		expect(f.manager.status(chat.id).chats[0]).toMatchObject({ state: "ready", listening: false });
+		expect(f.submissions).toHaveLength(0);
+		expect(f.reads).toHaveLength(0);
+		f.select({ mode: "all" });
+		await until(() => f.submissions.length === 1);
+		const batch = f.batch(chat.id);
+		await f.manager.ack(chat.id, batch.id, batch.receipt);
+		expect(f.claims).toEqual([chat.id]);
+		expect(f.writes).toHaveLength(1);
+		expect(f.fatal).toHaveLength(0);
+	},
+);
+
+test("pause during inspection prevents a writer claim", async () => {
+	const f = fixture();
+	const chat = f.add();
+	const inspect = f.api.inspectDelivery.bind(f.api);
+	f.api.inspectDelivery = async (...args) => {
+		const result = await inspect(...args);
+		f.select({ mode: "all" }, true);
+		return result;
+	};
+	f.manager.start();
+	await until(() => f.preference().paused);
+	await until(() => f.manager.status(chat.id).chats[0]?.state !== "initializing");
+	expect(f.claims).toHaveLength(0);
+	expect(f.fatal).toHaveLength(0);
+});
+
+test("binding invalidation during a successful claim still stops delivery", async () => {
+	let current = true;
+	const f = fixture("ephemeral", {
+		assertCurrent() {
+			if (!current) throw new CliError("Binding changed", "native_binding_mismatch");
+		},
+	});
+	const chat = f.add();
+	f.message(chat);
+	const claim = f.api.claimWriter.bind(f.api);
+	f.api.claimWriter = async (...args) => {
+		const owner = await claim(...args);
+		current = false;
+		return owner;
+	};
+	f.manager.start();
+	await until(() => f.fatal.length === 1);
+	expect(f.fatal[0]).toMatchObject({ code: "native_binding_mismatch" });
+	expect(f.claims).toEqual([chat.id]);
+	expect(f.submissions).toHaveLength(0);
+	expect(f.reads).toHaveLength(0);
+	expect(f.writes).toHaveLength(0);
+});
+
+test.each(["retry", "uncertain"] as const)("native %s outcomes leave other chats running", async (outcome) => {
+	const f = fixture();
+	const first = f.add();
+	const second = f.add();
+	f.message(first);
+	f.message(second);
+	const submit = f.adapter.submit.bind(f.adapter);
+	f.adapter.submit = async (input, options) => {
+		if (input.kind === "message" && input.chatId === first.id) {
+			await options?.beforeWrite?.();
+			return outcome === "retry"
+				? { kind: "rejected", failure: new DeliveryFailure("Try later", "native_busy", "retry") }
+				: { kind: "uncertain" };
+		}
+		return submit(input, options);
+	};
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	expect(f.submissions[0]).toMatchObject({ kind: "message", chatId: second.id });
+	expect(f.fatal).toHaveLength(0);
+	expect(f.writes).toHaveLength(0);
+	expect(f.manager.status(first.id).chats[0]?.state).toBe(outcome === "retry" ? "ready" : "waiting_for_ack");
 });

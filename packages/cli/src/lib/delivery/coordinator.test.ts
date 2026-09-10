@@ -177,6 +177,8 @@ for (const disposition of ["retry", "stop"] as const) {
 		});
 		f.coordinator.accept(f.entry(0));
 		f.advance(1000);
+		if (disposition === "stop")
+			await expect(f.coordinator.tick()).rejects.toMatchObject({ code: "not_ready", disposition });
 		for (let i = 0; i < 5; i++) await f.coordinator.tick();
 		expect(f.coordinator.batch?.attempts).toBe(0);
 		expect(f.coordinator.batch?.presented).toBe(false);

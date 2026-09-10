@@ -46,7 +46,9 @@ export class ConnectorDelivery {
 			return;
 		} // Older hooks retain their connection-only contract.
 
-		if (this.generation === record.connection.generation) return;
+		if (this.generation === record.connection.generation && !this.failure) return;
+		// A retry must finish the previous manager and auth lifetime before replacing it.
+		this.reset();
 		this.generation = record.connection.generation;
 		this.legacy = false;
 		const epoch = ++this.epoch;

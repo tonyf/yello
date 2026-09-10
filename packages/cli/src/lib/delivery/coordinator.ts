@@ -244,7 +244,10 @@ export class DeliveryCoordinator {
 			if (result.kind === "rejected") {
 				batch.presented = previouslyPresented;
 				batch.attempts--;
-				if (result.failure?.disposition === "stop") this.paused = true;
+				if (result.failure?.disposition === "stop") {
+					this.paused = true;
+					throw result.failure;
+				}
 			}
 		}).finally(() => {
 			if (!this.receiving) this.discardUnpresented();

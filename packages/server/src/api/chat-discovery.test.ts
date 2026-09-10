@@ -20,7 +20,6 @@ import { dbPool } from "@server/db";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { listDiscoveryChats } from "@server/features/chat-discovery/list";
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
-import { DirectionalError } from "@server/features/chat/directional-store";
 import { chatDiscovery } from "./chat-discovery";
 
 // The isolated DB factory above supplies a PGlite instance instead of the production connection pool.
@@ -63,10 +62,6 @@ function request(
 					: null,
 			);
 			await next();
-		})
-		.onError((error, c) => {
-			if (error instanceof DirectionalError) return c.json({ error: error.code }, 400);
-			throw error;
 		})
 		.route("/discovery", chatDiscovery)
 		.request(`/discovery${path}`, init);
@@ -203,4 +198,18 @@ test("peer route requires both capability scopes and rejects inaccessible peers 
 	await expect(resolveDiscoveryPeers(acting, "owner", [peer, hidden])).rejects.toMatchObject({
 		code: "delivery_peer_unavailable",
 	});
+
+	for (const [peerProfileIds, status, error] of [
+		[[acting], 400, "invalid_delivery_peer"],
+		[[peer, crypto.randomUUID()], 403, "delivery_peer_unavailable"],
+		[[peer, hidden], 403, "delivery_peer_unavailable"],
+	] as const) {
+		const invalid = await request("/peers", acting, ["chats:list", "profile:read"], {
+			...init,
+			body: JSON.stringify({ peerProfileIds }),
+		});
+
+		expect(invalid.status).toBe(status);
+		expect(await invalid.json()).toEqual({ error });
+	}
 });

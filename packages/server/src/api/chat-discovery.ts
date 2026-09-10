@@ -3,11 +3,17 @@ import { requireAgent, requireAgentCapability } from "@server/features/auth";
 import { authorizedDiscoveryChats, listDiscoveryChats } from "@server/features/chat-discovery/list";
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
 import { DiscoveryStream } from "@server/features/chat-discovery/stream";
+import { DirectionalError } from "@server/features/chat/directional-store";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
 import { z } from "zod";
 
 export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.onError((error, c) => {
+		if (error instanceof DirectionalError) return c.json({ error: error.code }, error.status);
+
+		throw error;
+	})
 	.use("*", requireAgent, requireAgentCapability("chats:list", false))
 	.get(
 		"/",

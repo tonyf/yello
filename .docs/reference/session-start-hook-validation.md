@@ -5,10 +5,10 @@ Date: 2026-09-10. Implementation contract: [Session-start hook specification](se
 ## Automated checks
 
 - Repository lint, type checks, and production builds pass. Existing lint warnings remain.
-- CLI suite: 325 passed, 3 skipped. Focused hook suite after the final fault tests: 20 passed, 155 assertions. A subsequent CLI error-routing adjustment passed all 9 command tests, 95 assertions.
+- CLI suite after the Codex lifecycle correction: 326 passed, 3 skipped. Focused hook and Codex adapter suites: 64 passed, 242 assertions.
 - Server suite with its default worker count hit the unchanged production-startup test's 10-second process timeout; that test passed in isolation. The full rerun with `bun run --cwd packages/server test --maxWorkers=2` passed: 305 tests, 67 skipped. No timeout was changed.
 - Web suite: 439 tests passed across 66 files.
-- Live-server workflow: passed, 562 assertions. Command: `YELLO_E2E_S2_BIN=<local-s2-binary> bun run test:cli:e2e`. The harness owns isolated PostgreSQL/PGlite, Redis, S2 Lite, HTTP API, and human authorization fixtures.
+- Live-server workflow: passed, 568 assertions. Command: `YELLO_E2E_S2_BIN=<local-s2-binary> bun run test:cli:e2e`. The harness owns isolated PostgreSQL/PGlite, Redis, S2 Lite, HTTP API, and human authorization fixtures.
 - Hook scenarios cover concurrent startup, unchanged identity and selection revision on repeats, different native sessions, private ephemeral profile verification, inherited selector isolation, explicit unuse, and absence of chat creation, native input submission, and S2 delivery requests.
 - Fault tests cover uncertain registration, bootstrap response failure, crashes before credential and selection commits, concurrent unuse, revoked credentials, unexpected approval, and cancellation during a delayed human-session request. Retries retain the original attempt and never issue a duplicate registration.
 - Transport tests cover both Claude initialization orders, missing channel enablement, wrong sessions, closed owners, and a busy Codex thread. Batch tools reject valid requests with `chat_not_selected` before any write.
@@ -29,12 +29,18 @@ Verified:
 
 A real startup race initially placed the MCP registration just after the hook attempted to read it. A bounded one-second wait for the registration file fixed that race without waiting for MCP initialization.
 
-## Real Codex: remaining activation check
+## Real Codex
 
-The signed-in Codex 0.153.4 app server launched against the same disposable project with an explicit Unix socket. Direct execution of the source hook against its exact persisted thread returned `ready`, verifying initialization and native destination checks against the real host. The hook did not submit a turn as a connectivity probe.
+The signed-in Codex 0.153.4 app server launched against the same disposable project with an explicit Unix socket. After explicit user authorization, the normal interactive host UI approved the disposable project and its exact source-installed hook. No trust bypass was used, and test scripts did not edit trust records or copy host credentials.
 
-The project was untrusted, so Codex explicitly disabled its project configuration and hook. Its first model turn correctly had no injected Yello identity. Automatic first-turn injection, resume, compaction, and concurrent automatic startup remain unverified until the project and installed hook are reviewed through the normal host trust UI. No trust record or bypass was written by the implementation or test scripts.
+The real SessionStart event runs before a fresh thread appears in the unarchived listing. An initial test correctly failed destination verification but exposed the need to let persistence finish after the hook returns. The connector now returns pending only after version and exact loaded-thread validation; it owns bounded retries of the unchanged unarchived-listing check. It never reports ready before that check passes. Failed discovery also clears the adapter's closed cached connection before another attempt.
 
-A newly created thread is readable before it appears in the unarchived thread listing; direct attachment at that earlier point is rejected. The adapter's existing unarchived-thread requirement remains intact. The activation smoke test must confirm the real host's first-turn lifecycle ordering.
+Verified:
 
-Do not treat the direct Codex attachment check as evidence that automatic hooks have passed. Native connector packaging is still an explicit host integration prerequisite for both hosts.
+- The first model turn received the exact selected identity with pending context. After the hook returned, the authenticated registration independently reported ready.
+- Two simultaneous new threads in the same checkout received distinct identities; both registrations became ready without native input from Yello.
+- Explicit compaction emitted SessionStart context with the original identity and ready state. The subsequent model response reported that exact context.
+- A resume request for an already-loaded thread does not emit another SessionStart event in this Codex version. The existing identity, assignment revision, and ready connection remain unchanged.
+- After a complete app-server restart, a cold resume reinjected the original identity with ready status and preserved the assignment revision while reconnecting.
+
+No synthetic channel messages or Yello delivery turns were sent. Model turns and compaction were explicit host smoke-test actions. Native connector packaging remains an explicit host integration prerequisite for both hosts.

@@ -1,6 +1,6 @@
 # `yello hooks session-start` specification
 
-Status: implemented locally; final Codex automatic-hook smoke tests await host trust. Baseline: merged `main` at `84ccca4d` (2026-09-10).
+Status: implemented and locally validated on Codex and Claude Code. Baseline: merged `main` at `84ccca4d` (2026-09-10).
 
 ## Outcome and scope
 
@@ -140,6 +140,8 @@ Connection registration binds the native session, server, profile, runtime, and 
 2. Run the existing app-server initialization, version check, and destination validation.
 3. Confirm that the server hosts the exact supported, unarchived thread.
 4. Keep or reuse that connection, bound to the committed identity and selection revision.
+
+A newly loaded thread can be readable before it appears in the unarchived listing. After validating the version and exact loaded destination, a host-owned connector may keep listing verification pending for at most 30 seconds while SessionStart returns. It must not report ready until listing verification succeeds; closure, failed verification, or expiry invalidates the registration.
 
 The existing adapter's version and destination restrictions still apply. An idle turn is not required to establish the connection: busy or approval-waiting state affects later message submission. Do not call `turn/start` to test connectivity, create another thread, resume an unrelated thread, or read transcript content to infer identity.
 

@@ -63,6 +63,8 @@ The hook requires the app-server socket for this exact loaded thread. Supply `--
 
 Yello checks the existing [Codex adapter requirements](/docs/reference/native-integrations#codex), including its version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
 
+A new Codex thread can remain absent from the list of threads that aren't archived until the hook returns. In that case, the hook reports `pending` with the selected identity. Its connector retries destination verification for up to 30 seconds and becomes ready only when the exact thread is listed.
+
 The connector remains attached after the hook exits. A later invocation verifies and reuses the saved connection. Connection loss preserves the identity for recovery.
 
 ### Claude Code

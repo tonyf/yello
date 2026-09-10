@@ -362,3 +362,37 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 		await expect(registrationRequest(registration, "bind", record)).rejects.toThrow();
 	}
 });
+
+test("fresh Codex thread stays pending until listed and keeps its identity", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const storage = new FileAgentStorage();
+	const record = await selected(storage, startup("codex:one"));
+	const native = fakeCodexServer();
+	native.state.pages = [{ data: [], nextCursor: null }];
+	const path = join(directory, "registration.json");
+	const running = runConnector({
+		via: "codex",
+		contextKey: record.contextKey,
+		serverUrl: record.serverUrl,
+		registration: path,
+		nativeSocket: native.path,
+	});
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		await closeRegistration(registration).catch(() => {});
+		await running;
+		native.close();
+	});
+	expect((await registrationRequest(registration, "bind", record)).state).toBe("pending");
+	await Bun.sleep(250);
+	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("pending");
+	native.state.pages = undefined;
+	const deadline = Date.now() + 3000;
+	while ((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state !== "ready") {
+		if (Date.now() > deadline) throw new Error("Persisted thread did not become ready");
+		await Bun.sleep(25);
+	}
+	expect(storage.getStartup(record.contextKey)?.assignmentRevision).toBe(record.assignmentRevision);
+	expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
+});

@@ -7,6 +7,7 @@ import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { prepareCodexStartup } from "./codex-startup";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import type { HookHost } from "./input";
 import { type NativeRegistration, readRegistration } from "./registration";
@@ -67,6 +68,7 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 	const channelEnabled = options.via === "codex" || options.channelEnabled === true;
 	let server: Bun.Server<undefined> | undefined;
 	let registered = false;
+	let codex: Awaited<ReturnType<typeof prepareCodexStartup>> | undefined;
 	const unboundDeadline = Date.now() + 60000;
 	const timer = setInterval(() => {
 		try {
@@ -79,13 +81,14 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 	process.once("SIGTERM", stop);
 	process.once("SIGINT", stop);
 	try {
-		if (adapter instanceof CodexAdapter) await adapter.attach({ signal: AbortSignal.timeout(10000) });
+		if (adapter instanceof CodexAdapter) codex = await prepareCodexStartup(adapter, stop);
 		server = Bun.serve({
 			unix: registration.socket,
 			maxRequestBodySize: 16384,
 			fetch: connectorHandler(registration, binding, {
 				closed: () => closed,
-				initialized: () => (adapter instanceof CodexAdapter ? Promise.resolve(!closed) : adapter.ready()),
+				initialized: () =>
+					adapter instanceof CodexAdapter ? Promise.resolve(codex?.ready() === true && !closed) : adapter.ready(),
 				channelEnabled,
 				stop,
 			}),
@@ -104,6 +107,7 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 		process.off("SIGTERM", stop);
 		process.off("SIGINT", stop);
 		server?.stop(true);
+		await codex?.close();
 		await adapter.close();
 		rmSync(socketDirectory, { recursive: true, force: true });
 		if (registered) {

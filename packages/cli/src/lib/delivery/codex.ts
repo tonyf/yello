@@ -71,6 +71,13 @@ function assertCodexDestination(thread: z.infer<typeof Thread>) {
 		);
 }
 
+/** The exact loaded destination is valid but is not yet in the unarchived listing. */
+export class CodexThreadNotListed extends DeliveryFailure {
+	constructor() {
+		super("The Codex thread is not listed as unarchived.", "codex_thread_unavailable", "stop");
+	}
+}
+
 export class CodexAdapter implements NativeAdapter {
 	readonly via = "codex";
 	private connection: CodexConnection | undefined;
@@ -205,14 +212,11 @@ export class CodexAdapter implements NativeAdapter {
 				if (result.nextCursor === null) break;
 				cursor = result.nextCursor;
 			}
-			if (!found)
-				throw new DeliveryFailure(
-					"The Codex thread is not listed as unarchived.",
-					"codex_thread_unavailable",
-					"stop",
-				);
+			if (!found) throw new CodexThreadNotListed();
 			return rpc;
 		} catch (error) {
+			// A rejected discovery must never leave a closed connection reusable by attach().
+			this.connection = undefined;
 			rpc.close();
 			throw error;
 		}

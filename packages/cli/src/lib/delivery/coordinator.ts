@@ -205,6 +205,7 @@ export class DeliveryCoordinator {
 			);
 			options.signal.throwIfAborted();
 			this.assertPresentation(batch);
+			const previousAttempt = batch.lastAttempt;
 			batch.attempts++;
 			batch.lastAttempt = this.now();
 			// Set before native submission: an immediate native ACK is valid, and uncertainty permits replay.
@@ -236,6 +237,7 @@ export class DeliveryCoordinator {
 						} catch (error) {
 							batch.presented = previouslyPresented;
 							batch.attempts--;
+							batch.lastAttempt = previousAttempt;
 							throw error;
 						}
 					},

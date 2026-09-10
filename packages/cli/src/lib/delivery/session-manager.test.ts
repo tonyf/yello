@@ -609,3 +609,64 @@ test.each(["retry", "uncertain"] as const)("native %s outcomes leave other chats
 	expect(f.writes).toHaveLength(0);
 	expect(f.manager.status(first.id).chats[0]?.state).toBe(outcome === "retry" ? "ready" : "waiting_for_ack");
 });
+
+test.each([
+	[503, 1, 40],
+	[429, 1, 40],
+	[undefined, 1, 40],
+	[undefined, 2, 40],
+	[503, 1, 700],
+] as const)(
+	"writer check failure %s at check %s (read slice %s) retries the same sealed batch after backoff",
+	async (status, failAt, readSliceMs) => {
+		const f = fixture("ephemeral", { readSliceMs });
+		const delayed = f.add();
+		const other = f.add();
+		f.message(delayed);
+		f.message(other);
+		const code = status === undefined ? "request_timeout" : "temporarily_unavailable";
+		const checks: number[] = [];
+		f.api.checkWriter = async (chat) => {
+			if (chat === delayed.id) {
+				checks.push(Date.now());
+				if (checks.length === failAt) throw new CliError("Try again", code, status);
+			}
+			return { active: true };
+		};
+		f.manager.start();
+		await until(() => f.manager.status(delayed.id).chats[0]?.error === code);
+		const pending = f.manager.status(delayed.id).chats[0]?.pending;
+		expect(pending).toBeDefined();
+		expect(pending?.attempts).toBe(0);
+		await until(() => f.submissions.some((input) => input.kind === "message" && input.chatId === other.id));
+		expect(checks).toHaveLength(failAt);
+		expect(f.submissions).toHaveLength(1);
+		await until(() => f.submissions.length === 2, 7000);
+		expect(checks[failAt]! - checks[failAt - 1]!).toBeGreaterThanOrEqual(5000);
+		expect(f.manager.status(delayed.id).chats[0]).toMatchObject({ state: "waiting_for_ack", error: undefined });
+		const batch = f.batch(delayed.id);
+		expect(pending?.batchId).toBe(batch.id);
+		expect(f.claims.filter((id) => id === delayed.id)).toHaveLength(1);
+		expect(f.writes).toHaveLength(0);
+		await f.manager.ack(delayed.id, batch.id, batch.receipt);
+		expect(f.writes).toHaveLength(1);
+		expect(f.fatal).toHaveLength(0);
+	},
+);
+
+test("a timed-out writer claim remains uncertain and cannot retry automatically", async () => {
+	const f = fixture();
+	const chat = f.add();
+	const claim = f.api.claimWriter.bind(f.api);
+	f.api.claimWriter = async (...args) => {
+		await claim(...args);
+		throw new CliError("Claim response lost", "request_timeout");
+	};
+	f.manager.start();
+	await until(() => f.manager.status(chat.id).chats[0]?.error === "fence_installation_requires_inspection");
+	await Bun.sleep(5200);
+	expect(f.manager.status(chat.id).chats[0]?.state).toBe("fence_installation_requires_inspection");
+	expect(f.claims).toEqual([chat.id]);
+	expect(f.submissions).toHaveLength(0);
+	expect(f.writes).toHaveLength(0);
+});

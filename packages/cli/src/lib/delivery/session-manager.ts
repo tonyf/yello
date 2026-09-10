@@ -198,7 +198,16 @@ export class SessionDeliveryManager {
 
 		if (sweep || !child.coordinator) this.scheduleChild(child);
 
-		if (!child.failure && child.coordinator?.presentationDue) this.schedulePresentation(child);
+		if (child.coordinator?.presentationDue) this.schedulePresentation(child);
+	}
+
+	private retryReady(child: SessionChild) {
+		return !child.failure || (child.failure.retryAt !== undefined && child.failure.retryAt <= Date.now());
+	}
+
+	private clearFailure(child: SessionChild, previous: SessionChild["failure"]) {
+		// Completing older work must not clear a failure raised by concurrent work.
+		if (child.failure === previous) child.failure = undefined;
 	}
 
 	private attentionCode(child: SessionChild) {
@@ -283,7 +292,7 @@ export class SessionDeliveryManager {
 	private scheduleChild(child: SessionChild) {
 		if (!this.nativeReady || child.lifetime.signal.aborted || this.initialize.has(child.id)) return;
 
-		if (child.failure && (!child.failure.retryAt || child.failure.retryAt > Date.now())) return;
+		if (!this.retryReady(child)) return;
 
 		if (child.coordinator) {
 			this.scheduleRead(child);
@@ -356,6 +365,7 @@ export class SessionDeliveryManager {
 		const coordinator = child.coordinator;
 
 		if (!coordinator || coordinator.blocked || !child.eligible(this.preference)) return;
+		const previousFailure = child.failure;
 		child.readAbort = new AbortController();
 
 		const signal = AbortSignal.any([
@@ -385,14 +395,14 @@ export class SessionDeliveryManager {
 			}
 
 			child.lastChecked = Date.now();
-			child.failure = undefined;
+			this.clearFailure(child, previousFailure);
 		} catch (error) {
 			if (!signal.aborted) throw error;
 
 			// An idle bounded stream completed its checking interval without an API error.
 			if (!this.lifetime.signal.aborted && !child.lifetime.signal.aborted && !child.readAbort.signal.aborted) {
 				child.lastChecked = Date.now();
-				child.failure = undefined;
+				this.clearFailure(child, previousFailure);
 			}
 		} finally {
 			child.readAbort = undefined;
@@ -416,15 +426,18 @@ export class SessionDeliveryManager {
 	}
 
 	private schedulePresentation(child: SessionChild) {
-		if (this.native.has(child.id)) return;
+		if (this.native.has(child.id) || !this.retryReady(child)) return;
 		void this.native
 			.schedule(child.id, async () => {
 				this.assertCurrent();
 				this.refreshPreference();
 
-				if (!child.eligible(this.preference) || !child.coordinator?.presentationDue) return;
+				if (!child.eligible(this.preference) || !child.coordinator?.presentationDue || !this.retryReady(child))
+					return;
+				const previousFailure = child.failure;
 				try {
 					await child.coordinator.tick(AbortSignal.any([this.lifetime.signal, child.lifetime.signal]));
+					this.clearFailure(child, previousFailure);
 				} catch (error) {
 					// Stop shared adapter failures before the native queue starts another chat.
 					this.childFailure(child, error);
@@ -439,7 +452,10 @@ export class SessionDeliveryManager {
 		if (error instanceof CliError && error.code === "delivery_suspended") return;
 
 		if (this.checkFatal(error)) return;
-		const retry = isTransientError(error) || (error instanceof DeliveryFailure && error.disposition === "retry");
+		const retry =
+			isTransientError(error) ||
+			(error instanceof CliError && error.code === "request_timeout") ||
+			(error instanceof DeliveryFailure && error.disposition === "retry");
 		child.failure = {
 			code: error instanceof CliError ? error.code : "delivery_unavailable",
 			retryAt: retry ? Date.now() + 5000 : undefined,

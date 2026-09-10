@@ -84,28 +84,27 @@ function state(stdout: string) {
 	return String(output.hookSpecificOutput.additionalContext);
 }
 
-test.each([
-	"private",
-	"public",
-	"organization",
-] as const)("startup applies %s from hook cwd and preserves live permissions across resume", async (visibility) => {
-	const f = fixture();
-	const sharing = { visibility, organizationId: visibility === "organization" ? crypto.randomUUID() : null };
-	saveDirectorySharing(f.directory, sharing);
-	const first = await f.run();
-	expect(first.exitCode).toBe(0);
-	expect(state(first.stdout)).toContain(`visibility is ${visibility}`);
-	expect(first.stdout).not.toContain("No folder sharing default");
-	expect(f.api.state.bootstrapInputs).toHaveLength(1);
-	expect(f.api.state.bootstrapInputs[0]).toMatchObject(sharing);
-	expect(f.storage.getStartup("codex:one")?.directory?.sharing).toEqual(sharing);
-	const revision = f.storage.getAssignment("codex:one")?.revision;
-	f.api.state.sharing = { visibility: "private", organizationId: null };
-	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
-	expect(state((await f.run()).stdout)).toContain("visibility is private");
-	expect(f.api.state.bootstrapInputs).toHaveLength(1);
-	expect(f.storage.getAssignment("codex:one")?.revision).toBe(revision);
-});
+test.each(["private", "public", "organization"] as const)(
+	"startup applies %s from hook cwd and preserves live permissions across resume",
+	async (visibility) => {
+		const f = fixture();
+		const sharing = { visibility, organizationId: visibility === "organization" ? crypto.randomUUID() : null };
+		saveDirectorySharing(f.directory, sharing);
+		const first = await f.run();
+		expect(first.exitCode).toBe(0);
+		expect(state(first.stdout)).toContain(`visibility is ${visibility}`);
+		expect(first.stdout).not.toContain("No folder sharing default");
+		expect(f.api.state.bootstrapInputs).toHaveLength(1);
+		expect(f.api.state.bootstrapInputs[0]).toMatchObject(sharing);
+		expect(f.storage.getStartup("codex:one")?.directory?.sharing).toEqual(sharing);
+		const revision = f.storage.getAssignment("codex:one")?.revision;
+		f.api.state.sharing = { visibility: "private", organizationId: null };
+		saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });
+		expect(state((await f.run()).stdout)).toContain("visibility is private");
+		expect(f.api.state.bootstrapInputs).toHaveLength(1);
+		expect(f.storage.getAssignment("codex:one")?.revision).toBe(revision);
+	},
+);
 
 test("missing config offers the native question once and only an explicit save changes future defaults", async () => {
 	const f = fixture();

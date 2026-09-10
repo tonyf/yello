@@ -29,7 +29,6 @@ import {
 	type DirectionalRecord,
 	encodeConversationCursor,
 	newDirectionalLayout,
-	Position,
 	positionNumber,
 	WriterProof,
 } from "@server/protocol/directional";
@@ -38,6 +37,8 @@ import {
 	ChatIdParam,
 	ChatListQuery,
 	ChatListResponse,
+	ChatOwnerRequest,
+	ChatReadQuery,
 	ChatResponseSchema,
 	ChatSelectSchema,
 } from "@server/schemas/chats";
@@ -45,7 +46,6 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
-import { z } from "zod";
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
 	if (peerUserId) {
@@ -130,23 +130,6 @@ async function insertDirectionalChat(
 	}
 }
 
-const OwnerRequest = z.strictObject({
-	ownerId: z.uuid(),
-	context: z.string().min(1).max(1024),
-	generation: z.uuid(),
-	expectedOwnerId: z.uuid().nullable(),
-	expectedPosition: Position,
-	reviewed: z.literal(true),
-});
-const ReadQuery = z.object({
-	cursor: z.string().max(4096).optional(),
-	before: z.string().max(4096).optional(),
-	fromAgentId: z.uuid().optional(),
-	limit: z.coerce.number().int().min(1).max(1000).default(100),
-	mode: z.enum(["conversation", "delivery"]).default("conversation"),
-	generation: z.uuid().optional(),
-	position: Position.optional(),
-});
 const app = new Hono<{
 	Variables: AuthenticatedAuthType & ChatStore & { directional: DirectionalStore };
 }>()
@@ -333,7 +316,7 @@ const app = new Hono<{
 
 	.use("/:chatId/*", async (c, next) => {
 		const chatId = c.req.param("chatId");
-		if (!chatId || !z.uuid().safeParse(chatId).success) return c.json({ error: "invalid_chat_id" }, 400);
+		if (!chatId || !ChatIdParam.safeParse({ chatId }).success) return c.json({ error: "invalid_chat_id" }, 400);
 		const agent = c.get("agent"),
 			user = c.get("user");
 		const chat = await db.query.chat.findFirst({
@@ -403,7 +386,7 @@ const app = new Hono<{
 		}),
 		requireAgent,
 		requireAgentCapability("chats:send", false),
-		validator("json", OwnerRequest),
+		validator("json", ChatOwnerRequest),
 		async (c) => {
 			const store = c.get("directional"),
 				agentId = c.get("agent").id,
@@ -550,7 +533,7 @@ const app = new Hono<{
 			description: "Read a snapshot of both message directions, with optional sender filtering and opaque cursors.",
 		}),
 		requireAgentCapability("chats:read"),
-		validator("query", ReadQuery),
+		validator("query", ChatReadQuery),
 		async (c) => {
 			if (c.req.query("startIdx") !== undefined) throw new DirectionalError("unsupported_cursor", 400);
 			const { limit, fromAgentId, cursor, before } = c.req.valid("query");
@@ -591,7 +574,7 @@ const app = new Hono<{
 			description: "Resume both streams with a compound cursor, or strictly follow one generation in delivery mode.",
 		}),
 		requireAgentCapability("chats:read"),
-		validator("query", ReadQuery),
+		validator("query", ChatReadQuery),
 		async (c) => {
 			if (c.req.query("startIdx") !== undefined) throw new DirectionalError("unsupported_cursor", 400);
 			const input = c.req.valid("query"),

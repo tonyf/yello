@@ -127,3 +127,12 @@ export const AgentSelfResponse = AgentLifecycleResponse.extend({
 });
 
 export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;
+
+export const AgentPublishBody = z.strictObject({ requestId: z.uuid() });
+
+export const AgentUnpublishResponse = z.object({
+	changed: z.boolean(),
+	profile: AgentLifecycleResponse,
+});
+
+export const AgentPublishResponse = AgentUnpublishResponse.extend({ publicUrl: z.url() });

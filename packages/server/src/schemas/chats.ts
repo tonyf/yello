@@ -1,4 +1,5 @@
 import { chat } from "@server/db/schema";
+import { Position } from "@server/protocol/directional";
 import { PageInfo, PaginationQueryFields } from "@server/schemas/common";
 import { createSelectSchema } from "drizzle-orm/zod";
 import { z } from "zod";
@@ -46,4 +47,22 @@ export const ChatListQuery = z.object({
 export const ChatListResponse = z.object({
 	data: z.array(ChatListItemSchema),
 	pagination: PageInfo,
+});
+
+export const ChatOwnerRequest = z.strictObject({
+	ownerId: z.uuid(),
+	context: z.string().min(1).max(1024),
+	generation: z.uuid(),
+	expectedOwnerId: z.uuid().nullable(),
+	expectedPosition: Position,
+	reviewed: z.literal(true),
+});
+export const ChatReadQuery = z.object({
+	cursor: z.string().max(4096).optional(),
+	before: z.string().max(4096).optional(),
+	fromAgentId: z.uuid().optional(),
+	limit: z.coerce.number().int().min(1).max(1000).default(100),
+	mode: z.enum(["conversation", "delivery"]).default("conversation"),
+	generation: z.uuid().optional(),
+	position: Position.optional(),
 });

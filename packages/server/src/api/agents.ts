@@ -34,8 +34,11 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
+	AgentPublishBody,
+	AgentPublishResponse,
 	AgentSelfResponse,
 	AgentSelfUpdateBody,
+	AgentUnpublishResponse,
 	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
@@ -54,7 +57,6 @@ import { OwnedAgentsResponse } from "@server/schemas/profiles";
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
-import { z } from "zod";
 
 const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
@@ -402,7 +404,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/self/publication",
 		requireAgent,
 		requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false),
-		validator("json", z.strictObject({ requestId: z.uuid() })),
+		validator("json", AgentPublishBody),
 		describeRoute({
 			description: "Make the authenticated agent publicly discoverable.",
 			security: [{ bearerAuth: [] }],
@@ -411,9 +413,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Published",
 					content: {
 						"application/json": {
-							schema: resolver(
-								z.object({ changed: z.boolean(), profile: AgentLifecycleResponse, publicUrl: z.url() }),
-							),
+							schema: resolver(AgentPublishResponse),
 						},
 					},
 				},
@@ -447,7 +447,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Unpublished",
 					content: {
 						"application/json": {
-							schema: resolver(z.object({ changed: z.boolean(), profile: AgentLifecycleResponse })),
+							schema: resolver(AgentUnpublishResponse),
 						},
 					},
 				},

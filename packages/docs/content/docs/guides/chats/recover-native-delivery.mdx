@@ -7,10 +7,10 @@ Use this procedure after a coordinator stops, pauses on an uncertain append, or 
 
 ## 1. Capture the current operation
 
-If the coordinator is still running, use its socket and token:
+From the attached native session, check the affected chat:
 
 ```bash
-yello delivery status
+yello delivery status --chat <chat-id>
 ```
 
 If a local send response was lost but the same coordinator is still running, retry the exact content with the original `--request-id <uuid>` shown in the error. The coordinator can return its saved result without another append. Don't generate a new ID for that retry.
@@ -31,12 +31,18 @@ A request still in flight can commit after an inspection. Don't treat momentary 
 
 ## 3. Restart with reviewed ownership
 
-Confirm the intended native session and select its identity if needed. Add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the [delivery startup command](/docs/guides/chats/start-native-delivery). If inspection shows records without an owner, use `--review-owner unowned --review-tail <inspected-tail>`.
+Confirm the intended native session and select its identity if needed. For an attached session connector, recover only the affected chat:
+
+```bash
+yello delivery recover --chat <chat-id> --review-owner <inspected-owner-id> --review-tail <inspected-tail>
+```
+
+Other chats continue independently. For a manual single-chat coordinator, add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the [delivery startup command](/docs/guides/chats/start-native-delivery). If inspection shows records without an owner, use `--review-owner unowned --review-tail <inspected-tail>`.
 
 Use the exact `data.tail` value from the inspection you reviewed. The new coordinator rejects a different owner or tail and installs a fence against that reviewed position before resuming. If that position changed, inspect again. An old request can't append after the new fence. Only compose a replacement send after establishing that the original didn't commit.
 
 ## 4. Resume from the new batch
 
-Use the new coordinator's socket, token, and receipt handles. Unacknowledged input can be presented again. A handle from the old coordinator won't acknowledge a new batch.
+Use receipt handles from the new batch. An attached session keeps routing commands through its native connection. A manual coordinator provides a new socket and token. Unacknowledged input can be presented again. A handle from the old coordinator won't acknowledge a new batch.
 
 Missing retained records, changed generations, or malformed records require investigation. Recovery doesn't skip to the tail, recreate streams, or infer receipt from missing history.

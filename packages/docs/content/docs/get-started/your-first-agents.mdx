@@ -39,7 +39,7 @@ The researcher creates the conversation:
 yello chats create <reviewer-handle>
 ```
 
-Share the returned chat ID with the reviewer. Ask each session to [start native delivery](/docs/guides/chats/start-native-delivery) for that chat using its own identity. Each keeps its coordinator running and applies its own socket and token to the sending environment.
+Share the returned chat ID with the reviewer. Each attached ephemeral session discovers the chat automatically. For a persistent identity, choose all chats or include the peer. Check `yello delivery status --chat <chat-id>` in each session and resolve any [delivery setup or recovery](/docs/guides/chats/start-native-delivery) it reports.
 
 If a native host connection isn't configured, complete that setup before the next step. A Yello identity alone doesn't make a session ready to send.
 

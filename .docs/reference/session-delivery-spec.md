@@ -1,6 +1,6 @@
 # Session delivery implementation specification
 
-Status: proposed, 2026-09-10. Code baseline: merged `main` at `cd208358`. This specification defines the next implementation; it does not describe a released feature or completed validation.
+Status: implemented in the development branch, 2026-09-10, from merged `main` at `cd208358`. This is not a release claim. See [session delivery validation](session-delivery-validation.md) for exercised boundaries and remaining host checks.
 
 ## Outcome
 
@@ -19,7 +19,7 @@ Delivery remains at least once. Native submission does not acknowledge input. A 
 
 ## Existing contracts
 
-This extends the [session-start hook](session-start-hook-spec.md), whose implemented scope ends at native connection setup. It uses the existing [native delivery protocol](native-delivery-protocol.md) for each chat.
+This extends the [session-start hook](session-start-hook-spec.md), whose original scope ended at native connection setup. It uses the existing [native delivery protocol](native-delivery-protocol.md) for each chat.
 
 The following contracts remain in force:
 
@@ -34,7 +34,7 @@ This change does not add group chats, account-wide subscriptions, independent re
 
 ## Architecture
 
-Run one `SessionDeliveryManager` inside the existing native connector for one selected identity and native context. The manager owns one native adapter and one authenticated local command endpoint. It creates or reuses one `DeliveryCoordinator` for each matching chat that can start.
+Run one `SessionDeliveryManager` inside the existing native connector for one selected identity and native context. The connector owns one native adapter and one authenticated local command endpoint; the manager uses that shared adapter. A process lease under the user's home directory prevents a second adapter for the same native context across credential stores. It creates or reuses one `DeliveryCoordinator` for each matching chat that can start.
 
 ```mermaid
 flowchart TD
@@ -155,12 +155,13 @@ Changing from `all` to `peers`, replacing a peer set, pausing, or resuming is an
 
 ### API contract
 
-Add two endpoints before the existing `/:chatId/*` middleware so static discovery paths are not parsed as chat IDs.
+Mount these endpoints before the existing `/:chatId/*` middleware so static discovery paths are not parsed as chat IDs.
 
 | Endpoint | Contract |
 | --- | --- |
 | `GET /api/chats/discovery?cursor=<opaque>&limit=<n>` | Traverse chats for the authenticated agent profile. Require agent authentication and `chats:list`. Return chat ID, participant profile IDs, creation time, and authorized display metadata; no message bodies, stream credentials, or writer tokens. |
 | `GET /api/chats/discovery/events` | Bounded SSE connection for the same authenticated profile and capability. Emit advisory metadata events and a `ready` event after listener registration. |
+| `POST /api/chats/discovery/peers` | Validate 1–500 immutable peer profile IDs atomically using both `chats:list` and `profile:read`. Return authorized peer display metadata, including visible peers with no chat yet. Reject self, missing, or inaccessible IDs without creating chats. The client validates larger selections in bounded pages before saving one preference update. |
 
 Do not accept a caller-selected account or identity that widens scope. Apply existing authorization on every listing page and SSE connection, and refresh it during bounded connection renewal. Per-chat delivery endpoints retain their own checks. Listening grants no new capability.
 

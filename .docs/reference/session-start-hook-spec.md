@@ -1,5 +1,7 @@
 # `yello hooks session-start` specification
 
+This document records the original connection setup contract. The implemented [session delivery extension](session-delivery-spec.md) supersedes its connection-only scope, manual-selection skip behavior, and no-writer assertions for identities with existing eligible chats. Startup now attaches a verified manual selection and starts discovery in the connector. Fresh identities with no chats still create no writer. The provisioning, sharing, host verification, and recovery constraints below remain in force.
+
 Status: implemented and locally validated on Codex and Claude Code. Baseline: merged `main` at `84ccca4d` (2026-09-10).
 
 ## Outcome and scope

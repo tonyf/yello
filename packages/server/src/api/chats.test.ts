@@ -77,8 +77,10 @@ vi.mock("@server/features/chat/chat-message", () => ({
 	signChatMessage: async () => ({ alg: "ES256", kid: "test", value: "sig", createdAt: new Date().toISOString() }),
 }));
 
-import app from "./chats";
-import { recoverConfirmedReveals } from "./directional-chats";
+import { recoverConfirmedReveals } from "@server/features/chat/writer";
+import chatRoutes from "./chats";
+
+const app = new Hono().route("/", chatRoutes);
 
 let storage = newDirectionalLayout(chatId, agentId, peerId);
 let ownerId = crypto.randomUUID(),

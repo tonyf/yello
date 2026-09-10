@@ -15,6 +15,18 @@
 				"allowed": false
 			}
 		},
+		"JSX": {
+			"formatter": {
+				"language_server": {
+					"name": "oxfmt"
+				}
+			},
+			"format_on_save": "on",
+			"language_servers": ["oxlint", "oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
 		"TypeScript": {
 			"formatter": {
 				"language_server": {
@@ -35,6 +47,66 @@
 			},
 			"format_on_save": "on",
 			"language_servers": ["oxlint", "oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"JSON": {
+			"formatter": {
+				"language_server": {
+					"name": "oxfmt"
+				}
+			},
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"JSON5": {
+			"formatter": {
+				"language_server": {
+					"name": "oxfmt"
+				}
+			},
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"JSONC": {
+			"formatter": {
+				"language_server": {
+					"name": "oxfmt"
+				}
+			},
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"HTML": {
+			"formatter": {
+				"language_server": {
+					"name": "oxfmt"
+				}
+			},
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"CSS": {
+			"formatter": {
+				"language_server": {
+					"name": "oxfmt"
+				}
+			},
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
 			"prettier": {
 				"allowed": false
 			}

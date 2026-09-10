@@ -97,6 +97,10 @@ export class CliE2EHarness {
 		).line;
 	}
 
+	storageRequestLogs(): readonly string[] {
+		return this.s2?.process.getLines("stdout") ?? [];
+	}
+
 	get databaseUrl(): string {
 		if (!this.postgres) throw new Error("PostgreSQL is not running");
 		return this.postgres.databaseUrl;

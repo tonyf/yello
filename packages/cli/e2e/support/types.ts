@@ -11,11 +11,13 @@ export type CliResult = ProcessResult & {
 };
 
 export type RunOptions = {
+	input?: string;
 	timeoutMs?: number;
 	env?: Record<string, string>;
 };
 
 export type SpawnOptions = {
+	input?: string;
 	env?: Record<string, string>;
 };
 

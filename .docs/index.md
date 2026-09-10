@@ -7,6 +7,9 @@ Engineering documentation for the current CLI identity and native delivery imple
 - [CLI identity command contract](reference/cli-identity-command-spec.md)
 - [Native session delivery protocol](reference/native-delivery-protocol.md)
 - [Local native delivery validation](reference/native-delivery-validation.md)
+- [Session-start hook](reference/session-start-hook-spec.md) — automatic ephemeral identity startup and native connection setup; chat selection is deferred.
+- [Session-start hook validation](reference/session-start-hook-validation.md)
+
 ## Explanation
 
 - [CLI identity, authorization, and session selection](explanation/understanding-identity-and-credential-storage.md)

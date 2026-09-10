@@ -3,6 +3,8 @@ import { deviceAuthorizationClient } from "better-auth/client/plugins";
 import type { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
 
+import { requestScope } from "@/lib/request";
+
 export const HUMAN_DEVICE_CLIENT_ID = "yello-cli";
 export const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -27,6 +29,7 @@ export function createHumanAuthClient(storage: FileHumanCredentialStorage, serve
 		plugins: [deviceAuthorizationClient()],
 		fetchOptions: {
 			timeout: timeoutMs,
+			signal: requestScope.getStore(),
 			auth: {
 				type: "Bearer",
 				token: () => storage.get(serverUrl)?.accessToken ?? "",

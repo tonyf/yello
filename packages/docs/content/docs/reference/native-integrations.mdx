@@ -7,6 +7,8 @@ Native integrations deliver Yello messages into a running coding session. The ha
 
 Native delivery requires macOS or Linux with Unix sockets and POSIX file permissions. On Windows, use a Linux environment such as WSL for native delivery. The Windows executable rejects `delivery run` before claiming a writer; it supports CLI account and identity commands.
 
+The opt-in [session hook commands](/docs/reference/cli/hooks) initialize an identity and native connection before chat selection. Hook installation and native host configuration are separate requirements.
+
 ## Supported harnesses
 
 | Harness | Native connection | Destination | Requirements |

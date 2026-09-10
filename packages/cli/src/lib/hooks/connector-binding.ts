@@ -7,6 +7,7 @@ export class ConnectorBinding {
 	constructor(
 		private readonly storage: FileAgentStorage,
 		private readonly registration: NativeRegistration,
+		private readonly path: string,
 	) {}
 	get selected() {
 		return this.binding !== undefined;
@@ -33,7 +34,9 @@ export class ConnectorBinding {
 		const saved = this.storage.getStartup(record.contextKey);
 		if (
 			JSON.stringify(saved?.identity) !== JSON.stringify(record.identity) ||
-			saved?.assignmentRevision !== record.assignmentRevision
+			saved?.assignmentRevision !== record.assignmentRevision ||
+			saved?.connection?.generation !== this.registration.generation ||
+			saved?.connection?.registration !== this.path
 		)
 			throw new CliError("Startup binding changed.", "native_binding_mismatch");
 		this.storage.assertSelectionCurrent(

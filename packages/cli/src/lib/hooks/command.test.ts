@@ -202,3 +202,44 @@ test("the command deadline cancels an outstanding request before provisioning", 
 	expect(f.api.state.registrations).toBe(0);
 	expect(f.storage.getAssignment("codex:one")).toBeNull();
 });
+
+test("a killed startup owner is reclaimed immediately and resumes its reserved attempt", async () => {
+	const f = fixture();
+	const preload = join(f.directory, "killed.ts");
+	writeFileSync(
+		preload,
+		`import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+const original = FileAgentStorage.prototype.setStartupConnection;
+FileAgentStorage.prototype.setStartupConnection = function(...args) { original.apply(this, args); process.kill(process.pid, "SIGKILL"); };`,
+	);
+	const killed = await f.run({ preload });
+	expect(killed.exitCode).not.toBe(0);
+	const attemptId = f.storage.getStartup("codex:one")?.attemptId;
+	expect(attemptId).toBeDefined();
+	const resumed = await f.run();
+	expect(state(resumed.stdout)).toContain("ready");
+	expect(f.storage.getStartup("codex:one")?.attemptId).toBe(attemptId);
+	expect(f.api.state.registrations).toBe(1);
+});
+
+test("credential replacement while bind completes cannot report ready", async () => {
+	const f = fixture();
+	const preload = join(f.directory, "replace-on-bind.ts");
+	writeFileSync(
+		preload,
+		`import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+const original = globalThis.fetch;
+globalThis.fetch = async (...args) => {
+ const response = await original(...args);
+ if (String(args[0]) === "http://localhost/bind") {
+  const storage = new FileAgentStorage(); const record = storage.getStartup("codex:one");
+  storage.setIdentity(record.identity.handle, record.identity.agentId, record.serverUrl, { profileId: record.identity.profileId });
+ }
+ return response;
+};`,
+	);
+	const result = await f.run({ preload });
+	expect(state(result.stdout)).toContain("needs_action");
+	expect(state(result.stdout)).not.toContain("Yello: ready");
+	expect(f.api.state.registrations).toBe(1);
+});

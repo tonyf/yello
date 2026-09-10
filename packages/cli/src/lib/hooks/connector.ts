@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -11,6 +11,7 @@ import { prepareCodexStartup } from "./codex-startup";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import type { HookHost } from "./input";
 import { type NativeRegistration, readRegistration } from "./registration";
+import { claimRegistration } from "./registration-file";
 
 export type ConnectorOptions = {
 	via: HookHost;
@@ -64,10 +65,11 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 		token: crypto.randomUUID() + crypto.randomUUID(),
 		nativeSocket: options.nativeSocket,
 	};
-	const binding = new ConnectorBinding(new FileAgentStorage(), registration);
+	const binding = new ConnectorBinding(new FileAgentStorage(), registration, options.registration);
 	const channelEnabled = options.via === "codex" || options.channelEnabled === true;
 	let server: Bun.Server<undefined> | undefined;
 	let registered = false;
+	let releaseRegistration: (() => void) | undefined;
 	let codex: Awaited<ReturnType<typeof prepareCodexStartup>> | undefined;
 	const unboundDeadline = Date.now() + 60000;
 	const timer = setInterval(() => {
@@ -95,7 +97,7 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 		});
 		chmodSync(registration.socket, 0o600);
 		if (closed) throw new CliError("Native connection closed before registration.", "native_connection_failed");
-		writeFileSync(options.registration, JSON.stringify(registration), { mode: 0o600, flag: "wx" });
+		releaseRegistration = await claimRegistration(options.registration, registration);
 		registered = true;
 		if (adapter instanceof ClaudeAdapter) {
 			const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
@@ -118,5 +120,6 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 				/* Host may have removed its registration. */
 			}
 		}
+		releaseRegistration?.();
 	}
 }

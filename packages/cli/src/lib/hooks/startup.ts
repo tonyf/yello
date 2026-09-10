@@ -5,7 +5,7 @@ import { CliError } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
 import { connectionFor } from "./host-connection";
-import { inspectStartup, startIdentity, startupLease } from "./identity";
+import { inspectStartup, startIdentity, startupLease, verifyStartupIdentity } from "./identity";
 import type { HookHost } from "./input";
 import { type StartupResult, startupFailure } from "./output";
 import { closeRegistration, registrationRequest } from "./registration";
@@ -43,8 +43,8 @@ export async function sessionStartup(
 		const result = await registrationRequest(connection.registration, "bind", record);
 		if (result.state === "unbound")
 			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
+		await verifyStartupIdentity(storage, record);
 		bound = true;
-		storage.assertAssignmentCurrent({ key: context.key, revision: record.assignmentRevision ?? null });
 		return { state: result.state, handle: record.identity?.handle, serverUrl };
 	} catch (error) {
 		return startupFailure(error, signal, verified ? record : null);

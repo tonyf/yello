@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { assertNativeDeliveryPlatform, currentCliCommand } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { acquireProcessLease } from "@/lib/process-lease";
 import type { HookHost } from "./input";
 import { assertNoPluginHook } from "./plugin-hooks";
 
@@ -66,11 +67,10 @@ export function mergeHook(config: Config, command: string) {
 export function writeHookConfig(path: string, original: string | null, next: string, beforeCommit?: () => void) {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	const lock = `${path}.yello.lock`;
-	try {
-		writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
-	} catch {
-		throw new CliError(`Hook configuration is being edited: ${path}`, "hook_configuration_changed");
-	}
+	const release = acquireProcessLease(
+		lock,
+		new CliError(`Hook configuration is being edited: ${path}`, "hook_configuration_changed"),
+	);
 	const temporary = `${path}.${crypto.randomUUID()}.tmp`;
 	try {
 		writeFileSync(temporary, next, { mode: existsSync(path) ? lstatSync(path).mode & 0o777 : 0o600 });
@@ -82,7 +82,7 @@ export function writeHookConfig(path: string, original: string | null, next: str
 		renameSync(temporary, path);
 	} finally {
 		if (existsSync(temporary)) unlinkSync(temporary);
-		unlinkSync(lock);
+		release();
 	}
 }
 function projectRoot() {
@@ -189,17 +189,16 @@ function targetConfiguration(via: HookHost, layer: string[]) {
 function withInstallationLock<T>(home: string, install: () => T): T {
 	mkdirSync(home, { recursive: true, mode: 0o700 });
 	const lock = join(home, ".yello-hooks-install.lock");
-	try {
-		writeFileSync(lock, "", { mode: 0o600, flag: "wx" });
-	} catch {
-		throw new CliError(
+	const release = acquireProcessLease(
+		lock,
+		new CliError(
 			"Another Yello hook installation is in progress. Retry after it finishes.",
 			"hook_configuration_changed",
-		);
-	}
+		),
+	);
 	try {
 		return install();
 	} finally {
-		unlinkSync(lock);
+		release();
 	}
 }

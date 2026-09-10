@@ -9,6 +9,7 @@ import { requestDelay } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
 import type { HookHost } from "./input";
 import { type NativeRegistration, readRegistration, verifyRegistration } from "./registration";
+import { socketIsUnavailable } from "./registration-file";
 
 async function codexConnection(context: SessionContext, serverUrl: string, nativeSocket: string, signal: AbortSignal) {
 	const directory = mkdtempSync(join(tmpdir(), "yello-native-"));
@@ -69,14 +70,12 @@ export async function connectionFor(
 	const path = configured ?? record?.connection?.registration;
 	if (path) {
 		if (configured) await waitForHostRegistration(path, signal);
-		try {
-			const registration = readRegistration(path);
-			assertConfiguredHost(registration, via, nativeSocket);
-			await verifyRegistration(registration, context.key, serverUrl);
-			return { path, registration, owned: false };
-		} catch (error) {
-			if (configured || !nativeSocket || !registrationUnavailable(error)) throw error;
-		}
+		const existing = await savedConnection(
+			path,
+			{ context, via, serverUrl, nativeSocket },
+			!configured && !!nativeSocket,
+		);
+		if (existing) return existing;
 	}
 	if (via === "codex" && nativeSocket) return codexConnection(context, serverUrl, nativeSocket, signal);
 	throw new CliError(
@@ -106,4 +105,25 @@ async function waitForHostRegistration(path: string, signal: AbortSignal) {
 			"The configured host has not registered its native connector.",
 			"native_configuration_required",
 		);
+}
+
+async function savedConnection(
+	path: string,
+	expected: { context: SessionContext; via: HookHost; serverUrl: string; nativeSocket: string | undefined },
+	canReconnect: boolean,
+) {
+	let registration: NativeRegistration | undefined;
+	try {
+		registration = readRegistration(path);
+		assertConfiguredHost(registration, expected.via, expected.nativeSocket);
+		await verifyRegistration(registration, expected.context.key, expected.serverUrl);
+		return { path, registration, owned: false };
+	} catch (error) {
+		if (!canReconnect) throw error;
+		const unavailable = registration
+			? await socketIsUnavailable(registration.socket)
+			: registrationUnavailable(error);
+		if (!unavailable) throw error;
+		return undefined;
+	}
 }

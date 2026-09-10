@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -240,6 +240,10 @@ test.each([
 		await running;
 	});
 	if (initializeFirst) await client.connect(clientTransport);
+	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
+		registration: path,
+		generation: registration.generation,
+	});
 	expect((await registrationRequest(registration, "bind", record)).state).toBe(initializeFirst ? "ready" : "pending");
 	if (!initializeFirst) await client.connect(clientTransport);
 	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
@@ -347,6 +351,10 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 		});
 		await client.connect(clientTransport);
 		if (channelEnabled) {
+			storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
+				registration: path,
+				generation: registration.generation,
+			});
 			expect((await registrationRequest(registration, "bind", record)).state).toBe("ready");
 			await expect(verifyRegistration(registration, "claude:two", record.serverUrl)).rejects.toThrow(
 				"another thread",
@@ -384,6 +392,10 @@ test("fresh Codex thread stays pending until listed and keeps its identity", asy
 		await running;
 		native.close();
 	});
+	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
+		registration: path,
+		generation: registration.generation,
+	});
 	expect((await registrationRequest(registration, "bind", record)).state).toBe("pending");
 	await Bun.sleep(250);
 	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("pending");
@@ -395,4 +407,106 @@ test("fresh Codex thread stays pending until listed and keeps its identity", asy
 	}
 	expect(storage.getStartup(record.contextKey)?.assignmentRevision).toBe(record.assignmentRevision);
 	expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
+});
+
+test("a superseded connection closes even when identity and selection stay the same", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const storage = new FileAgentStorage();
+	const record = await selected(storage, startup("claude:one"));
+	const path = join(directory, "old.json");
+	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "host", version: "1" });
+	const running = runConnector(
+		{
+			via: "claude",
+			contextKey: record.contextKey,
+			serverUrl: record.serverUrl,
+			registration: path,
+			channelEnabled: true,
+		},
+		serverTransport,
+	);
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		await client.close();
+		await closeRegistration(registration).catch(() => {});
+		await running;
+	});
+	await client.connect(clientTransport);
+	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
+		registration: path,
+		generation: registration.generation,
+	});
+	expect((await registrationRequest(registration, "bind", record)).state).toBe("ready");
+	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
+		registration: join(directory, "new.json"),
+		generation: crypto.randomUUID(),
+	});
+	await running;
+	expect(existsSync(path)).toBe(false);
+	expect(storage.getAssignment(record.contextKey)?.revision).toBe(record.assignmentRevision);
+});
+
+test("a killed Claude owner can restart at the same registration path without displacing a live owner", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const path = join(directory, "registration.json");
+	const child = Bun.spawn(
+		[
+			process.execPath,
+			"--no-env-file",
+			resolve(import.meta.dir, "../../index.ts"),
+			"hooks",
+			"connect",
+			"--via",
+			"claude",
+			"--context",
+			"one",
+			"--registration",
+			path,
+			"--channel-enabled",
+		],
+		{
+			env: { ...process.env, YELLO_SERVER_URL: "https://test.example", YELLO_SENTRY_DSN: "" },
+			stdin: "pipe",
+			stdout: "pipe",
+			stderr: "pipe",
+		},
+	);
+	cleanup.push(async () => {
+		child.kill();
+		await child.exited;
+	});
+	const old = await waitFile(path);
+	cleanup.push(() => rmSync(dirname(old.socket), { recursive: true, force: true }));
+	child.kill("SIGKILL");
+	await child.exited;
+	expect(existsSync(path)).toBe(true);
+	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "host", version: "1" });
+	const options = {
+		via: "claude" as const,
+		contextKey: "claude:one",
+		serverUrl: "https://test.example",
+		registration: path,
+		channelEnabled: true,
+	};
+	const running = runConnector(options, serverTransport);
+	const deadline = Date.now() + 3000;
+	while (readRegistration(path).generation === old.generation) {
+		if (Date.now() > deadline) throw new Error("Registration was not replaced");
+		await Bun.sleep(10);
+	}
+	const current = readRegistration(path);
+	cleanup.push(async () => {
+		await client.close();
+		await closeRegistration(current).catch(() => {});
+		await running;
+	});
+	await client.connect(clientTransport);
+	const [duplicateTransport] = InMemoryTransport.createLinkedPair();
+	await expect(runConnector(options, duplicateTransport)).rejects.toThrow("another owner");
+	expect(readRegistration(path)).toEqual(current);
+	expect((await verifyRegistration(current, options.contextKey, options.serverUrl)).state).toBe("unbound");
 });

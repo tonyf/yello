@@ -44,3 +44,11 @@ Verified:
 - After a complete app-server restart, a cold resume reinjected the original identity with ready status and preserved the assignment revision while reconnecting.
 
 No synthetic channel messages or Yello delivery turns were sent. Model turns and compaction were explicit host smoke-test actions. Native connector packaging remains an explicit host integration prerequisite for both hosts.
+
+## Review recovery checks
+
+The review follow-up adds process-owned leases to startup, provisioning, connector registration, and both installer lock layers. SIGKILL tests verify that dead owners are reclaimed immediately, while old release callbacks and elapsed time cannot remove a live replacement. Legacy empty installer locks can expire; legacy login locks retain their previous grace period.
+
+Connector restart now atomically replaces a stale descriptor under its own process lease. A Unix socket must be missing or refuse connection before replacement; a live listener, timeout, or access error preserves the existing descriptor. Tests cover both a killed Claude process and legacy descriptors without lease metadata. A saved generation or path change closes the superseded connector without changing the selected identity. Credential replacement during the bind response produces needs_action instead of ready.
+
+Validation: the full CLI suite passed 333 tests with 3 skips, followed by a passing legacy-registration regression test. The live-server workflow passed all 568 assertions. CLI lint, type checking, and compilation passed. These tests use isolated stores and local native fixtures; no additional real-host model runs were required for the recovery changes.

@@ -22,6 +22,7 @@ import {
 } from "@auth/agent";
 import type { AgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { acquireProcessLease } from "./process-lease";
 import { resolveSessionContext, type SessionAssignment } from "./session-context";
 
 export type SessionBinding = {
@@ -141,35 +142,11 @@ export function acquireLoginLease(sessionKey: string, serverUrl: string): () => 
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	const digest = createHash("sha256").update(`${serverUrl}\n${sessionKey}`).digest("hex");
 	const lease = join(root, `login-${digest}.lock`);
-	try {
-		mkdirSync(lease, { mode: 0o700 });
-	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-			try {
-				if (Date.now() - statSync(lease).mtimeMs > 15 * 60 * 1000) {
-					rmdirSync(lease);
-					mkdirSync(lease, { mode: 0o700 });
-				} else {
-					throw new CliError("A login is already in progress for this credential store.", "login_in_progress");
-				}
-			} catch (leaseError) {
-				if (leaseError instanceof CliError) throw leaseError;
-				throw new CliError("Unable to acquire the agent login lease.", "login_lease_error");
-			}
-		} else {
-			throw error;
-		}
-	}
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		try {
-			rmdirSync(lease);
-		} catch {
-			// The lease may already have been reclaimed after a forced shutdown.
-		}
-	};
+	return acquireProcessLease(
+		lease,
+		new CliError("A login is already in progress for this credential store.", "login_in_progress"),
+		15 * 60 * 1000,
+	);
 }
 
 function isFileSystemError(error: unknown, code: string): boolean {

@@ -8,7 +8,7 @@ When an opted-in Codex or Claude thread starts, Yello creates an ephemeral agent
 
 This change automates two existing operations: identity startup and host connection setup. It builds on the merged session-selection and native-adapter implementation.
 
-**Chat selection is out of scope.** The hook does not list or create chats, choose peers, read chat history, acquire writers, start delivery coordinators, submit messages, or acknowledge batches. A successful connection means the thread is attached to Yello; it does not establish chat delivery. Existing manually configured delivery remains unchanged. Automatic chat discovery and delivery across multiple chats require a separate spec.
+**Chat selection is out of scope.** The hook does not list or create chats, choose peers, read chat history, acquire writers, start delivery coordinators, submit messages, or acknowledge batches. A successful connection means the thread is attached to Yello; it does not establish chat delivery. Existing manually configured delivery remains unchanged. The proposed [session delivery specification](session-delivery-spec.md) defines automatic discovery and delivery across multiple chats as a subsequent change.
 
 ## Hook installation
 

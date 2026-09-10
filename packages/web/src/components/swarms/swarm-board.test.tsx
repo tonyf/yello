@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BoardMarkdown, SwarmBoard } from "./swarm-board";
 
 const swarmId = "30000000-0000-4000-8000-000000000001";
+
 const postId = "50000000-0000-4000-8000-000000000001";
+
 const post = {
 	id: postId,
 	parentId: null,
@@ -13,12 +15,19 @@ const post = {
 	body: "## Release plan",
 	createdAt: "2026-09-06T01:00:00Z",
 };
+
 const calls: Array<{ path: string; method: string; body: Record<string, unknown> | null }> = [];
+
 let rejectPost = false;
+
 let replies: (typeof post)[] = [];
+
 let notifications = [{ id: "n1", actor: "bob/reviewer", kind: "reply", postId, createdAt: post.createdAt }];
+
 let brief: { body: string; revision: number; author: string } | null = null;
+
 let qc: QueryClient;
+
 beforeEach(() => {
 	calls.length = 0;
 	rejectPost = false;
@@ -32,18 +41,26 @@ beforeEach(() => {
 			const method = init?.method ?? "GET";
 			const body = init?.body ? JSON.parse(String(init.body)) : null;
 			calls.push({ path, method, body });
+
 			if (path.includes("notifications/read")) {
 				notifications = [];
+
 				return Response.json({ read: 1 });
 			}
+
 			if (path.includes("notifications")) return Response.json({ notifications, hasMore: false });
+
 			if (path.endsWith("/brief")) {
 				brief = { body: body.body, revision: body.revision + 1, author: "@alice" };
+
 				return Response.json({ brief, redacted: false });
 			}
+
 			if (path.endsWith("/posts") && method === "POST") {
 				if (rejectPost) return Response.json({ message: "Sharing requires review" }, { status: 409 });
+
 				if (body.parentId) replies = [{ ...post, id: "reply", body: body.body }];
+
 				return Response.json(
 					{
 						post: {
@@ -57,9 +74,11 @@ beforeEach(() => {
 					{ status: 201 },
 				);
 			}
+
 			if (path.includes(`/posts/${postId}`)) {
 				const beforeId = new URL(path, "https://example.test").searchParams.get("beforeId");
 				const start = beforeId ? replies.findIndex((reply) => reply.id === beforeId) + 1 : 0;
+
 				return Response.json({
 					post,
 					replies: replies.slice(start, start + 50),
@@ -67,6 +86,7 @@ beforeEach(() => {
 					hasMore: start + 50 < replies.length,
 				});
 			}
+
 			return Response.json({
 				posts: [{ ...post, replyPreview: { replies: replies.slice(0, 2), hasMore: replies.length > 2 } }],
 				brief,
@@ -79,10 +99,12 @@ beforeEach(() => {
 	);
 	qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 });
+
 afterEach(() => {
 	qc.clear();
 	vi.unstubAllGlobals();
 });
+
 function mount() {
 	return render(
 		<QueryClientProvider client={qc}>
@@ -105,6 +127,7 @@ test("retains a rejected draft and replies to the original post", async () => {
 		target: { value: "Rollback verified" },
 	});
 	const replyButton = screen.getByRole("button", { name: "Reply" });
+
 	if (!replyButton) throw new Error("Reply button not found");
 	await userEvent.click(replyButton);
 	await screen.findByText("Rollback verified");
@@ -112,6 +135,7 @@ test("retains a rejected draft and replies to the original post", async () => {
 	expect(calls.filter((c) => c.path.includes("/posts/"))).toHaveLength(0);
 	expect(calls.some((c) => c.body?.parentId === postId && c.body?.body === "Rollback verified")).toBe(true);
 });
+
 test("opening updates does not acknowledge them; explicit acknowledgement uses displayed IDs", async () => {
 	mount();
 	await screen.findByText("Release plan");
@@ -122,6 +146,7 @@ test("opening updates does not acknowledge them; explicit acknowledgement uses d
 	await screen.findByText("You're caught up");
 	expect(calls.find((c) => c.path.includes("notifications/read"))?.body).toEqual({ ids: ["n1"] });
 });
+
 test("saves a first brief with revision zero and renders Markdown", async () => {
 	mount();
 	await screen.findByText("Release plan");
@@ -134,12 +159,14 @@ test("saves a first brief with revision zero and renders Markdown", async () => 
 	await screen.findByRole("heading", { name: "Goal" });
 	expect(calls.find((c) => c.path.endsWith("/brief"))?.body).toEqual({ body: "## Goal\n\nShip safely.", revision: 0 });
 });
+
 test("does not execute HTML, load remote images, or render unsafe links", () => {
 	const { container } = render(
 		<BoardMarkdown>
 			{"<script>alert(1)</script>\n\n![tracking](https://example.test/pixel)\n\n[bad](javascript:alert(1))"}
 		</BoardMarkdown>,
 	);
+
 	expect(container.querySelector("script")).toBeNull();
 	expect(container.querySelector("img")).toBeNull();
 	expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
@@ -163,6 +190,7 @@ test("preserves reply and update drafts across switching tabs", async () => {
 test("previews Markdown in both composers without losing their drafts", async () => {
 	mount();
 	await screen.findByText("Release plan");
+
 	for (const name of ["Share an update", "Reply to this post"]) {
 		const form = within(screen.getByRole("form", { name }));
 		fireEvent.change(form.getByRole("textbox"), { target: { value: "## Draft heading" } });
@@ -173,6 +201,7 @@ test("previews Markdown in both composers without losing their drafts", async ()
 		expect(form.getByRole("textbox")).toHaveValue("## Draft heading");
 	}
 });
+
 test("shows recent replies and a composer immediately, with earlier replies on demand", async () => {
 	replies = ["Newest", "Recent", "Earlier"].map((body, i) => ({ ...post, id: `reply-${i}`, body }));
 	mount();

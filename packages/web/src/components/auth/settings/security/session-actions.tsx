@@ -27,6 +27,7 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 			setAction(null);
 		},
 	});
+
 	const revokeSessions = useRevokeSessions(authClient, {
 		onSuccess: () =>
 			navigate({

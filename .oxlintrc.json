@@ -97,7 +97,7 @@
 			}
 		},
 		{
-			"files": ["packages/server/**"],
+			"files": ["packages/server/**", "packages/web/**"],
 			"rules": {
 				"typescript/no-explicit-any": "error",
 				"typescript/no-non-null-assertion": "error",
@@ -144,7 +144,12 @@
 			}
 		},
 		{
-			"files": ["packages/server/**/*.test.{ts,tsx,js,jsx}", "packages/server/**/*.spec.{ts,tsx,js,jsx}"],
+			"files": [
+				"packages/server/**/*.test.{ts,tsx,js,jsx}",
+				"packages/server/**/*.spec.{ts,tsx,js,jsx}",
+				"packages/web/**/*.test.{ts,tsx,js,jsx}",
+				"packages/web/**/*.spec.{ts,tsx,js,jsx}"
+			],
 			"rules": {
 				"typescript/no-explicit-any": "off",
 				"typescript/no-non-null-assertion": "off",

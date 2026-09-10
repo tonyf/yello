@@ -39,19 +39,21 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 	const currentView = useMemo(() => {
 		if (view) return view;
+
 		if (!path) return undefined;
 
 		const match = [viewPaths.settings, ...plugins.map((plugin) => plugin.viewPaths?.settings)]
 			.flatMap((source) => Object.entries(source ?? {}))
 			.find(([, segment]) => segment === path);
 
-		return match?.[0] as SettingsView | undefined;
+		return match?.[0];
 	}, [view, path, viewPaths.settings, plugins]);
 
 	if (!currentView) {
 		const validPaths = [viewPaths.settings, ...plugins.map((plugin) => plugin.viewPaths?.settings)]
 			.flatMap((source) => Object.values(source ?? {}))
 			.join(", ");
+
 		throw new Error(`[Better Auth UI] Unknown settings path "${path}". Valid paths are: ${validPaths}`);
 	}
 

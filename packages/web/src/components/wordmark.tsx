@@ -1,5 +1,6 @@
 export function Wordmark() {
 	return (
+		// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- The wordmark combines styled letters into one named graphic; an img cannot render this DOM artwork.
 		<span className="yello-wordmark" role="img" aria-label="yello.">
 			y
 			<svg

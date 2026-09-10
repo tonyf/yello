@@ -7,6 +7,7 @@ test.each([undefined, "/", "/sign-in", "/auth/sign-in", "https://evil.test", "//
 		expect(verificationSignInURL(callback, "https://yello.test")).toBe("/auth/sign-in");
 	},
 );
+
 test.each(["/dashboard", "/invitations/123", "/device/authorize?user_code=ABC", "https://yello.test/dashboard"])(
 	"preserves the destination after sign-in: %s",
 	(callback) => {
@@ -16,6 +17,7 @@ test.each(["/dashboard", "/invitations/123", "/device/authorize?user_code=ABC", 
 		expect(result.searchParams.get("redirectTo")).toBe(destination.pathname + destination.search);
 	},
 );
+
 test("does not nest an existing sign-in callback", () => {
 	expect(verificationSignInURL("/auth/sign-in?redirectTo=%2Finvitations%2F123", "https://yello.test")).toBe(
 		"/auth/sign-in?redirectTo=%2Finvitations%2F123",

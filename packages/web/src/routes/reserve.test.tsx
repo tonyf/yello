@@ -3,10 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), navigate: vi.fn() }));
+
 vi.mock("@/lib/auth/username-reservations", async (original) => ({
 	...(await original<typeof import("@/lib/auth/username-reservations")>()),
 	reservationRequest: mocks.request,
 }));
+
 vi.mock("@tanstack/react-router", async (original) => ({
 	...(await original<typeof import("@tanstack/react-router")>()),
 	useNavigate: () => mocks.navigate,
@@ -155,6 +157,7 @@ test("a different active reservation is explained without silently navigating", 
 test("server remaining duration works with a device clock far ahead", async () => {
 	const serverExpiry = Date.now() + 300000;
 	const clock = vi.spyOn(Date, "now").mockReturnValue(serverExpiry + 3600000);
+
 	try {
 		mocks.request.mockResolvedValueOnce({ username: "tonyf", expiresAt: serverExpiry, remainingMs: 120000 });
 		render(<ReservedSignupPage />);

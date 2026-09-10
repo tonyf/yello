@@ -45,7 +45,7 @@ function InputGroupAddon({
 	...props
 }: React.ComponentProps<"div"> & VariantProps<typeof inputGroupAddonVariants>) {
 	return (
-		// oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- keyboard users can focus the nested input directly; this click only expands its pointer target.
+		// oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- keyboard users can focus the nested input directly; this click only expands its pointer target.
 		<div
 			// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- fieldset semantics and default styling do not match this input adornment.
 			role="group"
@@ -53,9 +53,10 @@ function InputGroupAddon({
 			data-align={align}
 			className={cn(inputGroupAddonVariants({ align }), className)}
 			onClick={(e) => {
-				if ((e.target as HTMLElement).closest("button")) {
+				if (e.target instanceof HTMLElement && e.target.closest("button")) {
 					return;
 				}
+
 				e.currentTarget.parentElement?.querySelector("input")?.focus();
 			}}
 			{...props}

@@ -71,6 +71,7 @@ export function PeopleList({
 	connectionError: Error | null;
 }) {
 	const query = search.trim();
+
 	return (
 		<div className="workspace-list flex h-full min-h-0 flex-col bg-background">
 			<div className="workspace-list-header flex flex-col gap-3 border-b p-4">

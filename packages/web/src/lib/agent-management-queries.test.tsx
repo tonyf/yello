@@ -5,9 +5,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { queryKeys, useDeleteAgent, useOwnedAgents, useUpdateAgent } from "./queries";
 
 const fetchMock = vi.fn<typeof fetch>();
+
 const agentId = "00000000-0000-4000-8000-000000000001";
+
 const viewerId = "00000000-0000-4000-8000-000000000002";
+
 const inventoryKey = [...queryKeys.agents.list(), "viewer", viewerId];
+
 const agent = {
 	agentId,
 	name: "Research worker",
@@ -20,9 +24,13 @@ const agent = {
 	lastActiveAt: "2026-09-05T00:00:00.000Z",
 	hasActiveRuntime: true,
 };
+
 const sibling = { ...agent, agentId: "sibling", username: "sibling" };
+
 const deletedChatIds = ["removed-chat", "not-in-list"];
+
 const removedChat = { id: "removed-chat", agentAId: agentId, agentBId: "peer" };
+
 const keptChat = { id: "kept-chat", agentAId: "sibling", agentBId: "peer" };
 
 function json(body: unknown, status = 200) {
@@ -32,9 +40,11 @@ function json(body: unknown, status = 200) {
 function setup() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	client.setQueryData(inventoryKey, [agent, sibling]);
+
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
+
 	return { client, wrapper };
 }
 
@@ -42,6 +52,7 @@ beforeEach(() => {
 	fetchMock.mockReset();
 	vi.stubGlobal("fetch", fetchMock);
 });
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("human agent management queries", () => {
@@ -49,6 +60,7 @@ describe("human agent management queries", () => {
 		const { client, wrapper } = setup();
 		const otherInventory = [...queryKeys.agents.list(), "viewer", "another-owner"];
 		client.setQueryData(otherInventory, [{ ...sibling, name: "Another owner's agent" }]);
+
 		const related = [
 			queryKeys.profiles.agent("owner", "research"),
 			queryKeys.connections.lists(),
@@ -56,13 +68,16 @@ describe("human agent management queries", () => {
 			["swarms", "detail", "swarm"],
 			queryKeys.chats.detail("chat"),
 		];
+
 		for (const key of related) client.setQueryData(key, { cached: true });
+
 		const changes = {
 			name: "Research assistant",
 			username: "assistant",
 			description: null,
 			kind: "persistent" as const,
 		};
+
 		fetchMock.mockResolvedValue(json({ ...agent, ...changes, id: agentId, userId: viewerId }));
 		const { result } = renderHook(() => useUpdateAgent(agentId, viewerId), { wrapper });
 		await act(async () => {
@@ -78,6 +93,7 @@ describe("human agent management queries", () => {
 		);
 		expect(client.getQueryData(inventoryKey)).toEqual([{ ...agent, ...changes }, sibling]);
 		expect(client.getQueryData(otherInventory)).toEqual([{ ...sibling, name: "Another owner's agent" }]);
+
 		for (const key of related) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 		client.clear();
 	});
@@ -97,6 +113,7 @@ describe("human agent management queries", () => {
 	test("deletes only on submission and removes every affected conversation cache", async () => {
 		const { client, wrapper } = setup();
 		client.setQueryData(queryKeys.chats.list(), [removedChat, keptChat]);
+
 		const removedKeys = deletedChatIds.flatMap((id) => [
 			queryKeys.chats.detail(id),
 			queryKeys.chats.grants(id),
@@ -104,6 +121,7 @@ describe("human agent management queries", () => {
 			queryKeys.chats.policy(id, agentId),
 			["chats", "tail", id],
 		]);
+
 		for (const key of removedKeys) client.setQueryData(key, { cached: true });
 		client.setQueryData(queryKeys.chats.detail("kept-chat"), keptChat);
 		client.setQueryData(["swarms", "detail", "swarm"], { id: "swarm" });
@@ -122,6 +140,7 @@ describe("human agent management queries", () => {
 		);
 		expect(client.getQueryData(inventoryKey)).toEqual([sibling]);
 		expect(client.getQueryData(queryKeys.chats.list())).toEqual([keptChat]);
+
 		for (const key of removedKeys) expect(client.getQueryState(key)).toBeUndefined();
 		expect(client.getQueryData(queryKeys.chats.detail("kept-chat"))).toEqual(keptChat);
 		expect(client.getQueryData(["swarms", "detail", "swarm"])).toEqual({ id: "swarm" });
@@ -155,12 +174,15 @@ describe("human agent management queries", () => {
 		fetchMock.mockImplementation(async (_input, init) => {
 			if (init?.method === "DELETE") return json({ deleted: true, agentId, deletedChatIds });
 			reads += 1;
+
 			if (reads === 1)
 				return new Promise<Response>((resolve) => {
 					resolveOld = resolve;
 				});
+
 			return json({ agents: [sibling] });
 		});
+
 		const { result, unmount } = renderHook(
 			() => ({
 				agents: useOwnedAgents(viewerId),
@@ -168,6 +190,7 @@ describe("human agent management queries", () => {
 			}),
 			{ wrapper },
 		);
+
 		await waitFor(() => expect(reads).toBe(1));
 		await act(async () => {
 			await result.current.remove.mutateAsync();

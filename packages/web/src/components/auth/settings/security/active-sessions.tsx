@@ -39,7 +39,11 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
 			<Card className={cn("gap-0 p-0", className)}>
 				<CardContent className="p-0">
 					{isSessionNotFreshError(error) ? (
-						<FreshSessionPrompt onFresh={() => sessionsQuery.refetch()} />
+						<FreshSessionPrompt
+							onFresh={async () => {
+								await sessionsQuery.refetch();
+							}}
+						/>
 					) : isPending ? (
 						<SessionRowSkeleton />
 					) : (

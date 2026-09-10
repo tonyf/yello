@@ -60,6 +60,7 @@ function renderWithQueryClient(ui: React.ReactNode) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
+
 	return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
@@ -152,6 +153,7 @@ describe("Org settings", () => {
 			role: "owner, admin",
 			user: { ...members[0].user, id: "user-composite-owner", name: "Composite Owner" },
 		};
+
 		renderWithQueryClient(
 			<OrgMembersCard
 				organizationId="org-1"
@@ -179,6 +181,7 @@ describe("Org settings", () => {
 			role: "owner, admin",
 			user: { ...members[0].user, id: "user-composite-owner", name: "Composite Owner" },
 		};
+
 		renderWithQueryClient(
 			<OrgMembersCard organizationId="org-1" members={[compositeOwner]} invitations={[]} canManage isOwner />,
 		);

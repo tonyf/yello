@@ -3,14 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ updateUser: vi.fn(), invalidate: vi.fn(), replace: vi.fn() }));
+
 vi.mock("@/lib/auth-client", () => ({
 	authClient: { updateUser: mocks.updateUser },
 	invalidateSessionQuery: mocks.invalidate,
 }));
+
 vi.mock("@tanstack/react-router", async (original) => ({
 	...(await original<typeof import("@tanstack/react-router")>()),
 	Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
+
 vi.mock("@/components/wordmark", () => ({ Wordmark: () => <span>Yello</span> }));
 
 import { ProfileOnboarding } from "./onboarding";
@@ -20,13 +23,16 @@ beforeEach(() => {
 	vi.stubGlobal("location", { origin: "https://yello.test", replace: mocks.replace });
 	mocks.updateUser.mockResolvedValue({ data: { status: true } });
 });
+
 async function fillProfile() {
 	const user = userEvent.setup();
 	await user.type(screen.getByLabelText("Name"), " Alice Example ");
 	await user.clear(screen.getByLabelText("Username"));
 	await user.type(screen.getByLabelText("Username"), "Alice-Example");
+
 	return user;
 }
+
 test("saves both profile fields before continuing to the original destination", async () => {
 	render(<ProfileOnboarding user={{ name: "" }} destination="/device/authorize?user_code=ABC" />);
 	const user = await fillProfile();
@@ -35,6 +41,7 @@ test("saves both profile fields before continuing to the original destination", 
 	expect(mocks.updateUser).toHaveBeenCalledWith({ name: "Alice Example", username: "alice-example" });
 	expect(mocks.invalidate).toHaveBeenCalledOnce();
 });
+
 test("keeps profile values on username conflicts and allows correction", async () => {
 	mocks.updateUser.mockResolvedValueOnce({ error: { message: "Username is already taken" } });
 	render(<ProfileOnboarding user={{ name: "" }} destination="/dashboard/agents" />);
@@ -51,6 +58,7 @@ test("keeps profile values on username conflicts and allows correction", async (
 	);
 	expect(mocks.updateUser).toHaveBeenLastCalledWith({ name: "Alice Example", username: "alice-new" });
 });
+
 test("rejects whitespace names and invalid handles before saving", async () => {
 	render(<ProfileOnboarding user={{ name: "   ", username: "valid-name" }} destination="/dashboard/agents" />);
 	const user = userEvent.setup();
@@ -63,6 +71,7 @@ test("rejects whitespace names and invalid handles before saving", async () => {
 	expect(screen.getByRole("alert")).toHaveTextContent("Start and end");
 	expect(mocks.updateUser).not.toHaveBeenCalled();
 });
+
 test("prevents duplicate saves and recovers from a network failure", async () => {
 	let rejectRequest: ((error: Error) => void) | undefined;
 	mocks.updateUser.mockImplementationOnce(
@@ -111,6 +120,7 @@ test("prefills a suggestion, supports refresh, and leaves the name alone", async
 	await user.type(field, "my-own-handle");
 	expect(field).toHaveValue("my-own-handle");
 });
+
 test("preserves an existing username instead of generating over it", () => {
 	render(<ProfileOnboarding user={{ name: "", username: "existing-handle" }} destination="/dashboard" />);
 	expect(screen.getByLabelText("Username")).toHaveValue("existing-handle");
@@ -123,6 +133,7 @@ test("focuses the name and builds the username as each character is typed", asyn
 	const username = screen.getByLabelText("Username");
 	expect(name).toHaveFocus();
 	expect(username).toHaveValue("");
+
 	for (const [character, expected] of [
 		["T", "t01"],
 		["o", "to01"],
@@ -135,6 +146,7 @@ test("focuses the name and builds the username as each character is typed", asyn
 		await user.keyboard(character);
 		expect(username).toHaveValue(expected);
 	}
+
 	await user.clear(name);
 	expect(username).toHaveValue("");
 	await user.type(name, "José O’Neill");

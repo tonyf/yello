@@ -33,12 +33,8 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 	const { authClient, basePaths, baseURL, localization, redirectTo, viewPaths, Link } = useAuth();
 
 	const isHydrated = useIsHydrated();
-	const [email, setEmail] = useState((isHydrated && sessionStorage.getItem("better-auth-ui.verify-email")) || "");
+	const email = isHydrated ? (sessionStorage.getItem("better-auth-ui.verify-email") ?? "") : "";
 	const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
-
-	useEffect(() => {
-		setEmail(sessionStorage.getItem("better-auth-ui.verify-email") ?? "");
-	}, []);
 
 	useEffect(() => {
 		if (cooldown <= 0 || !email) return;

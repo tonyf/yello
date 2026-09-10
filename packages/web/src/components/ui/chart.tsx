@@ -3,12 +3,15 @@
 import * as React from "react";
 import type { TooltipValueType } from "recharts";
 import * as RechartsPrimitive from "recharts";
+import { z } from "zod";
+import { customStyle } from "@/lib/css-properties";
 import { cn } from "@/lib/utils";
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const;
 
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
+
 type TooltipNameType = number | string;
 
 export type ChartConfig = Record<
@@ -89,7 +92,9 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
 ${prefix} [data-chart=${id}] {
 ${colorConfig
 	.map(([key, itemConfig]) => {
+		// SAFETY: theme comes from Object.entries(THEMES), whose only keys are light and dark.
 		const color = itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ?? itemConfig.color;
+
 		return color ? `  --color-${key}: ${color};` : null;
 	})
 	.join("\n")}
@@ -135,8 +140,11 @@ function ChartTooltipContent({
 
 		const [item] = payload;
 		const key = `${labelKey ?? item?.dataKey ?? item?.name ?? "value"}`;
-		const itemConfig = getPayloadConfigFromPayload(config, item, key);
-		const value = !labelKey && typeof label === "string" ? (config[label]?.label ?? label) : itemConfig?.label;
+		const itemConfig = getPayloadConfigFromPayload(config, ChartPayload.parse(item), key);
+		const labelText = z.string().safeParse(label);
+
+		const value =
+			!labelKey && labelText.success ? (config[labelText.data]?.label ?? labelText.data) : itemConfig?.label;
 
 		if (labelFormatter) {
 			return <div className={cn("font-medium", labelClassName)}>{labelFormatter(value, payload)}</div>;
@@ -168,7 +176,7 @@ function ChartTooltipContent({
 					.filter((item) => item.type !== "none")
 					.map((item, index) => {
 						const key = `${nameKey ?? item.name ?? item.dataKey ?? "value"}`;
-						const itemConfig = getPayloadConfigFromPayload(config, item, key);
+						const itemConfig = getPayloadConfigFromPayload(config, ChartPayload.parse(item), key);
 						const indicatorColor = color ?? item.payload?.fill ?? item.color;
 
 						return (
@@ -194,12 +202,10 @@ function ChartTooltipContent({
 														"w-0 border-[1.5px] border-dashed bg-transparent": indicator === "dashed",
 														"my-0.5": nestLabel && indicator === "dashed",
 													})}
-													style={
-														{
-															"--color-bg": indicatorColor,
-															"--color-border": indicatorColor,
-														} as React.CSSProperties
-													}
+													style={customStyle({
+														"--color-bg": indicatorColor,
+														"--color-border": indicatorColor,
+													})}
 												/>
 											)
 										)}
@@ -215,9 +221,7 @@ function ChartTooltipContent({
 											</div>
 											{item.value != null && (
 												<span className="font-mono font-medium text-foreground tabular-nums">
-													{typeof item.value === "number"
-														? item.value.toLocaleString()
-														: String(item.value)}
+													{formatTooltipValue(item.value)}
 												</span>
 											)}
 										</div>
@@ -257,7 +261,7 @@ function ChartLegendContent({
 				.filter((item) => item.type !== "none")
 				.map((item) => {
 					const key = `${nameKey ?? item.dataKey ?? "value"}`;
-					const itemConfig = getPayloadConfigFromPayload(config, item, key);
+					const itemConfig = getPayloadConfigFromPayload(config, ChartPayload.parse(item), key);
 
 					return (
 						<div
@@ -282,29 +286,26 @@ function ChartLegendContent({
 	);
 }
 
-function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key: string) {
-	if (typeof payload !== "object" || payload === null) {
-		return undefined;
-	}
+const ChartPayload = z
+	.looseObject({
+		payload: z.record(z.string(), z.unknown()).optional().catch(undefined),
+	})
+	.optional()
+	.catch(undefined);
 
-	const payloadPayload =
-		"payload" in payload && typeof payload.payload === "object" && payload.payload !== null
-			? payload.payload
-			: undefined;
-
-	let configLabelKey: string = key;
-
-	if (key in payload && typeof payload[key as keyof typeof payload] === "string") {
-		configLabelKey = payload[key as keyof typeof payload] as string;
-	} else if (
-		payloadPayload &&
-		key in payloadPayload &&
-		typeof payloadPayload[key as keyof typeof payloadPayload] === "string"
-	) {
-		configLabelKey = payloadPayload[key as keyof typeof payloadPayload] as string;
-	}
+function getPayloadConfigFromPayload(config: ChartConfig, payload: z.infer<typeof ChartPayload>, key: string) {
+	if (!payload) return undefined;
+	const directKey = z.string().optional().catch(undefined).parse(payload[key]);
+	const nestedKey = z.string().optional().catch(undefined).parse(payload.payload?.[key]);
+	const configLabelKey = directKey ?? nestedKey ?? key;
 
 	return configLabelKey in config ? config[configLabelKey] : config[key];
 }
 
 export { ChartContainer, ChartLegend, ChartLegendContent, ChartStyle, ChartTooltip, ChartTooltipContent };
+
+function formatTooltipValue(value: TooltipValueType | undefined) {
+	const number = z.number().safeParse(value);
+
+	return number.success ? number.data.toLocaleString() : String(value);
+}

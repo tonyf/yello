@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
 	cancel: vi.fn(),
 	error: null as Error | null,
 }));
+
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
+
 vi.mock("@/lib/swarm-queries", () => ({
 	useCreateSwarm: () => ({ mutateAsync: mocks.create, isPending: false, isError: !!mocks.error, error: mocks.error }),
 	useEnrollSwarmMember: () => ({
@@ -20,6 +22,7 @@ vi.mock("@/lib/swarm-queries", () => ({
 		error: mocks.error,
 	}),
 }));
+
 vi.mock("@/lib/queries", () => ({
 	useOwnedAgents: () => ({
 		data: [
@@ -31,10 +34,12 @@ vi.mock("@/lib/queries", () => ({
 		isError: false,
 	}),
 }));
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.error = null;
 });
+
 test("creates a private swarm and opens its detail", async () => {
 	mocks.create.mockResolvedValue({ swarm: { id: "new-swarm" } });
 	render(<CreateSwarmForm onCancel={vi.fn()} />);
@@ -43,6 +48,7 @@ test("creates a private swarm and opens its detail", async () => {
 	await waitFor(() => expect(mocks.create).toHaveBeenCalledWith({ name: "release-check", visibility: "private" }));
 	expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/swarms/$swarmId", params: { swarmId: "new-swarm" } });
 });
+
 test("retains input and shows a creation conflict without navigating", async () => {
 	mocks.error = new Error("An active swarm with this name already exists");
 	mocks.create.mockRejectedValue(mocks.error);
@@ -54,6 +60,7 @@ test("retains input and shows a creation conflict without navigating", async () 
 	expect(screen.getByText(mocks.error.message)).toBeInTheDocument();
 	expect(mocks.navigate).not.toHaveBeenCalled();
 });
+
 test("searches owned agents and excludes existing members", async () => {
 	mocks.enroll.mockResolvedValue({ created: true });
 	render(<EnrollMemberForm swarmId="swarm" viewerId="owner" memberIds={["existing"]} onCancel={mocks.cancel} />);
@@ -65,6 +72,7 @@ test("searches owned agents and excludes existing members", async () => {
 	await waitFor(() => expect(mocks.enroll).toHaveBeenCalledWith({ swarmId: "swarm", username: "worker" }));
 	await waitFor(() => expect(mocks.cancel).toHaveBeenCalled());
 });
+
 test("retains only failed selections after partial enrollment", async () => {
 	mocks.enroll.mockImplementation(({ username }) =>
 		username === "reviewer" ? Promise.reject(new Error("Agent expired")) : Promise.resolve({ created: true }),

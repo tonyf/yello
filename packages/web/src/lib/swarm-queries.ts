@@ -19,7 +19,7 @@ export function useSwarms(
 		queryFn: ({ signal }) =>
 			parseApiResponse(
 				api.swarms.$get(
-					{ query: { status, page: String(page), pageSize: "25", ...(search ? { search } : {}) } },
+					{ query: { status, page: String(page), pageSize: "25", search: search || undefined } },
 					{ init: { signal } },
 				),
 			),
@@ -35,6 +35,7 @@ export function useSwarm(swarmId: string | undefined, viewerId: string | undefin
 		queryKey: swarmKeys.detail(swarmId ?? "", viewerId),
 		queryFn: async () => {
 			const members: SwarmDetail["members"] = [];
+
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
 					api.swarms[":swarmId"].$get({
@@ -42,7 +43,9 @@ export function useSwarm(swarmId: string | undefined, viewerId: string | undefin
 						query: { page: String(page), pageSize: "100" },
 					}),
 				);
+
 				members.push(...response.members);
+
 				if (!response.pagination.hasMore) return { ...response, members };
 			}
 		},
@@ -52,11 +55,13 @@ export function useSwarm(swarmId: string | undefined, viewerId: string | undefin
 
 function invalidateSwarms(qc: ReturnType<typeof useQueryClient>, swarmId?: string) {
 	void qc.invalidateQueries({ queryKey: ["swarms", "list"] });
+
 	if (swarmId) void qc.invalidateQueries({ queryKey: ["swarms", "detail", swarmId] });
 }
 
 export function useCreateSwarm() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (input: SwarmCreateRequest) => parseApiResponse(api.swarms.$post({ json: input })),
 		onSuccess: () => invalidateSwarms(qc),
@@ -65,6 +70,7 @@ export function useCreateSwarm() {
 
 export function useEnrollSwarmMember() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (input: { swarmId: string; username: string }) =>
 			parseApiResponse(
@@ -79,6 +85,7 @@ export function useEnrollSwarmMember() {
 
 export function useEndSwarm() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (swarmId: string) => parseApiResponse(api.swarms[":swarmId"].end.$post({ param: { swarmId } })),
 		onSuccess: (_data, swarmId) => invalidateSwarms(qc, swarmId),
@@ -87,6 +94,7 @@ export function useEndSwarm() {
 
 export function useUpdateSwarm() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (input: { swarmId: string; visibility: "private" | "organization" | "public" }) =>
 			parseApiResponse(
@@ -101,6 +109,7 @@ export function useUpdateSwarm() {
 
 export function useRemoveSwarmMember() {
 	const qc = useQueryClient();
+
 	return useMutation({
 		mutationFn: (input: { swarmId: string; agentProfileId: string }) =>
 			parseApiResponse(api.swarms[":swarmId"].members[":agentProfileId"].$delete({ param: input })),

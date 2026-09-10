@@ -19,6 +19,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("@/lib/discovery-queries", () => ({
 	useConnectionRequestTarget: ({ username }: { username?: string }) => {
 		mocks.profile({ username });
+
 		return {
 			data:
 				username === "alice" || username === "blankbio"

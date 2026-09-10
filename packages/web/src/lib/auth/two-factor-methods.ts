@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type TwoFactorMethod = "totp" | "otp";
 
 const TWO_FACTOR_METHODS: TwoFactorMethod[] = ["totp", "otp"];
@@ -20,20 +22,17 @@ type TwoFactorRedirect = {
 
 /** Detect the redirect payload Better Auth returns before a second factor. */
 export function isTwoFactorRedirect(data: unknown): data is TwoFactorRedirect {
-	return (
-		typeof data === "object" && data !== null && (data as { twoFactorRedirect?: unknown }).twoFactorRedirect === true
-	);
+	return z.object({ twoFactorRedirect: z.literal(true) }).safeParse(data).success;
 }
 
-/** Narrow arbitrary method names to the challenge views this UI supports. */
-export function parseTwoFactorMethods(methods?: unknown): TwoFactorMethod[] {
-	if (!Array.isArray(methods)) return [];
+/** Normalize untrusted method names at the response and storage boundaries. */
+export const parseTwoFactorMethods = z
+	.array(z.unknown())
+	.catch([])
+	.transform((methods) => TWO_FACTOR_METHODS.filter((method) => methods.includes(method))).parse;
 
-	return TWO_FACTOR_METHODS.filter((method) => methods.includes(method));
-}
-
-/** Persist the enabled method names without blocking sign-in on storage errors. */
-export function storeTwoFactorMethods(methods?: unknown) {
+/** Persist validated method names without blocking sign-in on storage errors. */
+export function storeTwoFactorMethods(methods?: TwoFactorMethod[]) {
 	if (typeof sessionStorage === "undefined") return;
 
 	try {
@@ -49,9 +48,11 @@ export function readTwoFactorMethods(): TwoFactorMethod[] {
 
 	try {
 		const stored = sessionStorage.getItem(TWO_FACTOR_METHODS_STORAGE_KEY);
+
 		if (!stored) return TWO_FACTOR_METHODS;
 
 		const methods = parseTwoFactorMethods(JSON.parse(stored));
+
 		return methods.length ? methods : TWO_FACTOR_METHODS;
 	} catch {
 		return TWO_FACTOR_METHODS;

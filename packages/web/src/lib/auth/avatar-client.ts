@@ -8,6 +8,7 @@ export function avatarClient() {
 				upload: (input: { image: File }) => {
 					const body = new FormData();
 					body.set("image", input.image);
+
 					return $fetch<{ image: string }>("/avatar/upload", { method: "POST", body });
 				},
 				remove: () => $fetch<{ success: boolean }>("/avatar/remove", { method: "POST" }),

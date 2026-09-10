@@ -11,6 +11,7 @@ test("compiled page chrome updates its props and removes stale actions", () => {
 			actions={<button type="button">Create agent</button>}
 		/>,
 	);
+
 	expect(screen.getByRole("button", { name: "Create agent" })).toBeInTheDocument();
 	rerender(<PageHeader title="Swarms" description="Shared tasks" />);
 	expect(screen.getByRole("heading", { name: "Swarms" })).toBeInTheDocument();

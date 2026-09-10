@@ -308,15 +308,18 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 	const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
 	const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
 	const [sorting, setSorting] = React.useState<SortingState>([]);
+
 	const [pagination, setPagination] = React.useState({
 		pageIndex: 0,
 		pageSize: 10,
 	});
+
 	const sortableId = React.useId();
 	const sensors = useSensors(useSensor(MouseSensor, {}), useSensor(TouchSensor, {}), useSensor(KeyboardSensor, {}));
 
 	const dataIds = React.useMemo<UniqueIdentifier[]>(() => data?.map(({ id }) => id) || [], [data]);
 
+	// oxlint-disable-next-line react/incompatible-library -- TanStack Table exposes mutable getters; this component must remain outside compiler memoization.
 	const table = useReactTable({
 		data,
 		columns,
@@ -344,10 +347,12 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 
 	function handleDragEnd(event: DragEndEvent) {
 		const { active, over } = event;
+
 		if (active && over && active.id !== over.id) {
 			setData((data) => {
 				const oldIndex = dataIds.indexOf(active.id);
 				const newIndex = dataIds.indexOf(over.id);
+
 				return arrayMove(data, oldIndex, newIndex);
 			});
 		}

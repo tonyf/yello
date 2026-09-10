@@ -35,5 +35,6 @@ if (!rootElement.innerHTML) {
 		onCaughtError: Sentry.reactErrorHandler(),
 		onRecoverableError: Sentry.reactErrorHandler(),
 	});
+
 	root.render(<RouterProvider router={router} />);
 }

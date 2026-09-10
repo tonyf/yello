@@ -3,6 +3,7 @@
 import { getViewURL } from "@better-auth-ui/core";
 import { useAuth, useFetchOptions, useRequestPasswordReset } from "@better-auth-ui/react";
 import { type SyntheticEvent, useState } from "react";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -45,7 +46,7 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
 		e.preventDefault();
 		const formData = new FormData(e.currentTarget);
 		requestPasswordReset({
-			email: formData.get("email") as string,
+			email: z.string().parse(formData.get("email")),
 			redirectTo: getViewURL(baseURL, basePaths.auth, viewPaths.auth.resetPassword),
 			fetchOptions,
 		});
@@ -85,7 +86,8 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
 								}}
 								onInvalid={(e) => {
 									e.preventDefault();
-									const el = e.target as HTMLInputElement;
+									const el = e.currentTarget;
+
 									const msg = el.validity.valueMissing
 										? localization.auth.fieldRequired
 										: localization.auth.invalidEmail;

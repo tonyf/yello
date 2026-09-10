@@ -5,29 +5,38 @@ import { afterEach, expect, test, vi } from "vitest";
 import { useSwarmFeed } from "./swarm-board-queries";
 
 afterEach(() => vi.unstubAllGlobals());
+
 const post = (id: string, body = id) => ({
 	id,
 	body,
 	parentId: null,
 	replyPreview: { replies: [{ id: "reply", body }], hasMore: false },
 });
+
 function setup(fetcher: () => Promise<Response>) {
 	vi.stubGlobal("fetch", vi.fn(fetcher));
 	const client = new QueryClient();
+
 	const hook = renderHook(() => useSwarmFeed("group", "viewer", false, true), {
 		wrapper: ({ children }: { children: ReactNode }) => (
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>
 		),
 	});
+
 	return { ...hook, client };
 }
+
 test("keeps history retry available after the initial cursor request fails", async () => {
 	let attempts = 0;
+
 	const hook = setup(async () => {
 		attempts++;
+
 		if (attempts === 2 || attempts === 3) return Response.json({ message: "Unavailable" }, { status: 503 });
+
 		return Response.json({ posts: [post(attempts === 1 ? "head" : "older")], hasMore: attempts === 1 });
 	});
+
 	await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
 	act(() => hook.result.current.loadOlder());
 	await waitFor(() => expect(hook.result.current.olderError).toBeTruthy(), { timeout: 4000 });
@@ -39,16 +48,20 @@ test("keeps history retry available after the initial cursor request fails", asy
 	hook.unmount();
 	hook.client.clear();
 });
+
 test("explicit refresh reloads history even when the head cursor is unchanged", async () => {
 	let calls = 0;
+
 	const hook = setup(async () => {
 		calls++;
 		const isHead = calls === 1 || calls === 3;
+
 		return Response.json({
 			posts: [post(isHead ? "head" : "older", calls === 4 ? "Updated preview" : "Original")],
 			hasMore: isHead,
 		});
 	});
+
 	await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
 	act(() => hook.result.current.loadOlder());
 	await waitFor(() => expect(hook.result.current.posts).toHaveLength(2));

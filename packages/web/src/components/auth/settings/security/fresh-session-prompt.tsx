@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { useSignInContinuation } from "@/lib/auth/use-sign-in-continuation";
+import { SignInResult, useSignInContinuation } from "@/lib/auth/use-sign-in-continuation";
 
 export interface FreshSessionPromptProps {
-	onFresh: () => unknown | Promise<unknown>;
+	onFresh: () => void | Promise<void>;
 }
 
 export function FreshSessionPrompt({ onFresh }: FreshSessionPromptProps) {
@@ -18,14 +18,17 @@ export function FreshSessionPrompt({ onFresh }: FreshSessionPromptProps) {
 	const session = useSession(auth.authClient);
 	const continueSignIn = useSignInContinuation();
 	const [password, setPassword] = useState("");
+
 	const signIn = useSignInEmail(auth.authClient, {
 		meta: { errorPresentation: "inline" },
 		onError: () => setPassword(""),
 		onSuccess: async (data) => {
 			if (isTwoFactorRedirect(data)) {
-				continueSignIn(data);
+				continueSignIn(SignInResult.parse(data));
+
 				return;
 			}
+
 			setPassword("");
 			await onFresh();
 		},
@@ -34,6 +37,7 @@ export function FreshSessionPrompt({ onFresh }: FreshSessionPromptProps) {
 	const submit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const email = session.data?.user.email;
+
 		if (!email) return;
 		signIn.mutate({ email, password });
 	};

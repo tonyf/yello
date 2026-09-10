@@ -21,7 +21,9 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 const ORG_ID = "org-1";
+
 const expiresAt = new Date("2026-06-16T00:00:00.000Z");
+
 const formattedExpiry = expiresAt.toLocaleDateString(undefined, {
 	month: "short",
 	day: "numeric",

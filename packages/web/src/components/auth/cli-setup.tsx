@@ -28,6 +28,7 @@ function SetupCommand({
 	description?: string;
 }) {
 	const tokens = useCodeTokens(command, lang);
+
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(command);
@@ -36,6 +37,7 @@ function SetupCommand({
 			toast.error("Couldn't copy. Select the command and copy it manually.");
 		}
 	}
+
 	return (
 		<Field>
 			<FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -66,9 +68,11 @@ export function CLISetup({ destination }: { destination: string }) {
 			toast.error("Couldn't copy. Select the link and copy it manually.");
 		}
 	}
+
 	function finish() {
 		window.location.replace(profileDestination(destination, window.location.origin));
 	}
+
 	return (
 		<Card className="w-full max-w-xl">
 			<CardHeader>

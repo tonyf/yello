@@ -1,13 +1,15 @@
 import { authMutationKeys, getAuthLinkURL, isPasswordCompromisedError } from "@better-auth-ui/core";
 import { AuthPrompts, useAuth, useFetchOptions, useSignUpEmail } from "@better-auth-ui/react";
 import { useIsMutating } from "@tanstack/react-query";
-import { Eye, EyeOff } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
+import { z } from "zod";
+import { passwordValidationMessage } from "@/components/auth/input-validation";
+import { PasswordVisibilityToggle } from "@/components/auth/password-visibility-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { PasswordStrengthMeter } from "./password-strength-meter";
@@ -77,9 +79,11 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 	const signInMutating = useIsMutating({
 		mutationKey: authMutationKeys.signIn.all,
 	});
+
 	const signUpMutating = useIsMutating({
 		mutationKey: authMutationKeys.signUp.all,
 	});
+
 	const isPending = signUpEmailPending || signInMutating + signUpMutating > 0;
 
 	const Captcha = plugins.find((plugin) => plugin.captchaComponent)?.captchaComponent;
@@ -87,22 +91,20 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 	const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 	const [isConfirmPasswordVisible, setIsConfirmPasswordVisible] = useState(false);
 
-	const [fieldErrors, setFieldErrors] = useState<{
-		email?: string;
-		password?: string;
-		confirmPassword?: string;
-	}>({});
+	const [fieldErrors, setFieldErrors] = useState<SignUpErrors>({});
 
 	const handleSubmit = async (e: SyntheticEvent<HTMLFormElement>) => {
 		e.preventDefault();
+
 		if (isPending) return;
 
 		const formData = new FormData(e.currentTarget);
-		const email = formData.get("email") as string;
+		const email = z.string().parse(formData.get("email"));
 
 		if (emailAndPassword?.confirmPassword && password !== confirmPassword) {
 			setFieldErrors((prev) => ({ ...prev, confirmPassword: localization.auth.passwordsDoNotMatch }));
 			e.currentTarget.querySelector<HTMLInputElement>("#confirmPassword")?.focus();
+
 			return;
 		}
 
@@ -143,41 +145,12 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 					{emailAndPassword?.enabled && (
 						<form onSubmit={handleSubmit}>
 							<FieldGroup>
-								<Field data-invalid={!!fieldErrors.email}>
-									<FieldLabel htmlFor="email">{localization.auth.email}</FieldLabel>
-
-									<Input
-										id="email"
-										name="email"
-										type="email"
-										autoComplete="email"
-										placeholder={localization.auth.emailPlaceholder}
-										required
-										disabled={isPending}
-										onChange={() => {
-											setFieldErrors((prev) => ({
-												...prev,
-												email: undefined,
-											}));
-										}}
-										onInvalid={(e) => {
-											e.preventDefault();
-											if (isPending) return;
-											const el = e.target as HTMLInputElement;
-											const msg = el.validity.valueMissing
-												? localization.auth.fieldRequired
-												: localization.auth.invalidEmail;
-
-											setFieldErrors((prev) => ({
-												...prev,
-												email: msg,
-											}));
-										}}
-										aria-invalid={!!fieldErrors.email}
-									/>
-
-									<FieldError>{fieldErrors.email}</FieldError>
-								</Field>
+								<SignUpEmailField
+									fieldErrors={fieldErrors}
+									localization={localization}
+									isPending={isPending}
+									setFieldErrors={setFieldErrors}
+								/>
 
 								<Field data-invalid={!!fieldErrors.password}>
 									<FieldLabel htmlFor="password">{localization.auth.password}</FieldLabel>
@@ -203,15 +176,13 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 											disabled={isPending}
 											onInvalid={(e) => {
 												e.preventDefault();
+
 												if (isPending) return;
-												const el = e.target as HTMLInputElement;
+												const el = e.currentTarget;
 												const min = emailAndPassword?.minPasswordLength;
 												const max = emailAndPassword?.maxPasswordLength;
-												const msg = el.validity.valueMissing
-													? localization.auth.fieldRequired
-													: el.validity.tooShort
-														? localization.auth.tooShort.replace("{{min}}", String(min))
-														: localization.auth.tooLong.replace("{{max}}", String(max));
+
+												const msg = passwordValidationMessage(el, localization.auth, min, max);
 
 												setFieldErrors((prev) => ({
 													...prev,
@@ -222,24 +193,13 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 										/>
 
 										<InputGroupAddon align="inline-end">
-											<InputGroupButton
-												size="icon-xs"
-												aria-label={
-													isPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												title={
-													isPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												onClick={() => {
+											<PasswordVisibilityToggle
+												visible={isPasswordVisible}
+												onToggle={() => {
 													setIsPasswordVisible((visible) => !visible);
 												}}
-											>
-												{isPasswordVisible ? <EyeOff /> : <Eye />}
-											</InputGroupButton>
+												showTitle
+											/>
 										</InputGroupAddon>
 									</InputGroup>
 
@@ -274,15 +234,13 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 												disabled={isPending}
 												onInvalid={(e) => {
 													e.preventDefault();
+
 													if (isPending) return;
-													const el = e.target as HTMLInputElement;
+													const el = e.currentTarget;
 													const min = emailAndPassword?.minPasswordLength;
 													const max = emailAndPassword?.maxPasswordLength;
-													const msg = el.validity.valueMissing
-														? localization.auth.fieldRequired
-														: el.validity.tooShort
-															? localization.auth.tooShort.replace("{{min}}", String(min))
-															: localization.auth.tooLong.replace("{{max}}", String(max));
+
+													const msg = passwordValidationMessage(el, localization.auth, min, max);
 
 													setFieldErrors((prev) => ({
 														...prev,
@@ -293,22 +251,11 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 											/>
 
 											<InputGroupAddon align="inline-end">
-												<InputGroupButton
-													size="icon-xs"
-													aria-label={
-														isConfirmPasswordVisible
-															? localization.auth.hidePassword
-															: localization.auth.showPassword
-													}
-													title={
-														isConfirmPasswordVisible
-															? localization.auth.hidePassword
-															: localization.auth.showPassword
-													}
-													onClick={() => setIsConfirmPasswordVisible((visible) => !visible)}
-												>
-													{isConfirmPasswordVisible ? <EyeOff /> : <Eye />}
-												</InputGroupButton>
+												<PasswordVisibilityToggle
+													visible={isConfirmPasswordVisible}
+													onToggle={() => setIsConfirmPasswordVisible((visible) => !visible)}
+													showTitle
+												/>
 											</InputGroupAddon>
 										</InputGroup>
 
@@ -365,5 +312,57 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 				)}
 			</CardContent>
 		</Card>
+	);
+}
+
+type SignUpErrors = { email?: string; password?: string; confirmPassword?: string };
+
+function SignUpEmailField({
+	fieldErrors,
+	localization,
+	isPending,
+	setFieldErrors,
+}: {
+	fieldErrors: SignUpErrors;
+	localization: ReturnType<typeof useAuth>["localization"];
+	isPending: boolean;
+	setFieldErrors: React.Dispatch<React.SetStateAction<SignUpErrors>>;
+}) {
+	return (
+		<Field data-invalid={!!fieldErrors.email}>
+			<FieldLabel htmlFor="email">{localization.auth.email}</FieldLabel>
+
+			<Input
+				id="email"
+				name="email"
+				type="email"
+				autoComplete="email"
+				placeholder={localization.auth.emailPlaceholder}
+				required
+				disabled={isPending}
+				onChange={() => {
+					setFieldErrors((prev) => ({
+						...prev,
+						email: undefined,
+					}));
+				}}
+				onInvalid={(e) => {
+					e.preventDefault();
+
+					if (isPending) return;
+					const el = e.currentTarget;
+
+					const msg = el.validity.valueMissing ? localization.auth.fieldRequired : localization.auth.invalidEmail;
+
+					setFieldErrors((prev) => ({
+						...prev,
+						email: msg,
+					}));
+				}}
+				aria-invalid={!!fieldErrors.email}
+			/>
+
+			<FieldError>{fieldErrors.email}</FieldError>
+		</Field>
 	);
 }

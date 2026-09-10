@@ -6,6 +6,7 @@ import { createRootRoute, HeadContent, Link, Outlet, useNavigate, useRouterState
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { AutumnProvider } from "autumn-js/react";
 import type { ReactNode } from "react";
+import { z } from "zod";
 import { Toaster } from "#/components/ui/sonner";
 import { SERVER } from "@/components/agents/types";
 import { AuthProvider } from "@/components/auth/auth-provider";
@@ -25,6 +26,7 @@ export const Route = createRootRoute({
 function RootComponent() {
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 	const isMarketingPage = pathname === "/" || pathname === "/about";
+
 	return (
 		<QueryClientProvider client={queryClient}>
 			<HeadContent />
@@ -78,7 +80,7 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 					profile: true,
 					signUp: false,
 					validate: (value) => {
-						if (typeof value === "string" && value.trim().length > 500) {
+						if ((z.string().optional().catch(undefined).parse(value)?.trim().length ?? 0) > 500) {
 							throw new Error("Public bio must be 500 characters or fewer.");
 						}
 					},
@@ -104,7 +106,10 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 					maxUsernameLength: 32,
 					minUsernameLength: 3,
 				}),
-				themePlugin({ theme, setTheme: (nextTheme) => setTheme(nextTheme as typeof theme) }),
+				themePlugin({
+					theme,
+					setTheme: (nextTheme) => setTheme(z.enum(["dark", "light", "system"]).parse(nextTheme)),
+				}),
 				deleteUserPlugin({ sendDeleteAccountVerification: true }),
 			]}
 			navigate={({ to, replace }) => void navigate({ to, replace })}

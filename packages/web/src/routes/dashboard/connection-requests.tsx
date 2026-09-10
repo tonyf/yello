@@ -4,7 +4,7 @@ export { ConnectionRequestCard } from "@/components/connections/connection-reque
 
 // Requests now live at the top of the connections list, so the old page just forwards there.
 export const Route = createFileRoute("/dashboard/connection-requests")({
-	validateSearch: (search: Record<string, unknown>): { tab?: "incoming" | "outgoing" } =>
+	validateSearch: (search): { tab?: "incoming" | "outgoing" } =>
 		search.tab === "incoming" || search.tab === "outgoing" ? { tab: search.tab } : {},
 	beforeLoad: ({ search }) => {
 		throw redirect({

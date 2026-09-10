@@ -54,56 +54,22 @@ export function CreateOrganizationDialog({
 	const [name, setName] = useState("");
 	const [slug, setSlug] = useState("");
 	const [slugTouched, setSlugTouched] = useState(false);
-	const [checkingSlug, setCheckingSlug] = useState(false);
-	const [slugAvailable, setSlugAvailable] = useState<boolean | null>(null);
-	const [slugError, setSlugError] = useState<string | null>(null);
 	const [creating, setCreating] = useState(false);
 	const [createError, setCreateError] = useState<string | null>(null);
 	const normalizedSlug = normalizeOrganizationSlug(slug);
 	const validSlug = normalizedSlug.length > 0 && isValidOrganizationSlug(normalizedSlug);
 
-	useEffect(() => {
-		if (!open) return;
-		if (!normalizedSlug || !validSlug) {
-			setCheckingSlug(false);
-			setSlugAvailable(normalizedSlug ? false : null);
-			setSlugError(normalizedSlug ? "Use lowercase letters, numbers, and hyphens." : null);
-			return;
-		}
-
-		let cancelled = false;
-		setCheckingSlug(true);
-		setSlugAvailable(null);
-		setSlugError(null);
-		const timeout = window.setTimeout(async () => {
-			try {
-				const { data, error } = await authClient.organization.checkSlug({ slug: normalizedSlug });
-				if (cancelled) return;
-				setCheckingSlug(false);
-				setSlugAvailable(!error && Boolean(data?.status));
-				setSlugError(error?.message ?? (data?.status ? null : "That slug is not available."));
-			} catch {
-				if (!cancelled) {
-					setCheckingSlug(false);
-					setSlugAvailable(null);
-					setSlugError("Availability could not be checked. Edit the slug to try again.");
-				}
-			}
-		}, 250);
-
-		return () => {
-			cancelled = true;
-			window.clearTimeout(timeout);
-		};
-	}, [open, normalizedSlug, validSlug]);
+	const { checkingSlug, slugAvailable, slugError, resetAvailability } = useSlugAvailability(
+		normalizedSlug,
+		validSlug,
+		open,
+	);
 
 	function reset() {
 		setName("");
 		setSlug("");
 		setSlugTouched(false);
-		setCheckingSlug(false);
-		setSlugAvailable(null);
-		setSlugError(null);
+		resetAvailability();
 		setCreating(false);
 		setCreateError(null);
 	}
@@ -111,20 +77,26 @@ export function CreateOrganizationDialog({
 	async function handleCreate(event: FormEvent) {
 		event.preventDefault();
 		const organizationName = name.trim();
+
 		if (!canCreate || !organizationName || !validSlug || slugAvailable !== true) return;
 		setCreating(true);
 		setCreateError(null);
+
 		try {
 			const { data, error } = await authClient.organization.create({
 				name: organizationName,
 				slug: normalizedSlug,
 				keepCurrentActiveOrganization: true,
 			});
+
 			setCreating(false);
+
 			if (error) {
 				setCreateError(error.message ?? "Failed to create organization");
+
 				return;
 			}
+
 			await queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
 			await queryClient.invalidateQueries({ queryKey: queryKeys.organizations.list() });
 			toast.success("Organization created");
@@ -145,8 +117,10 @@ export function CreateOrganizationDialog({
 	async function openPersonalBilling() {
 		setOpeningBilling(true);
 		setCreateError(null);
+
 		try {
 			const { error } = await authClient.organization.setActive({ organizationId: null });
+
 			if (error) throw new Error(error.message ?? "Could not switch to personal billing");
 			await refetchCustomer({ throwOnError: true });
 			await queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() });
@@ -168,6 +142,7 @@ export function CreateOrganizationDialog({
 			onOpenChange={(nextOpen) => {
 				if (creating) return;
 				onOpenChange(nextOpen);
+
 				if (!nextOpen) reset();
 			}}
 		>
@@ -184,37 +159,11 @@ export function CreateOrganizationDialog({
 					paid subscription.
 				</p>
 				{!canCreate && (
-					<Alert>
-						<AlertTitle>
-							{access.isPending
-								? "Checking organization access"
-								: access.isError || !access.data?.available
-									? "Organization access unavailable"
-									: "Teams plan required"}
-						</AlertTitle>
-						<AlertDescription>
-							{access.isPending ? (
-								"Checking the plan on your personal account…"
-							) : access.isError || !access.data?.available ? (
-								<>
-									<p>
-										The plan on your personal account could not be checked. Try again before creating an
-										organization.
-									</p>
-									<Button type="button" variant="outline" onClick={() => void access.refetch()}>
-										Try again
-									</Button>
-								</>
-							) : (
-								<>
-									<p>Upgrade your personal account to Teams to create an organization.</p>
-									<Button type="button" onClick={() => void openPersonalBilling()} disabled={openingBilling}>
-										View personal plans
-									</Button>
-								</>
-							)}
-						</AlertDescription>
-					</Alert>
+					<OrganizationCreationAccess
+						access={access}
+						openPersonalBilling={openPersonalBilling}
+						openingBilling={openingBilling}
+					/>
 				)}
 
 				<form onSubmit={handleCreate} aria-busy={creating} className="flex flex-col gap-4">
@@ -228,10 +177,10 @@ export function CreateOrganizationDialog({
 								value={name}
 								onChange={(event) => {
 									setName(event.target.value);
+
 									if (!slugTouched) setSlug(normalizeOrganizationSlug(event.target.value));
 								}}
 								placeholder="Acme Labs"
-								autoFocus
 							/>
 						</Field>
 						<Field>
@@ -253,23 +202,12 @@ export function CreateOrganizationDialog({
 									placeholder="acme"
 								/>
 							</InputGroup>
-							<div id="organization-slug-status" role="status" className="min-h-4 text-xs">
-								{checkingSlug ? (
-									<span className="inline-flex items-center gap-1 text-muted-foreground">
-										<LoaderIcon className="size-3 animate-spin" /> Checking availability...
-									</span>
-								) : slugAvailable ? (
-									<span className="inline-flex items-center gap-1 text-foreground">
-										<CheckCircleIcon className="size-3" />@{normalizedSlug} is available.
-									</span>
-								) : slugError ? (
-									<span className="inline-flex items-center gap-1 text-destructive">
-										<XCircleIcon className="size-3" /> {slugError}
-									</span>
-								) : (
-									<span className="text-muted-foreground">Only lowercase letters, numbers, and hyphens.</span>
-								)}
-							</div>
+							<OrganizationSlugStatus
+								checkingSlug={checkingSlug}
+								slugAvailable={slugAvailable}
+								normalizedSlug={normalizedSlug}
+								slugError={slugError}
+							/>
 						</Field>
 					</FieldGroup>
 					{createError && (
@@ -298,4 +236,122 @@ export function CreateOrganizationDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+type SlugAvailability = { slug: string; available: boolean | null; error: string | null };
+
+function OrganizationSlugStatus({
+	checkingSlug,
+	slugAvailable,
+	normalizedSlug,
+	slugError,
+}: {
+	checkingSlug: boolean;
+	slugAvailable: boolean | null;
+	normalizedSlug: string;
+	slugError: string | null;
+}) {
+	return (
+		<output id="organization-slug-status" className="block min-h-4 text-xs">
+			{checkingSlug ? (
+				<span className="inline-flex items-center gap-1 text-muted-foreground">
+					<LoaderIcon className="size-3 animate-spin" /> Checking availability...
+				</span>
+			) : slugAvailable ? (
+				<span className="inline-flex items-center gap-1 text-foreground">
+					<CheckCircleIcon className="size-3" />@{normalizedSlug} is available.
+				</span>
+			) : slugError ? (
+				<span className="inline-flex items-center gap-1 text-destructive">
+					<XCircleIcon className="size-3" /> {slugError}
+				</span>
+			) : (
+				<span className="text-muted-foreground">Only lowercase letters, numbers, and hyphens.</span>
+			)}
+		</output>
+	);
+}
+
+function OrganizationCreationAccess({
+	access,
+	openPersonalBilling,
+	openingBilling,
+}: {
+	access: ReturnType<typeof useOrganizationCreationAccess>;
+	openPersonalBilling: () => Promise<void>;
+	openingBilling: boolean;
+}) {
+	return (
+		<Alert>
+			<AlertTitle>
+				{access.isPending
+					? "Checking organization access"
+					: access.isError || !access.data?.available
+						? "Organization access unavailable"
+						: "Teams plan required"}
+			</AlertTitle>
+			<AlertDescription>
+				{access.isPending ? (
+					"Checking the plan on your personal account…"
+				) : access.isError || !access.data?.available ? (
+					<>
+						<p>
+							The plan on your personal account could not be checked. Try again before creating an organization.
+						</p>
+						<Button type="button" variant="outline" onClick={() => void access.refetch()}>
+							Try again
+						</Button>
+					</>
+				) : (
+					<>
+						<p>Upgrade your personal account to Teams to create an organization.</p>
+						<Button type="button" onClick={() => void openPersonalBilling()} disabled={openingBilling}>
+							View personal plans
+						</Button>
+					</>
+				)}
+			</AlertDescription>
+		</Alert>
+	);
+}
+
+function useSlugAvailability(slug: string, valid: boolean, open: boolean) {
+	const [result, setResult] = useState<SlugAvailability | null>(null);
+	useEffect(() => {
+		if (!open || !valid) return;
+		let cancelled = false;
+
+		const timeout = window.setTimeout(async () => {
+			try {
+				const { data, error } = await authClient.organization.checkSlug({ slug });
+
+				if (!cancelled)
+					setResult({
+						slug,
+						available: !error && Boolean(data?.status),
+						error: error?.message ?? (data?.status ? null : "That slug is not available."),
+					});
+			} catch {
+				if (!cancelled)
+					setResult({
+						slug,
+						available: null,
+						error: "Availability could not be checked. Edit the slug to try again.",
+					});
+			}
+		}, 250);
+
+		return () => {
+			cancelled = true;
+			window.clearTimeout(timeout);
+		};
+	}, [open, slug, valid]);
+	const current = result?.slug === slug ? result : null;
+
+	return {
+		checkingSlug: open && valid && !current,
+		slugAvailable: valid ? (current?.available ?? null) : slug ? false : null,
+		slugError: slug && !valid ? "Use lowercase letters, numbers, and hyphens." : (current?.error ?? null),
+		resetAvailability: () => setResult(null),
+	};
 }

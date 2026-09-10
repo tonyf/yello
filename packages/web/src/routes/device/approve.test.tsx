@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
 		bindingMessage: null as string | null,
 		expiresAt: "2026-08-26T12:10:00.000Z",
 	};
+
 	return {
 		activate: vi.fn(),
 		approveCapabilities: vi.fn(),
@@ -55,10 +56,12 @@ vi.mock("@/lib/auth-client", () => ({
 
 vi.mock("@/lib/queries", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/queries")>();
+
 	return {
 		...actual,
 		usePendingAgentAuth: (agentId: string, userCode: string) => {
 			mocks.pendingArgs(agentId, userCode);
+
 			return mocks.pending;
 		},
 		useApproveAgentCapabilities: () => ({ mutateAsync: mocks.approveCapabilities, isPending: false }),
@@ -194,6 +197,7 @@ describe("DeviceApprovePage", () => {
 		mocks.pendingData.status = "active";
 		mocks.pendingData.capabilities = ["profile:publish"];
 		mocks.approveCapabilities.mockResolvedValue({ status: "approved" });
+
 		try {
 			render(<DeviceApprovePage />);
 			expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();

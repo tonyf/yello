@@ -21,6 +21,7 @@ describe("ConnectionPolicySummary", () => {
 			(typeof PII_CATEGORIES)[number],
 			PiiMode
 		>;
+
 		const { rerender } = render(<ConnectionPolicySummary policy={policy(DEFAULT_PII_MODES)} />);
 
 		expect(screen.getByText("Default policy")).toBeInTheDocument();

@@ -5,6 +5,7 @@ import { Wordmark } from "@/components/wordmark";
 
 export function NotFoundPage() {
 	"use memo";
+
 	return (
 		<section className="lost-page" aria-labelledby="lost-title">
 			<title>Page not found · Yello</title>

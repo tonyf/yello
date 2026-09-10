@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 const MemoizedDithering = React.memo(Dithering);
 
 type DitheringProps = React.ComponentProps<typeof Dithering>;
+
 type DitheringIcon = React.ComponentType<SVGProps<SVGSVGElement>>;
 
 export interface HeroDitheringTechItem {
@@ -106,6 +107,7 @@ const defaultDesktopShaderProps: Partial<DitheringProps> = {
 	height: 720,
 	colorBack: "#000000",
 	colorFront: "#00b3ff",
+	// oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- shape is the shader library option, not an application symbol name.
 	shape: "swirl",
 	type: "4x4",
 	size: 2,
@@ -116,6 +118,7 @@ const defaultDesktopShaderProps: Partial<DitheringProps> = {
 const defaultMobileShaderProps: Partial<DitheringProps> = {
 	colorBack: "#00000000",
 	colorFront: "#00b3ff",
+	// oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- shape is the shader library option, not an application symbol name.
 	shape: "swirl",
 	size: 2,
 	speed: 0.85,
@@ -157,9 +160,11 @@ const HeroDitheringContext = React.createContext<HeroDitheringContextValue | und
 
 function useHeroDitheringContext() {
 	const context = React.useContext(HeroDitheringContext);
+
 	if (!context) {
 		throw new Error("HeroDithering components must be used within HeroDitheringRoot");
 	}
+
 	return context;
 }
 
@@ -209,8 +214,8 @@ export const HeroDitheringRoot = React.forwardRef<HTMLElement, HeroDitheringRoot
 				...defaultMobileShaderProps,
 				...mobileShaderProps,
 				style: {
-					...(defaultMobileShaderProps.style as React.CSSProperties),
-					...(mobileShaderProps?.style as React.CSSProperties | undefined),
+					...defaultMobileShaderProps.style,
+					...mobileShaderProps?.style,
 				},
 			}),
 			[mobileShaderProps],
@@ -262,6 +267,7 @@ export const HeroDitheringRoot = React.forwardRef<HTMLElement, HeroDitheringRoot
 		);
 	},
 );
+
 HeroDitheringRoot.displayName = "HeroDitheringRoot";
 
 export function HeroDitheringContainer({ className, ...props }: React.ComponentPropsWithoutRef<"div">) {
@@ -437,6 +443,7 @@ export function HeroDitheringBadges({
 		>
 			{resolvedTechStack.map((tech, index) => {
 				const Icon = tech.icon;
+
 				const defaultBadge = (
 					<Badge
 						className={cn(
@@ -472,6 +479,7 @@ export function HeroDitheringVisual({
 	...props
 }: HeroDitheringVisualProps) {
 	const context = useHeroDitheringContext();
+
 	const resolvedDesktopShaderProps = {
 		...context.mergedDesktopShaderProps,
 		...desktopShaderProps,
@@ -498,12 +506,13 @@ export function HeroDitheringVisual({
 
 export function HeroDitheringMobileVisual({ className, mobileShaderProps, ...props }: HeroDitheringMobileVisualProps) {
 	const context = useHeroDitheringContext();
+
 	const resolvedMobileShaderProps = {
 		...context.mergedMobileShaderProps,
 		...mobileShaderProps,
 		style: {
-			...(context.mergedMobileShaderProps.style as React.CSSProperties),
-			...(mobileShaderProps?.style as React.CSSProperties | undefined),
+			...context.mergedMobileShaderProps.style,
+			...mobileShaderProps?.style,
 		},
 	};
 

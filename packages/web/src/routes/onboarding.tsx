@@ -1,6 +1,7 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
+import { z } from "zod";
 import { CLISetup } from "@/components/auth/cli-setup";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,17 +15,21 @@ import { generateUsername, usernameFromName } from "@/lib/auth/generate-username
 import { needsProfile, profileDestination, profileNextURL } from "@/lib/auth/profile-onboarding";
 
 export const Route = createFileRoute("/onboarding")({
-	validateSearch: (search: Record<string, unknown>) => ({
-		redirectTo: typeof search.redirectTo === "string" ? search.redirectTo : undefined,
+	validateSearch: (search) => ({
+		redirectTo: z.string().optional().catch(undefined).parse(search.redirectTo),
 		step: search.step === "cli" ? ("cli" as const) : undefined,
 	}),
 	beforeLoad: async ({ search, location }) => {
 		const session = await authClient.getSession();
+
 		if (!session.data) {
 			throw redirect({ href: `/auth/redirect?redirectTo=${encodeURIComponent(location.href)}` });
 		}
+
 		const destination = profileDestination(search.redirectTo, window.location.origin);
+
 		if (!needsProfile(session.data.user) && search.step !== "cli") throw redirect({ href: destination });
+
 		return { user: session.data.user, destination };
 	},
 	component: OnboardingPage,
@@ -33,6 +38,7 @@ export const Route = createFileRoute("/onboarding")({
 function OnboardingPage() {
 	const { user, destination } = Route.useRouteContext();
 	const { step } = Route.useSearch();
+
 	if (step === "cli" && !needsProfile(user)) {
 		return (
 			<main className="workspace-auth flex min-h-svh w-full items-center justify-center p-6 md:p-10">
@@ -43,6 +49,7 @@ function OnboardingPage() {
 			</main>
 		);
 	}
+
 	return <ProfileOnboarding user={user} destination={destination} />;
 }
 
@@ -65,26 +72,36 @@ export function ProfileOnboarding({
 
 	async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+
 		if (submitting.current) return;
 		const displayName = name.trim();
 		const handle = username.trim().toLowerCase();
+
 		if (!displayName) {
 			setError("Enter your name.");
+
 			return;
 		}
+
 		if (!/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(handle)) {
 			setError("Use 3–32 letters, numbers, or hyphens. Start and end with a letter or number.");
+
 			return;
 		}
+
 		submitting.current = true;
 		setPending(true);
 		setError("");
+
 		try {
 			const result = await authClient.updateUser({ name: displayName, username: handle });
+
 			if (result.error) {
 				setError(result.error.message ?? "Couldn't save your profile. Please try again.");
+
 				return;
 			}
+
 			await invalidateSessionQuery();
 			// Keep the CLI step in the URL so it survives refreshes.
 			window.location.replace(profileNextURL(destination, window.location.origin));

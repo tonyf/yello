@@ -5,6 +5,7 @@ import { DeviceAuthorizePage } from "@/routes/device/authorize";
 
 const mocks = vi.hoisted(() => {
 	const device = Object.assign(vi.fn(), { approve: vi.fn(), deny: vi.fn() });
+
 	return {
 		device,
 		search: { user_code: "HUMN-CODE" as string | undefined },

@@ -30,6 +30,7 @@ function renderWithReveals(ui: ReactElement, value: TestChatRevealsContextValue)
 }
 
 const GRANT_ID = "0b0e6f0a-6a52-4a3f-9df0-64a5b9f7f0d3";
+
 const UNKNOWN_GRANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
 describe("parseRedactedSegments", () => {

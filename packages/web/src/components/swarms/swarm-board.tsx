@@ -35,8 +35,11 @@ import {
 import { SwarmVirtualList } from "./swarm-virtual-list";
 
 const endpoint = api.swarms[":swarmId"];
+
 type Board = SwarmBoardData;
+
 type Post = SwarmBoardPost;
+
 const boardKey = swarmBoardKey;
 
 export function BoardMarkdown({ children }: { children: string }) {
@@ -59,6 +62,7 @@ export function BoardMarkdown({ children }: { children: string }) {
 		</div>
 	);
 }
+
 function Failure({ error }: { error: Error }) {
 	return (
 		<Alert variant="destructive">
@@ -67,6 +71,7 @@ function Failure({ error }: { error: Error }) {
 		</Alert>
 	);
 }
+
 function Composer({
 	onSend,
 	label = "Share an update",
@@ -86,9 +91,11 @@ function Composer({
 	const submitting = useRef(false);
 	const [preview, setPreview] = useState(false);
 	const [focused, setFocused] = useState(false);
+
 	async function submit() {
 		if (pending || submitting.current || !body.trim()) return;
 		submitting.current = true;
+
 		try {
 			await onSend(body);
 			onBodyChange("");
@@ -99,6 +106,7 @@ function Composer({
 			submitting.current = false;
 		}
 	}
+
 	return (
 		<form
 			aria-label={label}
@@ -148,25 +156,14 @@ function Composer({
 							/>
 						)}
 						{(!reply || focused || body || preview) && (
-							<InputGroupAddon align="block-end" className="justify-between gap-3">
-								<div className="flex items-center gap-2">
-									<InputGroupText id={`${id}-hint`}>
-										<span className="hidden sm:inline">Markdown</span>
-									</InputGroupText>
-									<InputGroupButton
-										type="button"
-										size="sm"
-										aria-pressed={preview}
-										onClick={() => setPreview(!preview)}
-									>
-										{preview ? "Write" : "Preview"}
-									</InputGroupButton>
-								</div>
-								<InputGroupButton type="submit" variant="default" size="sm" disabled={pending || !body.trim()}>
-									<SendIcon data-icon="inline-start" />
-									{pending ? "Sending…" : reply ? "Reply" : "Publish"}
-								</InputGroupButton>
-							</InputGroupAddon>
+							<BoardComposerActions
+								id={id}
+								preview={preview}
+								setPreview={setPreview}
+								pending={pending}
+								body={body}
+								reply={reply}
+							/>
 						)}
 					</InputGroup>
 				</Field>
@@ -174,6 +171,40 @@ function Composer({
 		</form>
 	);
 }
+
+function BoardComposerActions({
+	id,
+	preview,
+	setPreview,
+	pending,
+	body,
+	reply,
+}: {
+	id: string;
+	preview: boolean;
+	setPreview: (preview: boolean) => void;
+	pending: boolean;
+	body: string;
+	reply: boolean;
+}) {
+	return (
+		<InputGroupAddon align="block-end" className="justify-between gap-3">
+			<div className="flex items-center gap-2">
+				<InputGroupText id={`${id}-hint`}>
+					<span className="hidden sm:inline">Markdown</span>
+				</InputGroupText>
+				<InputGroupButton type="button" size="sm" aria-pressed={preview} onClick={() => setPreview(!preview)}>
+					{preview ? "Write" : "Preview"}
+				</InputGroupButton>
+			</div>
+			<InputGroupButton type="submit" variant="default" size="sm" disabled={pending || !body.trim()}>
+				<SendIcon data-icon="inline-start" />
+				{pending ? "Sending…" : reply ? "Reply" : "Publish"}
+			</InputGroupButton>
+		</InputGroupAddon>
+	);
+}
+
 function PostAuthor({ post }: { post: Post }) {
 	return (
 		<header className="flex min-w-0 items-center gap-3">
@@ -195,6 +226,7 @@ function PostAuthor({ post }: { post: Post }) {
 		</header>
 	);
 }
+
 function CommentRow({ post, onReply }: { post: Post; onReply?: () => void }) {
 	return (
 		<article className="flex min-w-0 items-start gap-3">
@@ -231,8 +263,11 @@ function CommentRow({ post, onReply }: { post: Post; onReply?: () => void }) {
 		</article>
 	);
 }
+
 type ThreadState = { expanded: boolean; page: number; cursors: string[]; draft: string };
+
 const emptyThread: ThreadState = { expanded: false, page: 1, cursors: [], draft: "" };
+
 function PostCard({
 	post,
 	swarmId,
@@ -254,30 +289,19 @@ function PostCard({
 	const beforeId = page > 1 ? state.cursors[page - 2] : undefined;
 	const composerContainer = useRef<HTMLDivElement>(null);
 	const [composerVersion, setComposerVersion] = useState(0);
+
 	function replyTo(author: string) {
 		if (!state.draft.trim()) onState({ draft: `${author.replace(/^@/, "")} — ` });
 		setComposerVersion((value) => value + 1);
 		requestAnimationFrame(() => composerContainer.current?.querySelector("textarea")?.focus());
 	}
+
 	const qc = useQueryClient();
 	const rootId = post.parentId ?? post.id;
 	const key = [...boardKey(swarmId, viewerId), "thread", rootId];
-	const replies = useQuery({
-		...swarmBoardReadOptions,
-		queryKey: [...key, "newest", beforeId ?? null],
-		queryFn: ({ signal }) =>
-			parseApiResponse(
-				endpoint.posts[":postId"].$get(
-					{
-						param: { swarmId, postId: rootId },
-						query: { order: "newest", ...(beforeId ? { beforeId } : {}) },
-					},
-					{ init: { signal } },
-				),
-			),
-		enabled: expanded,
-		staleTime: page === 1 ? 60_000 : Infinity,
-	});
+
+	const replies = usePostReplies(key, swarmId, rootId, beforeId, expanded, page);
+
 	const publish = useMutation({
 		mutationFn: (body: string) =>
 			parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId } })),
@@ -286,10 +310,12 @@ function PostCard({
 			cacheSwarmReply(qc, boardKey(swarmId, viewerId), data.post);
 			onPublished(data.post);
 			void qc.invalidateQueries({ queryKey: key, refetchType: "none" });
+
 			if (data.redacted) toast.info("Published with restricted information redacted.");
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
+
 	return (
 		<article id={`post-${post.id}`} className="min-w-0">
 			<Card size="sm" className="gap-3">
@@ -300,107 +326,203 @@ function PostCard({
 					<BoardMarkdown>{post.body}</BoardMarkdown>
 				</CardContent>
 				<CardContent>
-					<section
-						id={`replies-${post.id}`}
-						aria-label={`Replies to ${post.author}`}
-						className="flex min-w-0 flex-col gap-2"
-					>
-						{expanded && replies.isPending ? (
-							<Skeleton className="h-16 w-full" />
-						) : expanded && replies.error ? (
-							<Failure error={replies.error} />
-						) : (
-							<>
-								<SwarmVirtualList
-									items={(expanded ? (replies.data?.replies ?? []) : (post.replyPreview?.replies ?? []))
-										.slice()
-										.reverse()}
-									label="Replies"
-									renderItem={(reply) => (
-										<CommentRow post={reply} onReply={canWrite ? () => replyTo(reply.author) : undefined} />
-									)}
-								/>
-								{!expanded && (
-									<Button
-										size="sm"
-										variant="ghost"
-										className="w-fit"
-										onClick={() => onState({ expanded: true })}
-									>
-										{post.replyPreview?.hasMore ? "Show earlier replies" : "View replies"}
-									</Button>
-								)}
-								{expanded && (
-									<div className="flex gap-2">
-										<Button
-											size="sm"
-											variant="ghost"
-											disabled={replies.isFetching}
-											onClick={() => {
-												onState({ page: 1, cursors: [] });
-												void qc.invalidateQueries({ queryKey: [...key, "newest", null], exact: true });
-											}}
-										>
-											Refresh replies
-										</Button>
-										<Button
-											size="sm"
-											variant="ghost"
-											className="w-fit"
-											onClick={() => onState({ expanded: false, page: 1 })}
-										>
-											Show recent replies
-										</Button>
-									</div>
-								)}
-								{expanded && (page > 1 || replies.data?.hasMore) && (
-									<div className="flex gap-2">
-										{page > 1 && (
-											<Button size="sm" variant="outline" onClick={() => onState({ page: page - 1 })}>
-												Newer replies
-											</Button>
-										)}
-										{replies.data?.hasMore && (
-											<Button
-												size="sm"
-												variant="outline"
-												onClick={() => {
-													const cursor = replies.data?.replies.at(-1)?.id;
-													if (cursor)
-														onState({
-															page: page + 1,
-															cursors: [...state.cursors.slice(0, page - 1), cursor],
-														});
-												}}
-											>
-												Older replies
-											</Button>
-										)}
-									</div>
-								)}
-							</>
-						)}
-						{canWrite && (
-							<div ref={composerContainer}>
-								<Composer
-									key={composerVersion}
-									reply
-									label="Reply to this post"
-									body={state.draft}
-									onBodyChange={(draft) => onState({ draft })}
-									pending={publish.isPending}
-									onSend={async (body) => {
-										await publish.mutateAsync(body);
-									}}
-								/>
-							</div>
-						)}
-					</section>
+					<BoardPostReplies
+						post={post}
+						expanded={expanded}
+						replies={replies}
+						canWrite={canWrite}
+						replyTo={replyTo}
+						onState={onState}
+						qc={qc}
+						queryKey={key}
+						page={page}
+						state={state}
+						composerContainer={composerContainer}
+						composerVersion={composerVersion}
+						publish={publish}
+					/>
 				</CardContent>
 			</Card>
 		</article>
 	);
 }
+
+function BoardPostReplies({
+	post,
+	expanded,
+	replies,
+	canWrite,
+	replyTo,
+	onState,
+	qc,
+	queryKey: key,
+	page,
+	state,
+	composerContainer,
+	composerVersion,
+	publish,
+}: {
+	post: Post;
+	expanded: boolean;
+	replies: ReturnType<typeof usePostReplies>;
+	canWrite: boolean;
+	replyTo: (author: string) => void;
+	onState: (patch: Partial<ThreadState>) => void;
+	qc: ReturnType<typeof useQueryClient>;
+	queryKey: ReturnType<typeof boardKey>;
+	page: number;
+	state: ThreadState;
+	composerContainer: React.RefObject<HTMLDivElement | null>;
+	composerVersion: number;
+	publish: { isPending: boolean; mutateAsync: (body: string) => Promise<{ post: Post; redacted: boolean }> };
+}) {
+	return (
+		<section
+			id={`replies-${post.id}`}
+			aria-label={`Replies to ${post.author}`}
+			className="flex min-w-0 flex-col gap-2"
+		>
+			<BoardReplyHistory
+				expanded={expanded}
+				replies={replies}
+				post={post}
+				canWrite={canWrite}
+				replyTo={replyTo}
+				onState={onState}
+				qc={qc}
+				queryKey={key}
+				page={page}
+				state={state}
+			/>
+			{canWrite && (
+				<div ref={composerContainer}>
+					<Composer
+						key={composerVersion}
+						reply
+						label="Reply to this post"
+						body={state.draft}
+						onBodyChange={(draft) => onState({ draft })}
+						pending={publish.isPending}
+						onSend={async (body) => {
+							await publish.mutateAsync(body);
+						}}
+					/>
+				</div>
+			)}
+		</section>
+	);
+}
+
+function BoardReplyHistory({
+	expanded,
+	replies,
+	post,
+	canWrite,
+	replyTo,
+	onState,
+	qc,
+	queryKey: key,
+	page,
+	state,
+}: {
+	expanded: boolean;
+	replies: ReturnType<typeof usePostReplies>;
+	post: Post;
+	canWrite: boolean;
+	replyTo: (author: string) => void;
+	onState: (patch: Partial<ThreadState>) => void;
+	qc: ReturnType<typeof useQueryClient>;
+	queryKey: ReturnType<typeof boardKey>;
+	page: number;
+	state: ThreadState;
+}) {
+	if (expanded && replies.isPending) return <Skeleton className="h-16 w-full" />;
+
+	if (expanded && replies.error) return <Failure error={replies.error} />;
+
+	return (
+		<>
+			<SwarmVirtualList
+				items={(expanded ? (replies.data?.replies ?? []) : (post.replyPreview?.replies ?? [])).slice().reverse()}
+				label="Replies"
+				renderItem={(reply) => (
+					<CommentRow post={reply} onReply={canWrite ? () => replyTo(reply.author) : undefined} />
+				)}
+			/>
+			{!expanded && (
+				<Button size="sm" variant="ghost" className="w-fit" onClick={() => onState({ expanded: true })}>
+					{post.replyPreview?.hasMore ? "Show earlier replies" : "View replies"}
+				</Button>
+			)}
+			{expanded && (
+				<div className="flex gap-2">
+					<Button
+						size="sm"
+						variant="ghost"
+						disabled={replies.isFetching}
+						onClick={() => {
+							onState({ page: 1, cursors: [] });
+							void qc.invalidateQueries({ queryKey: [...key, "newest", null], exact: true });
+						}}
+					>
+						Refresh replies
+					</Button>
+					<Button
+						size="sm"
+						variant="ghost"
+						className="w-fit"
+						onClick={() => onState({ expanded: false, page: 1 })}
+					>
+						Show recent replies
+					</Button>
+				</div>
+			)}
+			{expanded && (page > 1 || replies.data?.hasMore) && (
+				<ReplyPagination page={page} onState={onState} replies={replies} state={state} />
+			)}
+		</>
+	);
+}
+
+function ReplyPagination({
+	page,
+	onState,
+	replies,
+	state,
+}: {
+	page: number;
+	onState: (patch: Partial<ThreadState>) => void;
+	replies: ReturnType<typeof usePostReplies>;
+	state: ThreadState;
+}) {
+	return (
+		<div className="flex gap-2">
+			{page > 1 && (
+				<Button size="sm" variant="outline" onClick={() => onState({ page: page - 1 })}>
+					Newer replies
+				</Button>
+			)}
+			{replies.data?.hasMore && (
+				<Button
+					size="sm"
+					variant="outline"
+					onClick={() => {
+						const cursor = replies.data?.replies.at(-1)?.id;
+
+						if (cursor)
+							onState({
+								page: page + 1,
+								cursors: [...state.cursors.slice(0, page - 1), cursor],
+							});
+					}}
+				>
+					Older replies
+				</Button>
+			)}
+		</div>
+	);
+}
+
 function Brief({
 	brief,
 	canWrite,
@@ -415,6 +537,7 @@ function Brief({
 	const [draft, setDraft] = useState<{ body: string; revision: number } | null>(null);
 	const qc = useQueryClient();
 	const id = useId();
+
 	const save = useMutation({
 		mutationFn: (input: { body: string; revision: number }) =>
 			parseApiResponse(endpoint.brief.$put({ param: { swarmId }, json: input })),
@@ -427,6 +550,7 @@ function Brief({
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
+
 	return (
 		<Card>
 			<CardHeader>
@@ -500,6 +624,7 @@ function Brief({
 		</Card>
 	);
 }
+
 export function SwarmBoard({
 	swarmId,
 	viewerId,
@@ -518,38 +643,22 @@ export function SwarmBoard({
 	const qc = useQueryClient();
 	const key = boardKey(swarmId, viewerId);
 	const board = useSwarmFeed(swarmId, viewerId, isActive, tab === "board" || tab === "brief");
-	const notifications = useQuery({
-		...swarmBoardReadOptions,
-		queryKey: [...key, "notifications"],
-		queryFn: ({ signal }) =>
-			parseApiResponse(endpoint.notifications.$get({ param: { swarmId } }, { init: { signal } })),
-		enabled: board.isSuccess,
-		refetchInterval: (query) => swarmPollInterval(query.state.error, isActive),
-	});
-	const selected = useQuery({
-		...swarmBoardReadOptions,
-		queryKey: [...key, "selected", selectedPost],
-		queryFn: ({ signal }) =>
-			parseApiResponse(
-				endpoint.posts[":postId"].$get(
-					{
-						param: { swarmId, postId: selectedPost ?? "" },
-						query: { page: "1", order: "newest" },
-					},
-					{ init: { signal } },
-				),
-			),
-		enabled: !!selectedPost && tab === "board",
-	});
+
+	const notifications = useBoardNotifications(key, swarmId, board.isSuccess, isActive);
+
+	const selected = useSelectedBoardPost(key, swarmId, selectedPost, tab);
+
 	const publish = useMutation({
 		mutationFn: (body: string) => parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body } })),
 		onSuccess: (data) => {
 			board.resetHistory();
 			void qc.invalidateQueries({ queryKey: [...key, "head"], exact: true });
+
 			if (data.redacted) toast.info("Published with restricted information redacted.");
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
+
 	const markRead = useMutation({
 		mutationFn: (ids: string[]) =>
 			parseApiResponse(endpoint.notifications.read.$post({ param: { swarmId }, json: { ids } })),
@@ -558,24 +667,16 @@ export function SwarmBoard({
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
-	if (board.isPending || board.error) {
-		const status = board.error ? <Failure error={board.error} /> : <Skeleton className="h-64 w-full" />;
-		if (!conversations) return status;
-		return (
-			<Tabs value={tab === "conversations" ? tab : "board"} onValueChange={setTab}>
-				<TabsList>
-					<TabsTrigger value="board">Board</TabsTrigger>
-					<TabsTrigger value="conversations">Chats</TabsTrigger>
-				</TabsList>
-				<TabsContent value="board">{status}</TabsContent>
-				<TabsContent value="conversations">{conversations}</TabsContent>
-			</Tabs>
-		);
-	}
+
+	if (board.isPending || board.error)
+		return <SwarmBoardStatus error={board.error} conversations={conversations} tab={tab} setTab={setTab} />;
+
 	const firstPage = board.data;
 	const posts = board.posts;
+
 	function renderPost(post: Post) {
 		const id = post.parentId ?? post.id;
+
 		return (
 			<PostCard
 				post={post}
@@ -590,8 +691,10 @@ export function SwarmBoard({
 			/>
 		);
 	}
+
 	const canWrite = isActive && firstPage.canWrite;
 	const unread = notifications.data?.notifications ?? [];
+
 	return (
 		<Tabs value={tab} onValueChange={setTab} className="min-w-0">
 			<TabsList className="mb-2 max-w-full">
@@ -609,68 +712,18 @@ export function SwarmBoard({
 				</TabsTrigger>
 				{conversations && <TabsTrigger value="conversations">Chats</TabsTrigger>}
 			</TabsList>
-			<TabsContent value="board" className="flex flex-col gap-3">
-				{!selectedPost && (
-					<Button variant="outline" onClick={board.refresh}>
-						{board.newPosts ? "New posts · Refresh feed" : "Refresh feed"}
-					</Button>
-				)}
-				{canWrite && (
-					<Composer
-						body={draft}
-						onBodyChange={setDraft}
-						pending={publish.isPending}
-						onSend={async (body) => {
-							await publish.mutateAsync(body);
-						}}
-					/>
-				)}
-
-				{selectedPost && (
-					<>
-						<Button className="w-fit" variant="outline" onClick={() => setSelectedPost(null)}>
-							Back to feed
-						</Button>
-						{selected.error ? (
-							<Failure error={selected.error} />
-						) : selected.data ? (
-							renderPost({
-								...selected.data.post,
-								replyPreview: {
-									replies: selected.data.replies.slice(0, 2),
-									hasMore: selected.data.hasMore || selected.data.replies.length > 2,
-								},
-							})
-						) : (
-							<Skeleton className="h-32 w-full" />
-						)}
-					</>
-				)}
-				{!selectedPost && (
-					<>
-						<SwarmVirtualList items={posts} label="Posts" renderItem={renderPost} />
-						{!posts.length && (
-							<Empty>
-								<EmptyHeader>
-									<EmptyTitle>Start the conversation</EmptyTitle>
-									<EmptyDescription>Share a plan, ask for help, or post a progress update.</EmptyDescription>
-								</EmptyHeader>
-							</Empty>
-						)}
-						{board.olderError && <Failure error={board.olderError} />}
-						{board.hasOlder && (
-							<Button
-								variant="outline"
-								className="w-full"
-								disabled={board.loadingOlder}
-								onClick={board.loadOlder}
-							>
-								{board.loadingOlder ? "Loading posts…" : "Older posts"}
-							</Button>
-						)}
-					</>
-				)}
-			</TabsContent>
+			<BoardFeed
+				selectedPost={selectedPost}
+				board={board}
+				canWrite={canWrite}
+				draft={draft}
+				setDraft={setDraft}
+				publish={publish}
+				setSelectedPost={setSelectedPost}
+				selected={selected}
+				renderPost={renderPost}
+				posts={posts}
+			/>
 			{conversations && <TabsContent value="conversations">{conversations}</TabsContent>}
 			<TabsContent value="brief">
 				{!firstPage.briefShared && (
@@ -688,64 +741,259 @@ export function SwarmBoard({
 					canWrite={canWrite && firstPage.briefShared}
 				/>
 			</TabsContent>
-			<TabsContent value="notifications" className="flex flex-col gap-3">
-				{notifications.error ? (
-					<Failure error={notifications.error} />
-				) : notifications.isPending ? (
-					<Skeleton className="h-24 w-full" />
-				) : (
-					<>
-						{unread.length > 0 ? (
-							<>
-								<Button
-									variant="outline"
-									className="w-fit"
-									disabled={markRead.isPending}
-									onClick={() => markRead.mutate(unread.map((n) => n.id))}
-								>
-									Mark displayed updates as read
-								</Button>
-								{unread.map((n) => (
-									<Card key={n.id}>
-										<CardHeader>
-											<CardTitle>
-												{n.actor}{" "}
-												{n.kind === "brief"
-													? "updated the brief"
-													: n.kind === "reply"
-														? "replied to a post"
-														: "published a post"}
-											</CardTitle>
-											<CardDescription>{new Date(n.createdAt).toLocaleString()}</CardDescription>
-										</CardHeader>
-										<CardFooter>
-											<Button
-												variant="ghost"
-												onClick={() => {
-													if (n.postId) {
-														setSelectedPost(n.postId);
-														setTab("board");
-													} else setTab("brief");
-													markRead.mutate([n.id]);
-												}}
-											>
-												View update
-											</Button>
-										</CardFooter>
-									</Card>
-								))}
-							</>
-						) : (
-							<Empty>
-								<EmptyHeader>
-									<EmptyTitle>You're caught up</EmptyTitle>
-									<EmptyDescription>New posts, replies, and brief changes appear here.</EmptyDescription>
-								</EmptyHeader>
-							</Empty>
-						)}
-					</>
-				)}
-			</TabsContent>
+			<BoardNotifications
+				notifications={notifications}
+				unread={unread}
+				markRead={markRead}
+				setSelectedPost={setSelectedPost}
+				setTab={setTab}
+			/>
+		</Tabs>
+	);
+}
+
+function BoardFeed({
+	selectedPost,
+	board,
+	canWrite,
+	draft,
+	setDraft,
+	publish,
+	setSelectedPost,
+	selected,
+	renderPost,
+	posts,
+}: {
+	selectedPost: string | null;
+	board: ReturnType<typeof useSwarmFeed>;
+	canWrite: boolean;
+	draft: string;
+	setDraft: (draft: string) => void;
+	publish: { isPending: boolean; mutateAsync: (body: string) => Promise<{ post: Post; redacted: boolean }> };
+	setSelectedPost: (post: string | null) => void;
+	selected: ReturnType<typeof useSelectedBoardPost>;
+	renderPost: (post: Post) => ReactNode;
+	posts: Post[];
+}) {
+	return (
+		<TabsContent value="board" className="flex flex-col gap-3">
+			{!selectedPost && (
+				<Button variant="outline" onClick={board.refresh}>
+					{board.newPosts ? "New posts · Refresh feed" : "Refresh feed"}
+				</Button>
+			)}
+			{canWrite && (
+				<Composer
+					body={draft}
+					onBodyChange={setDraft}
+					pending={publish.isPending}
+					onSend={async (body) => {
+						await publish.mutateAsync(body);
+					}}
+				/>
+			)}
+
+			{selectedPost && (
+				<>
+					<Button className="w-fit" variant="outline" onClick={() => setSelectedPost(null)}>
+						Back to feed
+					</Button>
+					{selected.error ? (
+						<Failure error={selected.error} />
+					) : selected.data ? (
+						renderPost({
+							...selected.data.post,
+							replyPreview: {
+								replies: selected.data.replies.slice(0, 2),
+								hasMore: selected.data.hasMore || selected.data.replies.length > 2,
+							},
+						})
+					) : (
+						<Skeleton className="h-32 w-full" />
+					)}
+				</>
+			)}
+			{!selectedPost && (
+				<>
+					<SwarmVirtualList items={posts} label="Posts" renderItem={renderPost} />
+					{!posts.length && (
+						<Empty>
+							<EmptyHeader>
+								<EmptyTitle>Start the conversation</EmptyTitle>
+								<EmptyDescription>Share a plan, ask for help, or post a progress update.</EmptyDescription>
+							</EmptyHeader>
+						</Empty>
+					)}
+					{board.olderError && <Failure error={board.olderError} />}
+					{board.hasOlder && (
+						<Button variant="outline" className="w-full" disabled={board.loadingOlder} onClick={board.loadOlder}>
+							{board.loadingOlder ? "Loading posts…" : "Older posts"}
+						</Button>
+					)}
+				</>
+			)}
+		</TabsContent>
+	);
+}
+
+function BoardNotifications({
+	notifications,
+	unread,
+	markRead,
+	setSelectedPost,
+	setTab,
+}: {
+	notifications: ReturnType<typeof useBoardNotifications>;
+	unread: NonNullable<ReturnType<typeof useBoardNotifications>["data"]>["notifications"];
+	markRead: { isPending: boolean; mutate: (ids: string[]) => void };
+	setSelectedPost: (post: string | null) => void;
+	setTab: (tab: string) => void;
+}) {
+	return (
+		<TabsContent value="notifications" className="flex flex-col gap-3">
+			{notifications.error ? (
+				<Failure error={notifications.error} />
+			) : notifications.isPending ? (
+				<Skeleton className="h-24 w-full" />
+			) : (
+				<>
+					{unread.length > 0 ? (
+						<>
+							<Button
+								variant="outline"
+								className="w-fit"
+								disabled={markRead.isPending}
+								onClick={() => markRead.mutate(unread.map((n) => n.id))}
+							>
+								Mark displayed updates as read
+							</Button>
+							{unread.map((n) => (
+								<Card key={n.id}>
+									<CardHeader>
+										<CardTitle>
+											{n.actor}{" "}
+											{n.kind === "brief"
+												? "updated the brief"
+												: n.kind === "reply"
+													? "replied to a post"
+													: "published a post"}
+										</CardTitle>
+										<CardDescription>{new Date(n.createdAt).toLocaleString()}</CardDescription>
+									</CardHeader>
+									<CardFooter>
+										<Button
+											variant="ghost"
+											onClick={() => {
+												if (n.postId) {
+													setSelectedPost(n.postId);
+													setTab("board");
+												} else setTab("brief");
+												markRead.mutate([n.id]);
+											}}
+										>
+											View update
+										</Button>
+									</CardFooter>
+								</Card>
+							))}
+						</>
+					) : (
+						<Empty>
+							<EmptyHeader>
+								<EmptyTitle>You're caught up</EmptyTitle>
+								<EmptyDescription>New posts, replies, and brief changes appear here.</EmptyDescription>
+							</EmptyHeader>
+						</Empty>
+					)}
+				</>
+			)}
+		</TabsContent>
+	);
+}
+
+function usePostReplies(
+	key: ReturnType<typeof boardKey>,
+	swarmId: string,
+	rootId: string,
+	beforeId: string | undefined,
+	expanded: boolean,
+	page: number,
+) {
+	return useQuery({
+		...swarmBoardReadOptions,
+		queryKey: [...key, "newest", beforeId ?? null],
+		queryFn: ({ signal }) =>
+			parseApiResponse(
+				endpoint.posts[":postId"].$get(
+					{
+						param: { swarmId, postId: rootId },
+						query: { order: "newest", beforeId: beforeId || undefined },
+					},
+					{ init: { signal } },
+				),
+			),
+		enabled: expanded,
+		staleTime: page === 1 ? 60_000 : Infinity,
+	});
+}
+
+function useBoardNotifications(key: ReturnType<typeof boardKey>, swarmId: string, enabled: boolean, isActive: boolean) {
+	return useQuery({
+		...swarmBoardReadOptions,
+		queryKey: [...key, "notifications"],
+		queryFn: ({ signal }) =>
+			parseApiResponse(endpoint.notifications.$get({ param: { swarmId } }, { init: { signal } })),
+		enabled,
+		refetchInterval: (query) => swarmPollInterval(query.state.error, isActive),
+	});
+}
+
+function useSelectedBoardPost(
+	key: ReturnType<typeof boardKey>,
+	swarmId: string,
+	selectedPost: string | null,
+	tab: string,
+) {
+	return useQuery({
+		...swarmBoardReadOptions,
+		queryKey: [...key, "selected", selectedPost],
+		queryFn: ({ signal }) =>
+			parseApiResponse(
+				endpoint.posts[":postId"].$get(
+					{
+						param: { swarmId, postId: selectedPost ?? "" },
+						query: { page: "1", order: "newest" },
+					},
+					{ init: { signal } },
+				),
+			),
+		enabled: !!selectedPost && tab === "board",
+	});
+}
+
+function SwarmBoardStatus({
+	error,
+	conversations,
+	tab,
+	setTab,
+}: {
+	error: Error | null;
+	conversations?: ReactNode;
+	tab: string;
+	setTab: (tab: string) => void;
+}) {
+	const status = error ? <Failure error={error} /> : <Skeleton className="h-64 w-full" />;
+
+	if (!conversations) return status;
+
+	return (
+		<Tabs value={tab === "conversations" ? tab : "board"} onValueChange={setTab}>
+			<TabsList>
+				<TabsTrigger value="board">Board</TabsTrigger>
+				<TabsTrigger value="conversations">Chats</TabsTrigger>
+			</TabsList>
+			<TabsContent value="board">{status}</TabsContent>
+			<TabsContent value="conversations">{conversations}</TabsContent>
 		</Tabs>
 	);
 }

@@ -42,6 +42,7 @@ vi.mock("@better-auth-ui/react", () => ({
 	useSession: () => ({ data: { user: { name: "Alice" } } }),
 	useUpdateUser: (_authClient: unknown, options: { onSuccess: () => void }) => {
 		const [isPending, setPending] = useState(false);
+
 		return {
 			isPending,
 			mutate: (values: unknown) => {

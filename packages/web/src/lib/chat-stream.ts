@@ -8,7 +8,9 @@ import {
 } from "@yellobook/server/directional-protocol";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
+
 export type ChatStreamStatus = "backfilling" | "live" | "reconnecting" | "error";
+
 export type ConversationMessage = {
 	type: "message";
 	id: string;
@@ -19,6 +21,7 @@ export type ConversationMessage = {
 	live: boolean;
 	acknowledged: boolean;
 };
+
 export type ChatStreamState = {
 	events: ConversationMessage[];
 	latestCursor: string | null;
@@ -28,12 +31,15 @@ export type ChatStreamState = {
 	isLoadingEarlier: boolean;
 	loadEarlier: () => void;
 };
+
 export function reconnectDelayMs(failures: number) {
 	return Math.min(30000, 1000 * 2 ** Math.max(0, failures - 1));
 }
+
 export function messageKey(entry: PositionedRecord) {
 	return `${entry.direction.streamId}:${entry.direction.generation}:${entry.position}`;
 }
+
 export function acknowledged(
 	entry: Pick<ConversationMessage, "streamId" | "generation" | "position">,
 	receipts: Receipt[],
@@ -45,18 +51,23 @@ export function acknowledged(
 			BigInt(r.nextPosition) > BigInt(entry.position),
 	);
 }
+
 export function mergeReceipt(receipts: Receipt[], receipt: Receipt): Receipt[] {
 	const sameSource = (current: Receipt) =>
 		current.authorAgentId === receipt.authorAgentId &&
 		current.peerStreamId === receipt.peerStreamId &&
 		current.peerGeneration === receipt.peerGeneration;
+
 	const current = receipts.find(sameSource);
+
 	if (current && BigInt(current.nextPosition) > BigInt(receipt.nextPosition)) return receipts;
+
 	return [...receipts.filter((value) => !sameSource(value)), receipt];
 }
 
 export function useChatMessages(chatId: string, enabled = true): ChatStreamState {
 	const loadEarlier = useRef<() => void>(() => {});
+
 	const [state, setState] = useState<Omit<ChatStreamState, "loadEarlier">>({
 		events: [],
 		latestCursor: null,
@@ -65,25 +76,34 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 		hasEarlier: false,
 		isLoadingEarlier: false,
 	});
+
 	useEffect(() => {
 		if (!enabled) return;
+
 		const controller = new AbortController(),
 			signal = controller.signal;
+
 		let events: ConversationMessage[] = [],
 			receipts: Receipt[] = [],
 			cursor: string | undefined;
+
 		let before: string | undefined;
+
 		let hasEarlier = false,
 			loadingEarlier = false;
+
 		const seen = new Set<string>();
+
 		const receive = (entry: PositionedRecord, live: boolean, prepend = false) => {
 			if (entry.record?.type === "chat.receipt") {
 				const receipt = entry.record;
 				receipts = mergeReceipt(receipts, receipt);
 				events = events.map((e) => ({ ...e, acknowledged: acknowledged(e, receipts) }));
 			}
+
 			if (entry.record?.type !== "chat.message" || seen.has(messageKey(entry))) return;
 			seen.add(messageKey(entry));
+
 			const message = {
 				type: "message" as const,
 				id: messageKey(entry),
@@ -94,9 +114,11 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 				live,
 				acknowledged: false,
 			};
+
 			const received = { ...message, acknowledged: acknowledged(message, receipts) };
 			events = prepend ? [received, ...events] : [...events, received];
 		};
+
 		const publish = (status: ChatStreamStatus) => {
 			if (!signal.aborted)
 				setState({
@@ -108,10 +130,13 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 					isLoadingEarlier: loadingEarlier,
 				});
 		};
+
 		const history = async (position: string) => {
 			let failures = 0;
+
 			for (;;) {
 				signal.throwIfAborted();
+
 				try {
 					return await parseApiResponse(
 						api.chats[":chatId"].messages.$get(
@@ -125,6 +150,7 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 				}
 			}
 		};
+
 		loadEarlier.current = () => {
 			if (!before || !hasEarlier || loadingEarlier || signal.aborted) return;
 			loadingEarlier = true;
@@ -132,6 +158,7 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 			void history(before)
 				.then((page) => {
 					if (signal.aborted) return;
+
 					for (const entry of [...page.data].reverse()) receive(entry, false, true);
 					before = page.cursor;
 					hasEarlier = page.hasMore;
@@ -140,6 +167,7 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 				})
 				.catch((error) => {
 					loadingEarlier = false;
+
 					if (!signal.aborted) {
 						controller.abort();
 						hasEarlier = false;
@@ -153,39 +181,51 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 					}
 				});
 		};
+
+		let failures = 0;
+
+		async function consumeStream() {
+			const response = await api.chats[":chatId"].messages.stream.$get(
+				{ param: { chatId }, query: { cursor } },
+				{ init: { signal, headers: { Accept: "text/event-stream" } } },
+			);
+
+			if (!response.ok) throw new ApiError("Chat stream unavailable", response.status);
+
+			for await (const event of directionalEvents(response, signal)) {
+				receive(event.entry, true);
+				cursor = event.cursor;
+				failures = 0;
+				publish("live");
+			}
+		}
+
 		publish("backfilling");
 		void (async () => {
 			try {
 				const page = await history("tail");
 				receipts = page.receipts.flatMap((r) => (r.receipt ? [r.receipt] : []));
+
 				for (const entry of page.data) receive(entry, false);
 				before = page.cursor;
 				hasEarlier = page.hasMore;
 				cursor = page.liveCursor;
 
-				let failures = 0;
 				while (!signal.aborted) {
 					try {
 						publish("live");
-						const response = await api.chats[":chatId"].messages.stream.$get(
-							{ param: { chatId }, query: { cursor } },
-							{ init: { signal, headers: { Accept: "text/event-stream" } } },
-						);
-						if (!response.ok) throw new ApiError("Chat stream unavailable", response.status);
-						for await (const event of directionalEvents(response, signal)) {
-							receive(event.entry, true);
-							cursor = event.cursor;
-							failures = 0;
-							publish("live");
-						}
+
+						await consumeStream();
 					} catch (error) {
 						if (signal.aborted) return;
+
 						if (!retryableChatError(error)) throw error;
 						failures++;
 						publish("reconnecting");
 						await pause(retryDelay(error, failures), signal);
 						continue;
 					}
+
 					await pause(reconnectDelayMs(Math.max(1, failures)), signal);
 				}
 			} catch (error) {
@@ -197,13 +237,16 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 					}));
 			}
 		})();
+
 		return () => {
 			controller.abort();
 			loadEarlier.current = () => {};
 		};
 	}, [chatId, enabled]);
+
 	return { ...state, loadEarlier: () => loadEarlier.current() };
 }
+
 export function chatTailQueryOptions(chatId: string) {
 	return {
 		queryKey: ["chats", "tail", chatId] as const,
@@ -211,18 +254,22 @@ export function chatTailQueryOptions(chatId: string) {
 			const page = await parseApiResponse(
 				api.chats[":chatId"].messages.$get({ param: { chatId }, query: { limit: "1" } }),
 			);
+
 			return { cursor: page.activityCursor };
 		},
 		staleTime: 60000,
 		refetchInterval: 60000,
 	};
 }
+
 export function cursorHasUnread(current: string, seen: string | null) {
 	try {
 		const tail = decodeConversationCursor(current),
 			old = seen ? decodeConversationCursor(seen) : null;
+
 		return tail.directions.some((d) => {
 			const previous = old?.directions.find((p) => p.streamId === d.streamId && p.generation === d.generation);
+
 			return BigInt(d.position) > BigInt(previous?.position ?? "0");
 		});
 	} catch {
@@ -230,24 +277,28 @@ export function cursorHasUnread(current: string, seen: string | null) {
 	}
 }
 
-export function retryableChatError(error: unknown): boolean {
+export function retryableChatError(cause: unknown): boolean {
 	return (
-		error instanceof TypeError ||
-		(error instanceof DirectionalStreamError && error.retryable) ||
-		(error instanceof ApiError && ([408, 425, 429].includes(error.status) || error.status >= 500))
+		cause instanceof TypeError ||
+		(cause instanceof DirectionalStreamError && cause.retryable) ||
+		(cause instanceof ApiError && ([408, 425, 429].includes(cause.status) || cause.status >= 500))
 	);
 }
-function retryDelay(error: unknown, failures: number) {
-	return Math.max(reconnectDelayMs(failures), error instanceof ApiError ? (error.retryAfterSeconds ?? 0) * 1000 : 0);
+
+function retryDelay(cause: unknown, failures: number) {
+	return Math.max(reconnectDelayMs(failures), cause instanceof ApiError ? (cause.retryAfterSeconds ?? 0) * 1000 : 0);
 }
+
 function pause(ms: number, signal: AbortSignal) {
 	return new Promise<void>((resolve) => {
 		if (signal.aborted) return resolve();
+
 		const done = () => {
 			clearTimeout(timer);
 			signal.removeEventListener("abort", done);
 			resolve();
 		};
+
 		const timer = setTimeout(done, ms);
 		signal.addEventListener("abort", done, { once: true });
 	});

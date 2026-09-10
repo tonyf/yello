@@ -36,12 +36,16 @@ export function NavUser({
 	async function handleSignOut() {
 		if (signingOut) return;
 		setSigningOut(true);
+
 		try {
 			const { error } = await authClient.signOut();
+
 			if (error) {
 				toast.error(error.message ?? "Could not log out. Check your connection and try again.");
+
 				return;
 			}
+
 			queryClient.clear();
 			await router.navigate({ to: "/sign-in" });
 		} catch {

@@ -40,6 +40,7 @@ export function AuthRedirect({ className }: AuthRedirectProps) {
 			!new URL(action.to, window.location.origin).pathname.startsWith("/onboarding")
 				? onboardingURL(action.to)
 				: action.to;
+
 		window.location.replace(target);
 	}, [basePaths.auth, isPending, session, viewPaths.auth.signIn]);
 

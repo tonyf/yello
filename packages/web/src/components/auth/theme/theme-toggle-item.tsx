@@ -30,17 +30,22 @@ export function ThemeToggleItem() {
 	const handleTabsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
 
-		const target = event.target as HTMLElement;
+		const target = event.target;
+
+		if (!(target instanceof HTMLElement)) return;
+
 		if (target.getAttribute("role") !== "tab") return;
 
 		const wrapper = target.closest<HTMLElement>('[role="menuitem"]');
 		const content = wrapper?.closest<HTMLElement>('[data-slot="dropdown-menu-content"]');
+
 		if (!wrapper || !content) return;
 
 		const items = Array.from(content.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
 		const currentIndex = items.indexOf(wrapper);
 		const nextIndex = event.key === "ArrowDown" ? currentIndex + 1 : currentIndex - 1;
 		const next = items[nextIndex];
+
 		if (!next) return;
 
 		event.preventDefault();

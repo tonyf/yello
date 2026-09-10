@@ -9,6 +9,7 @@ export function cropImageToAvatar(image: HTMLImageElement, crop: PixelCrop): Pro
 	canvas.width = AVATAR_OUTPUT_SIZE;
 	canvas.height = AVATAR_OUTPUT_SIZE;
 	const context = canvas.getContext("2d");
+
 	if (!context) throw new Error("Image editing is not supported in this browser");
 
 	context.imageSmoothingEnabled = true;

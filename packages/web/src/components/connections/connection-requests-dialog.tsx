@@ -36,9 +36,11 @@ export function ConnectionRequestsDialog({
 	const incoming = incomingQuery.data ?? [];
 	const outgoing = outgoingQuery.data ?? [];
 	const pendingIncoming = incoming.filter((request) => request.status === "pending");
+
 	const pendingOutgoing = outgoing.filter(
 		(request) => request.status === "pending" || request.status === "pending_send_approval",
 	);
+
 	const activeQuery = tab === "incoming" ? incomingQuery : outgoingQuery;
 
 	return (
@@ -79,13 +81,13 @@ export function ConnectionRequestsDialog({
 
 					<div className="scrollbar-subtle min-h-0 overflow-y-auto pt-5">
 						{activeQuery.isPending ? (
-							<div
+							<output
 								className="flex min-h-52 items-center justify-center"
-								role="status"
+
 								aria-label="Loading connection requests"
 							>
 								<Spinner />
-							</div>
+							</output>
 						) : activeQuery.isError ? (
 							<Alert variant="destructive">
 								<AlertTitle>Requests could not be loaded</AlertTitle>
@@ -158,9 +160,11 @@ function RequestList({
 	const pending = requests.filter((request) => request.status === "pending");
 	const awaitingSendApproval = requests.filter((request) => request.status === "pending_send_approval");
 	const active = [...awaitingSendApproval, ...pending];
+
 	const past = requests.filter(
 		(request) => request.status !== "pending" && request.status !== "pending_send_approval",
 	);
+
 	const visible = showPast ? requests : active;
 
 	if (visible.length === 0) {

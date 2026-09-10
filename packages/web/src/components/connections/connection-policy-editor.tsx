@@ -1,5 +1,6 @@
 import { DEFAULT_PII_MODES, type PiiCategory, type PiiMode, piiModesForCategory } from "@yellobook/server/pii";
 import { useState } from "react";
+import { z } from "zod";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -52,12 +53,13 @@ export function useConnectionPolicyEditor(initialPolicy: ConnectionPolicy = DEFA
 		setInstructions,
 		buildPolicy(): ConnectionPolicy {
 			const text = instructions.trim();
+
 			return {
 				version: 1,
 				rules: {
 					communication: {
 						pii: { modes },
-						...(text ? { instructions: { mode: "review" as const, text } } : {}),
+						instructions: text ? { mode: "review", text } : undefined,
 					},
 				},
 			};
@@ -100,7 +102,12 @@ function PolicyModeFields({
 							<Select
 								disabled={disabled}
 								value={mode}
-								onValueChange={(value) => onModesChange({ ...modes, [option.value]: value as PiiMode })}
+								onValueChange={(value) =>
+									onModesChange({
+										...modes,
+										[option.value]: z.enum(["allow", "ask", "deny", "redact"]).parse(value),
+									})
+								}
 							>
 								<SelectTrigger
 									aria-describedby={hintId}

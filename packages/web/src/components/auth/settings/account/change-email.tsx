@@ -2,6 +2,7 @@ import { getViewURL } from "@better-auth-ui/core";
 import { useAuth, useChangeEmail, useSession } from "@better-auth-ui/react";
 import { type SyntheticEvent, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
@@ -40,7 +41,7 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
 
 		const formData = new FormData(e.currentTarget);
 		changeEmail({
-			newEmail: formData.get("email") as string,
+			newEmail: z.string().parse(formData.get("email")),
 			callbackURL: getViewURL(baseURL, basePaths.settings, viewPaths.settings.account),
 		});
 	}
@@ -73,10 +74,12 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
 										}));
 									}}
 									onInvalid={(e) => {
+										const inputElement = e.currentTarget;
+
 										e.preventDefault();
 										setFieldErrors((prev) => ({
 											...prev,
-											email: (e.target as HTMLInputElement).validationMessage,
+											email: inputElement.validationMessage,
 										}));
 									}}
 									aria-invalid={!!fieldErrors.email}

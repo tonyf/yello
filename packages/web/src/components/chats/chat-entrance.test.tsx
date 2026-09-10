@@ -84,6 +84,7 @@ describe("useLiveMessageEntrance", () => {
 			({ status, latestSeqNum }: Props) => useLiveMessageEntrance(status, latestSeqNum),
 			{ initialProps: { status: "backfilling", latestSeqNum: 5 } as Props, wrapper: StrictMode },
 		);
+
 		expect(result.current(6)).toBeUndefined();
 
 		rerender({ status: "live", latestSeqNum: 5 });

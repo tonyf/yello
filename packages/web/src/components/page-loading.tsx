@@ -3,8 +3,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Keep the page identity visible while its collection loads. */
 export function PageLoading({ label }: { label: string }) {
 	"use memo";
+
 	return (
-		<div role="status" aria-label={label} className="flex min-h-80 flex-col gap-6 rounded-xl border bg-card p-6">
+		<output aria-label={label} className="flex min-h-80 flex-col gap-6 rounded-xl border bg-card p-6">
 			{[0, 1, 2].map((row) => (
 				<div key={row} aria-hidden="true" className="flex items-center gap-4">
 					<Skeleton className="size-9 shrink-0 rounded-full" />
@@ -14,6 +15,6 @@ export function PageLoading({ label }: { label: string }) {
 					</div>
 				</div>
 			))}
-		</div>
+		</output>
 	);
 }

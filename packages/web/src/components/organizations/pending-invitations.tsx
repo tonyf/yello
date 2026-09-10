@@ -1,6 +1,7 @@
 import { ClockIcon, CrownIcon, LoaderIcon, SendIcon, ShieldCheckIcon, ShieldIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -18,11 +19,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { authClient } from "@/lib/auth-client";
 
 export const ROLES = ["member", "admin", "owner"] as const;
+
 export type Role = (typeof ROLES)[number];
 
 export function organizationRoles(roles: string | undefined): Role[] {
 	if (!roles) return [];
 	const supportedRoles = new Set<string>(ROLES);
+
 	return roles
 		.split(",")
 		.map((role) => role.trim())
@@ -81,16 +84,19 @@ export function PendingInvitations({
 
 	async function handleResend(inv: PendingInvitation) {
 		setResendingId(inv.id);
+
 		const { error } = await authClient.organization.inviteMember({
 			email: inv.email,
-			role: inv.role as Role,
+			role: z.enum(["owner", "admin", "member"]).parse(inv.role),
 			organizationId,
 			resend: true,
 		});
+
 		setResendingId(null);
 
 		if (error) {
 			toast.error(error.message ?? "Failed to resend invitation");
+
 			return;
 		}
 
@@ -102,13 +108,16 @@ export function PendingInvitations({
 		if (!cancellingInvitation) return;
 
 		setCancelling(true);
+
 		const { error } = await authClient.organization.cancelInvitation({
 			invitationId: cancellingInvitation.id,
 		});
+
 		setCancelling(false);
 
 		if (error) {
 			toast.error(error.message ?? "Failed to cancel invitation");
+
 			return;
 		}
 
@@ -160,6 +169,7 @@ export function PendingInvitations({
 										<div className="flex flex-wrap gap-1">
 											{displayedRoles.map((role) => {
 												const meta = ROLE_META[role];
+
 												return (
 													<Badge key={role} variant={meta.variant} className="gap-1 capitalize">
 														{meta.icon}

@@ -30,6 +30,7 @@ test("offers CLI installation after a profile is saved", () => {
 		"/onboarding?redirectTo=%2Finvitations%2Fabc&step=cli",
 	);
 });
+
 test.each([
 	"/device/authorize?user_code=123",
 	"/device/approve?code=abc",

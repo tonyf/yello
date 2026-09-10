@@ -28,9 +28,11 @@ function InvitationPage() {
 			const { data, error } = await authClient.organization.getInvitation({
 				query: { id: invitationId },
 			});
+
 			if (error || !data) {
 				throw new Error(error?.message ?? "Invitation not found");
 			}
+
 			return data;
 		},
 		retry: false,
@@ -39,6 +41,7 @@ function InvitationPage() {
 	const acceptMutation = useMutation({
 		mutationFn: async () => {
 			const { error } = await authClient.organization.acceptInvitation({ invitationId });
+
 			if (error) {
 				throw new Error(error.message ?? "Couldn't accept the invitation");
 			}
@@ -47,14 +50,13 @@ function InvitationPage() {
 			toast.success("Invitation accepted");
 			navigate({ to: "/dashboard/agents" });
 		},
-		onError: (error) => {
-			toast.error(error.message);
-		},
+		onError: showInvitationError,
 	});
 
 	const declineMutation = useMutation({
 		mutationFn: async () => {
 			const { error } = await authClient.organization.rejectInvitation({ invitationId });
+
 			if (error) {
 				throw new Error(error.message ?? "Couldn't decline the invitation");
 			}
@@ -63,9 +65,7 @@ function InvitationPage() {
 			toast("Invitation declined");
 			navigate({ to: "/" });
 		},
-		onError: (error) => {
-			toast.error(error.message);
-		},
+		onError: showInvitationError,
 	});
 
 	const busy = acceptMutation.isPending || declineMutation.isPending;
@@ -136,4 +136,8 @@ function PageShell({ children }: { children: React.ReactNode }) {
 			<div className="w-full max-w-md">{children}</div>
 		</div>
 	);
+}
+
+function showInvitationError(cause: Error) {
+	toast.error(cause.message);
 }

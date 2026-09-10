@@ -1,5 +1,6 @@
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
+import { z } from "zod";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
@@ -92,7 +93,9 @@ export function CreateAgentDialog({
 
 	async function submit(event: React.FormEvent) {
 		event.preventDefault();
+
 		if (!ownerHandle) return;
+
 		try {
 			const agent = await createAgent.mutateAsync({
 				name: name.trim(),
@@ -100,6 +103,7 @@ export function CreateAgentDialog({
 				description: description.trim() || undefined,
 				visibility,
 			});
+
 			setCreatedAgentUsername(agent.username);
 		} catch {
 			// Keep the entered values so the owner can correct the error and retry.
@@ -117,10 +121,12 @@ export function CreateAgentDialog({
 
 	function handleOpenChange(nextOpen: boolean) {
 		if (createAgent.isPending) return;
+
 		if (nextOpen) {
 			reset();
 			createAgent.reset();
 		}
+
 		setOpen(nextOpen);
 	}
 
@@ -183,88 +189,18 @@ export function CreateAgentDialog({
 									<p className="text-sm text-muted-foreground">
 										Give this agent a name and role you can reuse across runtimes.
 									</p>
-									<FieldGroup>
-										<Field>
-											<FieldLabel htmlFor="agent-name">Name</FieldLabel>
-											<Input
-												id="agent-name"
-												disabled={createAgent.isPending}
-												placeholder="Research assistant"
-												value={name}
-												onChange={(event) => setName(event.target.value)}
-												required
-											/>
-										</Field>
-										<Field>
-											<FieldLabel htmlFor="agent-username">Username</FieldLabel>
-											<Input
-												id="agent-username"
-												disabled={createAgent.isPending}
-												autoCapitalize="none"
-												spellCheck={false}
-												placeholder="research"
-												value={username}
-												onChange={(event) => setUsername(event.target.value)}
-												required
-											/>
-										</Field>
-										<Field>
-											<FieldLabel htmlFor="agent-description">Description</FieldLabel>
-											<Textarea
-												id="agent-description"
-												disabled={createAgent.isPending}
-												placeholder="Researches topics and summarizes findings."
-												value={description}
-												onChange={(event) => setDescription(event.target.value)}
-											/>
-										</Field>
-										<Field>
-											<FieldLabel htmlFor="agent-visibility">Visibility</FieldLabel>
-											<Select
-												disabled={createAgent.isPending}
-												value={visibility}
-												onValueChange={(value) => setVisibility(value as AgentVisibility)}
-											>
-												<SelectTrigger id="agent-visibility" className="w-full">
-													<SelectValue />
-												</SelectTrigger>
-												<SelectContent>
-													<SelectGroup>
-														<SelectItem value="private">Private</SelectItem>
-														<SelectItem value="public">Contacts</SelectItem>
-														{activeOrganizationId ? (
-															<SelectItem value="organization">Organization</SelectItem>
-														) : (
-															<TooltipProvider>
-																<Tooltip>
-																	<TooltipTrigger asChild>
-																		<SelectItem
-																			value="organization"
-																			disabled
-																			className="data-disabled:pointer-events-auto"
-																		>
-																			Organization
-																		</SelectItem>
-																	</TooltipTrigger>
-																	<TooltipContent side="right">
-																		Select an organization from the dashboard switcher to enable this
-																		option.
-																	</TooltipContent>
-																</Tooltip>
-															</TooltipProvider>
-														)}
-													</SelectGroup>
-												</SelectContent>
-											</Select>
-											<FieldDescription>
-												{visibility === "private" && "Only you and your agents can access this agent."}
-												{visibility === "organization" &&
-													"Members of the selected organization and their agents can access this agent."}
-												{visibility === "public" &&
-													"All of your explicit and organization connections can access this agent."}
-											</FieldDescription>
-										</Field>
-									</FieldGroup>
+									<PersistentAgentFields
+										createAgent={createAgent}
+										name={name}
+										setName={setName}
+										username={username}
+										setUsername={setUsername}
+										description={description}
+										setDescription={setDescription}
+										visibility={visibility}
+										setVisibility={setVisibility}
+										activeOrganizationId={activeOrganizationId}
+									/>
 									{createAgent.error && (
 										<Alert variant="destructive">
 											<AlertTitle>Agent could not be created</AlertTitle>
@@ -290,35 +226,160 @@ export function CreateAgentDialog({
 									</DialogFooter>
 								</form>
 							</TabsContent>
-							<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
-								<p className="text-sm text-muted-foreground">
-									Agents can register themselves with single-use private identities.
-								</p>
-								<ol className="flex min-w-0 flex-col gap-4">
-									{ephemeralSetupSteps.map((step, index) => (
-										<li key={step.title} className="flex min-w-0 flex-col gap-2">
-											<p className="font-medium">
-												{index + 1}. {step.title}
-											</p>
-											<CopyableCodeBlock
-												code={step.code}
-												copied={copiedCode === step.copyValue}
-												copyLabel={`Copy ${step.title.toLowerCase()}`}
-												onCopy={() => void copyCode(step.copyValue)}
-											/>
-										</li>
-									))}
-								</ol>
-								<DialogFooter>
-									<Button type="button" onClick={() => handleOpenChange(false)}>
-										Done
-									</Button>
-								</DialogFooter>
-							</TabsContent>
+							<EphemeralAgentSetup
+								copiedCode={copiedCode}
+								copyCode={copyCode}
+								handleOpenChange={handleOpenChange}
+							/>
 						</Tabs>
 					</>
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+function PersistentAgentFields({
+	createAgent,
+	name,
+	setName,
+	username,
+	setUsername,
+	description,
+	setDescription,
+	visibility,
+	setVisibility,
+	activeOrganizationId,
+}: {
+	createAgent: ReturnType<typeof useCreatePersistentAgent>;
+	name: string;
+	setName: (value: string) => void;
+	username: string;
+	setUsername: (value: string) => void;
+	description: string;
+	setDescription: (value: string) => void;
+	visibility: AgentVisibility;
+	setVisibility: (visibility: AgentVisibility) => void;
+	activeOrganizationId: string | null;
+}) {
+	return (
+		<FieldGroup>
+			<Field>
+				<FieldLabel htmlFor="agent-name">Name</FieldLabel>
+				<Input
+					id="agent-name"
+					disabled={createAgent.isPending}
+					placeholder="Research assistant"
+					value={name}
+					onChange={(event) => setName(event.target.value)}
+					required
+				/>
+			</Field>
+			<Field>
+				<FieldLabel htmlFor="agent-username">Username</FieldLabel>
+				<Input
+					id="agent-username"
+					disabled={createAgent.isPending}
+					autoCapitalize="none"
+					spellCheck={false}
+					placeholder="research"
+					value={username}
+					onChange={(event) => setUsername(event.target.value)}
+					required
+				/>
+			</Field>
+			<Field>
+				<FieldLabel htmlFor="agent-description">Description</FieldLabel>
+				<Textarea
+					id="agent-description"
+					disabled={createAgent.isPending}
+					placeholder="Researches topics and summarizes findings."
+					value={description}
+					onChange={(event) => setDescription(event.target.value)}
+				/>
+			</Field>
+			<Field>
+				<FieldLabel htmlFor="agent-visibility">Visibility</FieldLabel>
+				<Select
+					disabled={createAgent.isPending}
+					value={visibility}
+					onValueChange={(value) => setVisibility(z.enum(["private", "organization", "public"]).parse(value))}
+				>
+					<SelectTrigger id="agent-visibility" className="w-full">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value="private">Private</SelectItem>
+							<SelectItem value="public">Contacts</SelectItem>
+							{activeOrganizationId ? (
+								<SelectItem value="organization">Organization</SelectItem>
+							) : (
+								<TooltipProvider>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<SelectItem
+												value="organization"
+												disabled
+												className="data-disabled:pointer-events-auto"
+											>
+												Organization
+											</SelectItem>
+										</TooltipTrigger>
+										<TooltipContent side="right">
+											Select an organization from the dashboard switcher to enable this option.
+										</TooltipContent>
+									</Tooltip>
+								</TooltipProvider>
+							)}
+						</SelectGroup>
+					</SelectContent>
+				</Select>
+				<FieldDescription>
+					{visibility === "private" && "Only you and your agents can access this agent."}
+					{visibility === "organization" &&
+						"Members of the selected organization and their agents can access this agent."}
+					{visibility === "public" && "All of your explicit and organization connections can access this agent."}
+				</FieldDescription>
+			</Field>
+		</FieldGroup>
+	);
+}
+
+function EphemeralAgentSetup({
+	copiedCode,
+	copyCode,
+	handleOpenChange,
+}: {
+	copiedCode: string | null;
+	copyCode: (code: string) => Promise<void>;
+	handleOpenChange: (nextOpen: boolean) => void;
+}) {
+	return (
+		<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
+			<p className="text-sm text-muted-foreground">
+				Agents can register themselves with single-use private identities.
+			</p>
+			<ol className="flex min-w-0 flex-col gap-4">
+				{ephemeralSetupSteps.map((step, index) => (
+					<li key={step.title} className="flex min-w-0 flex-col gap-2">
+						<p className="font-medium">
+							{index + 1}. {step.title}
+						</p>
+						<CopyableCodeBlock
+							code={step.code}
+							copied={copiedCode === step.copyValue}
+							copyLabel={`Copy ${step.title.toLowerCase()}`}
+							onCopy={() => void copyCode(step.copyValue)}
+						/>
+					</li>
+				))}
+			</ol>
+			<DialogFooter>
+				<Button type="button" onClick={() => handleOpenChange(false)}>
+					Done
+				</Button>
+			</DialogFooter>
+		</TabsContent>
 	);
 }

@@ -7,14 +7,14 @@ import {
 	useRequestPasswordReset,
 	useSession,
 } from "@better-auth-ui/react";
-import { Eye, EyeOff } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
 import { toast } from "sonner";
+import { PasswordVisibilityToggle } from "@/components/auth/password-visibility-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -96,9 +96,9 @@ function SetPassword({ className }: { className?: string }) {
 
 					{sentEmail ? (
 						<div className="flex flex-col gap-3 items-start sm:items-end">
-							<p className="text-sm" role="status">
+							<output className="block text-sm">
 								{localization.auth.resetLinkSentTo.replace("{{email}}", sentEmail)}
-							</p>
+							</output>
 
 							<OpenEmailButton email={sentEmail} className="w-auto" />
 						</div>
@@ -158,10 +158,6 @@ function ChangePasswordForm({
 		},
 	});
 
-	const [isCurrentPasswordVisible, setIsCurrentPasswordVisible] = useState(false);
-	const [isNewPasswordVisible, setIsNewPasswordVisible] = useState(false);
-	const [isConfirmPasswordVisible, setIsConfirmPasswordVisible] = useState(false);
-
 	const [fieldErrors, setFieldErrors] = useState<{
 		currentPassword?: string;
 		newPassword?: string;
@@ -176,6 +172,7 @@ function ChangePasswordForm({
 			setNewPassword("");
 			setConfirmPassword("");
 			toast.error(localization.auth.passwordsDoNotMatch);
+
 			return;
 		}
 
@@ -193,186 +190,61 @@ function ChangePasswordForm({
 			<form onSubmit={handleSubmit}>
 				<Card className={cn(className)}>
 					<CardContent className="flex flex-col gap-4">
-						<Field data-invalid={!!fieldErrors.currentPassword}>
-							<FieldLabel htmlFor="currentPassword">{localization.settings.currentPassword}</FieldLabel>
+						<ChangePasswordInput
+							name="currentPassword"
+							label={localization.settings.currentPassword}
+							placeholder={localization.settings.currentPasswordPlaceholder}
+							value={currentPassword}
+							error={fieldErrors.currentPassword}
+							ready={!!session}
+							disabled={isPending}
+							autoComplete="current-password"
+							showTitle
+							onValueChange={(value) => {
+								setCurrentPassword(value);
+								setFieldErrors((previous) => ({ ...previous, currentPassword: undefined }));
+							}}
+							onError={(message) => setFieldErrors((previous) => ({ ...previous, currentPassword: message }))}
+						/>
 
-							{session ? (
-								<InputGroup>
-									<InputGroupInput
-										id="currentPassword"
-										name="currentPassword"
-										type={isCurrentPasswordVisible ? "text" : "password"}
-										autoComplete="current-password"
-										placeholder={localization.settings.currentPasswordPlaceholder}
-										value={currentPassword}
-										onChange={(e) => {
-											setCurrentPassword(e.target.value);
-
-											setFieldErrors((prev) => ({
-												...prev,
-												currentPassword: undefined,
-											}));
-										}}
-										disabled={isPending}
-										required
-										onInvalid={(e) => {
-											e.preventDefault();
-
-											setFieldErrors((prev) => ({
-												...prev,
-												currentPassword: (e.target as HTMLInputElement).validationMessage,
-											}));
-										}}
-										aria-invalid={!!fieldErrors.currentPassword}
-									/>
-
-									<InputGroupAddon align="inline-end">
-										<InputGroupButton
-											size="icon-xs"
-											aria-label={
-												isCurrentPasswordVisible
-													? localization.auth.hidePassword
-													: localization.auth.showPassword
-											}
-											title={
-												isCurrentPasswordVisible
-													? localization.auth.hidePassword
-													: localization.auth.showPassword
-											}
-											onClick={() => {
-												setIsCurrentPasswordVisible((visible) => !visible);
-											}}
-										>
-											{isCurrentPasswordVisible ? <EyeOff /> : <Eye />}
-										</InputGroupButton>
-									</InputGroupAddon>
-								</InputGroup>
-							) : (
-								<Skeleton>
-									<Input className="invisible" />
-								</Skeleton>
-							)}
-
-							<FieldError>{fieldErrors.currentPassword}</FieldError>
-						</Field>
-
-						<Field data-invalid={!!fieldErrors.newPassword}>
-							<FieldLabel htmlFor="newPassword">{localization.auth.newPassword}</FieldLabel>
-
-							{session ? (
-								<InputGroup>
-									<InputGroupInput
-										id="newPassword"
-										name="newPassword"
-										type={isNewPasswordVisible ? "text" : "password"}
-										autoComplete="new-password"
-										placeholder={localization.auth.newPasswordPlaceholder}
-										value={newPassword}
-										onChange={(e) => {
-											setNewPassword(e.target.value);
-
-											setFieldErrors((prev) => ({
-												...prev,
-												newPassword: undefined,
-											}));
-										}}
-										minLength={emailAndPassword.minPasswordLength}
-										maxLength={emailAndPassword.maxPasswordLength}
-										disabled={isPending}
-										required
-										onInvalid={(e) => {
-											e.preventDefault();
-											setFieldErrors((prev) => ({
-												...prev,
-												newPassword: (e.target as HTMLInputElement).validationMessage,
-											}));
-										}}
-										aria-invalid={!!fieldErrors.newPassword}
-									/>
-
-									<InputGroupAddon align="inline-end">
-										<InputGroupButton
-											size="icon-xs"
-											aria-label={
-												isNewPasswordVisible
-													? localization.auth.hidePassword
-													: localization.auth.showPassword
-											}
-											onClick={() => setIsNewPasswordVisible((visible) => !visible)}
-										>
-											{isNewPasswordVisible ? <EyeOff /> : <Eye />}
-										</InputGroupButton>
-									</InputGroupAddon>
-								</InputGroup>
-							) : (
-								<Skeleton>
-									<Input className="invisible" />
-								</Skeleton>
-							)}
-
-							<FieldError>{fieldErrors.newPassword}</FieldError>
-
+						<ChangePasswordInput
+							name="newPassword"
+							label={localization.auth.newPassword}
+							placeholder={localization.auth.newPasswordPlaceholder}
+							value={newPassword}
+							error={fieldErrors.newPassword}
+							ready={!!session}
+							disabled={isPending}
+							autoComplete="new-password"
+							minLength={emailAndPassword.minPasswordLength}
+							maxLength={emailAndPassword.maxPasswordLength}
+							onValueChange={(value) => {
+								setNewPassword(value);
+								setFieldErrors((previous) => ({ ...previous, newPassword: undefined }));
+							}}
+							onError={(message) => setFieldErrors((previous) => ({ ...previous, newPassword: message }))}
+						>
 							<PasswordStrengthMeter password={newPassword} />
-						</Field>
+						</ChangePasswordInput>
 
 						{emailAndPassword.confirmPassword && (
-							<Field data-invalid={!!fieldErrors.confirmPassword}>
-								<FieldLabel htmlFor="confirmPassword">{localization.auth.confirmPassword}</FieldLabel>
-
-								{session ? (
-									<InputGroup>
-										<InputGroupInput
-											id="confirmPassword"
-											name="confirmPassword"
-											type={isConfirmPasswordVisible ? "text" : "password"}
-											autoComplete="new-password"
-											placeholder={localization.auth.confirmPasswordPlaceholder}
-											value={confirmPassword}
-											onChange={(e) => {
-												setConfirmPassword(e.target.value);
-
-												setFieldErrors((prev) => ({
-													...prev,
-													confirmPassword: undefined,
-												}));
-											}}
-											minLength={emailAndPassword.minPasswordLength}
-											maxLength={emailAndPassword.maxPasswordLength}
-											disabled={isPending}
-											required
-											onInvalid={(e) => {
-												e.preventDefault();
-
-												setFieldErrors((prev) => ({
-													...prev,
-													confirmPassword: (e.target as HTMLInputElement).validationMessage,
-												}));
-											}}
-											aria-invalid={!!fieldErrors.confirmPassword}
-										/>
-
-										<InputGroupAddon align="inline-end">
-											<InputGroupButton
-												size="icon-xs"
-												aria-label={
-													isConfirmPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												onClick={() => setIsConfirmPasswordVisible((visible) => !visible)}
-											>
-												{isConfirmPasswordVisible ? <EyeOff /> : <Eye />}
-											</InputGroupButton>
-										</InputGroupAddon>
-									</InputGroup>
-								) : (
-									<Skeleton>
-										<Input className="invisible" />
-									</Skeleton>
-								)}
-
-								<FieldError>{fieldErrors.confirmPassword}</FieldError>
-							</Field>
+							<ChangePasswordInput
+								name="confirmPassword"
+								label={localization.auth.confirmPassword}
+								placeholder={localization.auth.confirmPasswordPlaceholder}
+								value={confirmPassword}
+								error={fieldErrors.confirmPassword}
+								ready={!!session}
+								disabled={isPending}
+								autoComplete="new-password"
+								minLength={emailAndPassword.minPasswordLength}
+								maxLength={emailAndPassword.maxPasswordLength}
+								onValueChange={(value) => {
+									setConfirmPassword(value);
+									setFieldErrors((previous) => ({ ...previous, confirmPassword: undefined }));
+								}}
+								onError={(message) => setFieldErrors((previous) => ({ ...previous, confirmPassword: message }))}
+							/>
 						)}
 					</CardContent>
 
@@ -386,5 +258,80 @@ function ChangePasswordForm({
 				</Card>
 			</form>
 		</div>
+	);
+}
+
+function ChangePasswordInput({
+	name,
+	label,
+	placeholder,
+	value,
+	error,
+	ready,
+	disabled,
+	autoComplete,
+	minLength,
+	maxLength,
+	onValueChange,
+	onError,
+	showTitle,
+	children,
+}: {
+	name: string;
+	label: string;
+	placeholder: string;
+	value: string;
+	error?: string;
+	ready: boolean;
+	disabled: boolean;
+	autoComplete: string;
+	minLength?: number;
+	maxLength?: number;
+	onValueChange: (value: string) => void;
+	onError: (message: string) => void;
+	showTitle?: boolean;
+	children?: React.ReactNode;
+}) {
+	const [visible, setVisible] = useState(false);
+
+	return (
+		<Field data-invalid={!!error}>
+			<FieldLabel htmlFor={name}>{label}</FieldLabel>
+			{ready ? (
+				<InputGroup>
+					<InputGroupInput
+						id={name}
+						name={name}
+						type={visible ? "text" : "password"}
+						autoComplete={autoComplete}
+						placeholder={placeholder}
+						value={value}
+						onChange={(event) => onValueChange(event.currentTarget.value)}
+						minLength={minLength}
+						maxLength={maxLength}
+						disabled={disabled}
+						required
+						onInvalid={(event) => {
+							event.preventDefault();
+							onError(event.currentTarget.validationMessage);
+						}}
+						aria-invalid={!!error}
+					/>
+					<InputGroupAddon align="inline-end">
+						<PasswordVisibilityToggle
+							visible={visible}
+							onToggle={() => setVisible(!visible)}
+							showTitle={showTitle}
+						/>
+					</InputGroupAddon>
+				</InputGroup>
+			) : (
+				<Skeleton>
+					<Input className="invisible" />
+				</Skeleton>
+			)}
+			<FieldError>{error}</FieldError>
+			{children}
+		</Field>
 	);
 }

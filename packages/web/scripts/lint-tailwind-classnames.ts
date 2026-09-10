@@ -2,11 +2,14 @@ import path from "node:path";
 import ts from "typescript";
 
 const sourceGlob = new Bun.Glob("src/**/*.{ts,tsx}");
+
 const violations: Array<{ file: string; node: ts.Node }> = [];
 
 function isDynamicString(node: ts.Node): boolean {
 	if (ts.isTemplateExpression(node)) return true;
+
 	if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) return true;
+
 	return node.getChildren().some(isDynamicString);
 }
 
@@ -48,6 +51,7 @@ if (violations.length > 0) {
 				"Tailwind class names must be complete static strings; use cn() with conditional arguments instead of interpolation or concatenation.",
 		);
 	}
+
 	process.exit(1);
 }
 

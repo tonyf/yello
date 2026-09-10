@@ -1,12 +1,12 @@
 "use client";
 
-import { type AuthResult, getAuthResultMessage, parseAuthResult } from "@better-auth-ui/core";
+import { getAuthResultMessage, parseAuthResult } from "@better-auth-ui/core";
 import { useAuth } from "@better-auth-ui/react";
 import { CircleCheckIcon, CircleXIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { useIsHydrated } from "./use-is-hydrated";
 
 type AuthResultProps = {
 	className?: string;
@@ -15,13 +15,11 @@ type AuthResultProps = {
 
 function AuthResultView({ className, fallbackIntent }: AuthResultProps) {
 	const { basePaths, localization, navigate, viewPaths } = useAuth();
-	const [result, setResult] = useState<AuthResult>(() => parseAuthResult("", fallbackIntent));
-
-	useEffect(() => {
-		setResult(parseAuthResult(window.location.search, fallbackIntent));
-	}, [fallbackIntent]);
+	const hydrated = useIsHydrated();
+	const result = parseAuthResult(hydrated ? window.location.search : "", fallbackIntent);
 
 	const message = getAuthResultMessage(result, localization);
+
 	const action = (() => {
 		switch (result.action) {
 			case "accountSettings":
@@ -56,6 +54,7 @@ function AuthResultView({ className, fallbackIntent }: AuthResultProps) {
 				};
 		}
 	})();
+
 	const Icon =
 		result.intent === "success" ? CircleCheckIcon : result.intent === "warning" ? TriangleAlertIcon : CircleXIcon;
 

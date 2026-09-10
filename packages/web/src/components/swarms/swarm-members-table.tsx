@@ -29,6 +29,7 @@ export function SwarmMembersTable({
 	const chunks = Array.from({ length: Math.ceil(members.length / 100) }, (_, i) =>
 		members.slice(i * 100, (i + 1) * 100),
 	);
+
 	return (
 		<ul className="flex flex-col divide-y">
 			{chunks.map((chunk) => (
@@ -45,6 +46,7 @@ export function SwarmMembersTable({
 		</ul>
 	);
 }
+
 function MemberChunk({
 	members,
 	canManage,
@@ -54,11 +56,13 @@ function MemberChunk({
 	removableAgentIds = [],
 }: Parameters<typeof SwarmMembersTable>[0]) {
 	const presence = usePresenceSnapshots(members.filter((m) => m.status === "active").map((m) => m.agentProfileId));
+
 	return members.map((member) => {
 		const status =
 			presence.data?.available && !presence.isError
 				? (presence.data.snapshots.find((s) => s.agentId === member.agentProfileId)?.status ?? "unknown")
 				: "unknown";
+
 		return (
 			<li key={member.agentProfileId} className="flex items-start gap-3 py-4">
 				<div className="min-w-0 flex-1">
@@ -78,7 +82,7 @@ function MemberChunk({
 											: "size-1.5 rounded-full bg-muted-foreground"
 									}
 								/>
-								{status === "online" ? "Online" : status === "offline" ? "Offline" : "Presence unknown"}
+								{presenceLabel(status)}
 							</>
 						) : member.status === "left" ? (
 							"Left"
@@ -110,4 +114,10 @@ function MemberChunk({
 			</li>
 		);
 	});
+}
+
+function presenceLabel(status: string) {
+	if (status === "online") return "Online";
+
+	return status === "offline" ? "Offline" : "Presence unknown";
 }

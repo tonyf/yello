@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { CheckCircle2, Monitor, TriangleAlert, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,8 +17,8 @@ type AuthorizeSearch = {
 };
 
 export const Route = createFileRoute("/device/authorize")({
-	validateSearch: (search: Record<string, unknown>): AuthorizeSearch => ({
-		user_code: (search.user_code as string) ?? undefined,
+	validateSearch: (search): AuthorizeSearch => ({
+		user_code: z.string().optional().catch(undefined).parse(search.user_code),
 	}),
 	beforeLoad: async ({ location }) => ({
 		session: await requireOnboardedSession(location.href),
@@ -26,6 +27,7 @@ export const Route = createFileRoute("/device/authorize")({
 });
 
 type AuthState = "idle" | "approving" | "approved" | "denied" | "error";
+
 type DeviceRequest = {
 	status: string;
 	client_id?: string | null;
@@ -38,7 +40,9 @@ function cleanUserCode(userCode: string) {
 
 function submitLabel(state: AuthState, loadingOptions: boolean, request: DeviceRequest | null): string {
 	if (loadingOptions) return "Loading...";
+
 	if (state === "approving") return "Authorizing...";
+
 	return request ? "Authorize" : "Continue";
 }
 
@@ -49,51 +53,67 @@ export function DeviceAuthorizePage() {
 	const [code, setCode] = useState(user_code ?? "");
 	const [request, setRequest] = useState<DeviceRequest | null>(null);
 	const [state, setState] = useState<AuthState>("idle");
-	const [loadingOptions, setLoadingOptions] = useState(false);
+	const [loadingOptions, setLoadingOptions] = useState(!!user_code);
 	const [errorMsg, setErrorMsg] = useState("");
 	const verificationVersion = useRef(0);
 
 	// GET /device validates the code and claims it for the signed-in user —
 	// the plugin's approve endpoint requires that claim to have happened.
-	const verifyCode = useCallback(async (nextCode: string) => {
+	const loadRequest = useCallback(async (nextCode: string) => {
 		const normalizedCode = cleanUserCode(nextCode);
+
 		if (!normalizedCode) return;
 
 		const version = ++verificationVersion.current;
-		setRequest(null);
-		setLoadingOptions(true);
-		setState("idle");
-		setErrorMsg("");
-
 		const result = await authClient.device({ query: { user_code: normalizedCode } });
+
 		if (version !== verificationVersion.current) return;
 		setLoadingOptions(false);
+
 		if (result.error || !result.data || result.data.status !== "pending") {
 			setRequest(null);
 			setState("error");
+
 			const msg = result.error
 				? (result.error.error_description ?? "Failed to load device request")
 				: "This code has already been used";
+
 			setErrorMsg(msg);
 			toast.error(msg);
+
 			return;
 		}
+
 		setRequest(result.data);
 		setCode(normalizedCode);
 	}, []);
 
 	useEffect(() => {
-		if (user_code) void verifyCode(user_code);
+		// oxlint-disable-next-line react/set-state-in-effect -- State updates occur only after the network request settles; initial loading state is initialized above.
+		if (user_code) void loadRequest(user_code);
+
 		return () => {
 			verificationVersion.current += 1;
 		};
-	}, [user_code, verifyCode]);
+	}, [user_code, loadRequest]);
+
+	async function verifyCode(nextCode: string) {
+		if (!cleanUserCode(nextCode)) return;
+		setRequest(null);
+		setLoadingOptions(true);
+		setState("idle");
+		setErrorMsg("");
+		await loadRequest(nextCode);
+	}
 
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
+
 		if (!code.trim()) return;
+
 		if (!request) {
 			await verifyCode(code);
+
 			return;
 		}
 
@@ -101,32 +121,41 @@ export function DeviceAuthorizePage() {
 		setErrorMsg("");
 
 		const result = await authClient.device.approve({ userCode: cleanUserCode(code) });
+
 		if (result.error) {
 			setState("error");
 			const msg = result.error.error_description ?? "Approval failed";
 			setErrorMsg(msg);
 			toast.error(msg);
+
 			return;
 		}
+
 		setState("approved");
 		toast.success("Device authorized successfully");
 	}
 
 	async function handleDeny() {
 		if (!code.trim()) return;
+
 		if (!request) {
 			await verifyCode(code);
+
 			return;
 		}
+
 		setState("approving");
 		const result = await authClient.device.deny({ userCode: cleanUserCode(code) });
+
 		if (result.error) {
 			setState("error");
 			const msg = result.error.error_description ?? "Denial failed";
 			setErrorMsg(msg);
 			toast.error(msg);
+
 			return;
 		}
+
 		setState("denied");
 		toast.info("Device request denied");
 	}
@@ -203,7 +232,7 @@ export function DeviceAuthorizePage() {
 											setRequest(null);
 										}}
 										className="font-mono text-lg tracking-[0.3em]"
-										autoFocus={!user_code}
+
 										required
 									/>
 									<FieldDescription>

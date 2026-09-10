@@ -31,6 +31,7 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 vi.mock("@/components/nav-user", () => ({ NavUser: () => null }));
+
 vi.mock("@/components/org-switcher", () => ({ OrgSwitcher: () => null }));
 
 vi.mock("@/components/ui/sidebar", () => ({

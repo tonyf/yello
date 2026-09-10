@@ -49,11 +49,13 @@ export function DataTable<TData, TValue>({
 	const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
 	const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
 	const [sorting, setSorting] = useState<SortingState>([]);
+
 	const [paginationState, setPaginationState] = useState<PaginationState>({
 		pageIndex: 0,
 		pageSize,
 	});
 
+	// oxlint-disable-next-line react/incompatible-library -- TanStack Table exposes mutable getters; this component must remain outside compiler memoization.
 	const table = useReactTable({
 		data,
 		columns,

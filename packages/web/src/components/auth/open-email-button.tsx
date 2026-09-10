@@ -36,7 +36,7 @@ export type OpenEmailButtonProps = {
 export function OpenEmailButton({ email, className, variant }: OpenEmailButtonProps) {
 	const { localization } = useAuth();
 
-	const provider = getEmailProviderLink(email);
+	const provider = useMemo(() => getEmailProviderLink(email), [email]);
 	const loginUrl = provider?.loginUrl;
 	const qrCode = useMemo(() => (loginUrl ? createQrCodeSvgData(loginUrl) : null), [loginUrl]);
 
@@ -63,6 +63,7 @@ export function OpenEmailButton({ email, className, variant }: OpenEmailButtonPr
 						className="size-40"
 					>
 						<path fill="white" d={`M0 0h${qrCode.size}v${qrCode.size}H0z`} />
+						{/* oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- shapeRendering is the standard SVG attribute and must retain its name. */}
 						<path fill="black" d={qrCode.path} shapeRendering="crispEdges" />
 					</svg>
 					<p className="max-w-40 text-center leading-snug">{scanLabel}</p>

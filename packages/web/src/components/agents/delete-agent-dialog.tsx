@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
+	AlertDialogCancel,
 	AlertDialogContent,
 	AlertDialogDescription,
 	AlertDialogFooter,
@@ -31,11 +32,13 @@ export function DeleteAgentDialog({
 	const [error, setError] = useState<string | null>(null);
 	const inFlight = useRef(false);
 	const pending = submitting || deletion.isPending;
+
 	async function remove() {
 		if (inFlight.current || pending) return;
 		inFlight.current = true;
 		setSubmitting(true);
 		setError(null);
+
 		try {
 			await deletion.mutateAsync();
 			onClose();
@@ -47,6 +50,7 @@ export function DeleteAgentDialog({
 			setSubmitting(false);
 		}
 	}
+
 	return (
 		<AlertDialog
 			open
@@ -78,9 +82,11 @@ export function DeleteAgentDialog({
 					</Alert>
 				)}
 				<AlertDialogFooter>
-					<Button type="button" variant="outline" onClick={onClose} disabled={pending} autoFocus>
-						Cancel
-					</Button>
+					<AlertDialogCancel asChild>
+						<Button type="button" variant="outline" disabled={pending}>
+							Cancel
+						</Button>
+					</AlertDialogCancel>
 					<Button type="button" variant="destructive" onClick={() => void remove()} disabled={pending}>
 						{pending && <Spinner data-icon="inline-start" />}
 						{pending ? "Deleting…" : "Delete agent"}

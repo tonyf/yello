@@ -10,9 +10,11 @@ import { Input } from "@/components/ui/input";
 import { api, parseApiResponse } from "@/lib/api-client";
 
 const endpoint = api["swarm-invitations"];
+
 export function InviteToSwarm({ swarmId }: { swarmId: string }) {
 	const [handle, setHandle] = useState("");
 	const qc = useQueryClient();
+
 	const invite = useMutation({
 		mutationFn: () => parseApiResponse(endpoint.$post({ json: { swarmId, handle: handle.trim() } })),
 		onSuccess: () => {
@@ -22,6 +24,7 @@ export function InviteToSwarm({ swarmId }: { swarmId: string }) {
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
+
 	return (
 		<form
 			className="mt-5"
@@ -53,14 +56,17 @@ export function InviteToSwarm({ swarmId }: { swarmId: string }) {
 		</form>
 	);
 }
+
 export function SwarmInvitations({ viewerId }: { viewerId: string }) {
 	const [page, setPage] = useState(1);
 	const qc = useQueryClient();
+
 	const query = useQuery({
 		queryKey: ["swarm-invitations", viewerId, page],
 		queryFn: () => parseApiResponse(endpoint.$get({ query: { page: String(page) } })),
 		refetchInterval: 10000,
 	});
+
 	const decide = useMutation({
 		mutationFn: ({ id, decision }: { id: string; decision: "approve" | "accept" | "decline" | "revoke" }) =>
 			parseApiResponse(
@@ -73,6 +79,7 @@ export function SwarmInvitations({ viewerId }: { viewerId: string }) {
 		},
 		onError: (error: Error) => toast.error(error.message),
 	});
+
 	if (query.error)
 		return (
 			<Alert variant="destructive">
@@ -80,12 +87,15 @@ export function SwarmInvitations({ viewerId }: { viewerId: string }) {
 				<AlertDescription>{query.error.message}</AlertDescription>
 			</Alert>
 		);
+
 	if (!query.data?.invitations.length && page === 1) return null;
+
 	return (
 		<section aria-label="Swarm invitations" className="flex flex-col gap-3">
 			<h2 className="text-lg font-medium">Invitations</h2>
 			{query.data?.invitations.map(({ invitation: invite, swarmName, agentUsername, recipientUsername }) => {
 				const host = invite.fromUserId === viewerId;
+
 				return (
 					<Card key={invite.id}>
 						<CardHeader>

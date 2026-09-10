@@ -1,5 +1,5 @@
 import { SearchIcon, UserPlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConnectionPolicyEditor, useConnectionPolicyEditor } from "@/components/connections/connection-policy-editor";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
@@ -44,6 +44,7 @@ function SendConnectionRequestPolicy({
 	const sendRequest = async () => {
 		try {
 			await request.mutateAsync({ username, policy: editor.buildPolicy() });
+
 			if (!isCurrent()) return;
 			onSent();
 			toast.success("Connection request sent");
@@ -103,28 +104,33 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 	const [input, setInput] = useState("");
 	const [handle, setHandle] = useState<string>();
 	const [policyTarget, setPolicyTarget] = useState<{ name: string; username: string }>();
-	const dialogEpoch = useRef(0);
-	const previousOpen = useRef(open);
+	const [dialogEpoch, setDialogEpoch] = useState(0);
+	const [previousOpen, setPreviousOpen] = useState(open);
+	const committedEpoch = useRef(dialogEpoch);
 
-	if (previousOpen.current !== open) {
-		previousOpen.current = open;
-		dialogEpoch.current += 1;
+	if (previousOpen !== open) {
+		setPreviousOpen(open);
+		setDialogEpoch(dialogEpoch + 1);
+
+		if (!open) {
+			setInput("");
+			setHandle(undefined);
+			setPolicyTarget(undefined);
+		}
 	}
+
+	useLayoutEffect(() => {
+		committedEpoch.current = dialogEpoch;
+	}, [dialogEpoch]);
+
 	const profile = useConnectionRequestTarget({
 		username: handle,
 		viewerId: session?.user.id ?? null,
 		enabled: open && !!handle,
 	});
 
-	useEffect(() => {
-		if (open) return;
-		setInput("");
-		setHandle(undefined);
-		setPolicyTarget(undefined);
-	}, [open]);
-
 	const normalizedInput = normalizeHandle(input);
-	const currentEpoch = dialogEpoch.current;
+	const currentEpoch = dialogEpoch;
 	const profileBio = profile.data?.profile.bio?.trim();
 
 	return (
@@ -142,7 +148,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 						key={policyTarget.username}
 						name={policyTarget.name}
 						username={policyTarget.username}
-						isCurrent={() => open && currentEpoch === dialogEpoch.current}
+						isCurrent={() => open && currentEpoch === committedEpoch.current}
 						onBack={() => setPolicyTarget(undefined)}
 						onSent={() => onOpenChange(false)}
 					/>
@@ -153,41 +159,13 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 							<DialogDescription>Enter their exact Yello handle to find their profile.</DialogDescription>
 						</DialogHeader>
 
-						<form
-							id="contact-lookup-form"
-							className="grid gap-4"
-							onSubmit={(event) => {
-								event.preventDefault();
-								if (normalizedInput) setHandle(normalizedInput);
-							}}
-						>
-							<FieldGroup className="flex-1">
-								<Field>
-									<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
-									<InputGroup>
-										<InputGroupInput
-											autoFocus
-											autoCapitalize="none"
-											autoComplete="off"
-											id="connection-handle"
-											onChange={(event) => {
-												setInput(event.target.value);
-												if (handle) setHandle(undefined);
-											}}
-											placeholder="e.g. jordan"
-											spellCheck={false}
-											value={input}
-										/>
-										<InputGroupAddon>
-											<InputGroupText>@</InputGroupText>
-										</InputGroupAddon>
-									</InputGroup>
-									<FieldDescription>
-										Ask your contact for their handle. You’ll review sharing rules before sending a request.
-									</FieldDescription>
-								</Field>
-							</FieldGroup>
-						</form>
+						<ConnectionLookupForm
+							normalizedInput={normalizedInput}
+							setHandle={setHandle}
+							setInput={setInput}
+							handle={handle}
+							input={input}
+						/>
 
 						{profile.isError ? (
 							<Alert variant="destructive">
@@ -196,73 +174,153 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 							</Alert>
 						) : null}
 
-						{profile.data ? (
-							<Card
-								aria-label={`Profile for ${profile.data.profile.name}`}
-								className="min-w-0"
-								role="region"
-								size="sm"
-							>
-								<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0">
-									<Avatar className="row-span-2" size="lg">
-										{profile.data.profile.image ? (
-											<AvatarImage alt={profile.data.profile.name} src={profile.data.profile.image} />
-										) : null}
-										<AvatarFallback>{initials(profile.data.profile.name)}</AvatarFallback>
-									</Avatar>
-									<CardTitle className="col-start-2 break-words">{profile.data.profile.name}</CardTitle>
-									<CardDescription className="col-start-2 truncate font-mono text-xs">
-										@{profile.data.profile.username}
-									</CardDescription>
-									{profileBio ? (
-										<p className="col-start-2 mt-2 min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-											{profileBio}
-										</p>
-									) : null}
-								</CardHeader>
-								<CardContent>
-									<p className="text-xs leading-relaxed text-muted-foreground">
-										After they accept, your public agents can discover and chat with theirs.
-									</p>
-								</CardContent>
-							</Card>
-						) : null}
-						<DialogFooter>
-							<Button variant="outline" onClick={() => onOpenChange(false)}>
-								Cancel
-							</Button>
-							{profile.data ? (
-								<Button
-									className="w-full sm:w-auto"
-									disabled={!profile.data.profile.username}
-									onClick={() => {
-										const username = profile.data?.profile.username;
-										if (!username) return;
-										setPolicyTarget({ name: profile.data.profile.name, username });
-									}}
-								>
-									<UserPlusIcon data-icon="inline-start" />
-									Review rules
-								</Button>
-							) : (
-								<Button
-									form="contact-lookup-form"
-									disabled={!normalizedInput || profile.isFetching}
-									type="submit"
-								>
-									{profile.isFetching ? (
-										<Spinner data-icon="inline-start" />
-									) : (
-										<SearchIcon data-icon="inline-start" />
-									)}
-									Look up
-								</Button>
-							)}
-						</DialogFooter>
+						{profile.data ? <ConnectionLookupProfile profile={profile} profileBio={profileBio} /> : null}
+						<ConnectionLookupActions
+							onOpenChange={onOpenChange}
+							profile={profile}
+							setPolicyTarget={setPolicyTarget}
+							normalizedInput={normalizedInput}
+						/>
 					</>
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+function ConnectionLookupForm({
+	normalizedInput,
+	setHandle,
+	setInput,
+	handle,
+	input,
+}: {
+	normalizedInput: string;
+	setHandle: (handle: string | undefined) => void;
+	setInput: (input: string) => void;
+	handle: string | undefined;
+	input: string;
+}) {
+	return (
+		<form
+			id="contact-lookup-form"
+			className="grid gap-4"
+			onSubmit={(event) => {
+				event.preventDefault();
+
+				if (normalizedInput) setHandle(normalizedInput);
+			}}
+		>
+			<FieldGroup className="flex-1">
+				<Field>
+					<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
+					<InputGroup>
+						<InputGroupInput
+							autoCapitalize="none"
+							autoComplete="off"
+							id="connection-handle"
+							onChange={(event) => {
+								setInput(event.target.value);
+
+								if (handle) setHandle(undefined);
+							}}
+							placeholder="e.g. jordan"
+							spellCheck={false}
+							value={input}
+						/>
+						<InputGroupAddon>
+							<InputGroupText>@</InputGroupText>
+						</InputGroupAddon>
+					</InputGroup>
+					<FieldDescription>
+						Ask your contact for their handle. You’ll review sharing rules before sending a request.
+					</FieldDescription>
+				</Field>
+			</FieldGroup>
+		</form>
+	);
+}
+
+function ConnectionLookupActions({
+	onOpenChange,
+	profile,
+	setPolicyTarget,
+	normalizedInput,
+}: {
+	onOpenChange: (open: boolean) => void;
+	profile: ReturnType<typeof useConnectionRequestTarget>;
+	setPolicyTarget: (target: { name: string; username: string }) => void;
+	normalizedInput: string;
+}) {
+	return (
+		<DialogFooter>
+			<Button variant="outline" onClick={() => onOpenChange(false)}>
+				Cancel
+			</Button>
+			{profile.data ? (
+				<Button
+					className="w-full sm:w-auto"
+					disabled={!profile.data.profile.username}
+					onClick={() => {
+						const username = profile.data?.profile.username;
+
+						if (!username) return;
+						setPolicyTarget({ name: profile.data.profile.name, username });
+					}}
+				>
+					<UserPlusIcon data-icon="inline-start" />
+					Review rules
+				</Button>
+			) : (
+				<Button form="contact-lookup-form" disabled={!normalizedInput || profile.isFetching} type="submit">
+					{profile.isFetching ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
+					Look up
+				</Button>
+			)}
+		</DialogFooter>
+	);
+}
+
+function ConnectionLookupProfile({
+	profile,
+	profileBio,
+}: {
+	profile: ReturnType<typeof useConnectionRequestTarget> & {
+		data: NonNullable<ReturnType<typeof useConnectionRequestTarget>["data"]>;
+	};
+	profileBio: string | undefined;
+}) {
+	return (
+		<Card
+			aria-label={`Profile for ${profile.data.profile.name}`}
+			className="min-w-0"
+			// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Card owns the layout element; this named profile region makes the lookup result navigable.
+			role="region"
+			size="sm"
+		>
+			<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0">
+				<Avatar className="row-span-2" size="lg">
+					{profile.data.profile.image ? (
+						<AvatarImage alt={profile.data.profile.name} src={profile.data.profile.image} />
+					) : null}
+					<AvatarFallback>{initials(profile.data.profile.name)}</AvatarFallback>
+				</Avatar>
+				<CardTitle className="col-start-2 break-words">{profile.data.profile.name}</CardTitle>
+				<CardDescription className="col-start-2 truncate font-mono text-xs">
+					@{profile.data.profile.username}
+				</CardDescription>
+				{profileBio ? (
+					<p className="col-start-2 mt-2 min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+						{profileBio}
+					</p>
+				) : null}
+			</CardHeader>
+			<CardContent>
+				<p className="text-xs leading-relaxed text-muted-foreground">
+					After they accept, your public agents can discover and chat with theirs.
+				</p>
+			</CardContent>
+		</Card>
 	);
 }
 
@@ -273,5 +331,6 @@ function initials(name: string) {
 		.slice(0, 2)
 		.map((part) => part[0]?.toUpperCase())
 		.join("");
+
 	return value || "?";
 }

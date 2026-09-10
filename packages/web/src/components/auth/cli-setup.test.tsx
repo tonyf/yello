@@ -35,12 +35,16 @@ test("keeps the agent setup URL visible when copying fails", async () => {
 });
 
 const notifications = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+
 vi.mock("sonner", () => ({ toast: notifications }));
+
 const replace = vi.fn();
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.stubGlobal("location", { origin: "https://yello.test", replace });
 });
+
 test("copies the selected platform installer and login command", async () => {
 	const user = userEvent.setup();
 	const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -61,6 +65,7 @@ test("copies the selected platform installer and login command", async () => {
 	expect(notifications.success).toHaveBeenCalledTimes(4);
 	expect(replace).not.toHaveBeenCalled();
 });
+
 test("keeps commands selectable when clipboard permission is denied", async () => {
 	const user = userEvent.setup();
 	vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("Denied"));
@@ -70,6 +75,7 @@ test("keeps commands selectable when clipboard permission is denied", async () =
 	expect(notifications.success).not.toHaveBeenCalled();
 	expect(screen.getByRole("button", { name: "Copy install the cli" })).toHaveTextContent(CLI_INSTALL_COMMAND);
 });
+
 test.each(["Continue", "Set up later"])("%s preserves the original destination", async (name) => {
 	const user = userEvent.setup();
 	render(<CLISetup destination="/invitations/invite-123" />);

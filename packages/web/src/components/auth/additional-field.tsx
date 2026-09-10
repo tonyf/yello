@@ -1,9 +1,14 @@
-import { type AdditionalField as AdditionalFieldConfig, resolveInputType } from "@better-auth-ui/core";
+import {
+	type AdditionalField as AdditionalFieldConfig,
+	type AdditionalFieldValue,
+	resolveInputType,
+} from "@better-auth-ui/core";
 import { useAuth, useCopyToClipboard } from "@better-auth-ui/react";
 import { format } from "date-fns";
 import { CalendarIcon, Check, ChevronDownIcon, Copy } from "lucide-react";
 import { type ComponentType, useRef, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,18 +39,24 @@ export type AdditionalFieldProps = {
 };
 
 /** Convert a `defaultValue` into a `Date` for the calendar. */
-function toDate(value: unknown): Date | undefined {
+function toDate(value: AdditionalFieldValue | null | undefined): Date | undefined {
 	if (value instanceof Date) return value;
-	if (typeof value === "string") {
-		const parsed = new Date(value);
+
+	const text = z.string().safeParse(value);
+
+	if (text.success) {
+		const parsed = new Date(text.data);
+
 		return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 	}
+
 	return undefined;
 }
 
 /** Format a Date as `HH:mm:ss` for an `<input type="time">`. */
 function formatTime(date: Date) {
 	const pad = (n: number) => n.toString().padStart(2, "0");
+
 	return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
@@ -56,12 +67,14 @@ function formatTime(date: Date) {
  */
 function CopyButton({ getValue, isDisabled }: { getValue: () => string | undefined; isDisabled?: boolean }) {
 	const { localization } = useAuth();
+
 	const { copied, copy } = useCopyToClipboard({
 		onError: (error) => toast.error(error instanceof Error ? error.message : String(error)),
 	});
 
 	async function handleCopy() {
 		const value = getValue();
+
 		if (!value) return;
 
 		await copy(value);
@@ -93,80 +106,26 @@ export function AdditionalField({ name, field: configuredField, isPending, optio
 					),
 				}
 			: configuredField;
+
 	const inputType = resolveInputType(field);
 
 	if (field.render) {
+		// SAFETY: The auth UI render extension is a React component; core keeps its return type framework-neutral.
 		const FieldRenderer = field.render as ComponentType<AdditionalFieldProps>;
+
 		return <FieldRenderer name={name} field={field} isPending={isPending} optionalLabel={optionalLabel} />;
 	}
 
 	if (inputType === "hidden") {
-		return (
-			<input
-				type="hidden"
-				name={name}
-				value={
-					field.defaultValue == null
-						? ""
-						: field.defaultValue instanceof Date
-							? field.defaultValue.toISOString()
-							: String(field.defaultValue)
-				}
-			/>
-		);
+		return <HiddenField name={name} field={field} />;
 	}
 
 	if (inputType === "textarea") {
-		return (
-			<Field>
-				<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
-
-				<Textarea
-					id={name}
-					name={name}
-					defaultValue={field.defaultValue == null ? undefined : String(field.defaultValue)}
-					placeholder={field.placeholder}
-					required={field.required}
-					readOnly={field.readOnly}
-					disabled={isPending}
-				/>
-
-				<FieldError />
-			</Field>
-		);
+		return <TextareaField name={name} field={field} isPending={isPending} />;
 	}
 
 	if (inputType === "number") {
-		const maxFractionDigits = field.formatOptions?.maximumFractionDigits;
-
-		return (
-			<Field>
-				<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
-
-				<Input
-					id={name}
-					name={name}
-					type="number"
-					inputMode={maxFractionDigits ? "decimal" : "numeric"}
-					min={field.min}
-					max={field.max}
-					step={field.step ?? (maxFractionDigits ? 1 / 10 ** maxFractionDigits : undefined)}
-					defaultValue={
-						field.defaultValue == null
-							? undefined
-							: typeof field.defaultValue === "number"
-								? field.defaultValue
-								: String(field.defaultValue)
-					}
-					placeholder={field.placeholder}
-					required={field.required}
-					readOnly={field.readOnly}
-					disabled={isPending}
-				/>
-
-				<FieldError />
-			</Field>
-		);
+		return <NumberField name={name} field={field} isPending={isPending} />;
 	}
 
 	if (inputType === "slider") {
@@ -174,99 +133,19 @@ export function AdditionalField({ name, field: configuredField, isPending, optio
 	}
 
 	if (inputType === "switch") {
-		return (
-			<Field orientation="horizontal">
-				<Switch
-					id={name}
-					name={name}
-					defaultChecked={field.defaultValue === true || field.defaultValue === "true"}
-					disabled={isPending || field.readOnly}
-				/>
-
-				<FieldContent>
-					<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
-				</FieldContent>
-			</Field>
-		);
+		return <SwitchField name={name} field={field} isPending={isPending} />;
 	}
 
 	if (inputType === "checkbox") {
-		return (
-			<Field orientation="horizontal">
-				<Checkbox
-					id={name}
-					name={name}
-					defaultChecked={field.defaultValue === true || field.defaultValue === "true"}
-					required={field.required}
-					disabled={isPending || field.readOnly}
-				/>
-
-				<FieldContent>
-					<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
-				</FieldContent>
-			</Field>
-		);
+		return <CheckboxField name={name} field={field} isPending={isPending} />;
 	}
 
 	if (inputType === "select") {
-		return (
-			<Field>
-				<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
-
-				<Select
-					name={name}
-					defaultValue={field.defaultValue != null ? String(field.defaultValue) : undefined}
-					required={field.required}
-					disabled={isPending || field.readOnly}
-				>
-					<SelectTrigger id={name} className="w-full">
-						<SelectValue placeholder={field.placeholder} />
-					</SelectTrigger>
-
-					<SelectContent>
-						{field.options?.map((option) => (
-							<SelectItem key={option.value} value={option.value}>
-								{option.label}
-							</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
-
-				<FieldError />
-			</Field>
-		);
+		return <SelectField name={name} field={field} isPending={isPending} />;
 	}
 
 	if (inputType === "combobox") {
-		return (
-			<Field>
-				<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
-
-				<Combobox
-					items={field.options ?? []}
-					name={name}
-					defaultValue={field.defaultValue != null ? String(field.defaultValue) : undefined}
-					required={field.required}
-					disabled={isPending || field.readOnly}
-				>
-					<ComboboxInput placeholder={field.placeholder} id={name} />
-
-					<ComboboxContent>
-						<ComboboxEmpty>No items found.</ComboboxEmpty>
-
-						<ComboboxList>
-							{(option) => (
-								<ComboboxItem key={option.value} value={option}>
-									{option.label}
-								</ComboboxItem>
-							)}
-						</ComboboxList>
-					</ComboboxContent>
-				</Combobox>
-
-				<FieldError />
-			</Field>
-		);
+		return <ComboboxField name={name} field={field} isPending={isPending} />;
 	}
 
 	if (inputType === "date" || inputType === "datetime") {
@@ -356,12 +235,9 @@ function SliderField({ name, field, isPending }: AdditionalFieldProps) {
 	const min = field.min ?? 0;
 	const max = field.max ?? 100;
 	const step = field.step ?? (maxFractionDigits ? 1 / 10 ** maxFractionDigits : 1);
+
 	const initial =
-		typeof field.defaultValue === "number"
-			? field.defaultValue
-			: field.defaultValue != null && !Number.isNaN(Number(field.defaultValue))
-				? Number(field.defaultValue)
-				: min;
+		field.defaultValue != null && !Number.isNaN(Number(field.defaultValue)) ? Number(field.defaultValue) : min;
 
 	const [value, setValue] = useState<number>(initial);
 
@@ -408,6 +284,7 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
 	// Compose the hidden form value: ISO date for "date", ISO datetime for
 	// "datetime" (date + time).
 	let formValue = "";
+
 	if (date) {
 		if (isDateTime && time && time.trim() !== "") {
 			const [h = "0", m = "0", s = "0"] = time.split(":");
@@ -436,7 +313,7 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
             through the styled <FieldError> below — matching the pattern used by
             the Name / Email / Password fields in the sign-up form. */}
 				<input
-					aria-label={typeof field.label === "string" ? field.label : name}
+					aria-label={z.string().catch(name).parse(field.label)}
 					type="text"
 					name={name}
 					value={formValue}
@@ -446,7 +323,7 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
 					className="sr-only"
 					onInvalid={(e) => {
 						e.preventDefault();
-						setError((e.target as HTMLInputElement).validationMessage);
+						setError(e.currentTarget.validationMessage);
 					}}
 				/>
 				<Popover open={open} onOpenChange={setOpen}>
@@ -475,7 +352,9 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
 							captionLayout="dropdown"
 							onSelect={(value) => {
 								setDate(value);
+
 								if (value) setError(undefined);
+
 								if (!isDateTime) setOpen(false);
 							}}
 						/>
@@ -502,6 +381,165 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
 			</div>
 
 			<FieldError>{error}</FieldError>
+		</Field>
+	);
+}
+
+function HiddenField({ name, field }: AdditionalFieldProps) {
+	return (
+		<input
+			type="hidden"
+			name={name}
+			value={
+				field.defaultValue == null
+					? ""
+					: field.defaultValue instanceof Date
+						? field.defaultValue.toISOString()
+						: String(field.defaultValue)
+			}
+		/>
+	);
+}
+
+function TextareaField({ name, field, isPending }: AdditionalFieldProps) {
+	return (
+		<Field>
+			<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
+
+			<Textarea
+				id={name}
+				name={name}
+				defaultValue={field.defaultValue == null ? undefined : String(field.defaultValue)}
+				placeholder={field.placeholder}
+				required={field.required}
+				readOnly={field.readOnly}
+				disabled={isPending}
+			/>
+
+			<FieldError />
+		</Field>
+	);
+}
+
+function NumberField({ name, field, isPending }: AdditionalFieldProps) {
+	const maxFractionDigits = field.formatOptions?.maximumFractionDigits;
+
+	return (
+		<Field>
+			<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
+
+			<Input
+				id={name}
+				name={name}
+				type="number"
+				inputMode={maxFractionDigits ? "decimal" : "numeric"}
+				min={field.min}
+				max={field.max}
+				step={field.step ?? (maxFractionDigits ? 1 / 10 ** maxFractionDigits : undefined)}
+				defaultValue={field.defaultValue == null ? undefined : String(field.defaultValue)}
+				placeholder={field.placeholder}
+				required={field.required}
+				readOnly={field.readOnly}
+				disabled={isPending}
+			/>
+
+			<FieldError />
+		</Field>
+	);
+}
+
+function SwitchField({ name, field, isPending }: AdditionalFieldProps) {
+	return (
+		<Field orientation="horizontal">
+			<Switch
+				id={name}
+				name={name}
+				defaultChecked={field.defaultValue === true || field.defaultValue === "true"}
+				disabled={isPending || field.readOnly}
+			/>
+
+			<FieldContent>
+				<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
+			</FieldContent>
+		</Field>
+	);
+}
+
+function CheckboxField({ name, field, isPending }: AdditionalFieldProps) {
+	return (
+		<Field orientation="horizontal">
+			<Checkbox
+				id={name}
+				name={name}
+				defaultChecked={field.defaultValue === true || field.defaultValue === "true"}
+				required={field.required}
+				disabled={isPending || field.readOnly}
+			/>
+
+			<FieldContent>
+				<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
+			</FieldContent>
+		</Field>
+	);
+}
+
+function SelectField({ name, field, isPending }: AdditionalFieldProps) {
+	return (
+		<Field>
+			<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
+
+			<Select
+				name={name}
+				defaultValue={field.defaultValue != null ? String(field.defaultValue) : undefined}
+				required={field.required}
+				disabled={isPending || field.readOnly}
+			>
+				<SelectTrigger id={name} className="w-full">
+					<SelectValue placeholder={field.placeholder} />
+				</SelectTrigger>
+
+				<SelectContent>
+					{field.options?.map((option) => (
+						<SelectItem key={option.value} value={option.value}>
+							{option.label}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+
+			<FieldError />
+		</Field>
+	);
+}
+
+function ComboboxField({ name, field, isPending }: AdditionalFieldProps) {
+	return (
+		<Field>
+			<FieldLabel htmlFor={name}>{field.label}</FieldLabel>
+
+			<Combobox
+				items={field.options ?? []}
+				name={name}
+				defaultValue={field.defaultValue != null ? String(field.defaultValue) : undefined}
+				required={field.required}
+				disabled={isPending || field.readOnly}
+			>
+				<ComboboxInput placeholder={field.placeholder} id={name} />
+
+				<ComboboxContent>
+					<ComboboxEmpty>No items found.</ComboboxEmpty>
+
+					<ComboboxList>
+						{(option) => (
+							<ComboboxItem key={option.value} value={option}>
+								{option.label}
+							</ComboboxItem>
+						)}
+					</ComboboxList>
+				</ComboboxContent>
+			</Combobox>
+
+			<FieldError />
 		</Field>
 	);
 }

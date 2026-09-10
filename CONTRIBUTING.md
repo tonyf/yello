@@ -23,7 +23,7 @@ VS Code recommends the extension automatically. Both editors use Oxlint fixes an
 
 The root `.oxlintrc.json` configures Oxlint for all packages. Correctness rules report errors.
 Non-null assertions, accessibility diagnostics, and React Compiler diagnostics report warnings by default.
-In the server package, all configured warning-level rules report errors.
+In the server and web packages, all configured warning-level rules report errors.
 Inline exceptions use `oxlint-disable-next-line` with a rule name and a reason.
 
 The root `.oxfmtrc.json` uses tabs, a tab width of 3, a line width of 120, and double quotes.
@@ -37,7 +37,7 @@ Markdown, MDX, YAML, and TOML remain outside the formatting check; Vale still ch
 Their rule sets and formatting output differ, so this configuration isn't an exact rule-for-rule translation.
 
 [oxlint-plugin-complexity](https://github.com/itaymendel/oxlint-plugin-complexity) retains the cognitive-complexity limit of 15.
-It reports errors in the CLI and server, warnings in web, and remains disabled in docs to match the previous scope.
+It reports errors in the CLI, server, and web packages and remains disabled in docs.
 The plugin also checks cyclomatic complexity at its default limit of 20. `minLines: 0` includes short functions.
 Its counting differs from Biome, including how it handles nested callbacks and React components.
 Oxlint loads this plugin through its JavaScript plugin support. Use Node.js 24 or later alongside Bun; the vendored anti-slop plugin loads TypeScript source directly.
@@ -49,10 +49,10 @@ The repository's Tailwind class check and docs prose linting remain separate che
 ## Anti-slop rules
 
 All 18 generic [anti-slop rules](https://github.com/dmmulroy/anti-slop) are enabled, along with `oxc/no-accumulating-spread`.
-They report errors in production server code and warnings by default in other packages.
+They report errors in production server and web code and warnings by default in other packages.
 Package lint commands, commit hooks, and CI enforce the same configuration.
 
-Server `.test` and `.spec` files keep correctness and readable-spacing checks.
+Server and web `.test` and `.spec` files keep correctness and readable-spacing checks.
 They disable complexity, the other anti-slop rules, explicit-any and non-null-assertion restrictions, and accumulating-spread checks.
 This permits module mocks, fixture casts, and longer test scenarios without per-fixture exceptions.
 The rules cover type assertions and safety comments, broad types, module mocking, runtime type checks, array processing, and readable spacing.

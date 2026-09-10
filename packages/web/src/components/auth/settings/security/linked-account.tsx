@@ -5,6 +5,7 @@ import { renderProviderIcon, useAccountInfo, useAuth, useLinkSocial, useUnlinkAc
 import type { Account } from "better-auth";
 import { Link2, Link2Off, Plug } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
@@ -45,7 +46,12 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 	const providerId = getProviderId(provider);
 	const providerIcon = renderProviderIcon(provider);
 	const providerName = getProviderName(provider);
-	const accountData = accountInfo?.data as { login?: string; username?: string } | undefined;
+
+	const accountData = z
+		.object({ login: z.string().optional(), username: z.string().optional() })
+		.optional()
+		.catch(undefined)
+		.parse(accountInfo?.data);
 
 	const displayName =
 		accountData?.login ||
@@ -72,37 +78,17 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 						</ItemDescription>
 					)}
 				</ItemContent>
-				<ItemActions>
-					{account ? (
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={() => unlinkAccount.mutate({ accountId: account.id })}
-							disabled={unlinkAccount.isPending || !canUnlink}
-							title={canUnlink ? undefined : localization.settings.lastAccountUnlinkingDisabled}
-							aria-label={localization.settings.unlinkProvider.replace("{{provider}}", providerName)}
-						>
-							{unlinkAccount.isPending ? <Spinner /> : <Link2Off />}
-							{localization.settings.unlinkProvider.replace("{{provider}}", "").trim()}
-						</Button>
-					) : (
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={() =>
-								linkSocial({
-									provider: providerId,
-									callbackURL: `${baseURL}${window.location.pathname}`,
-								})
-							}
-							disabled={isLinking}
-							aria-label={localization.settings.linkProvider.replace("{{provider}}", providerName)}
-						>
-							{isLinking ? <Spinner /> : <Link2 />}
-							{localization.settings.link}
-						</Button>
-					)}
-				</ItemActions>
+				<AccountActions
+					account={account}
+					unlinkAccount={unlinkAccount}
+					canUnlink={canUnlink}
+					localization={localization}
+					providerName={providerName}
+					linkSocial={linkSocial}
+					providerId={providerId}
+					baseURL={baseURL}
+					isLinking={isLinking}
+				/>
 			</Item>
 			{account && (
 				<Dialog
@@ -120,5 +106,61 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 				</Dialog>
 			)}
 		</>
+	);
+}
+
+function AccountActions({
+	account,
+	unlinkAccount,
+	canUnlink,
+	localization,
+	providerName,
+	linkSocial,
+	providerId,
+	baseURL,
+	isLinking,
+}: {
+	account: Account | undefined;
+	unlinkAccount: ReturnType<typeof useUnlinkAccount>;
+	canUnlink: boolean;
+	localization: ReturnType<typeof useAuth>["localization"];
+	providerName: string;
+	linkSocial: ReturnType<typeof useLinkSocial>["mutate"];
+	providerId: string;
+	baseURL: string;
+	isLinking: boolean;
+}) {
+	return (
+		<ItemActions>
+			{account ? (
+				<Button
+					variant="outline"
+					size="sm"
+					onClick={() => unlinkAccount.mutate({ accountId: account.id })}
+					disabled={unlinkAccount.isPending || !canUnlink}
+					title={canUnlink ? undefined : localization.settings.lastAccountUnlinkingDisabled}
+					aria-label={localization.settings.unlinkProvider.replace("{{provider}}", providerName)}
+				>
+					{unlinkAccount.isPending ? <Spinner /> : <Link2Off />}
+					{localization.settings.unlinkProvider.replace("{{provider}}", "").trim()}
+				</Button>
+			) : (
+				<Button
+					variant="outline"
+					size="sm"
+					onClick={() =>
+						linkSocial({
+							provider: providerId,
+							callbackURL: `${baseURL}${window.location.pathname}`,
+						})
+					}
+					disabled={isLinking}
+					aria-label={localization.settings.linkProvider.replace("{{provider}}", providerName)}
+				>
+					{isLinking ? <Spinner /> : <Link2 />}
+					{localization.settings.link}
+				</Button>
+			)}
+		</ItemActions>
 	);
 }

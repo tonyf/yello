@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { mergePresenceDelta, usePresenceSnapshots } from "@/lib/presence";
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+
 vi.stubGlobal("fetch", fetchMock);
 
 class MockEventSource {
@@ -35,6 +36,7 @@ function renderWithQuery(ui: ReactElement) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
+
 	return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
@@ -87,6 +89,7 @@ describe("usePresenceSnapshots", () => {
 				{ agentId: "agent-2", status: "online" as const, state: "idle" as const },
 			],
 		};
+
 		const merged = mergePresenceDelta(current, {
 			...current,
 			asOf: "2026-07-09T12:00:01.000Z",
@@ -102,6 +105,7 @@ describe("usePresenceSnapshots", () => {
 
 function PresenceStatus() {
 	const { data, isError } = usePresenceSnapshots(["agent-1"], true);
+
 	return <div>{isError ? "error" : (data?.snapshots[0]?.status ?? "loading")}</div>;
 }
 

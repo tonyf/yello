@@ -17,6 +17,7 @@ export function AgentActions({ agent, onDeleted }: { agent: EditableAgent; onDel
 	const [action, setAction] = useState<"edit" | "delete" | null>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const restoreFocus = () => trigger.current?.focus();
+
 	return (
 		<>
 			<DropdownMenu>

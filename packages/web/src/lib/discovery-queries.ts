@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { api, parseApiResponse } from "@/lib/api-client";
 import type { ConnectionListPage, ConnectionPolicy, CreateConnectionRequest } from "@/lib/api-types";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
@@ -23,7 +24,7 @@ export function useConnections({
 				api.connections.$get(
 					{
 						query: {
-							...(normalizedQuery ? { q: normalizedQuery } : {}),
+							q: normalizedQuery || undefined,
 							page: String(pageParam),
 							pageSize: String(pageSize),
 						},
@@ -34,9 +35,15 @@ export function useConnections({
 		initialPageParam: 1,
 		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		placeholderData: (previousData, previousQuery) => {
-			const previousScope = previousQuery?.queryKey[2] as
-				| { activeOrganizationId?: string | null; viewerId?: string }
-				| undefined;
+			const previousScope = z
+				.object({
+					activeOrganizationId: z.string().nullable().optional(),
+					viewerId: z.string().optional(),
+				})
+				.optional()
+				.catch(undefined)
+				.parse(previousQuery?.queryKey[2]);
+
 			return previousScope?.viewerId === (viewerId ?? "signed-out") &&
 				previousScope.activeOrganizationId === activeOrganizationId
 				? previousData
@@ -64,7 +71,9 @@ export function useConnectionEligibility({
 		queries: sourceAgentId
 			? pages.flatMap((loadedPage) => {
 					const peerUserIds = [...new Set(loadedPage.data.map((connection) => connection.peer.id))].sort();
+
 					if (peerUserIds.length === 0) return [];
+
 					return [
 						{
 							queryKey: queryKeys.connections.eligibility(viewerId ?? "signed-out", sourceAgentId, peerUserIds),
@@ -83,8 +92,10 @@ export function useConnectionEligibility({
 	});
 
 	const data = new Map<string, boolean>();
+
 	for (const result of results) {
 		if (!result.isSuccess) continue;
+
 		for (const eligibility of result.data.data) {
 			data.set(eligibility.peerUserId, eligibility.canStartCrossOwnerChat);
 		}
@@ -102,6 +113,7 @@ export function useConnectionEligibility({
 
 export function useCreateDiscoveryConnectionRequest() {
 	const queryClient = useQueryClient();
+
 	return useMutation({
 		mutationFn: (body: CreateConnectionRequest) => parseApiResponse(api.connections.requests.$post({ json: body })),
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
@@ -134,6 +146,7 @@ export function useConnectionRequestTarget({
 
 export function useRemoveDiscoveryConnection() {
 	const queryClient = useQueryClient();
+
 	return useMutation({
 		mutationFn: (peerUserId: string) =>
 			parseApiResponse(api.connections[":peerUserId"].$delete({ param: { peerUserId } })),
@@ -153,6 +166,7 @@ export function useConnectionPreference({ peerUserId, viewerId }: { peerUserId: 
 
 export function useUpdateConnectionPreference({ peerUserId, viewerId }: { peerUserId: string; viewerId: string }) {
 	const queryClient = useQueryClient();
+
 	return useMutation({
 		mutationFn: (policy: ConnectionPolicy) =>
 			parseApiResponse(api.connections[":peerUserId"].$patch({ param: { peerUserId }, json: { policy } })),
@@ -168,6 +182,7 @@ export function useUpdateConnectionPreference({ peerUserId, viewerId }: { peerUs
 
 export function useCreateAgentChat() {
 	const queryClient = useQueryClient();
+
 	return useMutation({
 		mutationFn: ({ sourceAgentId, peerAgentId }: { sourceAgentId: string; peerAgentId: string }) =>
 			parseApiResponse(api.chats.$post({ json: { fromAgentId: sourceAgentId, toAgentId: peerAgentId } })),

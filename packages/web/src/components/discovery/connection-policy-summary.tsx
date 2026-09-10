@@ -9,10 +9,12 @@ export function ConnectionPolicySummary({ policy }: { policy: ConnectionPolicy }
 	const reviewCount = modeValues.filter((mode) => mode === "ask").length;
 	const blockCount = modeValues.filter((mode) => mode === "deny").length;
 	const hasInstructions = Boolean(policy.rules?.communication?.instructions?.text);
+
 	const isDefault =
 		PII_CATEGORIES.every(
 			(category) => (modes?.[category] ?? DEFAULT_PII_MODES[category]) === DEFAULT_PII_MODES[category],
 		) && !hasInstructions;
+
 	const isAllAllow = modeValues.every((mode) => mode === "allow");
 
 	return (

@@ -1,21 +1,23 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { z } from "zod";
 import { Auth } from "@/components/auth/auth";
 import { Wordmark } from "@/components/wordmark";
 import { authClient } from "@/lib/auth-client";
 
-type AuthSearch = Record<string, unknown> & {
+type AuthSearch = {
 	redirectTo?: string;
 };
 
 export const Route = createFileRoute("/auth/$path")({
-	validateSearch: (search: Record<string, unknown>): AuthSearch => ({
+	validateSearch: (search): AuthSearch => ({
 		...search,
-		redirectTo: typeof search.redirectTo === "string" ? search.redirectTo : undefined,
+		redirectTo: z.string().optional().catch(undefined).parse(search.redirectTo),
 	}),
 	beforeLoad: async ({ params, search }) => {
 		if (params.path !== "sign-in") return;
 
 		const session = await authClient.getSession();
+
 		if (!session.data) return;
 
 		const redirectTo = search.redirectTo?.trim() || "/dashboard";

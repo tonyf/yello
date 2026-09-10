@@ -13,10 +13,14 @@ import {
 } from "./swarm-queries";
 
 const fetchMock = vi.fn();
+
 vi.stubGlobal("fetch", fetchMock);
+
 afterEach(() => fetchMock.mockReset());
+
 function setup() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 	return {
 		client,
 		wrapper: ({ children }: { children: ReactNode }) => (
@@ -24,20 +28,25 @@ function setup() {
 		),
 	};
 }
+
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
 test("loads one requested page, caches navigation, and isolates search and viewers", async () => {
 	fetchMock.mockImplementation((input) => {
 		const url = new URL(String(input), "https://example.test");
+
 		return Promise.resolve(
 			json({ data: [{ swarm: { id: url.searchParams.get("page") } }], pagination: { hasMore: true } }),
 		);
 	});
 	const { wrapper } = setup();
+
 	const { result, rerender } = renderHook(({ viewer, page, search }) => useSwarms("all", viewer, true, page, search), {
 		wrapper,
 		initialProps: { viewer: "one", page: 1, search: "" },
 	});
+
 	await waitFor(() => expect(result.current.data?.data).toHaveLength(1));
 	expect(fetchMock).toHaveBeenCalledTimes(1);
 	expect(fetchMock.mock.calls[0]?.[0]).toContain("pageSize=25");
@@ -55,6 +64,7 @@ test("loads one requested page, caches navigation, and isolates search and viewe
 	await waitFor(() => expect(result.current.isSuccess).toBe(true));
 	expect(fetchMock).toHaveBeenCalledTimes(4);
 });
+
 test("collects every member page and preserves server management permissions", async () => {
 	fetchMock
 		.mockResolvedValueOnce(
@@ -78,6 +88,7 @@ test("collects every member page and preserves server management permissions", a
 	expect(result.current.data?.canManage).toBe(false);
 	expect(fetchMock.mock.calls[1]?.[0]).toContain("page=2");
 });
+
 test("does not request swarms before sign-in", async () => {
 	renderHook(() => {
 		useSwarms("active", undefined);
@@ -86,10 +97,12 @@ test("does not request swarms before sign-in", async () => {
 	await Promise.resolve();
 	expect(fetchMock).not.toHaveBeenCalled();
 });
+
 test("uses current mutation endpoints and invalidates membership and list data", async () => {
 	fetchMock.mockImplementation(() => Promise.resolve(json({ swarm: { id: "swarm" }, removedMembers: 2 })));
 	const { client, wrapper } = setup();
 	const invalidate = vi.spyOn(client, "invalidateQueries");
+
 	const { result } = renderHook(
 		() => ({
 			create: useCreateSwarm(),
@@ -100,6 +113,7 @@ test("uses current mutation endpoints and invalidates membership and list data",
 		}),
 		{ wrapper },
 	);
+
 	await act(async () => {
 		await result.current.create.mutateAsync({ name: "project", visibility: "private" });
 		await result.current.enroll.mutateAsync({ swarmId: "swarm", username: "worker" });
@@ -118,6 +132,7 @@ test("uses current mutation endpoints and invalidates membership and list data",
 	expect(invalidate).toHaveBeenCalledWith({ queryKey: ["swarms", "detail", "swarm"] });
 	expect(invalidate).toHaveBeenCalledWith({ queryKey: ["swarms", "list"] });
 });
+
 test("preserves API conflict messages", async () => {
 	fetchMock.mockResolvedValue(
 		json({ error: "swarm_name_taken", message: "An active swarm with this name already exists" }, 409),

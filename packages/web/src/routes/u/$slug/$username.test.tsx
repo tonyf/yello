@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
 	// The browser API captures fetch when its module is initialized, so install
 	// the test transport before importing the page and its query hooks.
 	vi.stubGlobal("fetch", fetch);
+
 	return {
 		fetch,
 		profile: null as unknown as {
@@ -39,6 +40,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 vi.mock("@/lib/queries", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/queries")>();
+
 	return {
 		...actual,
 		useAgentProfile: () => mocks.profile,
@@ -84,7 +86,9 @@ function renderPage(queryClient = new QueryClient({ defaultOptions: { queries: {
 			<AgentProfilePage />
 		</QueryClientProvider>
 	);
+
 	const result = render(page());
+
 	return {
 		...result,
 		rerenderPage: () => result.rerender(page()),
@@ -156,6 +160,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		};
 		mocks.fetch.mockImplementation(async (input) => {
 			const url = String(input);
+
 			if (url === "/api/agents?pageSize=100&page=1") {
 				return jsonResponse(
 					page([
@@ -168,14 +173,18 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 					]),
 				);
 			}
+
 			if (url === "/api/chats?pageSize=100&page=1") {
 				return jsonResponse(chatPage([{ id: "chat-1", agentAId: "viewer-agent-1", agentBId: "target-1" }]));
 			}
+
 			return jsonResponse(page());
 		});
+
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
 		});
+
 		const { rerenderPage } = renderPage(queryClient);
 
 		await waitFor(() => expect(screen.getByRole("link", { name: "Message" })).toBeInTheDocument());

@@ -57,7 +57,9 @@ function renderPage(queryClient: QueryClient) {
 			<OwnerProfilePage />
 		</QueryClientProvider>
 	);
+
 	const result = render(page());
+
 	return { ...result, rerenderPage: () => result.rerender(page()) };
 }
 
@@ -92,14 +94,19 @@ describe("OwnerProfilePage viewer cache partitioning", () => {
 	test("never renders viewer A's private agents while resolving anonymous and viewer B partitions", async () => {
 		mocks.fetch.mockImplementation(async () => {
 			const viewerId = mocks.session.data?.user.id;
+
 			if (viewerId === "viewer-a") return jsonResponse(profile([privateAgent("private-a", "A private agent")]));
+
 			if (viewerId === "viewer-b") return jsonResponse(profile([privateAgent("private-b", "B private agent")]));
+
 			return jsonResponse(profile([]));
 		});
 		mocks.session = { data: { user: { id: "viewer-a" } }, isPending: false };
+
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
 		});
+
 		const { rerenderPage } = renderPage(queryClient);
 
 		await screen.findByRole("heading", { name: "A private agent" });

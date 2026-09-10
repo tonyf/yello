@@ -10,6 +10,7 @@ export function PageHeader({
 	actions?: ReactNode;
 }) {
 	"use memo";
+
 	return (
 		<header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 			<div className="min-w-0">

@@ -10,7 +10,10 @@ export function connectionRelationship(
 	organizationName: string | null,
 ) {
 	const parts: string[] = [];
+
 	if (connection.connectionId) parts.push("Direct");
+
 	if (connection.organizationId) parts.push(organizationName ? `Via ${organizationName}` : "Via organization");
+
 	return parts.join(" · ") || "Connected";
 }

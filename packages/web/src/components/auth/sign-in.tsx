@@ -2,16 +2,18 @@ import { authMutationKeys } from "@better-auth-ui/core";
 import { isPasskeyAutoFillEnabled, withPasskeyAutoFill } from "@better-auth-ui/core/plugins/passkey";
 import { AuthPrompts, useAuth, useFetchOptions, useSignInEmail } from "@better-auth-ui/react";
 import { useIsMutating } from "@tanstack/react-query";
-import { Eye, EyeOff } from "lucide-react";
 import { type SyntheticEvent, useState } from "react";
+import { z } from "zod";
+import { passwordValidationMessage } from "@/components/auth/input-validation";
+import { PasswordVisibilityToggle } from "@/components/auth/password-visibility-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
-import { useSignInContinuation } from "@/lib/auth/use-sign-in-continuation";
+import { SignInResult, useSignInContinuation } from "@/lib/auth/use-sign-in-continuation";
 import { cn } from "@/lib/utils";
 import { LastUsedBadge } from "./last-login-method/last-used-badge";
 import { ProviderButtons, type SocialLayout } from "./provider-buttons";
@@ -61,15 +63,17 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 
 			resetFetchOptions();
 		},
-		onSuccess: (data) => continueSignIn(data),
+		onSuccess: (data) => continueSignIn(SignInResult.parse(data)),
 	});
 
 	const signInMutating = useIsMutating({
 		mutationKey: authMutationKeys.signIn.all,
 	});
+
 	const signUpMutating = useIsMutating({
 		mutationKey: authMutationKeys.signUp.all,
 	});
+
 	const isPending = signInMutating + signUpMutating > 0;
 
 	const Captcha = plugins.find((plugin) => plugin.captchaComponent)?.captchaComponent;
@@ -87,13 +91,13 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 		e.preventDefault();
 
 		const formData = new FormData(e.currentTarget);
-		const email = formData.get("email") as string;
+		const email = z.string().parse(formData.get("email"));
 		const rememberMe = formData.get("rememberMe") === "on";
 
 		signInEmail({
 			email,
 			password,
-			...(emailAndPassword?.rememberMe ? { rememberMe } : {}),
+			rememberMe: emailAndPassword?.rememberMe ? rememberMe : undefined,
 			fetchOptions,
 		});
 	};
@@ -145,7 +149,8 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 										}}
 										onInvalid={(e) => {
 											e.preventDefault();
-											const el = e.target as HTMLInputElement;
+											const el = e.currentTarget;
+
 											const msg = el.validity.valueMissing
 												? localization.auth.fieldRequired
 												: localization.auth.invalidEmail;
@@ -186,14 +191,11 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 											disabled={isPending}
 											onInvalid={(e) => {
 												e.preventDefault();
-												const el = e.target as HTMLInputElement;
+												const el = e.currentTarget;
 												const min = emailAndPassword?.minPasswordLength;
 												const max = emailAndPassword?.maxPasswordLength;
-												const msg = el.validity.valueMissing
-													? localization.auth.fieldRequired
-													: el.validity.tooShort
-														? localization.auth.tooShort.replace("{{min}}", String(min))
-														: localization.auth.tooLong.replace("{{max}}", String(max));
+
+												const msg = passwordValidationMessage(el, localization.auth, min, max);
 
 												setFieldErrors((prev) => ({
 													...prev,
@@ -204,24 +206,13 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 										/>
 
 										<InputGroupAddon align="inline-end">
-											<InputGroupButton
-												size="icon-xs"
-												aria-label={
-													isPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												title={
-													isPasswordVisible
-														? localization.auth.hidePassword
-														: localization.auth.showPassword
-												}
-												onClick={() => {
+											<PasswordVisibilityToggle
+												visible={isPasswordVisible}
+												onToggle={() => {
 													setIsPasswordVisible((visible) => !visible);
 												}}
-											>
-												{isPasswordVisible ? <EyeOff /> : <Eye />}
-											</InputGroupButton>
+												showTitle
+											/>
 										</InputGroupAddon>
 									</InputGroup>
 

@@ -4,7 +4,13 @@ import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
 import { ChatDiscovery, type DiscoveryApi } from "./discovery";
 import { DeliveryFailure } from "./errors";
-import { initializeCoordinator, type DeliveryApi, type WriterReview } from "./initialize";
+import {
+	assertReviewed,
+	initializeCoordinator,
+	type CoordinatorOptions,
+	type DeliveryApi,
+	type WriterReview,
+} from "./initialize";
 import type { NativeAdapter } from "./offer";
 import { SessionChild } from "./session-child";
 import type { DeliveryPreference } from "./subscription";
@@ -87,6 +93,7 @@ export class SessionDeliveryManager {
 	private applyEligibility(child: SessionChild) {
 		const enabled =
 			child.eligible(this.preference) &&
+			!this.recovering.has(child.id) &&
 			!child.lifetime.signal.aborted &&
 			(!child.failure || child.failure.retryAt !== undefined);
 
@@ -126,7 +133,7 @@ export class SessionDeliveryManager {
 	}
 
 	private revalidate(child: SessionChild) {
-		if (this.initialize.has(`check:${child.id}`)) return;
+		if (this.recovering.has(child.id) || this.initialize.has(`check:${child.id}`)) return;
 		void this.initialize
 			.schedule(`check:${child.id}`, async () => {
 				this.assertCurrent();
@@ -191,7 +198,7 @@ export class SessionDeliveryManager {
 	}
 
 	private serviceChild(child: SessionChild, sweep: boolean) {
-		if (!child.eligible(this.preference)) return;
+		if (this.recovering.has(child.id) || !child.eligible(this.preference)) return;
 		this.childNotice(child);
 
 		if (child.lifetime.signal.aborted) return;
@@ -233,7 +240,10 @@ export class SessionDeliveryManager {
 		this.assertCurrent();
 		const child = chatId ? this.children.get(chatId) : undefined;
 		const current = chatId
-			? child && child.eligible(this.options.preference()) && this.attentionCode(child) === code
+			? child &&
+				!this.recovering.has(child.id) &&
+				child.eligible(this.options.preference()) &&
+				this.attentionCode(child) === code
 			: this.discovery.status().state === "server_upgrade_required";
 		if (this.notices.get(key)?.code !== code || !current)
 			throw new CliError("This delivery notice no longer applies.", "delivery_notice_obsolete");
@@ -290,7 +300,13 @@ export class SessionDeliveryManager {
 	}
 
 	private scheduleChild(child: SessionChild) {
-		if (!this.nativeReady || child.lifetime.signal.aborted || this.initialize.has(child.id)) return;
+		if (
+			this.recovering.has(child.id) ||
+			!this.nativeReady ||
+			child.lifetime.signal.aborted ||
+			this.initialize.has(child.id)
+		)
+			return;
 
 		if (!this.retryReady(child)) return;
 
@@ -305,7 +321,12 @@ export class SessionDeliveryManager {
 			.catch((error) => this.childFailure(child, error));
 	}
 
-	private async ensure(child: SessionChild, explicit = false, review?: WriterReview) {
+	private async ensure(
+		child: SessionChild,
+		explicit = false,
+		review?: WriterReview,
+		recovery?: Pick<CoordinatorOptions, "inspection" | "beforeClaim">,
+	) {
 		if (child.failure && !child.failure.retryAt && !review)
 			throw new CliError("Inspect this chat before recovering its writer.", child.failure.code);
 		await this.initialize.schedule(child.id, async () => {
@@ -324,16 +345,18 @@ export class SessionDeliveryManager {
 					adapter: this.options.adapter,
 					commandPrefix: this.options.commandPrefix,
 					review,
+					inspection: recovery?.inspection,
 					classifyConflict: true,
 					assertCurrent: () => {
 						this.assertCurrent();
 						child.lifetime.signal.throwIfAborted();
 					},
 					beforeClaim: () => {
+						recovery?.beforeClaim?.();
 						if (!explicit && !child.eligible(this.options.preference()))
 							throw new CliError("This chat is no longer listening.", "delivery_suspended");
 					},
-					receivingAllowed: () => child.eligible(this.options.preference()),
+					receivingAllowed: () => !this.recovering.has(child.id) && child.eligible(this.options.preference()),
 					onFenced: () => {
 						child.failure = { code: "ownership_conflict" };
 						child.stop();
@@ -353,7 +376,7 @@ export class SessionDeliveryManager {
 	}
 
 	private scheduleRead(child: SessionChild) {
-		if (this.reads.has(child.id)) return;
+		if (this.recovering.has(child.id) || this.reads.has(child.id)) return;
 		const coordinator = child.coordinator;
 
 		if (!coordinator || coordinator.blocked || !child.eligible(this.preference) || child.lifetime.signal.aborted)
@@ -364,7 +387,8 @@ export class SessionDeliveryManager {
 	private async readSlice(child: SessionChild) {
 		const coordinator = child.coordinator;
 
-		if (!coordinator || coordinator.blocked || !child.eligible(this.preference)) return;
+		if (this.recovering.has(child.id) || !coordinator || coordinator.blocked || !child.eligible(this.preference))
+			return;
 		const previousFailure = child.failure;
 		child.readAbort = new AbortController();
 
@@ -413,7 +437,13 @@ export class SessionDeliveryManager {
 	private accept(child: SessionChild, entry: Parameters<NonNullable<SessionChild["coordinator"]>["accept"]>[0]) {
 		this.assertCurrent();
 
-		if (!child.coordinator || !child.eligible(this.preference) || child.lifetime.signal.aborted) return false;
+		if (
+			this.recovering.has(child.id) ||
+			!child.coordinator ||
+			!child.eligible(this.preference) ||
+			child.lifetime.signal.aborted
+		)
+			return false;
 		const size = entry.record?.type === "chat.message" ? Buffer.byteLength(entry.record.message.content) : 0;
 		const limit = this.options.bufferLimit ?? 8 * 1024 * 1024;
 
@@ -426,13 +456,18 @@ export class SessionDeliveryManager {
 	}
 
 	private schedulePresentation(child: SessionChild) {
-		if (this.native.has(child.id) || !this.retryReady(child)) return;
+		if (this.recovering.has(child.id) || this.native.has(child.id) || !this.retryReady(child)) return;
 		void this.native
 			.schedule(child.id, async () => {
 				this.assertCurrent();
 				this.refreshPreference();
 
-				if (!child.eligible(this.preference) || !child.coordinator?.presentationDue || !this.retryReady(child))
+				if (
+					this.recovering.has(child.id) ||
+					!child.eligible(this.preference) ||
+					!child.coordinator?.presentationDue ||
+					!this.retryReady(child)
+				)
 					return;
 				const previousFailure = child.failure;
 				try {
@@ -506,7 +541,7 @@ export class SessionDeliveryManager {
 	private async explicitChild(chatId: string) {
 		this.assertCurrent();
 
-		if (this.recovering.has(chatId)) throw new CliError("Chat recovery is in progress.", "recovery_in_progress");
+		this.assertNotRecovering(chatId);
 		const known = this.children.get(chatId);
 
 		if (known) return known;
@@ -528,11 +563,17 @@ export class SessionDeliveryManager {
 		return child;
 	}
 
+	private assertNotRecovering(chatId: string) {
+		if (this.recovering.has(chatId)) throw new CliError("Chat recovery is in progress.", "recovery_in_progress");
+	}
+
 	async send(chatId: string, content: string, requestId: string) {
 		if (this.options.connectionReady?.() === false)
 			throw new CliError("The native connection is still initializing.", "delivery_initializing");
 		const child = await this.explicitChild(chatId);
+		this.assertNotRecovering(chatId);
 		const coordinator = await this.ensure(child, true);
+		this.assertNotRecovering(chatId);
 
 		if (!coordinator) throw new CliError("Chat is not ready.", "delivery_unavailable");
 		const result = await coordinator.send(content, requestId);
@@ -548,6 +589,7 @@ export class SessionDeliveryManager {
 
 	async ack(chatId: string, batch: string, receipt: string, reply?: string) {
 		this.assertCurrent();
+		this.assertNotRecovering(chatId);
 		const result = await this.requireCoordinator(chatId).ack(batch, receipt, reply);
 		this.countBuffered();
 		this.nextSweep = 0;
@@ -568,22 +610,36 @@ export class SessionDeliveryManager {
 			throw new CliError("The native connection is still initializing.", "delivery_initializing");
 		const current = await this.explicitChild(chatId);
 
-		if (this.recovering.has(chatId)) throw new CliError("Chat recovery is in progress.", "recovery_in_progress");
+		this.assertNotRecovering(chatId);
 		this.recovering.add(chatId);
+		this.applyEligibility(current);
+		this.clearNotice(chatId);
 
 		try {
+			// Admission is closed before draining so no late ACK or send can extend the old queue.
 			await this.initialize.schedule(chatId, async () => {});
-			current.stop();
-			this.clearNotice(chatId);
 			await current.coordinator?.settled();
+			const inspection = await this.options.api.inspectDelivery(chatId);
+			this.assertCurrent();
+			assertReviewed(inspection, this.options.contextKey, review, true);
 			const child = new SessionChild(current.chat, this.options.profileId);
-			this.children.set(chatId, child);
-			await this.ensure(child, true, review);
-			this.nextSweep = 0;
-
+			await this.ensure(child, true, review, {
+				inspection,
+				beforeClaim: () => {
+					// Preserve the old coordinator on validation failures. Once a claim starts,
+					// its outcome may be uncertain, so only the replacement can remain routable.
+					current.stop();
+					this.children.set(chatId, child);
+				},
+			});
 			return child.status(this.preference);
+		} catch (error) {
+			this.checkFatal(error);
+			throw error;
 		} finally {
 			this.recovering.delete(chatId);
+			this.applyEligibility(this.children.get(chatId) ?? current);
+			this.nextSweep = 0;
 		}
 	}
 

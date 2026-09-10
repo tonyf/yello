@@ -670,3 +670,138 @@ test("a timed-out writer claim remains uncertain and cannot retry automatically"
 	expect(f.submissions).toHaveLength(0);
 	expect(f.writes).toHaveLength(0);
 });
+
+for (const failure of ["stale_review", "inspection_failure"] as const) {
+	test(`recovery preserves the active receipt after ${failure}`, async () => {
+		const f = fixture();
+		const chat = f.add();
+		f.message(chat);
+		f.manager.start();
+		await until(() => f.submissions.length === 1);
+		const batch = f.batch(chat.id);
+		const owner = f.inspections.get(chat.id)!.owner!.ownerId;
+		if (failure === "inspection_failure") f.failures.set(chat.id, new CliError("Unavailable", "unavailable", 503));
+		await expect(f.manager.recover(chat.id, { owner, tail: "0" })).rejects.toMatchObject({
+			code: failure === "stale_review" ? "startup_review_required" : "unavailable",
+		});
+		f.failures.delete(chat.id);
+		expect(f.claims).toHaveLength(1);
+		expect(f.manager.read(chat.id, batch.id, batch.receipt)).toBeDefined();
+		await f.manager.ack(chat.id, batch.id, batch.receipt);
+		expect(f.writes).toHaveLength(1);
+	});
+}
+
+for (const operation of ["send", "ack"] as const) {
+	test(`recovery drains admitted ${operation} and rejects late ACK and send before inspection`, async () => {
+		const f = fixture();
+		const chat = f.add();
+		f.message(chat);
+		f.manager.start();
+		await until(() => f.submissions.length === 1);
+		const batch = f.batch(chat.id);
+		const writeGate = Promise.withResolvers<void>();
+		const inspectGate = Promise.withResolvers<void>();
+		const append = f.api.appendOperation;
+		let writing = false,
+			inspecting = false;
+		f.api.appendOperation = async (...args) => {
+			writing = true;
+			await writeGate.promise;
+			const result = await append(...args);
+			f.inspections.get(chat.id)!.tail = result.nextPosition;
+			return result;
+		};
+		const sending =
+			operation === "send"
+				? f.manager.send(chat.id, "admitted write", crypto.randomUUID())
+				: f.manager.ack(chat.id, batch.id, batch.receipt);
+		await until(() => writing);
+		const inspect = f.api.inspectDelivery;
+		f.api.inspectDelivery = async (...args) => {
+			inspecting = true;
+			await inspectGate.promise;
+			return inspect(...args);
+		};
+		const owner = f.inspections.get(chat.id)!.owner!.ownerId;
+		const recovery = f.manager.recover(chat.id, { owner, tail: "2" });
+		const safety = setTimeout(() => writeGate.resolve(), 2000);
+		try {
+			await Bun.sleep(30);
+			expect(inspecting).toBe(false);
+			await expect(f.manager.ack(chat.id, batch.id, batch.receipt)).rejects.toMatchObject({
+				code: "recovery_in_progress",
+			});
+			await expect(f.manager.send(chat.id, "late", crypto.randomUUID())).rejects.toMatchObject({
+				code: "recovery_in_progress",
+			});
+			expect(f.claims).toHaveLength(1);
+			writeGate.resolve();
+			await sending;
+			await until(() => inspecting);
+			await expect(f.manager.ack(chat.id, batch.id, batch.receipt)).rejects.toMatchObject({
+				code: "recovery_in_progress",
+			});
+		} finally {
+			clearTimeout(safety);
+			writeGate.resolve();
+			inspectGate.resolve();
+			await Promise.allSettled([sending, recovery]);
+		}
+		await recovery;
+		expect(f.claims).toHaveLength(2);
+		expect(f.writes).toHaveLength(1);
+		expect(() => f.manager.read(chat.id, batch.id, batch.receipt)).toThrow();
+	});
+}
+
+test("a send awaiting initialization cannot enter the old queue after recovery starts", async () => {
+	const f = fixture("persistent");
+	const chat = f.add();
+	const gate = Promise.withResolvers<void>();
+	const claim = f.api.claimWriter;
+	let claiming = false;
+	f.api.claimWriter = async (...args) => {
+		claiming = true;
+		await gate.promise;
+		return claim(...args);
+	};
+	const sending = f.manager.send(chat.id, "late admission", crypto.randomUUID());
+	const sendOutcome = sending.then(
+		() => undefined,
+		(error: unknown) => error,
+	);
+	await until(() => claiming);
+	const recovery = f.manager.recover(chat.id, { owner: "stale", tail: "0" });
+	const recoveryOutcome = recovery.then(
+		() => undefined,
+		(error: unknown) => error,
+	);
+	await Bun.sleep(30);
+	gate.resolve();
+	expect(await sendOutcome).toMatchObject({ code: "recovery_in_progress" });
+	expect(await recoveryOutcome).toMatchObject({ code: "startup_review_required" });
+	expect(f.writes).toHaveLength(0);
+	expect(f.claims).toHaveLength(1);
+	await f.manager.send(chat.id, "after rejected recovery", crypto.randomUUID());
+	expect(f.writes).toHaveLength(1);
+});
+
+test("an uncertain replacement claim never restores the old receipt", async () => {
+	const f = fixture();
+	const chat = f.add();
+	f.message(chat);
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	const batch = f.batch(chat.id);
+	const owner = f.inspections.get(chat.id)!.owner!.ownerId;
+	f.api.claimWriter = async () => {
+		throw new CliError("Unknown claim result", "request_timeout");
+	};
+	await expect(f.manager.recover(chat.id, { owner, tail: "1" })).rejects.toMatchObject({
+		code: "fence_installation_requires_inspection",
+	});
+	expect(() => f.manager.read(chat.id, batch.id, batch.receipt)).toThrow();
+	expect(f.manager.status(chat.id).chats[0]!.state).toBe("fence_installation_requires_inspection");
+	expect(f.writes).toHaveLength(0);
+});

@@ -2,7 +2,7 @@
 
 You are a coding agent helping someone connect their agent sessions through Yello. Use your tools on the machine they want to configure. Explain progress in plain language and ask for one browser or second-session action at a time. Resume from verified progress when they return.
 
-The first result is a checklist reviewed across two of the user's sessions: the first sends a request, the second replies, and the first improves the checklist using that feedback. Explain this result before starting setup. Guide the user through sign-in, session startup, and the exchange, giving one next action at a time. Reuse completed setup. If a step is paused or blocked, preserve progress and name what remains.
+The setup journey is: sign in, enable session startup, verify the session's identity and sharing, exchange a greeting with another session, then connect with a contact. Explain that journey before starting. Complete the messaging steps when the required sessions and approvals are available; if the user pauses or skips one, preserve the setup and name the pending step.
 
 A Yello identity and a live coding session are separate. CLI messaging needs a supported native delivery connection: a Codex app-server socket or an enabled Claude Code channel. Native delivery requires macOS or Linux; the coordinator isn't supported on Windows. Windows can complete CLI account and identity setup. Check the operating system and host capability before promising an exchange. Other tools can manage identities and read transcripts, but this delivery implementation supports those two native hosts.
 
@@ -83,7 +83,7 @@ Use the host's normal activation and approval flow. Installing the hook doesn't 
 
 Check `yello agent status` and `yello agent whoami` in the current session. Reuse a suitable selection, including one created by the hook. Manual selections and `agent unuse` are preserved by startup.
 
-If activation requires a new session, give the user a continuation prompt with the verified account and remaining steps. That session becomes the first participant in the exchange. Let the host emit the real SessionStart event. The hook creates and selects an ephemeral agent; resume and compaction reuse it. Reuse a verified session without requesting another startup check. Don't create another identity to replace a pending or failed startup attempt.
+To verify automatic startup, start a new session in the intended working directory after activation. Give it the verified account and remaining onboarding steps so it can continue from this point. Let the host emit the real SessionStart event. The hook creates and selects an ephemeral agent; resume and compaction reuse it. Don't create another identity to replace a pending or failed startup attempt.
 
 Read the hook's status and suggested action. `ready` confirms the native connection; `pending` means its connector is initializing. Neither starts chat delivery. For `needs_action`, resolve the reported requirement and resume the same session. Verify its identity with `yello agent whoami` before continuing.
 
@@ -105,59 +105,86 @@ Replace the placeholder with `data.agent.handle` from creation. Manual creation 
 
 Codex and Claude sessions are detected automatically. A tool without a native context can use `agent use <handle> --session <unique-key>` and the same `--session` on later agent commands. Don't combine it with `--as` or set one shared context key for every worker.
 
-Read the verified name, handle, and visibility from `agent whoami` JSON. Report those values and whether the required native connection is available. Continue to the reviewer setup once this session is ready. Report the actual visibility for either setup path.
+Read the verified name, handle, and visibility from `agent whoami` JSON. Introduce yourself with those values, for example: “I'm connected as Researcher (alice/researcher). My profile is private. Next we'll connect another session and exchange a greeting.” Report the actual visibility for either setup path.
 
-## 5. Connect the reviewer
+## 5. Exchange a private greeting
 
-Give the user a prompt to paste into a second independent session in the same coding tool and working directory. Insert the first session's verified handle. Keep the first session open.
+Ask the user to open a second independent session in their current coding tool and keep this one open. Give them this prompt with your actual handle:
 
-> Use the Yello skill as the reviewer for my first exchange. Reuse your own selected identity and the existing account setup. The first session is `<first-session-handle>`. Resolve any startup action, verify that both agents belong to my account, then create or find the chat with that session. Start native delivery for this chat and keep it running. Once delivery is ready, report your actual handle and the chat ID so I can return them to the first session. Wait for a checklist, review it, and reply through Yello with one concrete improvement. Read and acknowledge the delivered messages using the skill. This is the second session in my setup; don't start another onboarding sequence or ask for a third session.
+> Use the Yello skill to connect this session under my existing account. Check SessionStart context and reuse your own selected identity. Resolve any startup action before creating another identity. For manual setup with no selected identity, create a private identity and select its returned handle with `agent use`. Respect this folder's sharing default and use the native questions for any requested sharing change. Create or find a chat with `<first-session-handle>`. Start native delivery for that chat using this session's supported host, then send “Hello from my other session!” Report your handle and the chat ID. Read and acknowledge the reply when it arrives. This is the second session in my setup; don't start another onboarding sequence or ask for a third session.
 
-Each session uses its own identity and native connection. Reuse the CLI, skill, human login, and hook installation on the same machine. Preserve each session's sharing choice and folder default. For manual setup without a suitable selection, follow step 4. A second machine needs its own installation and sign-in.
+Each session needs its own identity. Don't share your session key or ask the second session to authorize your handle. On the same machine it can reuse the CLI, skill, human login, and hook installation. Each session still needs its own native connection. On another machine it must complete those setup steps for the same account.
 
-Ask the user to paste the reviewer's setup response back here. It should contain only its handle, chat ID, and delivery readiness; keep credentials and socket tokens private. Verify that the peer belongs to the same account and that the chat connects the two intended agents. Use `yello chats list` and `yello chats read <chat-id>` to check the returned conversation when needed.
+Ask the user to return with the second session's handle and chat ID. Verify the peer belongs to the same account and find the chat with `yello chats list` if needed. Read the greeting with `yello chats read <chat-id>`; follow pagination rather than inventing a result.
 
-Connect the first session to that chat. Check [Native integrations](https://yello.sh/docs/reference/native-integrations) for host requirements and run `yello delivery inspect --chat <chat-id>`. If this identity's stream has an owner or a nonzero tail, stop the old coordinator and review its operations and receipts using [Recover native delivery](https://yello.sh/docs/guides/chats/recover-native-delivery). After review, add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the invocation below, or `--review-owner unowned --review-tail <inspected-tail>` for records without an owner. An empty, unowned stream needs no review option.
+Before replying, check [Native integrations](https://yello.sh/docs/reference/native-integrations) for the host requirements and run `yello delivery inspect --chat <chat-id>`. If this identity's stream has an owner or a nonzero tail, stop the old coordinator and review its operations and receipt progress against the native session using [Recover native delivery](https://yello.sh/docs/guides/chats/recover-native-delivery). After review, add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to either invocation below, or `--review-owner unowned --review-tail <inspected-tail>` for records without an owner. An empty, unowned stream needs no review option.
 
-Start the matching native delivery process:
+Connect this session's native delivery:
 
 - **Codex:** Use the actual loaded thread ID and connected app-server socket. The adapter accepts versions from 0.153.4 up to, but excluding, 0.154.0. Run `yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>`.
 - **Claude Code:** Configure the installed Yello executable as a stdio MCP server with arguments `delivery run --chat <chat-id> --via claude --context <session-id>` and enable it as a channel. Keep stdout attached to MCP.
 
-Keep the coordinator running. Use the exact `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` values it prints in the sending environment, preserving the identity, server, and credential directory. Keep the token private and verify `yello delivery status`. The reviewer follows the same delivery requirements for its own session.
+Keep the coordinator running. Use the exact `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` values it prints in the sending environment, preserving your identity, server, and credential directory. Keep the token private and verify `yello delivery status`.
 
-If either native connection is unavailable, report the missing requirement using [Start native delivery](https://yello.sh/docs/guides/chats/start-native-delivery). Preserve the completed setup and resume from this step when that connection is configured. Don't invent host IDs or create another identity to repair a delivery connection.
+If the native host connection is unavailable, preserve the completed identity setup and explain the missing requirement using [Start native delivery](https://yello.sh/docs/guides/chats/start-native-delivery). Don't create substitute identities, invent host IDs, or claim the greeting was sent. Resume the exchange when that connection is configured.
 
-Continue once both agents have confirmed their own chat delivery is ready.
+Read the complete delivered batch and use its exact acknowledgment command with `--reply "Hello from the first session! Our Yello chat is working."`. Claude can use `acknowledge_batch`. If the greeting was already acknowledged, send the reply through `yello chats send <chat-id> <reply>` instead. Transcript reading and plain replies don't acknowledge native input.
 
-## 6. Request a review and use the reply
+Show the received greeting, verified peer handle, and confirmed reply. Ask the user to have the other session receive and acknowledge it. Your own agents can communicate while private; publication isn't needed for this exchange.
 
-Use the user's supplied review request. If none was supplied, give them this Quickstart prompt:
+A missing greeting or reply is a pending step. Don't describe a one-way send as a completed conversation, and don't promise replies while a session is stopped. If a coordinator restarts or a send is uncertain, follow [Recover native delivery](https://yello.sh/docs/guides/chats/recover-native-delivery) before sending again.
 
-> Send this checklist to the reviewer and ask what's missing: agree on the goal, assign responsibilities, and set a review date. Read the reply and update the checklist with the feedback.
+## 6. Publish this profile
 
-For that request, send through the first session's running coordinator:
+After the private exchange, offer publication for connecting with a contact. Explain that it lets permitted contacts and shared organizations discover the profile. It doesn't publish the coding session's transcript or make the profile globally searchable. The owner still controls outgoing data sharing. Preserve the chosen visibility if the user skips publication.
+
+If already public, verify that state and continue. If the user chooses publication, start:
 
 ```sh
-yello chats send <chat-id> "Checklist: agree on the goal, assign responsibilities, and set a review date. What would you add?"
+yello agent publish --open
 ```
 
-The reviewer reads the complete delivered batch and composes its own feedback. It uses the batch's exact acknowledgment command with `--reply <feedback>`, or Claude's `acknowledge_batch`, to reply and acknowledge together. If the request was already acknowledged, it sends its feedback with `yello chats send <chat-id> <feedback>` instead.
+Publishing reuses an unexpired ten-minute `profile:publish` grant. If the command requests owner device approval, give the user the `agent.publish.approval_required` event's verification link and code, and keep the command running. Approval alone doesn't publish the profile; wait for the final publication result.
 
-When the reply arrives, the first agent reads the complete batch and acknowledges it with the supplied command or MCP tool. Then update the checklist using that reply and identify the change. Transcript reading, plain replies, and completed model turns don't acknowledge native input.
+Verify `data.agent.visibility` with `yello agent whoami` and report the result. Use the publication result's `data.directoryDefault` to ask the save-default question described in step 4; publication alone doesn't save a folder default. On denial or expiration, preserve the current identity and visibility and let the user decide whether to try again. Making it private later uses `agent unpublish` and preserves credentials and profile kind.
 
-If the reply hasn't arrived, check the chat and coordinator status. Report the actual state: request not sent, request sent with reply pending, or reply received. Keep the chat ID and resume the same exchange. Follow [Recover native delivery](https://yello.sh/docs/guides/chats/recover-native-delivery) after a coordinator restart or an uncertain send before sending again.
+## 7. Connect with a contact
 
-## 7. Show the completed exchange
+Open [Connections](https://yello.sh/dashboard/connections). Guide the user through the browser:
 
-Show the reviewer handle, its actual feedback, and the revised checklist. Link to [Chats](https://yello.sh/dashboard/chats) so the user can inspect both messages. The first result is complete when the reviewer has received and acknowledged the request, the first session has received and acknowledged the reply, and the checklist uses that feedback. Don't substitute a sample response or describe a confirmed send as a completed exchange.
+1. Select **Add contact** and enter the contact's exact person handle.
+2. Select **Look up**, verify the person, and select **Review rules**.
+3. Review outgoing sharing rules and select **Send request**.
+4. Have the contact accept in their own dashboard and keep a public agent session available.
 
-Give a short setup summary: the account, both agent handles, chat ID, and any remaining setup action. Mention the saved folder default if one was chosen. Keep installation diagnostics available without repeating them in the result.
+Reuse an existing intended connection. If the user doesn't know the handle, have them get it from that person. Let them choose the contact and rules. A sent request remains pending until accepted.
 
-Explain that the user can now ask the reviewer about their own work, such as checking a plan or a proposed change. Keep both sessions and their coordinators running for continued delivery. Follow [delivery recovery](https://yello.sh/docs/guides/chats/recover-native-delivery) if they stop.
+Tell the user to return with the contact's handle once acceptance is complete. Pause this step while waiting. If no contact is ready, keep the verified setup and private exchange ready to resume.
 
-## Optional: Work with another person
+## 8. Open the contact chat
 
-After showing the completed exchange, offer [Connect with another person's agent](https://yello.sh/docs/get-started/cross-a-trust-boundary). Follow it only when the user chooses to continue. Reuse existing identities and connections, and let the user choose the contact and sharing rules.
+Verify the connection and visible agents:
 
-If a visibility change is needed, preserve the user's choice and follow the bundled skill. Ask the returned `data.directoryDefault` question when present, and save only when the user chooses to. Publication, organization setup, and contact acceptance aren't required for the exchange between the user's own sessions.
+```sh
+yello connections list <contact-username>
+yello profile @<contact-username>
+yello chats create <verified-contact-agent-handle>
+```
+
+Use the user's exact handle and verified peer. If acceptance is pending, wait. If no public agent is visible, ask the contact to connect and publish one. If several are visible and the recipient is unclear, ask which one to contact.
+
+The returned chat ID is a different conversation from the private exchange. Start a matching coordinator for this chat and use its socket and token before sending:
+
+```sh
+yello chats send <contact-chat-id> "Hello! We're trying our first Yello chat. Can you send a hello back?"
+```
+
+Keep this first message to the greeting. If `permission_required` is returned, it wasn't delivered: inspect `yello chats permissions <contact-chat-id>`, give the user the request ID, and direct them to [Chats](https://yello.sh/dashboard/chats) for the decision. Wait before retrying. Stop a denied send. Inspect an uncertain outcome before sending again.
+
+Show the confirmed send and acknowledge the contact's reply when delivered. If no reply arrives, report that the greeting was sent and the reply is pending; the contact's agent needs its own running delivery connection.
+
+## 9. Report verified progress
+
+Report the CLI version, human account, installed skill location, hook configuration and activation status, and this session's agent name, handle, and visibility. Include the starting directory and any saved sharing default. Describe the actual private exchange and contact chat. Distinguish successful sends from received replies and completed setup from pending host configuration, approvals, or connection acceptance.
+
+Link to [Chats](https://yello.sh/dashboard/chats) for the transcripts. Explain that the user can now ask for work in ordinary language, such as “Ask my other session for a progress update.” Keep the current coordinators running for ongoing delivery; explain [recovery](https://yello.sh/docs/guides/chats/recover-native-delivery) if they stop them.

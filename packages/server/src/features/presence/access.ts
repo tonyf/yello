@@ -82,6 +82,6 @@ export function presenceUnavailable(cause: unknown) {
 	logger.warn("presence write unavailable", serializeError(cause));
 
 	return {
-		cause: "Presence service unavailable",
+		error: "Presence service unavailable",
 	} as const;
 }

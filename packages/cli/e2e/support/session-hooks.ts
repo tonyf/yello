@@ -5,6 +5,7 @@ import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { closeRegistration, readRegistration, verifyRegistration } from "../../src/lib/hooks/registration";
 import { exerciseDirectorySharing } from "./directory-sharing";
+import { exerciseDiscoveryScheduling } from "./discovery-scheduling";
 import type { CliE2EHarness } from "./harness";
 import { exerciseSessionDelivery } from "./session-delivery";
 
@@ -16,6 +17,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 	const beforeS2 = [...harness.storageRequestLogs()];
 	const before = await sql`SELECT count(*)::int AS count FROM agent_auth`;
 	const beforeChats = await sql`SELECT count(*)::int AS count FROM chat`;
+
 	const hook = async (sessionId: string, socket: string, source: string) => {
 		const result = await harness.alice.run(["hooks", "session-start", "--via", "codex", "--native-socket", socket], {
 			input: JSON.stringify({
@@ -30,28 +32,36 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 				YELLO_AGENT_SESSION: "parent-alias",
 			},
 		});
+
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(result.stderr).toBe("");
 		const output = result.json as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
 		expect(Object.keys(output)).toEqual(["hookSpecificOutput"]);
 		expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
+
 		return output.hookSpecificOutput.additionalContext;
 	};
+
 	try {
 		expect(await hook("hook-one", first.path, "startup")).toContain("Run yello login");
 		const login = harness.alice.spawn(["login", "--headless"]);
+
 		const event = (await login.readJsonLine(
 			(value) => !!value && typeof value === "object" && "type" in value && value.type === "login.approval_required",
 			30000,
 		)) as { data: { userCode: string } };
+
 		await harness.aliceHuman.approveDevice(event.data.userCode);
 		expect((await login.waitForExit()).exitCode).toBe(0);
+
 		const initial = await Promise.all([
 			hook("hook-one", first.path, "startup"),
 			hook("hook-one", first.path, "resume"),
 		]);
+
 		for (const output of initial) expect(output).toContain("Yello: ready.");
 		const record = storage.getStartup("codex:hook-one");
+
 		if (!record?.identity || !record.connection)
 			throw new Error("Hook did not save its selected identity and connection");
 		expect(storage.getAssignment("codex:inherited-parent")).toBeNull();
@@ -73,19 +83,23 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		expect(
 			harness.storageRequestLogs().filter((line) => !beforeS2.includes(line) && /\/streams|\/records/.test(line)),
 		).toEqual([]);
+
 		for (const native of [first, second])
 			expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
 		await exerciseDirectorySharing(harness);
 		await exerciseSessionDelivery(harness);
+		await exerciseDiscoveryScheduling(harness);
 	} finally {
 		for (const key of ["codex:hook-one", "codex:hook-two"]) {
 			const reference = storage.getStartup(key)?.connection;
+
 			try {
 				if (reference) await closeRegistration(readRegistration(reference.registration));
 			} catch {
 				/* Invalidated connectors have already closed. */
 			}
 		}
+
 		first.close();
 		second.close();
 		await harness.alice.run(["logout"]);

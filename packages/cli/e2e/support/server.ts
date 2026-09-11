@@ -14,18 +14,23 @@ export type ServerInstance = {
 async function waitForServer(origin: string, child: ManagedProcess, timeoutMs: number): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	let lastError: unknown;
+
 	while (Date.now() < deadline) {
 		if (!child.running) throw child.failure("exited before /api/ready became ready");
+
 		try {
 			const response = await fetch(`${origin}/api/ready`, { signal: AbortSignal.timeout(2_000) });
 			const body = (await response.json()) as { ready?: boolean };
+
 			if (response.ok && body.ready === true) return;
 			lastError = new Error(`HTTP ${response.status}: ${JSON.stringify(body)}`);
 		} catch (error) {
 			lastError = error;
 		}
+
 		await Bun.sleep(100);
 	}
+
 	throw child.failure(`did not become ready within ${timeoutMs}ms${lastError ? `: ${String(lastError)}` : ""}`);
 }
 
@@ -36,14 +41,16 @@ export async function startServer(input: {
 	s2Origin: string;
 	s2Basin: string;
 	dotenvPath: string;
+	betterAuthSecret?: string;
 }): Promise<ServerInstance> {
 	const port = allocateLoopbackPort();
 	const origin = `http://127.0.0.1:${port}`;
-	const betterAuthSecret = randomBytes(32).toString("base64url");
+	const betterAuthSecret = input.betterAuthSecret ?? randomBytes(32).toString("base64url");
 	const signingKeys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 	const kid = "cli-e2e-configured-signing-key";
 	const chatSigningPublicJwk = { ...signingKeys.publicKey.export({ format: "jwk" }), kid };
 	const chatSigningPrivateJwk = { ...signingKeys.privateKey.export({ format: "jwk" }), kid };
+
 	const child = new ManagedProcess({
 		name: "Yello server",
 		command: [process.execPath, "--no-env-file", "run", "src/server.ts"],
@@ -69,6 +76,8 @@ export async function startServer(input: {
 			DOTENV_CONFIG_PATH: input.dotenvPath,
 		},
 	});
+
 	await waitForServer(origin, child, 30_000);
+
 	return { origin, betterAuthSecret, chatSigningPublicJwk, process: child };
 }

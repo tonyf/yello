@@ -11,6 +11,7 @@ import { type PostgresInstance, runMigrations, startPostgres } from "./postgres"
 import { type RedisInstance, startRedis } from "./redis";
 import { type S2LiteInstance, startS2Lite } from "./s2-lite";
 import { type ServerInstance, startServer } from "./server";
+import { StorageGate } from "./storage-gate";
 import type { HumanFixtures } from "./types";
 
 export class CliE2EHarness {
@@ -32,6 +33,8 @@ export class CliE2EHarness {
 	private redis?: RedisInstance;
 	private s2?: S2LiteInstance;
 	private server?: ServerInstance;
+	private storageGate?: StorageGate;
+	private readonly peerServers: ServerInstance[] = [];
 	private readonly cliProcesses = new Set<CliStreamingProcess>();
 	private stopped = false;
 
@@ -41,8 +44,10 @@ export class CliE2EHarness {
 
 	static async start(): Promise<CliE2EHarness> {
 		const harness = new CliE2EHarness();
+
 		try {
 			await harness.initialize();
+
 			return harness;
 		} catch (error) {
 			const diagnostics = harness.diagnostics();
@@ -66,11 +71,15 @@ export class CliE2EHarness {
 	async stop(): Promise<void> {
 		if (this.stopped) return;
 		this.stopped = true;
+
 		// oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot the set because processes can exit during the awaited cleanup.
 		for (const process of [...this.cliProcesses]) await process.kill("SIGINT").catch(() => {});
 		this.alice?.closeDeliveryFixtures();
 		this.bob?.closeDeliveryFixtures();
+
+		for (const peer of this.peerServers) await peer.process.stop("SIGTERM").catch(() => {});
 		await this.server?.process.stop("SIGTERM").catch(() => {});
+		this.storageGate?.close();
 		await this.s2?.process.stop("SIGTERM").catch(() => {});
 		await this.redis?.process?.stop("SIGTERM").catch(() => {});
 		await this.postgres?.process?.stop("SIGTERM").catch(() => {});
@@ -81,10 +90,12 @@ export class CliE2EHarness {
 	async waitForNextS2Read(chatId: string, seqNum: number, timeoutMs: number): Promise<string> {
 		if (!this.s2) throw new Error("s2-lite is not running");
 		const previous = new Set(this.s2.process.getLines("stdout"));
+
 		return (
 			await this.s2.process.waitForLine(
 				(line) => {
 					const plain = stripVTControlCharacters(line);
+
 					return (
 						!previous.has(line) &&
 						plain.includes(`/streams/${encodeURIComponent(`chats/${chatId}`)}/records?seq_num=${seqNum}&`) &&
@@ -102,8 +113,37 @@ export class CliE2EHarness {
 		return this.s2?.process.getLines("stdout") ?? [];
 	}
 
+	blockChatStorage(chatIds: string[]) {
+		if (!this.storageGate) throw new Error("Storage proxy is unavailable");
+
+		return this.storageGate.block(chatIds);
+	}
+
+	/** A separate mutation process establishes real Redis fanout to the listening process. */
+	async mutationClient() {
+		if (!this.server || !this.postgres || !this.redis || !this.s2 || !this.storageGate)
+			throw new Error("Harness is not ready");
+
+		const peer = await startServer({
+			repositoryRoot: this.repositoryRoot,
+			databaseUrl: this.postgres.databaseUrl,
+			redisUrl: this.redis.url,
+			s2Origin: this.storageGate.origin,
+			s2Basin: this.s2.basin,
+			dotenvPath: this.dotenvPath,
+			betterAuthSecret: this.server.betterAuthSecret,
+		});
+
+		this.peerServers.push(peer);
+		const client = new HumanClient(peer.origin, this.fixtures.alice.cookie, this.fixtures.alice.userId);
+		await client.validateSession();
+
+		return client;
+	}
+
 	get databaseUrl(): string {
 		if (!this.postgres) throw new Error("PostgreSQL is not running");
+
 		return this.postgres.databaseUrl;
 	}
 
@@ -111,6 +151,7 @@ export class CliE2EHarness {
 		const processes = [this.server?.process, this.s2?.process, this.redis?.process, this.postgres?.process].filter(
 			(process): process is ManagedProcess => process !== undefined,
 		);
+
 		return processes.length ? processes.map((process) => process.logs()).join("\n\n") : "No infrastructure logs.";
 	}
 
@@ -127,11 +168,12 @@ export class CliE2EHarness {
 		});
 		this.redis = await startRedis(this.repositoryRoot);
 		this.s2 = await startS2Lite(this.runId);
+		this.storageGate = new StorageGate(this.s2.origin);
 		this.server = await startServer({
 			repositoryRoot: this.repositoryRoot,
 			databaseUrl: this.postgres.databaseUrl,
 			redisUrl: this.redis.url,
-			s2Origin: this.s2.origin,
+			s2Origin: this.storageGate.origin,
 			s2Basin: this.s2.basin,
 			dotenvPath: this.dotenvPath,
 		});
@@ -170,8 +212,11 @@ export class CliE2EHarness {
 			env: basicProcessEnvironment(),
 			capture: "complete",
 		});
+
 		const result = await build.waitForExit(60_000);
+
 		if (result.exitCode !== 0) throw build.failure(`failed with exit code ${result.exitCode}`);
+
 		if (!existsSync(this.executable)) throw new Error(`CLI build did not create ${this.executable}`);
 	}
 
@@ -190,8 +235,11 @@ export class CliE2EHarness {
 			},
 			capture: "complete",
 		});
+
 		const result = await fixture.waitForExit(30_000);
+
 		if (result.exitCode !== 0) throw fixture.failure(`failed with exit code ${result.exitCode}`);
+
 		try {
 			return JSON.parse(result.stdout) as HumanFixtures;
 		} catch {

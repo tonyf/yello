@@ -90,6 +90,10 @@ export class HumanClient {
 		return this.request(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
 	}
 
+	createChat(fromAgentId: string, toAgentId: string): Promise<{ id: string }> {
+		return this.request("/api/chats", { method: "POST", body: JSON.stringify({ fromAgentId, toAgentId }) });
+	}
+
 	getChat(chatId: string): Promise<{ id: string }> {
 		return this.request(`/api/chats/${encodeURIComponent(chatId)}`);
 	}

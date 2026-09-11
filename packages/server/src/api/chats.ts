@@ -793,6 +793,9 @@ const app = new Hono<{
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
+			for (const profileId of new Set([deleted.agentAId, deleted.agentBId]))
+				publishDiscoveryInvalidation({ profileId });
+
 			try {
 				if (deleted.storage)
 					await Promise.all(

@@ -222,7 +222,12 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 			assertCurrent,
 			inspection,
 			review,
-			onFenced: stop,
+			onFenced: () => {
+				process.stderr.write(
+					"Writer ownership changed; stopping native delivery. Inspect this chat and restart with --review-owner and --review-tail.\n",
+				);
+				stop();
+			},
 		});
 		server = Bun.serve({ unix: socket, maxRequestBodySize: 1048576, fetch: ipcHandler(coordinator, token, runtime) });
 		await chmod(socket, 0o600);

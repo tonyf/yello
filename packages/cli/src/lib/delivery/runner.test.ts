@@ -31,7 +31,7 @@ test("native commands execute the original source entrypoint with quoted paths",
 	}
 });
 
-for (const event of ["thread/closed", "thread/archived"] as const) {
+for (const event of ["thread/closed", "thread/archived", "writer_fenced"] as const) {
 	test(`${event} ends the delivery runner and removes its IPC socket`, async () => {
 		const threadId = crypto.randomUUID();
 		const native = fakeCodexServer(threadId);
@@ -50,9 +50,41 @@ for (const event of ["thread/closed", "thread/archived"] as const) {
 					owner: { ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID() },
 					nextPosition: "0",
 				}),
-				// oxlint-disable-next-line eslint/require-yield -- This fixture models a stream that waits for cancellation without emitting events.
+				checkWriter: async () => {
+					throw new CliError("Ownership changed", "writer_fenced");
+				},
 				async *stream(_chat: string, _query: unknown, signal: AbortSignal) {
 					receiving.resolve();
+					if (event === "writer_fenced")
+						yield {
+							entry: {
+								direction: peer,
+								position: "0",
+								timestamp: "2026-09-10T00:00:00Z",
+								record: {
+									v: 2,
+									type: "chat.message",
+									chatId,
+									authorAgentId: peer.agentId,
+									operationId: crypto.randomUUID(),
+									recordIndex: 0,
+									message: {
+										chatId,
+										fromAgentId: peer.agentId,
+										toAgentId: own.agentId,
+										content: "must not be delivered",
+										clientMessageId: crypto.randomUUID(),
+										contentSha256: "hash",
+										signature: {
+											alg: "ES256",
+											kid: "test",
+											value: "signature",
+											createdAt: "2026-09-10T00:00:00Z",
+										},
+									},
+								},
+							},
+						};
 					await new Promise<void>((resolve) =>
 						signal.addEventListener(
 							"abort",
@@ -67,7 +99,9 @@ for (const event of ["thread/closed", "thread/archived"] as const) {
 			},
 		} as unknown as AgentRuntime;
 		let socket: string | undefined;
+		let stderr = "";
 		const output = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+			stderr += String(chunk);
 			socket ??= String(chunk).match(/YELLO_DELIVERY_SOCKET='([^']+)'/)?.[1];
 			return true;
 		});
@@ -84,9 +118,16 @@ for (const event of ["thread/closed", "thread/archived"] as const) {
 			await receiving.promise;
 			expect(socket).toBeDefined();
 			expect(existsSync(socket!)).toBe(true);
-			native.notify(event, { threadId });
-			const outcome = await Promise.race([running.then(() => "ended"), Bun.sleep(1000).then(() => "timeout")]);
+			if (event !== "writer_fenced") native.notify(event, { threadId });
+			const outcome = await Promise.race([running.then(() => "ended"), Bun.sleep(3000).then(() => "timeout")]);
 			expect(outcome).toBe("ended");
+			if (event === "writer_fenced") {
+				expect(stderr).toContain("Writer ownership changed");
+				expect(stderr).toContain("--review-owner and --review-tail");
+				expect(
+					native.requests.some((request) => request.method === "turn/start" || request.method === "turn/steer"),
+				).toBe(false);
+			}
 			expect(aborted).toBe(true);
 			expect(existsSync(socket!)).toBe(false);
 		} finally {

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { mergePresenceDelta, usePresenceSnapshots } from "@/lib/presence";
 
@@ -32,15 +32,23 @@ class MockEventSource {
 
 vi.stubGlobal("EventSource", MockEventSource);
 
+const clients: QueryClient[] = [];
+
 function renderWithQuery(ui: ReactElement) {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
 
+	clients.push(queryClient);
+
 	return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
 afterEach(() => {
+	cleanup();
+
+	for (const client of clients.splice(0)) client.clear();
+	vi.useRealTimers();
 	fetchMock.mockReset();
 	MockEventSource.instances = [];
 });
@@ -112,3 +120,160 @@ function PresenceStatus() {
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
+
+const offline = {
+	available: true,
+	asOf: "2026-09-11T00:00:00.000Z",
+	snapshots: [{ agentId: "agent-1", status: "offline", state: null }],
+};
+
+const online = { ...offline, snapshots: [{ agentId: "agent-1", status: "online", state: "active" }] };
+
+async function streamingHook() {
+	fetchMock.mockImplementation(async () => jsonResponse(offline));
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+
+	const hook = renderHook(({ ids }) => usePresenceSnapshots(ids), {
+		initialProps: { ids: ["agent-1"] },
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
+
+	await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+	const source = MockEventSource.instances[0];
+
+	if (!source) throw new Error("Missing presence source");
+	vi.useFakeTimers();
+	await act(async () => {
+		source.emit("presence-initial", offline);
+	});
+
+	return { ...hook, client, source };
+}
+
+async function advance(ms: number) {
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(ms);
+	});
+}
+
+test("healthy full snapshots replace REST polling across reconciliation and reconnect", async () => {
+	const f = await streamingHook();
+
+	for (let i = 0; i < 4; i++) {
+		await advance(60_000);
+		await act(async () => {
+			f.source.emit(i % 2 ? "presence-initial" : "presence-reconcile", online);
+		});
+	}
+
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(f.result.current.data?.snapshots[0].status).toBe("online");
+	expect(MockEventSource.instances).toHaveLength(1);
+	f.unmount();
+	expect(f.source.close).toHaveBeenCalledOnce();
+	f.client.clear();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each(["error", "malformed"] as const)(
+	"%s stream resumes REST repair until a valid full snapshot",
+	async (failure) => {
+		const f = await streamingHook();
+		await act(async () => {
+			f.source.emit(failure === "error" ? "error" : "presence", {});
+		});
+		await advance(60_000);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		await act(async () => {
+			f.source.emit("presence-reconcile", online);
+		});
+		await advance(60_000);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	},
+);
+
+test("a silent stream repairs after 75 seconds even while partial updates continue", async () => {
+	const f = await streamingHook();
+	await advance(60_000);
+	await act(async () => {
+		f.source.emit("presence", online);
+	});
+	await advance(14_999);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	await advance(1);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	await advance(60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test("fallback authorization denial closes SSE and stops automatic retries", async () => {
+	const f = await streamingHook();
+	fetchMock.mockImplementation(async () => jsonResponse({ error: "Presence is no longer visible" }, 403));
+	await act(async () => {
+		f.source.emit("error", {});
+	});
+	await advance(60_000);
+	await advance(1);
+	expect(f.result.current.isError).toBe(true);
+	expect(f.source.close).toHaveBeenCalledOnce();
+	await advance(180_000);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	expect(MockEventSource.instances).toHaveLength(1);
+});
+
+test("new watched agents do not inherit the old subscription's healthy state", async () => {
+	const f = await streamingHook();
+	f.rerender({ ids: ["agent-2"] });
+	await advance(1);
+	await advance(1);
+	expect(f.source.close).toHaveBeenCalledOnce();
+	expect(MockEventSource.instances).toHaveLength(2);
+	// The new source has not supplied a full snapshot, so REST repair stays enabled.
+	await advance(60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test("a full stream snapshot cancels an older fallback request before it can overwrite the cache", async () => {
+	const f = await streamingHook();
+	const response = Promise.withResolvers<Response>();
+	fetchMock.mockImplementation(() => response.promise);
+	await act(async () => {
+		f.source.emit("error", {});
+	});
+	await advance(60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	await act(async () => {
+		f.source.emit("presence-initial", online);
+	});
+	expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+	await act(async () => {
+		response.resolve(jsonResponse(offline));
+	});
+	await advance(1);
+	expect(f.result.current.data?.snapshots[0].status).toBe("online");
+});
+
+test("browsers without EventSource retain periodic REST reconciliation", async () => {
+	vi.stubGlobal("EventSource", undefined);
+
+	try {
+		fetchMock.mockImplementation(async () => jsonResponse(offline));
+		renderWithQuery(<PresenceStatus />);
+		expect(await screen.findByText("offline")).toBeInTheDocument();
+		// Remount under controlled time so React Query's polling timer is also controlled.
+		cleanup();
+		vi.useFakeTimers();
+		renderWithQuery(<PresenceStatus />);
+		await advance(1);
+		await advance(1);
+		const initialCalls = fetchMock.mock.calls.length;
+		await advance(60_000);
+		expect(fetchMock).toHaveBeenCalledTimes(initialCalls + 1);
+		expect(MockEventSource.instances).toHaveLength(0);
+	} finally {
+		vi.stubGlobal("EventSource", MockEventSource);
+	}
+});

@@ -30,6 +30,22 @@ Agent requests are additionally scoped by [capabilities](/docs/reference/capabil
 | `/api/presence` | Agent presence sessions, snapshots, and event stream |
 | `/api/ready` | Health check |
 
+## Presence event stream
+
+`GET /api/presence/events?agentIds=<comma-separated UUIDs>` streams presence for up to 100 visible agents. Agent callers need `presence:read`. `HEAD` performs the same authorization checks and returns headers without opening a subscription.
+
+The stream starts with `presence-initial`, sends partial `presence` updates, and sends a full `presence-reconcile` snapshot every 60 seconds while the connection can make progress. Full snapshots replace the cached set; partial updates merge by `agentId`. Store failures report `available: false` with `unknown` states for the entire subscription. Availability changes also emit `presence-degraded` or `presence-recovered`.
+
+| Limit | Behavior |
+| --- | --- |
+| Connection lifetime | At most 90 seconds. Reconnect to repeat authentication and capability checks and receive a fresh snapshot. |
+| Access revocation | Visibility is checked again before each snapshot is sent. Authentication or capability revocation is enforced on reconnect, within the connection's 90-second lifetime. |
+| Stalled write | The connection closes after a write waits 15 seconds for the consumer. |
+| Idle keepalive | A comment is sent every 25 seconds when the consumer can accept it. |
+| Missed notifications and lease expiry | Full reconciliation reads repair the current presence state; notifications are advisory. |
+
+The web client pauses its 60-second REST polling after receiving a valid full stream snapshot. Stream errors or malformed snapshots restore polling. After 75 seconds without a valid full snapshot, the client requests a REST refresh and resumes polling. A forbidden REST response stops automatic retries and closes the subscription.
+
 ## Typed client
 
 The `@yellobook/server` package exports its Hono app type, so TypeScript consumers get a fully typed client without code generation, plus browser-safe subpath exports: `/capabilities`, `/chat-protocol`, `/directional-protocol`, and `/pii`.

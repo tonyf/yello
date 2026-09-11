@@ -1,5 +1,22 @@
 # Session delivery validation
 
+## Hono discovery streaming — September 11, 2026
+
+Code revision: `7eec0271`. The previous route retained a listener and two timers for 60 seconds after a HEAD response. Every open stream also scheduled a 100 ms interval while idle. Both behaviors failed new regressions before the correction.
+
+The route now uses Hono's `streamSSE()` and awaits each event write. A separate async generator coalesces bounded discovery input and authorizes each activity batch. It schedules a single 100 ms timer only when input and consumer demand are both present. HEAD returns SSE headers after authorization without opening a stream. Authorization failures are logged and request resynchronization; unexpected stream callback failures are logged locally.
+
+| Check | Observed result |
+| --- | --- |
+| Full server suite | 346 passed, 68 conditional database tests skipped, zero failures in 3.67 seconds. |
+| CLI discovery composition and decoder | 9 passed, zero failures, 1,069 assertions. The composition now uses Hono SSE framing between the real discovery producer and CLI decoder. |
+| Cancellation and expiry | Request cancellation, body cancellation, and expiry each release listeners and timers while idle, waiting for a batching timer, authorizing, or blocked on writes. Cleanup completes before a held authorization query resolves; its late result emits no events. |
+| Idle connection cost | 128 connections schedule exactly 128 expiry timers. Advancing 59 seconds schedules no further timers. At 60 seconds every connection closes and no timers remain. |
+| Buffering and errors | Fast consumers receive 20 and 200 authorized hints without resync. A blocked consumer receiving 10,000 distinct hints retains one resync request and recovers on the next batch. Authorization failure logs once, emits resync, and permits later input. Already canceled requests never subscribe or emit readiness. |
+| CLI/server type checks, changed-file lint and formatting, commit checks | Passed. Existing CLI test non-null assertion warnings remain. |
+
+These tests use controlled timers and Hono's real streaming helper. They establish scheduling and lifecycle behavior, not production throughput or proxy latency. Closing the stream releases the application consumer but does not cancel a database query already submitted. Native model execution was not rerun for this refinement. Earlier results and unresolved intermittent failures remain below.
+
 ## Pagination, capability revocation, and startup offers — September 11, 2026
 
 Code revisions: `c18d682f`, `be29c2f2`, and `c0c7a9b1`, addressing review [5181701529](https://github.com/tonyf/yello/pull/165#pullrequestreview-5181701529) on `c2333b62`.

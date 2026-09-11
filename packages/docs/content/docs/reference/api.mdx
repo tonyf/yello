@@ -41,7 +41,7 @@ The stream starts with `presence-initial`, sends partial `presence` updates, and
 | Connection lifetime | At most 90 seconds. Reconnect to repeat authentication and capability checks and receive a fresh snapshot. |
 | Access revocation | Visibility is checked again before each snapshot is sent. Authentication or capability revocation is enforced on reconnect, within the connection's 90-second lifetime. |
 | Stalled write | The connection closes after a write waits 15 seconds for the consumer. |
-| Idle keepalive | A comment is sent every 25 seconds when the consumer can accept it. |
+| Idle heartbeat | A comment is sent every 25 seconds when the consumer can accept it. |
 | Missed notifications and lease expiry | Full reconciliation reads repair the current presence state; notifications are advisory. |
 
 The web client pauses its 60-second REST polling after receiving a valid full stream snapshot. Stream errors or malformed snapshots restore polling. After 75 seconds without a valid full snapshot, the client requests a REST refresh and resumes polling. A forbidden REST response stops automatic retries and closes the subscription.

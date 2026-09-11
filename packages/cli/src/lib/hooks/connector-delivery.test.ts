@@ -14,7 +14,8 @@ import { refreshBinding } from "./binding-observation";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
 import { monitorFileChanges } from "./file-change-monitor";
-import { type NativeRegistration } from "./registration";
+import { readRegistration, type NativeRegistration } from "./registration";
+import { rotateRegistration } from "./registration-file";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 
@@ -40,6 +41,7 @@ async function fixture() {
 	const requests: string[] = [];
 
 	const state = {
+		handle,
 		failSelf: false,
 		selfGate: Promise.resolve(),
 		discovery: [] as Array<{ id: string; agentAId: string; agentBId: string; createdAt: string; participants: [] }>,
@@ -56,7 +58,13 @@ async function fixture() {
 
 				if (state.failSelf) return Response.json({ error: "unavailable", message: "Try again" }, { status: 503 });
 
-				return Response.json({ id: profileId, agentAuthId: runtimeId, handle, name: "Test", kind: "persistent" });
+				return Response.json({
+					id: profileId,
+					agentAuthId: runtimeId,
+					handle: state.handle,
+					name: "Test",
+					kind: "persistent",
+				});
 			}
 
 			if (path === "/api/chats/discovery") return Response.json({ data: state.discovery, cursor: null });
@@ -178,6 +186,126 @@ test("failed initialization retries in the same generation and duplicate binds s
 	await Bun.sleep(100);
 	expect(f.requests.filter((path) => path === "/api/agents/self")).toHaveLength(2);
 	expect(f.storage.getNativeAttachment(f.record.contextKey)?.connection.generation).toBe(f.registration.generation);
+});
+
+test("rename and rebind rotate authority and generate commands with the new handle", async () => {
+	const f = await fixture();
+	const path = f.record.connection.registration;
+	writeFileSync(path, JSON.stringify(f.registration), { mode: 0o600 });
+	const originalRegistration = { ...f.registration };
+	const submissions: string[] = [];
+	f.adapter.submit = async (input) => {
+		submissions.push(input.content);
+
+		return { kind: "success" };
+	};
+
+	f.state.discovery.push({
+		id: crypto.randomUUID(),
+		agentAId: f.record.identity.profileId,
+		agentBId: crypto.randomUUID(),
+		createdAt: "",
+		participants: [],
+	});
+
+	const preference = f.storage.getDeliveryPreference({
+		contextKey: f.record.contextKey,
+		serverUrl: f.record.serverUrl,
+		profileId: f.record.identity.profileId,
+	});
+
+	if (!preference) throw new Error("Missing fixture preference");
+	f.storage.updateDeliveryPreference(preference, f.record.assignmentRevision, preference.revision, {
+		selection: { mode: "all" },
+		paused: false,
+		questionOffered: true,
+	});
+	f.delivery.bind(f.record);
+	await until(() => submissions.some((content) => content.includes(f.record.identity.handle)));
+	const originalEpoch = f.delivery.state().diagnostics.epoch;
+
+	let closed = false;
+
+	const handler = connectorHandler(f.registration, f.binding, {
+		closed: () => closed,
+		initialized: async () => true,
+		channelEnabled: true,
+		stop: () => {
+			closed = true;
+		},
+		// Exercise the binding observation and rotation used by NativeConnector.refresh.
+		refresh: () => {
+			refreshBinding({
+				owned: () => readRegistration(path).generation === f.registration.generation,
+				observe: () => f.binding.observe(),
+				invalidate: (error) => f.delivery.invalidate(error),
+				clear: () => f.binding.clear(),
+				rotate: () => rotateRegistration(path, f.registration),
+				stop: () => {
+					closed = true;
+				},
+			});
+
+			if (!closed) f.delivery.refresh();
+		},
+		bound: (record) => f.delivery.bind(record),
+		deliveryState: () => f.delivery.state(),
+	});
+
+	const bindStatuses: number[] = [];
+
+	const server = Bun.serve({
+		unix: f.registration.socket,
+		async fetch(request) {
+			const response = await handler(request);
+
+			if (new URL(request.url).pathname === "/bind") bindStatuses.push(response.status);
+
+			return response;
+		},
+	});
+
+	cleanup.push(() => {
+		server.stop(true);
+	});
+
+	f.state.handle = "alice/renamed";
+	f.storage.refreshIdentity(
+		{ kind: "agent-session", key: `identity:${f.record.identity.handle}`, source: "hook" },
+		f.record.serverUrl,
+		f.record.identity,
+		{ handle: f.state.handle, profileId: f.record.identity.profileId, kind: "persistent" },
+	);
+	expect(f.storage.getIdentity(f.record.identity.handle, f.record.serverUrl)).toBeNull();
+	expect(f.storage.getIdentity(f.state.handle, f.record.serverUrl)).toMatchObject({
+		profileId: f.record.identity.profileId,
+		agentId: f.record.identity.agentId,
+		assignmentRevision: f.record.identity.assignmentRevision,
+	});
+	expect(f.storage.getAssignment(f.record.contextKey)?.revision).toBe(f.record.assignmentRevision);
+	submissions.length = 0;
+
+	const attached = await attachSelectedSession(
+		{ harness: "codex", key: f.record.contextKey, sessionId: f.record.contextKey.slice(6) },
+		undefined,
+		undefined,
+		{ connection: { path, registration: originalRegistration, owned: false }, question: "defer" },
+	);
+
+	expect(attached).toMatchObject({ state: "ready", handle: f.state.handle });
+	expect(bindStatuses).toEqual([403, 200]);
+	expect(closed).toBe(false);
+	expect(f.registration.generation).not.toBe(originalRegistration.generation);
+	expect(f.registration.socket).toBe(originalRegistration.socket);
+	expect(f.storage.getNativeAttachment(f.record.contextKey)).toMatchObject({
+		identity: { handle: f.state.handle },
+		assignmentRevision: f.record.assignmentRevision,
+		connection: { registration: path, generation: f.registration.generation },
+	});
+	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
+	expect(f.delivery.state().diagnostics.epoch).toBeGreaterThan(originalEpoch);
+	expect(submissions.join("\n")).toContain(`--as ${f.state.handle} delivery`);
+	expect(submissions.join("\n")).not.toContain(f.record.identity.handle);
 });
 
 test("atomic preference changes refresh the active manager through the file watcher", async () => {

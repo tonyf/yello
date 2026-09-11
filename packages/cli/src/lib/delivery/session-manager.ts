@@ -401,7 +401,7 @@ export class SessionDeliveryManager {
 		);
 	}
 
-	private serviceChild(child: SessionChild, sweep: boolean) {
+	private serviceChild(child: SessionChild, readRequested: boolean) {
 		if (child.recovering || child.lifetime.signal.aborted) return;
 		const checkRetry = child.failureFor("check")?.retryAt;
 
@@ -411,7 +411,7 @@ export class SessionDeliveryManager {
 		this.childNotice(child);
 		const readRetry = child.failureFor("read")?.retryAt;
 
-		if (sweep || !child.coordinator || (readRetry !== undefined && readRetry <= this.clock.now()))
+		if (readRequested || !child.coordinator || (readRetry !== undefined && readRetry <= this.clock.now()))
 			this.scheduleChild(child);
 
 		child.coordinator?.advanceTime();

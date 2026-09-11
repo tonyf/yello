@@ -45,6 +45,8 @@ The refactor preserves one native adapter per context, one manager per verified 
 
 `ChatDiscovery` owns pagination, traversal failures, reconciliation cadence, and advisory feed handling. It delivers complete snapshots with a manager-local traversal identity. It does not inspect chat delivery state or initialize writers.
 
+A 403 from either discovery endpoint stops the session through the manager's existing failure path. These endpoints require the acting profile's `chats:list` capability. Typed access loss during an operation on one chat retains its chat-level disposition.
+
 The manager applies a snapshot synchronously:
 
 1. Verify the current session binding and snapshot identity.

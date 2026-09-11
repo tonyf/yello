@@ -1,5 +1,13 @@
 # Session delivery validation
 
+## Discovery authorization loss — September 11, 2026
+
+Code revision: `9ed7e756`, following review [5180831320](https://github.com/tonyf/yello/pull/165#pullrequestreview-5180831320) on `e5db96c2`. A 403 from either discovery route now uses the existing session-stop path. The correction belongs at the discovery callback, where the authorization scope is known. Child operations retain their existing error classification. The production change adds three net lines and requires no new lifecycle abstraction.
+
+Both new regressions failed before the fix: a revoked `chats:list` grant produced no fatal error. With the fix, snapshot and feed failures each report the original error once, stop active reads, close command admission, and leave no retries or controlled timers after ten seconds. The scenarios begin with one pending receipt and another chat reading.
+
+The full CLI suite passed: 523 tests, 4 opt-in live-workflow wrappers skipped, zero failures, and 44,346 assertions across 52 files in 123.67 seconds. Existing chat-scoped 403, identity revocation, transient retry, and native shutdown cases passed. After a test-only spacing and variable cleanup, the complete discovery composition file passed again: 6 tests and 63 assertions. CLI type checking, the actual compiled build, lint, formatting, and commit checks passed; existing lint warnings remain. Server and native-model execution were not rerun locally for this callback correction.
+
 ## Read priority, notice readiness, and cursor continuation — September 11, 2026
 
 Code revisions: `d880edc8` (CLI) and `da5513b3` (server), following review [5175428718](https://github.com/tonyf/yello/pull/165#pullrequestreview-5175428718) on `015d1ae3`. Four comments describe three distinct issues. The earlier lifecycle owners, operation-specific retries, reserved control lanes, and receipt invariants remain the foundation for these fixes.

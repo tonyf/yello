@@ -680,3 +680,47 @@ test.each([
 	expect(f.manager.status(chat.id).chats[0]?.state).toBe("waiting_for_ack");
 	expect(f.fatal).toHaveLength(0);
 });
+
+test.each(["initialization", "recovery"] as const)(
+	"deletion during %s retires only the deleted chat",
+	async (stage) => {
+		const f = fixture(),
+			deleted = f.add("deleted chat message"),
+			healthy = f.add("healthy chat message");
+
+		if (stage === "recovery") await f.start();
+
+		const claim = f.api.claimWriter.bind(f.api);
+		let rejectedClaims = 0;
+		f.api.claimWriter = async (...args) => {
+			if (args[0] === deleted.id) {
+				rejectedClaims++;
+				const error = new CliError("Deleted", "chat_not_found", 404);
+				f.failures.set(deleted.id, error);
+				throw error;
+			}
+			return claim(...args);
+		};
+
+		if (stage === "initialization") await f.start();
+		else {
+			const inspection = f.inspections.get(deleted.id);
+			if (!inspection?.owner) throw new Error("Expected the initial writer");
+			await expect(
+				f.manager.recover(deleted.id, { owner: inspection.owner.ownerId, tail: inspection.tail }),
+			).rejects.toMatchObject({ code: "chat_not_found", status: 404 });
+		}
+
+		expect(rejectedClaims).toBe(1);
+		expect(f.manager.status(deleted.id).chats).toHaveLength(0);
+		f.snapshot([healthy]);
+		f.hint(deleted.id);
+		await f.clock.advance(1000);
+		expect(rejectedClaims).toBe(1);
+		expect(f.submissions.filter((input) => input.kind === "notice")).toHaveLength(0);
+		const batch = f.batch(healthy.id);
+		await f.manager.ack(healthy.id, batch.id, batch.receipt);
+		expect(f.writes.map((write) => write.chat)).toEqual([healthy.id]);
+		expect(f.fatal).toHaveLength(0);
+	},
+);

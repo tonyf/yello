@@ -97,7 +97,7 @@ async function claim(api: DeliveryApi, chatId: string, input: Parameters<Deliver
 	try {
 		return await api.claimWriter(chatId, input);
 	} catch (error) {
-		if (error instanceof CliError && [400, 401, 403].includes(error.status ?? 0)) throw error;
+		if (error instanceof CliError && [400, 401, 403, 404].includes(error.status ?? 0)) throw error;
 		throw new CliError(
 			"Writer claim requires inspection before another attempt.",
 			"fence_installation_requires_inspection",

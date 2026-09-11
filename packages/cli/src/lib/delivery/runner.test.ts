@@ -269,3 +269,29 @@ test("clean empty stream rollovers reset reconnect failures", async () => {
 		expect(ms).toBeLessThan(1500);
 	}
 });
+
+test.each([
+	["chat_not_found", 404, "chat_not_found"],
+	["not_found", 404, "not_found"],
+	["unavailable", 503, "fence_installation_requires_inspection"],
+	["position_conflict", 409, "fence_installation_requires_inspection"],
+] as const)("manual writer claim classifies %s without masking definitive errors", async (code, status, expected) => {
+	const chatId = crypto.randomUUID();
+	const [own, peer] = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()).directions;
+	const rejection = new CliError("Claim rejected", code, status);
+	const runtime = {
+		serverUrl: "https://example.test",
+		authAgentId: "runtime",
+		agent: { id: own.agentId, handle: "alice/worker" },
+		assertCurrent() {},
+		api: {
+			inspectDelivery: async () => ({ own, peer, tail: "0", peerTail: "0", receipt: null, owner: null }),
+			claimWriter: async () => {
+				throw rejection;
+			},
+		},
+	} as unknown as AgentRuntime;
+	const running = runNativeDelivery(runtime, { chat: chatId, via: "claude", context: crypto.randomUUID() });
+	if (status === 404) await expect(running).rejects.toBe(rejection);
+	else await expect(running).rejects.toMatchObject({ code: expected });
+});

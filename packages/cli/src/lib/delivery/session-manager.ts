@@ -887,6 +887,12 @@ export class SessionDeliveryManager {
 	}
 
 	private failRecovery(child: SessionChild, error: unknown, drainPending: boolean) {
+		if (classifyLifecycleFailure(error, "initialize", this.clock.now()).disposition === "retire") {
+			this.retire(child);
+
+			return;
+		}
+
 		this.checkFatal(error);
 		child.failRecovery({ code: error instanceof CliError ? error.code : "delivery_unavailable" }, drainPending);
 	}

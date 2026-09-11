@@ -1,5 +1,5 @@
 import { addPresenceInvalidationListener } from "./fanout";
-import { queryPresenceSnapshots } from "./presence";
+import { queryPresenceSnapshots, type PresenceSnapshotResponse } from "./presence";
 
 const RECONCILE_INTERVAL_MS = 60_000;
 
@@ -7,167 +7,153 @@ const KEEPALIVE_INTERVAL_MS = 25_000;
 
 const INVALIDATION_BATCH_MS = 100;
 
-const encoder = new TextEncoder();
+type PresenceEvent =
+	| { event: "presence-initial" | "presence" | "presence-reconcile"; data: PresenceSnapshotResponse }
+	| { event: "presence-degraded" | "presence-recovered"; data: { available: boolean; asOf: string } }
+	| { event: "keepalive" };
 
-/**
- * Presence SSE delivery.
- *
- * The API route authorizes the requested agents before creating the stream.
- * This module only reacts to invalidations and periodically reconciles from
- * Redis, which remains the source of truth.
- */
-export function createPresenceEventStream(input: { agentIds: string[]; signal: AbortSignal }) {
+/** Bounded subscription state. The route owns the transport and connection lifetime. */
+export async function* presenceEvents(input: {
+	agentIds: string[];
+	signal: AbortSignal;
+	authorized(): Promise<boolean>;
+}): AsyncGenerator<PresenceEvent, void> {
+	if (input.signal.aborted) return;
 	const watched = new Set(input.agentIds);
+	const dirty = new Set<string>();
+	let dirtyAt = Infinity;
+	let nextReconcile = Date.now() + RECONCILE_INTERVAL_MS;
+	let nextKeepalive = Date.now() + KEEPALIVE_INTERVAL_MS;
+	let initial = true;
+	let stopped = false;
+	let refreshing = false;
+	let lastAvailable: boolean | null = null;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let pending: { resolve(events: PresenceEvent[]): void; reject(error: Error): void } | undefined;
 
-	let stop = () => {};
+	function finish(events: PresenceEvent[]) {
+		const consumer = pending;
+		pending = undefined;
+		consumer?.resolve(events);
+	}
 
-	return new ReadableStream<Uint8Array>({
-		start(controller) {
-			let stopped = false;
-			let lastAvailable: boolean | null = null;
+	async function refresh(event: "presence-initial" | "presence" | "presence-reconcile", agentIds: string[]) {
+		try {
+			let snapshot = await queryPresenceSnapshots({ agentIds });
 
-			const dirty = new Set<string>();
+			if (stopped) return;
 
-			let invalidationTimer: ReturnType<typeof setTimeout> | undefined;
-			let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
-			let reconcileTimer: ReturnType<typeof setInterval> | undefined;
-			let removeListener: (() => void) | undefined;
+			// Recovery repairs every previously unknown agent, including unchanged ones.
+			if (lastAvailable === false && snapshot.available && agentIds.length < input.agentIds.length) {
+				snapshot = await queryPresenceSnapshots({ agentIds: input.agentIds });
 
-			/*
-			 * Serialize snapshot reads so invalidations and reconciliation
-			 * cannot race each other.
-			 */
-			let refreshChain = Promise.resolve();
+				if (stopped) return;
+			}
 
-			const write = (chunk: string) => {
-				if (!stopped) {
-					controller.enqueue(encoder.encode(chunk));
-				}
-			};
+			if (!snapshot.available) {
+				snapshot = {
+					...snapshot,
+					snapshots: input.agentIds.map((agentId) => ({ agentId, status: "unknown", state: null })),
+				};
+			}
 
-			const sendEvent = (
-				event: string,
-				data:
-					| Awaited<ReturnType<typeof queryPresenceSnapshots>>
-					| { available: boolean; asOf?: string; error?: string },
-			) => {
-				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-			};
+			// Recheck the whole subscription after the read, before publishing any presence data.
+			const allowed = await input.authorized();
 
-			const refresh = (event: string, agentIds: string[]) => {
-				refreshChain = refreshChain
-					.then(async () => {
-						if (stopped) {
-							return;
-						}
+			if (stopped) return;
 
-						let snapshot = await queryPresenceSnapshots({
-							agentIds,
-						});
+			if (!allowed) {
+				stop();
 
-						/*
-						 * A failed partial read makes the whole subscription
-						 * uncertain.
-						 */
-						if (!snapshot.available && agentIds.length < input.agentIds.length) {
-							snapshot = {
-								...snapshot,
-								snapshots: input.agentIds.map((agentId) => ({
-									agentId,
-									status: "unknown",
-									state: null,
-								})),
-							};
-						}
+				return;
+			}
 
-						/*
-						 * On recovery, refresh the whole subscription once so
-						 * previously unknown agents are immediately corrected.
-						 */
-						if (lastAvailable === false && snapshot.available && agentIds.length < input.agentIds.length) {
-							snapshot = await queryPresenceSnapshots({
-								agentIds: input.agentIds,
-							});
-						}
+			const events: PresenceEvent[] = [];
+			const availabilityEvent = snapshot.available ? "presence-recovered" : "presence-degraded";
 
-						if (lastAvailable !== null && lastAvailable !== snapshot.available) {
-							sendEvent(snapshot.available ? "presence-recovered" : "presence-degraded", {
-								available: snapshot.available,
-								asOf: snapshot.asOf,
-							});
-						}
+			if (lastAvailable !== null && lastAvailable !== snapshot.available) {
+				events.push({
+					event: availabilityEvent,
+					data: { available: snapshot.available, asOf: snapshot.asOf },
+				});
+			}
 
-						lastAvailable = snapshot.available;
-						sendEvent(event, snapshot);
-					})
-					.catch((error) => {
-						if (!stopped) {
-							sendEvent("presence-degraded", {
-								available: false,
-								error: error instanceof Error ? error.message : "unknown",
-							});
-						}
-					});
-			};
+			lastAvailable = snapshot.available;
+			events.push({ event, data: snapshot });
+			finish(events);
+		} catch (error) {
+			const consumer = pending;
+			pending = undefined;
+			consumer?.reject(error instanceof Error ? error : new Error("Presence stream failed", { cause: error }));
+		} finally {
+			refreshing = false;
+		}
+	}
 
-			stop = () => {
-				if (stopped) {
-					return;
-				}
+	function schedule() {
+		// No timers or additional reads while fetching a snapshot or awaiting transport demand.
+		if (!pending || stopped || refreshing) return;
+		clearTimeout(timer);
+		timer = undefined;
+		const now = Date.now();
 
-				stopped = true;
+		const full = initial || now >= nextReconcile;
+		const event = initial ? "presence-initial" : full ? "presence-reconcile" : "presence";
 
-				removeListener?.();
+		if (full || now >= dirtyAt) {
+			const ids = full ? input.agentIds : [...dirty];
+			initial = false;
 
-				if (invalidationTimer) {
-					clearTimeout(invalidationTimer);
-				}
+			if (full) nextReconcile = now + RECONCILE_INTERVAL_MS;
+			dirty.clear();
+			dirtyAt = Infinity;
+			refreshing = true;
+			void refresh(event, ids);
+		} else if (now >= nextKeepalive) {
+			nextKeepalive = now + KEEPALIVE_INTERVAL_MS;
+			finish([{ event: "keepalive" }]);
+		} else {
+			timer = setTimeout(schedule, Math.min(nextReconcile, nextKeepalive, dirtyAt) - now);
+		}
+	}
 
-				if (keepaliveTimer) {
-					clearInterval(keepaliveTimer);
-				}
+	const removeListener = addPresenceInvalidationListener((agentId) => {
+		if (stopped || !watched.has(agentId)) return;
+		const first = dirty.size === 0;
+		dirty.add(agentId);
 
-				if (reconcileTimer) {
-					clearInterval(reconcileTimer);
-				}
-
-				controller.close();
-			};
-
-			removeListener = addPresenceInvalidationListener((agentId) => {
-				if (!watched.has(agentId)) {
-					return;
-				}
-
-				dirty.add(agentId);
-
-				if (invalidationTimer) {
-					return;
-				}
-
-				invalidationTimer = setTimeout(() => {
-					invalidationTimer = undefined;
-
-					const agentIds = [...dirty];
-					dirty.clear();
-
-					refresh("presence", agentIds);
-				}, INVALIDATION_BATCH_MS);
-			});
-
-			keepaliveTimer = setInterval(() => write(": keepalive\n\n"), KEEPALIVE_INTERVAL_MS);
-
-			reconcileTimer = setInterval(() => refresh("presence-reconcile", input.agentIds), RECONCILE_INTERVAL_MS);
-
-			input.signal.addEventListener("abort", stop, {
-				once: true,
-			});
-
-			refresh("presence-initial", input.agentIds);
-		},
-
-		cancel() {
-			stop();
-		},
+		if (first) {
+			dirtyAt = Date.now() + INVALIDATION_BATCH_MS;
+			schedule();
+		}
 	});
+
+	function stop() {
+		if (stopped) return;
+		stopped = true;
+		removeListener();
+		clearTimeout(timer);
+		dirty.clear();
+		// Release the iterator even if a backing-store or access query has not settled.
+		finish([]);
+	}
+
+	input.signal.addEventListener("abort", stop, { once: true });
+
+	try {
+		while (!stopped) {
+			const events = await new Promise<PresenceEvent[]>((resolve, reject) => {
+				pending = { resolve, reject };
+				schedule();
+			});
+
+			for (const event of events) {
+				if (stopped) return;
+				yield event;
+			}
+		}
+	} finally {
+		stop();
+		input.signal.removeEventListener("abort", stop);
+	}
 }

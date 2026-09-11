@@ -1,6 +1,6 @@
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth } from "@server/features/auth";
-import { presenceUnavailable } from "@server/features/presence/access";
+import { canReadPresence, presenceUnavailable } from "@server/features/presence/access";
 import { requirePresenceReadAccess } from "@server/features/presence/middleware";
 import {
 	createPresenceSession,
@@ -8,7 +8,8 @@ import {
 	queryPresenceSnapshots,
 	upsertPresenceSession,
 } from "@server/features/presence/presence";
-import { createPresenceEventStream } from "@server/features/presence/stream";
+import { presenceEvents } from "@server/features/presence/stream";
+import { logger, serializeError } from "@server/infra/logger";
 import { rateLimit } from "@server/infra/rate-limit";
 import {
 	PresenceAgentIdsQuery,
@@ -19,6 +20,7 @@ import {
 } from "@server/schemas/presence";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
+import { streamSSE } from "hono/streaming";
 
 const app = new Hono<{
 	Variables: AuthenticatedAuthType;
@@ -202,19 +204,61 @@ const app = new Hono<{
 		async (c) => {
 			const { agentIds } = c.req.valid("query");
 
-			return new Response(
-				createPresenceEventStream({
-					agentIds,
-					signal: c.req.raw.signal,
-				}),
-				{
-					headers: {
-						"content-type": "text/event-stream; charset=utf-8",
-						"cache-control": "no-cache, no-transform",
-						connection: "keep-alive",
-					},
-				},
-			);
+			const headers = {
+				"content-type": "text/event-stream; charset=utf-8",
+				"cache-control": "no-cache, no-transform",
+			};
+
+			// Hono dispatches HEAD through GET and discards the body without canceling it.
+			if (c.req.method === "HEAD") return c.body(null, 200, headers);
+			const userId = c.get("user").id;
+			const agentId = c.get("agent")?.id ?? null;
+			const organizationId = c.get("activeOrganizationId");
+
+			const response = streamSSE(c, async (stream) => {
+				const lifetime = new AbortController();
+
+				const abort = () => {
+					lifetime.abort();
+					stream.abort();
+				};
+
+				// Reconnect repeats authentication and capability checks within 90 seconds.
+				const expiry = setTimeout(abort, 90_000);
+				const requestSignal = c.req.raw.signal;
+				stream.onAbort(abort);
+				requestSignal.addEventListener("abort", abort, { once: true });
+
+				if (requestSignal.aborted) abort();
+
+				try {
+					for await (const event of presenceEvents({
+						agentIds,
+						signal: lifetime.signal,
+						authorized: () => canReadPresence(userId, agentId, agentIds, organizationId),
+					})) {
+						if (lifetime.signal.aborted) break;
+						const stalled = setTimeout(abort, 15_000);
+
+						try {
+							if (event.event === "keepalive") await stream.write(": keepalive\n\n");
+							else await stream.writeSSE({ event: event.event, data: JSON.stringify(event.data) });
+						} finally {
+							clearTimeout(stalled);
+						}
+					}
+				} catch (error) {
+					if (!lifetime.signal.aborted) logger.warn("presence stream failed", serializeError(error));
+				} finally {
+					lifetime.abort();
+					clearTimeout(expiry);
+					requestSignal.removeEventListener("abort", abort);
+				}
+			});
+
+			for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+
+			return response;
 		},
 	);
 

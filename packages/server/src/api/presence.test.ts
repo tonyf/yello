@@ -39,7 +39,7 @@ vi.mock("@server/features/presence/presence", () => ({
 	queryPresenceSnapshots: vi.fn(),
 }));
 
-vi.mock("@server/features/presence/stream", () => ({ createPresenceEventStream: vi.fn() }));
+vi.mock("@server/features/presence/stream", () => ({ presenceEvents: vi.fn() }));
 
 import app from "./presence";
 

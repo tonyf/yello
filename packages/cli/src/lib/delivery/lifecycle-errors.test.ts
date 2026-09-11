@@ -28,3 +28,15 @@ test("typed chat loss is local; generic missing endpoints and identity loss have
 		classifyLifecycleFailure(new DeliveryFailure("Bad native protocol", "unsupported", "stop"), "present", 0),
 	).toMatchObject({ scope: "session", disposition: "stop" });
 });
+
+test.each([
+	["ack", "receipt_capacity"],
+	["send", "send_request_capacity"],
+] as const)("%s capacity exhaustion requires chat review", (operation, code) => {
+	expect(classifyLifecycleFailure(new CliError("Review and restart", code), operation, 0)).toEqual({
+		code,
+		scope: "chat",
+		disposition: "review",
+		evidence: "definite-rejection",
+	});
+});

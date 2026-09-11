@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { CliError } from "@/lib/json-output";
+import { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
 import { sessionFixture } from "./fixtures/session-fixture";
 
@@ -562,3 +563,47 @@ test("T08 recovery closes known-child admission synchronously before its first a
 	await recovery;
 	expect(f.writes).toHaveLength(0);
 });
+
+test.each([
+	["ack", "receipt_capacity"],
+	["send", "send_request_capacity"],
+] as const)(
+	"%s capacity exhaustion retains receipts, enters review, and leaves other chats active",
+	async (operation, code) => {
+		const f = fixture(),
+			a = f.add("retained receipt"),
+			b = f.add("unrelated chat");
+		await f.start();
+		const batch = f.batch(a.id);
+		const failure = spyOn(DeliveryCoordinator.prototype, operation).mockRejectedValueOnce(
+			new CliError("Review and restart", code),
+		);
+		try {
+			const command =
+				operation === "ack"
+					? f.manager.ack(a.id, batch.id, batch.receipt)
+					: f.manager.send(a.id, "capacity reached", crypto.randomUUID());
+			await expect(command).rejects.toMatchObject({ code });
+		} finally {
+			failure.mockRestore();
+		}
+		expect(f.manager.status(a.id).chats[0]).toMatchObject({ phase: "review", error: code });
+		expect(f.manager.read(a.id, batch.id, batch.receipt).id).toBe(batch.id);
+		await f.clock.advance(1000);
+		expect(
+			f.submissions.some(
+				(input) => input.kind === "notice" && input.chatId === a.id && input.content.includes(code),
+			),
+		).toBe(true);
+		const other = f.batch(b.id);
+		await f.manager.ack(b.id, other.id, other.receipt);
+		expect(f.writes).toHaveLength(1);
+		const inspection = f.inspections.get(a.id)!;
+		await f.manager.recover(a.id, { owner: inspection.owner!.ownerId, tail: inspection.tail });
+		await f.clock.advance(1000);
+		expect(f.manager.status(a.id).chats[0]?.error).toBeUndefined();
+		const recovered = f.batch(a.id);
+		await f.manager.ack(a.id, recovered.id, recovered.receipt);
+		expect(f.writes).toHaveLength(2);
+	},
+);

@@ -29,6 +29,9 @@ export function classifyLifecycleFailure(error: unknown, operation: OperationKin
 	if (isChatRemoval(code, status))
 		return { code, scope: "chat", disposition: "retire", evidence: "definite-rejection" };
 
+	if (code === "receipt_capacity" || code === "send_request_capacity")
+		return { code, scope: "chat", disposition: "review", evidence: "definite-rejection" };
+
 	if ((operation === "send" || operation === "ack") && code !== "writer_fenced")
 		return { code, scope: "operation", disposition: "ignore", evidence: "definite-rejection" };
 

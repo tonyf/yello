@@ -139,7 +139,7 @@ class NativeConnector {
 				this.everBound = true;
 				this.delivery.bind(record);
 			},
-			request: (action, payload, identity) => this.delivery.request(action, payload, identity),
+			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
 		});
 	}

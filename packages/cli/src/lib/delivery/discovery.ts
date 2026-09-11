@@ -9,7 +9,9 @@ export type DiscoveryApi = Pick<YelloApi, "discoveryPage" | "discoveryEvents">;
 export type DiscoveryOptions = {
 	api: DiscoveryApi;
 	signal: AbortSignal;
-	snapshot(chats: DiscoveryChat[]): void;
+	snapshot(chats: DiscoveryChat[], traversal: number): void;
+	traversalStarted?(traversal: number): void;
+	traversalFinished?(traversal: number): void;
 	activity(chatId: string): void;
 	failure(error: unknown): void;
 	intervalMs?: number;
@@ -26,6 +28,7 @@ export class ChatDiscovery {
 	private pollState: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
 	private feedState: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
 	private lastComplete: number | null = null;
+	private traversal = 0;
 	constructor(private readonly options: DiscoveryOptions) {
 		this.clock = options.clock ?? systemClock;
 		this.startedAt = this.clock.now();
@@ -63,9 +66,11 @@ export class ChatDiscovery {
 	private async pollOnce() {
 		if (this.clock.now() < this.retryAt || (this.clock.now() < this.nextPoll && !this.dirty)) return;
 		this.dirty = false;
+		const traversal = ++this.traversal;
+		this.options.traversalStarted?.(traversal);
 
 		try {
-			this.options.snapshot(await this.traverse());
+			this.options.snapshot(await this.traverse(), traversal);
 			this.lastComplete = this.clock.wallNow?.() ?? Date.now();
 			this.retryAt = 0;
 			this.pollState = "ready";
@@ -74,6 +79,8 @@ export class ChatDiscovery {
 			this.failed(error, "snapshot");
 			this.retryAt = this.clock.now() + 5000;
 			this.nextPoll = this.retryAt;
+		} finally {
+			this.options.traversalFinished?.(traversal);
 		}
 	}
 

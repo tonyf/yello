@@ -117,6 +117,7 @@ export function sessionFixture(overrides: Partial<SessionDeliveryOptions> = {}) 
 	} as unknown as SessionDeliveryOptions["api"];
 
 	let events: DiscoveryOptions;
+	let traversal = 0;
 
 	const manager = new SessionDeliveryManager({
 		profileId,
@@ -131,6 +132,8 @@ export function sessionFixture(overrides: Partial<SessionDeliveryOptions> = {}) 
 		clock,
 		discovery: (options) => {
 			events = options;
+
+			if (overrides.discovery) return overrides.discovery(options);
 
 			return {
 				status: () => ({ state: "ready", lastComplete: 0 }),
@@ -207,6 +210,21 @@ export function sessionFixture(overrides: Partial<SessionDeliveryOptions> = {}) 
 		return { id: input.batchId, receipt };
 	}
 
+	function beginTraversal() {
+		const id = ++traversal;
+		events.traversalStarted?.(id);
+
+		return id;
+	}
+
+	function snapshot(value = chats, id = beginTraversal()) {
+		try {
+			events.snapshot([...value], id);
+		} finally {
+			events.traversalFinished?.(id);
+		}
+	}
+
 	return {
 		clock,
 		manager,
@@ -228,11 +246,13 @@ export function sessionFixture(overrides: Partial<SessionDeliveryOptions> = {}) 
 		message,
 		batch,
 		records,
-		snapshot: (value = chats) => events.snapshot([...value]),
+		snapshot,
+		beginTraversal,
 		hint: (chat: string) => events.activity(chat),
 		start: async () => {
 			manager.start();
-			events.snapshot([...chats]);
+
+			if (!overrides.discovery) snapshot();
 			await clock.advance(1000);
 		},
 		select: (selection: DeliverySelection, paused = false) => {

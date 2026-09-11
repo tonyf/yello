@@ -8,6 +8,8 @@ import {
 	type WriterProof,
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
+import { requestScope } from "@/lib/request";
+import { assertCommandActive } from "./command-budget";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter } from "./offer";
@@ -292,9 +294,11 @@ export class DeliveryCoordinator {
 
 		return this.batch;
 	}
-	ack(batch: string, handle: string, reply?: string) {
+	ack(batch: string, handle: string, reply?: string, signal?: AbortSignal) {
 		return this.serial(async () => {
 			this.assertCurrent();
+
+			if (signal) assertCommandActive(signal);
 
 			const replyHash = createHash("sha256")
 				.update(JSON.stringify(reply ?? null))
@@ -316,12 +320,17 @@ export class DeliveryCoordinator {
 					"Review and restart this coordinator before acknowledging more batches.",
 					"receipt_capacity",
 				);
-			await this.write(reply, {
-				peerStreamId: this.inspection.peer.streamId,
-				peerGeneration: this.inspection.peer.generation,
-				nextPosition: current.end,
-				batchId: current.id,
-			});
+			await this.write(
+				reply,
+				{
+					peerStreamId: this.inspection.peer.streamId,
+					peerGeneration: this.inspection.peer.generation,
+					nextPosition: current.end,
+					batchId: current.id,
+				},
+				undefined,
+				signal,
+			);
 			this.watermark = current.end;
 			this.completed.set(batch, { handle, replyHash });
 			const released = this.bufferedBytes;
@@ -331,9 +340,11 @@ export class DeliveryCoordinator {
 			return { acknowledged: true };
 		});
 	}
-	send(content: string, requestId: string = randomUUID()) {
+	send(content: string, requestId: string = randomUUID(), signal?: AbortSignal) {
 		return this.serial(async () => {
 			this.assertCurrent();
+
+			if (signal) assertCommandActive(signal);
 			const hash = createHash("sha256").update(content).digest("hex");
 			const previous = this.sent.get(requestId);
 
@@ -349,14 +360,22 @@ export class DeliveryCoordinator {
 					"Review and restart this coordinator before sending more messages.",
 					"send_request_capacity",
 				);
-			const result = { ...(await this.write(content, undefined, requestId)), requestId };
+			const written = await this.write(content, undefined, requestId, signal);
+			const result = { ...written, requestId };
 			this.sent.set(requestId, { hash, result });
 
 			return result;
 		});
 	}
-	private async write(content?: string, receipt?: AppendOperation["receipt"], operationId: string = randomUUID()) {
+	private async write(
+		content?: string,
+		receipt?: AppendOperation["receipt"],
+		operationId: string = randomUUID(),
+		signal?: AbortSignal,
+	) {
 		this.assertCurrent();
+
+		if (signal) assertCommandActive(signal);
 
 		if (this.paused) throw new Error("writer_requires_inspection");
 
@@ -378,7 +397,7 @@ export class DeliveryCoordinator {
 			);
 
 		try {
-			const result = await this.append(operation);
+			const result = await this.appendCommand(operation, signal);
 
 			const expected = String(
 				BigInt(operation.expectedPosition) + BigInt(Number(!!operation.message) + Number(!!operation.receipt)),
@@ -404,6 +423,9 @@ export class DeliveryCoordinator {
 				{ operationId, causeCode: error instanceof CliError ? error.code : undefined },
 			);
 		}
+	}
+	private appendCommand(operation: AppendOperation, signal?: AbortSignal) {
+		return signal ? requestScope.run(signal, () => this.append(operation)) : this.append(operation);
 	}
 	status() {
 		return {

@@ -19,6 +19,9 @@ export type CoordinatorOptions = {
 	assertCurrent(): void;
 	/** Check admission before claiming; a successful claim must survive later preference changes. */
 	beforeClaim?(): void;
+	validateInspection?(inspection: Awaited<ReturnType<DeliveryApi["inspectDelivery"]>>): void;
+	onInspect?(): void;
+	onClaim?(): void;
 	receivingAllowed?(): boolean;
 	review?: WriterReview;
 	inspection?: Awaited<ReturnType<DeliveryApi["inspectDelivery"]>>;
@@ -31,10 +34,14 @@ export type CoordinatorOptions = {
 export async function initializeCoordinator(options: CoordinatorOptions) {
 	const { api, chatId, assertCurrent } = options;
 	assertCurrent();
+
+	if (!options.inspection) options.onInspect?.();
 	const inspection = options.inspection ?? (await api.inspectDelivery(chatId));
 	assertCurrent();
+	options.validateInspection?.(inspection);
 	assertReviewed(inspection, options.contextKey, options.review, options.classifyConflict);
 	options.beforeClaim?.();
+	options.onClaim?.();
 
 	const owner = await claim(api, chatId, {
 		ownerId: crypto.randomUUID(),

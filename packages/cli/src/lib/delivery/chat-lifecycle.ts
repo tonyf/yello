@@ -78,13 +78,16 @@ export class ChatLifecycle {
 			if (scope !== this.scope) throw new CliError("Chat writer changed.", "writer_requires_inspection");
 		};
 	}
-	install(coordinator: DeliveryCoordinator) {
+	install(coordinator: DeliveryCoordinator, initializeFailure?: ChildFailure) {
 		this.lifetime.signal.throwIfAborted();
+		const recovery = this.current.kind === "recovering" && this.current.step === "claiming";
 
 		if (this.current.kind === "recovering" && this.current.step === "draining") {
 			this.current = { ...this.current, coordinator, previous: { kind: "live", coordinator } };
 		} else this.current = { kind: "live", coordinator };
-		this.failures.clear();
+
+		if (recovery) this.failures.clear();
+		else this.succeeded("initialize", initializeFailure);
 	}
 	finishInitialization() {
 		if (this.current.kind === "initializing") this.current = { kind: "dormant" };

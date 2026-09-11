@@ -69,5 +69,8 @@ function isChatRemoval(code: string, status?: number) {
 }
 
 function retryDeadline(error: unknown, now: number) {
-	return now + Math.max(5000, error instanceof CliError ? (error.retryAfterSeconds ?? 0) * 1000 : 0);
+	const seconds = error instanceof CliError ? error.retryAfterSeconds : undefined;
+	const delay = seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+
+	return now + Math.max(5000, Number.isFinite(delay) ? delay : 0);
 }

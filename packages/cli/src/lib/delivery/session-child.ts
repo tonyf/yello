@@ -79,9 +79,9 @@ export class SessionChild extends ChatLifecycle {
 		this.readAbort?.abort();
 		super.stop();
 	}
-	status(preference: DeliveryPreference, now = performance.now(), capacity?: CapacityWait) {
+	status(preference: DeliveryPreference, now = performance.now(), capacity?: CapacityWait, queue?: string) {
 		const current = this.coordinator?.status();
-		const decision = this.automatic("read", preference, now, capacity);
+		const decision = this.automatic(this.coordinator ? "read" : "initialize", preference, now, capacity);
 
 		return {
 			chatId: this.id,
@@ -89,7 +89,14 @@ export class SessionChild extends ChatLifecycle {
 			listening: this.eligible(preference),
 			state: this.state(),
 			phase: this.phase.kind,
-			blocker: decision.allowed ? undefined : decision.blocker,
+			blocker: decision.allowed
+				? !this.coordinator
+					? queue
+						? "initialization_queued"
+						: "initializing"
+					: undefined
+				: decision.blocker,
+			queue,
 			retryAt: this.failure?.retryAt,
 			capacityWait: capacity,
 			recovery: this.phase.kind === "recovering" ? this.phase.step : undefined,

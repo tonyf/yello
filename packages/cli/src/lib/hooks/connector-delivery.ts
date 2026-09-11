@@ -166,16 +166,16 @@ export class ConnectorDelivery {
 
 		return current.resource;
 	}
-	async request(action: string, payload: unknown, identity: unknown) {
+	async request(action: string, payload: unknown, identity: unknown, signal?: AbortSignal) {
 		const { manager, runtime } = this.active();
 		assertDeliveryIdentity(deliveryIdentity(runtime), identity);
 
-		return this.dispatch(manager, action, payload);
+		return this.dispatch(manager, action, payload, signal);
 	}
 	async nativeRequest(action: "read" | "ack", payload: unknown) {
 		return this.dispatch(this.active().manager, action, payload);
 	}
-	private async dispatch(manager: SessionDeliveryManager, action: string, payload: unknown) {
+	private async dispatch(manager: SessionDeliveryManager, action: string, payload: unknown, signal?: AbortSignal) {
 		if (action !== "status") manager.refreshPreference();
 
 		if (action === "status") {
@@ -195,19 +195,19 @@ export class ConnectorDelivery {
 		if (action === "ack") {
 			const input = AcknowledgeBatchInput.parse(payload);
 
-			return manager.ack(input.chat, input.batch, input.receipt, input.reply);
+			return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
 		}
 
 		if (action === "send") {
 			const input = Send.parse(payload);
 
-			return manager.send(input.chat, input.content, input.requestId);
+			return manager.send(input.chat, input.content, input.requestId, signal);
 		}
 
 		if (action === "recover") {
 			const input = Recover.parse(payload);
 
-			return manager.recover(input.chat, input);
+			return manager.recover(input.chat, input, signal);
 		}
 
 		throw new CliError("Unknown delivery command.", "invalid_arguments");

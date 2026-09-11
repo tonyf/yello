@@ -573,20 +573,25 @@ test.each([
 		const f = fixture(),
 			a = f.add("retained receipt"),
 			b = f.add("unrelated chat");
+
 		await f.start();
 		const batch = f.batch(a.id);
+
 		const failure = spyOn(DeliveryCoordinator.prototype, operation).mockRejectedValueOnce(
 			new CliError("Review and restart", code),
 		);
+
 		try {
 			const command =
 				operation === "ack"
 					? f.manager.ack(a.id, batch.id, batch.receipt)
 					: f.manager.send(a.id, "capacity reached", crypto.randomUUID());
+
 			await expect(command).rejects.toMatchObject({ code });
 		} finally {
 			failure.mockRestore();
 		}
+
 		expect(f.manager.status(a.id).chats[0]).toMatchObject({ phase: "review", error: code });
 		expect(f.manager.read(a.id, batch.id, batch.receipt).id).toBe(batch.id);
 		await f.clock.advance(1000);
@@ -612,6 +617,7 @@ test("discovered inspection failures remain visible until explicit reviewed reco
 	const f = fixture(),
 		blocked = f.add("message after repair"),
 		healthy = f.add("healthy message");
+
 	f.failures.set(blocked.id, new CliError("Storage unavailable", "chat_requires_reset", 409));
 
 	await f.start();
@@ -636,11 +642,13 @@ test("discovered inspection failures remain visible until explicit reviewed reco
 	await f.manager.ack(healthy.id, batch.id, batch.receipt);
 
 	const inspections = f.inspectionsRead.filter((id) => id === blocked.id).length;
+
 	for (let i = 0; i < 10; i++) {
 		f.snapshot();
 		f.hint(blocked.id);
 		await f.clock.advance(1000);
 	}
+
 	expect(f.inspectionsRead.filter((id) => id === blocked.id)).toHaveLength(inspections);
 	expect(f.fatal).toHaveLength(0);
 
@@ -659,24 +667,20 @@ test("discovered inspection failures remain visible until explicit reviewed reco
 
 test.each([
 	["unavailable", 503],
-	["chat_not_found", 404],
-] as const)("initial %s inspection failures keep bounded rediscovery retries", async (code, status) => {
+	["request_timeout", undefined],
+] as const)("initial %s inspection failures retry without rediscovery", async (code, status) => {
 	const f = fixture(),
 		chat = f.add("available later");
+
 	f.failures.set(chat.id, new CliError("Lookup failed", code, status));
 	await f.start();
-	expect(f.manager.status(chat.id).chats).toHaveLength(0);
+	expect(f.manager.status(chat.id).chats[0]?.error).toBe(code);
 	expect(f.submissions).toHaveLength(0);
 	const inspected = f.inspectionsRead.length;
-	for (let i = 0; i < 3; i++) {
-		f.snapshot();
-		await f.clock.advance(1000);
-	}
+	await f.clock.advance(3000);
 	expect(f.inspectionsRead).toHaveLength(inspected);
 	f.failures.delete(chat.id);
-	await f.clock.advance(1000);
-	f.snapshot();
-	await f.clock.advance(1000);
+	await f.clock.advance(2000);
 	expect(f.manager.status(chat.id).chats[0]?.state).toBe("waiting_for_ack");
 	expect(f.fatal).toHaveLength(0);
 });
@@ -699,12 +703,14 @@ test.each(["initialization", "recovery"] as const)(
 				f.failures.set(deleted.id, error);
 				throw error;
 			}
+
 			return claim(...args);
 		};
 
 		if (stage === "initialization") await f.start();
 		else {
 			const inspection = f.inspections.get(deleted.id);
+
 			if (!inspection?.owner) throw new Error("Expected the initial writer");
 			await expect(
 				f.manager.recover(deleted.id, { owner: inspection.owner.ownerId, tail: inspection.tail }),

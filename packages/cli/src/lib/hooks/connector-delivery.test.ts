@@ -179,6 +179,45 @@ test("failed initialization retries in the same generation and duplicate binds s
 	expect(f.storage.getNativeAttachment(f.record.contextKey)?.connection.generation).toBe(f.registration.generation);
 });
 
+test("canceled authenticated HTTP commands cannot start provisional chat lookups", async () => {
+	const f = await fixture();
+	f.delivery.bind(f.record);
+	await until(() => f.delivery.state().state === "running");
+
+	const handler = connectorHandler(f.registration, f.binding, {
+		closed: () => false,
+		initialized: async () => true,
+		channelEnabled: true,
+		stop() {},
+		request: (action, payload, identity, signal) => f.delivery.request(action, payload, identity, signal),
+	});
+
+	const controller = new AbortController();
+	controller.abort();
+	const chat = crypto.randomUUID();
+
+	const response = await handler(
+		new Request("http://localhost/delivery/send", {
+			method: "POST",
+			headers: { authorization: `Bearer ${f.registration.token}` },
+			signal: controller.signal,
+			body: JSON.stringify({
+				...f.registration,
+				identity: {
+					serverUrl: f.record.serverUrl,
+					agentId: f.record.identity.profileId,
+					runtimeId: f.record.identity.agentId,
+				},
+				payload: { chat, content: "expired", requestId: crypto.randomUUID() },
+			}),
+		}),
+	);
+
+	expect(await response.json()).toMatchObject({ error: "delivery_suspended" });
+	await Bun.sleep(100);
+	expect(f.requests).not.toContain(`/api/chats/${chat}/delivery`);
+});
+
 test("rebinding retries a failed manager in the same generation", async () => {
 	const f = await fixture();
 	const gate = Promise.withResolvers<void>();

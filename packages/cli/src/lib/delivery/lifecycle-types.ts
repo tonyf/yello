@@ -58,6 +58,9 @@ export function clockDeadline(clock: LifecycleClock, ms: number) {
 /** Tracks admissions before their first await, including commands waiting for initialization. */
 export class OperationLedger {
 	private readonly pending = new Map<string, Set<Promise<void>>>();
+	has(key: string) {
+		return this.pending.has(key);
+	}
 	admit(key: string) {
 		const completion = Promise.withResolvers<void>();
 		const entries = this.pending.get(key) ?? new Set<Promise<void>>();

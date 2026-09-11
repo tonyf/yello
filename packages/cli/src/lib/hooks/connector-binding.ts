@@ -100,7 +100,7 @@ export function connectorHandler(
 		stop(): void;
 		refresh?(): void;
 		bound?(record: StartupRecord | NativeAttachment): void;
-		request?(action: string, payload: unknown, identity: unknown): Promise<unknown>;
+		request?(action: string, payload: unknown, identity: unknown, signal?: AbortSignal): Promise<unknown>;
 		deliveryState?(): unknown;
 	},
 ) {
@@ -134,7 +134,7 @@ export function connectorHandler(
 			} else if (action.startsWith("/delivery/") && native.request) {
 				binding.assertCurrent();
 
-				return Response.json(await native.request(action.slice(10), body.payload, body.identity));
+				return Response.json(await native.request(action.slice(10), body.payload, body.identity, request.signal));
 			} else if (action !== "/status") return new Response(null, { status: 409 });
 			binding.assertCurrent();
 			const initialized = await native.initialized();

@@ -50,8 +50,19 @@ export function normalizeSelection(value: DeliverySelection): DeliverySelection 
 		: parsed;
 }
 
+const peerIndexes = new WeakMap<DeliverySelection, Set<string>>();
+
+/** Selections are immutable preference values; index once for account-wide eligibility checks. */
 export function matchesPeer(selection: DeliverySelection, peerProfileId: string) {
-	return selection.mode === "all" || (selection.mode === "peers" && selection.peerProfileIds.includes(peerProfileId));
+	if (selection.mode !== "peers") return selection.mode === "all";
+	let peers = peerIndexes.get(selection);
+
+	if (!peers) {
+		peers = new Set(selection.peerProfileIds);
+		peerIndexes.set(selection, peers);
+	}
+
+	return peers.has(peerProfileId);
 }
 
 export function initialPreference(target: PreferenceTarget, kind: "ephemeral" | "persistent"): DeliveryPreference {

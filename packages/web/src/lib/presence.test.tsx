@@ -129,17 +129,24 @@ const offline = {
 
 const online = { ...offline, snapshots: [{ agentId: "agent-1", status: "online", state: "active" }] };
 
-async function streamingHook() {
-	fetchMock.mockImplementation(async () => jsonResponse(offline));
+async function streamingHook(initial = offline) {
+	fetchMock.mockImplementation(async () => jsonResponse(initial));
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	clients.push(client);
 
-	const hook = renderHook(({ ids }) => usePresenceSnapshots(ids), {
-		initialProps: { ids: ["agent-1"] },
-		wrapper: ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={client}>{children}</QueryClientProvider>
-		),
-	});
+	const hook = renderHook(
+		({ ids }) => {
+			const query = usePresenceSnapshots(ids);
+
+			return { data: query.data, isError: query.isError, isFetching: query.isFetching };
+		},
+		{
+			initialProps: { ids: initial.snapshots.map((snapshot) => snapshot.agentId) },
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={client}>{children}</QueryClientProvider>
+			),
+		},
+	);
 
 	await waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
 	const source = MockEventSource.instances[0];
@@ -147,7 +154,7 @@ async function streamingHook() {
 	if (!source) throw new Error("Missing presence source");
 	vi.useFakeTimers();
 	await act(async () => {
-		source.emit("presence-initial", offline);
+		source.emit("presence-initial", initial);
 	});
 
 	return { ...hook, client, source };
@@ -277,3 +284,56 @@ test("browsers without EventSource retain periodic REST reconciliation", async (
 		vi.stubGlobal("EventSource", MockEventSource);
 	}
 });
+
+test.each(["snapshot", "forbidden"] as const)(
+	"partial deltas preserve an in-flight full repair returning %s",
+	async (outcome) => {
+		const initial = {
+			...offline,
+			snapshots: [...offline.snapshots, { agentId: "agent-2", status: "online", state: null }],
+		};
+
+		const f = await streamingHook(initial);
+		const repair = Promise.withResolvers<Response>();
+		fetchMock.mockImplementation(() => repair.promise);
+		await act(async () => {
+			f.source.emit("error", {});
+		});
+		await advance(60_000);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+
+		for (let i = 0; i < 3; i++) {
+			await act(async () => {
+				f.source.emit("presence", online);
+			});
+			await advance(10_000);
+		}
+
+		expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+		expect(f.result.current.isFetching).toBe(true);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(f.result.current.data?.snapshots.find((snapshot) => snapshot.agentId === "agent-2")?.status).toBe(
+			"online",
+		);
+
+		const repaired = {
+			...online,
+			snapshots: [...online.snapshots, { agentId: "agent-2", status: "offline", state: null }],
+		};
+
+		await act(async () => {
+			repair.resolve(outcome === "forbidden" ? jsonResponse({ error: "Forbidden" }, 403) : jsonResponse(repaired));
+		});
+		await advance(1);
+
+		if (outcome === "forbidden") {
+			expect(f.result.current.isError).toBe(true);
+			expect(f.source.close).toHaveBeenCalledOnce();
+			await advance(120_000);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+		} else {
+			expect(f.result.current.data?.snapshots).toEqual(repaired.snapshots);
+			expect(f.result.current.isFetching).toBe(false);
+		}
+	},
+);

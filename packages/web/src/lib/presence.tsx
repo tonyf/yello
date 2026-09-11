@@ -92,7 +92,7 @@ export function usePresenceSnapshots(agentIds: string[], enabled = true) {
 			const data = parseSnapshot(event);
 
 			if (!data) return;
-			void queryClient.cancelQueries({ queryKey: key, exact: true });
+			// A delta cannot replace the full subscription or its pending access check.
 			queryClient.setQueryData<PresenceSnapshotResponse>(key, (current) => mergePresenceDelta(current, data));
 		};
 

@@ -1,8 +1,8 @@
 import type { DiscoveryChat, DiscoveryEvent } from "@yellobook/server/chat-discovery";
 import type { YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
-import { requestDelay } from "@/lib/request";
 import { streamRetryDelay } from "@/lib/stream-retry";
+import { clockDelay, systemClock, type LifecycleClock } from "./lifecycle-types";
 
 export type DiscoveryApi = Pick<YelloApi, "discoveryPage" | "discoveryEvents">;
 
@@ -13,18 +13,35 @@ export type DiscoveryOptions = {
 	activity(chatId: string): void;
 	failure(error: unknown): void;
 	intervalMs?: number;
+	clock?: LifecycleClock;
 };
 
 export class ChatDiscovery {
 	private dirty = true;
 	private feedReady = false;
-	private readonly startedAt = Date.now();
+	private readonly startedAt: number;
+	private readonly clock: LifecycleClock;
+	private retryAt = 0;
 	private nextPoll = 0;
-	private state: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
+	private pollState: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
+	private feedState: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
 	private lastComplete: number | null = null;
-	constructor(private readonly options: DiscoveryOptions) {}
+	constructor(private readonly options: DiscoveryOptions) {
+		this.clock = options.clock ?? systemClock;
+		this.startedAt = this.clock.now();
+	}
 	status() {
-		return { state: this.state, lastComplete: this.lastComplete };
+		const states = [this.pollState, this.feedState];
+
+		const state = states.includes("server_upgrade_required")
+			? "server_upgrade_required"
+			: states.includes("degraded")
+				? "degraded"
+				: states.includes("ready")
+					? "ready"
+					: "starting";
+
+		return { state, lastComplete: this.lastComplete };
 	}
 	reconcile() {
 		this.dirty = true;
@@ -38,22 +55,25 @@ export class ChatDiscovery {
 		const { signal } = this.options;
 
 		while (!signal.aborted) {
-			if (this.feedReady || Date.now() - this.startedAt >= 2000) await this.pollOnce();
-			await requestDelay(100, signal).catch(() => {});
+			if (this.feedReady || this.clock.now() - this.startedAt >= 2000) await this.pollOnce();
+			await clockDelay(this.clock, 100, signal);
 		}
 	}
 
 	private async pollOnce() {
-		if (Date.now() < this.nextPoll && !this.dirty) return;
+		if (this.clock.now() < this.retryAt || (this.clock.now() < this.nextPoll && !this.dirty)) return;
 		this.dirty = false;
 
 		try {
 			this.options.snapshot(await this.traverse());
-			this.lastComplete = Date.now();
-			this.nextPoll = Date.now() + (this.options.intervalMs ?? 30000) * (0.9 + Math.random() * 0.2);
+			this.lastComplete = this.clock.wallNow?.() ?? Date.now();
+			this.retryAt = 0;
+			this.pollState = "ready";
+			this.nextPoll = this.clock.now() + (this.options.intervalMs ?? 30000) * (0.9 + Math.random() * 0.2);
 		} catch (error) {
-			this.failed(error);
-			this.nextPoll = Date.now() + 5000;
+			this.failed(error, "snapshot");
+			this.retryAt = this.clock.now() + 5000;
+			this.nextPoll = this.retryAt;
 		}
 	}
 
@@ -81,7 +101,7 @@ export class ChatDiscovery {
 	}
 
 	private event(event: DiscoveryEvent) {
-		this.state = "ready";
+		this.feedState = "ready";
 
 		if (event.type === "chat_activity") this.options.activity(event.chatId);
 		else {
@@ -104,18 +124,21 @@ export class ChatDiscovery {
 				}
 			} catch (error) {
 				failed = error;
-				this.failed(error);
+				this.failed(error, "feed");
 			}
 
 			if (signal.aborted) break;
 			this.reconcile();
-			await requestDelay(failed ? streamRetryDelay(failed, ++failures) : 250, signal).catch(() => {});
+			await clockDelay(this.clock, failed ? streamRetryDelay(failed, ++failures) : 250, signal);
 		}
 	}
 
-	private failed(error: unknown) {
+	private failed(error: unknown, source: "snapshot" | "feed") {
 		if (this.options.signal.aborted) return;
-		this.state = error instanceof CliError && error.status === 404 ? "server_upgrade_required" : "degraded";
+		const state = error instanceof CliError && error.status === 404 ? "server_upgrade_required" : "degraded";
+
+		if (source === "snapshot") this.pollState = state;
+		else this.feedState = state;
 		this.options.failure(error);
 	}
 }

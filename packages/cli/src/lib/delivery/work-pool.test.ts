@@ -63,3 +63,23 @@ test("canceling queued input performs no native attempt and a failed task does n
 	await pool.close();
 	await expect(pool.schedule("d", async () => {})).rejects.toThrow("pool_closed");
 });
+
+test("T16 canceled queued work reports cancellation instead of a successful initialization", async () => {
+	const pool = new WorkPool(1),
+		gate = Promise.withResolvers<void>();
+
+	const active = pool.schedule("old:read", () => gate.promise);
+
+	const canceled = pool.schedule("old:initialize", async () => {
+		throw new Error("must not initialize");
+	});
+
+	pool.cancel("old:initialize");
+	expect(await canceled).toEqual({ kind: "cancelled-before-start" });
+	const replacement = pool.schedule("new:initialize", async () => {});
+	gate.resolve();
+	expect(await active).toEqual({ kind: "completed" });
+	expect(await replacement).toEqual({ kind: "completed" });
+	await pool.close();
+	expect(pool.size).toBe(0);
+});

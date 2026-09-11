@@ -435,15 +435,19 @@ test("a recovered chat cancels a notice already being prepared for native submis
 			await options?.beforeWrite?.();
 			written = true;
 		}
+
 		return { kind: "success" };
 	};
+
 	f.manager.start();
+
 	try {
 		await until(() => preparing);
 		await f.manager.recover(chat.id, { owner: "old", tail: "0" });
 	} finally {
 		release.resolve();
 	}
+
 	await until(() => attempted);
 	await Bun.sleep(50);
 	expect(written).toBe(false);
@@ -459,9 +463,12 @@ test("pending native connection defers adapter readiness checks and writer claim
 	let checks = 0;
 	f.adapter.ready = async () => {
 		checks++;
+
 		if (!connected) throw new Error("A pending destination must not be checked for delivery yet");
+
 		return true;
 	};
+
 	f.manager.start();
 	await until(() => f.manager.status().total === 1);
 	await expect(f.manager.send(chat.id, "too early", crypto.randomUUID())).rejects.toMatchObject({
@@ -487,14 +494,18 @@ test.each([
 	const second = f.add();
 	f.message(first);
 	f.message(second);
+
 	if (kind === "notice") f.inspections.get(first.id)!.owner = { ownerId: "old", context: "codex:other" };
 	const attempts: NativePresentation[] = [];
 	const failure = new DeliveryFailure("Invalid native protocol", "codex_rejected", "stop");
 	f.adapter.submit = async (input) => {
 		attempts.push(input);
+
 		if (outcome === "thrown") throw failure;
+
 		return { kind: "rejected", failure };
 	};
+
 	f.manager.start();
 	await until(() => f.fatal.length > 0);
 	expect(f.fatal).toEqual([failure]);
@@ -522,16 +533,21 @@ test.each(["pause", "filter"] as const)(
 		f.api.claimWriter = async (...args) => {
 			const owner = await claim(...args);
 			await release.promise;
+
 			return owner;
 		};
+
 		f.manager.start();
+
 		try {
 			await until(() => f.claims.length === 1);
+
 			if (change === "pause") f.select({ mode: "all" }, true);
 			else f.select({ mode: "peers", peerProfileIds: [crypto.randomUUID()] });
 		} finally {
 			release.resolve();
 		}
+
 		await until(() => f.manager.status(chat.id).chats[0]?.state !== "initializing");
 		expect(f.manager.status(chat.id).chats[0]).toMatchObject({ state: "ready", listening: false });
 		expect(f.submissions).toHaveLength(0);
@@ -553,8 +569,10 @@ test("pause during inspection prevents a writer claim", async () => {
 	f.api.inspectDelivery = async (...args) => {
 		const result = await inspect(...args);
 		f.select({ mode: "all" }, true);
+
 		return result;
 	};
+
 	f.manager.start();
 	await until(() => f.preference().paused);
 	await until(() => f.manager.status(chat.id).chats[0]?.state !== "initializing");
@@ -564,19 +582,23 @@ test("pause during inspection prevents a writer claim", async () => {
 
 test("binding invalidation during a successful claim still stops delivery", async () => {
 	let current = true;
+
 	const f = fixture("ephemeral", {
 		assertCurrent() {
 			if (!current) throw new CliError("Binding changed", "native_binding_mismatch");
 		},
 	});
+
 	const chat = f.add();
 	f.message(chat);
 	const claim = f.api.claimWriter.bind(f.api);
 	f.api.claimWriter = async (...args) => {
 		const owner = await claim(...args);
 		current = false;
+
 		return owner;
 	};
+
 	f.manager.start();
 	await until(() => f.fatal.length === 1);
 	expect(f.fatal[0]).toMatchObject({ code: "native_binding_mismatch" });
@@ -596,18 +618,21 @@ test.each(["retry", "uncertain"] as const)("native %s outcomes leave other chats
 	f.adapter.submit = async (input, options) => {
 		if (input.kind === "message" && input.chatId === first.id) {
 			await options?.beforeWrite?.();
+
 			return outcome === "retry"
 				? { kind: "rejected", failure: new DeliveryFailure("Try later", "native_busy", "retry") }
 				: { kind: "uncertain" };
 		}
+
 		return submit(input, options);
 	};
+
 	f.manager.start();
 	await until(() => f.submissions.length === 1);
 	expect(f.submissions[0]).toMatchObject({ kind: "message", chatId: second.id });
 	expect(f.fatal).toHaveLength(0);
 	expect(f.writes).toHaveLength(0);
-	expect(f.manager.status(first.id).chats[0]?.state).toBe(outcome === "retry" ? "ready" : "waiting_for_ack");
+	expect(f.manager.status(first.id).chats[0]?.state).toBe(outcome === "retry" ? "native_busy" : "waiting_for_ack");
 });
 
 test.each([
@@ -629,10 +654,13 @@ test.each([
 		f.api.checkWriter = async (chat) => {
 			if (chat === delayed.id) {
 				checks.push(Date.now());
+
 				if (checks.length === failAt) throw new CliError("Try again", code, status);
 			}
+
 			return { active: true };
 		};
+
 		f.manager.start();
 		await until(() => f.manager.status(delayed.id).chats[0]?.error === code);
 		const pending = f.manager.status(delayed.id).chats[0]?.pending;
@@ -662,6 +690,7 @@ test("a timed-out writer claim remains uncertain and cannot retry automatically"
 		await claim(...args);
 		throw new CliError("Claim response lost", "request_timeout");
 	};
+
 	f.manager.start();
 	await until(() => f.manager.status(chat.id).chats[0]?.error === "fence_installation_requires_inspection");
 	await Bun.sleep(5200);
@@ -680,6 +709,7 @@ for (const failure of ["stale_review", "inspection_failure"] as const) {
 		await until(() => f.submissions.length === 1);
 		const batch = f.batch(chat.id);
 		const owner = f.inspections.get(chat.id)!.owner!.ownerId;
+
 		if (failure === "inspection_failure") f.failures.set(chat.id, new CliError("Unavailable", "unavailable", 503));
 		await expect(f.manager.recover(chat.id, { owner, tail: "0" })).rejects.toMatchObject({
 			code: failure === "stale_review" ? "startup_review_required" : "unavailable",
@@ -703,29 +733,37 @@ for (const operation of ["send", "ack"] as const) {
 		const writeGate = Promise.withResolvers<void>();
 		const inspectGate = Promise.withResolvers<void>();
 		const append = f.api.appendOperation;
+
 		let writing = false,
 			inspecting = false;
+
 		f.api.appendOperation = async (...args) => {
 			writing = true;
 			await writeGate.promise;
 			const result = await append(...args);
 			f.inspections.get(chat.id)!.tail = result.nextPosition;
+
 			return result;
 		};
+
 		const sending =
 			operation === "send"
 				? f.manager.send(chat.id, "admitted write", crypto.randomUUID())
 				: f.manager.ack(chat.id, batch.id, batch.receipt);
+
 		await until(() => writing);
 		const inspect = f.api.inspectDelivery;
 		f.api.inspectDelivery = async (...args) => {
 			inspecting = true;
 			await inspectGate.promise;
+
 			return inspect(...args);
 		};
+
 		const owner = f.inspections.get(chat.id)!.owner!.ownerId;
 		const recovery = f.manager.recover(chat.id, { owner, tail: "2" });
 		const safety = setTimeout(() => writeGate.resolve(), 2000);
+
 		try {
 			await Bun.sleep(30);
 			expect(inspecting).toBe(false);
@@ -748,6 +786,7 @@ for (const operation of ["send", "ack"] as const) {
 			inspectGate.resolve();
 			await Promise.allSettled([sending, recovery]);
 		}
+
 		await recovery;
 		expect(f.claims).toHaveLength(2);
 		expect(f.writes).toHaveLength(1);
@@ -764,19 +803,25 @@ test("a send awaiting initialization cannot enter the old queue after recovery s
 	f.api.claimWriter = async (...args) => {
 		claiming = true;
 		await gate.promise;
+
 		return claim(...args);
 	};
+
 	const sending = f.manager.send(chat.id, "late admission", crypto.randomUUID());
+
 	const sendOutcome = sending.then(
 		() => undefined,
 		(error: unknown) => error,
 	);
+
 	await until(() => claiming);
 	const recovery = f.manager.recover(chat.id, { owner: "stale", tail: "0" });
+
 	const recoveryOutcome = recovery.then(
 		() => undefined,
 		(error: unknown) => error,
 	);
+
 	await Bun.sleep(30);
 	gate.resolve();
 	expect(await sendOutcome).toMatchObject({ code: "recovery_in_progress" });
@@ -798,6 +843,7 @@ test("an uncertain replacement claim never restores the old receipt", async () =
 	f.api.claimWriter = async () => {
 		throw new CliError("Unknown claim result", "request_timeout");
 	};
+
 	await expect(f.manager.recover(chat.id, { owner, tail: "1" })).rejects.toMatchObject({
 		code: "fence_installation_requires_inspection",
 	});

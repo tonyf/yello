@@ -1,18 +1,21 @@
 import type { DiscoveryChat } from "@yellobook/server/chat-discovery";
-import { isTransientError } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
-import { requestDelay } from "@/lib/request";
-import { ChatDiscovery, type DiscoveryApi } from "./discovery";
-import { DeliveryFailure } from "./errors";
+import { ChatDiscovery, type DiscoveryApi, type DiscoveryOptions } from "./discovery";
+import { classifyLifecycleFailure } from "./errors";
+import { assertReviewed, initializeCoordinator, type DeliveryApi, type WriterReview } from "./initialize";
 import {
-	assertReviewed,
-	initializeCoordinator,
-	type CoordinatorOptions,
-	type DeliveryApi,
-	type WriterReview,
-} from "./initialize";
+	OperationLedger,
+	systemClock,
+	clockDelay,
+	clockDeadline,
+	type LifecycleClock,
+	type OperationKind,
+	type ChildFailure,
+	type LifecycleFault,
+} from "./lifecycle-types";
 import type { NativeAdapter } from "./offer";
 import { SessionChild } from "./session-child";
+import { CapacityLedger } from "./session-scheduler";
 import type { DeliveryPreference } from "./subscription";
 import { WorkPool } from "./work-pool";
 
@@ -29,32 +32,48 @@ export type SessionDeliveryOptions = {
 	readSliceMs?: number;
 	sweepMs?: number;
 	bufferLimit?: number;
+	clock?: LifecycleClock;
+	drainTimeoutMs?: number;
+	discovery?: (options: DiscoveryOptions) => Pick<ChatDiscovery, "run" | "status" | "reconcile">;
 };
 
 export class SessionDeliveryManager {
 	private readonly children = new Map<string, SessionChild>();
-	private readonly recovering = new Set<string>();
+	private readonly commands = new OperationLedger();
+	private readonly recoveries = new OperationLedger();
+	private readonly capacity: CapacityLedger;
+	private readonly clock: LifecycleClock;
+	private readonly lookups = new Map<string, Promise<SessionChild>>();
+	private readonly lookupRetryAt = new Map<string, number>();
+	private readonly cleanup = new Set<Promise<void>>();
 	private readonly initialize = new WorkPool(4);
 	private readonly reads = new WorkPool(8);
 	private readonly native = new WorkPool(1);
 	private readonly lifetime = new AbortController();
-	private readonly discovery: ChatDiscovery;
+	private readonly discovery: Pick<ChatDiscovery, "run" | "status" | "reconcile">;
 	private preference: DeliveryPreference;
 	private task?: Promise<void>;
 	private nextSweep = 0;
 	private nativeReady = false;
 	private nextReadyCheck = 0;
-	private buffered = 0;
-	private readonly notices = new Map<string, { code: string; retryAt: number }>();
+	private staleCompletions = 0;
+	private lastFault?: { operation: OperationKind } & LifecycleFault;
+
+	private readonly notices = new Map<string, { code: string; retryAt: number; queueKey: string; instance?: string }>();
 	constructor(private readonly options: SessionDeliveryOptions) {
 		this.preference = options.preference();
-		this.discovery = new ChatDiscovery({
+		this.clock = options.clock ?? systemClock;
+		this.capacity = new CapacityLedger(options.bufferLimit ?? 8 * 1024 * 1024, () => {
+			this.nextSweep = 0;
+		});
+		this.discovery = (options.discovery ?? ((discoveryOptions) => new ChatDiscovery(discoveryOptions)))({
 			api: options.api,
 			signal: this.lifetime.signal,
 			snapshot: (chats) => this.snapshot(chats),
 			activity: (id) => this.activity(id),
 			failure: (error) => this.checkFatal(error),
 			intervalMs: options.sweepMs,
+			clock: this.clock,
 		});
 	}
 
@@ -87,23 +106,21 @@ export class SessionDeliveryManager {
 		for (const child of this.children.values()) this.applyEligibility(child);
 		this.nextSweep = 0;
 		this.discovery.reconcile();
-		this.countBuffered();
 	}
 
 	private applyEligibility(child: SessionChild) {
-		const enabled =
-			child.eligible(this.preference) &&
-			!this.recovering.has(child.id) &&
-			!child.lifetime.signal.aborted &&
-			(!child.failure || child.failure.retryAt !== undefined);
+		const enabled = child.receivingEnabled(this.preference);
 
-		child.coordinator?.setReceiving(enabled);
+		this.receiving(child, enabled);
+
+		if (!enabled) this.capacity.cancel(child.instance);
 
 		if (enabled) return;
+
 		if (!child.eligible(this.preference)) this.clearNotice(child.id);
 		child.readAbort?.abort();
-		this.reads.cancel(child.id);
-		this.native.cancel(child.id);
+		this.reads.cancel(child.instance);
+		this.native.cancel(child.instance);
 	}
 
 	private snapshot(chats: DiscoveryChat[]) {
@@ -116,7 +133,8 @@ export class SessionDeliveryManager {
 			const child = this.children.get(chat.id);
 
 			if (child) child.chat = chat;
-			else this.children.set(chat.id, new SessionChild(chat, this.options.profileId));
+			else if ((this.lookupRetryAt.get(chat.id) ?? 0) <= this.clock.now())
+				void this.explicitChild(chat.id).catch((error) => this.checkFatal(error));
 		}
 
 		for (const child of this.children.values()) {
@@ -133,13 +151,21 @@ export class SessionDeliveryManager {
 	}
 
 	private revalidate(child: SessionChild) {
-		if (this.recovering.has(child.id) || this.initialize.has(`check:${child.id}`)) return;
+		if (
+			child.recovering ||
+			!child.retryReady("check", this.clock.now()) ||
+			this.initialize.has(`check:${child.instance}`)
+		)
+			return;
 		void this.initialize
-			.schedule(`check:${child.id}`, async () => {
+			.schedule(`check:${child.instance}`, async () => {
 				this.assertCurrent();
+				const previous = child.failureFor("check");
 				await this.options.api.inspectDelivery(child.id);
+				this.assertChild(child);
+				this.childSucceeded(child, "check", previous);
 			})
-			.catch((error) => this.childFailure(child, error));
+			.catch((error) => this.childFailure(child, error, "check"));
 	}
 
 	private activity(id: string) {
@@ -160,17 +186,19 @@ export class SessionDeliveryManager {
 			await this.checkNative();
 
 			if (this.nativeReady) this.schedule();
-			await requestDelay(100, this.lifetime.signal).catch(() => {});
+			await clockDelay(this.clock, 100, this.lifetime.signal);
 		}
 	}
 
 	private async checkNative() {
 		if (this.options.connectionReady?.() === false) {
 			this.nativeReady = false;
+
 			return;
 		}
-		if (Date.now() < this.nextReadyCheck) return;
-		this.nextReadyCheck = Date.now() + 1000;
+
+		if (this.clock.now() < this.nextReadyCheck) return;
+		this.nextReadyCheck = this.clock.now() + 1000;
 
 		try {
 			this.nativeReady = await this.options.adapter.ready(undefined, {
@@ -185,10 +213,10 @@ export class SessionDeliveryManager {
 	}
 
 	private schedule() {
-		const sweep = Date.now() >= this.nextSweep;
+		const sweep = this.clock.now() >= this.nextSweep;
 
-		if (sweep) this.nextSweep = Date.now() + (this.options.sweepMs ?? 30000);
-		this.countBuffered();
+		if (sweep) this.nextSweep = this.clock.now() + (this.options.sweepMs ?? 30000);
+
 		const discovery = this.discovery.status();
 
 		if (discovery.state === "server_upgrade_required") this.notice("discovery", "server_upgrade_required");
@@ -198,23 +226,34 @@ export class SessionDeliveryManager {
 	}
 
 	private serviceChild(child: SessionChild, sweep: boolean) {
-		if (this.recovering.has(child.id) || !child.eligible(this.preference)) return;
+		if (child.recovering || child.lifetime.signal.aborted) return;
+		const checkRetry = child.failureFor("check")?.retryAt;
+
+		if (checkRetry !== undefined && checkRetry <= this.clock.now()) this.revalidate(child);
+
+		if (!child.eligible(this.preference)) return;
 		this.childNotice(child);
+		const readRetry = child.failureFor("read")?.retryAt;
 
-		if (child.lifetime.signal.aborted) return;
+		if (sweep || !child.coordinator || (readRetry !== undefined && readRetry <= this.clock.now()))
+			this.scheduleChild(child);
 
-		if (sweep || !child.coordinator) this.scheduleChild(child);
+		child.coordinator?.advanceTime();
+
+		if (child.coordinator?.blocked) child.readAbort?.abort();
 
 		if (child.coordinator?.presentationDue) this.schedulePresentation(child);
 	}
 
-	private retryReady(child: SessionChild) {
-		return !child.failure || (child.failure.retryAt !== undefined && child.failure.retryAt <= Date.now());
+	private assertChild(child: SessionChild) {
+		this.assertCurrent();
+		child.lifetime.signal.throwIfAborted();
+
+		if (this.children.get(child.id) !== child) throw new CliError("Chat instance changed.", "chat_not_listening");
 	}
 
-	private clearFailure(child: SessionChild, previous: SessionChild["failure"]) {
-		// Completing older work must not clear a failure raised by concurrent work.
-		if (child.failure === previous) child.failure = undefined;
+	private receiving(child: SessionChild, enabled: boolean) {
+		child.coordinator?.setReceiving(enabled);
 	}
 
 	private attentionCode(child: SessionChild) {
@@ -227,39 +266,58 @@ export class SessionDeliveryManager {
 
 	private childNotice(child: SessionChild) {
 		const code = this.attentionCode(child);
+
 		if (code) this.notice(child.id, code, child.id);
 		else this.clearNotice(child.id);
 	}
 
 	private clearNotice(key: string) {
+		const notice = this.notices.get(key);
 		this.notices.delete(key);
-		this.native.cancel(`notice:${key}`);
+
+		if (notice) this.native.cancel(notice.queueKey);
 	}
 
-	private assertNoticeCurrent(key: string, code: string, chatId?: string) {
+	private assertNoticeCurrent(
+		key: string,
+		notice: { code: string; queueKey: string; instance?: string },
+		chatId?: string,
+	) {
 		this.assertCurrent();
 		const child = chatId ? this.children.get(chatId) : undefined;
+
 		const current = chatId
 			? child &&
-				!this.recovering.has(child.id) &&
+				!child.recovering &&
 				child.eligible(this.options.preference()) &&
-				this.attentionCode(child) === code
+				child.instance === notice.instance &&
+				this.attentionCode(child) === notice.code
 			: this.discovery.status().state === "server_upgrade_required";
-		if (this.notices.get(key)?.code !== code || !current)
+
+		if (this.notices.get(key) !== notice || !current)
 			throw new CliError("This delivery notice no longer applies.", "delivery_notice_obsolete");
 	}
 
 	private notice(key: string, code: string, chatId?: string) {
 		const previous = this.notices.get(key);
 
-		if (previous?.code === code && Date.now() < previous.retryAt) return;
-		const queueKey = `notice:${key}`;
+		if (previous?.code === code && this.clock.now() < previous.retryAt) return;
 
-		if (this.native.has(queueKey)) return;
-		this.notices.set(key, { code, retryAt: Date.now() + 30000 });
+		if (previous?.code === code && this.native.has(previous.queueKey)) return;
+		this.clearNotice(key);
+		const queueKey = `notice:${crypto.randomUUID()}`;
+
+		const notice = {
+			code,
+			retryAt: this.clock.now() + 30000,
+			queueKey,
+			instance: chatId ? this.children.get(chatId)?.instance : undefined,
+		};
+
+		this.notices.set(key, notice);
 		void this.native
 			.schedule(queueKey, async () => {
-				this.assertNoticeCurrent(key, code, chatId);
+				this.assertNoticeCurrent(key, notice, chatId);
 
 				const content = `Yello delivery needs attention: ${JSON.stringify({ code, chatId })}. ${
 					chatId
@@ -280,7 +338,7 @@ export class SessionDeliveryManager {
 							signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]),
 							deadline: performance.now() + 15000,
 							beforeWrite: async () => {
-								this.assertNoticeCurrent(key, code, chatId);
+								this.assertNoticeCurrent(key, notice, chatId);
 							},
 						},
 					)
@@ -291,24 +349,20 @@ export class SessionDeliveryManager {
 
 				if (result.kind === "rejected") {
 					this.checkFatal(result.failure);
+
 					return;
 				}
-				if (this.notices.get(key)?.code === code)
-					this.notices.set(key, { code, retryAt: Number.POSITIVE_INFINITY });
+
+				if (this.notices.get(key) === notice) notice.retryAt = Number.POSITIVE_INFINITY;
 			})
 			.catch((error) => this.checkFatal(error));
 	}
 
 	private scheduleChild(child: SessionChild) {
-		if (
-			this.recovering.has(child.id) ||
-			!this.nativeReady ||
-			child.lifetime.signal.aborted ||
-			this.initialize.has(child.id)
-		)
+		if (child.recovering || !this.nativeReady || child.lifetime.signal.aborted || this.initialize.has(child.instance))
 			return;
 
-		if (!this.retryReady(child)) return;
+		if (!child.automatic("initialize", this.preference, this.clock.now()).allowed) return;
 
 		if (child.coordinator) {
 			this.scheduleRead(child);
@@ -318,85 +372,112 @@ export class SessionDeliveryManager {
 
 		void this.ensure(child)
 			.then(() => this.scheduleRead(child))
-			.catch((error) => this.childFailure(child, error));
+			.catch(() => {});
 	}
 
-	private async ensure(
-		child: SessionChild,
-		explicit = false,
-		review?: WriterReview,
-		recovery?: Pick<CoordinatorOptions, "inspection" | "beforeClaim">,
-	) {
-		if (child.failure && !child.failure.retryAt && !review)
+	private async ensure(child: SessionChild, explicit = false) {
+		if (child.failure && !child.failure.retryAt)
 			throw new CliError("Inspect this chat before recovering its writer.", child.failure.code);
-		await this.initialize.schedule(child.id, async () => {
-			this.assertCurrent();
+
+		const outcome = await this.initialize.schedule(child.instance, async () => {
+			this.assertChild(child);
 
 			if (child.coordinator) return;
+			child.assertAdmission();
 
 			if (!explicit && !child.eligible(this.preference)) return;
-			child.initializing = true;
+			child.beginInitialization();
+			const scope = child.coordinatorScope();
 
 			try {
-				child.coordinator = await initializeCoordinator({
-					api: this.options.api,
-					chatId: child.id,
-					contextKey: this.options.contextKey,
-					adapter: this.options.adapter,
-					commandPrefix: this.options.commandPrefix,
-					review,
-					inspection: recovery?.inspection,
-					classifyConflict: true,
-					assertCurrent: () => {
-						this.assertCurrent();
-						child.lifetime.signal.throwIfAborted();
-					},
+				const coordinator = await initializeCoordinator({
+					...this.coordinatorOptions(child, scope),
 					beforeClaim: () => {
-						recovery?.beforeClaim?.();
 						if (!explicit && !child.eligible(this.options.preference()))
 							throw new CliError("This chat is no longer listening.", "delivery_suspended");
 					},
-					receivingAllowed: () => !this.recovering.has(child.id) && child.eligible(this.options.preference()),
-					onFenced: () => {
-						child.failure = { code: "ownership_conflict" };
-						child.stop();
-					},
 				});
-				child.failure = undefined;
+
+				this.assertChild(child);
+				child.install(coordinator);
 				this.applyEligibility(child);
 			} catch (error) {
-				this.childFailure(child, error);
+				this.childFailure(child, error, "initialize");
 				throw error;
 			} finally {
-				child.initializing = false;
+				child.finishInitialization();
 			}
 		});
+
+		if (outcome.kind === "cancelled-before-start")
+			throw new CliError("Chat initialization canceled.", "delivery_suspended");
 
 		return child.coordinator;
 	}
 
-	private scheduleRead(child: SessionChild) {
-		if (this.recovering.has(child.id) || this.reads.has(child.id)) return;
-		const coordinator = child.coordinator;
+	private coordinatorOptions(child: SessionChild, scope: () => void) {
+		return {
+			api: this.options.api,
+			chatId: child.id,
+			contextKey: this.options.contextKey,
+			adapter: this.options.adapter,
+			commandPrefix: this.options.commandPrefix,
+			classifyConflict: true,
+			now: () => this.clock.now(),
+			onBufferedChange: (delta: number) => {
+				if (delta > 0) this.capacity.consume(child.instance, delta);
+				else this.capacity.release(child.instance, -delta);
+			},
+			assertCurrent: () => {
+				this.assertChild(child);
+				scope();
+			},
+			receivingAllowed: () => child.receivingEnabled(this.options.preference()),
+			onFenced: () => {
+				try {
+					scope();
+				} catch {
+					return;
+				}
 
-		if (!coordinator || coordinator.blocked || !child.eligible(this.preference) || child.lifetime.signal.aborted)
-			return;
-		void this.reads.schedule(child.id, () => this.readSlice(child)).catch((error) => this.childFailure(child, error));
+				if (this.children.get(child.id) !== child || child.lifetime.signal.aborted) return;
+
+				if (child.coordinator) child.coordinator.paused = true;
+				child.failed("present", { code: "ownership_conflict" });
+				this.applyEligibility(child);
+			},
+		};
+	}
+
+	private readAllowed(child: SessionChild) {
+		return child.automatic("read", this.preference, this.clock.now(), this.capacity.wait(child.instance)).allowed;
+	}
+	private scheduleRead(child: SessionChild) {
+		if (!this.readAllowed(child) || this.reads.has(child.instance)) return;
+		void this.reads
+			.schedule(child.instance, () => this.readSlice(child))
+			.catch((error) => this.childFailure(child, error, "read"));
+	}
+
+	private markChecked(child: SessionChild) {
+		child.checked(this.clock.now(), this.clock.wallNow?.() ?? Date.now());
 	}
 
 	private async readSlice(child: SessionChild) {
 		const coordinator = child.coordinator;
 
-		if (this.recovering.has(child.id) || !coordinator || coordinator.blocked || !child.eligible(this.preference))
-			return;
-		const previousFailure = child.failure;
+		if (!coordinator || !this.readAllowed(child)) return;
+
+		const previousFailure = child.failureFor("read");
 		child.readAbort = new AbortController();
+
+		const deadline = clockDeadline(this.clock, this.options.readSliceMs ?? 5000);
 
 		const signal = AbortSignal.any([
 			this.lifetime.signal,
 			child.lifetime.signal,
 			child.readAbort.signal,
-			AbortSignal.timeout(this.options.readSliceMs ?? 5000),
+			deadline.signal,
 		]);
 
 		try {
@@ -413,112 +494,124 @@ export class SessionDeliveryManager {
 				signal,
 			)) {
 				if (!this.accept(child, entry)) break;
-				child.lastChecked = Date.now();
+				this.markChecked(child);
 
 				if (coordinator.blocked) break;
 			}
 
-			child.lastChecked = Date.now();
-			this.clearFailure(child, previousFailure);
+			this.markChecked(child);
+			this.childSucceeded(child, "read", previousFailure);
 		} catch (error) {
-			if (!signal.aborted) throw error;
+			if (!this.completionCurrent(child)) return;
+
+			if (!signal.aborted) {
+				this.capacity.cancel(child.instance);
+				throw error;
+			}
 
 			// An idle bounded stream completed its checking interval without an API error.
-			if (!this.lifetime.signal.aborted && !child.lifetime.signal.aborted && !child.readAbort.signal.aborted) {
-				child.lastChecked = Date.now();
-				this.clearFailure(child, previousFailure);
+			if (!child.readAbort.signal.aborted) {
+				this.markChecked(child);
+				this.childSucceeded(child, "read", previousFailure);
 			}
 		} finally {
+			deadline.cancel();
 			child.readAbort = undefined;
-			this.countBuffered();
 		}
 	}
 
 	private accept(child: SessionChild, entry: Parameters<NonNullable<SessionChild["coordinator"]>["accept"]>[0]) {
-		this.assertCurrent();
+		this.assertChild(child);
 
-		if (
-			this.recovering.has(child.id) ||
-			!child.coordinator ||
-			!child.eligible(this.preference) ||
-			child.lifetime.signal.aborted
-		)
-			return false;
+		if (!child.coordinator || !this.readAllowed(child)) return false;
+
 		const size = entry.record?.type === "chat.message" ? Buffer.byteLength(entry.record.message.content) : 0;
-		const limit = this.options.bufferLimit ?? 8 * 1024 * 1024;
 
-		if (this.buffered > 0 && this.buffered + size > limit) return false;
+		if (!this.capacity.reserve(child.instance, entry.position, size)) return false;
 		const before = child.coordinator.bufferedBytes;
-		const accepted = child.coordinator.accept(entry);
-		this.buffered += child.coordinator.bufferedBytes - before;
+		let accepted: boolean;
+
+		try {
+			accepted = child.coordinator.accept(entry);
+		} catch (error) {
+			this.capacity.cancel(child.instance);
+			throw error;
+		}
+
+		if (child.coordinator.bufferedBytes === before) this.capacity.consume(child.instance, 0);
 
 		return accepted;
 	}
 
 	private schedulePresentation(child: SessionChild) {
-		if (this.recovering.has(child.id) || this.native.has(child.id) || !this.retryReady(child)) return;
+		if (this.native.has(child.instance) || !child.automatic("present", this.preference, this.clock.now()).allowed)
+			return;
 		void this.native
-			.schedule(child.id, async () => {
-				this.assertCurrent();
+			.schedule(child.instance, async () => {
+				this.assertChild(child);
 				this.refreshPreference();
 
-				if (
-					this.recovering.has(child.id) ||
-					!child.eligible(this.preference) ||
-					!child.coordinator?.presentationDue ||
-					!this.retryReady(child)
-				)
-					return;
-				const previousFailure = child.failure;
+				if (!child.coordinator || !child.automatic("present", this.preference, this.clock.now()).allowed) return;
+				const previousFailure = child.failureFor("present");
+
 				try {
 					await child.coordinator.tick(AbortSignal.any([this.lifetime.signal, child.lifetime.signal]));
-					this.clearFailure(child, previousFailure);
+					this.childSucceeded(child, "present", previousFailure);
 				} catch (error) {
 					// Stop shared adapter failures before the native queue starts another chat.
-					this.childFailure(child, error);
+					this.childFailure(child, error, "present");
 				}
 			})
-			.catch((error) => this.childFailure(child, error));
+			.catch((error) => this.childFailure(child, error, "present"));
 	}
 
-	private childFailure(child: SessionChild, error: unknown) {
-		if (this.lifetime.signal.aborted || child.lifetime.signal.aborted) return;
+	private completionCurrent(child: SessionChild) {
+		if (this.lifetime.signal.aborted || child.lifetime.signal.aborted || this.children.get(child.id) !== child) {
+			this.staleCompletions++;
 
-		if (error instanceof CliError && error.code === "delivery_suspended") return;
+			return false;
+		}
 
-		if (this.checkFatal(error)) return;
-		const retry =
-			isTransientError(error) ||
-			(error instanceof CliError && error.code === "request_timeout") ||
-			(error instanceof DeliveryFailure && error.disposition === "retry");
-		child.failure = {
-			code: error instanceof CliError ? error.code : "delivery_unavailable",
-			retryAt: retry ? Date.now() + 5000 : undefined,
-		};
+		return true;
+	}
+
+	private childSucceeded(child: SessionChild, operation: OperationKind, previous: ChildFailure | undefined) {
+		if (!this.completionCurrent(child)) return;
+
+		if (!child.succeeded(operation, previous)) this.staleCompletions++;
+	}
+
+	private childFailure(child: SessionChild, error: unknown, operation: OperationKind = "initialize") {
+		if (!this.completionCurrent(child)) return;
+
+		const fault = classifyLifecycleFailure(error, operation, this.clock.now());
+		this.lastFault = { operation, ...fault };
+
+		if (fault.disposition === "ignore") return;
+
+		if (fault.disposition === "stop") {
+			this.fail(error);
+
+			return;
+		}
+
+		if (fault.disposition === "retire") {
+			this.retire(child);
+
+			return;
+		}
+
+		const failure = { code: fault.code, retryAt: fault.retryAt, ownerContext: undefined as string | undefined };
 
 		if (error instanceof CliError && error.details && typeof error.details === "object" && "context" in error.details)
-			child.failure.ownerContext = String(error.details.context);
+			failure.ownerContext = String(error.details.context);
+		child.failed(operation, failure);
 
-		if (!retry) {
-			child.coordinator?.setReceiving(false);
-			child.readAbort?.abort();
-		}
+		if (fault.disposition === "review") this.applyEligibility(child);
 	}
 
 	private checkFatal(error: unknown) {
-		if (error instanceof DeliveryFailure && error.disposition === "stop") {
-			this.fail(error);
-			return true;
-		}
-		if (!(error instanceof CliError)) return false;
-
-		if (
-			error.status !== 401 &&
-			!["auth_expired", "assignment_changed", "delivery_identity_mismatch", "native_binding_mismatch"].includes(
-				error.code,
-			)
-		)
-			return false;
+		if (classifyLifecycleFailure(error, "check", this.clock.now()).disposition !== "stop") return false;
 		this.fail(error);
 
 		return true;
@@ -528,57 +621,121 @@ export class SessionDeliveryManager {
 		if (this.lifetime.signal.aborted) return;
 		this.lifetime.abort();
 
-		for (const child of this.children.values()) child.stop();
-		this.options.fatal(error);
+		for (const child of this.children.values()) this.retire(child);
+
+		try {
+			this.options.fatal(error);
+		} catch {
+			/* Failure reporting must not escape a timer or completion. */
+		}
 	}
 
-	private countBuffered() {
-		this.buffered = 0;
+	private retire(child: SessionChild) {
+		if (this.children.get(child.id) !== child) return;
+		const coordinator = child.coordinator;
+		child.stop();
+		this.children.delete(child.id);
+		this.clearNotice(child.id);
+		this.initialize.cancel(child.instance);
+		this.initialize.cancel(`check:${child.instance}`);
+		this.reads.cancel(child.instance);
+		this.native.cancel(child.instance);
+		this.capacity.cancel(child.instance);
 
-		for (const child of this.children.values()) this.buffered += child.coordinator?.bufferedBytes ?? 0;
+		const cleanup = Promise.allSettled([
+			coordinator?.settled(),
+			this.commands.drain(child.id),
+			this.recoveries.drain(child.id),
+		]).then(() => {
+			this.capacity.retire(child.instance);
+			this.nextSweep = 0;
+		});
+
+		this.cleanup.add(cleanup);
+		void cleanup.finally(() => this.cleanup.delete(cleanup));
 	}
 
-	private async explicitChild(chatId: string) {
+	private explicitChild(chatId: string, recovery = false): Promise<SessionChild> {
 		this.assertCurrent();
-
-		this.assertNotRecovering(chatId);
 		const known = this.children.get(chatId);
 
-		if (known) return known;
-		const inspection = await this.options.api.inspectDelivery(chatId);
-		this.assertCurrent();
+		if (known) {
+			if (recovery) known.assertRecoveryAdmission();
+			else known.assertAdmission();
 
-		const chat: DiscoveryChat = {
-			id: chatId,
-			agentAId: inspection.own.agentId,
-			agentBId: inspection.peer.agentId,
-			createdAt: "",
-			participants: [],
-		};
+			return Promise.resolve(known);
+		}
 
-		this.validateChat(chat);
-		const child = this.children.get(chatId) ?? new SessionChild(chat, this.options.profileId);
-		this.children.set(chatId, child);
+		const pending = this.lookups.get(chatId);
 
-		return child;
-	}
+		if (pending) return pending;
 
-	private assertNotRecovering(chatId: string) {
-		if (this.recovering.has(chatId)) throw new CliError("Chat recovery is in progress.", "recovery_in_progress");
+		const lookup = (async () => {
+			let child: SessionChild | undefined;
+
+			const outcome = await this.initialize.schedule(`lookup:${chatId}`, async () => {
+				this.assertCurrent();
+				const inspection = await this.options.api.inspectDelivery(chatId);
+				this.assertCurrent();
+
+				const chat: DiscoveryChat = {
+					id: chatId,
+					agentAId: inspection.own.agentId,
+					agentBId: inspection.peer.agentId,
+					createdAt: "",
+					participants: [],
+				};
+
+				this.validateChat(chat);
+				child = new SessionChild(chat, this.options.profileId, this.clock.now());
+				this.children.set(chatId, child);
+				this.lookupRetryAt.delete(chatId);
+			});
+
+			if (outcome.kind === "cancelled-before-start" || !child)
+				throw new CliError("Chat lookup canceled.", "delivery_suspended");
+
+			return child;
+		})()
+			.catch((error) => {
+				this.lookupRetryAt.set(chatId, this.clock.now() + 5000);
+
+				if (this.lookupRetryAt.size > 1000) this.lookupRetryAt.delete(this.lookupRetryAt.keys().next().value!);
+				throw error;
+			})
+			.finally(() => this.lookups.delete(chatId));
+
+		this.lookups.set(chatId, lookup);
+
+		return lookup;
 	}
 
 	async send(chatId: string, content: string, requestId: string) {
-		if (this.options.connectionReady?.() === false)
-			throw new CliError("The native connection is still initializing.", "delivery_initializing");
-		const child = await this.explicitChild(chatId);
-		this.assertNotRecovering(chatId);
-		const coordinator = await this.ensure(child, true);
-		this.assertNotRecovering(chatId);
+		this.assertCurrent();
+		this.children.get(chatId)?.assertWriterAdmission();
+		const settle = this.commands.admit(chatId);
 
-		if (!coordinator) throw new CliError("Chat is not ready.", "delivery_unavailable");
-		const result = await coordinator.send(content, requestId);
+		try {
+			if (this.options.connectionReady?.() === false)
+				throw new CliError("The native connection is still initializing.", "delivery_initializing");
+			const child = await this.explicitChild(chatId);
+			this.assertChild(child);
+			child.assertWriterAdmission();
+			const coordinator = await this.ensure(child, true);
+			this.assertChild(child);
+			child.assertWriterAdmission();
 
-		return { ...result, listening: child.eligible(this.preference), selection: this.preference.selection };
+			if (!coordinator) throw new CliError("Chat is not ready.", "delivery_unavailable");
+
+			const result = await coordinator.send(content, requestId).catch((error) => {
+				this.childFailure(child, error, "send");
+				throw error;
+			});
+
+			return { ...result, listening: child.eligible(this.preference), selection: this.preference.selection };
+		} finally {
+			settle();
+		}
 	}
 
 	read(chatId: string, batch: string, receipt: string) {
@@ -589,12 +746,23 @@ export class SessionDeliveryManager {
 
 	async ack(chatId: string, batch: string, receipt: string, reply?: string) {
 		this.assertCurrent();
-		this.assertNotRecovering(chatId);
-		const result = await this.requireCoordinator(chatId).ack(batch, receipt, reply);
-		this.countBuffered();
-		this.nextSweep = 0;
+		const child = this.children.get(chatId);
+		child?.assertWriterAdmission();
+		const coordinator = this.requireCoordinator(chatId);
+		const settle = this.commands.admit(chatId);
 
-		return result;
+		try {
+			const result = await coordinator.ack(batch, receipt, reply).catch((error) => {
+				if (child) this.childFailure(child, error, "ack");
+				throw error;
+			});
+
+			this.nextSweep = 0;
+
+			return result;
+		} finally {
+			settle();
+		}
 	}
 
 	private requireCoordinator(chatId: string) {
@@ -606,41 +774,103 @@ export class SessionDeliveryManager {
 	}
 
 	async recover(chatId: string, review: WriterReview) {
-		if (this.options.connectionReady?.() === false)
-			throw new CliError("The native connection is still initializing.", "delivery_initializing");
-		const current = await this.explicitChild(chatId);
-
-		this.assertNotRecovering(chatId);
-		this.recovering.add(chatId);
-		this.applyEligibility(current);
-		this.clearNotice(chatId);
+		this.assertCurrent();
+		const settle = this.recoveries.admit(chatId);
 
 		try {
-			// Admission is closed before draining so no late ACK or send can extend the old queue.
-			await this.initialize.schedule(chatId, async () => {});
-			await current.coordinator?.settled();
+			return await this.recoverChild(chatId, review);
+		} finally {
+			settle();
+		}
+	}
+
+	private async recoverChild(chatId: string, review: WriterReview) {
+		if (this.options.connectionReady?.() === false)
+			throw new CliError("The native connection is still initializing.", "delivery_initializing");
+		const child = this.children.get(chatId) ?? (await this.explicitChild(chatId, true));
+		this.assertChild(child);
+		child.beginRecovery();
+		this.applyEligibility(child);
+		this.clearNotice(chatId);
+		let drainPending = false;
+
+		const drained = Promise.allSettled([
+			this.commands.drain(chatId),
+			this.initialize.settled(child.instance),
+			this.initialize.settled(`check:${child.instance}`),
+			this.native.settled(child.instance),
+			this.reads.settled(child.instance),
+		]).then(async () => {
+			await child.coordinator?.settled();
+		});
+
+		let cancelTimeout = () => {};
+
+		try {
+			await Promise.race([
+				drained,
+				new Promise<never>((_, reject) => {
+					cancelTimeout = this.clock.schedule(this.clock.now() + (this.options.drainTimeoutMs ?? 15000), () => {
+						drainPending = true;
+						reject(
+							new CliError(
+								"Chat operations are still draining. Retry recovery after they settle.",
+								"recovery_drain_pending",
+							),
+						);
+					});
+				}),
+			]);
+			cancelTimeout();
+			this.assertChild(child);
+			child.validateRecovery();
 			const inspection = await this.options.api.inspectDelivery(chatId);
-			this.assertCurrent();
+			this.assertChild(child);
 			assertReviewed(inspection, this.options.contextKey, review, true);
-			const child = new SessionChild(current.chat, this.options.profileId);
-			await this.ensure(child, true, review, {
+			// Reserve a coordinator lifetime whose scope only changes at claim dispatch.
+			let scope = child.coordinatorScope();
+
+			const coordinator = await initializeCoordinator({
+				...this.coordinatorOptions(child, () => scope()),
 				inspection,
+				review,
 				beforeClaim: () => {
-					// Preserve the old coordinator on validation failures. Once a claim starts,
-					// its outcome may be uncertain, so only the replacement can remain routable.
-					current.stop();
-					this.children.set(chatId, child);
+					this.assertChild(child);
+					this.capacity.retire(child.instance);
+					child.claimRecovery();
+					scope = child.coordinatorScope();
 				},
 			});
-			return child.status(this.preference);
+
+			this.assertChild(child);
+			child.install(coordinator);
+
+			return child.status(this.preference, this.clock.now(), this.capacity.wait(child.instance));
 		} catch (error) {
-			this.checkFatal(error);
+			this.failRecovery(child, error, drainPending);
+
+			if (drainPending)
+				void drained
+					.then(() => {
+						// Keep mutation admission closed until another explicit reviewed recovery.
+						child.completePendingDrain();
+
+						if (this.children.get(chatId) === child && !this.lifetime.signal.aborted)
+							this.applyEligibility(child);
+					})
+					.catch((failure) => this.checkFatal(failure));
 			throw error;
 		} finally {
-			this.recovering.delete(chatId);
-			this.applyEligibility(this.children.get(chatId) ?? current);
+			cancelTimeout();
+
+			if (this.children.get(chatId) === child && !this.lifetime.signal.aborted) this.applyEligibility(child);
 			this.nextSweep = 0;
 		}
+	}
+
+	private failRecovery(child: SessionChild, error: unknown, drainPending: boolean) {
+		this.checkFatal(error);
+		child.failRecovery({ code: error instanceof CliError ? error.code : "delivery_unavailable" }, drainPending);
 	}
 
 	status(chatId?: string, offset = 0, limit = 100) {
@@ -654,18 +884,22 @@ export class SessionDeliveryManager {
 			connection: this.nativeReady ? "ready" : "pending",
 			preference: this.preference,
 			discovery: this.discovery.status(),
-			chats: selected.map((child) => child.status(this.preference)),
+			chats: selected.map((child) =>
+				child.status(this.preference, this.clock.now(), this.capacity.wait(child.instance)),
+			),
 			total: all.length,
 			nextOffset: !chatId && offset + limit < all.length ? offset + limit : null,
 			readConnections: this.reads.activeCount,
 			readQueue: this.reads.pendingCount,
 			nativeQueue: this.native.pendingCount,
 			initializing: this.initialize.activeCount,
-			bufferedBytes: this.buffered,
+			bufferedBytes: this.capacity.snapshot().buffered,
+			reservedBytes: this.capacity.snapshot().reserved,
+			diagnostics: { staleCompletions: this.staleCompletions, lastFault: this.lastFault },
 			oldestUncheckedAgeMs: all.reduce(
 				(age, child) =>
 					child.eligible(this.preference)
-						? Math.max(age, Date.now() - (child.lastChecked ?? child.discoveredAt))
+						? Math.max(age, this.clock.now() - (child.lastCheckedAt ?? child.discoveredAt))
 						: age,
 				0,
 			),
@@ -675,7 +909,16 @@ export class SessionDeliveryManager {
 	async close() {
 		this.lifetime.abort();
 
-		for (const child of this.children.values()) child.stop();
-		await Promise.allSettled([this.task, this.initialize.close(), this.reads.close(), this.native.close()]);
+		for (const child of this.children.values()) this.retire(child);
+		await Promise.allSettled([
+			this.task,
+			this.initialize.close(),
+			this.reads.close(),
+			this.native.close(),
+			this.commands.drain(),
+			this.recoveries.drain(),
+			...this.lookups.values(),
+			...this.cleanup,
+		]);
 	}
 }

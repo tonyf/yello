@@ -167,3 +167,58 @@ test("duplicate activity hints remain advisory and reconnect readiness reconcile
 		await f.close();
 	}
 });
+
+test("T10 discovery resync hints cannot bypass a failed traversal's deadline", async () => {
+	const { TestClock } = await import("./fixtures/test-clock");
+	const { clockDelay } = await import("./lifecycle-types");
+
+	const clock = new TestClock(),
+		abort = new AbortController();
+
+	const snapshots: DiscoveryChat[][] = [];
+	let calls = 0;
+
+	const discovery = new ChatDiscovery({
+		clock,
+		signal: abort.signal,
+		intervalMs: 100,
+		api: {
+			async discoveryPage() {
+				if (++calls === 1) throw new CliError("Try later", "unavailable", 503);
+
+				return { data: [], cursor: null };
+			},
+			async *discoveryEvents(signal) {
+				yield { type: "ready" };
+				await clockDelay(clock, 100000, signal);
+			},
+		},
+		snapshot: (chats) => snapshots.push(chats),
+		activity() {},
+		failure() {},
+	});
+
+	const running = discovery.run();
+
+	try {
+		await clock.advance(100);
+		expect(calls).toBe(1);
+
+		for (let i = 0; i < 49; i++) {
+			discovery.reconcile();
+			await clock.advance(100);
+		}
+
+		expect(calls).toBe(1);
+		expect(discovery.status().state).toBe("degraded");
+		await clock.advance(100);
+		expect(calls).toBe(2);
+		expect(snapshots).toHaveLength(1);
+		expect(discovery.status().state).toBe("ready");
+	} finally {
+		abort.abort();
+		await running;
+	}
+
+	expect(clock.pending).toBe(0);
+});

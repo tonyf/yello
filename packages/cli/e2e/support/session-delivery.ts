@@ -1,12 +1,13 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { z } from "zod";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
-import { closeRegistration, readRegistration } from "../../src/lib/hooks/registration";
+import { closeRegistration, readRegistration, registrationRequest } from "../../src/lib/hooks/registration";
 import type { CliE2EHarness } from "./harness";
 import { basicProcessEnvironment } from "./managed-process";
 
@@ -113,8 +114,11 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		if (!receiver || !one || !two) throw new Error("Missing native fixture");
 		const target = storage.getNativeAttachment(`codex:${receiver.id}`)!.identity;
 
+		const codexChats = new Map<string, string>();
+
 		for (const source of [one, two]) {
 			const chat = await run(["chats", "create", target.handle], envFor(source.id));
+			codexChats.set(source.id, String(chat.id));
 			await run(["chats", "send", String(chat.id), `from ${source.id}`], envFor(source.id));
 		}
 
@@ -129,6 +133,42 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 				`${String(error)}; receiver=${JSON.stringify(status)}; nativeMethods=${JSON.stringify(receiver.host.requests.map((request) => request.method))}; contents=${JSON.stringify(codexContents(receiver.host).map((text) => text.slice(0, 80)))}`,
 			);
 		}
+
+		// Hold both receipts after their read slices close. Status requests cannot reopen the peer streams.
+		await until(
+			async () => (await run(["delivery", "status"], envFor(receiver.id))).readConnections === 0,
+			"sealed batches release read slots",
+		);
+		const heldContent = codexContents(receiver.host).find((content) => content.includes("ACK:"))!;
+
+		const source = z
+			.object({ source: z.object({ streamId: z.string() }) })
+			.parse(JSON.parse(heldContent.split("\n")[1]!)).source;
+
+		const completedReads = () =>
+			harness
+				.storageRequestLogs()
+				.map(stripVTControlCharacters)
+				.filter(
+					(line) =>
+						line.includes(`/streams/${encodeURIComponent(source.streamId)}/records?`) &&
+						line.includes("finished processing request"),
+				);
+
+		await until(() => completedReads().length > 0, "directional read log evidence");
+		await Bun.sleep(200);
+		const readCount = completedReads().length;
+
+		for (let i = 0; i < 3; i++) {
+			expect(await run(["delivery", "status"], envFor(receiver.id))).toMatchObject({
+				readConnections: 0,
+				nativeQueue: 0,
+			});
+			await Bun.sleep(400);
+		}
+
+		expect(completedReads()).toHaveLength(readCount);
+
 		for (const content of codexContents(receiver.host)) {
 			if (!content.includes("ACK:")) continue;
 			const input = receipt(content);
@@ -142,6 +182,112 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			);
 		}
 
+		const deletedChat = codexChats.get(one.id)!;
+		expect(await harness.aliceHuman.deleteChat(deletedChat)).toMatchObject({ id: deletedChat });
+		// Deletion has no mandatory hint. Exercise authoritative reconciliation at the production interval.
+		await until(
+			async () => {
+				const status = await run(["delivery", "status"], envFor(receiver.id));
+
+				return !z
+					.array(z.object({ chatId: z.string() }))
+					.parse(status.chats)
+					.some((chat) => chat.chatId === deletedChat);
+			},
+			"deleted child retirement",
+			40000,
+		);
+		expect(
+			z
+				.array(z.object({ chatId: z.string() }))
+				.parse((await run(["delivery", "status"], envFor(receiver.id))).chats)
+				.some((chat) => chat.chatId === codexChats.get(two.id)),
+		).toBe(true);
+		const replacement = await run(["chats", "create", target.handle], envFor(one.id));
+		expect(replacement.id).not.toBe(deletedChat);
+		await run(["chats", "send", String(replacement.id), "recreated peer chat"], envFor(one.id));
+		await until(
+			() => codexContents(receiver.host).some((content) => content.includes("recreated peer chat")),
+			"replacement peer chat follows saved selection",
+		);
+
+		const replacementInput = receipt(
+			codexContents(receiver.host).find((content) => content.includes("recreated peer chat"))!,
+		);
+
+		await run(
+			[
+				"delivery",
+				"ack",
+				"--chat",
+				replacementInput.chat,
+				"--batch",
+				replacementInput.batch,
+				"--receipt",
+				replacementInput.receipt,
+			],
+			envFor(receiver.id),
+		);
+
+		// An old startup hook can bind this same selected identity, but must drain modern delivery first.
+		const modern = storage.getNativeAttachment(`codex:${receiver.id}`)!;
+		const legacy = storage.getStartup(`codex:${receiver.id}`)!;
+		const registration = readRegistration(modern.connection.registration);
+		await registrationRequest(registration, "bind", legacy);
+		await until(async () => {
+			const status = await harness.alice.spawn(["delivery", "status"], { env: envFor(receiver.id) }).waitForExit();
+
+			return status.exitCode !== 0 && status.stderr.includes("native_connector_upgrade_required");
+		}, "legacy binding has no delivery route");
+		const nativeCount = codexContents(receiver.host).length;
+		await run(["chats", "send", String(replacement.id), "held during legacy mode"], envFor(one.id));
+		await Bun.sleep(600);
+		expect(codexContents(receiver.host)).toHaveLength(nativeCount);
+		await registrationRequest(registration, "bind", modern);
+		await until(
+			async () =>
+				(await harness.alice.spawn(["delivery", "status"], { env: envFor(receiver.id) }).waitForExit()).exitCode ===
+				0,
+			"modern manager after legacy mode",
+		);
+		const inspected = await run(["delivery", "inspect", "--chat", String(replacement.id)], envFor(receiver.id));
+		const owner = z.object({ ownerId: z.string() }).parse(inspected.owner);
+		await run(
+			[
+				"delivery",
+				"recover",
+				"--chat",
+				String(replacement.id),
+				"--review-owner",
+				owner.ownerId,
+				"--review-tail",
+				String(inspected.tail),
+			],
+			envFor(receiver.id),
+		);
+		await until(
+			() => codexContents(receiver.host).some((content) => content.includes("held during legacy mode")),
+			"explicitly recovered modern writer",
+		);
+
+		const recoveredInput = receipt(
+			codexContents(receiver.host).find((content) => content.includes("held during legacy mode"))!,
+		);
+
+		await run(
+			[
+				"delivery",
+				"ack",
+				"--chat",
+				recoveredInput.chat,
+				"--batch",
+				recoveredInput.batch,
+				"--receipt",
+				recoveredInput.receipt,
+			],
+			envFor(receiver.id),
+		);
+
 		expect(
 			storage.getDeliveryPreference({
 				contextKey: `codex:${receiver.id}`,
@@ -154,6 +300,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			["agent", "create", "--name", "Persistent delivery", "--username", `delivery-persistent-${harness.runId}`],
 			{},
 		);
+
 		const persistent = z.object({ agent: z.object({ id: z.string() }), handle: z.string() }).parse(created);
 		await harness.aliceHuman.updateAgent(persistent.agent.id, { kind: "persistent" });
 		await claude.connect(
@@ -215,6 +362,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		expect(switched.delivery).toMatchObject({ state: "ready", handle: target.handle });
 		await until(async () => {
 			const status = await harness.alice.spawn(["delivery", "status"], { env: claudeEnv }).waitForExit();
+
 			return status.exitCode === 0;
 		}, "replacement identity delivery manager");
 		expect(await run(["delivery", "status"], claudeEnv)).toMatchObject({

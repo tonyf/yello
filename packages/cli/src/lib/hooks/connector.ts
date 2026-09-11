@@ -7,6 +7,7 @@ import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { refreshBinding } from "./binding-observation";
 import { prepareCodexStartup } from "./codex-startup";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
@@ -23,9 +24,11 @@ export type ConnectorOptions = {
 	nativeSocket?: string;
 	channelEnabled?: boolean;
 };
+
 function privateDirectory(path: string) {
 	mkdirSync(path, { recursive: true, mode: 0o700 });
 	const stat = lstatSync(path);
+
 	if (
 		!stat.isDirectory() ||
 		stat.isSymbolicLink() ||
@@ -34,9 +37,11 @@ function privateDirectory(path: string) {
 	)
 		throw new CliError("Use a private directory for native connection registration.", "native_registration_invalid");
 }
+
 export async function runConnector(options: ConnectorOptions, transport?: Transport) {
 	assertNativeDeliveryPlatform();
 	const release = claimNativeContext(options.contextKey);
+
 	try {
 		return await new NativeConnector(options).run(transport);
 	} finally {
@@ -103,24 +108,22 @@ class NativeConnector {
 	}
 	private stop = () => {
 		this.closed = true;
+		void this.delivery?.close().catch(() => {});
 		this.finish();
 	};
 	private refresh = () => {
-		try {
-			this.binding.assertCurrent();
-		} catch {
-			if (this.binding.connectionReplaced()) {
-				this.stop();
-				return;
-			}
-			this.delivery.reset();
-			this.binding.clear();
-			try {
+		if (this.closed) return;
+		refreshBinding({
+			owned: () =>
+				!this.registered || readRegistration(this.options.registration).generation === this.registration.generation,
+			observe: () => this.binding.observe(),
+			invalidate: (error) => this.delivery.invalidate(error),
+			clear: () => this.binding.clear(),
+			rotate: () => {
 				if (this.registered) rotateRegistration(this.options.registration, this.registration);
-			} catch {
-				this.stop();
-			}
-		}
+			},
+			stop: this.stop,
+		});
 	};
 	private handler() {
 		return connectorHandler(this.registration, this.binding, {
@@ -143,6 +146,7 @@ class NativeConnector {
 	async run(transport?: Transport) {
 		this.timer = setInterval(() => {
 			this.refresh();
+
 			if (
 				this.options.via === "codex" &&
 				!this.everBound &&
@@ -153,6 +157,7 @@ class NativeConnector {
 		}, 500);
 		process.once("SIGTERM", this.stop);
 		process.once("SIGINT", this.stop);
+
 		try {
 			if (this.adapter instanceof CodexAdapter) this.codex = await prepareCodexStartup(this.adapter, this.stop);
 			this.server = Bun.serve({
@@ -161,14 +166,17 @@ class NativeConnector {
 				fetch: this.handler(),
 			});
 			chmodSync(this.registration.socket, 0o600);
+
 			if (this.closed)
 				throw new CliError("Native connection closed before registration.", "native_connection_failed");
 			this.releaseRegistration = await claimRegistration(this.options.registration, this.registration);
 			this.registered = true;
+
 			if (this.adapter instanceof ClaudeAdapter) {
 				const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
 				await this.adapter.attach(transport ?? new StdioServerTransport());
 			}
+
 			await this.stopped;
 		} finally {
 			await this.close();
@@ -187,8 +195,10 @@ class NativeConnector {
 		this.releaseRegistration?.();
 	}
 }
+
 function removeRegistration(path: string, generation: string, registered: boolean) {
 	if (!registered) return;
+
 	try {
 		if (readRegistration(path).generation === generation) unlinkSync(path);
 	} catch {

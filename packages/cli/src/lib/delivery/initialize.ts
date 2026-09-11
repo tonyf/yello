@@ -25,6 +25,7 @@ export type CoordinatorOptions = {
 	onFenced?(): void;
 	classifyConflict?: boolean;
 	now?: () => number;
+	onBufferedChange?(delta: number): void;
 };
 
 export async function initializeCoordinator(options: CoordinatorOptions) {
@@ -70,6 +71,7 @@ export async function initializeCoordinator(options: CoordinatorOptions) {
 		options.now ?? Date.now,
 		assertCurrent,
 		options.receivingAllowed,
+		options.onBufferedChange,
 	);
 }
 

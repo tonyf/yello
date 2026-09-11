@@ -9,9 +9,11 @@ import {
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
+import { DeliveryFailure } from "./errors";
 import type { NativeAdapter } from "./offer";
 
 export type Inspection = { own: Direction; peer: Direction; tail: string; peerTail: string; receipt: Receipt | null };
+
 export type Batch = {
 	id: string;
 	handle: string;
@@ -22,7 +24,9 @@ export type Batch = {
 	attempts: number;
 	lastAttempt: number | null;
 };
+
 export type Writer = { ownerId: string; fencingToken: string; nextPosition: string };
+
 /** One instance per chat. All correctness state is disposable memory. */
 export class DeliveryCoordinator {
 	private queue = Promise.resolve();
@@ -50,6 +54,7 @@ export class DeliveryCoordinator {
 		private readonly now = Date.now,
 		private readonly assertCurrent: () => void = () => {},
 		private readonly receivingAllowed: () => boolean = () => true,
+		private readonly onBufferedChange: (delta: number) => void = () => {},
 	) {
 		this.watermark = inspection.receipt?.nextPosition ?? "0";
 		this.scanPosition = this.watermark;
@@ -65,13 +70,16 @@ export class DeliveryCoordinator {
 	}
 	private serial<T>(operation: () => Promise<T>): Promise<T> {
 		this.operations++;
+
 		const result = this.queue.then(operation).finally(() => {
 			this.operations--;
 		});
+
 		this.queue = result.then(
 			() => {},
 			() => {},
 		);
+
 		return result;
 	}
 	private assertSource(entry: PositionedRecord) {
@@ -83,6 +91,7 @@ export class DeliveryCoordinator {
 		)
 			throw new Error("source_gap_or_generation_changed");
 		const record = entry.record;
+
 		if (record && (record.chatId !== this.chatId || record.authorAgentId !== this.inspection.peer.agentId))
 			throw new Error("invalid_source_record");
 	}
@@ -92,33 +101,45 @@ export class DeliveryCoordinator {
 		this.assertSource(entry);
 		const record = entry.record;
 		const size = record?.type === "chat.message" ? Buffer.byteLength(record.message.content) : 0;
+
 		if (this.pending.length && size + this.bytes > 65536) {
 			this.seal();
+
 			return false;
 		}
+
 		this.scanPosition = String(BigInt(entry.position) + 1n);
+
 		if (record?.type !== "chat.message") return true;
+
 		if (
 			record.message.toAgentId !== this.inspection.own.agentId ||
 			record.message.fromAgentId !== this.inspection.peer.agentId
 		)
 			throw new Error("invalid_message_recipient");
+
 		if (!this.pending.length) this.firstAt = this.now();
 		this.lastAt = this.now();
 		this.bytes += size;
 		this.pending.push(entry);
+		this.onBufferedChange(size);
+
 		if (this.pending.length >= 20 || this.bytes >= 65536) this.seal();
+
 		return true;
 	}
 	private seal() {
 		if (!this.pending.length || this.batch) return;
+
 		const start = this.pending[0]?.position,
 			end = this.scanPosition;
+
 		const id = createHash("sha256")
 			.update(
 				JSON.stringify([this.chatId, this.inspection.own.agentId, this.inspection.peer.generation, start, end]),
 			)
 			.digest("hex");
+
 		this.batch = {
 			id,
 			handle: randomUUID(),
@@ -144,22 +165,24 @@ export class DeliveryCoordinator {
 	}
 	setReceiving(enabled: boolean) {
 		this.receiving = enabled;
+
 		if (!enabled) this.discardUnpresented();
 	}
 	private discardUnpresented() {
 		if (this.batch?.presented) return;
+		const released = this.bufferedBytes;
 		this.pending = [];
 		this.bytes = 0;
 		this.firstAt = 0;
 		this.lastAt = 0;
 		this.batch = undefined;
 		this.scanPosition = this.watermark;
+		this.onBufferedChange(-released);
 	}
-	private sealDue() {
+	advanceTime() {
 		if (this.pending.length && (this.now() - this.lastAt >= 300 || this.now() - this.firstAt >= 1000)) this.seal();
 	}
 	get presentationDue() {
-		this.sealDue();
 		return (
 			this.receiving &&
 			!this.paused &&
@@ -171,21 +194,25 @@ export class DeliveryCoordinator {
 	}
 	private assertPresentation(batch: Batch) {
 		this.assertCurrent();
+
 		if (!this.receiving || !this.receivingAllowed() || this.batch !== batch)
 			throw new CliError("This chat is no longer listening.", "delivery_suspended");
 	}
 	async tick(signal?: AbortSignal) {
-		if (this.paused || !this.receiving || signal?.aborted) return;
-		this.sealDue();
+		if (this.paused || !this.receiving || this.operations !== 0 || signal?.aborted) return;
+		this.advanceTime();
 		const batch = this.batch;
+
 		if (!batch || batch.attempts >= 3 || (batch.lastAttempt !== null && this.now() - batch.lastAttempt < 120000))
 			return;
 		await this.serial(async () => {
 			this.assertPresentation(batch);
+
 			const options = {
 				signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
 				deadline: performance.now() + 15000,
 			};
+
 			if (
 				!this.receiving ||
 				this.batch !== batch ||
@@ -212,6 +239,7 @@ export class DeliveryCoordinator {
 			const previouslyPresented = batch.presented;
 			batch.presented = true;
 			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
+
 			const result = await this.adapter.submit(
 				{
 					kind: "message",
@@ -243,13 +271,14 @@ export class DeliveryCoordinator {
 					},
 				},
 			);
+
 			if (result.kind === "rejected") {
 				batch.presented = previouslyPresented;
 				batch.attempts--;
-				if (result.failure?.disposition === "stop") {
-					this.paused = true;
-					throw result.failure;
-				}
+				batch.lastAttempt = previousAttempt;
+
+				if (result.failure?.disposition === "stop") this.paused = true;
+				throw result.failure ?? new DeliveryFailure("Native input was not accepted.", "native_not_ready", "retry");
 			}
 		}).finally(() => {
 			if (!this.receiving) this.discardUnpresented();
@@ -257,23 +286,31 @@ export class DeliveryCoordinator {
 	}
 	read(batch: string, handle: string) {
 		this.assertCurrent();
+
 		if (!this.batch?.presented || this.batch.id !== batch || this.batch.handle !== handle)
 			throw new Error("invalid_receipt_handle");
+
 		return this.batch;
 	}
 	ack(batch: string, handle: string, reply?: string) {
 		return this.serial(async () => {
 			this.assertCurrent();
+
 			const replyHash = createHash("sha256")
 				.update(JSON.stringify(reply ?? null))
 				.digest("hex");
+
 			const completed = this.completed.get(batch);
+
 			if (completed?.handle === handle) {
 				if (replyHash !== completed.replyHash)
 					throw new CliError("This receipt was completed with different reply content.", "receipt_conflict");
+
 				return { acknowledged: true };
 			}
+
 			const current = this.read(batch, handle);
+
 			if (this.completed.size >= 10000)
 				throw new CliError(
 					"Review and restart this coordinator before acknowledging more batches.",
@@ -287,7 +324,10 @@ export class DeliveryCoordinator {
 			});
 			this.watermark = current.end;
 			this.completed.set(batch, { handle, replyHash });
+			const released = this.bufferedBytes;
 			this.batch = undefined;
+			this.onBufferedChange(-released);
+
 			return { acknowledged: true };
 		});
 	}
@@ -296,11 +336,14 @@ export class DeliveryCoordinator {
 			this.assertCurrent();
 			const hash = createHash("sha256").update(content).digest("hex");
 			const previous = this.sent.get(requestId);
+
 			if (previous) {
 				if (previous.hash !== hash)
 					throw new CliError("Request ID was used for different content.", "send_request_conflict");
+
 				return previous.result;
 			}
+
 			if (this.sent.size >= 10000)
 				throw new CliError(
 					"Review and restart this coordinator before sending more messages.",
@@ -308,12 +351,15 @@ export class DeliveryCoordinator {
 				);
 			const result = { ...(await this.write(content, undefined, requestId)), requestId };
 			this.sent.set(requestId, { hash, result });
+
 			return result;
 		});
 	}
 	private async write(content?: string, receipt?: AppendOperation["receipt"], operationId: string = randomUUID()) {
 		this.assertCurrent();
+
 		if (this.paused) throw new Error("writer_requires_inspection");
+
 		const operation: AppendOperation = {
 			ownerId: this.writer.ownerId,
 			fencingToken: this.writer.fencingToken,
@@ -323,19 +369,24 @@ export class DeliveryCoordinator {
 			...(content ? { message: { content, clientMessageId: operationId } } : {}),
 			...(receipt ? { receipt } : {}),
 		};
+
 		if (Buffer.byteLength(JSON.stringify(operation)) > API_BODY_LIMIT_BYTES)
 			throw new CliError(
 				`The encoded message and receipt exceed the ${API_BODY_LIMIT_BYTES}-byte request limit. Send a shorter message.`,
 				"message_too_large",
 				413,
 			);
+
 		try {
 			const result = await this.append(operation);
+
 			const expected = String(
 				BigInt(operation.expectedPosition) + BigInt(Number(!!operation.message) + Number(!!operation.receipt)),
 			);
+
 			if (result.nextPosition !== expected) throw new Error("invalid_append_ack");
 			this.writer.nextPosition = result.nextPosition;
+
 			return result;
 		} catch (error) {
 			if (

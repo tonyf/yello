@@ -16,27 +16,35 @@ function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
 	const chatId = crypto.randomUUID(),
 		layout = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()),
 		[own, peer] = layout.directions;
+
 	let now = 0;
+
 	const writes: AppendOperation[] = [],
 		native: string[] = [];
+
 	const adapter: NativeAdapter = {
 		via: "codex",
 		ready: async () => true,
 		close: async () => {},
 		submit: async (input) => {
 			native.push(input.content);
+
 			return { kind: "success" };
 		},
 	};
+
 	const append = async (input: AppendOperation) => {
 		writes.push(input);
+
 		return {
 			nextPosition: String(
 				BigInt(input.expectedPosition) + BigInt(Number(!!input.message) + Number(!!input.receipt)),
 			),
 		};
 	};
+
 	const inspection = { own, peer, tail: "0", peerTail: "0", receipt: null };
+
 	const coordinator = new DeliveryCoordinator(
 		chatId,
 		inspection,
@@ -47,6 +55,7 @@ function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
 		"yello delivery",
 		() => now,
 	);
+
 	const entry = (position: number, content = "hello"): PositionedRecord => ({
 		direction: peer,
 		position: String(position),
@@ -69,6 +78,7 @@ function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
 			},
 		},
 	});
+
 	return {
 		coordinator,
 		writes,
@@ -82,9 +92,11 @@ function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
 		chatId,
 	};
 }
+
 describe("ephemeral native delivery coordinator", () => {
 	test("twenty messages produce one explicit receipt and native success alone produces none", async () => {
 		const f = fixture();
+
 		for (let i = 0; i < 20; i++) f.coordinator.accept(f.entry(i));
 		await f.coordinator.tick();
 		expect(f.native).toHaveLength(1);
@@ -112,10 +124,12 @@ describe("ephemeral native delivery coordinator", () => {
 	});
 	test("quiet, maximum age, byte bounds and controls do not cause ACK loops", async () => {
 		const f = fixture();
+
 		for (let i = 0; i < 10; i++) {
 			f.coordinator.accept(f.entry(i));
 			f.advance(100);
 		}
+
 		await f.coordinator.tick();
 		expect(f.native).toHaveLength(1);
 		const g = fixture();
@@ -133,10 +147,12 @@ describe("ephemeral native delivery coordinator", () => {
 		f.advance(300);
 		await f.coordinator.tick();
 		await expect(f.coordinator.ack(f.coordinator.batch?.id ?? "", "wrong")).rejects.toThrow("invalid_receipt_handle");
+
 		for (let i = 0; i < 5; i++) {
 			f.advance(120000);
 			await f.coordinator.tick();
 		}
+
 		expect(f.native).toHaveLength(3);
 		expect(f.writes).toHaveLength(0);
 		expect(f.coordinator.status().needsAttention).toBe(true);
@@ -144,6 +160,7 @@ describe("ephemeral native delivery coordinator", () => {
 	test("lost append response pauses all subsequent writes with original operation available for inspection", async () => {
 		const f = fixture();
 		let writes = 0;
+
 		const c = new DeliveryCoordinator(
 			f.chatId,
 			f.inspection,
@@ -156,6 +173,7 @@ describe("ephemeral native delivery coordinator", () => {
 			f.adapter,
 			"yello delivery",
 		);
+
 		await expect(c.send("one")).rejects.toThrow();
 		await expect(c.send("two")).rejects.toThrow("writer_requires_inspection");
 		expect(writes).toBe(1);
@@ -177,9 +195,9 @@ for (const disposition of ["retry", "stop"] as const) {
 		});
 		f.coordinator.accept(f.entry(0));
 		f.advance(1000);
-		if (disposition === "stop")
-			await expect(f.coordinator.tick()).rejects.toMatchObject({ code: "not_ready", disposition });
-		for (let i = 0; i < 5; i++) await f.coordinator.tick();
+		await expect(f.coordinator.tick()).rejects.toMatchObject({ code: "not_ready", disposition });
+
+		if (disposition === "stop") for (let i = 0; i < 5; i++) await f.coordinator.tick();
 		expect(f.coordinator.batch?.attempts).toBe(0);
 		expect(f.coordinator.batch?.presented).toBe(false);
 		expect(f.coordinator.paused).toBe(disposition === "stop");
@@ -209,16 +227,20 @@ test("native submission receives a bounded deadline and shutdown cancels a block
 	const f = fixture();
 	const lifetime = new AbortController();
 	let entered!: () => void;
+
 	const started = new Promise<void>((resolve) => {
 		entered = resolve;
 	});
+
 	f.adapter.submit = async (_input, options) => {
 		expect(options?.deadline).toBeGreaterThan(performance.now());
 		expect(options!.deadline! - performance.now()).toBeLessThanOrEqual(15000);
 		entered();
 		await new Promise<void>((resolve) => options?.signal?.addEventListener("abort", () => resolve(), { once: true }));
+
 		return { kind: "uncertain" };
 	};
+
 	f.coordinator.accept(f.entry(0));
 	f.advance(1000);
 	const pending = f.coordinator.tick(lifetime.signal);
@@ -232,14 +254,19 @@ test("native submission receives a bounded deadline and shutdown cancels a block
 test("a handoff during readiness prevents presentation to the old native session", async () => {
 	let active = true;
 	let checks = 0;
+
 	const f = fixture(async () => {
 		checks++;
+
 		if (!active) throw new CliError("Writer replaced", "writer_fenced", 403);
 	});
+
 	f.adapter.ready = async () => {
 		active = false;
+
 		return true;
 	};
+
 	f.coordinator.accept(f.entry(0));
 	f.advance(1000);
 	await expect(f.coordinator.tick()).rejects.toMatchObject({ code: "writer_fenced" });
@@ -250,56 +277,79 @@ test("a handoff during readiness prevents presentation to the old native session
 
 test("serialized body size and server 413 errors leave the writer usable", async () => {
 	const f = fixture();
+
 	for (const content of ["a".repeat(262144), "🦊".repeat(100000), "\u0001".repeat(50000)]) {
 		await expect(f.coordinator.send(content)).rejects.toMatchObject({ code: "message_too_large", status: 413 });
 		expect(f.coordinator.paused).toBe(false);
 		expect(f.coordinator.uncertain).toBeUndefined();
 	}
+
 	expect(f.writes).toHaveLength(0);
 	await f.coordinator.send("small");
 	expect(f.writes).toHaveLength(1);
 	let calls = 0;
+
 	const coordinator = new DeliveryCoordinator(
 		f.chatId,
 		f.inspection,
 		{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
 		async () => {
 			if (++calls === 1) throw new CliError("Too large", "http_413", 413);
+
 			return { nextPosition: "1" };
 		},
 		async () => {},
 		f.adapter,
 		"yello delivery",
 	);
+
 	await expect(coordinator.send("rejected by body limit")).rejects.toMatchObject({ status: 413 });
 	expect(coordinator.paused).toBe(false);
 	expect(coordinator.uncertain).toBeUndefined();
 	await expect(coordinator.send("smaller retry")).resolves.toMatchObject({ nextPosition: "1" });
 });
 
-test("definite native rejections retain cooldown without spending replay attempts", async () => {
+test("definite rejection reports retry to its owner without changing the submission replay timer", async () => {
 	const f = fixture();
 	let calls = 0;
 	f.adapter.submit = async () => {
 		calls++;
+
 		return { kind: "rejected", failure: new DeliveryFailure("Busy", "not_ready", "retry") };
 	};
+
 	for (let i = 0; i < 20; i++) f.coordinator.accept(f.entry(i));
-	await Promise.all([f.coordinator.tick(), f.coordinator.tick()]);
+	const attempt = f.coordinator.tick();
+	await f.coordinator.tick(); // Another caller cannot queue an overlapping presentation.
+	await expect(attempt).rejects.toMatchObject({ code: "not_ready", disposition: "retry" });
 	expect(calls).toBe(1);
-	f.advance(119999);
-	await f.coordinator.tick();
-	expect(calls).toBe(1);
-	f.advance(1);
-	await f.coordinator.tick();
+	expect(f.coordinator.batch).toMatchObject({ attempts: 0, presented: false, lastAttempt: null });
+	// The session scheduler (or manual runner) owns the definite pre-write backoff.
+	f.advance(5000);
+	await expect(f.coordinator.tick()).rejects.toMatchObject({ code: "not_ready" });
 	expect(calls).toBe(2);
 	expect(f.coordinator.batch?.attempts).toBe(0);
-	expect(f.coordinator.batch?.presented).toBe(false);
+});
+
+test("T18 observation does not seal a batch when its quiet deadline passes", () => {
+	const f = fixture();
+	f.coordinator.accept(f.entry(0));
+	f.advance(1000);
+
+	for (let i = 0; i < 10; i++) {
+		expect(f.coordinator.presentationDue).toBe(false);
+		expect(f.coordinator.status().pending).toBeUndefined();
+	}
+
+	f.coordinator.advanceTime();
+	expect(f.coordinator.presentationDue).toBe(true);
+	expect(f.coordinator.status().pending?.messages).toHaveLength(1);
 });
 
 test("delayed ACK retries survive later completed batches", async () => {
 	const f = fixture();
 	const batches: { id: string; handle: string }[] = [];
+
 	for (let i = 0; i < 3; i++) {
 		f.coordinator.accept(f.entry(i));
 		f.advance(1000);
@@ -308,6 +358,7 @@ test("delayed ACK retries survive later completed batches", async () => {
 		batches.push({ id: batch.id, handle: batch.handle });
 		await f.coordinator.ack(batch.id, batch.handle, `reply ${i}`);
 	}
+
 	const first = batches[0]!;
 	await expect(f.coordinator.ack(first.id, first.handle, "reply 0")).resolves.toEqual({ acknowledged: true });
 	await expect(f.coordinator.ack(first.id, first.handle, "changed")).rejects.toThrow("different reply content");
@@ -322,24 +373,30 @@ test("immediate native readiness failures back off without consuming presentatio
 	let readiness = 0;
 	f.adapter.ready = async () => {
 		if (++readiness <= 8) throw new DeliveryFailure("Overloaded", "-32001", "retry");
+
 		return true;
 	};
+
 	const lifetime = new AbortController();
 	const waits: number[] = [];
 	const stderr = spyOn(process.stderr, "write").mockReturnValue(true);
+
 	try {
 		await present(f.coordinator, lifetime.signal, async (ms) => {
 			waits.push(ms);
+
 			if (f.native.length) lifetime.abort();
 		});
 	} finally {
 		stderr.mockRestore();
 	}
+
 	for (let i = 0; i < 8; i++) {
 		const floor = Math.min(30000, 1000 * 2 ** i);
 		expect(waits[i]).toBeGreaterThanOrEqual(floor);
 		expect(waits[i]).toBeLessThan(floor + 500);
 	}
+
 	expect(waits[8]).toBe(100);
 	expect(f.native).toHaveLength(1);
 	expect(f.coordinator.batch?.attempts).toBe(1);
@@ -353,14 +410,19 @@ test("ownership handed off during Codex's forced readiness refresh prevents nati
 	const f = fixture();
 	let active = true;
 	let checks = 0;
+
 	try {
 		const rpc = await adapter.attach();
 		const request = rpc.request.bind(rpc);
+
 		const refresh = spyOn(rpc, "request").mockImplementation(async (...args) => {
 			const result = await request(...args);
+
 			if (args[0] === "thread/read" && checks > 0) active = false;
+
 			return result;
 		});
+
 		const coordinator = new DeliveryCoordinator(
 			f.chatId,
 			f.inspection,
@@ -370,12 +432,14 @@ test("ownership handed off during Codex's forced readiness refresh prevents nati
 			},
 			async () => {
 				checks++;
+
 				if (!active) throw new CliError("Replaced", "writer_fenced", 403);
 			},
 			adapter,
 			"yello delivery",
 			() => 1000,
 		);
+
 		for (let i = 0; i < 20; i++) coordinator.accept(f.entry(i));
 		await expect(coordinator.tick()).rejects.toMatchObject({ code: "writer_fenced" });
 		expect(checks).toBe(2);

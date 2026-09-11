@@ -1,4 +1,11 @@
-type Work = { run(): Promise<void>; promise: Promise<void>; resolve(): void; reject(error: unknown): void };
+export type QueueOutcome = { kind: "completed" } | { kind: "cancelled-before-start" };
+
+type Work = {
+	run(): Promise<void>;
+	promise: Promise<QueueOutcome>;
+	resolve(value: QueueOutcome): void;
+	reject(error: unknown): void;
+};
 
 /** FIFO work with one queued/running item per key. Callers retain ownership of cancellation. */
 export class WorkPool {
@@ -28,7 +35,7 @@ export class WorkPool {
 		if (existing) return existing.promise;
 
 		if (this.closed) return Promise.reject(new Error("pool_closed"));
-		const result = Promise.withResolvers<void>();
+		const result = Promise.withResolvers<QueueOutcome>();
 		const work = { run, ...result };
 		this.work.set(key, work);
 		this.queued.set(key, work);
@@ -43,7 +50,7 @@ export class WorkPool {
 		if (!work) return;
 		this.queued.delete(key);
 		this.work.delete(key);
-		work.resolve();
+		work.resolve({ kind: "cancelled-before-start" });
 	}
 
 	private drain() {
@@ -61,7 +68,7 @@ export class WorkPool {
 	private async execute(key: string, work: Work) {
 		try {
 			await work.run();
-			work.resolve();
+			work.resolve({ kind: "completed" });
 		} catch (error) {
 			work.reject(error);
 		} finally {
@@ -69,6 +76,10 @@ export class WorkPool {
 			this.work.delete(key);
 			this.drain();
 		}
+	}
+
+	async settled(key: string) {
+		await this.work.get(key)?.promise;
 	}
 
 	async close() {

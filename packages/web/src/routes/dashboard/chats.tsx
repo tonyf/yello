@@ -25,6 +25,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { authClient } from "@/lib/auth-client";
+import { useChatActivity } from "@/lib/chat-activity";
 import { usePresenceSnapshots } from "@/lib/presence";
 import { useChats, useDeleteChat } from "@/lib/queries";
 
@@ -47,6 +48,9 @@ function ChatsPage() {
 	const isMobile = useIsMobile();
 	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId: viewerId ?? undefined });
 	const chats = chatsQuery.data ?? EMPTY_CHATS;
+
+	const activityCursors = useChatActivity(viewerId, chats);
+
 	const directory = useChatParticipantDirectory(chats, viewerId);
 	const presenceQuery = usePresenceSnapshots(directory.ownedIds);
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
@@ -104,6 +108,7 @@ function ChatsPage() {
 		</div>
 	) : (
 		<ChatList
+			activityCursors={activityCursors}
 			chats={chats}
 			directory={directory}
 			onDelete={setChatToDelete}

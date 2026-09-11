@@ -14,6 +14,7 @@ export async function* discoveryEvents(
 	let resync = false;
 	let changed = false;
 	let stopped = false;
+	let cancelStartup: (() => void) | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let pending: ((events: DiscoveryEvent[]) => void) | undefined;
 
@@ -61,12 +62,13 @@ export async function* discoveryEvents(
 		schedule();
 	}
 
-	const remove = addDiscoveryListener(invalidate);
+	const { remove, ready } = addDiscoveryListener(invalidate);
 
 	function stop() {
 		if (stopped) return;
 		stopped = true;
 		remove();
+		cancelStartup?.();
 		clearTimeout(timer);
 		dirty.clear();
 		// Release the consumer even if the database authorization has not settled.
@@ -77,6 +79,15 @@ export async function* discoveryEvents(
 	signal.addEventListener("abort", stop, { once: true });
 
 	try {
+		await Promise.race([
+			ready,
+			new Promise<void>((resolve) => {
+				cancelStartup = resolve;
+			}),
+		]);
+		cancelStartup = undefined;
+
+		if (stopped) return;
 		yield { type: "ready" };
 
 		while (!stopped) {

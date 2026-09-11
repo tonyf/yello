@@ -49,6 +49,7 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { streamSSE } from "hono/streaming";
 import type { z } from "zod";
+import { chatActivity } from "./chat-activity";
 import { chatDiscovery } from "./chat-discovery";
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
@@ -146,6 +147,7 @@ const app = new Hono<{
 }>()
 	.use("*", requireAuth)
 	.route("/discovery", chatDiscovery)
+	.route("/activity", chatActivity)
 	.use("/:chatId/*", useChatStore)
 
 	/*
@@ -578,7 +580,10 @@ const app = new Hono<{
 				throw asDirectionalError(error) ?? new DirectionalError("append_requires_inspection", 503);
 			}
 
-			if (input.message) publishDiscoveryInvalidation({ profileId: peer.agentId, chatId: store.chatId });
+			if (input.message) {
+				for (const direction of store.layout.directions)
+					publishDiscoveryInvalidation({ profileId: direction.agentId, chatId: store.chatId });
+			}
 
 			await markGrantRevealsDelivered(revealIds);
 

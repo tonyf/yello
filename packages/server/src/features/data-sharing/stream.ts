@@ -7,6 +7,7 @@ export async function* dataSharingEvents(chatId: string, participantIds: string[
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let pending: (() => void) | undefined;
 	let stopped = false;
+	let cancelStartup: (() => void) | undefined;
 
 	const wake = () => {
 		clearTimeout(timer);
@@ -14,7 +15,7 @@ export async function* dataSharingEvents(chatId: string, participantIds: string[
 		pending = undefined;
 	};
 
-	const remove = addDataSharingListener((event) => {
+	const { remove, ready } = addDataSharingListener((event) => {
 		if (event.chatId !== chatId || !participantIds.includes(event.senderAgentId)) return;
 		const first = dirty.size === 0;
 		dirty.set(`${event.senderAgentId}:${event.kind}`, event);
@@ -29,6 +30,7 @@ export async function* dataSharingEvents(chatId: string, participantIds: string[
 		if (stopped) return;
 		stopped = true;
 		remove();
+		cancelStartup?.();
 		dirty.clear();
 		wake();
 	};
@@ -36,7 +38,16 @@ export async function* dataSharingEvents(chatId: string, participantIds: string[
 	signal.addEventListener("abort", stop, { once: true });
 
 	try {
-		// Subscribe before the ready event so the reconnect refetch cannot miss a concurrent change.
+		// Await the shared Redis subscription before the client performs its reconnect refresh.
+		await Promise.race([
+			ready,
+			new Promise<void>((resolve) => {
+				cancelStartup = resolve;
+			}),
+		]);
+		cancelStartup = undefined;
+
+		if (signal.aborted) return;
 		yield { type: "ready" as const, changes: [] };
 
 		while (!signal.aborted) {

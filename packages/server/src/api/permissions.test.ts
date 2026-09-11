@@ -159,7 +159,7 @@ function mutate(path: string, method: string, body?: object, asAgent = false) {
 
 function capture() {
 	const events: DataSharingInvalidation[] = [];
-	cleanup.push(addDataSharingListener((event) => events.push(event)));
+	cleanup.push(addDataSharingListener((event) => events.push(event)).remove);
 
 	return events;
 }

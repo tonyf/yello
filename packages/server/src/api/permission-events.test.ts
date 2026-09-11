@@ -21,7 +21,7 @@ vi.mock("@server/features/data-sharing/events", () => ({
 		const remove = vi.fn(() => mocks.listeners.delete(listener));
 		mocks.removals.push(remove);
 
-		return remove;
+		return { remove, ready: Promise.resolve() };
 	},
 }));
 

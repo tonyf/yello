@@ -233,7 +233,7 @@ export class SessionDeliveryManager {
 				this.childSucceeded(child, "check", previous);
 			},
 			(error) => this.childFailure(child, error, "check"),
-			() => !!child.coordinator || this.commands.has(child.id),
+			!!child.coordinator || this.commands.has(child.id),
 		);
 	}
 
@@ -497,6 +497,7 @@ export class SessionDeliveryManager {
 
 			this.assertChild(child);
 			child.install(coordinator, previous);
+			this.refreshCheckPriority(child.id);
 			this.applyEligibility(child);
 			this.scheduleRead(child);
 		} finally {
@@ -902,10 +903,26 @@ export class SessionDeliveryManager {
 		}
 	}
 
+	private refreshCheckPriority(chatId: string) {
+		const child = this.children.get(chatId);
+
+		if (child) this.control.setPriority(`check:${child.instance}`, !!child.coordinator || this.commands.has(chatId));
+	}
+
+	private admitCommand(chatId: string) {
+		const settle = this.commands.admit(chatId);
+		this.refreshCheckPriority(chatId);
+
+		return () => {
+			settle();
+			this.refreshCheckPriority(chatId);
+		};
+	}
+
 	async send(chatId: string, content: string, requestId: string, signal?: AbortSignal) {
 		this.assertCurrent();
 		this.children.get(chatId)?.assertWriterAdmission();
-		const settle = this.commands.admit(chatId);
+		const settle = this.admitCommand(chatId);
 		const budget = commandBudget(this.clock, this.lifetime.signal, signal);
 
 		try {
@@ -944,7 +961,7 @@ export class SessionDeliveryManager {
 		const child = this.children.get(chatId);
 		child?.assertWriterAdmission();
 		const coordinator = this.requireCoordinator(chatId);
-		const settle = this.commands.admit(chatId);
+		const settle = this.admitCommand(chatId);
 		const budget = commandBudget(this.clock, this.lifetime.signal, signal);
 
 		try {

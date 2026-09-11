@@ -191,6 +191,69 @@ test("A16 membership prioritizes retained chats with weighted progress for omitt
 	expect(f.claims).toHaveLength(8);
 });
 
+test.each(["command", "canceled-command", "initialized"])(
+	"queued membership priority follows %s transitions",
+	async (transition) => {
+		const f = fixture();
+		f.select({ mode: "unconfigured" });
+
+		const first = f.add(),
+			ordinary = f.add(),
+			target = f.add();
+
+		await f.start();
+
+		const membership = gate(),
+			initialization = gate();
+
+		const inspect = f.api.inspectDelivery;
+		const checked: string[] = [];
+		let initializing = false;
+		f.api.inspectDelivery = async (id) => {
+			if (id === target.id && !initializing) {
+				initializing = true;
+				await initialization.promise;
+			} else {
+				checked.push(id);
+
+				if (id === first.id) await membership.promise;
+			}
+
+			return inspect(id);
+		};
+
+		f.snapshot([]);
+		await f.clock.advance(100);
+		const controller = new AbortController();
+		let command: Promise<unknown> | undefined;
+
+		if (transition === "initialized") f.select({ mode: "peers", peerProfileIds: [target.agentBId] });
+		else
+			command = f.manager
+				.send(target.id, "foreground", crypto.randomUUID(), controller.signal)
+				.catch((error) => error);
+		await f.clock.advance(100);
+		expect(initializing).toBe(true);
+
+		if (transition === "canceled-command") {
+			controller.abort();
+			expect(await command).toMatchObject({ code: "delivery_suspended" });
+		} else if (transition === "initialized") {
+			initialization.resolve();
+			await f.clock.advance(100);
+			expect(f.claims).toEqual([target.id]);
+		}
+
+		membership.resolve();
+		await f.clock.advance(100);
+		expect(checked).toEqual(
+			transition === "canceled-command" ? [first.id, ordinary.id, target.id] : [first.id, target.id, ordinary.id],
+		);
+		initialization.resolve();
+		await command;
+	},
+);
+
 test("A16 membership success preserves a concurrent initial retry and check backoff coalesces", async () => {
 	const f = fixture();
 	const chat = f.add();

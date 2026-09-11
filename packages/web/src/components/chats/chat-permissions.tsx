@@ -23,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
 	isChatUnavailableError,
+	isPermissionAccessError,
 	useApprovePermissionRequest,
 	useChatGrants,
 	useChatPermissionRequests,
@@ -141,6 +142,7 @@ export function useChatPermissionsController({
 		canView,
 		policy,
 		chatUnavailable: isChatUnavailableError(grantsQuery.error),
+		sharingEventsEnabled: !isPermissionAccessError(grantsQuery.error),
 		loadError: policyQuery.error ?? requestsQuery.error ?? grantsQuery.error,
 		isLoading: policyQuery.isPending || requestsQuery.isPending || grantsQuery.isPending,
 		retry: () => Promise.all([policyQuery.refetch(), requestsQuery.refetch(), grantsQuery.refetch()]),

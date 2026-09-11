@@ -35,6 +35,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { PresenceSnapshot } from "@/lib/api-types";
 import { advanceChatLastSeen, getChatLastSeen, messageIsUnread } from "@/lib/chat-last-seen";
 import { type ChatStreamStatus, useChatMessages } from "@/lib/chat-stream";
+import { usePermissionEvents } from "@/lib/permission-events";
 import { cn } from "@/lib/utils";
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -59,6 +60,7 @@ export function ChatThreadPanel({
 	const participantB = chatParticipant(directory, chat.agentBId);
 	const { events, latestCursor, status, error, hasEarlier, isLoadingEarlier, loadEarlier } = useChatMessages(chat.id);
 	const permissions = useChatPermissionsController({ chat, currentUserId: viewerId });
+	usePermissionEvents(chat.id, permissions.sharingEventsEnabled);
 	// Snapshot once per mount: messages arriving while the thread is open stay above the divider.
 	const [lastSeenAtOpen] = useState(() => getChatLastSeen(viewerId, chat.id));
 	const firstUnreadSeqNum = events.find((event) => messageIsUnread(event, lastSeenAtOpen))?.id;

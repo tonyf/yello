@@ -546,22 +546,29 @@ export function isChatUnavailableError(cause: unknown) {
 	return cause instanceof ApiError && cause.status === 404;
 }
 
+export function isPermissionAccessError(cause: unknown) {
+	return cause instanceof ApiError && [401, 403, 404].includes(cause.status);
+}
+
 function retryChatPermissions(failureCount: number, error: Error) {
-	return !isChatUnavailableError(error) && failureCount < 3;
+	return !isPermissionAccessError(error) && failureCount < 3;
 }
 
 export function useChatPolicy(chatId: string | undefined, senderAgentId: string | undefined, enabled = true) {
 	return useQuery<ChatPolicyModes>({
 		queryKey: queryKeys.chats.policy(chatId ?? "", senderAgentId ?? ""),
-		queryFn: () =>
+		queryFn: ({ signal }) =>
 			parseApiResponse(
-				api.chats[":chatId"].policies[":agentId"].$get({
-					param: { chatId: chatId ?? "", agentId: senderAgentId ?? "" },
-				}),
+				api.chats[":chatId"].policies[":agentId"].$get(
+					{
+						param: { chatId: chatId ?? "", agentId: senderAgentId ?? "" },
+					},
+					{ init: { signal } },
+				),
 			),
 		enabled: !!chatId && !!senderAgentId && enabled,
-		retry: retryChatPermissions,
-		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
+		retry: (failureCount, error) => !isChatUnavailableError(error) && failureCount < 3,
+		// The permission advisory stream invalidates active-chat queries; polling repairs missed hints.
 		refetchInterval: (query) => (isChatUnavailableError(query.state.error) ? false : 60_000),
 	});
 }
@@ -569,9 +576,9 @@ export function useChatPolicy(chatId: string | undefined, senderAgentId: string 
 export function useChatPermissionRequests(chatId: string | undefined, enabled = true) {
 	return useQuery<ChatPermissionRequest[]>({
 		queryKey: queryKeys.chats.permissionRequests(chatId ?? ""),
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			const response = await parseApiResponse(
-				api.chats[":chatId"]["permission-requests"].$get({ param: { chatId: chatId ?? "" } }),
+				api.chats[":chatId"]["permission-requests"].$get({ param: { chatId: chatId ?? "" } }, { init: { signal } }),
 			);
 
 			// SAFETY: Permission request creation validates category against PII_CATEGORIES; the RPC type widens the database text column.
@@ -579,7 +586,7 @@ export function useChatPermissionRequests(chatId: string | undefined, enabled = 
 		},
 		enabled: !!chatId && enabled,
 		retry: retryChatPermissions,
-		refetchInterval: (query) => (isChatUnavailableError(query.state.error) ? false : 60_000),
+		refetchInterval: (query) => (isPermissionAccessError(query.state.error) ? false : 60_000),
 	});
 }
 
@@ -588,10 +595,10 @@ export function useChatGrants(chatId: string | undefined) {
 
 	return useQuery<ChatShareGrant[]>({
 		queryKey: queryKeys.chats.grants(chatId ?? ""),
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			try {
 				const response = await parseApiResponse(
-					api.chats[":chatId"].grants.$get({ param: { chatId: chatId ?? "" } }),
+					api.chats[":chatId"].grants.$get({ param: { chatId: chatId ?? "" } }, { init: { signal } }),
 				);
 
 				// SAFETY: Grants retain the validated permission request category; the RPC type widens the database text column.
@@ -599,7 +606,7 @@ export function useChatGrants(chatId: string | undefined) {
 			} catch (error) {
 				// Unlike a sender-specific policy 404, a grants 404 means the chat itself is
 				// inaccessible. Revoking an ephemeral participant can delete it by cascade.
-				if (chatId && isChatUnavailableError(error)) {
+				if (chatId && !signal.aborted && isChatUnavailableError(error)) {
 					qc.setQueriesData<Chat[]>({ queryKey: queryKeys.chats.list() }, (chats) =>
 						chats?.filter((chat) => chat.id !== chatId),
 					);
@@ -613,8 +620,8 @@ export function useChatGrants(chatId: string | undefined) {
 		},
 		enabled: !!chatId,
 		retry: retryChatPermissions,
-		// Chat control events and unknown-token refetches are the primary signals; this poll is only a missed-event safety net.
-		refetchInterval: (query) => (isChatUnavailableError(query.state.error) ? false : 60_000),
+		// Permission hints and unknown-token refetches update active chats; polling repairs missed hints.
+		refetchInterval: (query) => (isPermissionAccessError(query.state.error) ? false : 60_000),
 	});
 }
 

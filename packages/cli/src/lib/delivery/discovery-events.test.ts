@@ -27,11 +27,26 @@ test("advisory SSE handles fragmented CRLF frames and excludes comments from eve
 	expect(events).toEqual([{ type: "ready" }, { type: "chat_activity", chatId: id }]);
 });
 
+test("transport chunks may contain many complete bounded events", async () => {
+	const id = crypto.randomUUID();
+	const frame = `data: ${JSON.stringify({ type: "chat_activity", chatId: id })}\n\n`;
+	const input = response([frame.repeat(1000)]);
+	let count = 0;
+
+	for await (const event of discoveryEvents(input, new AbortController().signal)) {
+		expect(event).toEqual({ type: "chat_activity", chatId: id });
+		count++;
+	}
+
+	expect(count).toBe(1000);
+});
+
 test("malformed, oversized, and unknown discovery events do not become delivery input", async () => {
 	for (const content of [
 		'data: {"type":"message","content":"not input"}\n\n',
 		"data: invalid-json\n\n",
 		`data: ${"x".repeat(9000)}\n`,
+		"x".repeat(65537),
 	]) {
 		let failed = false;
 

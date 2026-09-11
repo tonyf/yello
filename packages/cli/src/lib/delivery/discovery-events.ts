@@ -6,8 +6,6 @@ class EventFrames {
 	private data = "";
 	*push(text: string) {
 		this.pending += text;
-
-		if (this.pending.length > 65536) throw oversized();
 		let end: number;
 
 		while ((end = this.pending.indexOf("\n")) >= 0) {
@@ -21,6 +19,8 @@ class EventFrames {
 
 			if (this.data.length > 8192) throw oversized();
 		}
+
+		if (this.pending.length > 65536) throw oversized();
 	}
 }
 

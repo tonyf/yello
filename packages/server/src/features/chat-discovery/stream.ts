@@ -40,26 +40,21 @@ export class DiscoveryStream {
 	}
 
 	private invalidate(event: DiscoveryInvalidation) {
-		if (event.profileId !== this.profileId || this.stopped) return;
+		if (event.profileId !== this.profileId || this.stopped || this.resync) return;
 
 		if (!event.chatId) this.changed = true;
-		else if (this.dirty.size < 200) this.dirty.add(event.chatId);
+		else if (this.dirty.has(event.chatId) || this.dirty.size < 200) this.dirty.add(event.chatId);
 		else {
 			this.dirty.clear();
 			this.resync = true;
 		}
 	}
 
-	private emit(event: DiscoveryEvent) {
-		if (this.stopped) return;
+	private emit(...events: DiscoveryEvent[]) {
+		if (this.stopped || !events.length) return;
 
-		if ((this.controller?.desiredSize ?? 0) <= 0) {
-			this.resync = true;
-
-			return;
-		}
-
-		this.controller?.enqueue(this.encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
+		const frames = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+		this.controller?.enqueue(this.encoder.encode(frames));
 	}
 
 	private async flush() {
@@ -67,15 +62,17 @@ export class DiscoveryStream {
 		this.flushing = true;
 
 		try {
+			const events: DiscoveryEvent[] = [];
+
 			if (this.resync) {
 				this.resync = false;
 				this.dirty.clear();
-				this.emit({ type: "resync" });
+				events.push({ type: "resync" });
 			}
 
 			if (this.changed) {
 				this.changed = false;
-				this.emit({ type: "chats_changed" });
+				events.push({ type: "chats_changed" });
 			}
 
 			const ids = [...this.dirty];
@@ -83,7 +80,8 @@ export class DiscoveryStream {
 			this.dirty.clear();
 
 			for (const chatId of ids.length ? await this.authorized(ids) : [])
-				this.emit({ type: "chat_activity", chatId });
+				events.push({ type: "chat_activity", chatId });
+			this.emit(...events);
 		} catch {
 			this.resync = true;
 		} finally {

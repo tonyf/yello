@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
-import { DiscoveryStream } from "@server/features/chat-discovery/stream";
+import { discoveryEvents as serverDiscoveryEvents } from "@server/features/chat-discovery/stream";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import { CliError } from "@/lib/json-output";
 import { ChatDiscovery } from "./discovery";
 import { discoveryEvents } from "./discovery-events";
@@ -20,15 +22,28 @@ function composition() {
 		return { data: f.chats.filter((chat) => f.inspections.has(chat.id)), cursor: null };
 	};
 
-	f.api.discoveryEvents = (signal) =>
-		discoveryEvents(
-			new Response(
-				new DiscoveryStream(f.profileId, async (ids) => new Set(ids.filter((id) => f.inspections.has(id)))).open(
+	const app = new Hono().get("/events", (c) =>
+		streamSSE(c, async (stream) => {
+			const connection = new AbortController();
+			const signal = AbortSignal.any([c.req.raw.signal, connection.signal]);
+			stream.onAbort(() => connection.abort());
+
+			try {
+				for await (const event of serverDiscoveryEvents(
+					f.profileId,
+					async (ids) => new Set(ids.filter((id) => f.inspections.has(id))),
 					signal,
-				),
-			),
-			signal,
-		);
+				))
+					await stream.writeSSE({ event: event.type, data: JSON.stringify(event) });
+			} finally {
+				connection.abort();
+			}
+		}),
+	);
+
+	f.api.discoveryEvents = async function* (signal) {
+		yield* discoveryEvents(await app.request("/events", { signal }), signal);
+	};
 
 	return { ...f, traversals: () => traversals };
 }

@@ -1,6 +1,7 @@
+import { logger } from "@server/infra/logger";
 import { afterEach, expect, test, vi } from "vitest";
 import { publishDiscoveryInvalidation } from "./fanout";
-import { DiscoveryStream } from "./stream";
+import { discoveryEvents } from "./stream";
 
 const lifetimes: AbortController[] = [];
 
@@ -9,18 +10,11 @@ function fixture(authorized: (ids: string[]) => Promise<Set<string>> = async (id
 	const lifetime = new AbortController();
 	lifetimes.push(lifetime);
 	const profileId = crypto.randomUUID();
-	const reader = new DiscoveryStream(profileId, authorized).open(lifetime.signal).getReader();
+	const source = discoveryEvents(profileId, authorized, lifetime.signal);
 	const events: { type: string; chatId?: string }[] = [];
 
 	const reading = (async () => {
-		for (;;) {
-			const { value, done } = await reader.read();
-
-			if (done) return;
-
-			for (const line of new TextDecoder().decode(value).split("\n"))
-				if (line.startsWith("data: ")) events.push(JSON.parse(line.slice(6)));
-		}
+		for await (const event of source) events.push(event);
 	})();
 
 	return {
@@ -67,26 +61,92 @@ test("closing during authorization discards the late batch", async () => {
 	expect(f.events).toEqual([{ type: "ready" }]);
 });
 
-test("a stalled reader retains subsequent hints until a chunk can be consumed", async () => {
+test("a stalled consumer retains subsequent hints without timers or authorization work", async () => {
 	vi.useFakeTimers();
 	const lifetime = new AbortController();
 	lifetimes.push(lifetime);
 	const profileId = crypto.randomUUID();
 	const authorize = vi.fn(async (ids: string[]) => new Set(ids));
-	const reader = new DiscoveryStream(profileId, authorize).open(lifetime.signal).getReader();
-	await reader.read();
+	const source = discoveryEvents(profileId, authorize, lifetime.signal);
+	await source.next();
 	const batches = [crypto.randomUUID(), crypto.randomUUID()];
 	publishDiscoveryInvalidation({ profileId, chatId: batches[0] });
+	const first = source.next();
 	await vi.advanceTimersByTimeAsync(100);
 	publishDiscoveryInvalidation({ profileId, chatId: batches[1] });
 	await vi.advanceTimersByTimeAsync(300);
 	expect(authorize).toHaveBeenCalledTimes(1);
-	const first = new TextDecoder().decode((await reader.read()).value);
+	expect(vi.getTimerCount()).toBe(0);
+	const second = source.next();
 	await vi.advanceTimersByTimeAsync(100);
-	const second = new TextDecoder().decode((await reader.read()).value);
-	expect(first).toContain(batches[0]);
-	expect(second).toContain(batches[1]);
-	expect(first + second).not.toContain("resync");
+	expect((await first).value).toEqual({ type: "chat_activity", chatId: batches[0] });
+	expect((await second).value).toEqual({ type: "chat_activity", chatId: batches[1] });
 	expect(authorize).toHaveBeenCalledTimes(2);
-	await reader.cancel();
+	await source.return(undefined);
+});
+
+test("authorization failure is logged, requests resync, and allows the next batch", async () => {
+	const error = new Error("discovery authorization unavailable");
+	const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+	const authorize = vi.fn(async (ids: string[]) => new Set(ids)).mockRejectedValueOnce(error);
+	const f = fixture(authorize);
+
+	try {
+		f.publish(crypto.randomUUID());
+		await vi.advanceTimersByTimeAsync(100);
+		expect(f.events).toEqual([{ type: "ready" }, { type: "resync" }]);
+		expect(warn).toHaveBeenCalledExactlyOnceWith(
+			"chat discovery authorization failed",
+			expect.objectContaining({ error: error.message }),
+		);
+		const next = crypto.randomUUID();
+		f.publish(next);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(f.events.at(-1)).toEqual({ type: "chat_activity", chatId: next });
+		expect(authorize).toHaveBeenCalledTimes(2);
+	} finally {
+		f.lifetime.abort();
+		await f.reading;
+		warn.mockRestore();
+	}
+});
+
+test("abort releases the consumer before a pending authorization settles", async () => {
+	const gate = Promise.withResolvers<Set<string>>();
+	const authorize = vi.fn(() => gate.promise);
+	const f = fixture(authorize);
+	f.publish(crypto.randomUUID());
+	await vi.advanceTimersByTimeAsync(100);
+	expect(authorize).toHaveBeenCalledTimes(1);
+	f.lifetime.abort();
+	await f.reading;
+	expect(vi.getTimerCount()).toBe(0);
+	gate.reject(new Error("late authorization failure"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(f.events).toEqual([{ type: "ready" }]);
+});
+
+test("overflow while a consumer is blocked coalesces to one resync", async () => {
+	vi.useFakeTimers();
+	const lifetime = new AbortController();
+	lifetimes.push(lifetime);
+	const profileId = crypto.randomUUID();
+	const authorize = vi.fn(async (ids: string[]) => new Set(ids));
+	const source = discoveryEvents(profileId, authorize, lifetime.signal);
+	await source.next();
+
+	for (let i = 0; i < 10_000; i++) publishDiscoveryInvalidation({ profileId, chatId: crypto.randomUUID() });
+	expect(vi.getTimerCount()).toBe(0);
+	expect(authorize).not.toHaveBeenCalled();
+	const next = source.next();
+	await vi.advanceTimersByTimeAsync(100);
+	expect((await next).value).toEqual({ type: "resync" });
+	expect(authorize).not.toHaveBeenCalled();
+	const recovered = crypto.randomUUID();
+	publishDiscoveryInvalidation({ profileId, chatId: recovered });
+	const recoveredEvent = source.next();
+	await vi.advanceTimersByTimeAsync(100);
+	expect((await recoveredEvent).value).toEqual({ type: "chat_activity", chatId: recovered });
+	expect(authorize).toHaveBeenCalledExactlyOnceWith([recovered]);
+	await source.return(undefined);
 });

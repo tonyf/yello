@@ -1,6 +1,6 @@
 import { S2Error } from "@s2-dev/streamstore";
 import { addDiscoveryListener, type DiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
-import { DiscoveryStream } from "@server/features/chat-discovery/stream";
+import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
@@ -228,25 +228,18 @@ it("A13 deletion invalidates both participants after commit and before slow stre
 	const frames = new Map<string, string[]>();
 
 	const pumps = [agentId, peerId, userId].map(async (id) => {
-		const reader = new DiscoveryStream(id, async () => {
-			throw new Error("Membership events must not authorize a deleted chat");
-		})
-			.open(lifetime.signal)
-			.getReader();
-
 		const received: string[] = [];
 		frames.set(id, received);
 
-		try {
-			for (;;) {
-				const next = await reader.read();
+		const source = discoveryEvents(
+			id,
+			async () => {
+				throw new Error("Membership events must not authorize a deleted chat");
+			},
+			lifetime.signal,
+		);
 
-				if (next.done) break;
-				received.push(new TextDecoder().decode(next.value));
-			}
-		} finally {
-			reader.releaseLock();
-		}
+		for await (const event of source) received.push(JSON.stringify(event));
 	});
 
 	mocks.deleted.mockImplementation(async () => {

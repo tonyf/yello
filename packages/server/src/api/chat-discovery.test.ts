@@ -19,7 +19,9 @@ vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 import { dbPool } from "@server/db";
 import { decodeDiscoveryCursor } from "@server/features/chat-discovery/cursor";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
+import * as fanout from "@server/features/chat-discovery/fanout";
 import { listDiscoveryChats } from "@server/features/chat-discovery/list";
+import * as discoveryList from "@server/features/chat-discovery/list";
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
 import { chatDiscovery } from "./chat-discovery";
 
@@ -240,5 +242,178 @@ test("peer route requires both capability scopes and rejects inaccessible peers 
 
 		expect(invalid.status).toBe(status);
 		expect(await invalid.json()).toEqual({ error });
+	}
+});
+
+test("HEAD returns SSE headers without starting discovery work", async () => {
+	vi.useFakeTimers();
+	const listen = vi.spyOn(fanout, "addDiscoveryListener");
+
+	try {
+		const response = await request("/events", acting, "chats:list", { method: "HEAD" });
+		expect(response.status).toBe(200);
+		expect(response.body).toBeNull();
+		expect(response.headers.get("content-type")).toContain("text/event-stream");
+		expect(response.headers.get("cache-control")).toBe("no-cache, no-transform");
+		expect(listen).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		await vi.advanceTimersByTimeAsync(60_000);
+		listen.mockRestore();
+		vi.useRealTimers();
+	}
+});
+
+test("an idle SSE connection schedules only its expiry and does not poll", async () => {
+	vi.useFakeTimers();
+	const interval = vi.spyOn(globalThis, "setInterval");
+	const response = await request("/events");
+	const reader = response.body!.getReader();
+
+	try {
+		await reader.read();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(interval).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(1);
+		await vi.advanceTimersByTimeAsync(59_000);
+		expect(vi.getTimerCount()).toBe(1);
+	} finally {
+		await reader.cancel();
+		await vi.advanceTimersByTimeAsync(0);
+		interval.mockRestore();
+		vi.useRealTimers();
+	}
+});
+
+test.each(["request abort", "reader cancel", "expiry"] as const)(
+	"SSE %s releases listeners and timers at every wait boundary",
+	async (ending) => {
+		vi.useFakeTimers();
+		const originalListen = fanout.addDiscoveryListener;
+		const removals: ReturnType<typeof vi.fn>[] = [];
+
+		const listen = vi.spyOn(fanout, "addDiscoveryListener").mockImplementation((listener) => {
+			const remove = vi.fn(originalListen(listener));
+			removals.push(remove);
+
+			return remove;
+		});
+
+		const authorize = vi.spyOn(discoveryList, "authorizedDiscoveryChats");
+
+		try {
+			for (const boundary of ["idle", "batch timer", "authorization", "backpressure"] as const) {
+				const gate = Promise.withResolvers<Set<string>>();
+				authorize.mockReset().mockImplementation(async (_profile, hints) => new Set(hints));
+
+				if (boundary === "authorization") authorize.mockImplementation(() => gate.promise);
+				const lifetime = new AbortController();
+				const response = await request("/events", acting, "chats:list", { signal: lifetime.signal });
+				const reader = response.body!.getReader();
+				await reader.read();
+				await vi.advanceTimersByTimeAsync(0);
+
+				try {
+					if (boundary !== "idle") {
+						const count = boundary === "backpressure" ? 20 : 1;
+
+						for (let i = 0; i < count; i++)
+							publishDiscoveryInvalidation({ profileId: acting, chatId: crypto.randomUUID() });
+					}
+
+					if (boundary === "authorization" || boundary === "backpressure") {
+						await vi.advanceTimersByTimeAsync(100);
+						expect(authorize).toHaveBeenCalledTimes(1);
+					}
+
+					if (boundary === "backpressure") {
+						for (let i = 0; i < 1000; i++)
+							publishDiscoveryInvalidation({ profileId: acting, chatId: crypto.randomUUID() });
+						await vi.advanceTimersByTimeAsync(1000);
+						expect(authorize).toHaveBeenCalledTimes(1);
+						expect(vi.getTimerCount()).toBe(1);
+					}
+
+					if (ending === "request abort") lifetime.abort();
+					else if (ending === "reader cancel") await reader.cancel();
+					else await vi.advanceTimersByTimeAsync(60_000);
+					await vi.advanceTimersByTimeAsync(0);
+					expect(removals.at(-1)).toHaveBeenCalledTimes(1);
+					expect(vi.getTimerCount()).toBe(0);
+					// Expiry and abort may leave already queued frames for the reader to drain.
+					let remaining = 0;
+
+					while (!(await reader.read()).done) remaining++;
+					expect(remaining).toBeLessThanOrEqual(2);
+					const callsAtClose = authorize.mock.calls.length;
+					gate.resolve(new Set([ids[0]!]));
+					publishDiscoveryInvalidation({ profileId: acting, chatId: ids[0] });
+					await vi.advanceTimersByTimeAsync(1000);
+					expect(authorize).toHaveBeenCalledTimes(callsAtClose);
+					expect(removals.at(-1)).toHaveBeenCalledTimes(1);
+					expect(vi.getTimerCount()).toBe(0);
+				} finally {
+					lifetime.abort();
+					gate.resolve(new Set());
+					await reader.cancel();
+					await vi.advanceTimersByTimeAsync(0);
+				}
+			}
+		} finally {
+			authorize.mockRestore();
+			listen.mockRestore();
+			vi.useRealTimers();
+		}
+	},
+);
+
+test("128 idle SSE connections do no recurring timer work before expiry", async () => {
+	vi.useFakeTimers();
+	const schedule = vi.spyOn(globalThis, "setTimeout");
+	const lifetimes = Array.from({ length: 128 }, () => new AbortController());
+	const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+
+	try {
+		for (const lifetime of lifetimes) {
+			const response = await request("/events", acting, "chats:list", { signal: lifetime.signal });
+			const reader = response.body!.getReader();
+			readers.push(reader);
+			await reader.read();
+		}
+
+		await vi.advanceTimersByTimeAsync(0);
+		expect(schedule).toHaveBeenCalledTimes(128);
+		expect(schedule.mock.calls.every(([, delay]) => delay === 60_000)).toBe(true);
+		await vi.advanceTimersByTimeAsync(59_000);
+		expect(schedule).toHaveBeenCalledTimes(128);
+		expect(vi.getTimerCount()).toBe(128);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(schedule).toHaveBeenCalledTimes(128);
+
+		for (const reader of readers) expect((await reader.read()).done).toBe(true);
+	} finally {
+		for (const lifetime of lifetimes) lifetime.abort();
+
+		for (const reader of readers) await reader.cancel();
+		await vi.advanceTimersByTimeAsync(0);
+		schedule.mockRestore();
+		vi.useRealTimers();
+	}
+});
+
+test("an already aborted request does not subscribe or emit readiness", async () => {
+	vi.useFakeTimers();
+	const listen = vi.spyOn(fanout, "addDiscoveryListener");
+
+	try {
+		const response = await request("/events", acting, "chats:list", { signal: AbortSignal.abort() });
+		expect(await response.text()).toBe("");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(listen).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		listen.mockRestore();
+		vi.useRealTimers();
 	}
 });

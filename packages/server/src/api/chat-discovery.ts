@@ -2,10 +2,12 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability } from "@server/features/auth";
 import { authorizedDiscoveryChats, listDiscoveryChats } from "@server/features/chat-discovery/list";
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
-import { DiscoveryStream } from "@server/features/chat-discovery/stream";
+import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalError } from "@server/features/chat/directional-store";
+import { logger, serializeError } from "@server/infra/logger";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
 export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -42,13 +44,50 @@ export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 	.get("/events", (c) => {
 		const profileId = c.get("agent").id;
-		const stream = new DiscoveryStream(profileId, (ids) => authorizedDiscoveryChats(profileId, ids));
 
-		return new Response(stream.open(c.req.raw.signal), {
-			headers: {
-				"content-type": "text/event-stream; charset=utf-8",
-				"cache-control": "no-cache, no-transform",
-				connection: "keep-alive",
-			},
+		const headers = {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "no-cache, no-transform",
+		};
+
+		// Hono dispatches HEAD through GET, then discards the body without canceling it.
+		if (c.req.method === "HEAD") return c.body(null, 200, headers);
+
+		const response = streamSSE(c, async (stream) => {
+			const lifetime = new AbortController();
+
+			const abort = () => {
+				lifetime.abort();
+				stream.abort();
+			};
+
+			const expiry = setTimeout(abort, 60_000);
+			const requestSignal = c.req.raw.signal;
+			stream.onAbort(abort);
+			requestSignal.addEventListener("abort", abort, { once: true });
+
+			if (requestSignal.aborted) abort();
+
+			try {
+				for await (const event of discoveryEvents(
+					profileId,
+					(ids) => authorizedDiscoveryChats(profileId, ids),
+					lifetime.signal,
+				)) {
+					if (lifetime.signal.aborted) break;
+					await stream.writeSSE({ event: event.type, data: JSON.stringify(event) });
+				}
+			} catch (error) {
+				if (!lifetime.signal.aborted)
+					logger.warn("chat discovery stream failed", { profileId, ...serializeError(error) });
+			} finally {
+				lifetime.abort();
+				clearTimeout(expiry);
+				requestSignal.removeEventListener("abort", abort);
+			}
 		});
+
+		for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+
+		return response;
 	});

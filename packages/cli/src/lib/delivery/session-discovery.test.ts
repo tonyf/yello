@@ -362,6 +362,34 @@ test("A03 a known send starts while background inspections remain blocked", asyn
 	}
 });
 
+test("activity hints promote a queued read past 1,000 idle chats without duplicating it", async () => {
+	const f = fixture();
+
+	for (let i = 0; i < 1000; i++) f.add();
+	await f.start();
+
+	for (let i = 0; i < 1000 && f.claims.length < f.chats.length; i++) await f.clock.flush();
+	await f.clock.flush();
+	expect(f.claims).toHaveLength(1000);
+	expect(f.manager.status()).toMatchObject({ readConnections: 8, readQueue: 992 });
+	const target = f.chats.at(-1)!;
+	f.message(target, "hinted message");
+
+	for (let i = 0; i < 100; i++) {
+		f.hint(target.id);
+		f.hint(f.chats[0]!.id);
+	}
+
+	expect(f.manager.status()).toMatchObject({ readConnections: 8, readQueue: 992 });
+	await f.clock.advance(f.reads[0]!.time + 5000 - f.clock.now());
+	expect(f.reads[8]?.chat).toBe(target.id);
+	expect(f.reads.filter((read) => read.chat === target.id)).toHaveLength(1);
+	expect(f.stats().activeReads).toBeLessThanOrEqual(8);
+	await f.clock.advance(1000);
+	expect(f.submissions.some((input) => input.kind === "message" && input.chatId === target.id)).toBe(true);
+	expect(f.claims).toHaveLength(1000);
+});
+
 test.each(["unavailable", "request_timeout"])("A07 first %s retries on its own deadline", async (code) => {
 	const f = fixture();
 	const chat = f.add();

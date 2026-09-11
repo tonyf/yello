@@ -186,6 +186,7 @@ export class SessionDeliveryManager {
 		for (const child of this.children.values()) {
 			if (!seen.has(child.id)) this.revalidate(child);
 			this.applyEligibility(child);
+
 			if (!child.coordinator) this.scheduleChild(child);
 		}
 
@@ -242,7 +243,7 @@ export class SessionDeliveryManager {
 			return;
 		}
 
-		if (child.eligible(this.preference)) this.scheduleChild(child);
+		if (child.eligible(this.preference)) this.scheduleChild(child, true);
 	}
 
 	private async loop() {
@@ -370,6 +371,7 @@ export class SessionDeliveryManager {
 	}
 
 	private notice(key: string, code: string, chatId?: string) {
+		if (!this.nativeReady) return;
 		const previous = this.notices.get(key);
 
 		if (previous?.code === code && this.clock.now() < previous.retryAt) return;
@@ -429,10 +431,10 @@ export class SessionDeliveryManager {
 			.catch((error) => this.checkFatal(error));
 	}
 
-	private scheduleChild(child: SessionChild) {
+	private scheduleChild(child: SessionChild, priority = false) {
 		if (!this.nativeReady || !child.automatic("initialize", this.preference, this.clock.now()).allowed) return;
 
-		if (child.coordinator) this.scheduleRead(child);
+		if (child.coordinator) this.scheduleRead(child, priority);
 		else this.queueInitialization(child);
 	}
 
@@ -588,10 +590,14 @@ export class SessionDeliveryManager {
 	private readAllowed(child: SessionChild) {
 		return child.automatic("read", this.preference, this.clock.now(), this.capacity.wait(child.instance)).allowed;
 	}
-	private scheduleRead(child: SessionChild) {
-		if (!this.readAllowed(child) || this.reads.has(child.instance)) return;
+	private scheduleRead(child: SessionChild, priority = false) {
+		if (!this.readAllowed(child)) return;
+
+		if (priority) this.reads.promote(child.instance);
+
+		if (this.reads.has(child.instance)) return;
 		void this.reads
-			.schedule(child.instance, () => this.readSlice(child))
+			.schedule(child.instance, () => this.readSlice(child), priority)
 			.catch((error) => this.childFailure(child, error, "read"));
 	}
 

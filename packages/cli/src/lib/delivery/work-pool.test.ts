@@ -83,3 +83,83 @@ test("T16 canceled queued work reports cancellation instead of a successful init
 	await pool.close();
 	expect(pool.size).toBe(0);
 });
+
+test("promotion preserves completion identity and serves hints in their arrival order", async () => {
+	const pool = new WorkPool(1),
+		gate = Promise.withResolvers<void>();
+	const first = pool.schedule("active", () => gate.promise);
+	const calls: string[] = [];
+	const older = pool.schedule("older-sweep", async () => {
+		calls.push("older-sweep");
+	});
+	const hinted = pool.schedule("first-hint", async () => {
+		calls.push("first-hint");
+	});
+	const ordinary = pool.schedule("ordinary", async () => {
+		calls.push("ordinary");
+	});
+	pool.promote("first-hint");
+	pool.promote("older-sweep");
+
+	for (let i = 0; i < 100; i++) pool.promote("first-hint");
+	pool.promote("active");
+	expect(
+		pool.schedule("first-hint", async () => {
+			throw new Error("Duplicate");
+		}),
+	).toBe(hinted);
+	expect(pool.size).toBe(4);
+	gate.resolve();
+	await Promise.all([first, older, hinted, ordinary]);
+	expect(calls).toEqual(["first-hint", "older-sweep", "ordinary"]);
+	await pool.close();
+});
+
+test("urgent work cannot starve sweep work and canceled urgent work never starts", async () => {
+	const pool = new WorkPool(1),
+		gate = Promise.withResolvers<void>();
+	const pending = [pool.schedule("active", () => gate.promise)];
+	const calls: string[] = [];
+
+	for (let i = 0; i < 2; i++)
+		pending.push(
+			pool.schedule(`sweep-${i}`, async () => {
+				calls.push(`sweep-${i}`);
+			}),
+		);
+
+	for (let i = 0; i < 10; i++)
+		pending.push(
+			pool.schedule(
+				`hint-${i}`,
+				async () => {
+					calls.push(`hint-${i}`);
+				},
+				true,
+			),
+		);
+	const canceled = pool.schedule(
+		"canceled",
+		async () => {
+			throw new Error("Canceled work ran");
+		},
+		true,
+	);
+	pool.cancel("canceled");
+	expect(await canceled).toEqual({ kind: "cancelled-before-start" });
+	gate.resolve();
+	await Promise.all(pending);
+	expect(calls.slice(0, 8)).toEqual([
+		"hint-0",
+		"hint-1",
+		"hint-2",
+		"sweep-0",
+		"hint-3",
+		"hint-4",
+		"hint-5",
+		"sweep-1",
+	]);
+	expect(calls).toHaveLength(12);
+	await pool.close();
+	expect(pool.size).toBe(0);
+});

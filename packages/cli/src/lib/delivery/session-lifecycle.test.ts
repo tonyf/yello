@@ -1,6 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { CliError } from "@/lib/json-output";
+import { CodexThreadNotListed } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
+import { ChatDiscovery } from "./discovery";
 import { DeliveryFailure } from "./errors";
 import { sessionFixture } from "./fixtures/session-fixture";
 
@@ -21,6 +23,46 @@ function fixture(options: Parameters<typeof sessionFixture>[0] = {}) {
 
 	return f;
 }
+
+test.each(["connection", "adapter"])("discovery upgrade notices wait for %s readiness", async (gate) => {
+	let connected = gate !== "connection",
+		ready = gate !== "adapter",
+		attempts = 0;
+	const f = fixture({ connectionReady: () => connected, discovery: (options) => new ChatDiscovery(options) });
+	f.api.discoveryPage = async () => {
+		throw new CliError("Older server", "http_404", 404);
+	};
+
+	f.api.discoveryEvents = async function* () {
+		yield await Promise.reject(new CliError("Older server", "http_404", 404));
+	};
+
+	const submit = f.adapter.submit;
+	f.adapter.ready = async () => ready;
+	f.adapter.submit = async (...args) => {
+		attempts++;
+
+		if (!connected || !ready) throw new CodexThreadNotListed();
+
+		return submit(...args);
+	};
+
+	await f.start();
+	await f.clock.advance(10000);
+	expect(attempts).toBe(0);
+	expect(f.fatal).toEqual([]);
+	expect(f.manager.status()).toMatchObject({ connection: "pending", discovery: { state: "server_upgrade_required" } });
+	connected = ready = true;
+	await f.clock.advance(2000);
+	expect(f.submissions).toHaveLength(1);
+	expect(f.submissions[0]).toMatchObject({
+		kind: "notice",
+		content: expect.stringContaining("server_upgrade_required"),
+	});
+	await f.clock.advance(30000);
+	expect(attempts).toBe(1);
+	expect(f.fatal).toEqual([]);
+});
 
 test.each([100, 30000])(
 	"T11 capacity waiting performs zero further reads across hints and %s ms sweeps",

@@ -1,17 +1,19 @@
 export type QueueOutcome = { kind: "completed" } | { kind: "cancelled-before-start" };
 
 type Work = {
+	priority: boolean;
 	run(): Promise<void>;
 	promise: Promise<QueueOutcome>;
 	resolve(value: QueueOutcome): void;
 	reject(error: unknown): void;
 };
 
-/** FIFO work with one queued/running item per key. Callers retain ownership of cancellation. */
+/** Coalesced work with FIFO service in each priority class. Callers own cancellation. */
 export class WorkPool {
 	private readonly work = new Map<string, Work>();
 	private readonly queued = new Map<string, Work>();
 	private readonly active = new Set<string>();
+	private readonly order = new PriorityOrder();
 	private closed = false;
 	constructor(private readonly concurrency: number) {
 		if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("invalid_concurrency");
@@ -29,14 +31,23 @@ export class WorkPool {
 		return this.work.has(key);
 	}
 
-	schedule(key: string, run: () => Promise<void>) {
+	promote(key: string) {
+		const work = this.queued.get(key);
+
+		if (!work || work.priority) return;
+		work.priority = true;
+		this.queued.delete(key);
+		this.queued.set(key, work);
+	}
+
+	schedule(key: string, run: () => Promise<void>, priority = false) {
 		const existing = this.work.get(key);
 
 		if (existing) return existing.promise;
 
 		if (this.closed) return Promise.reject(new Error("pool_closed"));
 		const result = Promise.withResolvers<QueueOutcome>();
-		const work = { run, ...result };
+		const work = { run, priority, ...result };
 		this.work.set(key, work);
 		this.queued.set(key, work);
 		this.drain();
@@ -55,7 +66,7 @@ export class WorkPool {
 
 	private drain() {
 		while (!this.closed && this.active.size < this.concurrency && this.queued.size) {
-			const next = this.queued.entries().next().value;
+			const next = this.order.next(this.queued, ([, work]) => work.priority);
 
 			if (!next) return;
 			const [key, work] = next;
@@ -87,5 +98,32 @@ export class WorkPool {
 
 		for (const key of this.queued.keys()) this.cancel(key);
 		await Promise.allSettled([...this.work.values()].map((work) => work.promise));
+	}
+}
+
+/** Prefer three urgent tasks, then one ordinary task; each class retains FIFO order. */
+export class PriorityOrder {
+	private streak = 0;
+	next<T>(entries: Iterable<T>, priority: (entry: T) => boolean, eligible: (entry: T) => boolean = () => true) {
+		let urgent: T | undefined, ordinary: T | undefined;
+
+		for (const entry of entries) {
+			if (!eligible(entry)) continue;
+
+			if (priority(entry)) urgent ??= entry;
+			else ordinary ??= entry;
+
+			if (urgent !== undefined && ordinary !== undefined) break;
+		}
+
+		if (urgent !== undefined && (ordinary === undefined || this.streak < 3)) {
+			this.streak++;
+
+			return urgent;
+		}
+
+		if (ordinary !== undefined) this.streak = 0;
+
+		return ordinary;
 	}
 }

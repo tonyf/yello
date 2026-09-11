@@ -1,5 +1,5 @@
 import type { LifecycleClock } from "./lifecycle-types";
-import type { QueueOutcome } from "./work-pool";
+import { PriorityOrder, type QueueOutcome } from "./work-pool";
 
 export type AdmissionLane = "foreground" | "membership" | "background";
 
@@ -23,7 +23,7 @@ export class ControlAdmission {
 	private readonly active = { foreground: 0, membership: 0, background: 0 };
 	private waking = false;
 	private closed = false;
-	private retainedStreak = 0;
+	private readonly membershipOrder = new PriorityOrder();
 	constructor(private readonly clock: LifecycleClock) {}
 	has(key: string) {
 		return this.intents.has(key);
@@ -84,34 +84,14 @@ export class ControlAdmission {
 		});
 	}
 	private next(lane: AdmissionLane) {
-		let retained: [string, Intent] | undefined;
-		let metadata: [string, Intent] | undefined;
+		if (lane === "membership")
+			return this.membershipOrder.next(
+				this.intents,
+				([, intent]) => !!intent.retained?.(),
+				([, intent]) => !intent.active && intent.lane === lane,
+			);
 
-		for (const entry of this.intents) {
-			const intent = entry[1];
-
-			if (intent.active || intent.lane !== lane) continue;
-
-			if (lane !== "membership") return entry;
-
-			if (intent.retained?.()) retained ??= entry;
-			else metadata ??= entry;
-
-			if (retained && metadata) break;
-		}
-
-		return this.chooseMembership(retained, metadata);
-	}
-	private chooseMembership(retained?: [string, Intent], metadata?: [string, Intent]) {
-		if (retained && (!metadata || this.retainedStreak < 3)) {
-			this.retainedStreak++;
-
-			return retained;
-		}
-
-		if (metadata) this.retainedStreak = 0;
-
-		return metadata;
+		for (const entry of this.intents) if (!entry[1].active && entry[1].lane === lane) return entry;
 	}
 	private drain() {
 		for (const lane of ["foreground", "membership", "background"] as const) {

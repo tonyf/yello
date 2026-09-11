@@ -57,6 +57,7 @@ function isSessionFailure(error: unknown, code: string, status?: number) {
 	return (
 		(error instanceof DeliveryFailure && error.disposition === "stop") ||
 		status === 401 ||
+		(status === 403 && code === "http_403") ||
 		["auth_expired", "assignment_changed", "delivery_identity_mismatch", "native_binding_mismatch"].includes(code)
 	);
 }

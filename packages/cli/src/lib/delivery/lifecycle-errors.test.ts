@@ -4,7 +4,7 @@ import { classifyLifecycleFailure, DeliveryFailure } from "./errors";
 
 test("uncertain mutations never acquire a timer retry from their transport status", () => {
 	for (const code of ["delivery_outcome_unknown", "fence_installation_requires_inspection"])
-		for (const status of [undefined, 408, 429, 500, 503]) {
+		for (const status of [undefined, 403, 408, 429, 500, 503]) {
 			const fault = classifyLifecycleFailure(new CliError("Unknown", code, status), "send", 0);
 			expect(fault).toMatchObject({ disposition: "review", evidence: "may-have-committed" });
 			expect(fault.retryAt).toBeUndefined();
@@ -27,6 +27,22 @@ test("typed chat loss is local; generic missing endpoints and identity loss have
 	expect(
 		classifyLifecycleFailure(new DeliveryFailure("Bad native protocol", "unsupported", "stop"), "present", 0),
 	).toMatchObject({ scope: "session", disposition: "stop" });
+});
+
+test("capability denials stop every delivery operation while typed chat denials stay local", () => {
+	for (const operation of ["initialize", "check", "read", "present", "send", "ack"] as const) {
+		expect(
+			classifyLifecycleFailure(new CliError("Requires capability chats:send", "http_403", 403), operation, 0),
+		).toEqual({ code: "http_403", scope: "session", disposition: "stop", evidence: "definite-rejection" });
+
+		for (const code of ["forbidden", "chat_access_denied"])
+			expect(classifyLifecycleFailure(new CliError("Chat access removed", code, 403), operation, 0)).toEqual({
+				code,
+				scope: "chat",
+				disposition: "retire",
+				evidence: "definite-rejection",
+			});
+	}
 });
 
 test.each([

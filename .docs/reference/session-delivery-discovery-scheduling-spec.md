@@ -47,6 +47,8 @@ The refactor preserves one native adapter per context, one manager per verified 
 
 A 403 from either discovery endpoint stops the session through the manager's existing failure path. These endpoints require the acting profile's `chats:list` capability. Typed access loss during an operation on one chat retains its chat-level disposition.
 
+The same session failure path handles generic `http_403` capability denials from per-chat delivery routes, including revoked `chats:read` or `chats:send` grants. Typed chat denials remain local, and uncertainty codes retain their existing reviewed-recovery requirements.
+
 The manager applies a snapshot synchronously:
 
 1. Verify the current session binding and snapshot identity.

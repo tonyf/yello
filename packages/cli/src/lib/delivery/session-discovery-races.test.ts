@@ -30,6 +30,57 @@ afterEach(async () => {
 	}
 });
 
+test.each(["claim", "membership"])(
+	"a capability denial during %s stops all children without retries",
+	async (boundary) => {
+		const f = fixture();
+		const retained = f.add("held receipt");
+		f.add();
+		await f.start();
+		expect(f.stats().activeReads).toBe(1);
+		expect(f.submissions).toHaveLength(1);
+
+		const failure = new CliError(
+			`Requires capability chats:${boundary === "claim" ? "send" : "read"}`,
+			"http_403",
+			403,
+		);
+
+		let rejected = 0;
+
+		if (boundary === "claim") {
+			f.api.claimWriter = async () => {
+				rejected++;
+				throw failure;
+			};
+
+			f.add();
+			f.snapshot();
+		} else {
+			const inspect = f.api.inspectDelivery;
+			f.api.inspectDelivery = async (id) => {
+				if (id !== retained.id) return inspect(id);
+				rejected++;
+				throw failure;
+			};
+
+			f.snapshot(f.chats.filter((chat) => chat.id !== retained.id));
+		}
+
+		await f.clock.advance(100);
+		expect(f.fatal).toEqual([failure]);
+		expect(f.stats().activeReads).toBe(0);
+		expect(() => f.manager.status()).toThrow();
+		await f.clock.advance(10000);
+		expect(rejected).toBe(1);
+		expect(f.fatal).toEqual([failure]);
+		expect(f.claims).toHaveLength(2);
+		expect(f.writes).toHaveLength(0);
+		expect(f.clock.pending).toBe(0);
+		await expect(f.manager.send(retained.id, "closed", crypto.randomUUID())).rejects.toThrow();
+	},
+);
+
 test("A12 discovery racing a provisional lookup reuses the installed child and writer", async () => {
 	const f = fixture();
 	await f.start();

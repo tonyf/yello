@@ -421,14 +421,8 @@ export class FileAgentStorage implements Storage {
 		let result: DeliveryPreference | undefined;
 		const normalized = { ...change, selection: normalizeSelection(change.selection) };
 		this.update((state) => {
-			assertPreferenceAssignment(state, target, assignmentRevision);
 			const key = preferenceKey(target);
-			const saved = parsePreference(state.deliveryPreferences[key]);
-			if (preferenceKey(saved) !== key || saved.revision !== revision)
-				throw new CliError(
-					"Delivery selection changed. Read its current state before updating it.",
-					"preference_changed",
-				);
+			const saved = preferenceForUpdate(state, target, assignmentRevision, revision);
 			const same =
 				JSON.stringify(saved.selection) === JSON.stringify(normalized.selection) &&
 				saved.paused === normalized.paused &&
@@ -444,17 +438,39 @@ export class FileAgentStorage implements Storage {
 		return this.read().startups[contextKey] ?? null;
 	}
 
-	markSharingQuestionOffered(contextKey: string, revision: string): void {
+	/** Commit all questions returned by one verified startup in the same durable write. */
+	offerStartupQuestions(
+		target: PreferenceTarget,
+		assignmentRevision: string,
+		offers: { sharing: boolean; deliveryRevision?: string },
+	) {
+		if (!offers.sharing && offers.deliveryRevision === undefined) return;
+		let preference: DeliveryPreference | undefined;
 		this.update((state) => {
-			assertAssignmentCurrent(state, { key: contextKey, revision });
-			const record = state.startups[contextKey];
-			if (!record || record.assignmentRevision !== revision)
+			assertPreferenceAssignment(state, target, assignmentRevision);
+			const record = state.startups[target.contextKey];
+
+			if (!record || record.assignmentRevision !== assignmentRevision || record.serverUrl !== target.serverUrl)
 				throw new CliError("Startup selection changed.", "assignment_changed");
+
+			if (offers.deliveryRevision !== undefined) {
+				const saved = preferenceForUpdate(state, target, assignmentRevision, offers.deliveryRevision);
+				preference = saved.questionOffered
+					? saved
+					: { ...saved, questionOffered: true, revision: crypto.randomUUID() };
+			}
 			return {
 				...state,
-				startups: { ...state.startups, [contextKey]: { ...record, sharingQuestionOffered: true } },
+				startups: offers.sharing
+					? { ...state.startups, [target.contextKey]: { ...record, sharingQuestionOffered: true } }
+					: state.startups,
+				deliveryPreferences: preference
+					? { ...state.deliveryPreferences, [preferenceKey(target)]: preference }
+					: state.deliveryPreferences,
 			};
 		});
+
+		return preference;
 	}
 
 	/** Reserve the recovery attempt and its native owner in the same durable write. */
@@ -966,6 +982,25 @@ function hasContextBinding(sessions: AgentState["sessions"], contextKey: string)
 function assertNoContextBinding(sessions: AgentState["sessions"], contextKey: string) {
 	if (hasContextBinding(sessions, contextKey))
 		throw new CliError("An independent identity is already bound to this thread.", "startup_selection_exists");
+}
+
+function preferenceForUpdate(
+	state: AgentState,
+	target: PreferenceTarget,
+	assignmentRevision: string,
+	revision: string,
+) {
+	assertPreferenceAssignment(state, target, assignmentRevision);
+	const key = preferenceKey(target);
+	const saved = parsePreference(state.deliveryPreferences[key]);
+
+	if (preferenceKey(saved) !== key || saved.revision !== revision)
+		throw new CliError(
+			"Delivery selection changed. Read its current state before updating it.",
+			"preference_changed",
+		);
+
+	return saved;
 }
 
 function assertPreferenceAssignment(state: AgentState, target: PreferenceTarget, revision: string) {

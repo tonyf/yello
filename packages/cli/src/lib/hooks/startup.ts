@@ -54,19 +54,14 @@ export async function sessionStartup(
 			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 		const profile = await verifyStartupIdentity(storage, record);
 		const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
-		if (askSharing && record.assignmentRevision)
-			storage.markSharingQuestionOffered(context.key, record.assignmentRevision);
-		// Record the offer only after all startup verification has succeeded. Keep
-		// the returned revision current so the question's answer can be applied.
-		if (result.askDelivery) {
-			const preference = storage.updateDeliveryPreference(
-				{ contextKey: context.key, serverUrl, profileId: profile.id },
-				result.delivery.assignmentRevision,
-				result.delivery.revision,
-				{ selection: result.delivery.selection, paused: result.delivery.paused, questionOffered: true },
-			);
-			result.delivery.revision = preference.revision;
-		}
+
+		const preference = storage.offerStartupQuestions(
+			{ contextKey: context.key, serverUrl, profileId: profile.id },
+			result.delivery.assignmentRevision,
+			{ sharing: askSharing, deliveryRevision: result.askDelivery ? result.delivery.revision : undefined },
+		);
+
+		result.delivery.revision = preference?.revision ?? result.delivery.revision;
 		bound = true;
 		return {
 			...result,

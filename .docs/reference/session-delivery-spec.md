@@ -151,6 +151,8 @@ Apply the full selected set atomically. An unresolved, self, or unauthorized pee
 
 Record that the question was offered. Dismissal or an unavailable question UI leaves delivery unconfigured; **Not now** also saves a paused state. Resume and compaction do not repeat the question. An explicit `delivery listen` request can reopen configuration. A pending answer carries the assignment and preference revisions; discard it if either has changed.
 
+If startup also offers a folder-sharing question, save both offer flags in one atomic credential-store update after verification. A revision conflict or failed write must not suppress a question that startup never returned. Keep the committed preference revision in the returned answer instructions.
+
 Changing from `all` to `peers`, replacing a peer set, pausing, or resuming is an explicit preference update. Subscription selection is independent of sharing questions, so neither answer supplies consent for the other.
 
 ## Chat discovery

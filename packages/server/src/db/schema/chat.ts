@@ -21,6 +21,8 @@ export const chat = pgTable(
 		uniqueIndex("chat_agent_pair_uidx").on(table.agentAId, table.agentBId),
 		index("chat_agentAId_idx").on(table.agentAId),
 		index("chat_agentBId_idx").on(table.agentBId),
+		index("chat_agentAId_createdAt_id_idx").on(table.agentAId, table.createdAt, table.id),
+		index("chat_agentBId_createdAt_id_idx").on(table.agentBId, table.createdAt, table.id),
 		check("chat_sorted_pair_check", sql`${table.agentAId} < ${table.agentBId}`),
 	],
 );

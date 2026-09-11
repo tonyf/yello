@@ -59,6 +59,8 @@ Registration of metadata is O(number of rows). It may retain one lightweight chi
 
 Incomplete or failed traversals preserve the prior registry. They neither establish omission nor reset a child's retry deadline. Existing discovery pagination and approximately 30-second reconciliation with jitter remain unchanged. Each issued continuation has a fresh ten-minute expiry while retaining the original signed upper bound and acting profile. A traversal may therefore last more than ten minutes when each next page arrives within its own continuation lifetime; an expired continuation is still rejected.
 
+Each page combines two ordered participant scans, backed by `(agentAId, createdAt, id)` and `(agentBId, createdAt, id)` indexes. Both scans apply the cursor bounds and stop after at most `limit + 1` rows before their results are combined. The sorted participant constraint makes the branches disjoint. Ordering and comparisons use PostgreSQL timestamps and UUIDs; timestamp formatting happens only after ordering so traversal keys retain microseconds. Apply migration `20260911175120_discovery_participant_order` before relying on these query bounds.
+
 ### Fresh authority before effects
 
 A dormant child created from a snapshot has metadata, not inspected writer authority. Before a claim, initialization obtains a fresh `inspectDelivery` result and validates its chat and participant directions against the binding and child metadata. The existing reviewed-owner/tail checks still apply. Fresh metadata never authorizes automatic takeover of an existing writer.

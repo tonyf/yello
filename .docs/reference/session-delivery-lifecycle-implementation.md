@@ -2,6 +2,8 @@
 
 Status: implemented in the development branch at `861bb5f1`, 2026-09-10. This is the code-level companion to the [lifecycle coordination specification](session-delivery-lifecycle-spec.md). The implementation map below describes production code. The later TypeScript examples preserve the design blueprint: they illustrate contracts rather than duplicate the final classes. See [validation](session-delivery-validation.md) for results and limits.
 
+The September 11 [discovery and scheduling refinement](session-delivery-discovery-scheduling-spec.md) adds metadata-first children, reserved control lanes, and automatic initial-inspection retries. The file map includes that refinement; the original design examples remain historical.
+
 ## Implemented file map
 
 Paths are relative to `packages/cli/src/lib/`.
@@ -13,8 +15,9 @@ Paths are relative to `packages/cli/src/lib/`.
 | `hooks/connector-delivery.ts` | Routes through the active state, compares the complete binding, and prepares/disposes manager and authentication resources. The old manager, generation, initialization, failure, and legacy flags are gone. |
 | `delivery/chat-lifecycle.ts` | `ChatLifecycle` owns phase, coordinator scope, per-operation failures, recovery admission, pre-claim restoration, and retirement. `session-child.ts` extends it with chat metadata and shared scheduling/status decisions. |
 | `delivery/lifecycle-types.ts`, `errors.ts` | The injected monotonic clock, command admission/drain ledger, and typed failure classifier distinguish retry, review, retirement, session stop, and rejected operations. Protocol uncertainty takes precedence over HTTP retry status. |
-| `delivery/session-scheduler.ts`, `work-pool.ts` | `CapacityLedger` reserves bytes for FIFO waiters before another read; `WorkPool` bounds initialization, reads, and native input. Queued cancellation reports `cancelled-before-start`. |
-| `delivery/session-manager.ts` | Runs effects through those owners. Fresh access checks precede new child instances; recovery drains admitted work before inspection; retirement cancels queued work and releases accounting after admitted mutations settle. |
+| `delivery/session-scheduler.ts`, `work-pool.ts` | `CapacityLedger` reserves bytes for FIFO waiters before another read; `WorkPool` bounds reads and native input. Queued cancellation reports `cancelled-before-start`. |
+| `delivery/control-admission.ts`, `command-budget.ts` | Deduplicate ready intents across reserved foreground, membership, and background lanes; track each command waiter's cancellation and finite budget independently of shared work. |
+| `delivery/session-manager.ts` | Applies authorized metadata directly, admits effects through those owners, and wakes child retries. Fresh access checks precede writer effects; traversal and lookup identities prevent stale recreation. Recovery drains admitted work before inspection; retirement cancels queued work and releases accounting after admitted mutations settle. |
 | `delivery/coordinator.ts`, `initialize.ts` | Preserve protocol authority and receipts. `advanceTime` explicitly seals batches, buffer deltas update capacity once, and the pre-claim callback marks the replacement boundary. |
 | `delivery/discovery.ts` | Keeps snapshot and feed failures independent and prevents resync hints from bypassing a failed traversal's retry deadline. |
 

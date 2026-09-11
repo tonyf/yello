@@ -6,6 +6,8 @@ This specification refines the lifecycle, scheduling, recovery, and validation r
 
 Implementation companion: [TypeScript interfaces and representative control flow](session-delivery-lifecycle-implementation.md) records the implemented file map and the design examples for state/event/effect unions, the controller boundary, binding replacement, recovery, command admission, and capacity interfaces.
 
+Implemented follow-up: the [discovery and scheduling specification](session-delivery-discovery-scheduling-spec.md) refines metadata admission, initial inspection retries, reserved control capacity, and deletion invalidation. Its September 11 implementation supersedes the original T14 metadata-publication rule and partitions the four control slots as described below.
+
 ## Outcome and scope
 
 Every session and chat transition has one owner. Command admission, background scheduling, resource cleanup, and status derive from the same state. Asynchronous completions cannot reactivate an obsolete binding, bypass a recovery gate, or recreate a removed child.
@@ -167,11 +169,11 @@ Retirement closes admission, invalidates the child instance, cancels its queued 
 
 Keep only the private handles needed to finish cleanup of admitted operations. Release buffered content after it is no longer needed by those operations. Retirement must not advance a receipt watermark or claim that a dispatched append was canceled on the server.
 
-An older snapshot, hint, read, inspection, or initialization completion cannot resurrect that instance. Rediscovery of the same ID after confirmed removal requires fresh authoritative access validation before publishing a new instance. Bounded negative caches may suppress repeated absent IDs, but correctness cannot depend on retaining tombstones forever. A newly created chat for the same peer has a new chat ID and follows normal initialization and saved peer selection.
+An older snapshot, hint, read, inspection, or initialization completion cannot resurrect that instance. A traversal begun after confirmed removal may publish a new dormant metadata instance for the same ID. Fresh authoritative access validation must precede its coordinator installation, claim, or delivery. Bounded negative caches may suppress repeated absent IDs, but correctness cannot depend on retaining tombstones forever. A newly created chat for the same peer has a new chat ID and follows normal initialization and saved peer selection.
 
 ## Scheduler and capacity contract
 
-Keep the existing defaults: four concurrent initializations, eight read slices of at most five seconds, one native submission, an 8 MiB incoming content budget, and bounded/coalesced discovery hints. Preserve batch bounds and the existing 15-second native attempt deadline, 120-second presentation interval, and three automatic attempts per in-memory batch.
+Keep four total control slots, partitioned into one foreground, one membership, and two background slots by the discovery specification. Other defaults remain eight read slices of at most five seconds, one native submission, an 8 MiB incoming content budget, and bounded/coalesced discovery hints. Preserve batch bounds and the existing 15-second native attempt deadline, 120-second presentation interval, and three automatic attempts per in-memory batch.
 
 The scheduler accepts typed work requests and derives admission from lifecycle state. It does not decide lifecycle transitions by polling mutable coordinator fields. Eligible chats receive FIFO service with at most one queued item per instance and work class. A delayed ACK never holds a read/native slot or another chat's operation gate.
 
@@ -255,7 +257,7 @@ Generate bounded event sequences with fixed seeds and explore targeted completio
 | T11 | Global budget rejects a record; repeat hints and advance through many sweep intervals without ACK | Exactly zero further directional reads for that blocked child; unchanged positions and writer-claim count. |
 | T12 | Release insufficient/sufficient capacity; multiple waiters; cancellation; oversized record; partial batch | Grants respect the total bound; no double reservation or starvation; partial batches can still seal/present; resume uses the same writer. |
 | T13 | Snapshot omission, failed revalidation, then definitive deletion/access denial | Transient failures retain the child; authoritative loss removes it and its queued notice, releases resources, and leaves unrelated chats active. |
-| T14 | Retirement races with old snapshot, read, initialization, recovery, or pending hint; access later restored | No old-instance resurrection; fresh access validation precedes a new instance; replacement peer chat follows current selection. |
+| T14 | Retirement races with old snapshot, read, initialization, recovery, or pending hint; access later restored | No old-instance resurrection; a new traversal may create dormant metadata, but fresh access validation precedes any writer effect; replacement peer chat follows current selection. |
 | T15 | Terminal shared adapter failure with several queued children/notices | Admission closes before the next native submission; zero subsequent child claims or input; all resources settle. |
 | T16 | Repeated close/reset/retire and callbacks completing after each | Cleanup happens once, counters return to expected values, and stale failures/successes do not change active state. |
 | T17 | Inherited manual socket/token and persistent selection in both output modes | Generated commands reach the intended manager; question and revisions are visible; no implicit consent. |

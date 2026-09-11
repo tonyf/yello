@@ -8,8 +8,9 @@ Engineering documentation for the current CLI identity and native delivery imple
 - [Native session delivery protocol](reference/native-delivery-protocol.md)
 - [Local native delivery validation](reference/native-delivery-validation.md)
 - [Session delivery implementation specification](reference/session-delivery-spec.md) — automatic delivery across current and future chats, persistent peer selection, architecture, and required tests.
-- [Session delivery lifecycle coordination specification](reference/session-delivery-lifecycle-spec.md) — proposed state, transition, scheduling, recovery, and acceptance contracts.
-- [Session delivery lifecycle implementation blueprint](reference/session-delivery-lifecycle-implementation.md) — proposed TypeScript interfaces and transition examples.
+- [Session delivery lifecycle coordination specification](reference/session-delivery-lifecycle-spec.md) — state, transition, scheduling, recovery, and acceptance contracts.
+- [Session delivery lifecycle implementation blueprint](reference/session-delivery-lifecycle-implementation.md) — implemented module map and original TypeScript design examples.
+- [Session delivery discovery and scheduling specification](reference/session-delivery-discovery-scheduling-spec.md) — metadata admission, retry ownership, control lanes, deletion invalidation, and acceptance scenarios.
 - [Session delivery validation](reference/session-delivery-validation.md)
 - [Session-start hook](reference/session-start-hook-spec.md) — original identity startup and native connection contract, extended by session delivery.
 - [Session-start hook validation](reference/session-start-hook-validation.md)

@@ -1,5 +1,43 @@
 # Session delivery validation
 
+## Discovery and scheduling — September 11, 2026
+
+Code revisions: `e6677550` (CLI admission, retries, and completion guards) and `2021767c` (deletion invalidation and integrated coverage), following baseline `d55f07cc`. The [discovery and scheduling specification](session-delivery-discovery-scheduling-spec.md) defines D01–D12 and A01–A18. Tests used Bun 1.4.2 on macOS. There is no schema change or native version-range change.
+
+| Check | Observed result |
+| --- | --- |
+| Baseline scheduling regressions | Four failures, zero passes: excluded metadata started inspections, a known foreground send waited behind background work, and initial 503/timeout failures had no child or independent retry wakeup. The same scenarios pass with the new implementation. |
+| Deletion regression through real services | With the old deletion producer and the new CLI, the focused cross-process scenario timed out waiting for ACK-blocked retirement. Restoring post-commit invalidation made the same scenario pass: 41 assertions, 13.89 seconds, seed `20812c1a`, deletion observed in 896 ms. |
+| First full CLI suite | 515 passed, 4 skipped, zero failures; 44,280 assertions across 51 files in 126.05 seconds. |
+| Full CLI rerun after the proxy regression | 514 passed, 4 skipped, 2 failed, and 1 unhandled error; 44,281 assertions in 441.75 seconds. `named-only credentials follow a verified owner rename` exceeded its 30-second timeout, reported 319.83 seconds elapsed, and later observed child exit 143. `the sharing snapshot survives a failed preflight and config edits before recovery` returned generic `needs_action` instead of `visibility is public`. Their test files and identity/startup implementation files are unchanged. |
+| Investigation of those failures | Twenty isolated repetitions of each scenario passed: 40 tests, zero failures, 260 assertions in 117.44 seconds. Neither failure has an established cause; passing repetitions do not resolve them. |
+| Final full CLI confirmation | 516 passed, 4 skipped, zero failures; 44,283 assertions across 52 files in 376.50 seconds. Both previously failing scenarios passed. The four skips are opt-in live-workflow wrappers, tested separately above. |
+| Full server suite | 331 passed, 67 skipped, zero failures; 40 test files passed and 5 conditional database files skipped, 4.61 seconds. The 32 chat-route tests include the actual authorized creation/deletion notification paths. |
+| First full live workflow | The new discovery scenario passed: seed `850feb6d`, deletion in 919 ms. The later existing permissions scenario failed with `http_500`: the new S2 proxy decompressed a response while forwarding its compression header, causing `ZstdDecompressionError` downstream. This was a test-proxy defect. |
+| Proxy correction and regression | The proxy now forwards compressed bytes unchanged. A focused compressed-response test passed with three assertions for the header, encoded bytes, and downstream decoded content. |
+| Final full live workflow | Passed in a fresh disposable database: one test, 702 assertions, 64.28 seconds including setup. The discovery scenario used seed `171a1933`; deletion was observed in 759 ms while both unrelated background slots stayed blocked. |
+| CLI/server type checks and actual CLI build | Passed. The CLI type check was repeated after the proxy correction. |
+| Documentation build, local links, and index | Documentation build passed, including MDX prerendering. All 68 local links checked successfully, and all 12 generated index entries are present. |
+| Changed TypeScript lint and formatting | Passed with warnings and zero errors. Both code commits passed their pre-commit checks. |
+
+The live runs used a dedicated localhost PostgreSQL 18.4 server, Redis, S2 Lite 0.42.7, real auth/capability checks, HTTP, and the compiled CLI. A second Yello server shared the database and Redis with the connector's server and performed the deletion, exercising cross-process publication and the actual SSE encoder/decoder, traversal, and membership check. PostgreSQL came from the SHA-512-verified `@embedded-postgres/darwin-arm64` 18.4.0-beta.17 package. These runs did not use PGlite. Disposable services were stopped after validation.
+
+The final large-account scenario seeded 10,000 excluded chats and observed 10,004 metadata entries. Two selected background inspections remained gated. Before the explicit send, there were three initialization inspections and one claim; the send increased those counts to four inspections and two claims without releasing either gate. The subsequent deletion required one membership inspection and zero provisional lookups. Background active count remained two at successful retirement. These are controlled isolation and effect-count checks, not a memory or latency benchmark for arbitrary production loads.
+
+### Acceptance coverage
+
+| Rows | Evidence |
+| --- | --- |
+| A01–A06 | [Scheduling scenarios](../../packages/cli/src/lib/delivery/session-discovery.test.ts) control large excluded/paused/unconfigured snapshots, both blocked background slots, known and unknown commands, promotion, coalescing, waiter cancellation, and progress in all three lanes. A separate regression verifies snapshot application does not start a directional read even for an idle live child. |
+| A07–A09 | Scheduling tests control initial 503 and timeout failures, the five-second wakeup, longer Retry-After deadlines, hints/snapshots/commands, and selection changes. [Discovery composition tests](../../packages/cli/src/lib/delivery/discovery-composition.test.ts) keep the real feed connected and silent and verify retry without another traversal or injected event. |
+| A10–A11 | [Lifecycle scenarios](../../packages/cli/src/lib/delivery/session-lifecycle.test.ts) retain permanent inspection errors through repair and explicit reviewed recovery while healthy chats continue. [Race scenarios](../../packages/cli/src/lib/delivery/session-discovery-races.test.ts) cover typed access loss at inspection/claim/recovery boundaries and arbitrary 404s. Existing coordinator, classifier, and manager tests retain uncertainty and receipt-preservation coverage. |
+| A12 | Race scenarios cover concurrent lookup/discovery, canonical participant ordering, retired lookup completions, older traversals, fresh instances, contradictory metadata, and release of lookup tickets and retirement barriers. |
+| A13–A15 | [Authorized route tests](../../packages/server/src/api/chats.test.ts) gate the database commit and stream cleanup, check both participants and an unrelated listener, and cover failed/rejected/missing/raced deletion and Redis publication failure. The [live scenario](../../packages/cli/e2e/support/discovery-scheduling.ts) verifies ACK-blocked retirement through a second server while background inspection stays blocked. Composition tests drop the advisory event and require periodic authoritative reconciliation before removing the retained receipt. |
+| A16 | Race scenarios verify 3:1 retained/metadata membership service, deduplication, independent check backoff, and preservation of a newer initialization failure after a late membership success. Existing lifecycle tests preserve concurrent presentation failures. |
+| A17–A18 | Race, lifecycle, and connector tests cover queued lookup cancellation, retry wakeup shutdown, admitted-effect settlement, binding replacement, cancellation inside the writer queue, authenticated HTTP cancellation, pagination, queue/retry blockers, and diagnostics without message bodies, receipt handles, or credentials. |
+
+Real Codex and Claude model execution was not rerun for this refinement. The passing live workflow uses both hosts' protocol fixtures and retains persistent selection, pause/late ACK, identity replacement, and modern/legacy rebinding checks. The real-host results below belong to the earlier revisions. The two previously recorded intermittent login failures did not recur in the first full suite for this change. The owner-rename timeout and startup-sharing failure in this run are recorded above. Their causes remain unidentified, and passing reruns do not establish resolution. Platform coverage, hosted S2, and exhaustive fault/interleaving coverage remain outside these results.
+
 ## Lifecycle refactor — September 10, 2026
 
 Code revision: `861bb5f1` on `codex/session-delivery-spec`, following the review baseline `447922eb`. The [lifecycle specification](session-delivery-lifecycle-spec.md) and [implementation map](session-delivery-lifecycle-implementation.md) describe the changes. Tests ran with Bun 1.4.2 on macOS. No server schema or native version range changed.

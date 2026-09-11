@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { StartupRecord } from "@/lib/agent-storage";
 import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
@@ -62,7 +61,7 @@ export async function connectionFor(
 	context: SessionContext,
 	via: HookHost,
 	serverUrl: string,
-	record: StartupRecord | null,
+	record: { connection?: { registration: string; generation: string } } | null,
 	nativeSocket: string | undefined,
 	signal: AbortSignal,
 ) {
@@ -116,7 +115,15 @@ async function savedConnection(
 	try {
 		registration = readRegistration(path);
 		assertConfiguredHost(registration, expected.via, expected.nativeSocket);
-		await verifyRegistration(registration, expected.context.key, expected.serverUrl);
+		try {
+			await verifyRegistration(registration, expected.context.key, expected.serverUrl);
+		} catch (error) {
+			const refreshed = readRegistration(path);
+			if (refreshed.generation === registration.generation) throw error;
+			assertConfiguredHost(refreshed, expected.via, expected.nativeSocket);
+			await verifyRegistration(refreshed, expected.context.key, expected.serverUrl);
+			registration = refreshed;
+		}
 		return { path, registration, owned: false };
 	} catch (error) {
 		if (!canReconnect) throw error;

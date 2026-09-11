@@ -84,6 +84,21 @@ export class CodexAdapter implements NativeAdapter {
 	private connecting: Promise<CodexConnection> | undefined;
 	private readonly lifetime = new AbortController();
 	private readiness?: { at: number; ready: boolean };
+	private readinessRevision = 0;
+	private readonly readinessListeners = new Set<() => void>();
+	onReadinessChange(changed: () => void) {
+		this.readinessListeners.add(changed);
+
+		return () => {
+			this.readinessListeners.delete(changed);
+		};
+	}
+	private invalidateReadiness() {
+		this.readinessRevision++;
+		this.readiness = undefined;
+
+		for (const changed of this.readinessListeners) changed();
+	}
 	ended: "thread/archived" | "thread/closed" | undefined;
 	constructor(
 		private readonly threadId: string,
@@ -108,7 +123,7 @@ export class CodexAdapter implements NativeAdapter {
 	}
 	private notify: Notify = (notification) => {
 		if (notification.params.threadId !== this.threadId) return;
-		this.readiness = undefined;
+		this.invalidateReadiness();
 		if (notification.method === "thread/archived" || notification.method === "thread/closed") {
 			this.ended = notification.method;
 			this.onEnded(notification.method);
@@ -147,7 +162,7 @@ export class CodexAdapter implements NativeAdapter {
 				if (this.connection !== rpc) return;
 
 				this.connection = undefined;
-				this.readiness = undefined;
+				this.invalidateReadiness();
 				if (failure.disposition !== "retry") this.lifetime.abort(failure);
 				this.onDisconnected(failure);
 			},
@@ -224,6 +239,7 @@ export class CodexAdapter implements NativeAdapter {
 	async ready(maxAgeMs = READINESS_MAX_AGE_MS, options: NativeCallOptions = {}) {
 		const rpc = await this.attach(options);
 		if (this.readiness && this.now() - this.readiness.at < maxAgeMs) return this.readiness.ready;
+		const revision = this.readinessRevision;
 		const { thread } = await rpc.request("thread/read", { threadId: this.threadId, includeTurns: false }, options);
 		if (thread.id !== this.threadId)
 			throw new DeliveryFailure("Codex read a different thread.", "codex_protocol_error", "stop");
@@ -234,7 +250,8 @@ export class CodexAdapter implements NativeAdapter {
 				rpc.serverVersion !== undefined &&
 				compareVersions(rpc.serverVersion, CODEX_ACTIVE_TURN_MIN_VERSION) >= 0 &&
 				!thread.status.activeFlags?.includes("waitingOnApproval"));
-		this.readiness = { at: this.now(), ready };
+
+		if (revision === this.readinessRevision) this.readiness = { at: this.now(), ready };
 		return ready;
 	}
 	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {

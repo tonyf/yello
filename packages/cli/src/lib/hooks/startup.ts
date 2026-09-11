@@ -4,11 +4,12 @@ import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
+import { attachSelectedSession } from "./attachment-service";
 import { connectionFor } from "./host-connection";
 import { inspectStartup, startIdentity, startupLease, verifyStartupIdentity } from "./identity";
 import type { HookHost } from "./input";
 import { type StartupResult, startupFailure } from "./output";
-import { closeRegistration, registrationRequest } from "./registration";
+import { closeRegistration } from "./registration";
 
 export { hookOutput } from "./output";
 
@@ -30,8 +31,7 @@ export async function sessionStartup(
 		const storage = new FileAgentStorage();
 		release = await startupLease(context.key, signal);
 		const inspected = inspectStartup(storage, context.key, serverUrl);
-		if (inspected.skipped)
-			return { state: "skipped", action: "This thread's explicit identity selection is preserved." };
+		if (inspected.skipped) return await attachExistingSelection(storage, context, nativeSocket, signal);
 		record = inspected.record;
 		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
 			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
@@ -48,15 +48,23 @@ export async function sessionStartup(
 			cwd,
 		);
 		verified = true;
-		const result = await registrationRequest(connection.registration, "bind", record);
-		if (result.state === "unbound")
+		const result = await attachSelectedSession(context, nativeSocket, signal, { question: "defer", connection });
+		if (!result) throw new CliError("Native attachment is unavailable.", "native_binding_mismatch");
+		if (!["ready", "pending"].includes(result.state))
 			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 		const profile = await verifyStartupIdentity(storage, record);
 		const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
-		if (askSharing && record.assignmentRevision)
-			storage.markSharingQuestionOffered(context.key, record.assignmentRevision);
+
+		const preference = storage.offerStartupQuestions(
+			{ contextKey: context.key, serverUrl, profileId: profile.id },
+			result.delivery.assignmentRevision,
+			{ sharing: askSharing, deliveryRevision: result.askDelivery ? result.delivery.revision : undefined },
+		);
+
+		result.delivery.revision = preference?.revision ?? result.delivery.revision;
 		bound = true;
 		return {
+			...result,
 			state: result.state,
 			handle: record.identity?.handle,
 			serverUrl,
@@ -70,4 +78,20 @@ export async function sessionStartup(
 		if (connection?.owned && !bound) await closeRegistration(connection.registration).catch(() => {});
 		release?.();
 	}
+}
+
+async function attachExistingSelection(
+	storage: FileAgentStorage,
+	context: SessionContext,
+	nativeSocket: string | undefined,
+	signal: AbortSignal,
+): Promise<StartupResult> {
+	if (storage.getAssignment(context.key)?.cleared)
+		return { state: "skipped", action: "This thread's cleared identity selection is preserved." };
+	return (
+		(await attachSelectedSession(context, nativeSocket, signal)) ?? {
+			state: "skipped",
+			action: "This session's explicit identity selection is preserved.",
+		}
+	);
 }

@@ -18,6 +18,14 @@ export class ClaudeAdapter implements NativeAdapter {
 	readonly via = "claude";
 	readonly server: Promise<Server>;
 	private initialized = false;
+	private readonly readinessListeners = new Set<() => void>();
+	onReadinessChange(changed: () => void) {
+		this.readinessListeners.add(changed);
+
+		return () => {
+			this.readinessListeners.delete(changed);
+		};
+	}
 	constructor(actions: ChannelActions) {
 		// Ordinary CLI imports never load the MCP SDK. Only constructing a channel loads its server.
 		this.server = this.createServer(actions);
@@ -33,9 +41,13 @@ export class ClaudeAdapter implements NativeAdapter {
 		);
 		server.oninitialized = () => {
 			this.initialized = true;
+
+			for (const changed of this.readinessListeners) changed();
 		};
 		server.onclose = () => {
 			this.initialized = false;
+
+			for (const changed of this.readinessListeners) changed();
 			actions.closed();
 		};
 		server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -101,7 +113,21 @@ export class ClaudeAdapter implements NativeAdapter {
 			};
 		await options.beforeWrite?.();
 		options.signal?.throwIfAborted();
-		const { content, receiverId, batchId } = presentation;
+		const { content } = presentation;
+		const meta =
+			presentation.kind === "notice"
+				? {
+						notice_id: presentation.noticeId,
+						context_key: presentation.contextKey,
+						...(presentation.chatId ? { chat_id: presentation.chatId } : {}),
+					}
+				: {
+						batch_id: presentation.batchId,
+						receiver_id: presentation.receiverId,
+						...(presentation.kind === "probe"
+							? { connection_generation: presentation.connectionGeneration }
+							: { chat_id: presentation.chatId }),
+					};
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let cancel: () => void = () => {};
 		try {
@@ -118,13 +144,7 @@ export class ClaudeAdapter implements NativeAdapter {
 					method: "notifications/claude/channel",
 					params: {
 						content,
-						meta: {
-							batch_id: batchId,
-							receiver_id: receiverId,
-							...(presentation.kind === "probe"
-								? { connection_generation: presentation.connectionGeneration }
-								: { chat_id: presentation.chatId }),
-						},
+						meta,
 					},
 				}),
 			]);

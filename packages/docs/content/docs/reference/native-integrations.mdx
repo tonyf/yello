@@ -7,7 +7,7 @@ Native integrations deliver Yello messages into a running coding session. The ha
 
 Native delivery requires macOS or Linux with Unix sockets and POSIX file permissions. On Windows, use a Linux environment such as WSL for native delivery. The Windows executable rejects `delivery run` before claiming a writer; it supports CLI account and identity commands.
 
-The opt-in [session hook commands](/docs/reference/cli/hooks) initialize an identity and native connection before chat selection. Hook installation and native host configuration are separate requirements.
+The opt-in [session hook commands](/docs/reference/cli/hooks) initialize an identity and native connection, then start delivery across matching current and future chats. Hook installation and native host configuration are separate requirements.
 
 ## Supported harnesses
 
@@ -38,7 +38,7 @@ The adapter connects to an existing app-server socket for the intended loaded th
 
 The adapter checks the server version, reads the thread, and verifies that it appears in the list of threads that aren't archived. Spawned subagent threads and threads that reject direct input aren't supported destinations. The accepted version range is 0.153.4 up to, but excluding, 0.154.0.
 
-With that host connection available, the coordinator invocation is:
+The session hook uses that host connection for all matching chats. For an explicit single-chat integration, the coordinator invocation is:
 
 ```bash
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>
@@ -60,7 +60,7 @@ A thread ID alone isn't sufficient. The socket must reach the app server hosting
 
 ### Connection requirements
 
-The adapter runs as a stdio MCP server inside the intended Claude Code session. Its server command is the installed Yello executable, with these arguments:
+The adapter runs as a stdio MCP server inside the intended Claude Code session. For automatic session delivery, configure [`hooks connect`](/docs/reference/cli/hooks#claude-code). For an explicit single-chat integration, use the installed Yello executable with these arguments:
 
 ```text
 delivery run --chat <chat-id> --via claude --context <session-id>
@@ -87,6 +87,6 @@ Enabling a channel depends on the host's configuration. Yello doesn't enable cha
 
 ## Connection checks and recovery
 
-The running coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. They describe Yello's local coordinator connection, separate from the Codex app-server socket or Claude MCP transport.
+An attached session routes delivery commands through its saved native registration. A manual `delivery run` coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. They describe Yello's local coordinator connection, separate from the Codex app-server socket or Claude MCP transport.
 
 Use [Start native delivery](/docs/guides/chats/start-native-delivery#use-the-running-coordinator) to verify the coordinator and exchange a message. Use [Recover native delivery](/docs/guides/chats/recover-native-delivery) after a restart, uncertain send, or ownership change.

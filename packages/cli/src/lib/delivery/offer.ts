@@ -1,8 +1,10 @@
 import type { DeliveryFailure } from "./errors";
-export type NativePresentation = { content: string; receiverId: string; batchId: string } & (
-	| { kind: "message"; chatId: string }
-	| { kind: "probe"; connectionGeneration: string }
-);
+export type NativePresentation =
+	| ({ content: string; receiverId: string; batchId: string } & (
+			| { kind: "message"; chatId: string }
+			| { kind: "probe"; connectionGeneration: string }
+	  ))
+	| { kind: "notice"; content: string; noticeId: string; contextKey: string; chatId?: string };
 export type PresentationResult =
 	| { kind: "success"; turnId?: string }
 	| { kind: "uncertain" }
@@ -16,6 +18,8 @@ export type NativeCallOptions = {
 export interface NativeAdapter {
 	readonly via: "codex" | "claude";
 	ready(maxAgeMs?: number, options?: NativeCallOptions): Promise<boolean>;
+	/** Advisory invalidation; callers still validate readiness and authority before native writes. */
+	onReadinessChange?(changed: () => void): () => void;
 	submit(presentation: NativePresentation, options?: NativeCallOptions): Promise<PresentationResult>;
 	close(): Promise<void>;
 }

@@ -120,3 +120,23 @@ test("only transient directional SSE errors reconnect", () => {
 	expect(isTransientError(new DirectionalStreamError("stream_failed"))).toBe(true);
 	expect(isTransientError(new DirectionalStreamError("history_gap"))).toBe(false);
 });
+
+test("peer validation signs both required scopes while discovery alone stays narrowly scoped", async () => {
+	const signed: unknown[] = [];
+	const auth = {
+		signJwt: async (input: unknown) => {
+			signed.push(input);
+			return { token: "test" };
+		},
+	} as unknown as AgentAuthClient;
+	const transport = Object.assign(async () => Response.json({ data: [], cursor: null }), {
+		preconnect: fetch.preconnect,
+	});
+	const api = new YelloApi("https://test.example", auth, "selected", transport);
+	await api.discoveryPage();
+	await api.discoveryPeers([crypto.randomUUID()]);
+	expect(signed).toEqual([
+		{ agentId: "selected", capabilities: ["chats:list"] },
+		{ agentId: "selected", capabilities: ["chats:list", "profile:read"] },
+	]);
+});

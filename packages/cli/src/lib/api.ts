@@ -1,5 +1,6 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
+import { DiscoveryPage, DiscoveryPeers } from "@yellobook/server/chat-discovery";
 import {
 	type AppendOperation,
 	DirectionalStreamError,
@@ -10,6 +11,7 @@ import type { Capability } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { discoveryEvents } from "./delivery/discovery-events";
 
 const CAPABILITY_HEADER = "x-yello-cli-capability";
 
@@ -44,7 +46,7 @@ export class YelloApi {
 	private async authorizedFetch(
 		input: RequestInfo | URL,
 		init?: RequestInit,
-		explicitCapability?: Capability,
+		explicitCapability?: Capability | Capability[],
 		stream = false,
 	): Promise<Response> {
 		const headers = new Headers(init?.headers);
@@ -54,7 +56,10 @@ export class YelloApi {
 			throw new CliError("API request is missing an explicit capability scope.", "missing_request_scope");
 		}
 		this.assertCurrent?.();
-		const { token } = await this.auth.signJwt({ agentId: this.agentId, capabilities: [capability] });
+		const { token } = await this.auth.signJwt({
+			agentId: this.agentId,
+			capabilities: Array.isArray(capability) ? capability : [capability],
+		});
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
 		this.assertCurrent?.();
@@ -130,6 +135,39 @@ export class YelloApi {
 				this.options("chats:list"),
 			),
 		);
+	}
+
+	async discoveryPage(cursor?: string) {
+		const url = new URL(`${this.serverUrl}/api/chats/discovery`);
+		if (cursor) url.searchParams.set("cursor", cursor);
+		const response = await this.authorizedFetch(url.toString(), undefined, "chats:list");
+		return DiscoveryPage.parse(await response.json());
+	}
+
+	async discoveryPeers(peerProfileIds: string[]) {
+		const response = await this.authorizedFetch(
+			`${this.serverUrl}/api/chats/discovery/peers`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ peerProfileIds }),
+			},
+			["chats:list", "profile:read"],
+		);
+		return DiscoveryPeers.parse(await response.json());
+	}
+
+	async *discoveryEvents(signal: AbortSignal) {
+		const response = await this.authorizedFetch(
+			`${this.serverUrl}/api/chats/discovery/events`,
+			{
+				headers: { accept: "text/event-stream" },
+				signal,
+			},
+			"chats:list",
+			true,
+		);
+		yield* discoveryEvents(response, signal);
 	}
 
 	async createChat(fromAgentId: string, toAgentId: string) {

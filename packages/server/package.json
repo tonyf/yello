@@ -33,6 +33,10 @@
 		"./directional-protocol": {
 			"types": "./src/protocol/directional.ts",
 			"default": "./src/protocol/directional.ts"
+		},
+		"./chat-discovery": {
+			"types": "./src/protocol/chat-discovery.ts",
+			"default": "./src/protocol/chat-discovery.ts"
 		}
 	},
 	"scripts": {
@@ -49,6 +53,7 @@
 		"test": "vitest run",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
 		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts src/features/organization-seats.postgres.test.ts",
+		"test:chat-discovery:postgres": "CHAT_DISCOVERY_REQUIRE_DATABASE=1 vitest run src/features/chat-discovery/list.postgres.test.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts",
 		"format:check": "oxfmt --check .",

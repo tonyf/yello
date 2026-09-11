@@ -6,6 +6,7 @@ import { requestScope } from "@/lib/request";
 
 export const NativeRegistration = z.object({
 	version: z.literal(1),
+	protocolVersion: z.literal(2).optional(),
 	via: z.enum(["codex", "claude"]),
 	contextKey: z.string(),
 	serverUrl: z.string(),
@@ -52,11 +53,12 @@ export async function registrationRequest(
 		}),
 		signal: AbortSignal.any([AbortSignal.timeout(2000), ...[requestScope.getStore()].filter((s) => s !== undefined)]),
 	});
-	if (!response.ok)
+	if (!response.ok) {
 		throw new CliError(
 			"Native connector rejected the binding. Check its host configuration.",
 			"native_binding_rejected",
 		);
+	}
 	return z
 		.object({
 			generation: z.string(),

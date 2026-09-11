@@ -25,14 +25,17 @@ export class HumanClient {
 
 	async validateSession(): Promise<HumanSession> {
 		const session = await this.request<HumanSession>("/api/auth/get-session");
+
 		if (session.user?.id !== this.expectedUserId || session.session?.userId !== this.expectedUserId) {
 			throw new Error(`Better Auth session resolved to an unexpected user ID`);
 		}
+
 		return session;
 	}
 
 	async approveDevice(userCode: string): Promise<unknown> {
 		await this.request(`/api/auth/device?${new URLSearchParams({ user_code: userCode })}`);
+
 		return this.request("/api/auth/device/approve", {
 			method: "POST",
 			headers: { origin: this.origin },
@@ -83,12 +86,21 @@ export class HumanClient {
 		return this.request("/api/auth/agent/list?limit=200");
 	}
 
+	deleteChat(chatId: string): Promise<{ id: string }> {
+		return this.request(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
+	}
+
+	createChat(fromAgentId: string, toAgentId: string): Promise<{ id: string }> {
+		return this.request("/api/chats", { method: "POST", body: JSON.stringify({ fromAgentId, toAgentId }) });
+	}
+
 	getChat(chatId: string): Promise<{ id: string }> {
 		return this.request(`/api/chats/${encodeURIComponent(chatId)}`);
 	}
 
 	previewAgentApproval(agentId: string, userCode: string): Promise<PendingApproval> {
 		const query = new URLSearchParams({ code: userCode });
+
 		return this.request(`/api/agents/${encodeURIComponent(agentId)}/pending-approval?${query}`);
 	}
 
@@ -140,15 +152,18 @@ export class HumanClient {
 		const headers = new Headers(init.headers);
 		headers.set("cookie", this.cookie);
 		headers.set("accept", "application/json");
+
 		if (init.body) headers.set("content-type", "application/json");
 		const response = await fetch(`${this.origin}${path}`, { ...init, headers });
 		const text = await response.text();
 		let body: unknown = text;
+
 		try {
 			body = text ? JSON.parse(text) : null;
 		} catch {
 			// Preserve non-JSON error text for diagnostics.
 		}
+
 		if (!response.ok) {
 			throw new HumanApiError(
 				response.status,
@@ -156,6 +171,7 @@ export class HumanClient {
 				`${init.method ?? "GET"} ${path} returned HTTP ${response.status}: ${JSON.stringify(body)}`,
 			);
 		}
+
 		return body as T;
 	}
 }

@@ -1,5 +1,7 @@
 # `yello hooks session-start` specification
 
+This document records the original connection setup contract. The implemented [session delivery extension](session-delivery-spec.md) supersedes its connection-only scope, manual-selection skip behavior, and no-writer assertions for identities with existing eligible chats. Startup now attaches a verified manual selection and starts discovery in the connector. Fresh identities with no chats still create no writer. The provisioning, sharing, host verification, and recovery constraints below remain in force.
+
 Status: implemented and locally validated on Codex and Claude Code. Baseline: merged `main` at `84ccca4d` (2026-09-10).
 
 ## Outcome and scope
@@ -8,7 +10,7 @@ When an opted-in Codex or Claude thread starts, Yello creates an ephemeral agent
 
 This change automates two existing operations: identity startup and host connection setup. It builds on the merged session-selection and native-adapter implementation.
 
-**Chat selection is out of scope.** The hook does not list or create chats, choose peers, read chat history, acquire writers, start delivery coordinators, submit messages, or acknowledge batches. A successful connection means the thread is attached to Yello; it does not establish chat delivery. Existing manually configured delivery remains unchanged. Automatic chat discovery and delivery across multiple chats require a separate spec.
+**Chat selection is out of scope.** The hook does not list or create chats, choose peers, read chat history, acquire writers, start delivery coordinators, submit messages, or acknowledge batches. A successful connection means the thread is attached to Yello; it does not establish chat delivery. Existing manually configured delivery remains unchanged. The proposed [session delivery specification](session-delivery-spec.md) defines automatic discovery and delivery across multiple chats as a subsequent change.
 
 ## Hook installation
 
@@ -117,6 +119,8 @@ Read `.yello/config.json` only in the physical directory identified by the hook'
 Capture these settings in the durable provisioning attempt before registration, so retries use the same creation parameters. A resume, compaction, or later folder config change does not rewrite a selected agent's permissions. The profile remains ephemeral at creation regardless of visibility.
 
 When a new chat has no saved default, SessionStart supplies context asking the model to use the host's native question tool at the start of its first turn. It does not attempt to read terminal input or keep the startup hook running while a person answers. If the host has no question UI or the question is dismissed, keep private visibility and leave configuration unchanged. Record that the setup question was offered so resume and compaction do not repeat it.
+
+When startup offers both sharing and delivery questions, commit both offer flags in one credential-store write after verification. Validate the current assignment and delivery preference revision under the same lock. A rejected or failed commit must leave each unoffered question eligible for retry, while preserving any concurrent explicit preference change. Return the committed preference revision with the delivery question.
 
 The selected agent can inspect its current visibility, folder default, and available organizations through `agent visibility`. An explicit `--visibility` uses the logged-in owner's authenticated update endpoint. Successful visibility changes return a `directoryDefault` question and a shell-quoted save command when the folder default differs. `agent publish` and `agent unpublish` also return this follow-up. The model asks whether the choice should apply to all new chats started in the original directory, and runs `agent defaults --directory <path> --visibility <value> [--organization <id>]` only after the user agrees or has already explicitly requested a folder default.
 

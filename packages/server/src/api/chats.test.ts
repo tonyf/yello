@@ -1,4 +1,6 @@
 import { S2Error } from "@s2-dev/streamstore";
+import { addDiscoveryListener, type DiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
+import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
@@ -20,6 +22,12 @@ const mocks = vi.hoisted(() => ({
 	create: vi.fn(),
 	deleted: vi.fn(),
 	inserted: vi.fn(),
+	redisPublish: vi.fn(),
+	redisEnabled: false,
+}));
+
+vi.mock("@server/infra/redis", () => ({
+	getRedisClient: () => (mocks.redisEnabled ? { send: mocks.redisPublish } : null),
 }));
 
 const agentId = "00000000-0000-4000-8000-000000000001",
@@ -98,6 +106,9 @@ let ownerId = crypto.randomUUID(),
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.redisEnabled = false;
+	mocks.remove.mockReset();
+	mocks.create.mockReset();
 	mocks.stream.mockImplementation(() => ({
 		append: mocks.append,
 		read: mocks.read,
@@ -131,7 +142,7 @@ beforeEach(() => {
 		start: { seqNum: 0 },
 		end: { seqNum: input.records.length },
 	}));
-	mocks.deleted.mockResolvedValue([{ id: chatId, storage }]);
+	mocks.deleted.mockResolvedValue([{ id: chatId, agentAId: agentId, agentBId: peerId, storage }]);
 });
 
 function body() {
@@ -206,6 +217,145 @@ it("deletes both directional streams after deleting the chat", async () => {
 	expect((await app.request(`/${chatId}`, { method: "DELETE" })).status).toBe(200);
 	expect(mocks.remove).toHaveBeenCalledTimes(2);
 	expect(mocks.deleted.mock.invocationCallOrder[0]).toBeLessThan(mocks.remove.mock.invocationCallOrder[0] ?? 0);
+});
+
+it("A13 deletion invalidates both participants after commit and before slow stream cleanup", async () => {
+	const committed = Promise.withResolvers<void>();
+	const cleaned = Promise.withResolvers<void>();
+	const events: DiscoveryInvalidation[] = [];
+	const remove = addDiscoveryListener((event) => events.push(event));
+	const lifetime = new AbortController();
+	const frames = new Map<string, string[]>();
+
+	const pumps = [agentId, peerId, userId].map(async (id) => {
+		const received: string[] = [];
+		frames.set(id, received);
+
+		const source = discoveryEvents(
+			id,
+			async () => {
+				throw new Error("Membership events must not authorize a deleted chat");
+			},
+			lifetime.signal,
+		);
+
+		for await (const event of source) received.push(JSON.stringify(event));
+	});
+
+	mocks.deleted.mockImplementation(async () => {
+		await committed.promise;
+
+		return [{ id: chatId, agentAId: agentId, agentBId: peerId, storage }];
+	});
+	mocks.remove.mockImplementation(() => cleaned.promise);
+	const response = app.request(`/${chatId}`, { method: "DELETE" });
+
+	try {
+		await vi.waitFor(() => expect(mocks.deleted).toHaveBeenCalledOnce());
+		expect(events).toEqual([]);
+		expect(mocks.remove).not.toHaveBeenCalled();
+		committed.resolve();
+		await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledTimes(2));
+		expect(events).toEqual([{ profileId: agentId }, { profileId: peerId }]);
+		await vi.waitFor(() => {
+			expect(frames.get(agentId)?.join("")).toContain('"type":"chats_changed"');
+			expect(frames.get(peerId)?.join("")).toContain('"type":"chats_changed"');
+		});
+		expect(frames.get(userId)).toHaveLength(1);
+	} finally {
+		committed.resolve();
+		cleaned.resolve();
+		lifetime.abort();
+		remove();
+		await Promise.all(pumps);
+	}
+
+	expect((await response).status).toBe(200);
+});
+
+it.each(["shared", "missing", "raced", "database"] as const)(
+	"A13 %s deletion emits no invalidation",
+	async (failure) => {
+		const events: DiscoveryInvalidation[] = [];
+		const remove = addDiscoveryListener((event) => events.push(event));
+
+		if (failure === "shared")
+			mocks.find.mockResolvedValue({ id: chatId, agentA: { userId }, agentB: { userId: "another-user" } });
+
+		if (failure === "missing") mocks.find.mockResolvedValue(undefined);
+
+		if (failure === "raced") mocks.deleted.mockResolvedValue([]);
+
+		if (failure === "database") mocks.deleted.mockRejectedValue(new Error("Database failed before commit"));
+
+		try {
+			const response = await app.request(`/${chatId}`, { method: "DELETE" });
+			expect(response.status).toBe(failure === "shared" ? 409 : failure === "database" ? 500 : 404);
+			expect(events).toEqual([]);
+			expect(mocks.remove).not.toHaveBeenCalled();
+		} finally {
+			remove();
+		}
+	},
+);
+
+it("A13 stream cleanup failure preserves committed deletion invalidations", async () => {
+	const events: DiscoveryInvalidation[] = [];
+	const remove = addDiscoveryListener((event) => events.push(event));
+	mocks.remove.mockRejectedValue(new Error("Stream cleanup unavailable"));
+
+	try {
+		expect((await app.request(`/${chatId}`, { method: "DELETE" })).status).toBe(200);
+		expect(events).toEqual([{ profileId: agentId }, { profileId: peerId }]);
+	} finally {
+		remove();
+	}
+});
+
+it("A15 a Redis publication failure cannot fail a committed delete", async () => {
+	mocks.redisEnabled = true;
+	mocks.redisPublish.mockRejectedValue(new Error("Redis unavailable"));
+	const response = await app.request(`/${chatId}`, { method: "DELETE" });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ id: chatId });
+	expect(mocks.redisPublish).toHaveBeenCalled();
+});
+
+it("creation invalidates both participants only after its database insert commits", async () => {
+	const committed = Promise.withResolvers<void>();
+	const events: DiscoveryInvalidation[] = [];
+	const remove = addDiscoveryListener((event) => events.push(event));
+	mocks.select.mockReturnValue({
+		from: () => ({
+			where: async () => [
+				{ id: agentId, userId },
+				{ id: peerId, userId },
+			],
+		}),
+	});
+	mocks.find.mockResolvedValueOnce(undefined).mockResolvedValue({ id: chatId, agentAId: agentId, agentBId: peerId });
+	mocks.inserted.mockImplementation(async () => {
+		await committed.promise;
+
+		return [{ id: chatId }];
+	});
+
+	const response = app.request("/", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ fromAgentId: agentId, toAgentId: peerId }),
+	});
+
+	try {
+		await vi.waitFor(() => expect(mocks.inserted).toHaveBeenCalledOnce());
+		expect(events).toEqual([]);
+		committed.resolve();
+		expect((await response).status).toBe(201);
+		expect(events).toEqual([{ profileId: agentId }, { profileId: peerId }]);
+	} finally {
+		committed.resolve();
+		remove();
+	}
 });
 
 it("hides inaccessible chats", async () => {

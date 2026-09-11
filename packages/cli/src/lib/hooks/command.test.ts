@@ -14,10 +14,10 @@ afterEach(async () => {
 	while (cleanup.length) await cleanup.pop()?.();
 });
 const entrypoint = resolve(import.meta.dir, "../../index.ts");
-function fixture() {
+function fixture(sessionId = "one") {
 	const directory = mkdtempSync(join(tmpdir(), "yello-hook-command-"));
 	const api = provisioningServer();
-	const native = fakeCodexServer();
+	const native = fakeCodexServer(sessionId);
 	const storage = new FileAgentStorage(join(directory, "agent-auth-v2", "state.json"));
 	new FileHumanCredentialStorage(join(directory, "credentials.json")).set(api.origin, {
 		accessToken: "test-only-human",
@@ -25,7 +25,7 @@ function fixture() {
 		expiresAt: new Date(Date.now() + 60000).toISOString(),
 	});
 	cleanup.push(async () => {
-		const registration = storage.getStartup("codex:one")?.connection?.registration;
+		const registration = storage.getStartup(`codex:${sessionId}`)?.connection?.registration;
 		try {
 			if (registration) await closeRegistration(readRegistration(registration));
 		} catch {
@@ -62,7 +62,8 @@ function fixture() {
 					...options.env,
 				},
 				stdin: new Blob([
-					options.input ?? JSON.stringify({ hook_event_name: "SessionStart", session_id: "one", cwd: directory }),
+					options.input ??
+						JSON.stringify({ hook_event_name: "SessionStart", session_id: sessionId, cwd: directory }),
 				]),
 				stdout: "pipe",
 				stderr: "pipe",
@@ -136,6 +137,105 @@ test("missing config offers the native question once and only an explicit save c
 	expect(JSON.parse(makePrivate.stdout).data.directoryDefault).not.toBeNull();
 	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("public");
 });
+
+test("a failed post-bind verification preserves the persistent delivery question for retry", async () => {
+	const f = fixture();
+	const preload = join(f.directory, "post-bind-fault.ts");
+	writeFileSync(
+		preload,
+		`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
+import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+import { CliError } from ${JSON.stringify(resolve(import.meta.dir, "../json-output.ts"))};
+const self = YelloApi.prototype.self;
+YelloApi.prototype.self = async function (...args) {
+ const profile = await self.apply(this, args);
+ if (process.env.TEST_FAIL_POST_BIND === "1" && new FileAgentStorage().getNativeAttachment("codex:one"))
+  throw new CliError("Temporary verification failure", "unavailable", 503);
+ return { ...profile, kind: "persistent" };
+};`,
+	);
+	const failed = await f.run({ preload, env: { TEST_FAIL_POST_BIND: "1" } });
+	expect(state(failed.stdout)).toContain("needs_action");
+	expect(failed.stdout).not.toContain("All chats, Specific peers, or Not now");
+	const target = { contextKey: "codex:one", serverUrl: f.api.origin, profileId: "profile-hook" };
+	expect(f.storage.getDeliveryPreference(target)).toMatchObject({ questionOffered: false });
+	// The failed hook closes its owned connector asynchronously. Resume after
+	// that connector removes its registration and releases the native session.
+	const registration = f.storage.getStartup("codex:one")!.connection!.registration;
+	for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
+	expect(existsSync(registration)).toBe(false);
+	const retried = await f.run({ preload });
+	expect(state(retried.stdout)).toContain("All chats, Specific peers, or Not now");
+	const preference = f.storage.getDeliveryPreference(target)!;
+	expect(preference.questionOffered).toBe(true);
+	expect(retried.stdout).toContain(preference.revision);
+	expect((await f.run({ preload })).stdout).not.toContain("All chats, Specific peers, or Not now");
+});
+
+test.each(["revision", "write"])(
+	"a %s failure while offering startup questions preserves every unoffered question",
+	async (fault) => {
+		const f = fixture();
+		const preload = join(f.directory, "question-commit-fault.ts");
+		writeFileSync(
+			preload,
+			`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
+import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+import { CliError } from ${JSON.stringify(resolve(import.meta.dir, "../json-output.ts"))};
+const target = { contextKey: "codex:one", serverUrl: process.env.YELLO_SERVER_URL, profileId: "profile-hook" };
+const self = YelloApi.prototype.self;
+YelloApi.prototype.self = async function (...args) {
+ const profile = await self.apply(this, args);
+ const storage = new FileAgentStorage();
+ if (process.env.TEST_QUESTION_FAULT === "revision" && storage.getNativeAttachment(target.contextKey)) {
+  const preference = storage.getDeliveryPreference(target);
+  storage.updateDeliveryPreference(target, storage.getAssignment(target.contextKey).revision, preference.revision,
+   { selection: { mode: "all" }, paused: false, questionOffered: true });
+ }
+ return { ...profile, kind: "persistent" };
+};
+const update = FileAgentStorage.prototype.update;
+FileAgentStorage.prototype.update = function (change) {
+ return update.call(this, state => {
+  const next = change(state);
+  if (process.env.TEST_QUESTION_FAULT === "write" && Object.entries(next.deliveryPreferences).some(([key, value]) =>
+   value.questionOffered && !state.deliveryPreferences[key]?.questionOffered))
+   throw new CliError("Injected credential write failure", "credential_store_busy");
+  return next;
+ });
+};`,
+		);
+		const failed = await f.run({ preload, env: { TEST_QUESTION_FAULT: fault } });
+		expect(state(failed.stdout)).toContain("needs_action");
+		expect(failed.stdout).not.toContain("No folder sharing default");
+		expect(failed.stdout).not.toContain("All chats, Specific peers, or Not now");
+		expect(f.storage.getStartup("codex:one")?.sharingQuestionOffered).not.toBe(true);
+		const target = { contextKey: "codex:one", serverUrl: f.api.origin, profileId: "profile-hook" };
+		expect(f.storage.getDeliveryPreference(target)).toMatchObject({
+			questionOffered: fault === "revision",
+			selection: { mode: fault === "revision" ? "all" : "unconfigured" },
+		});
+		const registration = f.storage.getStartup("codex:one")!.connection!.registration;
+
+		for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
+		expect(existsSync(registration)).toBe(false);
+		const retried = await f.run({ preload });
+		expect(state(retried.stdout)).toContain("No folder sharing default");
+
+		if (fault === "write") expect(retried.stdout).toContain("All chats, Specific peers, or Not now");
+		else expect(retried.stdout).not.toContain("All chats, Specific peers, or Not now");
+		const startup = f.storage.getStartup("codex:one");
+		expect(startup?.sharingQuestionOffered).toBe(true);
+		expect(startup?.assignmentRevision).toBe(f.storage.getAssignment("codex:one")?.revision);
+		const preference = f.storage.getDeliveryPreference(target)!;
+		expect(preference.questionOffered).toBe(true);
+
+		if (fault === "write") expect(retried.stdout).toContain(preference.revision);
+		const resumed = await f.run({ preload });
+		expect(resumed.stdout).not.toContain("No folder sharing default");
+		expect(resumed.stdout).not.toContain("All chats, Specific peers, or Not now");
+	},
+);
 
 test("the sharing snapshot survives a failed preflight and config edits before recovery", async () => {
 	const f = fixture();
@@ -257,7 +357,7 @@ test("revoked credentials never cause automatic replacement and unexpected appro
 	f.api.state.profileStatus = 403;
 	expect(state((await f.run()).stdout)).toContain("needs_action");
 	expect(f.api.state.registrations).toBe(1);
-	const pending = fixture();
+	const pending = fixture("pending");
 	pending.api.state.pending = true;
 	const result = await pending.run();
 	expect(state(result.stdout)).toContain("needs_action");

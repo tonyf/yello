@@ -1,0 +1,234 @@
+import { z } from "zod";
+import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
+import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
+import type { NativeAdapter } from "@/lib/delivery/offer";
+import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
+import { SessionDeliveryManager } from "@/lib/delivery/session-manager";
+import { CliError } from "@/lib/json-output";
+import { currentRecoveryCommand } from "@/lib/recovery-command";
+import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
+import type { NativeAttachment } from "./attachment";
+import type { ConnectorBinding } from "./connector-binding";
+import type { NativeRegistration } from "./registration";
+import { SessionLifecycle } from "./session-lifecycle";
+
+const Send = z.strictObject({ chat: z.uuid(), requestId: z.uuid(), content: z.string().trim().min(1).max(262144) });
+
+const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().int().min(0).default(0) });
+
+const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
+
+function quote(value: string) {
+	return `'${value.replaceAll("'", `'"'"'`)}'`;
+}
+
+/** Owns each manager lifetime while retaining the host's single native transport. */
+export class ConnectorDelivery {
+	private readonly lifecycle: SessionLifecycle<
+		StartupRecord | NativeAttachment,
+		{ manager: SessionDeliveryManager; runtime: AgentRuntime }
+	>;
+	constructor(
+		private readonly storage: FileAgentStorage,
+		private readonly registration: NativeRegistration,
+		private readonly path: string,
+		private readonly binding: ConnectorBinding,
+		private readonly adapter: NativeAdapter,
+		private readonly connectionReady: () => boolean = () => true,
+	) {
+		this.lifecycle = new SessionLifecycle({
+			same: (a, b) =>
+				"kind" in a === "kind" in b &&
+				a.contextKey === b.contextKey &&
+				a.serverUrl === b.serverUrl &&
+				a.assignmentRevision === b.assignmentRevision &&
+				a.identity?.profileId === b.identity?.profileId &&
+				a.identity?.agentId === b.identity?.agentId &&
+				a.identity?.assignmentRevision === b.identity?.assignmentRevision &&
+				a.connection?.generation === b.connection?.generation &&
+				a.connection?.registration === b.connection?.registration,
+			legacy: (target) => !("kind" in target),
+			validate: () => this.binding.assertCurrent(),
+			prepare: (target, assertCurrent) => this.prepare(target as NativeAttachment, assertCurrent),
+			start: ({ manager }) => manager.start(),
+			stop: async ({ manager, runtime }) => {
+				try {
+					await manager.close();
+				} finally {
+					runtime.auth.destroy();
+				}
+			},
+		});
+	}
+
+	bind(record: StartupRecord | NativeAttachment) {
+		this.lifecycle.bind(record);
+	}
+	reset() {
+		this.lifecycle.reset();
+	}
+	invalidate(error: unknown) {
+		this.lifecycle.fail(error);
+	}
+	refresh() {
+		const current = this.lifecycle.snapshot();
+
+		if (current.phase !== "active") return;
+
+		try {
+			current.resource.manager.refreshPreference();
+		} catch (error) {
+			this.lifecycle.fail(error);
+		}
+	}
+	connectionChanged() {
+		const current = this.lifecycle.snapshot();
+
+		if (current.phase === "active") current.resource.manager.nativeChanged();
+	}
+
+	private async prepare(record: NativeAttachment, assertCurrent: () => void) {
+		const runtime = await requireAgentRuntime({}, { kind: "agent-session", key: record.contextKey, source: "hook" });
+
+		try {
+			assertCurrent();
+			runtime.assertCurrent();
+			assertDeliveryIdentity(deliveryIdentity(runtime), {
+				serverUrl: record.serverUrl,
+				agentId: record.identity.profileId,
+				runtimeId: record.identity.agentId,
+			});
+
+			const target = {
+				contextKey: record.contextKey,
+				serverUrl: record.serverUrl,
+				profileId: runtime.agent.id,
+			};
+
+			const contextVariable = this.registration.via === "codex" ? "CODEX_THREAD_ID" : "CLAUDE_CODE_SESSION_ID";
+			const otherVariable = this.registration.via === "codex" ? "CLAUDE_CODE_SESSION_ID" : "CODEX_THREAD_ID";
+			const commandPrefix = `${contextVariable}=${quote(record.contextKey.slice(this.registration.via.length + 1))} ${otherVariable}='' YELLO_AGENT_SESSION='' YELLO_DELIVERY_SOCKET='' YELLO_DELIVERY_TOKEN='' YELLO_NATIVE_REGISTRATION=${quote(this.path)} ${currentRecoveryCommand(["--as", record.identity.handle, "delivery"], record.serverUrl)}`;
+
+			const manager = new SessionDeliveryManager({
+				profileId: runtime.agent.id,
+				contextKey: record.contextKey,
+				api: runtime.api,
+				adapter: this.adapter,
+				connectionReady: this.connectionReady,
+				commandPrefix,
+				preference: () => {
+					const preference = this.storage.getDeliveryPreference(target);
+
+					if (!preference)
+						throw new CliError("Delivery preferences are unavailable.", "invalid_delivery_preference");
+
+					return preference;
+				},
+				assertCurrent: () => {
+					assertCurrent();
+					this.binding.assertCurrent();
+					runtime.assertCurrent();
+				},
+				fatal: (error) => {
+					const active = this.lifecycle.snapshot();
+
+					if (active.phase !== "active" || active.resource.manager !== manager) return;
+					this.lifecycle.fail(error);
+				},
+			});
+
+			return { manager, runtime };
+		} catch (error) {
+			runtime.auth.destroy();
+			throw error;
+		}
+	}
+
+	state() {
+		const current = this.lifecycle.snapshot();
+
+		return current.phase === "failed" || (current.phase === "draining" && current.code)
+			? {
+					state: "needs_action",
+					code: current.code,
+					phase: current.phase,
+					diagnostics: this.lifecycle.diagnostics(),
+				}
+			: {
+					state: current.phase === "active" ? "running" : "pending",
+					phase: current.phase,
+					diagnostics: this.lifecycle.diagnostics(),
+				};
+	}
+	private active() {
+		this.binding.assertCurrent();
+		const current = this.lifecycle.snapshot();
+
+		if (current.phase === "legacy")
+			throw new CliError(
+				"Resume this session with the updated startup hook to enable session delivery.",
+				"native_connector_upgrade_required",
+			);
+
+		if (current.phase === "failed")
+			throw new CliError(
+				"Session delivery needs attention. Resume this session after resolving the reported issue.",
+				current.code,
+			);
+
+		if (current.phase !== "active")
+			throw new CliError("Session delivery is initializing. Retry shortly.", "delivery_initializing");
+		current.resource.runtime.assertCurrent();
+
+		return current.resource;
+	}
+	async request(action: string, payload: unknown, identity: unknown, signal?: AbortSignal) {
+		const { manager, runtime } = this.active();
+		assertDeliveryIdentity(deliveryIdentity(runtime), identity);
+
+		return this.dispatch(manager, action, payload, signal);
+	}
+	async nativeRequest(action: "read" | "ack", payload: unknown) {
+		return this.dispatch(this.active().manager, action, payload);
+	}
+	private async dispatch(manager: SessionDeliveryManager, action: string, payload: unknown, signal?: AbortSignal) {
+		if (action !== "status") manager.refreshPreference();
+
+		if (action === "status") {
+			const input = Status.parse(payload);
+
+			return manager.status(input.chat, input.offset);
+		}
+
+		if (action === "refresh") return manager.status();
+
+		if (action === "read") {
+			const input = ReadBatchInput.parse(payload);
+
+			return manager.read(input.chat, input.batch, input.receipt);
+		}
+
+		if (action === "ack") {
+			const input = AcknowledgeBatchInput.parse(payload);
+
+			return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
+		}
+
+		if (action === "send") {
+			const input = Send.parse(payload);
+
+			return manager.send(input.chat, input.content, input.requestId, signal);
+		}
+
+		if (action === "recover") {
+			const input = Recover.parse(payload);
+
+			return manager.recover(input.chat, input, signal);
+		}
+
+		throw new CliError("Unknown delivery command.", "invalid_arguments");
+	}
+	async close() {
+		await this.lifecycle.close();
+	}
+}

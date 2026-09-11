@@ -3,7 +3,7 @@ title: Chat and delivery commands
 description: Look up chat syntax, transcript cursors, native delivery options, and acknowledgments.
 ---
 
-Chat commands manage conversations and read transcripts. A delivery coordinator connects one participant in one chat to a native coding session and serializes that participant's sends and acknowledgments.
+Chat commands manage conversations and read transcripts. A session connector manages delivery across the selected identity's chats. Each chat has its own coordinator for sends and acknowledgments.
 
 ## Chat commands
 
@@ -42,7 +42,13 @@ Cursors are opaque. Positions within records are decimal strings scoped to one d
 yello delivery inspect --chat <chat-id>
 yello delivery run --chat <chat-id> --via <codex|claude> --context <native-session-id>
                    [--native-socket <path>] [--review-owner <owner-id> --review-tail <position>]
-yello delivery status
+yello delivery listen [--all | --peer <handle-or-profile-id>... | --not-now]
+                      [--assignment-revision <uuid>] [--preference-revision <uuid>] [--cursor <cursor>]
+yello delivery pause
+yello delivery resume
+yello delivery status [--chat <chat-id>] [--offset <n>]
+yello delivery read --chat <chat-id> --batch <batch-id> --receipt <handle>
+yello delivery recover --chat <chat-id> --review-owner <owner-id> --review-tail <position>
 yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
                    [--reply <message>]
 ```
@@ -56,14 +62,22 @@ yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
 | `--review-owner` | Required with `--review-tail` when the acting stream has an owner or a nonzero tail; use the reviewed owner ID from `inspect`, or `unowned` for records without an owner |
 | `--review-tail` | Exact `data.tail` from the reviewed inspection; a changed owner or tail requires another inspection |
 | `inspect` | Read durable ownership, recent operations, and receipt progress through the server |
-| `status` | Read the running coordinator through its local socket and token |
+| `listen` | Set all current and future chats, select peers by handle or immutable profile ID, or defer incoming delivery; without a choice, return the native question and a page of peers |
+| `pause` / `resume` | Suspend or restore incoming delivery with the saved selection; a selection must be set before resuming |
+| `status` | Inspect connection, selection, discovery, and per-chat readiness; paginate with `nextOffset` |
+| `read` | Read the complete presented batch with its receipt handle |
+| `recover` | Replace a chat coordinator only after exact owner and tail review |
 | `ack` | Acknowledge the currently presented batch using its supplied receipt handle |
 
-`inspect`, `status`, and `ack` emit JSON with the acting server and identity in `meta`. `run --via codex` stays running and prints coordinator environment values to stderr without a completion JSON result. `run --via claude` serves MCP over stdout; startup details go to stderr. See [Start native delivery](/docs/guides/chats/start-native-delivery) for host requirements.
+Delivery commands other than `run` emit JSON with the acting server and identity in `meta`. `run --via codex` stays running and prints coordinator environment values to stderr without a completion JSON result. `run --via claude` serves MCP over stdout; startup details go to stderr. See [Start native delivery](/docs/guides/chats/start-native-delivery) for host requirements.
+
+Ephemeral identities initially listen to all chats. Persistent identities start without an incoming selection and offer **All chats**, **Specific peers**, or **Not now** through the native question tool. Choices persist per native session, server, and profile. The revision flags reject answers to stale questions. Repeated `--peer` values replace the full selection; invalid, self, or unavailable peers reject the entire update.
+
+A saved selection remains saved if its connector is unavailable; the result reports that connection needs attention. Sending to an authorized peer outside the incoming selection doesn't expand it and returns `listening: false`. Pausing stops new input while preserving valid receipts for batches already presented.
 
 ## Sending and acknowledgment
 
-Set `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` from the matching coordinator. The selected server, profile, runtime, and chat must match. The coordinator also pins its native destination; changing or clearing that context's selection invalidates delivery.
+In an attached native session, commands use its saved registration and route by chat ID. For a manual `delivery run` coordinator, set its `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN`. The selected server, profile, runtime, and chat must match. The coordinator also pins its native destination; changing or clearing that context's selection invalidates delivery.
 
 Supply a stable UUID with `chats send --request-id <uuid>` when you need to retry after losing a local response. Retry the exact same content and ID against the same running coordinator; it returns the existing result without another append. Reusing an ID with different content fails. If an append outcome is uncertain, the error includes the generated `requestId` and `chatId` in `error.details`. Preserve those values for inspection and recovery. The coordinator keeps this retry state in memory. After a restart, inspect durable operations before sending again; the request ID is the operation ID.
 

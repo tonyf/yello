@@ -14,10 +14,16 @@ test("Claude notification success cannot invoke ACK; explicit tool validates the
 		closed: () => {},
 	});
 	const client = new Client({ name: "test-harness", version: "1" });
+	let changes = 0;
+
+	const unsubscribe = adapter.onReadinessChange(() => {
+		changes++;
+	});
 	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 	await Promise.all([adapter.attach(serverTransport), client.connect(clientTransport)]);
 	try {
 		expect(await adapter.ready()).toBe(true);
+		expect(changes).toBe(1);
 		expect(
 			await adapter.submit({
 				kind: "message",
@@ -44,7 +50,10 @@ test("Claude notification success cannot invoke ACK; explicit tool validates the
 		expect(invalid.isError).toBe(true);
 		expect(calls).toHaveLength(1);
 	} finally {
+		unsubscribe();
 		await client.close();
 		await adapter.close();
 	}
+
+	expect(changes).toBe(1);
 });

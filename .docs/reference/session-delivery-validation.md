@@ -1,5 +1,29 @@
 # Session delivery validation
 
+## Read priority, notice readiness, and cursor continuation — September 11, 2026
+
+Code revisions: `d880edc8` (CLI) and `da5513b3` (server), following review [5175428718](https://github.com/tonyf/yello/pull/165#pullrequestreview-5175428718) on `015d1ae3`. Four comments describe three distinct issues. The earlier lifecycle owners, operation-specific retries, reserved control lanes, and receipt invariants remain the foundation for these fixes.
+
+| Finding and scope | Resolution |
+| --- | --- |
+| Read priority: shared scheduling policy | `WorkPool` promotes queued hinted reads while preserving their completion identity. Hints are FIFO by first arrival; three urgent turns alternate with one sweep turn when both classes have work. Membership scheduling now reuses the same `PriorityOrder`, removing its duplicate selector. |
+| Upgrade notice: local admission boundary | `notice()` checks the existing native readiness gate before queueing any native input. The regression uses actual discovery 404 failures and `CodexThreadNotListed` to reproduce the startup failure. |
+| Long traversal: local cursor lifetime | Each continuation receives a fresh ten-minute lifetime. Its original upper bound, acting profile, signature validation, and rejection of expired cursors are preserved. |
+
+The final production change adds 24 net lines across four existing files. The queue correction belongs in shared scheduling; the other two findings are isolated boundary omissions. A separate lifecycle redesign would duplicate responsibilities already covered by the earlier fixes.
+
+| Check | Observed result |
+| --- | --- |
+| Regressions before production fixes | Three CLI failures: a hinted read stayed behind the 1,000-chat backlog, and the discovery notice submitted before connection/adapter readiness. The server regression failed with `invalid_discovery_cursor` after 18 minutes of controlled traversal time. |
+| Promotion ordering refinement | A test exposed that setting a priority flag alone retained sweep order instead of hint arrival order. First promotion now moves the same queued work to the end of its priority class; repeated promotion is a no-op. |
+| Controlled scheduling/lifecycle tests | 81 passed, zero failures, 584 assertions. Includes the existing membership fairness, cancellation, backoff, capacity, and stale-completion cases. |
+| Discovery route and cursor tests | 9 passed, zero failures. The 18-minute traversal completes under its original bound, excludes a later insert, and still rejects expired or tampered cursors. |
+| Full CLI suite | 521 passed, 4 opt-in live-workflow wrappers skipped, zero failures; 44,318 assertions across 52 files in 125.72 seconds. |
+| Full server suite | 332 passed, 67 conditional database tests skipped, zero failures; 40 files passed and 5 skipped in 4.16 seconds. |
+| CLI/server type checks, actual compiled CLI build, changed TypeScript lint and formatting | Passed; lint warnings remain. |
+
+The initial read slice is still bounded by its existing five-second deadline; priority does not preempt an active read or promise zero network delay. Native model execution was not rerun for this refinement. Earlier intermittent failures remain recorded below and are not deemed resolved by later passing runs.
+
 ## Discovery and scheduling — September 11, 2026
 
 Code revisions: `e6677550` (CLI admission, retries, and completion guards) and `2021767c` (deletion invalidation and integrated coverage), following baseline `d55f07cc`. The [discovery and scheduling specification](session-delivery-discovery-scheduling-spec.md) defines D01–D12 and A01–A18. Tests used Bun 1.4.2 on macOS. There is no schema change or native version-range change.

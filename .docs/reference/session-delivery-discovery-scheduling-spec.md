@@ -55,7 +55,7 @@ The manager applies a snapshot synchronously:
 
 Registration of metadata is O(number of rows). It may retain one lightweight child per discovered chat. It must not allocate a promise, network task, retry loop, or coordinator for every excluded row. Background ready entries are deduplicated by child instance and operation; repeated snapshots do not append another account-wide queue.
 
-Incomplete or failed traversals preserve the prior registry. They neither establish omission nor reset a child's retry deadline. Existing discovery pagination and approximately 30-second reconciliation with jitter remain unchanged.
+Incomplete or failed traversals preserve the prior registry. They neither establish omission nor reset a child's retry deadline. Existing discovery pagination and approximately 30-second reconciliation with jitter remain unchanged. Each issued continuation has a fresh ten-minute expiry while retaining the original signed upper bound and acting profile. A traversal may therefore last more than ten minutes when each next page arrives within its own continuation lifetime; an expired continuation is still rejected.
 
 ### Fresh authority before effects
 
@@ -86,6 +86,8 @@ The initial policy is fixed and testable. The four existing initialization/contr
 | Background | 2 | Automatic initialization of eligible children, including retries of initial inspection. |
 
 Slots are not borrowed between lanes in this implementation. This trades peak background initialization concurrency for predictable command and membership progress. Existing directional reads remain bounded by their separate eight-slot pool, native submissions by their one-slot pool, and content by the capacity ledger. Live-coordinator sends and ACKs retain coordinator serialization and do not join initialization queues.
+
+Activity hints promote an already queued directional read without replacing its completion or duplicating an active read. Hinted reads are FIFO by first hint arrival; repeated hints do not move them again. When hinted and sweep reads are both queued, serve three hinted reads and then one sweep read. Active slices are not preempted, and receiving eligibility, capacity, retained receipts, and retry deadlines still gate reads. `WorkPool` and membership admission share `PriorityOrder` for this weighted service policy.
 
 Foreground and background runnable effects are FIFO. Within membership work, prioritize children with a coordinator, retained input, or an admitted command ahead of dormant metadata. When both membership classes remain runnable, serve three retained/active checks and then one metadata-only check; each class is FIFO. This bounds interference from large batches of omitted excluded chats without starving metadata cleanup. A delayed retry is not runnable until its deadline and must not block later runnable work. Foreground traffic cannot starve background or membership work, because it cannot take their slots. A membership invalidation storm cannot put commands behind its queue.
 
@@ -205,6 +207,8 @@ The command boundary owns waiter cancellation and deadline. The child owner owns
 ## Status and diagnostics
 
 Existing response fields remain compatible. Discovered dormant children now contribute to `total` and paginated `chats`, including excluded children that previously required a successful lookup to appear. This is an intentional observable change.
+
+All native notices, including the server-upgrade notice produced by unavailable discovery endpoints, wait for the same native readiness gate as child delivery.
 
 A pending child distinguishes exclusion/pause, a retry deadline, runnable initialization waiting for its lane, active inspection, and review. Queue state is a scheduler projection rather than a separately persisted lifecycle flag. A known initial inspection failure exposes its original code and deadline before any coordinator exists.
 

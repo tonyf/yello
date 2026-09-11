@@ -1,5 +1,33 @@
 # Session delivery validation
 
+## Discovery bursts and queue selection — September 11, 2026
+
+Code revisions: `37787a19` (SSE batching and decoder limits) and `a2d9c518` (queue selection), following `b4d3274b`. A fast stream reader previously received one hint and a resync from a 20-chat burst because each enqueue consumed the stream's capacity before the reader could run. A flush now encodes all its bounded, authorized events into one chunk. Duplicate IDs at the 200-ID limit coalesce correctly, and pending resync stops further ID collection. The decoder consumes complete frames before applying its unfinished-line limit; the per-event data limit remains enforced.
+
+Read and control work now use separate keyed FIFOs. A retained iterator avoids repeatedly visiting deleted Map entries. Queue selection compares class heads without evaluating every pending membership predicate. Command admission, command settlement, and coordinator installation update queued membership priority explicitly. Promotion, cancellation, completion identity, and 3:1 service remain covered; the specification defines FIFO order by entry into each priority class.
+
+| Check | Observed result |
+| --- | --- |
+| Baseline regressions | The 20-hint fast-reader test lost hints and emitted resync. A single chunk containing many valid frames failed before parsing. The new 200-ID duplicate test exposed false overflow at capacity. All pass with the corrections. |
+| Focused queue, decoder, and scheduling tests | 56 passed, zero failures, 1,348 assertions. Covers queued priority changes after command admission, cancellation, and coordinator installation; completion identity, wait age, FIFO, fairness, cancellation, and queue refill. One additional cached-head assertion passed in a subsequent two-test queue run. |
+| Full CLI suite | 532 passed, 4 opt-in live-workflow wrappers skipped, zero failures; 45,388 assertions across 54 files in 126.22 seconds. |
+| Full server suite | 336 passed, 67 conditional database tests skipped, zero failures; 41 files passed and 5 skipped in 4.85 seconds. After the pending-resync guard, all 11 stream and authorized discovery-route tests passed again. |
+| CLI/server type checks, actual compiled CLI build, changed TypeScript lint and formatting | Passed. Existing lint warnings remain. Both code commits passed their commit checks. |
+| Actual localhost HTTP stream | One 20-ID burst delivered 20 activity events and zero resync events to an actively consuming reader. |
+| Composed stream, decoder, and discovery | Ten bursts of 20 hints over 1,000 known chats produced one traversal, 10 page requests, 200 activity callbacks, and zero failures. The baseline produced 11 traversals, 110 page requests, and 10 activity callbacks under the same controlled schedule. |
+
+Local no-op queue measurements on Bun 1.4.2 show the cost removed from backlog selection:
+
+| Queue at 10,000 items | Before | After |
+| --- | --- | --- |
+| Directional reads | 307.5 ms | 6.3 ms |
+| Background admission | 944.0 ms | 5.2 ms |
+| Retained membership | 1,053.0 ms and 50,005,000 predicate evaluations | 5.6 ms, with no predicate scan |
+
+At 20,000 and 40,000 items, the new read queue measured 7.6 and 12.1 ms; background admission measured 11.5 and 20.7 ms; membership measured 11.9 and 24.0 ms. A separate cancellation and reinsertion check preserved exact FIFO output at 10,000, 20,000, and 40,000 initial items, measuring 1.9, 3.2, and 5.1 ms. These are single-run local scheduler measurements and controlled composition checks, not production latency guarantees. Network, storage, timer policy, and session-wide status scans remain outside these measurements.
+
+Claude Fable 5.1 reviewed the design and candidate patch. Its final review found no remaining blocking correctness issues after checking the recovery lifecycle and direct queue tests. The two validation runs pending at that review subsequently passed, as recorded above. Native model execution and the disposable local PostgreSQL workflow were not rerun for this performance refinement; their earlier results and all unresolved intermittent failures remain below.
+
 ## Discovery authorization loss — September 11, 2026
 
 Code revision: `9ed7e756`, following review [5180831320](https://github.com/tonyf/yello/pull/165#pullrequestreview-5180831320) on `e5db96c2`. A 403 from either discovery route now uses the existing session-stop path. The correction belongs at the discovery callback, where the authorization scope is known. Child operations retain their existing error classification. The production change adds three net lines and requires no new lifecycle abstraction.

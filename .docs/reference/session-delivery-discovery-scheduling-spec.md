@@ -93,6 +93,8 @@ Activity hints promote an already queued directional read without replacing its 
 
 Foreground and background runnable effects are FIFO. Within membership work, prioritize children with a coordinator, retained input, or an admitted command ahead of dormant metadata. When both membership classes remain runnable, serve three retained/active checks and then one metadata-only check; each class is FIFO. This bounds interference from large batches of omitted excluded chats without starving metadata cleanup. A delayed retry is not runnable until its deadline and must not block later runnable work. Foreground traffic cannot starve background or membership work, because it cannot take their slots. A membership invalidation storm cannot put commands behind its queue.
 
+Queue selection reads the heads of separate keyed FIFOs rather than scanning the backlog. Membership priority updates when a command is admitted or settles and when a coordinator is installed. A change in priority moves the same queued intent to the end of its new class, preserving its completion and original wait age. Repeating the current priority leaves its position unchanged. Recovery and retirement cancel pending checks before removing a coordinator. Active work is never moved.
+
 A scheduler stores one ready intent per child/operation and starts effects only when the corresponding lane has capacity. Ineligible or retired entries are removed before dispatch. It does not build thousands of suspended `ensure()` promises merely to represent readiness.
 
 ### Priority, coalescing, and recovery
@@ -161,6 +163,8 @@ A database failure, rejected shared-chat deletion, or missing row emits no membe
 
 These notifications omit `chatId`. In the existing stream protocol, an invalidation with a chat ID is an activity hint and is filtered through current chat authorization. A deleted chat would fail that filter. A profile-scoped invalidation produces `chats_changed` or a coalesced `resync`, prompting authoritative traversal without disclosing a removed chat to an unauthorized listener.
 
+Each stream flush emits its bounded set of SSE frames in one transport chunk. Backpressure is checked before the flush, so the stream's own writes cannot turn an ordinary burst into a resync. Up to 200 distinct pending chat IDs coalesce; repeating an existing ID at capacity does not overflow. Additional distinct IDs still request authoritative resynchronization. The decoder accepts transport chunks containing many complete events while retaining the per-event data and unfinished-line limits.
+
 The existing creation notifications retain the same post-commit contract. Tests exercise the actual mutation routes rather than calling the fanout helper alone.
 
 ### Consumer behavior and fallback
@@ -197,7 +201,8 @@ Paths below are relative to the repository root. Use the existing lifecycle owne
 | --- | --- |
 | `offer` | Register one ready intent without creating a completion promise. Dispatch runs in a later microtask. Repeated offers for the same key coalesce. |
 | `join` | Allocate or reuse that intent's completion promise for an explicit waiter. |
-| `move` | Move queued initialization between background and foreground while retaining the intent and completion promise. Active work cannot move. |
+| `move` | Move queued initialization between background and foreground while retaining the intent and completion promise. A lane change starts a new lane wait age. Active work cannot move. |
+| `setPriority` | Move a queued membership intent between retained and metadata classes while preserving its completion and wait age. Active work and unchanged priority are no-ops. |
 | `cancel` | Remove queued work and settle its waiters as `cancelled-before-start`. Admitted work remains tracked. |
 | `settled`, `close` | Wait for admitted effects to settle; close first cancels queued work. |
 | `snapshot` | Project lane counts and oldest runnable wait without exposing payloads or credentials. |

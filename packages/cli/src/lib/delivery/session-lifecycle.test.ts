@@ -607,3 +607,76 @@ test.each([
 		expect(f.writes).toHaveLength(2);
 	},
 );
+
+test("discovered inspection failures remain visible until explicit reviewed recovery", async () => {
+	const f = fixture(),
+		blocked = f.add("message after repair"),
+		healthy = f.add("healthy message");
+	f.failures.set(blocked.id, new CliError("Storage unavailable", "chat_requires_reset", 409));
+
+	await f.start();
+
+	expect(f.manager.status(blocked.id).chats[0]).toMatchObject({
+		chatId: blocked.id,
+		peerId: blocked.agentBId,
+		phase: "review",
+		review: "unclaimed",
+		error: "chat_requires_reset",
+		blocker: "needs_review",
+	});
+	expect(f.manager.status().total).toBe(2);
+	expect(f.claims).toEqual([healthy.id]);
+	expect(
+		f.submissions.some(
+			(input) =>
+				input.kind === "notice" && input.chatId === blocked.id && input.content.includes("chat_requires_reset"),
+		),
+	).toBe(true);
+	const batch = f.batch(healthy.id);
+	await f.manager.ack(healthy.id, batch.id, batch.receipt);
+
+	const inspections = f.inspectionsRead.filter((id) => id === blocked.id).length;
+	for (let i = 0; i < 10; i++) {
+		f.snapshot();
+		f.hint(blocked.id);
+		await f.clock.advance(1000);
+	}
+	expect(f.inspectionsRead.filter((id) => id === blocked.id)).toHaveLength(inspections);
+	expect(f.fatal).toHaveLength(0);
+
+	f.failures.delete(blocked.id);
+	f.snapshot();
+	await f.clock.advance(1000);
+	expect(f.manager.status(blocked.id).chats[0]?.phase).toBe("review");
+	expect(f.claims).toEqual([healthy.id]);
+	await f.manager.recover(blocked.id, { owner: "unowned", tail: "0" });
+	await f.clock.advance(1000);
+	expect(f.manager.status(blocked.id).chats[0]?.error).toBeUndefined();
+	const recovered = f.batch(blocked.id);
+	await f.manager.ack(blocked.id, recovered.id, recovered.receipt);
+	expect(f.writes.map((write) => write.chat)).toEqual([healthy.id, blocked.id]);
+});
+
+test.each([
+	["unavailable", 503],
+	["chat_not_found", 404],
+] as const)("initial %s inspection failures keep bounded rediscovery retries", async (code, status) => {
+	const f = fixture(),
+		chat = f.add("available later");
+	f.failures.set(chat.id, new CliError("Lookup failed", code, status));
+	await f.start();
+	expect(f.manager.status(chat.id).chats).toHaveLength(0);
+	expect(f.submissions).toHaveLength(0);
+	const inspected = f.inspectionsRead.length;
+	for (let i = 0; i < 3; i++) {
+		f.snapshot();
+		await f.clock.advance(1000);
+	}
+	expect(f.inspectionsRead).toHaveLength(inspected);
+	f.failures.delete(chat.id);
+	await f.clock.advance(1000);
+	f.snapshot();
+	await f.clock.advance(1000);
+	expect(f.manager.status(chat.id).chats[0]?.state).toBe("waiting_for_ack");
+	expect(f.fatal).toHaveLength(0);
+});

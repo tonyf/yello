@@ -134,7 +134,7 @@ export class SessionDeliveryManager {
 
 			if (child) child.chat = chat;
 			else if ((this.lookupRetryAt.get(chat.id) ?? 0) <= this.clock.now())
-				void this.explicitChild(chat.id).catch((error) => this.checkFatal(error));
+				void this.explicitChild(chat.id).catch((error) => this.discoveryFailure(chat, error));
 		}
 
 		for (const child of this.children.values()) {
@@ -143,6 +143,24 @@ export class SessionDeliveryManager {
 		}
 
 		this.nextSweep = 0;
+	}
+
+	private discoveryFailure(chat: DiscoveryChat, error: unknown) {
+		if (this.lifetime.signal.aborted) return;
+		const fault = classifyLifecycleFailure(error, "initialize", this.clock.now());
+
+		if (fault.disposition !== "review") {
+			this.checkFatal(error);
+
+			return;
+		}
+
+		// Discovery already verified participation. Keep actionable inspection
+		// failures visible even though no writer has been initialized yet.
+		const child = this.children.get(chat.id) ?? new SessionChild(chat, this.options.profileId, this.clock.now());
+		this.children.set(chat.id, child);
+		this.lookupRetryAt.delete(chat.id);
+		this.childFailure(child, error, "initialize");
 	}
 
 	private validateChat(chat: DiscoveryChat) {

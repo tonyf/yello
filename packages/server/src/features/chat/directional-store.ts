@@ -79,8 +79,10 @@ export class DirectionalStore {
 
 		return peer;
 	}
-	async tail(d: Direction) {
-		const { tail } = await this.basin.stream(d.streamId).checkTail();
+	async tail(d: Direction, signal?: AbortSignal) {
+		signal?.throwIfAborted();
+		const { tail } = await this.basin.stream(d.streamId).checkTail({ signal });
+		signal?.throwIfAborted();
 		positionNumber(String(tail.seqNum));
 
 		return String(tail.seqNum);
@@ -92,6 +94,8 @@ export class DirectionalStore {
 		if (position > end) throw new DirectionalError("cursor_beyond_tail");
 
 		while (position < end) {
+			signal?.throwIfAborted();
+
 			const batch = await this.basin.stream(d.streamId).read(
 				{
 					start: { from: { seqNum: position }, clamp: false },
@@ -99,6 +103,8 @@ export class DirectionalStore {
 				},
 				{ signal },
 			);
+
+			signal?.throwIfAborted();
 
 			if (!batch.records.length) throw new DirectionalError("history_unavailable");
 
@@ -139,13 +145,32 @@ export class DirectionalStore {
 
 		return { own, peer, tail, peerTail, receipt, recent, latestMessagePosition };
 	}
-	async activity(agentId: string) {
+	async activity(agentId: string, requestSignal?: AbortSignal) {
+		const deadline = new AbortController();
+		const timer = setTimeout(() => deadline.abort(new DirectionalError("activity_timeout", 503)), 10_000);
+		const signal = requestSignal ? AbortSignal.any([requestSignal, deadline.signal]) : deadline.signal;
+		const aborted = Promise.withResolvers<never>();
+		const abort = () => aborted.reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+
+		try {
+			signal.throwIfAborted();
+
+			// Race the complete read: Redis and an unresponsive transport may not honor cancellation.
+			return await Promise.race([this.readActivity(agentId, signal), aborted.promise]);
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", abort);
+		}
+	}
+	private async readActivity(agentId: string, signal: AbortSignal) {
 		const own = this.direction(agentId);
 		// Capture these after the history page's live cursor, preserving receipt causality.
-		const tail = await this.tail(own);
-		const peerTail = await this.tail(this.peer(agentId));
+		const tail = await this.tail(own, signal);
+		const peerTail = await this.tail(this.peer(agentId), signal);
 		const key = `yello:directional-activity:v1:${JSON.stringify([this.chatId, this.layout])}` + `:${agentId}`;
 		const cached = await this.activityIndex.get(key);
+		signal.throwIfAborted();
 
 		const checkpoint =
 			cached && BigInt(cached.tail) <= BigInt(tail)
@@ -154,7 +179,7 @@ export class DirectionalStore {
 
 		if (checkpoint.receipt) this.validateReceipt(agentId, checkpoint.receipt, peerTail);
 
-		for await (const entry of this.scan(own, checkpoint.tail, tail)) {
+		for await (const entry of this.scan(own, checkpoint.tail, tail, signal)) {
 			if (entry.record?.type === "chat.message")
 				checkpoint.latestMessagePosition = String(BigInt(entry.position) + 1n);
 
@@ -166,6 +191,7 @@ export class DirectionalStore {
 			checkpoint.receipt = entry.record;
 		}
 
+		signal.throwIfAborted();
 		checkpoint.tail = tail;
 		await this.activityIndex.set(key, checkpoint);
 

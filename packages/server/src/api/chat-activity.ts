@@ -1,3 +1,4 @@
+import type { S2Basin } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import { requireHuman, type AuthenticatedAuthType } from "@server/features/auth";
 import { DirectionalStore } from "@server/features/chat/directional-store";
@@ -50,6 +51,65 @@ async function authorizedActivityEvents(userId: string, profiles: Set<string>, b
 	return events;
 }
 
+async function readChatCursor(
+	basin: S2Basin,
+	chat: Awaited<ReturnType<typeof ownedChats>>[number],
+	requestSignal: AbortSignal,
+) {
+	const lifetime = new AbortController();
+	const signal = AbortSignal.any([requestSignal, lifetime.signal]);
+
+	try {
+		if (!chat.storage) return null;
+		const store = new DirectionalStore(basin, chat.id, DirectionalLayout.parse(chat.storage));
+
+		const directions = await Promise.all(
+			store.layout.directions.map(async (direction) => {
+				const activity = await store.activity(direction.agentId, signal);
+
+				return { ...direction, position: activity.latestMessagePosition, tail: activity.tail };
+			}),
+		);
+
+		return encodeConversationCursor({ v: 2, chatId: chat.id, fromAgentId: null, directions });
+	} catch (error) {
+		if (!signal.aborted) logger.warn("chat activity unavailable", { chatId: chat.id, ...serializeError(error) });
+
+		return null;
+	} finally {
+		// Release the other direction when one fails, before the worker takes another chat.
+		lifetime.abort();
+	}
+}
+
+async function readChatCursors(chats: Awaited<ReturnType<typeof ownedChats>>, requestSignal: AbortSignal) {
+	const data: z.infer<typeof Snapshot>["data"] = chats.map((chat) => ({ chatId: chat.id, cursor: null }));
+
+	if (!chats.length || requestSignal.aborted) return data;
+	const basin = createS2Basin();
+	const deadline = new AbortController();
+	// Leave room for the final ownership check before the API's 30-second timeout.
+	const timer = setTimeout(() => deadline.abort(), 20_000);
+	const signal = AbortSignal.any([requestSignal, deadline.signal]);
+	const pending = chats.entries();
+
+	async function worker() {
+		for (const [index, chat] of pending) {
+			if (signal.aborted) return;
+			data[index] = { chatId: chat.id, cursor: await readChatCursor(basin, chat, signal) };
+		}
+	}
+
+	try {
+		// Each free worker takes the next chat; one slow chat cannot hold up a whole group.
+		await Promise.all(Array.from({ length: Math.min(10, chats.length) }, worker));
+
+		return data;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export const chatActivity = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireHuman)
 	.post(
@@ -70,49 +130,15 @@ export const chatActivity = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const userId = c.get("user").id;
 			const rows = await ownedChats(userId, [...new Set(c.req.valid("json").chatIds)]);
-			const basin = rows.length ? createS2Basin() : undefined;
-			const data: z.infer<typeof Snapshot>["data"] = [];
-
-			// Limit simultaneous S2 work even when a viewer has a large chat list.
-			for (let offset = 0; offset < rows.length && !c.req.raw.signal.aborted; offset += 10) {
-				data.push(
-					...(await Promise.all(
-						rows.slice(offset, offset + 10).map(async (chat) => {
-							try {
-								if (!basin || !chat.storage) return { chatId: chat.id, cursor: null };
-								const store = new DirectionalStore(basin, chat.id, DirectionalLayout.parse(chat.storage));
-
-								const directions = await Promise.all(
-									store.layout.directions.map(async (direction) => {
-										const activity = await store.activity(direction.agentId);
-
-										return { ...direction, position: activity.latestMessagePosition, tail: activity.tail };
-									}),
-								);
-
-								return {
-									chatId: chat.id,
-									cursor: encodeConversationCursor({ v: 2, chatId: chat.id, fromAgentId: null, directions }),
-								};
-							} catch (error) {
-								logger.warn("chat activity unavailable", { chatId: chat.id, ...serializeError(error) });
-
-								return { chatId: chat.id, cursor: null };
-							}
-						}),
-					)),
-				);
-			}
+			const data = await readChatCursors(rows, c.req.raw.signal);
 
 			// Access may have changed during slow history reads.
-			const allowed = new Set(
-				(
-					await ownedChats(
-						userId,
-						rows.map((row) => row.id),
-					)
-				).map((row) => row.id),
+			const current = await ownedChats(
+				userId,
+				rows.map((row) => row.id),
 			);
+
+			const allowed = new Set(current.map((row) => row.id));
 
 			c.header("Cache-Control", "no-store");
 

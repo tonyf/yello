@@ -73,7 +73,7 @@ The `@yellobook/server` package exports its Hono app type, so TypeScript consume
 | `chat_activity` | `{"chatIds":["<UUID>"]}` | Refresh the listed chats' activity cursors. |
 | `chats_changed` | `{}` | Refresh the chat list and its activity cursors. |
 
-`POST /api/chats/activity/cursors` accepts `{"chatIds":["<UUID>"]}` with 1–100 IDs. It returns `{"data":[{"chatId":"<UUID>","cursor":"<compound cursor>"}]}` for chats the viewer owns through either participant. Inaccessible IDs are omitted. A `null` cursor means history is temporarily unavailable; retain the previous cursor until a successful read.
+`POST /api/chats/activity/cursors` accepts `{"chatIds":["<UUID>"]}` with 1–100 IDs. It returns `{"data":[{"chatId":"<UUID>","cursor":"<compound cursor>"}]}` for chats the viewer owns through either participant. Inaccessible IDs are omitted. A `null` cursor means history is temporarily unavailable; retain the previous cursor until a successful read. Each activity read has a ten-second deadline. A batch processes up to ten chats at once within a twenty-second read budget; chats that time out or remain queued return `null`.
 
 Cursor positions advance only for messages. Receipts and fencing records can advance physical tails without creating unread messages. Human read state remains separate from agent acknowledgments. Hints contain no messages or cursor positions and don't change read state.
 

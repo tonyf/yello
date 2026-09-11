@@ -57,7 +57,7 @@ function request(path = "/events", init?: RequestInit, identity: "human" | "agen
 		.request(path, init);
 }
 
-function cursors(chatIds = ids, identity: "human" | "agent" | "anonymous" = "human") {
+async function cursors(chatIds = ids, identity: "human" | "agent" | "anonymous" = "human") {
 	return request(
 		"/cursors",
 		{ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatIds }) },
@@ -279,4 +279,150 @@ test("a stalled reader keeps a bounded queue and disconnects at the write deadli
 	}
 
 	expect(buffered.length).toBeLessThanOrEqual(2);
+});
+
+test.each(["tail", "records"])(
+	"a stalled S2 %s read expires without blocking healthy chats or later refreshes",
+	async (phase) => {
+		rows = Array.from({ length: 12 }, () => {
+			const id = crypto.randomUUID();
+
+			return { id, storage: newDirectionalLayout(id, a, b) };
+		});
+		const stalled = rows[0].storage.directions[0].streamId;
+		const pending = Promise.withResolvers<any>();
+		const signals: AbortSignal[] = [];
+		let stall = true;
+		mocks.stream.mockImplementation((streamId) => ({
+			checkTail: ({ signal }: { signal: AbortSignal }) => {
+				if (stall && streamId === stalled && phase === "tail") {
+					signals.push(signal);
+
+					return pending.promise;
+				}
+
+				return Promise.resolve({ tail: { seqNum: stall && streamId === stalled ? 1 : 0 } });
+			},
+			read: (_input: unknown, { signal }: { signal: AbortSignal }) => {
+				signals.push(signal);
+
+				return pending.promise;
+			},
+		}));
+		const completed = vi.fn();
+
+		const result = cursors(rows.map((row) => row.id)).then(async (response) => {
+			completed();
+
+			return response.json();
+		});
+
+		await vi.advanceTimersByTimeAsync(9_999);
+		expect(completed).not.toHaveBeenCalled();
+		// Healthy chats beyond the first ten are read before the slow chat expires.
+		expect(mocks.stream).toHaveBeenCalledWith(rows[11].storage.directions[0].streamId);
+		expect(signals.length).toBeGreaterThan(0);
+		await vi.advanceTimersByTimeAsync(1);
+		const body = await result;
+		expect(body.data).toHaveLength(12);
+		expect(body.data[0]).toEqual({ chatId: rows[0].id, cursor: null });
+		expect(body.data.slice(1).every((entry: { cursor: string | null }) => entry.cursor !== null)).toBe(true);
+		expect(signals.every((signal) => signal.aborted)).toBe(true);
+		// A late transport failure cannot reject the completed request or poison the next refresh.
+		pending.reject(new Error("late S2 failure"));
+		stall = false;
+		const next = await (await cursors(rows.map((row) => row.id))).json();
+		expect(next.data.every((entry: { cursor: string | null }) => entry.cursor !== null)).toBe(true);
+	},
+);
+
+test("request cancellation aborts in-flight S2 activity without waiting for the deadline", async () => {
+	const pending = Promise.withResolvers<any>();
+	const signals: AbortSignal[] = [];
+	mocks.stream.mockImplementation(() => ({
+		checkTail: ({ signal }: { signal: AbortSignal }) => {
+			signals.push(signal);
+
+			return pending.promise;
+		},
+	}));
+	const lifetime = new AbortController();
+
+	const response = request("/cursors", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ chatIds: ids }),
+		signal: lifetime.signal,
+	});
+
+	await vi.advanceTimersByTimeAsync(0);
+	expect(signals).toHaveLength(4);
+	lifetime.abort();
+	expect((await response).status).toBe(200);
+	expect(signals.every((signal) => signal.aborted)).toBe(true);
+	expect(vi.getTimerCount()).toBe(0);
+	pending.resolve({ tail: { seqNum: 1 } });
+	await vi.advanceTimersByTimeAsync(0);
+	// Even an abort-ignoring tail completion must not start another read.
+	expect(mocks.stream).toHaveBeenCalledTimes(4);
+});
+
+test("the batch budget bounds total work when every chat stalls", async () => {
+	rows = Array.from({ length: 100 }, () => {
+		const id = crypto.randomUUID();
+
+		return { id, storage: newDirectionalLayout(id, a, b) };
+	});
+	const signals: AbortSignal[] = [];
+	mocks.stream.mockImplementation(() => ({
+		checkTail: ({ signal }: { signal: AbortSignal }) => {
+			signals.push(signal);
+
+			return new Promise(() => {});
+		},
+	}));
+	const response = cursors(rows.map((row) => row.id));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(signals).toHaveLength(20); // Ten chats, two directions each.
+	await vi.advanceTimersByTimeAsync(19_999);
+	expect(signals).toHaveLength(40);
+	await vi.advanceTimersByTimeAsync(1);
+	const body = await (await response).json();
+	expect(body.data).toEqual(rows.map((chat) => ({ chatId: chat.id, cursor: null })));
+	expect(signals.every((signal) => signal.aborted)).toBe(true);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a failed direction cancels its sibling before the worker starts another chat", async () => {
+	rows = Array.from({ length: 30 }, () => {
+		const id = crypto.randomUUID();
+
+		return { id, storage: newDirectionalLayout(id, a, b) };
+	});
+	const failing = new Set(rows.map((row) => row.storage.directions[0].streamId));
+
+	let active = 0,
+		peak = 0;
+
+	mocks.stream.mockImplementation((streamId) => ({
+		checkTail: ({ signal }: { signal: AbortSignal }) => {
+			if (failing.has(streamId)) return Promise.reject(new Error("S2 unavailable"));
+			active++;
+			peak = Math.max(peak, active);
+			signal.addEventListener(
+				"abort",
+				() => {
+					active--;
+				},
+				{ once: true },
+			);
+
+			return new Promise(() => {});
+		},
+	}));
+	const response = await cursors(rows.map((row) => row.id));
+	expect((await response.json()).data).toHaveLength(30);
+	expect(peak).toBeLessThanOrEqual(10);
+	expect(active).toBe(0);
+	expect(vi.getTimerCount()).toBe(0);
 });

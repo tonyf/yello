@@ -613,7 +613,7 @@ const app = new Hono<{
 				store.layout.directions
 					.filter((d) => !fromAgentId || d.agentId === fromAgentId)
 					.map(async (d) => {
-						const inspection = await store.activity(d.agentId);
+						const inspection = await store.activity(d.agentId, c.req.raw.signal);
 
 						return {
 							agentId: d.agentId,

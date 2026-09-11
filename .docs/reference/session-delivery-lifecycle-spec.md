@@ -4,7 +4,7 @@ Status: implemented in the development branch at `861bb5f1`, 2026-09-10. See [va
 
 This specification refines the lifecycle, scheduling, recovery, and validation requirements in the [session delivery specification](session-delivery-spec.md). The [native delivery protocol](native-delivery-protocol.md) remains authoritative for writer claims, directional records, receipts, and append uncertainty. This specification takes precedence for orchestration behavior where the earlier implementation description differs.
 
-Implementation companion: [TypeScript interfaces and representative control flow](session-delivery-lifecycle-implementation.md) records the implemented file map and the design examples for state/event/effect unions, the controller boundary, binding replacement, recovery, command admission, and capacity interfaces.
+Implementation companion: the [implementation map](session-delivery-lifecycle-implementation.md) describes the production modules, resource ownership, and status diagnostics.
 
 Implemented follow-up: the [discovery and scheduling specification](session-delivery-discovery-scheduling-spec.md) refines metadata admission, initial inspection retries, reserved control capacity, and deletion invalidation. Its September 11 implementation supersedes the original T14 metadata-publication rule and partitions the four control slots as described below.
 

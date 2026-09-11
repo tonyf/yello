@@ -11,6 +11,7 @@ export async function attachSelectedSession(
 	context: SessionContext,
 	nativeSocket?: string,
 	signal = AbortSignal.timeout(15000),
+	options: { question?: "offer" | "defer"; connection?: Awaited<ReturnType<typeof connectionFor>> } = {},
 ) {
 	if (context.harness === "standalone") return undefined;
 	const storage = new FileAgentStorage();
@@ -24,14 +25,9 @@ export async function attachSelectedSession(
 			throw new CliError("Select an identity for this session first.", "assignment_changed");
 		const previous = storage.getNativeAttachment(context.key) ?? storage.getStartup(context.key);
 
-		const connection = await connectionFor(
-			context,
-			context.harness,
-			runtime.serverUrl,
-			previous,
-			nativeSocket,
-			signal,
-		);
+		const connection =
+			options.connection ??
+			(await connectionFor(context, context.harness, runtime.serverUrl, previous, nativeSocket, signal));
 
 		if (connection.registration.protocolVersion !== 2)
 			throw new CliError("Restart the native connector with this CLI version.", "native_connector_upgrade_required");
@@ -59,7 +55,7 @@ export async function attachSelectedSession(
 		const result = await bindSelection(storage, runtime, connection, record);
 		runtime.assertCurrent();
 
-		if (askDelivery)
+		if (askDelivery && options.question !== "defer")
 			preference = storage.updateDeliveryPreference(preference, assignment.revision, preference.revision, {
 				selection: preference.selection,
 				paused: preference.paused,

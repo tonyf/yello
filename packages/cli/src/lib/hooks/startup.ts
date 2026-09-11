@@ -48,14 +48,25 @@ export async function sessionStartup(
 			cwd,
 		);
 		verified = true;
-		const result = await attachSelectedSession(context, nativeSocket, signal);
+		const result = await attachSelectedSession(context, nativeSocket, signal, { question: "defer", connection });
 		if (!result) throw new CliError("Native attachment is unavailable.", "native_binding_mismatch");
-		if (result.state !== "ready" && result.state !== "pending")
+		if (!["ready", "pending"].includes(result.state))
 			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 		const profile = await verifyStartupIdentity(storage, record);
 		const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
 		if (askSharing && record.assignmentRevision)
 			storage.markSharingQuestionOffered(context.key, record.assignmentRevision);
+		// Record the offer only after all startup verification has succeeded. Keep
+		// the returned revision current so the question's answer can be applied.
+		if (result.askDelivery) {
+			const preference = storage.updateDeliveryPreference(
+				{ contextKey: context.key, serverUrl, profileId: profile.id },
+				result.delivery.assignmentRevision,
+				result.delivery.revision,
+				{ selection: result.delivery.selection, paused: result.delivery.paused, questionOffered: true },
+			);
+			result.delivery.revision = preference.revision;
+		}
 		bound = true;
 		return {
 			...result,

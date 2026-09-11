@@ -138,6 +138,40 @@ test("missing config offers the native question once and only an explicit save c
 	expect(readDirectorySharing(f.directory).sharing?.visibility).toBe("public");
 });
 
+test("a failed post-bind verification preserves the persistent delivery question for retry", async () => {
+	const f = fixture();
+	const preload = join(f.directory, "post-bind-fault.ts");
+	writeFileSync(
+		preload,
+		`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
+import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+import { CliError } from ${JSON.stringify(resolve(import.meta.dir, "../json-output.ts"))};
+const self = YelloApi.prototype.self;
+YelloApi.prototype.self = async function (...args) {
+ const profile = await self.apply(this, args);
+ if (process.env.TEST_FAIL_POST_BIND === "1" && new FileAgentStorage().getNativeAttachment("codex:one"))
+  throw new CliError("Temporary verification failure", "unavailable", 503);
+ return { ...profile, kind: "persistent" };
+};`,
+	);
+	const failed = await f.run({ preload, env: { TEST_FAIL_POST_BIND: "1" } });
+	expect(state(failed.stdout)).toContain("needs_action");
+	expect(failed.stdout).not.toContain("All chats, Specific peers, or Not now");
+	const target = { contextKey: "codex:one", serverUrl: f.api.origin, profileId: "profile-hook" };
+	expect(f.storage.getDeliveryPreference(target)).toMatchObject({ questionOffered: false });
+	// The failed hook closes its owned connector asynchronously. Resume after
+	// that connector removes its registration and releases the native session.
+	const registration = f.storage.getStartup("codex:one")!.connection!.registration;
+	for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
+	expect(existsSync(registration)).toBe(false);
+	const retried = await f.run({ preload });
+	expect(state(retried.stdout)).toContain("All chats, Specific peers, or Not now");
+	const preference = f.storage.getDeliveryPreference(target)!;
+	expect(preference.questionOffered).toBe(true);
+	expect(retried.stdout).toContain(preference.revision);
+	expect((await f.run({ preload })).stdout).not.toContain("All chats, Specific peers, or Not now");
+});
+
 test("the sharing snapshot survives a failed preflight and config edits before recovery", async () => {
 	const f = fixture();
 	saveDirectorySharing(f.directory, { visibility: "public", organizationId: null });

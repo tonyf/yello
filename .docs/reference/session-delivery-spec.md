@@ -2,6 +2,8 @@
 
 Status: implemented in the development branch, 2026-09-10, from merged `main` at `cd208358`. This is not a release claim. See [session delivery validation](session-delivery-validation.md) for exercised boundaries and remaining host checks.
 
+The [lifecycle coordination refactor](session-delivery-lifecycle-spec.md) now defines the orchestration contract. Its [implementation map](session-delivery-lifecycle-implementation.md) and the latest validation record describe the replacement of implicit lifecycle flags with explicit owners.
+
 ## Outcome
 
 A live native thread receives incoming messages for its selected Yello identity without starting a delivery process for each chat.

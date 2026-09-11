@@ -17,6 +17,7 @@ vi.mock("@server/features/auth", async () => import("@server/features/auth/middl
 vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 
 import { dbPool } from "@server/db";
+import { decodeDiscoveryCursor } from "@server/features/chat-discovery/cursor";
 import { publishDiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { listDiscoveryChats } from "@server/features/chat-discovery/list";
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
@@ -129,6 +130,34 @@ test("the fixed upper bound excludes later inserts and a new traversal discovers
 		...ids.slice(0, 3),
 		later,
 	]);
+});
+
+test("continuations renew their lifetime while retaining the original traversal bound", async () => {
+	const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+
+	try {
+		const first = await listDiscoveryChats(acting, 1);
+		const original = decodeDiscoveryCursor(first.cursor!, acting);
+		now.mockReturnValue(1000 + 9 * 60000);
+		const second = await listDiscoveryChats(acting, 1, first.cursor!);
+		expect(decodeDiscoveryCursor(second.cursor!, acting).through).toEqual(original.through);
+		await client.query("INSERT INTO chat VALUES ($1,$2,$3,$4)", [
+			crypto.randomUUID(),
+			acting,
+			peer,
+			"2026-09-10 12:00:01.000000",
+		]);
+		now.mockReturnValue(1000 + 18 * 60000);
+		const third = await listDiscoveryChats(acting, 1, second.cursor!);
+		expect([...first.data, ...second.data, ...third.data].map((row) => row.id)).toEqual(ids.slice(0, 3));
+		expect(third.cursor).toBeNull();
+		expect(() => decodeDiscoveryCursor(first.cursor!, acting)).toThrow("invalid_discovery_cursor");
+		await expect(listDiscoveryChats(acting, 1, second.cursor!.replace(/.$/, "!"))).rejects.toThrow(
+			"invalid_discovery_cursor",
+		);
+	} finally {
+		now.mockRestore();
+	}
 });
 
 test("discovery requires the agent capability and binds cursors to that exact profile", async () => {

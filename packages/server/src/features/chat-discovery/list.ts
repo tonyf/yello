@@ -109,7 +109,7 @@ export async function listDiscoveryChats(profileId: string, limit: number, encod
 						profileId,
 						through: { id: through.id, createdAt: through.createdAt },
 						after: { id: last.id, createdAt: last.createdAt },
-						expiresAt: cursor?.expiresAt ?? Date.now() + 600000,
+						expiresAt: Date.now() + 600000,
 					})
 				: null,
 	};

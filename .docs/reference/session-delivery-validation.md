@@ -8,11 +8,11 @@ The route now uses Hono's `streamSSE()` and awaits each event write. A separate 
 
 | Check | Observed result |
 | --- | --- |
-| Full server suite | 346 passed, 68 conditional database tests skipped, zero failures in 3.67 seconds. |
+| Full server suite | 347 passed, 68 conditional database tests skipped, zero failures in 4.36 seconds. |
 | CLI discovery composition and decoder | 9 passed, zero failures, 1,069 assertions. The composition now uses Hono SSE framing between the real discovery producer and CLI decoder. |
 | Cancellation and expiry | Request cancellation, body cancellation, and expiry each release listeners and timers while idle, waiting for a batching timer, authorizing, or blocked on writes. Cleanup completes before a held authorization query resolves; its late result emits no events. |
 | Idle connection cost | 128 connections schedule exactly 128 expiry timers. Advancing 59 seconds schedules no further timers. At 60 seconds every connection closes and no timers remain. |
-| Buffering and errors | Fast consumers receive 20 and 200 authorized hints without resync. A blocked consumer receiving 10,000 distinct hints retains one resync request and recovers on the next batch. Authorization failure logs once, emits resync, and permits later input. Already canceled requests never subscribe or emit readiness. |
+| Buffering and errors | Fast generator consumers receive 20 and 200 authorized hints without resync. The actual Hono route also delivers all 200 hints from a full burst, including duplicate input, with one authorization query and no resync. A blocked consumer receiving 10,000 distinct hints retains one resync request and recovers on the next batch. Authorization failure logs once, emits resync, and permits later input. Already canceled requests never subscribe or emit readiness. |
 | CLI/server type checks, changed-file lint and formatting, commit checks | Passed. Existing CLI test non-null assertion warnings remain. |
 
 These tests use controlled timers and Hono's real streaming helper. They establish scheduling and lifecycle behavior, not production throughput or proxy latency. Closing the stream releases the application consumer but does not cancel a database query already submitted. Native model execution was not rerun for this refinement. Earlier results and unresolved intermittent failures remain below.

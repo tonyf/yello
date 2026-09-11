@@ -417,3 +417,38 @@ test("an already aborted request does not subscribe or emit readiness", async ()
 		vi.useRealTimers();
 	}
 });
+
+test("Hono SSE delivers a full 200-hint burst without loss or spurious resync", async () => {
+	vi.useFakeTimers();
+	const hints = Array.from({ length: 200 }, () => crypto.randomUUID());
+	const authorize = vi.spyOn(discoveryList, "authorizedDiscoveryChats").mockResolvedValue(new Set(hints));
+	const response = await request("/events");
+	const reader = response.body!.getReader();
+	const received: { type: string; chatId?: string }[] = [];
+
+	const reading = (async () => {
+		for (;;) {
+			const next = await reader.read();
+
+			if (next.done) return;
+
+			for (const line of new TextDecoder().decode(next.value).split("\n")) {
+				if (line.startsWith("data: ")) received.push(JSON.parse(line.slice(6)));
+			}
+		}
+	})();
+
+	try {
+		for (const chatId of [...hints, ...hints]) publishDiscoveryInvalidation({ profileId: acting, chatId });
+		await vi.advanceTimersByTimeAsync(100);
+		expect(authorize).toHaveBeenCalledExactlyOnceWith(acting, hints);
+		expect(received).toEqual([{ type: "ready" }, ...hints.map((chatId) => ({ type: "chat_activity", chatId }))]);
+		expect(vi.getTimerCount()).toBe(1);
+	} finally {
+		await reader.cancel();
+		await reading;
+		await vi.advanceTimersByTimeAsync(0);
+		authorize.mockRestore();
+		vi.useRealTimers();
+	}
+});

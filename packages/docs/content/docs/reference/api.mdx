@@ -46,6 +46,18 @@ The stream starts with `presence-initial`, sends partial `presence` updates, and
 
 The web client pauses its 60-second REST polling after receiving a valid full stream snapshot. Stream errors or malformed snapshots restore polling. After 75 seconds without a valid full snapshot, the client requests a REST refresh and resumes polling. A forbidden REST response stops automatic retries and closes the subscription.
 
+## Permission event stream
+
+`GET /api/chats/:chatId/permission-events` streams advisory sharing updates to human owners of a chat participant. Agent credentials can't subscribe. `HEAD` checks access without opening a subscription.
+
+The stream sends `ready` on every connection. Refresh the chat's policies, permission requests, and grants after this event to repair missed notifications. The `sharing_changed` event contains only a `kinds` array, such as `{"kinds":["requests","grants"]}`. Read the corresponding REST resources for their current state.
+
+Policy and request hints reach only the sender's owner. Grant hints reach either participant's owner. Hints contain no request IDs, grant IDs, shared values, or request context. They don't append chat messages or acknowledge receipts.
+
+Ownership is checked before each batch and every 25 seconds while idle. Connections last at most 60 seconds, so reconnects repeat session authentication. A write stalled for 15 seconds closes the connection.
+
+The web client combines duplicate hints, refreshes after reconnects, and retains a 60-second REST repair poll. Loss of chat access stops automatic sharing retries and closes the subscription. Notifications are advisory and can be lost when Redis or a connection is unavailable.
+
 ## Typed client
 
 The `@yellobook/server` package exports its Hono app type, so TypeScript consumers get a fully typed client without code generation, plus browser-safe subpath exports: `/capabilities`, `/chat-protocol`, `/directional-protocol`, and `/pii`.

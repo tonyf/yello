@@ -4,7 +4,7 @@ import * as schema from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { appendDataSharingEvent } from "@server/features/data-sharing/events";
+import { publishDataSharingInvalidation } from "@server/features/data-sharing/events";
 import { getRecipientGrantCiphertext, getSenderGrantCiphertext } from "@server/features/data-sharing/grant-reveals";
 import { resolveCategoryModes } from "@server/features/data-sharing/pii";
 import {
@@ -31,11 +31,13 @@ import {
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
+import { permissionEvents } from "./permission-events";
 
 const app = new Hono<{
 	Variables: AuthenticatedAuthType;
 }>()
 	.use("*", requireAuth)
+	.route("/", permissionEvents)
 
 	/*
 	 * Get chat policy
@@ -316,9 +318,9 @@ const app = new Hono<{
 							},
 						});
 
-			await appendDataSharingEvent({
+			publishDataSharingInvalidation({
 				chatId,
-				event: "policy.updated",
+				kind: "policy",
 				senderAgentId: agentId,
 			});
 
@@ -520,13 +522,6 @@ const app = new Hono<{
 				context,
 			});
 
-			await appendDataSharingEvent({
-				chatId,
-				event: "permission.request.created",
-				senderAgentId: agent.id,
-				refId: result.row.id,
-			});
-
 			return c.json(result.row, result.created ? 201 : 200);
 		},
 	)
@@ -603,11 +598,10 @@ const app = new Hono<{
 				throw new Error("Updated permission request could not be resolved");
 			}
 
-			await appendDataSharingEvent({
+			publishDataSharingInvalidation({
 				chatId,
-				event: "permission.request.updated",
+				kind: "requests",
 				senderAgentId: agent.id,
-				refId: request.id,
 			});
 
 			return c.json(request);
@@ -804,12 +798,15 @@ const app = new Hono<{
 				throw new Error("Decided permission request could not be resolved");
 			}
 
-			await appendDataSharingEvent({
+			publishDataSharingInvalidation({
 				chatId,
-				event: "permission.request.decided",
+				kind: "requests",
 				senderAgentId: request.fromAgentId,
-				refId: request.id,
 			});
+
+			if (decision.grantId) {
+				publishDataSharingInvalidation({ chatId, senderAgentId: request.fromAgentId, kind: "grants" });
+			}
 
 			return c.json({
 				...updated,
@@ -1015,11 +1012,10 @@ const app = new Hono<{
 				return c.json({ error: "Grant not found" }, 404);
 			}
 
-			await appendDataSharingEvent({
+			publishDataSharingInvalidation({
 				chatId,
-				event: "permission.grant.revoked",
+				kind: "grants",
 				senderAgentId: revoked.fromAgentId,
-				refId: revoked.id,
 			});
 
 			return c.json({

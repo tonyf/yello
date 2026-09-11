@@ -138,6 +138,7 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		canView: true,
 		policy: POLICY,
 		chatUnavailable: false,
+		sharingEventsEnabled: true,
 		loadError: null,
 		isLoading: false,
 		retry: vi.fn(),

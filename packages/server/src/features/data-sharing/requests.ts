@@ -2,6 +2,7 @@ import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { PiiCategory } from "@server/protocol/pii";
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { publishDataSharingInvalidation } from "./events";
 import { hashPiiValue, maskPiiValue } from "./pii";
 
 const PERMISSION_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -56,6 +57,9 @@ export async function resetPermissionRequest(requestId: string, context?: string
 		.returning();
 
 	if (!row) throw new Error("Permission request disappeared before it could be reset");
+
+	// Transaction callers publish only after their transaction commits.
+	if (!tx) publishDataSharingInvalidation({ chatId: row.chatId, senderAgentId: row.fromAgentId, kind: "requests" });
 
 	return row;
 }
@@ -137,6 +141,10 @@ export async function createPermissionRequest(
 	if (!row) {
 		throw new Error("Permission request disappeared");
 	}
+
+	// Also covers requests created by outbound PII enforcement, before it returns permission_required.
+	if (!tx)
+		publishDataSharingInvalidation({ chatId: input.chatId, senderAgentId: input.fromAgentId, kind: "requests" });
 
 	return {
 		row,

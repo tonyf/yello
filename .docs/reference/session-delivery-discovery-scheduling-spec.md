@@ -146,13 +146,23 @@ An arbitrary 404 is not proof of chat deletion. Preserve the distinction between
 
 For a retryable initial inspection, the next deadline is failure time plus the greater of five seconds and a validated server retry delay. Store monotonic time. Initial attempts and all later attempts use the same child failure record.
 
-The manager maintains a wakeup for the earliest actionable deadline, or an equivalent bounded scheduler tick. Reaching a deadline makes the child runnable without needing another snapshot, hint, or discovery reconnect. The new attempt still requires current eligibility and an available background slot. The scheduler must distinguish `retry_wait` from runnable work waiting for a slot.
+The manager maintains a wakeup for each child's earliest actionable deadline. Reaching a deadline makes the child runnable without needing another snapshot, hint, or discovery reconnect. The new attempt still requires current eligibility and an available background slot. The scheduler must distinguish `retry_wait` from runnable work waiting for a slot.
 
 A new snapshot or activity hint does not clear the failure, reset the deadline, or force an early attempt. An explicit send also does not bypass a known inspection backoff: it returns the current retryable error/deadline or joins an attempt already admitted after that deadline. Explicit reviewed recovery retains its deliberate recovery semantics and must pass all recovery gates.
 
 Pause and exclusion cancel queued automatic attempts without deleting metadata or failure evidence. A deadline that expires while excluded causes no request; becoming eligible later makes it immediately runnable. Selection changes during inspection are checked again before claim. An already dispatched successful claim is retained under the existing pause/filter rules.
 
 A membership-check success cannot clear an initialization failure merely because both used `inspectDelivery`. Each operation clears only the failure revision it superseded. Membership checks still run when receiving is paused, excluded, capacity-blocked, or waiting for ACK. They use their own classified backoff and the membership lane.
+
+### Runtime wakeups
+
+Discovery waits for feed readiness, a membership/resync signal, the next periodic reconciliation, or a failed-traversal retry deadline. The initial feed-readiness grace remains two seconds. Resync requests coalesce, and traversals start at least 100 ms apart to bound bursts and repeated stale metadata. A hint received during traversal remains pending for a subsequent traversal. Idle discovery does not run a 100 ms polling loop.
+
+The manager coalesces changed children and services those children after read/native work, initialization, commands, eligibility changes, and capacity grants. Each child has at most one timer for its next batch, replay, operation-retry, or attention-notice deadline. The 300 ms quiet-window and one-second maximum batching delay, two-minute replay interval, retry backoff, and queue fairness remain enforced. Retirement and shutdown cancel child timers; stale completions cannot rearm them. A busy native destination or definite rejection uses a bounded readiness retry rather than spinning on an already-due batch.
+
+Full child sweeps and preference revalidation remain on the slow recovery interval, normally 30 seconds. Codex status notifications and Claude initialization/closure notifications invalidate native readiness and wake the manager; the manager still rechecks readiness. Codex startup completion also signals the manager when a new thread first appears in the native listing. Adapters with notifications use a 30-second readiness repair interval. An adapter without notifications retains a one-second readiness retry. These checks do not scan all children unless readiness changes or a full sweep is due.
+
+The connector watches the directories containing its registration and agent-state files so atomic file replacements trigger binding and preference refresh. Events coalesce. A 30-second repair pass refreshes state and reattaches watchers, including when a directory was absent or replaced. The unbound connector timeout remains a separate one-shot deadline. Requests and native writes still revalidate current identity, binding, preferences, and writer authority; file notifications are advisory and do not authorize operations. Closing the connector releases watchers and timers.
 
 ## Membership deletion invalidation
 
@@ -191,7 +201,7 @@ Paths below are relative to the repository root. Use the existing lifecycle owne
 | --- | --- |
 | `packages/cli/src/lib/delivery/session-manager.ts` | Apply metadata snapshots directly; route all known-child inspection results through child lifecycle handling; dispatch ready intents by lane; scope unknown-chat foreground lookups; integrate traversal/retirement barriers. Remove `lookupRetryAt` and the special `discoveryFailure` path. |
 | `packages/cli/src/lib/delivery/session-child.ts`, `chat-lifecycle.ts` | Retain dormant metadata and operation-specific failures; expose initialization retry readiness and current queue blockers; preserve existing recovery and retirement transitions. |
-| `packages/cli/src/lib/delivery/control-admission.ts` | Own deduplicated ready intents, reserved lanes, promotion, weighted membership ordering, and tracked settlement. Completion promises are allocated only for callers that wait. The manager tick makes due child retries runnable within 100 ms. |
+| `packages/cli/src/lib/delivery/control-admission.ts` | Own deduplicated ready intents, reserved lanes, promotion, weighted membership ordering, and tracked settlement. Completion promises are allocated only for callers that wait. Deadline and completion wakeups make due child retries runnable. |
 | `packages/cli/src/lib/delivery/session-scheduler.ts` | Retain the independent byte-capacity ledger. |
 | `packages/cli/src/lib/delivery/command-budget.ts` | Own each command waiter's cancellation and 30-second budget, including queue residence. |
 | `packages/cli/src/lib/delivery/work-pool.ts` | Retain the separate bounded read and native-submission pools. Control intent deduplication belongs to `ControlAdmission`, across its lanes. |

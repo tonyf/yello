@@ -112,7 +112,9 @@ test("T12 a partial batch seals while capacity blocked and releases grants fairl
 	const batch = f.batch(a.id);
 	await Promise.all([f.manager.ack(a.id, batch.id, batch.receipt), f.manager.ack(a.id, batch.id, batch.receipt)]);
 	expect(f.writes).toHaveLength(1);
-	expect(f.manager.status()).toMatchObject({ bufferedBytes: 0, reservedBytes: 100 });
+	// Grant notifications may already have resumed reads before both ACK promises settle.
+	const capacity = f.manager.status();
+	expect(capacity.bufferedBytes + capacity.reservedBytes).toBe(100);
 	await f.clock.advance(1000);
 	expect(f.manager.status()).toMatchObject({ bufferedBytes: 100, reservedBytes: 0 });
 	expect(f.submissions.filter((input) => input.kind === "message")).toHaveLength(3);
@@ -332,7 +334,9 @@ test("T05 cold connection does not claim early; the first input has an immediate
 	expect(f.stats().readiness).toBe(0);
 	expect(f.claims).toHaveLength(0);
 	connected = true;
-	await f.clock.advance(1000);
+	f.manager.nativeChanged();
+	await f.clock.advance(300);
+	expect(ack).toBeDefined();
 	await ack;
 	expect(f.writes).toHaveLength(1);
 	expect(f.manager.status().bufferedBytes).toBe(0);

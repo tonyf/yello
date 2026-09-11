@@ -1,5 +1,23 @@
 # Session delivery validation
 
+## CLI event-driven scheduling — September 11, 2026
+
+Following `dd65da5a`, CLI discovery and session management now wait for events and actionable deadlines instead of waking every 100 ms. The connector watches registration and agent-state directories instead of reading both every 500 ms. Native readiness and startup completion wake the manager. Slow reconciliation, readiness repair, binding validation, and reconnect/retry deadlines remain active.
+
+| Check | Observed result |
+| --- | --- |
+| Full CLI suite | 551 passed, 4 opt-in live-workflow wrappers skipped, zero failures; 45,535 assertions across 58 files in 120.36 seconds. |
+| CLI type check, lint, formatting, compiled build | Passed. Existing lint warnings remain. The actual compiled build bundled 1,120 modules. |
+| Idle discovery | After the initial snapshot, 26 seconds of controlled idle time schedule no further timers or metadata requests. A resync wakes immediately, bursts coalesce, and a signal received during traversal triggers a subsequent traversal after the 100 ms burst bound. Failed-traversal backoff remains enforced. |
+| Idle manager | With 500 excluded children, advancing 28 seconds after startup makes no preference-refresh calls or automatic-admission checks. Native readiness is checked once at startup and again at the 30-second repair boundary. |
+| Targeted activity and deadlines | A hint for the selected chat among 201 metadata children starts its read at the current clock time without a full child scan. Its batch seals at exactly 300 ms. Initialization retries occur at the stored deadline without another hint or snapshot. |
+| Command and ACK timing | Incoming content seals while an outgoing send is held; no native presentation starts until that command settles. A candidate implementation missed this deadline and failed the new regression before correction. ACK releases capacity immediately, duplicate ACKs still append once, and the next batch keeps its own quiet-window deadline. |
+| Native wakeups | Matching Codex notifications invalidate readiness; unrelated thread notifications do not. Claude initialization signals readiness. Listener removal is verified. Late Codex thread-list availability wakes the connector without requiring a status notification. Native preparation still validates readiness and authority before writing. |
+| File changes and recovery | Real filesystem tests cover repeated atomic file replacements, initially absent directories, replacement directories, idle behavior, and cleanup. An atomic preference update refreshes the active manager through the watcher. Directory watches are reattached on the 30-second recovery pass. |
+| Lifecycle preservation | Existing reserved-lane, FIFO, membership, backoff, capability-revocation, cancellation, uncertainty, capacity, and stale-completion regressions pass. An authoritative omission check retires its child without starting a redundant discovery traversal. Closed managers leave no controlled child deadlines or native listeners. |
+
+These are deterministic scheduler tests and local filesystem/native-protocol fixtures, not production latency measurements. Initial work now begins immediately, so retry deadlines retain their full interval but no longer include the old 100 ms startup tick. Native model execution was not repeated for this change. Earlier live workflow results and unresolved intermittent failures remain below.
+
 ## Hono discovery streaming — September 11, 2026
 
 Code revision: `7eec0271`. The previous route retained a listener and two timers for 60 seconds after a HEAD response. Every open stream also scheduled a 100 ms interval while idle. Both behaviors failed new regressions before the correction.

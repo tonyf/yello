@@ -13,6 +13,45 @@ const presentation: NativePresentation = {
 	chatId: "chat",
 };
 
+test("matching readiness notifications invalidate the cache and subscriptions can detach", async () => {
+	const server = fakeCodexServer();
+	const adapter = CodexAdapter.forSocket("one", server.path);
+	let changes = 0;
+	let next = Promise.withResolvers<void>();
+
+	const stop = adapter.onReadinessChange(() => {
+		changes++;
+		next.resolve();
+	});
+
+	try {
+		expect(await adapter.ready()).toBe(true);
+		server.state.thread.status = { type: "active", activeFlags: ["waitingOnApproval"] };
+		server.notify("thread/status/changed", { threadId: "one", status: server.state.thread.status });
+		await next.promise;
+		expect(await adapter.ready()).toBe(false);
+		expect(changes).toBe(1);
+		next = Promise.withResolvers<void>();
+		server.state.thread.status = { type: "idle" };
+		server.notify("thread/status/changed", { threadId: "other", status: server.state.thread.status });
+		server.notify("thread/status/changed", { threadId: "one", status: server.state.thread.status });
+		await next.promise;
+		expect(changes).toBe(2);
+		expect(await adapter.ready()).toBe(true);
+		stop();
+		const processed = Promise.withResolvers<void>();
+		const finish = adapter.onReadinessChange(() => processed.resolve());
+		server.notify("thread/status/changed", { threadId: "one", status: server.state.thread.status });
+		await processed.promise;
+		finish();
+		expect(changes).toBe(2);
+	} finally {
+		stop();
+		await adapter.close();
+		server.close();
+	}
+});
+
 test("attach paginates thread/list for the matching loaded thread and caches readiness", async () => {
 	const server = fakeCodexServer();
 	let now = 10;

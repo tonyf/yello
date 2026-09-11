@@ -18,6 +18,14 @@ export class ClaudeAdapter implements NativeAdapter {
 	readonly via = "claude";
 	readonly server: Promise<Server>;
 	private initialized = false;
+	private readonly readinessListeners = new Set<() => void>();
+	onReadinessChange(changed: () => void) {
+		this.readinessListeners.add(changed);
+
+		return () => {
+			this.readinessListeners.delete(changed);
+		};
+	}
 	constructor(actions: ChannelActions) {
 		// Ordinary CLI imports never load the MCP SDK. Only constructing a channel loads its server.
 		this.server = this.createServer(actions);
@@ -33,9 +41,13 @@ export class ClaudeAdapter implements NativeAdapter {
 		);
 		server.oninitialized = () => {
 			this.initialized = true;
+
+			for (const changed of this.readinessListeners) changed();
 		};
 		server.onclose = () => {
 			this.initialized = false;
+
+			for (const changed of this.readinessListeners) changed();
 			actions.closed();
 		};
 		server.setRequestHandler(ListToolsRequestSchema, async () => ({

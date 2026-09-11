@@ -184,6 +184,19 @@ export class DeliveryCoordinator {
 	advanceTime() {
 		if (this.pending.length && (this.now() - this.lastAt >= 300 || this.now() - this.firstAt >= 1000)) this.seal();
 	}
+	/** The next batching/replay deadline; commands and native readiness wake their callers separately. */
+	get nextWakeAt() {
+		if (!this.receiving || this.paused) return undefined;
+
+		if (this.pending.length) return Math.min(this.lastAt + 300, this.firstAt + 1000);
+
+		if (this.operations) return undefined;
+
+		if (this.batch && this.batch.attempts < 3)
+			return this.batch.lastAttempt === null ? this.now() : this.batch.lastAttempt + 120000;
+
+		return undefined;
+	}
 	get presentationDue() {
 		return (
 			this.receiving &&

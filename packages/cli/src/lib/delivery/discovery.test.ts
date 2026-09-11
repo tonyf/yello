@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { DiscoveryChat, DiscoveryEvent } from "@yellobook/server/chat-discovery";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
 import { ChatDiscovery, type DiscoveryApi } from "./discovery";
+import { TestClock } from "./fixtures/test-clock";
+import { clockDelay } from "./lifecycle-types";
 
 const chat = (): DiscoveryChat => ({
 	id: crypto.randomUUID(),
@@ -169,9 +171,6 @@ test("duplicate activity hints remain advisory and reconnect readiness reconcile
 });
 
 test("T10 discovery resync hints cannot bypass a failed traversal's deadline", async () => {
-	const { TestClock } = await import("./fixtures/test-clock");
-	const { clockDelay } = await import("./lifecycle-types");
-
 	const clock = new TestClock(),
 		abort = new AbortController();
 
@@ -201,7 +200,7 @@ test("T10 discovery resync hints cannot bypass a failed traversal's deadline", a
 	const running = discovery.run();
 
 	try {
-		await clock.advance(100);
+		await clock.flush();
 		expect(calls).toBe(1);
 
 		for (let i = 0; i < 49; i++) {
@@ -217,6 +216,63 @@ test("T10 discovery resync hints cannot bypass a failed traversal's deadline", a
 		expect(discovery.status().state).toBe("ready");
 	} finally {
 		abort.abort();
+		await running;
+	}
+
+	expect(clock.pending).toBe(0);
+});
+
+test("idle discovery sleeps until repair, and resync bursts coalesce without losing traversal-time changes", async () => {
+	const clock = new TestClock(),
+		lifetime = new AbortController();
+
+	let calls = 0;
+	let duringTraversal: (() => void) | undefined;
+
+	const discovery = new ChatDiscovery({
+		clock,
+		signal: lifetime.signal,
+		api: {
+			async discoveryPage() {
+				calls++;
+				duringTraversal?.();
+
+				return { data: [], cursor: null };
+			},
+			async *discoveryEvents(signal) {
+				yield { type: "ready" };
+				await clockDelay(clock, 100000, signal);
+			},
+		},
+		snapshot() {},
+		activity() {},
+		failure() {},
+	});
+
+	const running = discovery.run();
+	await clock.flush();
+	const schedule = spyOn(clock, "schedule");
+
+	try {
+		expect(calls).toBe(1);
+		await clock.advance(26000);
+		expect(schedule).not.toHaveBeenCalled();
+		expect(calls).toBe(1);
+		duringTraversal = () => {
+			discovery.reconcile();
+			duringTraversal = undefined;
+		};
+
+		for (let i = 0; i < 100; i++) discovery.reconcile();
+		await clock.flush();
+		expect(calls).toBe(2);
+		await clock.advance(99);
+		expect(calls).toBe(2);
+		await clock.advance(1);
+		expect(calls).toBe(3);
+	} finally {
+		schedule.mockRestore();
+		lifetime.abort();
 		await running;
 	}
 

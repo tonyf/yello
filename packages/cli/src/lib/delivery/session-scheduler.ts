@@ -6,7 +6,7 @@ export class CapacityLedger {
 	private readonly waiting = new Map<string, CapacityWait>();
 	constructor(
 		private readonly limit: number,
-		private readonly onGrant: () => void = () => {},
+		private readonly onGrant: (child: string) => void = () => {},
 	) {}
 	private used() {
 		return this.snapshot().buffered + this.snapshot().reserved;
@@ -62,17 +62,13 @@ export class CapacityLedger {
 		this.grant();
 	}
 	private grant() {
-		let granted = false;
-
 		for (const [child, wait] of this.waiting) {
 			if (wait.granted) continue;
 
 			if (!this.fits(wait.bytes)) break;
 			this.waiting.set(child, { ...wait, granted: true });
-			granted = true;
+			this.onGrant(child);
 		}
-
-		if (granted) this.onGrant();
 	}
 	snapshot() {
 		return {

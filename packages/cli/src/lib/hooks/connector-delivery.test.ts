@@ -13,6 +13,7 @@ import { attachSelectedSession } from "./attachment-service";
 import { refreshBinding } from "./binding-observation";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
+import { monitorFileChanges } from "./file-change-monitor";
 import { type NativeRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -177,6 +178,45 @@ test("failed initialization retries in the same generation and duplicate binds s
 	await Bun.sleep(100);
 	expect(f.requests.filter((path) => path === "/api/agents/self")).toHaveLength(2);
 	expect(f.storage.getNativeAttachment(f.record.contextKey)?.connection.generation).toBe(f.registration.generation);
+});
+
+test("atomic preference changes refresh the active manager through the file watcher", async () => {
+	const f = await fixture();
+	f.delivery.bind(f.record);
+	await until(() => f.delivery.state().state === "running");
+	const refresh = spyOn(f.delivery, "refresh");
+	const stop = monitorFileChanges([f.storage.file], () => f.delivery.refresh());
+
+	try {
+		const preference = f.storage.getDeliveryPreference({
+			contextKey: f.record.contextKey,
+			serverUrl: f.record.serverUrl,
+			profileId: f.record.identity.profileId,
+		});
+
+		if (!preference) throw new Error("Missing fixture preference");
+		f.storage.updateDeliveryPreference(preference, f.record.assignmentRevision, preference.revision, {
+			selection: { mode: "all" },
+			paused: true,
+			questionOffered: true,
+		});
+		await until(() => refresh.mock.calls.length > 0);
+
+		const status = await f.delivery.request(
+			"status",
+			{},
+			{
+				serverUrl: f.record.serverUrl,
+				agentId: f.record.identity.profileId,
+				runtimeId: f.record.identity.agentId,
+			},
+		);
+
+		expect(status).toMatchObject({ preference: { selection: { mode: "all" }, paused: true } });
+	} finally {
+		stop();
+		refresh.mockRestore();
+	}
 });
 
 test("canceled authenticated HTTP commands cannot start provisional chat lookups", async () => {

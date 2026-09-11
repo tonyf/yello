@@ -257,7 +257,7 @@ test("A08 hints, snapshots and commands preserve a longer initial retry deadline
 	f.failures.set(chat.id, new CliError("Rate limited", "rate_limited", 429, undefined, undefined, 12));
 	await f.start();
 	const deadline = f.manager.status(chat.id).chats[0]!.retryAt!;
-	expect(deadline).toBe(12100);
+	expect(deadline).toBe(12000);
 
 	for (let i = 0; i < 10; i++) {
 		f.hint(chat.id);
@@ -275,7 +275,7 @@ test("A08 hints, snapshots and commands preserve a longer initial retry deadline
 	f.failures.delete(chat.id);
 	await f.clock.advance(deadline - f.clock.now() - 1);
 	expect(f.inspectionsRead).toHaveLength(1);
-	await f.clock.advance(101);
+	await f.clock.advance(1);
 	expect(f.inspectionsRead).toHaveLength(2);
 });
 
@@ -398,11 +398,11 @@ test.each(["unavailable", "request_timeout"])("A07 first %s retries on its own d
 	const current = f.manager.status(chat.id).chats[0];
 	expect(current?.error).toBe(code);
 	const deadline = current!.retryAt!;
-	expect(deadline).toBe(5100);
+	expect(deadline).toBe(5000);
 	f.failures.delete(chat.id);
 	await f.clock.advance(deadline - f.clock.now() - 1);
 	expect(f.inspectionsRead).toHaveLength(1);
-	await f.clock.advance(101);
+	await f.clock.advance(1);
 	expect(f.inspectionsRead).toHaveLength(2);
 	expect(f.claims).toEqual([chat.id]);
 });

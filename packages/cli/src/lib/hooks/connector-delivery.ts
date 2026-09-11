@@ -70,6 +70,22 @@ export class ConnectorDelivery {
 	invalidate(error: unknown) {
 		this.lifecycle.fail(error);
 	}
+	refresh() {
+		const current = this.lifecycle.snapshot();
+
+		if (current.phase !== "active") return;
+
+		try {
+			current.resource.manager.refreshPreference();
+		} catch (error) {
+			this.lifecycle.fail(error);
+		}
+	}
+	connectionChanged() {
+		const current = this.lifecycle.snapshot();
+
+		if (current.phase === "active") current.resource.manager.nativeChanged();
+	}
 
 	private async prepare(record: NativeAttachment, assertCurrent: () => void) {
 		const runtime = await requireAgentRuntime({}, { kind: "agent-session", key: record.contextKey, source: "hook" });

@@ -11,6 +11,7 @@ import { refreshBinding } from "./binding-observation";
 import { prepareCodexStartup } from "./codex-startup";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
+import { monitorFileChanges } from "./file-change-monitor";
 import type { HookHost } from "./input";
 import { claimNativeContext } from "./native-owner";
 import { type NativeRegistration, readRegistration } from "./registration";
@@ -65,7 +66,9 @@ class NativeConnector {
 	private server?: Bun.Server<undefined>;
 	private releaseRegistration?: () => void;
 	private codex?: Awaited<ReturnType<typeof prepareCodexStartup>>;
-	private timer?: ReturnType<typeof setInterval>;
+	private unwatch?: () => void;
+	private unboundTimer?: ReturnType<typeof setTimeout>;
+	private readonly stateFile: string;
 	private readonly unboundDeadline = Date.now() + 60000;
 
 	constructor(private readonly options: ConnectorOptions) {
@@ -96,6 +99,7 @@ class NativeConnector {
 						closed: this.stop,
 					});
 		const storage = new FileAgentStorage();
+		this.stateFile = storage.file;
 		this.binding = new ConnectorBinding(storage, this.registration, options.registration);
 		this.delivery = new ConnectorDelivery(
 			storage,
@@ -124,6 +128,8 @@ class NativeConnector {
 			},
 			stop: this.stop,
 		});
+
+		if (!this.closed) this.delivery.refresh();
 	};
 	private handler() {
 		return connectorHandler(this.registration, this.binding, {
@@ -144,22 +150,19 @@ class NativeConnector {
 		});
 	}
 	async run(transport?: Transport) {
-		this.timer = setInterval(() => {
-			this.refresh();
-
-			if (
-				this.options.via === "codex" &&
-				!this.everBound &&
-				!this.binding.selected &&
-				Date.now() > this.unboundDeadline
-			)
-				this.stop();
-		}, 500);
+		this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
+		this.unboundTimer = setTimeout(
+			() => {
+				if (this.options.via === "codex" && !this.everBound && !this.binding.selected) this.stop();
+			},
+			Math.max(0, this.unboundDeadline - Date.now()),
+		);
 		process.once("SIGTERM", this.stop);
 		process.once("SIGINT", this.stop);
 
 		try {
-			if (this.adapter instanceof CodexAdapter) this.codex = await prepareCodexStartup(this.adapter, this.stop);
+			if (this.adapter instanceof CodexAdapter)
+				this.codex = await prepareCodexStartup(this.adapter, this.stop, () => this.delivery.connectionChanged());
 			this.server = Bun.serve({
 				unix: this.registration.socket,
 				maxRequestBodySize: 1048576,
@@ -183,7 +186,8 @@ class NativeConnector {
 		}
 	}
 	private async close() {
-		clearInterval(this.timer);
+		this.unwatch?.();
+		clearTimeout(this.unboundTimer);
 		process.off("SIGTERM", this.stop);
 		process.off("SIGINT", this.stop);
 		this.server?.stop(true);

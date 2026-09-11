@@ -18,6 +18,8 @@ export type NativeCallOptions = {
 export interface NativeAdapter {
 	readonly via: "codex" | "claude";
 	ready(maxAgeMs?: number, options?: NativeCallOptions): Promise<boolean>;
+	/** Advisory invalidation; callers still validate readiness and authority before native writes. */
+	onReadinessChange?(changed: () => void): () => void;
 	submit(presentation: NativePresentation, options?: NativeCallOptions): Promise<PresentationResult>;
 	close(): Promise<void>;
 }

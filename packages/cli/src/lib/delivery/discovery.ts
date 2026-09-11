@@ -3,6 +3,7 @@ import type { YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 import { streamRetryDelay } from "@/lib/stream-retry";
 import { clockDelay, systemClock, type LifecycleClock } from "./lifecycle-types";
+import { WakeSignal } from "./wake-signal";
 
 export type DiscoveryApi = Pick<YelloApi, "discoveryPage" | "discoveryEvents">;
 
@@ -14,16 +15,19 @@ export type DiscoveryOptions = {
 	traversalFinished?(traversal: number): void;
 	activity(chatId: string): void;
 	failure(error: unknown): void;
+	changed?(): void;
 	intervalMs?: number;
 	clock?: LifecycleClock;
 };
 
 export class ChatDiscovery {
+	private readonly wake = new WakeSignal();
 	private dirty = true;
 	private feedReady = false;
 	private readonly startedAt: number;
 	private readonly clock: LifecycleClock;
 	private retryAt = 0;
+	private nextTraversal = 0;
 	private nextPoll = 0;
 	private pollState: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
 	private feedState: "starting" | "ready" | "degraded" | "server_upgrade_required" = "starting";
@@ -48,6 +52,7 @@ export class ChatDiscovery {
 	}
 	reconcile() {
 		this.dirty = true;
+		this.wake.wake();
 	}
 
 	async run() {
@@ -58,14 +63,27 @@ export class ChatDiscovery {
 		const { signal } = this.options;
 
 		while (!signal.aborted) {
-			if (this.feedReady || this.clock.now() - this.startedAt >= 2000) await this.pollOnce();
-			await clockDelay(this.clock, 100, signal);
+			const ready = this.feedReady || this.clock.now() >= this.startedAt + 2000;
+
+			if (ready) await this.pollOnce();
+
+			const next = ready
+				? Math.max(this.retryAt, this.nextTraversal, this.dirty ? this.clock.now() : this.nextPoll)
+				: this.startedAt + 2000;
+
+			await this.wake.wait(this.clock, next, signal);
 		}
 	}
 
 	private async pollOnce() {
-		if (this.clock.now() < this.retryAt || (this.clock.now() < this.nextPoll && !this.dirty)) return;
+		if (
+			this.clock.now() < Math.max(this.retryAt, this.nextTraversal) ||
+			(this.clock.now() < this.nextPoll && !this.dirty)
+		)
+			return;
 		this.dirty = false;
+		// Bound resync bursts (including stale membership repeatedly rediscovered after retirement).
+		this.nextTraversal = this.clock.now() + 100;
 		const traversal = ++this.traversal;
 		this.options.traversalStarted?.(traversal);
 
@@ -81,6 +99,7 @@ export class ChatDiscovery {
 			this.nextPoll = this.retryAt;
 		} finally {
 			this.options.traversalFinished?.(traversal);
+			this.options.changed?.();
 		}
 	}
 
@@ -109,6 +128,7 @@ export class ChatDiscovery {
 
 	private event(event: DiscoveryEvent) {
 		this.feedState = "ready";
+		this.options.changed?.();
 
 		if (event.type === "chat_activity") this.options.activity(event.chatId);
 		else {
@@ -147,5 +167,6 @@ export class ChatDiscovery {
 		if (source === "snapshot") this.pollState = state;
 		else this.feedState = state;
 		this.options.failure(error);
+		this.options.changed?.();
 	}
 }

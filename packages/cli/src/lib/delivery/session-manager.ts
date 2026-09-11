@@ -9,7 +9,6 @@ import { assertReviewed, initializeCoordinator, type DeliveryApi, type WriterRev
 import {
 	OperationLedger,
 	systemClock,
-	clockDelay,
 	clockDeadline,
 	type LifecycleClock,
 	type OperationKind,
@@ -20,6 +19,7 @@ import type { NativeAdapter } from "./offer";
 import { SessionChild } from "./session-child";
 import { CapacityLedger } from "./session-scheduler";
 import type { DeliveryPreference } from "./subscription";
+import { WakeSignal } from "./wake-signal";
 import { WorkPool } from "./work-pool";
 
 export type SessionDeliveryOptions = {
@@ -42,6 +42,7 @@ export type SessionDeliveryOptions = {
 
 export class SessionDeliveryManager {
 	private readonly children = new Map<string, SessionChild>();
+	private readonly instances = new Map<string, SessionChild>();
 	private readonly commands = new OperationLedger();
 	private readonly recoveries = new OperationLedger();
 	private readonly capacity: CapacityLedger;
@@ -69,6 +70,11 @@ export class SessionDeliveryManager {
 	private readonly discovery: Pick<ChatDiscovery, "run" | "status" | "reconcile">;
 	private preference: DeliveryPreference;
 	private task?: Promise<void>;
+	private readonly wake = new WakeSignal();
+	private readonly dirty = new Map<SessionChild, boolean>();
+	private readonly childTimers = new Map<SessionChild, () => void>();
+	private readonly presentationRetry = new WeakMap<SessionChild, number>();
+	private unwatchNative?: () => void;
 	private nextSweep = 0;
 	private nativeReady = false;
 	private nativeCheck?: Promise<void>;
@@ -81,8 +87,10 @@ export class SessionDeliveryManager {
 		this.preference = options.preference();
 		this.clock = options.clock ?? systemClock;
 		this.control = new ControlAdmission(this.clock);
-		this.capacity = new CapacityLedger(options.bufferLimit ?? 8 * 1024 * 1024, () => {
-			this.nextSweep = 0;
+		this.capacity = new CapacityLedger(options.bufferLimit ?? 8 * 1024 * 1024, (instance) => {
+			const child = this.instances.get(instance);
+
+			if (child) this.changed(child, true);
 		});
 		this.discovery = (options.discovery ?? ((discoveryOptions) => new ChatDiscovery(discoveryOptions)))({
 			api: options.api,
@@ -94,6 +102,7 @@ export class SessionDeliveryManager {
 			},
 			traversalFinished: (traversal) => this.finishTraversal(traversal),
 			activity: (id) => this.activity(id),
+			changed: () => this.wake.wake(),
 			failure: (error) => {
 				if (error instanceof CliError && error.status === 403) this.fail(error);
 				else this.checkFatal(error);
@@ -104,11 +113,30 @@ export class SessionDeliveryManager {
 	}
 
 	start() {
+		if (this.task || this.lifetime.signal.aborted) return;
+		this.unwatchNative = this.options.adapter.onReadinessChange?.(() => this.nativeChanged());
 		this.task ??= Promise.all([this.discovery.run(), this.loop()])
 			.then(() => {})
 			.catch((error) => {
 				if (!this.lifetime.signal.aborted) this.fail(error);
 			});
+	}
+
+	nativeChanged() {
+		if (this.lifetime.signal.aborted) return;
+		this.nextReadyCheck = 0;
+
+		for (const child of this.children.values()) {
+			this.presentationRetry.delete(child);
+			this.changed(child, true);
+		}
+
+		this.wake.wake();
+	}
+
+	private stopWatchingNative() {
+		this.unwatchNative?.();
+		this.unwatchNative = undefined;
 	}
 
 	private assertCurrent() {
@@ -132,9 +160,11 @@ export class SessionDeliveryManager {
 		for (const child of this.children.values()) this.applyEligibility(child);
 		this.nextSweep = 0;
 		this.discovery.reconcile();
+		this.wake.wake();
 	}
 
 	private applyEligibility(child: SessionChild) {
+		this.changed(child, true);
 		const enabled = child.receivingEnabled(this.preference);
 		this.updateInitializationDemand(child);
 
@@ -182,7 +212,7 @@ export class SessionDeliveryManager {
 
 			if (child) child.chat = chat;
 			else if (traversal > (this.retirementBarriers.get(chat.id) ?? 0))
-				this.children.set(chat.id, new SessionChild(chat, this.options.profileId, this.clock.now()));
+				this.addChild(new SessionChild(chat, this.options.profileId, this.clock.now()));
 			else this.staleCompletions++;
 		}
 
@@ -194,6 +224,13 @@ export class SessionDeliveryManager {
 		}
 
 		this.nextSweep = 0;
+		this.wake.wake();
+	}
+
+	private addChild(child: SessionChild) {
+		this.children.set(child.id, child);
+		this.instances.set(child.instance, child);
+		this.changed(child, true);
 	}
 
 	private validateChat(chat: DiscoveryChat, previous?: DiscoveryChat) {
@@ -251,29 +288,35 @@ export class SessionDeliveryManager {
 
 	private async loop() {
 		while (!this.lifetime.signal.aborted) {
-			this.refreshPreference();
+			if (this.clock.now() >= this.nextSweep) this.refreshPreference();
 
-			if (!this.nativeCheck)
+			if (!this.nativeCheck && this.clock.now() >= this.nextReadyCheck)
 				this.nativeCheck = this.checkNative()
 					.catch((error) => this.fail(error))
 					.finally(() => {
 						this.nativeCheck = undefined;
+						this.wake.wake();
 					});
 
 			this.schedule();
-			await clockDelay(this.clock, 100, this.lifetime.signal);
+			await this.wake.wait(
+				this.clock,
+				Math.min(this.nextSweep, this.nativeCheck ? Infinity : this.nextReadyCheck),
+				this.lifetime.signal,
+			);
 		}
 	}
 
 	private async checkNative() {
+		// Adapters with notifications only need a slow repair check. Other adapters retain a readiness retry.
+		this.nextReadyCheck = this.clock.now() + (this.options.adapter.onReadinessChange ? 30000 : 1000);
+		const previous = this.nativeReady;
+
 		if (this.options.connectionReady?.() === false) {
 			this.nativeReady = false;
 
 			return;
 		}
-
-		if (this.clock.now() < this.nextReadyCheck) return;
-		this.nextReadyCheck = this.clock.now() + 1000;
 
 		try {
 			this.nativeReady = await this.options.adapter.ready(undefined, {
@@ -285,6 +328,8 @@ export class SessionDeliveryManager {
 
 			this.checkFatal(error);
 		}
+
+		if (this.nativeReady !== previous) for (const child of this.children.values()) this.changed(child, true);
 	}
 
 	private schedule() {
@@ -297,7 +342,63 @@ export class SessionDeliveryManager {
 		if (discovery.state === "server_upgrade_required") this.notice("discovery", "server_upgrade_required");
 		else if (discovery.state === "ready") this.clearNotice("discovery");
 
-		for (const child of this.children.values()) this.serviceChild(child, sweep);
+		if (sweep) for (const child of this.children.values()) this.dirty.set(child, true);
+
+		const pending = [...this.dirty];
+		this.dirty.clear();
+
+		for (const [child, read] of pending) {
+			this.serviceChild(child, read);
+			this.armChild(child);
+		}
+	}
+
+	private changed(child: SessionChild, read = false) {
+		if (this.lifetime.signal.aborted || this.children.get(child.id) !== child) return;
+		this.dirty.set(child, read || this.dirty.get(child) === true);
+		this.wake.wake();
+	}
+
+	private armChild(child: SessionChild) {
+		this.childTimers.get(child)?.();
+		this.childTimers.delete(child);
+
+		if (child.recovering || child.lifetime.signal.aborted) return;
+		const now = this.clock.now();
+		let at = Infinity;
+
+		for (const operation of ["check", "initialize", "read", "present"] as const) {
+			const retry = child.failureFor(operation)?.retryAt;
+
+			if (retry !== undefined && retry > now && (operation === "check" || child.eligible(this.preference)))
+				at = Math.min(at, retry);
+		}
+
+		at = Math.min(at, this.batchDeadline(child));
+
+		const notice = this.notices.get(child.id);
+
+		if (notice && notice.retryAt > now) at = Math.min(at, notice.retryAt);
+
+		// A due effect is already queued or waiting for a readiness/completion signal.
+		if (Number.isFinite(at) && at > now)
+			this.childTimers.set(
+				child,
+				this.clock.schedule(at, () => this.changed(child)),
+			);
+	}
+
+	private batchDeadline(child: SessionChild) {
+		if (!this.nativeReady || !child.eligible(this.preference) || this.native.has(child.instance)) return Infinity;
+		const batchAt = child.coordinator?.nextWakeAt;
+
+		if (!child.coordinator?.batch) return batchAt ?? Infinity;
+
+		return Math.max(
+			batchAt ?? Infinity,
+			this.presentationRetry.get(child) ?? 0,
+			child.failureFor("present")?.retryAt ?? 0,
+		);
 	}
 
 	private serviceChild(child: SessionChild, sweep: boolean) {
@@ -317,7 +418,8 @@ export class SessionDeliveryManager {
 
 		if (child.coordinator?.blocked) child.readAbort?.abort();
 
-		if (child.coordinator?.presentationDue) this.schedulePresentation(child);
+		if (child.coordinator?.presentationDue && this.clock.now() >= (this.presentationRetry.get(child) ?? 0))
+			this.schedulePresentation(child);
 	}
 
 	private assertChild(child: SessionChild) {
@@ -502,6 +604,7 @@ export class SessionDeliveryManager {
 			this.scheduleRead(child);
 		} finally {
 			child.finishInitialization();
+			this.changed(child);
 		}
 	}
 
@@ -602,7 +705,8 @@ export class SessionDeliveryManager {
 		if (this.reads.has(child.instance)) return;
 		void this.reads
 			.schedule(child.instance, () => this.readSlice(child), priority)
-			.catch((error) => this.childFailure(child, error, "read"));
+			.catch((error) => this.childFailure(child, error, "read"))
+			.finally(() => this.changed(child));
 	}
 
 	private markChecked(child: SessionChild) {
@@ -685,6 +789,7 @@ export class SessionDeliveryManager {
 		}
 
 		if (child.coordinator.bufferedBytes === before) this.capacity.consume(child.instance, 0);
+		this.changed(child);
 
 		return accepted;
 	}
@@ -708,7 +813,13 @@ export class SessionDeliveryManager {
 					this.childFailure(child, error, "present");
 				}
 			})
-			.catch((error) => this.childFailure(child, error, "present"));
+			.catch((error) => this.childFailure(child, error, "present"))
+			.finally(() => {
+				// A busy native destination or definite rejection retries without spinning on a due batch.
+				if (child.coordinator?.presentationDue) this.presentationRetry.set(child, this.clock.now() + 1000);
+				else this.presentationRetry.delete(child);
+				this.changed(child);
+			});
 	}
 
 	private completionCurrent(child: SessionChild) {
@@ -725,6 +836,7 @@ export class SessionDeliveryManager {
 		if (!this.completionCurrent(child)) return;
 
 		if (!child.succeeded(operation, previous)) this.staleCompletions++;
+		this.changed(child);
 	}
 
 	private childFailure(child: SessionChild, error: unknown, operation: OperationKind = "initialize") {
@@ -742,7 +854,8 @@ export class SessionDeliveryManager {
 		}
 
 		if (fault.disposition === "retire") {
-			this.retire(child);
+			// An omission check already follows a complete discovery snapshot.
+			this.retire(child, operation !== "check");
 
 			return;
 		}
@@ -752,6 +865,7 @@ export class SessionDeliveryManager {
 		if (error instanceof CliError && error.details && typeof error.details === "object" && "context" in error.details)
 			failure.ownerContext = String(error.details.context);
 		child.failed(operation, failure);
+		this.changed(child);
 
 		if (fault.disposition === "review") this.applyEligibility(child);
 	}
@@ -766,6 +880,7 @@ export class SessionDeliveryManager {
 	private fail(error: unknown) {
 		if (this.lifetime.signal.aborted) return;
 		this.lifetime.abort();
+		this.stopWatchingNative();
 
 		for (const child of this.children.values()) this.retire(child);
 
@@ -776,11 +891,15 @@ export class SessionDeliveryManager {
 		}
 	}
 
-	private retire(child: SessionChild) {
+	private retire(child: SessionChild, reconcile = true) {
 		if (this.children.get(child.id) !== child) return;
 		const coordinator = child.coordinator;
 		child.stop();
 		this.children.delete(child.id);
+		this.instances.delete(child.instance);
+		this.dirty.delete(child);
+		this.childTimers.get(child)?.();
+		this.childTimers.delete(child);
 
 		if (this.traversals.size) this.retirementBarriers.set(child.id, this.lastTraversal);
 		const lookup = this.lookups.get(child.id);
@@ -791,7 +910,7 @@ export class SessionDeliveryManager {
 			this.lookups.delete(child.id);
 		}
 
-		if (!this.lifetime.signal.aborted) this.discovery.reconcile();
+		if (reconcile && !this.lifetime.signal.aborted) this.discovery.reconcile();
 		this.clearNotice(child.id);
 		this.control.cancel(child.instance);
 		this.control.cancel(`check:${child.instance}`);
@@ -806,7 +925,6 @@ export class SessionDeliveryManager {
 			this.recoveries.drain(child.id),
 		]).then(() => {
 			this.capacity.retire(child.instance);
-			this.nextSweep = 0;
 		});
 
 		this.cleanup.add(cleanup);
@@ -866,7 +984,7 @@ export class SessionDeliveryManager {
 
 					this.validateInspection(child, inspection);
 					ticket.child = child;
-					this.children.set(chatId, child);
+					this.addChild(child);
 				},
 				(error) => this.checkFatal(error),
 			);
@@ -916,6 +1034,9 @@ export class SessionDeliveryManager {
 		return () => {
 			settle();
 			this.refreshCheckPriority(chatId);
+			const child = this.children.get(chatId);
+
+			if (child) this.changed(child, true);
 		};
 	}
 
@@ -970,7 +1091,7 @@ export class SessionDeliveryManager {
 				throw error;
 			});
 
-			this.nextSweep = 0;
+			if (child) this.changed(child, true);
 
 			return result;
 		} finally {
@@ -1063,7 +1184,7 @@ export class SessionDeliveryManager {
 			cancelTimeout();
 
 			if (this.children.get(chatId) === child && !this.lifetime.signal.aborted) this.applyEligibility(child);
-			this.nextSweep = 0;
+			this.changed(child, true);
 		}
 	}
 
@@ -1179,6 +1300,7 @@ export class SessionDeliveryManager {
 
 	async close() {
 		this.lifetime.abort();
+		this.stopWatchingNative();
 
 		for (const child of this.children.values()) this.retire(child);
 		await Promise.allSettled([

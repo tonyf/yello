@@ -120,11 +120,11 @@ test.each(["unavailable", "request_timeout"])(
 		expect(f.manager.status().discovery.state).toBe("ready");
 		expect(f.traversals()).toBe(1);
 		const deadline = f.manager.status(chat.id).chats[0]!.retryAt!;
-		expect(deadline).toBe(5100);
+		expect(deadline).toBe(5000);
 		f.failures.delete(chat.id);
 		await f.clock.advance(deadline - f.clock.now() - 1);
 		expect(f.inspectionsRead).toEqual([chat.id]);
-		await f.clock.advance(101);
+		await f.clock.advance(1);
 		expect(f.inspectionsRead).toEqual([chat.id, chat.id]);
 		expect(f.claims).toEqual([chat.id]);
 		expect(f.traversals()).toBe(1);

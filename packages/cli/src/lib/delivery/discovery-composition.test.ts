@@ -5,6 +5,7 @@ import { CliError } from "@/lib/json-output";
 import { ChatDiscovery } from "./discovery";
 import { discoveryEvents } from "./discovery-events";
 import { sessionFixture } from "./fixtures/session-fixture";
+import { clockDelay } from "./lifecycle-types";
 
 const fixtures: ReturnType<typeof composition>[] = [];
 
@@ -47,6 +48,51 @@ afterEach(async () => {
 		expect(f.clock.pending).toBe(0);
 		expect(f.stats().activeReads).toBe(0);
 	}
+});
+
+test.each(["snapshot", "feed"])("discovery %s authorization loss stops the session and both loops", async (route) => {
+	const f = fixture();
+	const chat = f.add("held receipt");
+	f.add();
+	const failure = new CliError("Requires capability chats:list", "http_403", 403);
+	let revoked = false;
+	let pages = 0;
+	let feeds = 0;
+	const page = f.api.discoveryPage;
+	f.api.discoveryPage = async (cursor) => {
+		pages++;
+
+		if (revoked && route === "snapshot") throw failure;
+
+		return page(cursor);
+	};
+
+	f.api.discoveryEvents = async function* (signal) {
+		feeds++;
+
+		if (revoked && route === "feed") throw failure;
+		yield { type: "ready" };
+		await clockDelay(f.clock, 2000, signal);
+	};
+
+	await f.start();
+	expect(f.manager.status()).toMatchObject({ total: 2, readConnections: 1 });
+	expect(f.submissions).toHaveLength(1);
+	revoked = true;
+	f.select({ mode: "all" });
+	await f.clock.advance(2500);
+	expect(f.fatal).toEqual([failure]);
+	expect(() => f.manager.status()).toThrow();
+	expect(f.stats().activeReads).toBe(0);
+	const requests = { pages, feeds };
+	await f.clock.advance(10000);
+	expect({ pages, feeds }).toEqual(requests);
+	expect(f.claims).toHaveLength(2);
+	expect(f.submissions).toHaveLength(1);
+	expect(f.writes).toHaveLength(0);
+	expect(f.fatal).toEqual([failure]);
+	expect(f.clock.pending).toBe(0);
+	await expect(f.manager.send(chat.id, "stopped", crypto.randomUUID())).rejects.toThrow();
 });
 
 test.each(["unavailable", "request_timeout"])(

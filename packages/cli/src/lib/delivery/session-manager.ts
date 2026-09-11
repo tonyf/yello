@@ -94,7 +94,10 @@ export class SessionDeliveryManager {
 			},
 			traversalFinished: (traversal) => this.finishTraversal(traversal),
 			activity: (id) => this.activity(id),
-			failure: (error) => this.checkFatal(error),
+			failure: (error) => {
+				if (error instanceof CliError && error.status === 403) this.fail(error);
+				else this.checkFatal(error);
+			},
 			intervalMs: options.sweepMs,
 			clock: this.clock,
 		});

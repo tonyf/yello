@@ -39,8 +39,6 @@ export async function attachSelectedSession(
 			connection: { registration: connection.path, generation: connection.registration.generation },
 		};
 
-		storage.setNativeAttachment(record);
-
 		let preference = storage.initializeDeliveryPreference(
 			{ contextKey: context.key, serverUrl: runtime.serverUrl, profileId: runtime.agent.id },
 			runtime.agent.kind,
@@ -48,7 +46,7 @@ export async function attachSelectedSession(
 		);
 
 		const askDelivery = preference.selection.mode === "unconfigured" && !preference.questionOffered;
-		const result = await bindSelection(storage, runtime, connection, record);
+		const result = await bindSelection(runtime, connection, record);
 		runtime.assertCurrent();
 
 		if (askDelivery && options.question !== "defer")
@@ -87,12 +85,7 @@ export async function attachSelectedSession(
 	}
 }
 
-async function bindSelection(
-	storage: FileAgentStorage,
-	runtime: AgentRuntime,
-	connection: HostConnection,
-	record: NativeAttachment,
-) {
+async function bindSelection(runtime: AgentRuntime, connection: HostConnection, record: NativeAttachment) {
 	try {
 		return await registrationRequest(connection.registration, "bind", record.contextKey, record);
 	} catch (error) {
@@ -111,7 +104,6 @@ async function bindSelection(
 		await verifyRegistration(refreshed, record.contextKey, runtime.serverUrl);
 		runtime.assertCurrent();
 		record.connection.generation = refreshed.generation;
-		storage.setNativeAttachment(record);
 
 		// Identity replacement and a Claude session change both rotate authority while rejecting
 		// the first bind. Retry once with the verified authority and the same assignment.

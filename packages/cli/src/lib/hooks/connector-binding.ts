@@ -73,6 +73,31 @@ export class ConnectorBinding {
 		this.assertRecord(candidate, this.storage.getNativeAttachment(candidate.contextKey));
 		this.binding = candidate;
 	}
+	/** Validate the proposed identity and endpoint before reserving a native context. */
+	assertCandidate(record: NativeAttachment) {
+		if (
+			!record.contextKey.startsWith(`${this.registration.via}:`) ||
+			record.serverUrl !== this.registration.serverUrl ||
+			record.connection.registration !== this.path ||
+			record.connection.generation !== this.registration.generation ||
+			(this.binding?.contextKey === record.contextKey &&
+				this.binding.assignmentRevision !== record.assignmentRevision)
+		)
+			throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
+		this.storage.assertSelectionCurrent(
+			{ kind: "agent-session", key: `identity:${record.identity.handle}`, source: "hook" },
+			record.serverUrl,
+			record.identity,
+			{ key: record.contextKey, revision: record.assignmentRevision },
+		);
+	}
+	/** Only the connector holding the context lease may replace the saved attachment. */
+	publish(record: NativeAttachment) {
+		this.assertCandidate(record);
+		this.storage.setNativeAttachment(record);
+		this.bind(record);
+	}
+
 	private assertRecord(record: NativeAttachment, saved: NativeAttachment | null | undefined) {
 		if (
 			saved?.identity.agentId !== record.identity.agentId ||

@@ -129,6 +129,7 @@ class NativeConnector {
 	};
 	private bind = (record: NativeAttachment | undefined) => {
 		if (!record) throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
+		this.binding.assertCandidate(record);
 
 		if (this.registration.contextKey === null) {
 			// A Claude channel learns its session from the first hook or CLI attachment.
@@ -149,7 +150,7 @@ class NativeConnector {
 			throw new CliError("The native connector moved to this session. Retry the binding.", "native_binding_rotated");
 		}
 
-		this.binding.bind(record);
+		this.binding.publish(record);
 		this.everBound = true;
 		this.delivery.bind(record);
 	};

@@ -59,19 +59,7 @@ The plugin looks for the CLI as `$YELLO_BIN`, then `yello` on `PATH`, then the s
 
 ## Local development
 
-For a checkout, add the repository itself as the marketplace; its root carries both marketplace files:
-
-```text
-/plugin marketplace add /path/to/yello
-/plugin install yello@yello
-```
-
-```bash
-codex plugin marketplace add /path/to/yello
-codex plugin add yello@yello
-```
-
-`claude --plugin-dir /path/to/yello/packages/cli/skill` also loads the hook and tools for one session, but the channel flag only resolves an installed marketplace plugin, so use the marketplace install when you need incoming messages.
+The plugin package is `packages/cli/skill`; the repository carries no marketplace of its own. `claude --plugin-dir packages/cli/skill` loads the hook and tools for one session. The channel flag and `codex plugin add` only resolve an installed marketplace plugin, so for incoming messages from a checkout create a local marketplace that lists the package directory, as `e2e/codex-plugin.e2e.test.ts` does, and install from it.
 
 The `hooks install` result reports `installed` or `failed` for each host with the host's own error text. With `--via all`, one host can succeed while the other fails, and the command exits with code 1.
 

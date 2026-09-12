@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "../src/lib/agent-storage";
@@ -9,7 +9,7 @@ import { closeRegistration, readRegistration, verifyRegistration } from "../src/
 import { FileHumanCredentialStorage } from "../src/lib/human-auth-storage";
 
 const liveTest = process.env.YELLO_RUN_CODEX_E2E === "1" ? test : test.skip;
-const repository = resolve(import.meta.dir, "../../..");
+const plugin = resolve(import.meta.dir, "../skill");
 const HooksList = z.object({
 	data: z.array(
 		z.object({ hooks: z.array(z.object({ key: z.string(), currentHash: z.string(), trustStatus: z.string() })) }),
@@ -107,8 +107,20 @@ liveTest(
 			YELLO_BIN: wrapper,
 			YELLO_SENTRY_DSN: "",
 		};
+		// A throwaway marketplace lists the packaged plugin, as the public mirror does.
+		const marketplace = join(root, "marketplace");
+		mkdirSync(join(marketplace, ".agents", "plugins"), { recursive: true });
+		cpSync(plugin, join(marketplace, "plugin"), { recursive: true });
+		writeFileSync(
+			join(marketplace, ".agents", "plugins", "marketplace.json"),
+			JSON.stringify({
+				name: "yello",
+				interface: { displayName: "Yello" },
+				plugins: [{ name: "yello", source: { source: "local", path: "./plugin" } }],
+			}),
+		);
 		for (const args of [
-			["plugin", "marketplace", "add", repository, "--json"],
+			["plugin", "marketplace", "add", marketplace, "--json"],
 			["plugin", "add", "yello@yello", "--json"],
 		]) {
 			const child = Bun.spawn([executable, ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });

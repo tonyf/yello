@@ -7,7 +7,14 @@ const state = vi.hoisted(() => ({ revoked: false, allowed: true, ended: false, c
 
 vi.mock("@server/db", () => ({
 	db: {
-		query: { agentProfile: { findFirst: async () => ({ id: "agent", agentAuthId: "runtime" }) } },
+		query: {
+			agentProfile: {
+				findFirst: async ({ where }: { where: { agentAuthId: { eq: string } } }) => ({
+					id: where.agentAuthId.eq.slice("runtime-".length),
+					agentAuthId: where.agentAuthId.eq,
+				}),
+			},
+		},
 		transaction: async (callback: (tx: object) => unknown) =>
 			callback({
 				select: () => ({
@@ -53,26 +60,27 @@ vi.mock("@server/infra/redis", () => ({ getRedisClient: () => null }));
 vi.mock("@server/infra/logger", () => ({ logger: { warn: vi.fn() }, serializeError: () => ({}) }));
 
 import { publishSwarmChange } from "@server/features/swarms/events";
+import { resetRateLimitMemory } from "@server/infra/rate-limit";
 import routes from "./swarm-board";
 
 const swarmId = "30000000-0000-4000-8000-000000000001";
 
 const lifetimes: AbortController[] = [];
 
-function request(init?: RequestInit) {
+function request(init?: RequestInit, userId = "owner", agentId = "agent") {
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (c, next) => {
-			const user = state.revoked ? null : { id: "owner", name: "Owner", email: "owner@example.test" };
+			const user = state.revoked ? null : { id: userId, name: "Owner", email: "owner@example.test" };
 			c.set("user", user);
 			c.set("agent", null);
 			c.set(
 				"agentSession",
 				user
 					? ({
-							userId: "owner",
+							userId,
 							user,
 							agent: {
-								id: "runtime",
+								id: `runtime-${agentId}`,
 								capabilityGrants: state.capability ? [{ capability: "swarms:read", status: "active" }] : [],
 							},
 						} as AuthType["agentSession"])
@@ -97,6 +105,7 @@ async function connect() {
 }
 
 beforeEach(() => {
+	resetRateLimitMemory();
 	Object.assign(state, { revoked: false, allowed: true, ended: false, capability: true });
 	vi.useFakeTimers();
 });
@@ -106,6 +115,7 @@ afterEach(async () => {
 	await vi.advanceTimersByTimeAsync(0);
 	expect(vi.getTimerCount()).toBe(0);
 	vi.useRealTimers();
+	vi.unstubAllEnvs();
 });
 
 test("agent endpoint requires its read capability, active access, and an active swarm", async () => {
@@ -162,4 +172,21 @@ test("idle heartbeats recheck access and fixed expiry forces fresh authenticatio
 
 	await vi.advanceTimersByTimeAsync(60_000);
 	await consume;
+});
+
+test("event rate limits isolate each user and selected agent and reset after the window", async () => {
+	vi.stubEnv("RATE_LIMIT_FORCE", "1");
+	vi.stubEnv("RATE_LIMIT_SWARM_AGENT_EVENTS", "60");
+	vi.setSystemTime(new Date("2026-09-12T00:00:00Z"));
+
+	for (let i = 0; i < 60; i++) expect((await request({ method: "HEAD" })).status).toBe(200);
+
+	const limited = await request({ method: "HEAD" });
+	expect(limited.status).toBe(429);
+	expect(limited.headers.get("Retry-After")).toBe("60");
+	expect((await request({ method: "HEAD" }, "owner", "second-agent")).status).toBe(200);
+	expect((await request({ method: "HEAD" }, "other-owner", "agent")).status).toBe(200);
+	expect((await request({ method: "HEAD" })).status).toBe(429);
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect((await request({ method: "HEAD" })).status).toBe(200);
 });

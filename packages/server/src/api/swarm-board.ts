@@ -357,7 +357,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:swarmId/notifications/events",
 		requireAgent,
 		read,
-		rateLimit({ name: "swarm-agent-events", limit: 60, windowSeconds: 60 }),
+		rateLimit({
+			name: "swarm-agent-events",
+			limit: 60,
+			windowSeconds: 60,
+			keyFn: (c) => JSON.stringify([c.get("user").id, c.get("agent").id]),
+		}),
 		validator("param", BoardParams),
 		describeRoute({
 			description:

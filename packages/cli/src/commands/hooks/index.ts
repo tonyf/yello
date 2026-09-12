@@ -9,7 +9,7 @@ import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
 
-const viaArg = { type: "string" as const, required: true as const };
+const viaArg = { type: "string" as const, required: true as const, description: "Coding tool: codex or claude" };
 const start = define({
 	name: "session-start",
 	description: "Initialize the native thread identified by SessionStart hook input",
@@ -35,7 +35,10 @@ const start = define({
 const install = define({
 	name: "install",
 	description: "Register the opt-in SessionStart hook in host configuration",
-	args: { via: viaArg, scope: { type: "string", default: "user" } },
+	args: {
+		via: { ...viaArg, description: "Coding tool: codex, claude, or all (both)" },
+		scope: { type: "string", default: "user" },
+	},
 	run: ({ values }) => {
 		if (values.scope !== "user" && values.scope !== "project")
 			throw new CliError("Use --scope user or project.", "invalid_arguments");

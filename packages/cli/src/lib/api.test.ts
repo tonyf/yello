@@ -158,3 +158,53 @@ test("peer validation signs both required scopes while discovery alone stays nar
 		{ agentId: "selected", capabilities: ["chats:list", "profile:read"] },
 	]);
 });
+
+test("swarm SSE signs the selected agent with swarms:read, parses fragmented hints, and cancels its reader", async () => {
+	const signed: unknown[] = [];
+
+	const auth = {
+		signJwt: async (scope: unknown) => {
+			signed.push(scope);
+
+			return { token: "swarm-token" };
+		},
+	} as unknown as AgentAuthClient;
+
+	let cancelled = false;
+	let request: Request | undefined;
+
+	const api = new YelloApi("https://example.test", auth, "selected-agent", (async (
+		input: RequestInfo | URL,
+		init?: RequestInit,
+	) => {
+		request = new Request(input, init);
+
+		return new Response(
+			new ReadableStream({
+				start(controller) {
+					for (const chunk of [
+						"event: ready\r",
+						"\ndata: {}\r\n\r\n: heartbeat\n\n",
+						'event: swarm_changed\ndata: {"changes":[]}\n\n',
+					])
+						controller.enqueue(new TextEncoder().encode(chunk));
+				},
+				cancel() {
+					cancelled = true;
+				},
+			}),
+			{ headers: { "content-type": "text/event-stream" } },
+		);
+	}) as typeof fetch);
+
+	const lifetime = new AbortController();
+	let hints = 0;
+
+	for await (const _ of api.swarmEvents("swarm/one", lifetime.signal)) if (++hints === 2) lifetime.abort();
+	expect(hints).toBe(2);
+	expect(signed).toEqual([{ agentId: "selected-agent", capabilities: ["swarms:read"] }]);
+	expect(request?.url).toBe("https://example.test/api/swarms/swarm%2Fone/notifications/events");
+	expect(request?.headers.get("authorization")).toBe("Bearer swarm-token");
+	expect(request?.headers.get("accept")).toBe("text/event-stream");
+	expect(cancelled).toBe(true);
+});

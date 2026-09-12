@@ -8,6 +8,7 @@ import {
 } from "@yellobook/server/directional-protocol";
 import { hc, type InferResponseType, type InferRequestType, parseResponse } from "hono/client";
 import { z } from "zod";
+import { advisoryEvents } from "@/lib/advisory-events";
 import type { Capability } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
@@ -335,6 +336,27 @@ export class YelloApi {
 			),
 		);
 	}
+	async *swarmEvents(swarmId: string, signal: AbortSignal) {
+		const response = await this.authorizedFetch(
+			`${this.serverUrl}/api/swarms/${encodeURIComponent(swarmId)}/notifications/events`,
+			{ headers: { accept: "text/event-stream" }, signal },
+			"swarms:read",
+			true,
+		);
+
+		if (!response.headers.get("content-type")?.includes("text/event-stream")) {
+			await response.body?.cancel();
+			throw new CliError("Expected a swarm event stream.", "invalid_swarm_events");
+		}
+
+		// Every data frame is an advisory wakeup, never notification content.
+		yield* advisoryEvents(
+			response,
+			signal,
+			z.unknown().transform(() => undefined),
+		);
+	}
+
 	async swarmNotifications(swarmId: string) {
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].notifications.$get({ param: { swarmId } }, this.options("swarms:read")),

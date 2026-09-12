@@ -1,8 +1,11 @@
 import { define } from "gunshi";
 import { resolveSwarm } from "@/commands/swarm";
+import { isTransientError } from "@/lib/api";
 import { terminalSafeText } from "@/lib/format";
-import { CliError, printSuccess } from "@/lib/json-output";
+import { CliError, OutputClosedError, printSuccess, success } from "@/lib/json-output";
+import { requestScope } from "@/lib/request";
 import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
+import { streamRetryDelay, waitForStreamRetry } from "@/lib/stream-retry";
 
 const base = {
 	swarm: { type: "positional", description: "Swarm name or ID" },
@@ -166,7 +169,12 @@ function updateMarkdown(
 	return "post" in update ? postMarkdown(update.post) : terminalSafeText(`## Brief\n\n${update.brief?.body ?? ""}`);
 }
 
-async function emitUpdates(runtime: AgentRuntime, swarmId: string, markdown: boolean | undefined, signal: AbortSignal) {
+export async function emitUpdates(
+	runtime: AgentRuntime,
+	swarmId: string,
+	markdown: boolean | undefined,
+	signal: AbortSignal,
+) {
 	const result = await runtime.api.swarmNotifications(swarmId);
 
 	for (const notification of result.notifications) {
@@ -177,12 +185,15 @@ async function emitUpdates(runtime: AgentRuntime, swarmId: string, markdown: boo
 			: await runtime.api.swarmBoard(swarmId);
 
 		if (signal.aborted) return false;
-
-		if (markdown) console.log(updateMarkdown(update));
-		else printSuccess("swarm.update", { notification, update }, runtimeMeta(runtime));
+		await writeUpdate(
+			markdown
+				? updateMarkdown(update)
+				: JSON.stringify(success("swarm.update", { notification, update }, runtimeMeta(runtime))),
+			signal,
+		);
 	}
 
-	if (result.notifications.length)
+	if (!signal.aborted && result.notifications.length)
 		await runtime.api.readSwarmNotifications(
 			swarmId,
 			result.notifications.map((n) => n.id),
@@ -191,44 +202,121 @@ async function emitUpdates(runtime: AgentRuntime, swarmId: string, markdown: boo
 	return result.hasMore;
 }
 
-function waitForUpdates(signal: AbortSignal) {
-	if (signal.aborted) return Promise.resolve();
+// Wait for the actual write callback before acknowledging; cancellation leaves the batch unread.
+function writeUpdate(text: string, signal: AbortSignal) {
+	return new Promise<void>((resolve, reject) => {
+		const stdout = process.stdout;
 
-	return new Promise<void>((resolve) => {
-		const done = () => {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", done);
-			resolve();
+		const finish = (error?: Error | null) => {
+			stdout.removeListener("error", finish);
+			stdout.removeListener("close", closed);
+			signal.removeEventListener("abort", cancelled);
+
+			if (error) reject(error);
+			else resolve();
 		};
 
-		const timer = setTimeout(done, 5000);
-		signal.addEventListener("abort", done, { once: true });
+		const closed = () => finish(new OutputClosedError());
+		const cancelled = () => finish(new DOMException("Aborted", "AbortError"));
+
+		if (signal.aborted) return cancelled();
+
+		if (stdout.destroyed || stdout.writableEnded) return closed();
+		stdout.once("error", finish);
+		stdout.once("close", closed);
+		signal.addEventListener("abort", cancelled, { once: true });
+
+		try {
+			stdout.write(`${text}\n`, finish);
+		} catch (error) {
+			finish(error instanceof Error ? error : new Error(String(error), { cause: error }));
+		}
 	});
+}
+
+function retryableFollowError(cause: unknown, signal: AbortSignal) {
+	return (
+		isTransientError(cause) ||
+		(cause instanceof CliError && cause.code === "request_timeout") ||
+		(signal.aborted && cause === signal.reason)
+	);
+}
+
+export async function followSwarm(
+	runtime: AgentRuntime,
+	swarmId: string,
+	markdown?: boolean,
+	wait = waitForStreamRetry,
+) {
+	const lifetime = new AbortController();
+	const stop = () => lifetime.abort();
+	process.once("SIGINT", stop);
+	process.once("SIGTERM", stop);
+	let failures = 0;
+
+	const drain = async () => {
+		while (!lifetime.signal.aborted && (await emitUpdates(runtime, swarmId, markdown, lifetime.signal))) {
+			/* Drain pages in order. */
+		}
+	};
+
+	try {
+		await requestScope.run(lifetime.signal, async () => {
+			let repairedAt = -Infinity;
+
+			while (!lifetime.signal.aborted) {
+				const connection = new AbortController();
+				const signal = AbortSignal.any([lifetime.signal, connection.signal]);
+				// Server rotates at 60s. Bound stalled subscriptions too; every ready repairs missed hints.
+				const repair = setTimeout(connection.abort.bind(connection), 75_000);
+				const started = performance.now();
+				let retryError: unknown;
+
+				try {
+					if (performance.now() - repairedAt >= 75_000) {
+						await drain();
+						repairedAt = performance.now();
+					}
+
+					for await (const _hint of runtime.api.swarmEvents(swarmId, signal)) {
+						await drain();
+						repairedAt = performance.now();
+					}
+				} catch (error) {
+					if (lifetime.signal.aborted) break;
+
+					if (!retryableFollowError(error, connection.signal)) throw error;
+					retryError = error;
+				} finally {
+					clearTimeout(repair);
+					connection.abort();
+				}
+
+				// A ready followed by immediate EOF is not progress; avoid reconnect busy loops.
+				failures = performance.now() - started >= 30_000 ? 0 : failures + 1;
+				await wait(streamRetryDelay(retryError, failures), lifetime.signal);
+			}
+		});
+	} finally {
+		lifetime.abort();
+		process.removeListener("SIGINT", stop);
+		process.removeListener("SIGTERM", stop);
+	}
 }
 
 const follow = define({
 	name: "follow",
-	description: "Poll unread swarm updates until Ctrl+C; acknowledge each displayed batch",
+	description: "Follow live swarm updates until Ctrl+C; acknowledge each displayed batch",
 	args: base,
-	run: ({ values }) =>
-		withAgentRuntime(async (runtime) => {
+	run: async ({ values }) => {
+		await withAgentRuntime(async (runtime) => {
 			const { swarm } = await resolveSwarm(runtime, values.swarm);
-			const abort = new AbortController();
-			const stop = () => abort.abort();
-			process.once("SIGINT", stop);
-			process.once("SIGTERM", stop);
-
-			try {
-				while (!abort.signal.aborted) {
-					const hasMore = await emitUpdates(runtime, swarm.id, values.markdown, abort.signal);
-
-					if (!hasMore) await waitForUpdates(abort.signal);
-				}
-			} finally {
-				process.removeListener("SIGINT", stop);
-				process.removeListener("SIGTERM", stop);
-			}
-		}),
+			await followSwarm(runtime, swarm.id, values.markdown);
+		});
+		// A canceled Bun stdout write can keep the process alive even after destroy().
+		// Follow returns only on cancellation; release the runtime before discarding pending output.
+		process.exit(0);
+	},
 });
 
 const invite = define({

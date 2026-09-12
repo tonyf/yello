@@ -1,9 +1,11 @@
 import { type DbTransaction, db } from "@server/db";
 import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
-import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
+import { type AuthenticatedAuthType, requireAgent, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { boardAccess, boardAuthor, boardContent, boardError, notifyBoard } from "@server/features/swarms/board";
-import { publishSwarmChange } from "@server/features/swarms/events";
+import { publishSwarmChange, swarmEvents } from "@server/features/swarms/events";
+import { rateLimit } from "@server/infra/rate-limit";
+import { advisorySSE } from "@server/infra/sse";
 import {
 	BoardBriefSaveResponse,
 	BoardErrorResponse,
@@ -20,7 +22,7 @@ import {
 	PostParams,
 	ReadNotificationsBody,
 } from "@server/schemas/swarm-board";
-import { and, arrayContains, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, arrayContains, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
@@ -270,14 +272,28 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.returning();
 
 				if (!post) throw new Error("Unable to publish post");
-				await notifyBoard(tx, access, caller, input.parentId ? "reply" : "post", author, post.id, audience);
 
-				return { post, redacted: body !== input.body };
+				const agentRecipients = await notifyBoard(
+					tx,
+					access,
+					caller,
+					input.parentId ? "reply" : "post",
+					author,
+					post.id,
+					audience,
+				);
+
+				return { post, redacted: body !== input.body, agentRecipients };
 			});
 
-			publishSwarmChange({ userIds: result.post.audience, swarmId, kinds: ["board", "notifications"] });
+			publishSwarmChange({
+				userIds: result.post.audience,
+				agentRecipients: result.agentRecipients,
+				swarmId,
+				kinds: ["board", "notifications"],
+			});
 
-			return c.json(result, 201);
+			return c.json({ post: result.post, redacted: result.redacted }, 201);
 		},
 	)
 	.put(
@@ -322,14 +338,98 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.returning();
 
 				if (!brief) throw new Error("Unable to save brief");
-				await notifyBoard(tx, access, caller, "brief", author);
+				const agentRecipients = await notifyBoard(tx, access, caller, "brief", author);
 
-				return { brief, redacted: body !== input.body };
+				return { brief, redacted: body !== input.body, agentRecipients };
 			});
 
-			publishSwarmChange({ userIds: result.brief.audience, swarmId, kinds: ["board", "notifications"] });
+			publishSwarmChange({
+				userIds: result.brief.audience,
+				agentRecipients: result.agentRecipients,
+				swarmId,
+				kinds: ["board", "notifications"],
+			});
 
-			return c.json(result);
+			return c.json({ brief: result.brief, redacted: result.redacted });
+		},
+	)
+	.get(
+		"/:swarmId/notifications/events",
+		requireAgent,
+		read,
+		rateLimit({
+			name: "swarm-agent-events",
+			limit: 60,
+			windowSeconds: 60,
+			keyFn: (c) => JSON.stringify([c.get("user").id, c.get("agent").id]),
+		}),
+		validator("param", BoardParams),
+		describeRoute({
+			description:
+				"Stream advisory inbox hints for the selected agent and swarm. Refetch on ready; no durable replay.",
+			tags: ["Swarms"],
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Agent inbox invalidation stream",
+					content: { "text/event-stream": { schema: { type: "string" } } },
+				},
+			},
+		}),
+		async (c) => {
+			const { swarmId } = c.req.valid("param");
+			const agent = c.get("agent");
+			const caller = { userId: c.get("user").id, agentId: agent.id };
+
+			const checkAccess = () =>
+				db.transaction(async (tx) => {
+					const access = await boardAccess(tx, swarmId, caller);
+					const now = new Date();
+
+					// JWTs are single-use. Recheck the stored binding and grants without replaying the token.
+					const [credential] = await tx
+						.select({ id: s.agentProfile.id })
+						.from(s.agentProfile)
+						.innerJoin(s.agentAuth, eq(s.agentAuth.id, s.agentProfile.agentAuthId))
+						.innerJoin(s.agentHost, eq(s.agentHost.id, s.agentAuth.hostId))
+						.innerJoin(s.agentCapabilityGrant, eq(s.agentCapabilityGrant.agentId, s.agentAuth.id))
+						.where(
+							and(
+								eq(s.agentProfile.id, agent.id),
+								eq(s.agentProfile.userId, caller.userId),
+								eq(s.agentAuth.id, c.get("agentSession").agent.id),
+								eq(sql`coalesce(${s.agentAuth.userId}, ${s.agentHost.userId})`, caller.userId),
+								eq(s.agentAuth.status, "active"),
+								eq(s.agentHost.status, "active"),
+								or(isNull(s.agentAuth.expiresAt), gt(s.agentAuth.expiresAt, now)),
+								or(isNull(s.agentHost.expiresAt), gt(s.agentHost.expiresAt, now)),
+								eq(s.agentCapabilityGrant.capability, AGENT_CAPABILITY.swarmsRead),
+								eq(s.agentCapabilityGrant.status, "active"),
+								or(isNull(s.agentCapabilityGrant.expiresAt), gt(s.agentCapabilityGrant.expiresAt, now)),
+							),
+						)
+						.limit(1);
+
+					if (!credential) boardError(403, "swarm_event_access_revoked", "Agent access is no longer active");
+
+					if (access.swarm.status !== "active") boardError(409, "swarm_ended", "Swarm has ended");
+				});
+
+			await checkAccess();
+
+			return advisorySSE(
+				c,
+				async function* (signal) {
+					for await (const frame of swarmEvents(caller.userId, signal, { swarmId, agentId: agent.id })) {
+						// Recheck before hints and heartbeats; the connection also expires after 60 seconds.
+						await checkAccess();
+
+						if (signal.aborted) return;
+						yield frame;
+					}
+				},
+				15_000,
+			);
 		},
 	)
 	.get(
@@ -399,8 +499,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { read: rows.length };
 			});
 
-			if (!caller.agentId && result.read)
-				publishSwarmChange({ userIds: [caller.userId], swarmId, kinds: ["notifications"] });
+			if (result.read)
+				publishSwarmChange({
+					userIds: caller.agentId ? [] : [caller.userId],
+					agentRecipients: caller.agentId ? [{ userId: caller.userId, agentId: caller.agentId }] : undefined,
+					swarmId,
+					kinds: ["notifications"],
+				});
 
 			return c.json(result);
 		},

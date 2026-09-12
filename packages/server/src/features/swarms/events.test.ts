@@ -163,3 +163,47 @@ test("cleanup from an old connection cannot remove its replacement subscription"
 	await nextStream.return();
 	expect(vi.getTimerCount()).toBe(0);
 });
+
+test("agent hints isolate owner, agent and swarm, coalesce duplicates, and omit recipient identities", async () => {
+	const { swarmEvents, publishSwarmChange } = await import("./events");
+	const lifetimes = Array.from({ length: 4 }, () => new AbortController());
+
+	const streams = [
+		swarmEvents("owner", lifetimes[0]!.signal, { swarmId, agentId: "one" }),
+		swarmEvents("owner", lifetimes[1]!.signal, { swarmId, agentId: "two" }),
+		swarmEvents("other", lifetimes[2]!.signal, { swarmId, agentId: "one" }),
+		swarmEvents("owner", lifetimes[3]!.signal),
+	];
+
+	for (const stream of streams) await stream.next();
+	const received = streams.map(() => vi.fn());
+	const next = streams.map((stream, i) => stream.next().then(received[i]));
+	publishSwarmChange({
+		userIds: [],
+		agentRecipients: [{ userId: "owner", agentId: "one" }],
+		swarmId: crypto.randomUUID(),
+		kinds: ["notifications"],
+	});
+
+	for (let i = 0; i < 1000; i++)
+		publishSwarmChange({
+			userIds: [],
+			agentRecipients: [{ userId: "owner", agentId: "one" }],
+			swarmId,
+			kinds: ["notifications"],
+		});
+	await vi.advanceTimersByTimeAsync(100);
+	expect(received[0]).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			value: { event: "swarm_changed", data: JSON.stringify({ changes: [{ swarmId, kinds: ["notifications"] }] }) },
+		}),
+	);
+
+	for (const receive of received.slice(1)) expect(receive).not.toHaveBeenCalled();
+
+	for (const lifetime of lifetimes) lifetime.abort();
+	await Promise.all(next);
+
+	for (const stream of streams) await stream.return();
+	expect(vi.getTimerCount()).toBe(0);
+});

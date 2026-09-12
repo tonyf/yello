@@ -127,6 +127,8 @@ export async function notifyBoard(
 	);
 
 	if (rows.length) await tx.insert(s.swarmNotification).values(rows);
+
+	return rows.flatMap((r) => (r.recipientAgentId ? [{ userId: r.recipientUserId, agentId: r.recipientAgentId }] : []));
 }
 
 function boardPolicyModes(

@@ -10,8 +10,10 @@ import { CliE2EHarness } from "./support/harness";
 import { basicProcessEnvironment } from "./support/managed-process";
 
 const liveTest = process.env.YELLO_RUN_CLI_E2E === "1" ? test : test.skip;
+
 async function until(ready: () => boolean) {
 	const deadline = Date.now() + 20000;
+
 	while (!ready()) {
 		if (Date.now() >= deadline) throw new Error("No Claude channel message");
 		await Bun.sleep(50);
@@ -23,6 +25,7 @@ async function acknowledgeMessage(claude: Client, notifications: string[], marke
 	const content = notifications.find((text) => text.includes(marker)) ?? "";
 	const batch = z.object({ chatId: z.string(), batchId: z.string() }).parse(JSON.parse(content.split("\n")[1] ?? ""));
 	const receipt = /--receipt (\S+)/.exec(content)?.[1];
+
 	if (!receipt) throw new Error("No batch receipt");
 	const input = { chat: batch.chatId, batch: batch.batchId, receipt };
 	expect((await claude.callTool({ name: "read_batch", arguments: input })).isError).not.toBe(true);
@@ -46,20 +49,26 @@ liveTest(
 				notifications.push(params.content);
 			},
 		);
+
 		const env = (id: string) => ({
 			CODEX_THREAD_ID: "",
 			CLAUDE_CODE_SESSION_ID: id,
 			CLAUDE_PID: String(process.pid),
 			YELLO_AGENT_SESSION: "",
 		});
+
 		const peerEnv = { CODEX_THREAD_ID: peerId, CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+
 		const run = async (args: string[]) => {
 			const result = await harness.alice.spawn(args, { env: peerEnv }).waitForExit();
 			expect(result.exitCode, result.stderr).toBe(0);
+
 			return z.object({ data: z.record(z.string(), z.unknown()) }).parse(result.json).data;
 		};
+
 		try {
 			const login = harness.alice.spawn(["login", "--headless"]);
+
 			const event = z
 				.object({ data: z.object({ userCode: z.string() }) })
 				.parse(
@@ -68,8 +77,10 @@ liveTest(
 						30000,
 					),
 				);
+
 			await harness.aliceHuman.approveDevice(event.data.userCode);
 			expect((await login.waitForExit()).exitCode).toBe(0);
+
 			const started = await harness.alice.run(
 				["hooks", "session-start", "--via", "codex", "--native-socket", peer.path],
 				{
@@ -80,6 +91,7 @@ liveTest(
 					}),
 				},
 			);
+
 			expect(started.stdout).toContain("Yello: ready.");
 			await claude.connect(
 				new StdioClientTransport({
@@ -96,6 +108,7 @@ liveTest(
 				}),
 			);
 			let generation: string | undefined;
+
 			for (const [index, id] of contexts.entries()) {
 				const hook = await harness.alice.run(["hooks", "session-start", "--via", "claude"], {
 					env: env(id),
@@ -106,14 +119,17 @@ liveTest(
 						cwd: harness.temporaryRoot,
 					}),
 				});
+
 				expect(hook.exitCode, hook.stderr).toBe(0);
 				expect(hook.stdout).toContain("Yello: ready.");
 				const attachment = storage.getNativeAttachment(`claude:${id}`);
+
 				if (!attachment) throw new Error("No Claude attachment");
 				const registration = readRegistration(attachment.connection.registration);
 				expect(registration.contextKey).toBe(`claude:${id}`);
 				expect(registration.generation).not.toBe(generation);
 				generation = registration.generation;
+
 				const resumed = await harness.alice.run(["hooks", "session-start", "--via", "claude"], {
 					env: env(id),
 					input: JSON.stringify({
@@ -123,6 +139,7 @@ liveTest(
 						cwd: harness.temporaryRoot,
 					}),
 				});
+
 				expect(resumed.stdout).toContain("Yello: ready.");
 				expect(storage.getNativeAttachment(`claude:${id}`)?.identity.agentId).toBe(attachment.identity.agentId);
 				const chat = await run(["chats", "create", attachment.identity.handle]);
@@ -130,11 +147,13 @@ liveTest(
 				await run(["chats", "send", String(chat.id), marker]);
 				await acknowledgeMessage(claude, notifications, marker);
 			}
+
 			const old = await harness.alice.spawn(["delivery", "status"], { env: env(contexts[0] ?? "") }).waitForExit();
 			expect(old.exitCode).not.toBe(0);
 		} finally {
 			await claude.close().catch(() => {});
 			const attachment = storage.getNativeAttachment(`codex:${peerId}`);
+
 			if (attachment) await closeRegistration(readRegistration(attachment.connection.registration)).catch(() => {});
 			peer.close();
 			await harness.stop();

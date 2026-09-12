@@ -27,6 +27,7 @@ export async function connectionFor(
 	signal: AbortSignal,
 ): Promise<HostConnection> {
 	if (via === "claude") return claudeConnection(context, serverUrl, signal);
+
 	return codexConnection(context, serverUrl, resolve(nativeSocket ?? codexDaemonSocket()), signal);
 }
 
@@ -37,25 +38,32 @@ async function claudeConnection(context: SessionContext, serverUrl: string, sign
 	writeClaudeHostRecord(claudeHostRecordPath(hostPid), context.key);
 	// The channel and the SessionStart hook start together at launch. Never wait for MCP initialization.
 	const deadline = Date.now() + 10000;
+
 	while (!existsSync(path) && Date.now() < deadline) await requestDelay(25, signal);
+
 	const missing = new CliError(
 		"The Yello plugin channel is not running in this Claude Code session.",
 		"claude_channel_required",
 	);
+
 	if (!existsSync(path)) throw missing;
 	let registration = readRegistration(path);
+
 	if (registration.via !== "claude" || registration.hostPid !== hostPid)
 		throw new CliError("The native registration does not match this Claude process.", "native_binding_mismatch");
 	// A channel bound to an earlier conversation of this process is still the right channel; binding moves it.
 	let status: Awaited<ReturnType<typeof registrationRequest>>;
+
 	try {
 		({ registration, status } = await claudeStatus(path, registration, context.key));
 	} catch (error) {
 		if (error instanceof CliError) throw error;
 		throw missing;
 	}
+
 	if (status.generation !== registration.generation || status.serverUrl !== serverUrl)
 		throw new CliError("The native connector belongs to another server.", "native_binding_mismatch");
+
 	return { path, registration, owned: false };
 }
 
@@ -63,10 +71,12 @@ async function claudeConnection(context: SessionContext, serverUrl: string, sign
 async function claudeStatus(path: string, registration: NativeRegistration, contextKey: string) {
 	try {
 		const status = await registrationRequest(registration, "status", registration.contextKey ?? contextKey);
+
 		return { registration, status };
 	} catch (error) {
 		if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
 		const refreshed = readRegistration(path);
+
 		if (
 			refreshed.generation === registration.generation ||
 			refreshed.via !== registration.via ||
@@ -77,6 +87,7 @@ async function claudeStatus(path: string, registration: NativeRegistration, cont
 		)
 			throw error;
 		const status = await registrationRequest(refreshed, "status", refreshed.contextKey ?? contextKey);
+
 		return { registration: refreshed, status };
 	}
 }
@@ -85,10 +96,13 @@ async function claudeStatus(path: string, registration: NativeRegistration, cont
 async function codexConnection(context: SessionContext, serverUrl: string, nativeSocket: string, signal: AbortSignal) {
 	const path = codexRegistrationPath(context.key.slice(6));
 	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
+
 	if (existsSync(path)) {
 		const existing = await savedConnection(path, context, serverUrl, nativeSocket);
+
 		if (existing) return existing;
 	}
+
 	if (!existsSync(nativeSocket))
 		throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
 	const executable = currentCliArguments();
@@ -137,22 +151,27 @@ async function waitForReplacement(
 ): Promise<NativeRegistration> {
 	while (true) {
 		signal.throwIfAborted();
+
 		if (failed())
 			throw new CliError(
 				"Cannot attach to this thread through the Codex app-server on its control socket.",
 				"native_connection_failed",
 			);
+
 		if (existsSync(path)) {
 			const candidate = readRegistration(path);
+
 			// A crashed connector leaves its file behind. Wait for replacement authority.
 			if (candidate.generation !== previousGeneration) return candidate;
 		}
+
 		await requestDelay(25, signal);
 	}
 }
 
 function registrationUnavailable(cause: unknown) {
 	if (!(cause instanceof Error) || !("code" in cause)) return false;
+
 	return ["ENOENT", "ECONNREFUSED", "ConnectionRefused"].includes(String(cause.code));
 }
 
@@ -162,9 +181,11 @@ async function savedConnection(path: string, context: SessionContext, serverUrl:
 
 	try {
 		registration = readRegistration(path);
+
 		if (registration.via !== "codex" || registration.nativeSocket !== nativeSocket)
 			throw new CliError("The native registration does not match the configured host.", "native_binding_mismatch");
 		await verifyRegistration(registration, context.key, serverUrl);
+
 		return { path, registration, owned: false };
 	} catch (error) {
 		const unavailable = registration

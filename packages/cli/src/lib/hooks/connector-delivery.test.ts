@@ -252,6 +252,7 @@ test("rename and rebind rotate authority and generate commands with the new hand
 		},
 		bind: (record) => {
 			f.binding.bind(record);
+
 			if (record) f.delivery.bind(record);
 		},
 		deliveryState: () => f.delivery.state(),
@@ -744,15 +745,14 @@ test("T04 unreadable or replaced registration evidence only closes the owner", (
 
 test("binding parses native payloads before invoking the connector", async () => {
 	const f = await fixture();
-	const bound: Array<StartupRecord | NativeAttachment> = [];
+	const bound: NativeAttachment[] = [];
 
 	const handler = connectorHandler(f.registration, f.binding, {
 		closed: () => false,
 		initialized: async () => true,
-		channelEnabled: true,
 		stop() {},
-		bound: (record) => {
-			bound.push(record);
+		bind: (record) => {
+			if (record) bound.push(record);
 		},
 	});
 

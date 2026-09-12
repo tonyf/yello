@@ -26,6 +26,7 @@ export async function attachSelectedSession(
 
 		const connection =
 			options.connection ?? (await connectionFor(context, context.harness, runtime.serverUrl, nativeSocket, signal));
+
 		runtime.assertCurrent();
 
 		const record: NativeAttachment = {
@@ -111,6 +112,7 @@ async function bindSelection(
 		runtime.assertCurrent();
 		record.connection.generation = refreshed.generation;
 		storage.setNativeAttachment(record);
+
 		// Identity replacement and a Claude session change both rotate authority while rejecting
 		// the first bind. Retry once with the verified authority and the same assignment.
 		return registrationRequest(refreshed, "bind", record.contextKey, record);

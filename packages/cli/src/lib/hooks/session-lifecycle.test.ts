@@ -101,6 +101,7 @@ test("T01 pending binds coalesce; the same identity retries after preparation fa
 
 test("T02/T03 stale preparation is disposed before replacement", async () => {
 	const target = modern("b");
+
 	const f = fixture(),
 		gate = Promise.withResolvers<void>(),
 		drain = Promise.withResolvers<void>();

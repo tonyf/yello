@@ -9,6 +9,7 @@ import { CliE2EHarness } from "./harness";
 
 async function until(ready: () => boolean | Promise<boolean>, label: string) {
 	const deadline = Date.now() + 20000;
+
 	while (!(await ready())) {
 		if (Date.now() >= deadline) throw new Error(`Timed out: ${label}`);
 		await Bun.sleep(50);
@@ -25,29 +26,37 @@ export async function exerciseRealCodexDelivery(threadId: string, socket: string
 	const peerId = `real-codex-peer-${harness.runId}`;
 	const peer = fakeCodexServer(peerId);
 	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+
 	const run = async (args: string[], id: string) => {
 		const result = await harness.alice.spawn(args, { env: env(id) }).waitForExit();
 		expect(result.exitCode, result.stderr).toBe(0);
+
 		return z.object({ data: z.record(z.string(), z.unknown()) }).parse(result.json).data;
 	};
+
 	const hook = async (id: string, nativeSocket: string) => {
 		const result = await harness.alice.run(
 			["hooks", "session-start", "--via", "codex", "--native-socket", nativeSocket],
 			{ input: JSON.stringify({ hook_event_name: "SessionStart", session_id: id, cwd: harness.temporaryRoot }) },
 		);
+
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(result.stdout).toContain("Yello: ready.");
 	};
+
 	const acknowledge = async (content: string) => {
 		const batch = z.object({ chatId: z.string(), batchId: z.string() }).parse(JSON.parse(content.split("\n")[1]!));
 		const receipt = /--receipt (\S+)/.exec(content)?.[1];
+
 		if (!receipt) throw new Error("Missing native receipt");
 		const args = ["--chat", batch.chatId, "--batch", batch.batchId, "--receipt", receipt];
 		await run(["delivery", "read", ...args], threadId);
 		await run(["delivery", "ack", ...args], threadId);
 	};
+
 	try {
 		const login = harness.alice.spawn(["login", "--headless"]);
+
 		const event = z
 			.object({ data: z.object({ userCode: z.string() }) })
 			.parse(
@@ -56,17 +65,21 @@ export async function exerciseRealCodexDelivery(threadId: string, socket: string
 					30000,
 				),
 			);
+
 		await harness.aliceHuman.approveDevice(event.data.userCode);
 		expect((await login.waitForExit()).exitCode).toBe(0);
 		await hook(threadId, socket);
 		await hook(peerId, peer.path);
 		const attachment = storage.getNativeAttachment(`codex:${threadId}`);
+
 		if (!attachment) throw new Error("Missing receiver attachment");
 		await until(async () => {
 			const result = await harness.alice.spawn(["delivery", "status"], { env: env(threadId) }).waitForExit();
+
 			return result.exitCode === 0;
 		}, "receiver manager ready");
 		const chat = await run(["chats", "create", attachment.identity.handle], peerId);
+
 		const send = async (marker: string) => {
 			await run(["chats", "send", String(chat.id), marker], peerId);
 			await until(
@@ -75,17 +88,20 @@ export async function exerciseRealCodexDelivery(threadId: string, socket: string
 			);
 			await acknowledge(contents().find((content) => content.includes(marker))!);
 		};
+
 		await send(`YELLO_FULL_IDLE_${harness.runId}`);
 
 		const path = attachment.connection.registration;
 		const generation = readRegistration(path).generation;
 		const owner = readdirSync(`${path}.lock`)[0];
 		const pid = Number(/^owner-(\d+)-/.exec(owner ?? "")?.[1]);
+
 		if (!Number.isInteger(pid) || pid <= 1) throw new Error("Missing connector owner");
 		process.kill(pid, "SIGKILL");
 		await until(() => {
 			try {
 				process.kill(pid, 0);
+
 				return false;
 			} catch {
 				return true;
@@ -114,8 +130,10 @@ export async function exerciseRealCodexDelivery(threadId: string, socket: string
 	} finally {
 		for (const id of [threadId, peerId]) {
 			const path = storage.getNativeAttachment(`codex:${id}`)?.connection.registration;
+
 			if (path) await closeRegistration(readRegistration(path)).catch(() => {});
 		}
+
 		peer.close();
 		await harness.stop();
 	}

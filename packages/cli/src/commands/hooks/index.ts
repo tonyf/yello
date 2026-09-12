@@ -68,6 +68,7 @@ const install = define({
 		if (results.some((result) => result.configuration === "failed")) process.exitCode = 1;
 	},
 });
+
 const channel = define({
 	name: "channel",
 	description: "Serve the Claude Code channel for the Claude process that launched this MCP server",
@@ -79,6 +80,7 @@ const channel = define({
 			hostPid: process.ppid,
 		}),
 });
+
 const connect = define({
 	name: "connect",
 	description: "Run the Codex thread connector that session-start spawns",

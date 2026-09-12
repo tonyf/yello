@@ -43,12 +43,14 @@ export function readRegistration(path: string): NativeRegistration {
 
 	return value;
 }
+
 export const RegistrationStatus = z.object({
 	generation: z.string(),
 	contextKey: z.string().nullable(),
 	serverUrl: z.string(),
 	state: z.enum(["ready", "pending", "unbound"]),
 });
+
 export async function registrationRequest(
 	registration: NativeRegistration,
 	action: "status" | "bind",
@@ -74,8 +76,10 @@ export async function registrationRequest(
 			"native_binding_rejected",
 		);
 	}
+
 	return RegistrationStatus.parse(await response.json());
 }
+
 /** An unbound channel can still serve this context; a channel bound elsewhere cannot. */
 export async function verifyRegistration(registration: NativeRegistration, contextKey: string, serverUrl: string) {
 	if (
@@ -84,12 +88,14 @@ export async function verifyRegistration(registration: NativeRegistration, conte
 	)
 		throw new CliError("The native connector belongs to another thread or server.", "native_binding_mismatch");
 	const result = await registrationRequest(registration, "status", contextKey);
+
 	if (
 		result.generation !== registration.generation ||
 		(result.contextKey !== null && result.contextKey !== contextKey) ||
 		result.serverUrl !== serverUrl
 	)
 		throw new CliError("The native connector belongs to another thread or server.", "native_binding_mismatch");
+
 	return result;
 }
 

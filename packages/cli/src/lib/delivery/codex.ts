@@ -182,6 +182,7 @@ export class CodexAdapter implements NativeAdapter {
 
 		try {
 			const version = rpc.serverVersion;
+
 			if (version === undefined || compareVersions(version, CODEX_MIN_VERSION) < 0)
 				throw new DeliveryFailure(
 					`Native delivery requires Codex ${CODEX_MIN_VERSION} or newer. Check the app-server version.`,

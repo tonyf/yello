@@ -64,6 +64,7 @@ describe("agent skill", () => {
 		expect(claude.version).toBe(codex.version);
 		expect(claude.channels).toEqual([{ server: "yello" }]);
 		expect(claude.mcpServers.yello.args).toEqual(["hooks", "channel"]);
+
 		for (const manifest of [claude, codex]) {
 			const hooks = JSON.parse(readFileSync(join(PLUGIN_DIR, manifest.hooks), "utf8"));
 			const [handler] = hooks.hooks.SessionStart[0].hooks;

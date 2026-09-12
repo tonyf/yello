@@ -81,6 +81,7 @@ export async function startIdentity(
 			},
 		);
 	}
+
 	if (record.phase === "reserved") {
 		await provisionAssignedAgent({ session: record.attemptId, serverUrl, emit: false, nonInteractive: true });
 		record = storage.getStartup(context.key);
@@ -97,6 +98,7 @@ export async function startIdentity(
 
 	if (!record?.assignmentRevision)
 		throw new CliError("Select an identity explicitly with yello agent use.", "assignment_changed");
+
 	return record;
 }
 

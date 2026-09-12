@@ -9,7 +9,9 @@ import { FileHumanCredentialStorage } from "../src/lib/human-auth-storage";
 
 // Runs a real Claude Code turn, which spends the signed-in account's tokens.
 const liveTest = process.env.YELLO_RUN_CLAUDE_E2E === "1" ? test : test.skip;
+
 const plugin = resolve(import.meta.dir, "../skill");
+
 const Output = z.object({ session_id: z.string(), result: z.string() });
 
 /** Real Claude Code: the packaged plugin's hook and channel bind a session with no per-session setup. */
@@ -17,6 +19,7 @@ liveTest(
 	"the Claude Code plugin binds a session through its channel on startup and on resume",
 	async () => {
 		const executable = Bun.which(process.env.YELLO_CLAUDE_BINARY ?? "claude");
+
 		if (!executable)
 			throw new Error("Install Claude Code or set YELLO_CLAUDE_BINARY before running the plugin test.");
 		const root = mkdtempSync(join(tmpdir(), "yello-claude-plugin-"));
@@ -37,6 +40,7 @@ liveTest(
 			{ mode: 0o755 },
 		);
 		const storage = new FileAgentStorage(join(config, "agent-auth-v2", "state.json"));
+
 		const env = {
 			...process.env,
 			YELLO_SERVER_URL: api.origin,
@@ -48,8 +52,10 @@ liveTest(
 			YELLO_AGENT_SESSION: "",
 			CLAUDECODE: "",
 		};
+
 		const claude = async (label: string, args: string[]) => {
 			const debug = join(root, `${label}.log`);
+
 			const child = Bun.spawn(
 				[
 					executable,
@@ -73,15 +79,19 @@ liveTest(
 				],
 				{ cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
 			);
+
 			const [stdout, stderr, exitCode] = await Promise.all([
 				new Response(child.stdout).text(),
 				new Response(child.stderr).text(),
 				child.exited,
 			]);
+
 			expect(exitCode, stderr).toBe(0);
 			const log = existsSync(debug) ? readFileSync(debug, "utf8") : "";
+
 			return { ...Output.parse(JSON.parse(stdout)), log };
 		};
+
 		try {
 			const sessionId = crypto.randomUUID();
 			const startup = await claude("startup", ["--session-id", sessionId]);
@@ -92,6 +102,7 @@ liveTest(
 			const record = storage.getStartup(key);
 			expect(record?.phase).toBe("selected");
 			const attachment = storage.getNativeAttachment(key);
+
 			if (!attachment || !record?.identity) throw new Error("The hook did not save its identity and attachment.");
 			expect(attachment.connection.registration).toContain(join(config, "native", "claude"));
 			expect(startup.result).toContain(record.identity.handle);

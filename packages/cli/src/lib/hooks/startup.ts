@@ -42,9 +42,12 @@ export async function sessionStartup(
 		verified = true;
 		const connection = await connectionFor(context, via, serverUrl, nativeSocket, signal);
 		let bound = false;
+
 		try {
 			const result = await attachSelectedSession(context, nativeSocket, signal, { question: "defer", connection });
+
 			if (!result) throw new CliError("Native attachment is unavailable.", "native_binding_mismatch");
+
 			if (!["ready", "pending"].includes(result.state))
 				throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 			const profile = await verifyStartupIdentity(storage, record);
@@ -58,6 +61,7 @@ export async function sessionStartup(
 
 			result.delivery.revision = preference?.revision ?? result.delivery.revision;
 			bound = true;
+
 			return {
 				...result,
 				state: result.state,

@@ -46,6 +46,7 @@ export function hookOutput(result: StartupResult) {
 		},
 	};
 }
+
 const ACTIONS = new Map<string, string>(
 	Object.entries({
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
@@ -70,8 +71,10 @@ const ACTIONS = new Map<string, string>(
 			"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
 	}),
 );
+
 export function startupFailure(cause: unknown, signal: AbortSignal, verified: StartupRecord | null): StartupResult {
 	const code = cause instanceof CliError ? cause.code : "";
+
 	if (["assignment_changed", "startup_selection_exists"].includes(code))
 		return { state: "skipped", action: "This thread's concurrent identity selection is preserved." };
 

@@ -128,6 +128,7 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 		for (const { id, native } of hosts) {
 			try {
 				const path = storage.getNativeAttachment(`codex:${id}`)?.connection.registration;
+
 				if (path) await closeRegistration(readRegistration(path));
 			} catch {
 				/* The connector may already have closed. */

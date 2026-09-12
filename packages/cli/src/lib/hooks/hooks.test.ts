@@ -98,9 +98,11 @@ async function selected(storage: FileAgentStorage, record: StartupRecord) {
 
 	return result;
 }
+
 /** The hook's attachment record names the connector authority it verified. */
 function attach(storage: FileAgentStorage, record: StartupRecord, path: string, generation: string) {
 	if (!record.identity?.profileId || !record.assignmentRevision) throw new Error("missing selected identity");
+
 	const attachment: NativeAttachment = {
 		version: 1,
 		kind: "native-attachment",
@@ -110,9 +112,12 @@ function attach(storage: FileAgentStorage, record: StartupRecord, path: string, 
 		assignmentRevision: record.assignmentRevision,
 		connection: { registration: path, generation },
 	};
+
 	storage.setNativeAttachment(attachment);
+
 	return attachment;
 }
+
 async function waitFile(path: string) {
 	const deadline = Date.now() + 3000;
 
@@ -232,6 +237,7 @@ test.each([false, true])(
 			await running;
 		});
 		expect(registration.contextKey).toBeNull();
+
 		if (initializeFirst) await client.connect(clientTransport);
 		const attachment = attach(storage, record, path, registration.generation);
 		expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe(
@@ -241,6 +247,7 @@ test.each([false, true])(
 			contextKey: record.contextKey,
 			generation: registration.generation,
 		});
+
 		if (!initializeFirst) await client.connect(clientTransport);
 		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
 
@@ -309,13 +316,16 @@ test.each([false, true])(
 		const path = claudeRegistrationPath(4242);
 		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 		const client = new Client({ name: "host", version: "1" });
+
 		const running = runConnector(
 			{ via: "claude", serverUrl: one.serverUrl, registration: path, hostPid: 4242 },
 			serverTransport,
 		);
+
 		const registration = await waitFile(path);
 		cleanup.push(async () => {
 			await client.close();
+
 			if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
 			await running;
 		});
@@ -328,9 +338,11 @@ test.each([false, true])(
 			"another thread",
 		);
 		expect(() => claimNativeContext("claude:one")).toThrow("already has a connector");
+
 		// After /clear the hook for the next conversation binds the same channel. Old authority is
 		// revoked before the new session can bind, so the stale copy is rejected and retried.
 		if (rotateDuringProbe) storage.clearAssignment(one.contextKey, one.assignmentRevision ?? null);
+
 		const connection = await connectionFor(
 			{ harness: "claude", key: two.contextKey, sessionId: "two" },
 			"claude",
@@ -338,6 +350,7 @@ test.each([false, true])(
 			undefined,
 			AbortSignal.timeout(5000),
 		);
+
 		expect(connection.registration.contextKey).toBe(one.contextKey);
 		const stale = attach(storage, two, path, connection.registration.generation);
 		await expect(registrationRequest(connection.registration, "bind", two.contextKey, stale)).rejects.toThrow(
@@ -435,6 +448,7 @@ test("a killed Claude channel can restart at its process path without displacing
 	environment({ YELLO_CONFIG_DIR: directory });
 	// The channel registers by its parent PID, which is this test process.
 	const path = join(directory, "native", "claude", `${process.pid}.json`);
+
 	const child = Bun.spawn(
 		[process.execPath, "--no-env-file", resolve(import.meta.dir, "../../index.ts"), "hooks", "channel"],
 		{

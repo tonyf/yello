@@ -29,6 +29,7 @@ function fixture(sessionId = "one") {
 	});
 	cleanup.push(async () => {
 		const registration = storage.getNativeAttachment(`codex:${sessionId}`)?.connection.registration;
+
 		try {
 			if (registration) await closeRegistration(readRegistration(registration));
 		} catch {
@@ -174,6 +175,7 @@ YelloApi.prototype.self = async function (...args) {
 	// The failed hook closes its owned connector asynchronously. Resume after
 	// that connector removes its registration and releases the native session.
 	const registration = f.storage.getNativeAttachment("codex:one")!.connection.registration;
+
 	for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
 	expect(existsSync(registration)).toBe(false);
 	const retried = await f.run({ preload });
@@ -450,23 +452,28 @@ test("startup replaces a crashed Codex connector and reuses its identity", async
 	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
 	const key = "codex:one";
 	const attachment = f.storage.getNativeAttachment(key);
+
 	if (!attachment) throw new Error("missing attachment");
 	const path = attachment.connection.registration;
 	const previous = readRegistration(path);
 	const owner = readdirSync(`${path}.lock`)[0];
 	const pid = Number(/^owner-(\d+)-/.exec(owner ?? "")?.[1]);
+
 	if (!Number.isInteger(pid) || pid <= 1) throw new Error("missing connector owner");
 	process.kill(pid, "SIGKILL");
 	const deadline = Date.now() + 5000;
+
 	while (true) {
 		try {
 			process.kill(pid, 0);
 		} catch {
 			break;
 		}
+
 		if (Date.now() >= deadline) throw new Error("connector did not exit");
 		await Bun.sleep(10);
 	}
+
 	expect(existsSync(path)).toBe(true);
 	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
 	const replacement = readRegistration(path);

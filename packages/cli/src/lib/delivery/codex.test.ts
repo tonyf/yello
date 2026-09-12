@@ -135,6 +135,7 @@ test.each(["0.153.4", "0.154.0", "1.0.0", "999.1.0"])(
 		const server = fakeCodexServer();
 		server.state.version = `Codex ${version}`;
 		const adapter = CodexAdapter.forSocket("one", server.path);
+
 		try {
 			expect(await adapter.submit(presentation)).toMatchObject({ kind: "success" });
 			server.state.thread.status = { type: "active", activeFlags: [] };
@@ -445,6 +446,7 @@ for (const version of ["0.153.4", "0.154.0", "0.153.3"]) {
 			server.state.version = `codex-app-server/${version} (darwin)`;
 			const result = await adapter.submit(presentation);
 			expect(server.requests.filter(({ method }) => method === "initialize")).toHaveLength(2);
+
 			if (version === "0.153.3") {
 				expect(result).toMatchObject({
 					kind: "rejected",

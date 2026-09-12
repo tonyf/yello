@@ -14,10 +14,13 @@ export function claudeRegistrationPath(hostPid: number) {
 export function claudeHostRecordPath(hostPid: number) {
 	return join(credentialConfigDirectory(), "native", "claude", "hosts", `${hostPid}.json`);
 }
+
 const ClaudeHostRecord = z.object({ version: z.literal(1), contextKey: z.string().min(1), updatedAt: z.string() });
+
 export function writeClaudeHostRecord(path: string, contextKey: string) {
 	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+
 	try {
 		writeFileSync(temporary, JSON.stringify({ version: 1, contextKey, updatedAt: new Date().toISOString() }), {
 			mode: 0o600,
@@ -28,22 +31,27 @@ export function writeClaudeHostRecord(path: string, contextKey: string) {
 		if (existsSync(temporary)) unlinkSync(temporary);
 	}
 }
+
 export function readClaudeHostRecord(path: string) {
 	if (!existsSync(path)) return null;
 	const stat = lstatSync(path);
+
 	if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 || stat.size > 8192) return null;
 	const parsed = ClaudeHostRecord.safeParse(JSON.parse(readFileSync(path, "utf8")));
+
 	return parsed.success ? parsed.data : null;
 }
 
 /** Claude Code exports its own PID to hook and Bash subprocesses (2.1.214+). */
 export function claudeHostPid(env: Record<string, string | undefined> = process.env) {
 	const pid = Number(env.CLAUDE_PID);
+
 	if (!Number.isInteger(pid) || pid <= 1)
 		throw new CliError(
 			"Claude Code 2.1.214 or newer exposes CLAUDE_PID to hooks. Upgrade Claude Code.",
 			"native_configuration_required",
 		);
+
 	return pid;
 }
 

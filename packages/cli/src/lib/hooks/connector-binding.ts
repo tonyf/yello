@@ -116,6 +116,7 @@ export function connectorHandler(
 			const body = ConnectorBody.parse(await request.json());
 
 			const action = new URL(request.url).pathname;
+
 			if (!admitted(action, body, registration)) return new Response(null, { status: 409 });
 
 			if (action === "/close") {
@@ -126,6 +127,7 @@ export function connectorHandler(
 
 			if (action === "/bind") {
 				const candidate = NativeAttachment.safeParse(body.payload);
+
 				if (!candidate.success)
 					throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
 				native.bind(candidate.data);
@@ -158,7 +160,10 @@ function admitted(action: string, body: ConnectorBody, registration: NativeRegis
 
 	if (action === "/bind") {
 		const candidate = NativeAttachment.safeParse(body.payload);
-		return body.contextKey != null && candidate.success && candidate.data.contextKey === body.contextKey;
+
+		if (!candidate.success) throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
+
+		return body.contextKey != null && candidate.data.contextKey === body.contextKey;
 	}
 
 	if (action === "/status" && registration.contextKey === null) return true;

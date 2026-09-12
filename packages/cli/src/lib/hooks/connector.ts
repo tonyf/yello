@@ -143,6 +143,7 @@ class NativeConnector {
 			});
 			throw new CliError("The native connector moved to this session. Retry the binding.", "native_binding_rotated");
 		}
+
 		this.binding.bind(record);
 		this.everBound = true;
 		this.delivery.bind(record);
@@ -165,6 +166,7 @@ class NativeConnector {
 	private async selfBind() {
 		if (this.options.via !== "claude") return;
 		const record = readClaudeHostRecord(claudeHostRecordPath(this.options.hostPid));
+
 		// The spawn-time session ID is documented; it only differs from the record when the record is stale.
 		if (!record || record.contextKey !== `claude:${process.env.CLAUDE_CODE_SESSION_ID}`) return;
 		await attachSelectedSession(

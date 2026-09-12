@@ -6,10 +6,12 @@ test("recovery commands preserve server, configuration, and arguments without sh
 	const configDir = "/tmp/a b'$(printf EXPANDED)`printf EXPANDED`";
 	const args = ["--as", "alice/parent", "agent", "create", "--name", "a'b; $(printf EXPANDED)"];
 	const command = recoveryCommand(args, serverUrl, configDir);
+
 	const process = Bun.spawn(
 		["/bin/sh", "-c", `yello() { printf '<%s>' "$YELLO_SERVER_URL" "$YELLO_CONFIG_DIR" "$@"; }; ${command}`],
 		{ stdout: "pipe", stderr: "pipe" },
 	);
+
 	expect(await new Response(process.stdout).text()).toBe(
 		[serverUrl, configDir, ...args].map((value) => `<${value}>`).join(""),
 	);
@@ -24,6 +26,7 @@ for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"]) {
 			"/tmp/review-unused",
 			"agent-worker",
 		);
+
 		const child = Bun.spawn(
 			[
 				"/bin/sh",
@@ -36,6 +39,7 @@ for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"]) {
 				stderr: "pipe",
 			},
 		);
+
 		expect(await new Response(child.stdout).text()).toBe("<><><agent-worker><logout><--agent>");
 		expect(await child.exited).toBe(0);
 	});

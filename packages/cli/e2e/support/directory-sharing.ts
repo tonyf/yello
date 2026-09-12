@@ -21,30 +21,42 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
 	const hosts = ["sharing-first", "sharing-public", "sharing-org"].map((id) => ({ id, native: fakeCodexServer(id) }));
 	const context = { CODEX_THREAD_ID: "sharing-first", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+
 	const run = async <T>(args: string[]) => {
 		const result = await harness.alice.run(args, { env: context });
 		expect(result.exitCode, result.stderr || result.stdout).toBe(0);
+
 		return (result.json as { data: T }).data;
 	};
+
 	const start = async (index: number) => {
 		const host = hosts[index];
+
 		if (!host) throw new Error("Unknown sharing test host");
+
 		const result = await harness.alice.run(
 			["hooks", "session-start", "--via", "codex", "--native-socket", host.native.path],
 			{
 				input: JSON.stringify({ hook_event_name: "SessionStart", session_id: host.id, cwd: directory }),
 			},
 		);
+
 		expect(result.exitCode, result.stderr).toBe(0);
+
 		const output = (result.json as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput
 			.additionalContext;
+
 		expect(output).toContain("Yello: ready.");
 		const record = storage.getStartup(`codex:${host.id}`);
+
 		if (!record?.identity) throw new Error("Sharing hook did not create an identity");
+
 		const [profile] =
 			await sql`SELECT id, kind, visibility, organization_id FROM agent_profile WHERE id=${record.identity.profileId}`;
+
 		return { record, profile, output };
 	};
+
 	try {
 		const org = await harness.aliceHuman.createOrganization("Hook sharing", `hook-sharing-${harness.runId}`);
 		const first = await start(0);
@@ -65,6 +77,7 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 			visibility: "public",
 			organization_id: null,
 		});
+
 		const orgSharing = await run<SharingResult>([
 			"agent",
 			"visibility",
@@ -73,6 +86,7 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 			"--organization",
 			org.id,
 		]);
+
 		expect(orgSharing.agent).toMatchObject({
 			id: first.profile.id,
 			kind: "ephemeral",
@@ -99,24 +113,30 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 		expect(resumed.profile.visibility).toBe("public");
 		expect(resumed.output).not.toContain("No folder sharing default");
 		expect(storage.getAssignment(first.record.contextKey)?.revision).toBe(first.record.assignmentRevision);
+
 		const denied = await harness.alice.run(
 			["agent", "visibility", "--visibility", "organization", "--organization", crypto.randomUUID()],
 			{ env: context },
 		);
+
 		expect(denied.exitCode).toBe(1);
 		expect(readDirectorySharing(directory).sharing).toEqual({ visibility: "organization", organizationId: org.id });
 		expect((await start(0)).profile.visibility).toBe("organization");
+
 		for (const { native } of hosts) expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
 	} finally {
 		for (const { id, native } of hosts) {
 			try {
 				const path = storage.getStartup(`codex:${id}`)?.connection?.registration;
+
 				if (path) await closeRegistration(readRegistration(path));
 			} catch {
 				/* The connector may already have closed. */
 			}
+
 			native.close();
 		}
+
 		await sql.close();
 	}
 }

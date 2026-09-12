@@ -16,6 +16,7 @@ import { DeliveryFailure } from "./errors";
 import { assertDeliveryIdentity, deliveryIdentity, guardDeliveryContext } from "./identity";
 import { initializeCoordinator, assertReviewed } from "./initialize";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
+
 export type DeliveryRunOptions = {
 	chat: string;
 	via: string;
@@ -24,44 +25,61 @@ export type DeliveryRunOptions = {
 	"review-owner"?: string;
 	"review-tail"?: string;
 };
+
 const Send = z.strictObject({ chat: z.string(), requestId: z.uuid(), content: z.string().trim().min(1).max(262144) });
-function errorResponse(error: unknown) {
-	if (error instanceof CliError)
+
+function errorResponse(cause: unknown) {
+	if (cause instanceof CliError)
 		return Response.json(
-			{ error: error.code, message: error.message, details: error.details },
-			{ status: error.status ?? 409 },
+			{ error: cause.code, message: cause.message, details: cause.details },
+			{ status: cause.status ?? 409 },
 		);
-	return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409 });
+
+	return Response.json({ error: cause instanceof Error ? cause.message : String(cause) }, { status: 409 });
 }
+
 export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runtime: AgentRuntime) {
-	const actions: Record<string, (body: unknown) => unknown> = {
-		"/status": () => ({ ...coordinator.status(), meta: runtimeMeta(runtime) }),
-		"/ack": (body) => {
+	const bodySchema = z.object({ identity: z.json().optional(), payload: z.json().optional() });
+
+	const execute = (action: string, body: z.infer<typeof bodySchema>["payload"]) => {
+		if (action === "/status") return { ...coordinator.status(), meta: runtimeMeta(runtime) };
+
+		if (action === "/ack") {
 			const input = AcknowledgeBatchInput.parse(body);
+
 			return coordinator.ack(input.batch, input.receipt, input.reply);
-		},
-		"/read": (body) => {
+		}
+
+		if (action === "/read") {
 			const input = ReadBatchInput.parse(body);
+
 			return coordinator.read(input.batch, input.receipt);
-		},
-		"/send": (body) => {
-			const input = Send.parse(body);
-			return coordinator.send(input.content, input.requestId);
-		},
+		}
+
+		const input = Send.parse(body);
+
+		return coordinator.send(input.content, input.requestId);
 	};
+
 	return async (request: Request) => {
 		if (request.method !== "POST" || request.headers.get("authorization") !== `Bearer ${token}`)
 			return new Response(null, { status: 403 });
+
 		try {
-			const action = new URL(request.url).pathname,
-				handler = actions[action];
-			if (!handler) return new Response(null, { status: 404 });
+			const action = new URL(request.url).pathname;
+
+			if (!["/status", "/ack", "/read", "/send"].includes(action)) return new Response(null, { status: 404 });
 			const raw = await request.text();
+
 			if (raw.length > 1048576) throw new Error("request_too_large");
-			const { identity, payload: body } = JSON.parse(raw);
+			const { identity, payload: body } = bodySchema.parse(JSON.parse(raw));
+
 			if (action !== "/status") assertDeliveryIdentity(deliveryIdentity(runtime), identity);
-			if (action !== "/status" && body.chat !== coordinator.chatId) throw new Error("wrong_chat");
-			return Response.json(await handler(body));
+
+			if (action !== "/status" && z.object({ chat: z.string() }).parse(body).chat !== coordinator.chatId)
+				throw new Error("wrong_chat");
+
+			return Response.json(await execute(action, body));
 		} catch (error) {
 			return errorResponse(error);
 		}
@@ -75,6 +93,7 @@ async function receiveConnection(
 	progress: () => void,
 ) {
 	const peer = coordinator.inspection.peer;
+
 	for await (const { entry } of runtime.api.stream(
 		coordinator.chatId,
 		{
@@ -86,10 +105,12 @@ async function receiveConnection(
 		signal,
 	)) {
 		while (!signal.aborted && !coordinator.accept(entry)) await delay(100, signal);
+
 		if (signal.aborted) break;
 		progress();
 	}
 }
+
 export async function receive(
 	runtime: AgentRuntime,
 	coordinator: DeliveryCoordinator,
@@ -97,12 +118,15 @@ export async function receive(
 	wait = delay,
 ) {
 	let failures = 0;
+
 	while (!signal.aborted) {
 		if (coordinator.blocked) {
 			await delay(100, signal);
 			continue;
 		}
+
 		let retryError: unknown;
+
 		try {
 			await receiveConnection(runtime, coordinator, signal, () => {
 				failures = 0;
@@ -110,24 +134,30 @@ export async function receive(
 		} catch (error) {
 			if (signal.aborted) break;
 			retryError = error;
+
 			if (!isTransientError(error)) {
 				coordinator.paused = true;
 				process.stderr.write(`${String(error)}\n`);
 			}
 		}
+
 		failures = retryError === undefined ? 0 : failures + 1;
 		await wait(streamRetryDelay(retryError, failures), signal);
 	}
 }
+
 export async function present(coordinator: DeliveryCoordinator, signal: AbortSignal, wait = delay) {
 	let failures = 0;
+
 	while (!signal.aborted) {
 		let waitMs = 100;
+
 		try {
 			await coordinator.tick(signal);
 			failures = 0;
 		} catch (error) {
 			if (signal.aborted) break;
+
 			// tick performs readiness/ownership reads and native submission; append uncertainty is
 			// handled by coordinator.write and must keep its separate pause semantics.
 			if (
@@ -139,19 +169,26 @@ export async function present(coordinator: DeliveryCoordinator, signal: AbortSig
 			else waitMs = streamRetryDelay(error, ++failures);
 			process.stderr.write(`${String(error)}\n`);
 		}
+
 		await wait(waitMs, signal);
 	}
 }
+
 function createAdapter(options: DeliveryRunOptions, getCoordinator: () => DeliveryCoordinator, stop: () => void) {
 	if (options.via === "codex") {
 		if (!options["native-socket"]) throw new CliError("Provide --native-socket for Codex.", "invalid_arguments");
+
 		return CodexAdapter.forSocket(options.context, options["native-socket"], stop);
 	}
+
 	if (options.via !== "claude") throw new CliError("via must be codex or claude", "invalid_arguments");
+
 	const validate = (chat: string) => {
 		if (chat !== options.chat) throw new Error("wrong_chat");
+
 		return getCoordinator();
 	};
+
 	return new ClaudeAdapter({
 		read: async (input) => validate(input.chat).read(input.batch, input.receipt),
 		acknowledge: async (input) => validate(input.chat).ack(input.batch, input.receipt, input.reply),
@@ -173,43 +210,55 @@ export async function runNativeDelivery(runtime: AgentRuntime, options: Delivery
 	assertNativeDeliveryPlatform();
 	guardDeliveryContext(runtime, options.via, options.context)();
 	const release = claimNativeContext(`${options.via}:${options.context}`);
+
 	try {
 		return await runOwnedDelivery(runtime, options);
 	} finally {
 		release();
 	}
 }
+
 async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptions) {
 	assertNativeDeliveryPlatform();
+
 	const review =
 		options["review-owner"] || options["review-tail"]
 			? { owner: options["review-owner"] ?? "", tail: options["review-tail"] ?? "" }
 			: undefined;
+
 	const inspection = await runtime.api.inspectDelivery(options.chat);
 	assertReviewed(inspection, `${options.via}:${options.context}`, review);
 	const assertCurrent = guardDeliveryContext(runtime, options.via, options.context);
 	assertCurrent();
+
 	const lifetime = new AbortController(),
 		stop = () => lifetime.abort();
+
 	let coordinator: DeliveryCoordinator | undefined;
+
 	const adapter = createAdapter(
 		options,
 		() => {
 			if (!coordinator) throw new Error("initializing");
+
 			return coordinator;
 		},
 		stop,
 	);
+
 	const directory = await mkdtemp(join(tmpdir(), "yello-ipc-"));
 	let server: ReturnType<typeof Bun.serve> | undefined;
 	process.once("SIGINT", stop);
 	process.once("SIGTERM", stop);
+
 	try {
 		if (adapter instanceof CodexAdapter) await adapter.attach();
 		lifetime.signal.throwIfAborted();
 		assertCurrent();
+
 		const socket = join(directory, "ipc.sock"),
 			token = randomBytes(32).toString("hex");
+
 		const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 		const config = process.env.YELLO_CONFIG_DIR ? ` YELLO_CONFIG_DIR=${quote(process.env.YELLO_CONFIG_DIR)}` : "";
 		const prefix = `YELLO_DELIVERY_SOCKET=${quote(socket)} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
@@ -234,10 +283,12 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 		process.stderr.write(
 			`${prefix}\nWriter ${coordinator.status().writer.ownerId} active. Recovery: stop, inspect, and restart with --review-owner and --review-tail.\n`,
 		);
+
 		if (adapter instanceof ClaudeAdapter) {
 			const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
 			await adapter.attach(new StdioServerTransport());
 		}
+
 		await Promise.all([receive(runtime, coordinator, lifetime.signal), present(coordinator, lifetime.signal)]);
 	} finally {
 		lifetime.abort();

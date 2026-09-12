@@ -20,22 +20,27 @@ const listCommand = define({
 	run: async ({ values: flags }) =>
 		withAgentRuntime(async (runtime) => {
 			const query = (flags.query ?? []).join(" ").trim();
-			const result = await runtime.api.connections({
-				...(query ? { q: query } : {}),
-				page: flags.page,
-				pageSize: flags.limit,
-			});
+
+			const request: Parameters<typeof runtime.api.connections>[0] = { page: flags.page, pageSize: flags.limit };
+
+			if (query) request.q = query;
+			const result = await runtime.api.connections(request);
+
 			if (!flags.pretty) return printSuccess("connections.list", result, runtimeMeta(runtime));
+
 			if (result.data.length === 0) {
 				console.log(dim(query ? `No connections match "${query}".` : "No connections."));
+
 				return;
 			}
+
 			for (const connection of result.data) {
 				console.log(`${bold(connection.peer.name)} @${connection.peer.username ?? "unknown"}`);
 				console.log(
 					dim(`  peer: ${connection.peer.id} · connected: ${new Date(connection.createdAt).toLocaleString()}`),
 				);
 			}
+
 			if (result.pagination.hasMore) console.log(dim(`Continue with --page ${result.pagination.page + 1}.`));
 		}),
 });

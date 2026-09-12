@@ -8,7 +8,9 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 
 function parseSingleJson(stdout: string): unknown | undefined {
 	const text = stdout.trim();
+
 	if (!text) return undefined;
+
 	try {
 		return JSON.parse(text);
 	} catch {
@@ -26,20 +28,27 @@ export class CliStreamingProcess {
 
 	async readJsonLine(predicate: (value: unknown) => boolean, timeoutMs: number): Promise<unknown> {
 		const deadline = Date.now() + timeoutMs;
+
 		for (;;) {
 			const lines = this.managed.getLines("stdout");
+
 			while (this.nextStdoutLine < lines.length) {
 				const line = lines[this.nextStdoutLine++];
+
 				if (!line) continue;
 				let parsed: unknown;
+
 				try {
 					parsed = JSON.parse(line);
 				} catch {
 					continue;
 				}
+
 				if (predicate(parsed)) return parsed;
 			}
+
 			const remaining = deadline - Date.now();
+
 			if (remaining <= 0) throw this.managed.failure(`timed out after ${timeoutMs}ms waiting for a JSON line`);
 			await this.managed.waitForLine(
 				(_line, stream) => stream === "stdout" && this.managed.getLines("stdout").length > this.nextStdoutLine,
@@ -52,6 +61,7 @@ export class CliStreamingProcess {
 	async waitForExit(timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS): Promise<CliResult> {
 		try {
 			const result = await this.managed.waitForExit(timeoutMs);
+
 			return { ...result, json: parseSingleJson(result.stdout) };
 		} finally {
 			this.onFinished(this);
@@ -61,6 +71,7 @@ export class CliStreamingProcess {
 	async kill(signal: NodeJS.Signals = "SIGINT"): Promise<CliResult> {
 		try {
 			const result = await this.managed.stop(signal);
+
 			return { ...result, json: parseSingleJson(result.stdout) };
 		} finally {
 			this.onFinished(this);
@@ -90,6 +101,7 @@ export class CliClient {
 
 	async run(args: string[], options: RunOptions = {}): Promise<CliResult> {
 		const sendIndex = args.findIndex((arg, i) => arg === "chats" && args[i + 1] === "send");
+
 		if (sendIndex >= 0)
 			options = {
 				...options,
@@ -99,6 +111,7 @@ export class CliClient {
 				},
 			};
 		const process = this.spawn(args, options);
+
 		try {
 			return await process.waitForExit(options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS);
 		} catch (error) {
@@ -110,9 +123,11 @@ export class CliClient {
 	async deliveryEnvironment(chatId: string, prefix: string[] = [], env?: Record<string, string>) {
 		const key = JSON.stringify([chatId, prefix, env?.YELLO_AGENT_SESSION]);
 		const existing = this.writers.get(key);
+
 		if (existing) return existing.env;
 		const context = crypto.randomUUID();
 		const native = fakeCodexServer(context);
+
 		const child = this.spawn(
 			[
 				...prefix,
@@ -129,17 +144,21 @@ export class CliClient {
 			],
 			{ env },
 		);
+
 		try {
 			const { line } = await child.managed.waitForLine(
 				(line) => line.startsWith("YELLO_DELIVERY_SOCKET="),
 				20000,
 				"stderr",
 			);
+
 			const socket = /YELLO_DELIVERY_SOCKET='([^']+)'/.exec(line)?.[1],
 				token = /YELLO_DELIVERY_TOKEN=(\S+)/.exec(line)?.[1];
+
 			if (!socket || !token) throw new Error("Missing coordinator IPC credentials");
 			const ipc = { YELLO_DELIVERY_SOCKET: socket, YELLO_DELIVERY_TOKEN: token };
 			this.writers.set(key, { env: ipc, close: () => native.close() });
+
 			return ipc;
 		} catch (error) {
 			native.close();
@@ -166,8 +185,10 @@ export class CliClient {
 			},
 			capture: "complete",
 		});
+
 		const process = new CliStreamingProcess(managed, this.unregisterProcess);
 		this.registerProcess(process);
+
 		return process;
 	}
 

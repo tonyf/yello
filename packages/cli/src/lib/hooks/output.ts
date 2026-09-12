@@ -13,26 +13,32 @@ export type StartupResult = {
 	askDelivery?: boolean;
 	delivery?: { selection: { mode: string }; paused: boolean; revision: string; assignmentRevision: string };
 };
+
 export function hookOutput(result: StartupResult) {
 	const identity =
 		result.handle && result.serverUrl
 			? ` This thread uses ${JSON.stringify(result.handle)} on ${result.serverUrl}.`
 			: "";
+
 	const connection =
 		result.state === "ready"
 			? " Its native connection is ready."
 			: result.state === "pending"
 				? " Its registered native connector is initializing."
 				: "";
+
 	const delivery = deliveryContext(result);
 	const sharing = result.visibility ? ` Its Yello agent visibility is ${result.visibility}.` : "";
+
 	const sharingChanges = result.visibility
 		? " After a user-requested visibility change, ask whether to save it as this folder's default, using the command's directoryDefault question when present."
 		: "";
+
 	const question =
 		result.askSharing && result.directory && result.serverUrl
 			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}. At the start of this turn, run ${currentRecoveryCommand(["agent", "visibility", "--no-pretty"], result.serverUrl)} to inspect available organizations, then use the host's native question tool to ask which Yello agent visibility to use: Private, Public to organization (only available organizations), Public, or Keep private and skip setup. Apply the user's choice using that same executable and environment, adding --visibility private, --visibility organization, or --visibility public (include --organization with the selected organization ID). Then ask the returned directoryDefault question to offer saving it for all new chats started in this folder. Run its saveCommand only after the user chooses Yes. If questions are unavailable or dismissed, keep the agent private and leave the config unchanged. This setup question is offered once per chat.`
 			: "";
+
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
@@ -40,26 +46,33 @@ export function hookOutput(result: StartupResult) {
 		},
 	};
 }
-const ACTIONS: Record<string, string> = {
-	invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
-	organization_not_found:
-		"Check membership in the organization saved for this startup attempt, then resume the thread.",
-	public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",
-	billing_unavailable: "Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
-	native_configuration_required: "Configure the native connector for this exact thread, then resume it.",
-	native_connection_failed: "Check the native socket and supported host version, then resume this thread.",
-	startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
-	missing_human_session: "Run yello login, then start or resume this thread.",
-	unsupported_platform: "Run the native integration in WSL on Windows.",
-	registration_outcome_unknown:
-		"The saved registration has an uncertain outcome. Inspect the account before creating another identity.",
-	provisioning_not_active:
-		"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
-};
-export function startupFailure(error: unknown, signal: AbortSignal, verified: StartupRecord | null): StartupResult {
-	const code = error instanceof CliError ? error.code : "";
+
+const ACTIONS = new Map<string, string>(
+	Object.entries({
+		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
+		organization_not_found:
+			"Check membership in the organization saved for this startup attempt, then resume the thread.",
+		public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",
+		billing_unavailable:
+			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
+		native_configuration_required: "Configure the native connector for this exact thread, then resume it.",
+		native_connection_failed: "Check the native socket and supported host version, then resume this thread.",
+		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
+		missing_human_session: "Run yello login, then start or resume this thread.",
+		unsupported_platform: "Run the native integration in WSL on Windows.",
+		registration_outcome_unknown:
+			"The saved registration has an uncertain outcome. Inspect the account before creating another identity.",
+		provisioning_not_active:
+			"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
+	}),
+);
+
+export function startupFailure(cause: unknown, signal: AbortSignal, verified: StartupRecord | null): StartupResult {
+	const code = cause instanceof CliError ? cause.code : "";
+
 	if (["assignment_changed", "startup_selection_exists"].includes(code))
 		return { state: "skipped", action: "This thread's concurrent identity selection is preserved." };
+
 	// Never render remote error text, even when a server uses a familiar local error code.
 	return {
 		state: "needs_action",
@@ -67,7 +80,7 @@ export function startupFailure(error: unknown, signal: AbortSignal, verified: St
 		serverUrl: verified?.serverUrl,
 		action: signal.aborted
 			? "Yello startup timed out. Resume this thread to retry its saved attempt."
-			: (ACTIONS[code] ??
+			: (ACTIONS.get(code) ??
 				"Yello setup could not be verified. Check the native connector and use yello agent status to inspect this thread before retrying."),
 	};
 }
@@ -76,16 +89,21 @@ function deliveryContext(result: StartupResult) {
 	const delivery = result.delivery
 		? ` Incoming delivery is ${deliveryDescription(result.delivery)}. Run yello delivery status to inspect per-chat readiness or recovery requirements.`
 		: "";
+
 	const deliveryQuestion =
 		result.askDelivery && result.serverUrl && result.delivery
 			? ` Use the host's native question tool to ask where to receive this persistent identity's messages: All chats, Specific peers, or Not now. Run ${currentRecoveryCommand(["delivery", "listen", "--assignment-revision", result.delivery.assignmentRevision, "--preference-revision", result.delivery.revision], result.serverUrl)} with --all, --peer for each selected immutable peer profile ID, or --not-now. Run delivery listen without arguments to list available peers first. If the question is unavailable or dismissed, leave delivery unconfigured. Do not choose for the user.`
 			: "";
+
 	return delivery + deliveryQuestion;
 }
 
 function deliveryDescription(delivery: NonNullable<StartupResult["delivery"]>) {
 	if (delivery.paused) return "paused";
+
 	if (delivery.selection.mode === "all") return "enabled for all current and future chats";
+
 	if (delivery.selection.mode === "peers") return "enabled for the selected peers";
+
 	return "awaiting your selection";
 }

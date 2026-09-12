@@ -8,6 +8,7 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const packageRoot = resolve(import.meta.dir, "..");
+
 const outFile = join(packageRoot, "dist", "index.js");
 
 // Everything is inlined, including the pure-JS Agent Auth and gunshi packages.
@@ -28,7 +29,9 @@ if (!result.success) {
 }
 
 const SHEBANG = "#!/usr/bin/env bun";
+
 let bundle = readFileSync(outFile, "utf-8");
+
 if (!bundle.startsWith("#!")) {
 	bundle = `${SHEBANG}\n${bundle}`;
 	writeFileSync(outFile, bundle);
@@ -36,6 +39,7 @@ if (!bundle.startsWith("#!")) {
 	bundle = `${SHEBANG}\n${bundle.slice(bundle.indexOf("\n") + 1)}`;
 	writeFileSync(outFile, bundle);
 }
+
 chmodSync(outFile, 0o755);
 
 // Inject into the exact bundle published to npm; CI uploads its matching map separately.
@@ -47,6 +51,7 @@ const inject = Bun.spawn(
 		stderr: "inherit",
 	},
 );
+
 if ((await inject.exited) !== 0) throw new Error("Sentry debug ID injection failed");
 
 if (/\bfrom\s*["']@yellobook\//.test(bundle) || /\brequire\(["']@yellobook\//.test(bundle)) {

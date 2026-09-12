@@ -9,10 +9,12 @@ export async function selectSession(handle: string, explicitSession?: string) {
 	const storage = new FileAgentStorage();
 	const before = storage.getAssignment(context.key);
 	const runtime = await requireNamedAgentRuntime(handle);
+
 	try {
 		runtime.assertCurrent();
 		const assignment = storage.assignSession(context.key, before?.revision ?? null, runtime.validatedIdentity);
 		const delivery = context.harness === "standalone" ? undefined : await attachSelection(context);
+
 		return { context, assignment, delivery };
 	} finally {
 		runtime.auth.destroy();
@@ -21,6 +23,7 @@ export async function selectSession(handle: string, explicitSession?: string) {
 
 async function attachSelection(context: SessionContext) {
 	const { attachSelectedSession } = await import("./hooks/attachment-service");
+
 	try {
 		return await attachSelectedSession(context, process.env.YELLO_CODEX_NATIVE_SOCKET);
 	} catch (error) {
@@ -38,10 +41,12 @@ export async function sessionStatus(explicitSession?: string) {
 	const assignment = storage.getAssignment(context.key);
 	const warnings: Array<{ code: string; message: string }> = [];
 	const serverUrl = collectSelectionWarning(getServerUrl, warnings);
+
 	if (!assignment?.cleared && serverUrl) await checkLocalSelection(context, storage, serverUrl, warnings);
 
 	// Matching-origin credential warnings were collected by checkLocalSelection above.
 	const legacy = assignment ? null : inspectLegacy(storage, context.key, serverUrl, warnings);
+
 	return {
 		context,
 		state: assignment?.cleared ? "unselected" : assignment ? "selected" : legacy ? "legacy" : "unassigned",
@@ -59,12 +64,14 @@ function inspectLegacy(
 	warnings: Array<{ code: string; message: string }>,
 ) {
 	const legacy = (serverUrl ? storage.getSession(key, serverUrl) : null) ?? storage.getLegacySession(key);
+
 	if (legacy && serverUrl && legacy.serverUrl !== serverUrl)
 		warnings.push({
 			code: "server_mismatch",
 			message:
 				"The legacy session binding belongs to a different server. Select an identity for the configured server with agent use.",
 		});
+
 	return legacy;
 }
 
@@ -78,7 +85,9 @@ async function checkLocalSelection(
 		() => assignedAgent({ kind: "agent-session", key: context.key, source: context.harness }, serverUrl, storage),
 		warnings,
 	);
+
 	const binding = selected && storage.getBinding(selected.target, serverUrl);
+
 	if (binding && !(await storage.getAgentConnection(binding.agentId)))
 		warnings.push({
 			code: "missing_credentials",
@@ -92,6 +101,7 @@ export function unselectSession(explicitSession?: string) {
 	const storage = new FileAgentStorage();
 	const before = storage.getAssignment(context.key);
 	const cleared = storage.clearAssignment(context.key, before?.revision ?? null);
+
 	return { context, state: "unselected", revision: cleared.revision, changed: !before?.cleared };
 }
 

@@ -86,13 +86,16 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 
 		const receiver = native[0]!,
 			sender = native[1]!;
+
 		const receiverIdentity = storage.getNativeAttachment(`codex:${receiver.id}`)!.identity;
 		const senderIdentity = storage.getNativeAttachment(`codex:${sender.id}`)!.identity;
 		const retained = await run(["chats", "create", receiverIdentity.handle], sender.id);
 		const retainedId = z.string().parse(retained.id);
 		await run(["chats", "send", retainedId, "hold this receipt during deletion"], sender.id);
+
 		const status = async (chat?: string) =>
 			Status.parse(await run(["delivery", "status", ...(chat ? ["--chat", chat] : [])], receiver.id));
+
 		await until(
 			async () => (await status(retainedId)).chats[0]?.state === "waiting_for_ack",
 			"retained input is presented",

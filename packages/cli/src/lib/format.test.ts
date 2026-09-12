@@ -3,6 +3,7 @@ import { delimiter, join } from "node:path";
 import { printTable, terminalSafeText } from "@/lib/format";
 
 const packageRoot = join(import.meta.dir, "..", "..");
+
 const humanPath = (process.env.PATH ?? "")
 	.split(delimiter)
 	.filter((entry) => !entry.includes("/.pi/agent"))
@@ -17,15 +18,19 @@ const humanPath = (process.env.PATH ?? "")
  */
 async function runStyledError(agentEnv: Record<string, string>, outputFlag?: "--pretty" | "--no-pretty") {
 	const args = ["bun", "src/index.ts", "chats", "read", "x", "--checkpoint=false"];
+
 	if (outputFlag) args.push(outputFlag);
+
 	const proc = Bun.spawn(args, {
 		cwd: packageRoot,
 		env: { PATH: humanPath, HOME: process.env.HOME ?? "", ...agentEnv },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
+
 	const stderr = await new Response(proc.stderr).text();
 	expect(await proc.exited).toBe(1);
+
 	return stderr;
 }
 
@@ -70,6 +75,7 @@ describe("terminal-safe table output", () => {
 		const log = mock((_line: string) => undefined);
 		const originalLog = console.log;
 		console.log = log;
+
 		try {
 			printTable([["Bio", "first\nHeading  forged\rthird"]]);
 		} finally {

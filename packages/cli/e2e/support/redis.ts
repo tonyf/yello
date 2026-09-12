@@ -9,9 +9,11 @@ export type RedisInstance = {
 
 export async function startRedis(repositoryRoot: string): Promise<RedisInstance> {
 	const externalUrl = process.env.YELLO_E2E_REDIS_URL;
+
 	if (externalUrl) return { url: externalUrl };
 
 	const port = allocateLoopbackPort();
+
 	const child = new ManagedProcess({
 		name: "Redis",
 		command: [process.execPath, "run", "main.ts"],
@@ -22,6 +24,8 @@ export async function startRedis(repositoryRoot: string): Promise<RedisInstance>
 			PORT: String(port),
 		},
 	});
+
 	await child.waitForLine(/Redis server running/, 20_000);
+
 	return { url: `redis://127.0.0.1:${port}`, process: child };
 }

@@ -1,14 +1,16 @@
 {
-	"code_actions_on_format": {
-		"source.fixAll.oxc": true
-	},
 	"languages": {
 		"JavaScript": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				},
+				{
+					"code_action": "source.fixAll.oxc"
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxlint", "oxfmt", "..."],
 			"prettier": {
@@ -16,11 +18,16 @@
 			}
 		},
 		"JSX": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				},
+				{
+					"code_action": "source.fixAll.oxc"
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxlint", "oxfmt", "..."],
 			"prettier": {
@@ -28,11 +35,16 @@
 			}
 		},
 		"TypeScript": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				},
+				{
+					"code_action": "source.fixAll.oxc"
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxlint", "oxfmt", "..."],
 			"prettier": {
@@ -40,11 +52,16 @@
 			}
 		},
 		"TSX": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				},
+				{
+					"code_action": "source.fixAll.oxc"
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxlint", "oxfmt", "..."],
 			"prettier": {
@@ -52,11 +69,13 @@
 			}
 		},
 		"JSON": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxfmt", "..."],
 			"prettier": {
@@ -64,11 +83,13 @@
 			}
 		},
 		"JSON5": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxfmt", "..."],
 			"prettier": {
@@ -76,11 +97,13 @@
 			}
 		},
 		"JSONC": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxfmt", "..."],
 			"prettier": {
@@ -88,11 +111,13 @@
 			}
 		},
 		"HTML": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
 				}
-			},
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxfmt", "..."],
 			"prettier": {
@@ -100,11 +125,55 @@
 			}
 		},
 		"CSS": {
-			"formatter": {
-				"language_server": {
-					"name": "oxfmt"
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
 				}
-			},
+			],
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"Markdown": {
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				}
+			],
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"MDX": {
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				}
+			],
+			"format_on_save": "on",
+			"language_servers": ["oxfmt", "..."],
+			"prettier": {
+				"allowed": false
+			}
+		},
+		"YAML": {
+			"formatter": [
+				{
+					"language_server": {
+						"name": "oxfmt"
+					}
+				}
+			],
 			"format_on_save": "on",
 			"language_servers": ["oxfmt", "..."],
 			"prettier": {
@@ -128,6 +197,25 @@
 						"\\.classList\\.replace\\(\\s*['\"]([^'\"]*)['\"]",
 						"\\.classList\\.replace\\([^,)]+,\\s*['\"]([^'\"]*)['\"]"
 					]
+				}
+			}
+		},
+		"oxlint": {
+			"initialization_options": {
+				"settings": {
+					"configPath": null,
+					"run": "onType",
+					"disableNestedConfig": false,
+					"fixKind": "safe_fix",
+					"unusedDisableDirectives": "deny"
+				}
+			}
+		},
+		"oxfmt": {
+			"initialization_options": {
+				"settings": {
+					"fmt.configPath": null,
+					"run": "onSave"
 				}
 			}
 		}

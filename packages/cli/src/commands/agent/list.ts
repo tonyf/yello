@@ -11,7 +11,9 @@ const listCommand = define({
 	run: async ({ values }) => {
 		const serverUrl = getServerUrl();
 		const identities = new FileAgentStorage().listIdentities(serverUrl);
+
 		if (!values.pretty) return printSuccess("agent.list", { identities }, { serverUrl });
+
 		if (identities.length === 0) return console.log(dim("No saved agent identities."));
 		printTable(identities.map((identity) => [bold(identity.handle), identity.kind ?? "agent"]));
 	},

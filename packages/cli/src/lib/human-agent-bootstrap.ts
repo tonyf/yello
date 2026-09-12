@@ -1,4 +1,5 @@
 import type { HostIdentity } from "@auth/agent";
+import { z } from "zod";
 import { acquireLoginLease } from "@/lib/agent-storage";
 import type { AgentSharing } from "@/lib/directory-sharing";
 import { createHumanAuthClient, humanAuthError } from "@/lib/human-auth";
@@ -16,52 +17,67 @@ type PrepareAgentHostOptions = {
 async function throwResponse(response: Response, fallback: string): Promise<never> {
 	const text = await response.text();
 	let details: unknown;
+
 	try {
 		details = text ? JSON.parse(text) : undefined;
 	} catch {
 		details = text || undefined;
 	}
-	const body = details && typeof details === "object" ? (details as Record<string, unknown>) : undefined;
-	throw new CliError(
-		(typeof body?.message === "string" && body.message) || fallback,
-		(typeof body?.error === "string" && body.error) || `http_${response.status}`,
-		response.status,
-		details,
-	);
+
+	const body = z
+		.object({ message: z.string().optional().catch(undefined), error: z.string().optional().catch(undefined) })
+		.safeParse(details).data;
+
+	throw new CliError(body?.message || fallback, body?.error || `http_${response.status}`, response.status, details);
 }
 
 function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): HeadersInit {
 	const credential = storage.get(serverUrl);
+
 	if (!credential) throw new CliError("The saved human session is unavailable.", "missing_human_session");
+
 	return {
 		authorization: `${credential.tokenType} ${credential.accessToken}`,
 		"content-type": "application/json",
 	};
 }
 
-export async function humanRequest(serverUrl: string, path: string, method = "GET", body?: unknown): Promise<unknown> {
-	const response = await requestWithTimeout(`${serverUrl}${path}`, {
+export async function humanRequest(
+	serverUrl: string,
+	path: string,
+	method = "GET",
+	body?: { visibility: AgentSharing["visibility"]; organizationId?: string | null },
+): Promise<Response> {
+	const init: RequestInit = {
 		method,
 		headers: humanHeaders(new FileHumanCredentialStorage(), serverUrl),
-		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		redirect: "manual",
-	});
+	};
+
+	if (body !== undefined) init.body = JSON.stringify(body);
+	const response = await requestWithTimeout(`${serverUrl}${path}`, init);
+
 	if (!response.ok) await throwResponse(response, "Unable to update or inspect agent sharing.");
-	return response.json();
+
+	return response;
 }
 
 export async function getHumanSession(serverUrl: string) {
 	const storage = new FileHumanCredentialStorage();
+
 	if (!storage.get(serverUrl)) return null;
 
 	const auth = createHumanAuthClient(storage, serverUrl);
 	let session: Awaited<ReturnType<typeof auth.getSession>>;
+
 	try {
 		session = await auth.getSession();
 	} catch (error) {
 		throw humanAuthError(error, "Unable to validate the saved human session.");
 	}
+
 	if (session.error) throw humanAuthError(session.error, "Unable to validate the saved human session.");
+
 	if (!session.data) {
 		return null;
 	}
@@ -71,8 +87,10 @@ export async function getHumanSession(serverUrl: string) {
 
 export async function acquireBootstrapLease(serverUrl: string): Promise<() => void> {
 	const deadline = Date.now() + 30_000;
+
 	for (;;) {
 		assertRequestActive();
+
 		try {
 			return acquireLoginLease("host-bootstrap", serverUrl);
 		} catch (error) {
@@ -86,8 +104,10 @@ export async function acquireBootstrapLease(serverUrl: string): Promise<() => vo
 export async function prepareAgentHost(options: PrepareAgentHostOptions): Promise<(() => void) | null> {
 	if (!(await getHumanSession(options.serverUrl))) return null;
 	const release = await acquireBootstrapLease(options.serverUrl);
+
 	try {
 		await authorizeHost(options);
+
 		return release;
 	} catch (error) {
 		release();
@@ -107,6 +127,7 @@ async function authorizeHost(options: PrepareAgentHostOptions): Promise<void> {
 			default_capabilities: options.capabilities,
 		}),
 	});
+
 	if (!response.ok) await throwResponse(response, "Unable to authorize this CLI host.");
 }
 
@@ -117,10 +138,12 @@ export async function bootstrapEphemeralAgent(
 	sharing?: AgentSharing,
 ): Promise<void> {
 	const storage = new FileHumanCredentialStorage();
+
 	const response = await requestWithTimeout(`${serverUrl}/api/agents/ephemeral/bootstrap`, {
 		method: "POST",
 		headers: humanHeaders(storage, serverUrl),
 		body: JSON.stringify({ agentId, username, ...sharing }),
 	});
+
 	if (!response.ok) await throwResponse(response, "Unable to create the agent profile.");
 }

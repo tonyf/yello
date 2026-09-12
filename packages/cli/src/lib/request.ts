@@ -4,6 +4,7 @@ import { CliError } from "@/lib/json-output";
 
 /** Carries an operation deadline through SDK callbacks without changing global fetch. */
 export const requestScope = new AsyncLocalStorage<AbortSignal>();
+
 export function assertRequestActive() {
 	requestScope.getStore()?.throwIfAborted();
 }
@@ -21,19 +22,24 @@ export function withRequestTimeout(
 	const fetchWithTimeout = async (input: RequestInfo | URL, init?: RequestInit) => {
 		const requestSignal = input instanceof Request ? input.signal : undefined;
 		const timeoutSignal = AbortSignal.timeout(timeoutMs);
+
 		const signals = [requestSignal, init?.signal, timeoutSignal, requestScope.getStore()].filter(
 			(signal): signal is AbortSignal => signal !== undefined,
 		);
+
 		try {
 			assertRequestActive();
+
 			return await fetchFn(input, { ...init, signal: AbortSignal.any(signals) });
 		} catch (error) {
 			if (timeoutSignal.aborted && !requestSignal?.aborted && !init?.signal?.aborted) {
 				throw new CliError("The request timed out before the server responded.", "request_timeout");
 			}
+
 			throw error;
 		}
 	};
+
 	return Object.assign(fetchWithTimeout, { preconnect: fetchFn.preconnect });
 }
 

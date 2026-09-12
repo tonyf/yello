@@ -8,26 +8,33 @@ import { getServerUrl, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 async function runHumanWhoami(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileHumanCredentialStorage();
+
 	if (!storage.get(serverUrl)) {
 		throw new CliError("Not authorized as a human. Run `yello login`.", "not_authenticated");
 	}
+
 	const authClient = createHumanAuthClient(storage, serverUrl);
 	let result: Awaited<ReturnType<typeof authClient.getSession>>;
+
 	try {
 		result = await authClient.getSession();
 	} catch (error) {
 		throw humanAuthError(error, "Unable to load the human session.");
 	}
+
 	if (result.error) throw humanAuthError(result.error, "Unable to load the human session.");
+
 	if (!result.data) {
 		storage.delete(serverUrl);
 		throw new CliError("Human authorization expired or was revoked. Run `yello login` again.", "auth_expired");
 	}
+
 	const data = {
 		identity: "human" as const,
 		user: result.data.user,
 		auth: { expiresAt: result.data.session.expiresAt },
 	};
+
 	if (!pretty) return printSuccess("whoami", data, { serverUrl });
 	printTable([
 		["Name", result.data.user.name],
@@ -41,9 +48,11 @@ async function runHumanWhoami(pretty: boolean): Promise<void> {
 export async function runAgentWhoami(pretty: boolean): Promise<void> {
 	return withAgentRuntime(async (runtime) => {
 		const status = await runtime.auth.agentStatus(runtime.authAgentId);
+
 		const capabilities = status.agent_capability_grants
 			.filter((grant) => grant.status === "active")
 			.map((grant) => grant.capability);
+
 		const data = {
 			identity: "agent" as const,
 			agent: runtime.agent,
@@ -54,6 +63,7 @@ export async function runAgentWhoami(pretty: boolean): Promise<void> {
 				capabilities,
 			},
 		};
+
 		if (!pretty) return printSuccess("agent.whoami", data, runtimeMeta(runtime));
 		printTable([
 			["Name", runtime.agent.name],
@@ -63,6 +73,7 @@ export async function runAgentWhoami(pretty: boolean): Promise<void> {
 			["Status", status.status],
 		]);
 		console.log(`\n${bold("Capabilities")}`);
+
 		if (capabilities.length === 0) console.log(dim("  none"));
 		else for (const capability of capabilities) console.log(`  ${capability}`);
 	});

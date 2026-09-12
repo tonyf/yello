@@ -4,6 +4,7 @@ import { resolveSessionContext } from "./session-context";
 test("native contexts are namespaced and reject conflicting selectors", () => {
 	expect(resolveSessionContext(undefined, { CODEX_THREAD_ID: "same" }).key).toBe("codex:same");
 	expect(resolveSessionContext(undefined, { CLAUDE_CODE_SESSION_ID: "same" }).key).toBe("claude:same");
+
 	for (const env of [
 		{ CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "two" },
 		{ CODEX_THREAD_ID: "one", YELLO_AGENT_SESSION: "alias" },
@@ -19,6 +20,7 @@ test("explicit context overrides conflicting environment but cannot bypass valid
 		harness: "standalone",
 		source: "flag",
 	});
+
 	for (const value of ["", " worker", "worker\n", "\ud800", "x".repeat(257)])
 		expect(() => resolveSessionContext(value, env)).toThrow("Session keys require");
 	expect(() => resolveSessionContext(undefined, {})).toThrow("No agent context");

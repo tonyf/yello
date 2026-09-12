@@ -25,14 +25,17 @@ export async function sessionStartup(
 	let connection: Awaited<ReturnType<typeof connectionFor>> | undefined;
 	let bound = false;
 	let verified = false;
+
 	try {
 		assertNativeDeliveryPlatform();
 		const serverUrl = getServerUrl();
 		const storage = new FileAgentStorage();
 		release = await startupLease(context.key, signal);
 		const inspected = inspectStartup(storage, context.key, serverUrl);
+
 		if (inspected.skipped) return await attachExistingSelection(storage, context, nativeSocket, signal);
 		record = inspected.record;
+
 		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
 			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
 		connection = await connectionFor(context, via, serverUrl, record, nativeSocket, signal);
@@ -49,7 +52,9 @@ export async function sessionStartup(
 		);
 		verified = true;
 		const result = await attachSelectedSession(context, nativeSocket, signal, { question: "defer", connection });
+
 		if (!result) throw new CliError("Native attachment is unavailable.", "native_binding_mismatch");
+
 		if (!["ready", "pending"].includes(result.state))
 			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 		const profile = await verifyStartupIdentity(storage, record);
@@ -63,6 +68,7 @@ export async function sessionStartup(
 
 		result.delivery.revision = preference?.revision ?? result.delivery.revision;
 		bound = true;
+
 		return {
 			...result,
 			state: result.state,
@@ -88,6 +94,7 @@ async function attachExistingSelection(
 ): Promise<StartupResult> {
 	if (storage.getAssignment(context.key)?.cleared)
 		return { state: "skipped", action: "This thread's cleared identity selection is preserved." };
+
 	return (
 		(await attachSelectedSession(context, nativeSocket, signal)) ?? {
 			state: "skipped",

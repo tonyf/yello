@@ -10,6 +10,7 @@ function fakeAuth(methods: Partial<AgentAuthClient>): AgentAuthClient {
 describe("login capability diagnostics", () => {
 	test("classifies a discovery TLS failure without leaking the SDK message", async () => {
 		const privateText = "private-token-from-response";
+
 		const auth = fakeAuth({
 			discoverProvider: async () => {
 				throw new AgentAuthSDKError(
@@ -21,6 +22,7 @@ describe("login capability diagnostics", () => {
 		});
 
 		let document: ReturnType<typeof errorDocument> | undefined;
+
 		try {
 			await preflightLoginCapabilities(auth, "https://api.example.test", ["profile:read"]);
 		} catch (error) {
@@ -44,6 +46,7 @@ describe("login capability diagnostics", () => {
 
 	test("does not echo an arbitrary capability-list error message or response code", async () => {
 		const privateText = "sk_live_private_api_key";
+
 		for (const unsafeCode of [privateText, 42, { secret: privateText }]) {
 			const auth = fakeAuth({
 				discoverProvider: async () => ({
@@ -62,6 +65,7 @@ describe("login capability diagnostics", () => {
 			});
 
 			let document: ReturnType<typeof errorDocument> | undefined;
+
 			try {
 				await preflightLoginCapabilities(auth, "https://api.example.test", ["profile:read"]);
 			} catch (error) {

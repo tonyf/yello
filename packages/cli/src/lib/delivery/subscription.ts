@@ -30,6 +30,7 @@ export function preferenceKey(target: PreferenceTarget) {
 	return JSON.stringify([target.contextKey, target.serverUrl, target.profileId]);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary validates untrusted persisted preferences with DeliveryPreference and reports the established CLI error.
 export function parsePreference(value: unknown): DeliveryPreference {
 	const parsed = DeliveryPreference.safeParse(value);
 

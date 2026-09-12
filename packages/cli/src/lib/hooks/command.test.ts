@@ -10,10 +10,13 @@ import { provisioningServer } from "./fixtures/provisioning-server";
 import { closeRegistration, readRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
+
 afterEach(async () => {
 	while (cleanup.length) await cleanup.pop()?.();
 });
+
 const entrypoint = resolve(import.meta.dir, "../../index.ts");
+
 function fixture(sessionId = "one") {
 	const directory = mkdtempSync(join(tmpdir(), "yello-hook-command-"));
 	const api = provisioningServer();
@@ -26,15 +29,18 @@ function fixture(sessionId = "one") {
 	});
 	cleanup.push(async () => {
 		const registration = storage.getStartup(`codex:${sessionId}`)?.connection?.registration;
+
 		try {
 			if (registration) await closeRegistration(readRegistration(registration));
 		} catch {
 			/* Already closed. */
 		}
+
 		native.close();
 		api.close();
 		rmSync(directory, { recursive: true, force: true });
 	});
+
 	const run = async (
 		options: { args?: string[]; input?: string; preload?: string; env?: Record<string, string>; cwd?: string } = {},
 	) => {
@@ -69,19 +75,24 @@ function fixture(sessionId = "one") {
 				stderr: "pipe",
 			},
 		);
+
 		const [stdout, stderr, exitCode] = await Promise.all([
 			new Response(child.stdout).text(),
 			new Response(child.stderr).text(),
 			child.exited,
 		]);
+
 		return { stdout, stderr, exitCode };
 	};
+
 	return { directory, api, native, storage, run };
 }
+
 function state(stdout: string) {
 	const output = JSON.parse(stdout);
 	expect(Object.keys(output)).toEqual(["hookSpecificOutput"]);
 	expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
+
 	return String(output.hookSpecificOutput.additionalContext);
 }
 
@@ -125,10 +136,12 @@ test("missing config offers the native question once and only an explicit save c
 	expect(data.directoryDefault.saveCommand).toContain(f.directory);
 	expect(data.directoryDefault.saveCommand).toContain(entrypoint);
 	expect(readDirectorySharing(f.directory).sharing).toBeNull();
+
 	const saved = await f.run({
 		args: ["agent", "defaults", "--directory", f.directory, "--visibility", "public", "--no-pretty"],
 		env,
 	});
+
 	expect(saved.exitCode).toBe(0);
 	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "public", organizationId: null });
 	const repeated = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
@@ -162,6 +175,7 @@ YelloApi.prototype.self = async function (...args) {
 	// The failed hook closes its owned connector asynchronously. Resume after
 	// that connector removes its registration and releases the native session.
 	const registration = f.storage.getStartup("codex:one")!.connection!.registration;
+
 	for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
 	expect(existsSync(registration)).toBe(false);
 	const retried = await f.run({ preload });
@@ -255,6 +269,7 @@ test("visibility-only changes preserve organization scope and offer that scope a
 	saveDirectorySharing(f.directory, { visibility: "organization", organizationId });
 	await f.run();
 	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+
 	for (const visibility of ["public", "private"]) {
 		const result = await f.run({ args: ["agent", "visibility", "--visibility", visibility, "--no-pretty"], env });
 		expect(result.exitCode).toBe(0);
@@ -262,6 +277,7 @@ test("visibility-only changes preserve organization scope and offer that scope a
 		expect(data.agent).toMatchObject({ visibility, organizationId, kind: "ephemeral" });
 		expect(data.directoryDefault.saveCommand).toContain(`--organization ${organizationId}`);
 	}
+
 	expect(f.api.state.sharingUpdates).toEqual([{ visibility: "public" }, { visibility: "private" }]);
 	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "organization", organizationId });
 });
@@ -277,6 +293,7 @@ test("malformed directory config creates no runtime or saved startup attempt", a
 
 test("malformed input and selector flags fail before any registration or assignment", async () => {
 	const f = fixture();
+
 	for (const options of [
 		{ input: "{}" },
 		{ input: "{}{}" },
@@ -289,6 +306,7 @@ test("malformed input and selector flags fail before any registration or assignm
 		expect(result.stdout).toBe("");
 		expect(result.stderr.length).toBeGreaterThan(0);
 	}
+
 	expect(f.api.requests).toEqual([]);
 	expect(existsSync(f.storage.file)).toBe(false);
 });
@@ -296,6 +314,7 @@ test("malformed input and selector flags fail before any registration or assignm
 test("uncertain registration is never repeated and server error content stays out of hook output", async () => {
 	const f = fixture();
 	f.api.state.failRegistration = true;
+
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const result = await f.run();
 		expect(result.exitCode).toBe(0);
@@ -303,6 +322,7 @@ test("uncertain registration is never repeated and server error content stays ou
 		expect(state(result.stdout)).toContain("needs_action");
 		expect(result.stdout).not.toContain("SECRET-MUST-NOT-REACH-HOOK");
 	}
+
 	expect(f.api.state.registrations).toBe(1);
 	const record = f.storage.getStartup("codex:one");
 	expect(f.storage.getProvisioning(`explicit:${record?.attemptId}`, f.api.origin)?.phase).toBe("registering");
@@ -343,6 +363,7 @@ test("a concurrent unuse during bootstrap wins and the attempt remains available
 	f.api.state.afterBootstrap = () => {
 		f.storage.clearAssignment("codex:one", null);
 	};
+
 	const result = await f.run();
 	expect(state(result.stdout)).toContain("skipped");
 	expect(f.storage.getAssignment("codex:one")?.cleared).toBe(true);

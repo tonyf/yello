@@ -9,11 +9,13 @@ const onboardCommand = define({
 	run: async () => {
 		const url = `${getServerUrl()}/onboarding.md`;
 		let markdown: string;
+
 		try {
 			const response = await fetch(url, {
 				redirect: "follow",
 				signal: AbortSignal.timeout(30_000),
 			});
+
 			if (!response.ok) {
 				throw new CliError(
 					`Could not download the Yello onboarding guide (HTTP ${response.status}).`,
@@ -21,7 +23,9 @@ const onboardCommand = define({
 					response.status,
 				);
 			}
+
 			markdown = await response.text();
+
 			if (!markdown.trim()) {
 				throw new CliError("The Yello onboarding guide is empty.", "onboard_failed");
 			}
@@ -32,6 +36,7 @@ const onboardCommand = define({
 				"onboard_failed",
 			);
 		}
+
 		process.stdout.write(markdown);
 	},
 });

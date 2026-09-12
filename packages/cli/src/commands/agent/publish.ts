@@ -1,5 +1,6 @@
 import type { ApprovalInfo } from "@auth/agent";
 import { define } from "gunshi";
+import { z } from "zod";
 import { directoryDefaultQuestion, sharingDirectory } from "@/lib/agent-sharing";
 import { sessionArg } from "@/lib/args";
 import { event, prettyArg, printDocument, printSuccess } from "@/lib/json-output";
@@ -16,8 +17,10 @@ export default define({
 	run: ({ values }) => {
 		const onApprovalRequired = async (info: ApprovalInfo) => {
 			const url = info.verification_uri_complete ?? info.verification_uri ?? getServerUrl();
+
 			if (values.pretty) {
 				console.log(`Open ${url}`);
+
 				if (info.user_code) console.log(`Approval code: ${info.user_code}`);
 				console.log("Waiting for browser approval…");
 			} else {
@@ -31,18 +34,21 @@ export default define({
 					}),
 				);
 			}
+
 			if (values.open) openUrl(url);
 		};
+
 		return withAgentRuntime(
 			async (runtime) => {
 				const status = await runtime.auth.agentStatus(runtime.authAgentId);
+
 				if (
 					!status.agent_capability_grants.some(
 						(grant) =>
 							grant.capability === "profile:publish" &&
 							grant.status === "active" &&
 							(!("expires_at" in grant) ||
-								(typeof grant.expires_at === "string" && Date.parse(grant.expires_at) > Date.now())),
+								Date.parse(z.string().safeParse(grant.expires_at).data ?? "") > Date.now()),
 					)
 				) {
 					runtime.assertCurrent();
@@ -52,15 +58,19 @@ export default define({
 						reason: "Publish this Yello agent profile",
 					});
 				}
+
 				runtime.assertCurrent();
 				const profile = await runtime.api.publishSelf();
+
 				const directoryDefault = directoryDefaultQuestion(
 					sharingDirectory(runtime),
 					{ visibility: "public", organizationId: profile.organizationId },
 					runtime.serverUrl,
 				);
+
 				if (values.pretty) {
 					console.log(`${runtime.agent.handle} is public.`);
+
 					if (directoryDefault)
 						console.log(`${directoryDefault.question}\nTo save: ${directoryDefault.saveCommand}`);
 				} else printSuccess("agent.publish", { ...profile, directoryDefault }, runtimeMeta(runtime));

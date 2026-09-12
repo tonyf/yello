@@ -9,9 +9,11 @@ import { deliveryIdentity, guardDeliveryContext } from "./identity";
 import { ipcHandler } from "./runner";
 
 const roots: string[] = [];
+
 afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
 async function fixture() {
 	const root = mkdtempSync("/tmp/yello-delivery-identity-");
 	roots.push(root);
@@ -27,14 +29,17 @@ async function fixture() {
 		createdAt: Date.now(),
 	});
 	storage.setIdentity("alice/one", "runtime", "https://test.example", { profileId: "profile" });
+
 	const runtime = {
 		serverUrl: "https://test.example",
 		authAgentId: "runtime",
 		agent: { id: "profile", handle: "alice/one" },
 		assertCurrent() {},
 	} as AgentRuntime;
+
 	return { storage, runtime, binding: storage.getIdentity("alice/one", runtime.serverUrl)! };
 }
+
 test("native destination guard rejects mismatches and later assignment creation", async () => {
 	const { storage, runtime, binding } = await fixture();
 	const guard = guardDeliveryContext(runtime, "codex", "thread", storage);
@@ -47,18 +52,23 @@ test("native destination guard rejects mismatches and later assignment creation"
 	);
 	expect(() => guardDeliveryContext(runtime, "codex", "invalid context!", storage)).toThrow("valid native session ID");
 });
+
 test("IPC validates server, profile and runtime before invoking a send", async () => {
 	const { runtime } = await fixture();
 	let sends = 0;
+
 	const coordinator = {
 		chatId: "chat",
 		send: () => {
 			sends++;
+
 			return { sent: true };
 		},
 	} as unknown as DeliveryCoordinator;
+
 	const handler = ipcHandler(coordinator, "token", runtime);
 	const identity = deliveryIdentity(runtime);
+
 	for (const supplied of [
 		undefined,
 		{ ...identity, serverUrl: "https://other.example" },
@@ -76,8 +86,10 @@ test("IPC validates server, profile and runtime before invoking a send", async (
 				}),
 			}),
 		);
+
 		expect(response.status).toBe(supplied === identity ? 200 : 403);
 	}
+
 	expect(sends).toBe(1);
 });
 

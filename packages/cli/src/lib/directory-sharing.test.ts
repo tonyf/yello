@@ -15,11 +15,14 @@ import { directoryDefaultQuestion } from "./agent-sharing";
 import { readDirectorySharing, saveDirectorySharing } from "./directory-sharing";
 
 const directories: string[] = [];
+
 function directory() {
 	const path = mkdtempSync(join(tmpdir(), "yello-sharing-"));
 	directories.push(path);
+
 	return realpathSync(path);
 }
+
 afterEach(() => {
 	for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
@@ -82,11 +85,13 @@ test.each(["symlink", "file"])("a .yello %s cannot redirect directory settings",
 	const path = directory();
 	const outside = directory();
 	saveDirectorySharing(outside, { visibility: "public", organizationId: null });
+
 	if (kind === "symlink") symlinkSync(join(outside, ".yello"), join(path, ".yello"));
 	else writeFileSync(join(path, ".yello"), "existing file");
 	expect(() => readDirectorySharing(path)).toThrow();
 	expect(() => saveDirectorySharing(path, { visibility: "private", organizationId: null })).toThrow();
 	expect(readDirectorySharing(outside).sharing?.visibility).toBe("public");
+
 	if (kind === "file") expect(readFileSync(join(path, ".yello"), "utf8")).toBe("existing file");
 });
 

@@ -1,7 +1,8 @@
+import type { z } from "zod";
 import { CliError } from "@/lib/json-output";
 
 class EventFrames<T> {
-	constructor(private readonly parse: (data: unknown) => T) {}
+	constructor(private readonly schema: z.ZodType<T>) {}
 	private pending = "";
 	private data = "";
 	*push(text: string) {
@@ -13,7 +14,7 @@ class EventFrames<T> {
 			this.pending = this.pending.slice(end + 1);
 
 			if (!line && this.data) {
-				yield this.parse(JSON.parse(this.data));
+				yield this.schema.parse(JSON.parse(this.data));
 				this.data = "";
 			} else if (line.startsWith("data:")) this.data += line.slice(5).trimStart();
 
@@ -28,11 +29,13 @@ function oversized() {
 	return new CliError("Advisory event exceeds its limit.", "invalid_advisory_event");
 }
 
-export async function* advisoryEvents<T>(response: Response, signal: AbortSignal, parse: (data: unknown) => T) {
+export async function* advisoryEvents<T>(response: Response, signal: AbortSignal, schema: z.ZodType<T>) {
 	if (!response.body) throw new CliError("Advisory stream has no body.", "stream_unavailable");
 	const reader = response.body.getReader();
+
 	const decoder = new TextDecoder(),
-		frames = new EventFrames(parse);
+		frames = new EventFrames(schema);
+
 	const cancel = () => {
 		void reader.cancel().catch(() => {});
 	};

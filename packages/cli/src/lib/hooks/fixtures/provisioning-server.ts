@@ -12,6 +12,7 @@ export function provisioningServer() {
 	const runtimeId = crypto.randomUUID();
 	const requests: string[] = [];
 	let origin = "";
+
 	const state = {
 		registrations: 0,
 		delaySession: false,
@@ -27,7 +28,9 @@ export function provisioningServer() {
 		organizations: [] as Array<{ id: string; name: string }>,
 		afterBootstrap: () => {},
 	};
+
 	const capabilities = DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active" }));
+
 	const status = () => ({
 		agent_id: runtimeId,
 		host_id: "host",
@@ -46,6 +49,7 @@ export function provisioningServer() {
 				}
 			: {}),
 	});
+
 	const profile = () => ({
 		id: "profile-hook",
 		kind: "ephemeral",
@@ -61,11 +65,13 @@ export function provisioningServer() {
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 	});
+
 	const server = Bun.serve({
 		port: 0,
 		async fetch(request) {
 			const path = new URL(request.url).pathname;
 			requests.push(path);
+
 			switch (path) {
 				case "/api/auth/organization/list":
 					return Response.json(state.organizations);
@@ -73,8 +79,10 @@ export function provisioningServer() {
 					const sharing = (await request.json()) as SharingUpdate;
 					state.sharingUpdates.push(sharing);
 					state.sharing = { ...state.sharing, ...sharing };
+
 					return Response.json(profile());
 				}
+
 				case "/.well-known/agent-configuration":
 					return Response.json({
 						version: "1",
@@ -96,6 +104,7 @@ export function provisioningServer() {
 				case "/api/auth/get-session":
 					if (state.delaySession)
 						await new Promise((resolve) => request.signal.addEventListener("abort", resolve, { once: true }));
+
 					return Response.json({
 						session: { id: "human", userId: "user", expiresAt: new Date(Date.now() + 60000).toISOString() },
 						user: { id: "user", username: "alice", name: "Alice" },
@@ -108,10 +117,12 @@ export function provisioningServer() {
 					});
 				case "/api/auth/agent/register": {
 					state.registrations++;
+
 					return state.failRegistration
 						? Response.json({ error: "lost_response", message: "SECRET-MUST-NOT-REACH-HOOK" }, { status: 503 })
 						: Response.json(status());
 				}
+
 				case "/api/auth/agent/status":
 					return Response.json(status());
 				case "/api/agents/ephemeral/bootstrap": {
@@ -120,10 +131,12 @@ export function provisioningServer() {
 					state.username = body.username;
 					state.sharing = sharingInput(body);
 					state.afterBootstrap();
+
 					return state.failBootstrap
 						? new Response(null, { status: 503 })
 						: Response.json(profile(), { status: 201 });
 				}
+
 				case "/api/agents/self":
 					return Response.json(profile(), { status: state.profileStatus });
 				default:
@@ -131,6 +144,8 @@ export function provisioningServer() {
 			}
 		},
 	});
+
 	origin = `http://127.0.0.1:${server.port}`;
+
 	return { origin, state, requests, close: () => server.stop(true) };
 }

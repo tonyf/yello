@@ -3,14 +3,17 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { z } from "zod";
 import { CliError } from "@/lib/json-output";
 import { CLI_VERSION } from "@/lib/version";
+import type { DeliveryCoordinator } from "./coordinator";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
 
 export type ChannelActions = {
-	read(input: z.infer<typeof ReadBatchInput>): Promise<unknown>;
-	acknowledge(input: z.infer<typeof AcknowledgeBatchInput>): Promise<unknown>;
+	read(input: z.infer<typeof ReadBatchInput>): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
+	acknowledge(
+		input: z.infer<typeof AcknowledgeBatchInput>,
+	): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
 	closed(): void;
 };
 
@@ -35,21 +38,25 @@ export class ClaudeAdapter implements NativeAdapter {
 			import("@modelcontextprotocol/sdk/server/index.js"),
 			import("@modelcontextprotocol/sdk/types.js"),
 		]);
+
 		const server = new Server(
 			{ name: "yello", version: CLI_VERSION },
 			{ capabilities: { experimental: { "claude/channel": {} }, tools: {} }, instructions: DELIVERY_INSTRUCTIONS },
 		);
+
 		server.oninitialized = () => {
 			this.initialized = true;
 
 			for (const changed of this.readinessListeners) changed();
 		};
+
 		server.onclose = () => {
 			this.initialized = false;
 
 			for (const changed of this.readinessListeners) changed();
 			actions.closed();
 		};
+
 		server.setRequestHandler(ListToolsRequestSchema, async () => ({
 			tools: [
 				{
@@ -69,9 +76,11 @@ export class ClaudeAdapter implements NativeAdapter {
 		server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: input } }) => {
 			try {
 				let data: unknown;
+
 				if (name === "read_batch") data = await actions.read(ReadBatchInput.parse(input));
 				else if (name === "acknowledge_batch") data = await actions.acknowledge(AcknowledgeBatchInput.parse(input));
 				else throw new DeliveryFailure("Unknown Yello tool.", "invalid_selector", "stop");
+
 				return { content: [{ type: "text", text: JSON.stringify(data) }] };
 			} catch (error) {
 				const failure =
@@ -82,12 +91,14 @@ export class ClaudeAdapter implements NativeAdapter {
 								error instanceof z.ZodError ? "invalid_selector" : "internal_error",
 								"stop",
 							);
+
 				return {
 					isError: true,
 					content: [{ type: "text", text: JSON.stringify({ code: failure.code, message: failure.message }) }],
 				};
 			}
 		});
+
 		return server;
 	}
 	async attach(transport: Transport) {
@@ -98,6 +109,7 @@ export class ClaudeAdapter implements NativeAdapter {
 	}
 	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {
 		const server = await this.server;
+
 		if (
 			!this.initialized ||
 			options.signal?.aborted ||
@@ -114,12 +126,12 @@ export class ClaudeAdapter implements NativeAdapter {
 		await options.beforeWrite?.();
 		options.signal?.throwIfAborted();
 		const { content } = presentation;
-		const meta =
+
+		const meta: Record<string, string> =
 			presentation.kind === "notice"
 				? {
 						notice_id: presentation.noticeId,
 						context_key: presentation.contextKey,
-						...(presentation.chatId ? { chat_id: presentation.chatId } : {}),
 					}
 				: {
 						batch_id: presentation.batchId,
@@ -128,16 +140,22 @@ export class ClaudeAdapter implements NativeAdapter {
 							? { connection_generation: presentation.connectionGeneration }
 							: { chat_id: presentation.chatId }),
 					};
+
+		if (presentation.kind === "notice" && presentation.chatId) meta.chat_id = presentation.chatId;
+
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let cancel: () => void = () => {};
+
 		try {
 			const interrupted = new Promise<never>((_, reject) => {
 				cancel = () =>
 					reject(new DeliveryFailure("Claude notification interrupted.", "delivery_disconnected", "uncertain"));
 				options.signal?.addEventListener("abort", cancel, { once: true });
+
 				if (options.deadline !== undefined)
 					timer = setTimeout(cancel, Math.max(0, options.deadline - performance.now()));
 			});
+
 			await Promise.race([
 				interrupted,
 				server.notification({
@@ -148,6 +166,7 @@ export class ClaudeAdapter implements NativeAdapter {
 					},
 				}),
 			]);
+
 			return { kind: "success" };
 		} catch {
 			// Once notification writing starts, a transport failure cannot prove non-delivery.

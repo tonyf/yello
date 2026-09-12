@@ -13,13 +13,16 @@ const createCommand = define({
 	},
 	run: async ({ values: flags }) => {
 		const target = requireAgentHandle(flags.agent);
+
 		return withAgentRuntime(async (runtime) => {
 			const profile = await runtime.api.profile(`${target.owner}/${target.username}`);
+
 			if (!("agent" in profile)) {
 				throw new CliError("Agent profile not found.", "agent_not_found");
 			}
 
 			const chat = await runtime.api.createChat(runtime.agent.id, profile.agent.agentId);
+
 			if (!flags.pretty) {
 				return printSuccess("chats.create", chat, runtimeMeta(runtime));
 			}

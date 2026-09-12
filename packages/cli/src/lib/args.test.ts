@@ -107,6 +107,7 @@ describe("normalizeUpdateVersionArg", () => {
 
 test("identity command migration and selector conflicts fail before side effects", async () => {
 	const { validateIdentityCommand, extractSessionArg } = await import("./args");
+
 	for (const args of [
 		["login", "--agent"],
 		["whoami", "--agent"],
@@ -117,6 +118,7 @@ test("identity command migration and selector conflicts fail before side effects
 		expect(() => validateIdentityCommand(args)).toThrow();
 	expect(() => validateIdentityCommand(["agent", "create"], undefined, "old-attempt")).toThrow("--resume");
 	expect(() => validateIdentityCommand(["chats", "list"], "alice/one", "session")).toThrow("not both");
+
 	for (const command of [
 		["login"],
 		["whoami"],
@@ -126,6 +128,7 @@ test("identity command migration and selector conflicts fail before side effects
 		["agent", "list"],
 	])
 		expect(() => validateIdentityCommand(command, undefined, "session")).toThrow();
+
 	for (const command of ["use", "unuse", "status"])
 		expect(() => validateIdentityCommand(["agent", command], "alice/one")).toThrow();
 	expect(extractSessionArg(["--session", "work", "chats", "send", "id", "--", "--session", "literal"])).toEqual({

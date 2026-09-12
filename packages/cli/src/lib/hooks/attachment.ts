@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CliError } from "@/lib/json-output";
 
 /** Connection metadata only: credentials and delivery progress remain in their existing stores. */
-const NativeAttachment = z.object({
+export const NativeAttachment = z.object({
 	version: z.literal(1),
 	kind: z.literal("native-attachment"),
 	contextKey: z.string().min(1),
@@ -20,9 +20,13 @@ const NativeAttachment = z.object({
 	}),
 	connection: z.object({ registration: z.string().min(1), generation: z.uuid() }),
 });
+
 export type NativeAttachment = z.infer<typeof NativeAttachment>;
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- The saved attachment is untrusted; this boundary validates it with NativeAttachment before returning a domain value.
 export function parseNativeAttachment(value: unknown, contextKey: string): NativeAttachment {
 	const parsed = NativeAttachment.safeParse(value);
+
 	if (
 		!parsed.success ||
 		parsed.data.contextKey !== contextKey ||
@@ -32,5 +36,6 @@ export function parseNativeAttachment(value: unknown, contextKey: string): Nativ
 			"Saved native attachment is invalid. Inspect the session before attaching it again.",
 			"invalid_native_attachment",
 		);
+
 	return parsed.data;
 }

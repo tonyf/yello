@@ -14,14 +14,18 @@ import { installHook, mergeHook, writeHookConfig } from "./install";
 import { closeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
+
 afterEach(async () => {
 	while (cleanup.length) await cleanup.pop()?.();
 });
+
 function fixture() {
 	const directory = mkdtempSync(join(tmpdir(), "yello-hooks-"));
 	cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+
 	return directory;
 }
+
 function environment(values: Record<string, string>) {
 	const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
 	Object.assign(process.env, values);
@@ -32,6 +36,7 @@ function environment(values: Record<string, string>) {
 		}
 	});
 }
+
 function startup(contextKey: string): StartupRecord {
 	return {
 		version: 1,
@@ -42,6 +47,7 @@ function startup(contextKey: string): StartupRecord {
 		expectedRevision: null,
 	};
 }
+
 async function provision(storage: FileAgentStorage, record: StartupRecord) {
 	storage.reserveStartup(record, { name: "Hook", username: "hook", phase: "ready", identities: [] });
 	const key = `explicit:${record.attemptId}`;
@@ -72,23 +78,32 @@ async function provision(storage: FileAgentStorage, record: StartupRecord) {
 		},
 	});
 	const provisioned = storage.getStartup(record.contextKey);
+
 	if (!provisioned?.identity) throw new Error("missing provisioned identity");
+
 	return provisioned;
 }
+
 async function selected(storage: FileAgentStorage, record: StartupRecord) {
 	const provisioned = await provision(storage, record);
+
 	if (!provisioned.identity) throw new Error("missing identity");
 	storage.assignSession(record.contextKey, null, provisioned.identity, record.attemptId);
 	const result = storage.getStartup(record.contextKey);
+
 	if (!result) throw new Error("missing selected startup");
+
 	return result;
 }
+
 async function waitFile(path: string) {
 	const deadline = Date.now() + 3000;
+
 	while (!existsSync(path)) {
 		if (Date.now() > deadline) throw new Error("registration did not appear");
 		await Bun.sleep(10);
 	}
+
 	return readRegistration(path);
 }
 
@@ -101,11 +116,13 @@ test("hook payload selects its exact native thread and ignores untrusted fields"
 		CODEX_THREAD_ID: "parent",
 		command: "do not execute",
 	};
+
 	expect(parseHookInput(JSON.stringify(input), "codex").context).toEqual({
 		key: "codex:child-1",
 		harness: "codex",
 		sessionId: "child-1",
 	});
+
 	for (const data of [
 		"{}",
 		"null",
@@ -127,6 +144,7 @@ test("installation preserves unrelated settings and handlers, and detects concur
 			SessionStart: [{ matcher: "resume", hooks: [{ type: "command", command: "echo resume" }] }],
 		},
 	};
+
 	const merged = mergeHook(original, "'/path with spaces/yello' hooks session-start --via claude");
 	expect(merged).toMatchObject({ permissions: original.permissions, hooks: { Stop: original.hooks.Stop } });
 	expect(merged.hooks.SessionStart[0]).toEqual(original.hooks.SessionStart[0]);
@@ -169,13 +187,16 @@ test("native reservation and remote commit retain recovery ownership across cras
 	expect(provisioned.attemptId).toBe(record.attemptId);
 	expect(typeof provisioned.identity?.assignmentRevision).toBe("string");
 	expect(storage.getAssignment(record.contextKey)).toBeNull();
+
 	const duplicate = storage.reserveStartup(startup(record.contextKey), {
 		name: "other",
 		username: "other",
 		phase: "ready",
 		identities: [],
 	});
+
 	expect(duplicate.attemptId).toBe(record.attemptId);
+
 	if (!provisioned.identity) throw new Error("identity missing");
 	const assignment = storage.assignSession(record.contextKey, null, provisioned.identity, record.attemptId);
 	expect(storage.getStartup(record.contextKey)).toMatchObject({
@@ -193,6 +214,7 @@ test("native reservation and remote commit retain recovery ownership across cras
 test("manual selection and credential replacement win over delayed startup selection", async () => {
 	const storage = new FileAgentStorage(join(fixture(), "state.json"));
 	const record = await provision(storage, startup("claude:one"));
+
 	if (!record.identity) throw new Error("identity missing");
 	const identity = record.identity;
 	storage.clearAssignment(record.contextKey, null);
@@ -201,6 +223,7 @@ test("manual selection and credential replacement win over delayed startup selec
 	);
 	expect(storage.getStartup(record.contextKey)?.phase).toBe("provisioned");
 	const other = await provision(storage, startup("claude:two"));
+
 	if (!other.identity) throw new Error("identity missing");
 	const otherIdentity = other.identity;
 	storage.setIdentity(other.identity.handle, other.identity.agentId, other.serverUrl, {
@@ -222,6 +245,7 @@ test.each([false, true])(
 		const path = join(directory, "registration.json");
 		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 		const client = new Client({ name: "host", version: "1" });
+
 		const running = runConnector(
 			{
 				via: "claude",
@@ -232,12 +256,14 @@ test.each([false, true])(
 			},
 			serverTransport,
 		);
+
 		const registration = await waitFile(path);
 		cleanup.push(async () => {
 			await client.close();
 			await closeRegistration(registration).catch(() => {});
 			await running;
 		});
+
 		if (initializeFirst) await client.connect(clientTransport);
 		storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
 			registration: path,
@@ -246,12 +272,15 @@ test.each([false, true])(
 		expect((await registrationRequest(registration, "bind", record)).state).toBe(
 			initializeFirst ? "ready" : "pending",
 		);
+
 		if (!initializeFirst) await client.connect(clientTransport);
 		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
+
 		const result = await client.callTool({
 			name: "read_batch",
 			arguments: { chat: crypto.randomUUID(), batch: "batch", receipt: crypto.randomUUID() },
 		});
+
 		expect(result.isError).toBe(true);
 		expect(JSON.stringify(result)).toContain("native_connector_upgrade_required");
 		const wrong = { ...registration, contextKey: "claude:two" };
@@ -267,6 +296,7 @@ test("Codex connection accepts a busy thread, remains live, and never submits in
 	const native = fakeCodexServer();
 	native.state.thread.status = { type: "active", activeFlags: ["waitingOnApproval"] };
 	const path = join(directory, "registration.json");
+
 	const running = runConnector({
 		via: "codex",
 		contextKey: "codex:one",
@@ -274,6 +304,7 @@ test("Codex connection accepts a busy thread, remains live, and never submits in
 		registration: path,
 		nativeSocket: native.path,
 	});
+
 	const registration = await waitFile(path);
 	cleanup.push(async () => {
 		await closeRegistration(registration).catch(() => {});
@@ -327,6 +358,7 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 	const directory = fixture();
 	environment({ YELLO_CONFIG_DIR: directory });
 	const storage = new FileAgentStorage();
+
 	for (const [id, channelEnabled] of [
 		["one", true],
 		["two", false],
@@ -335,6 +367,7 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 		const path = join(directory, `${id}.json`);
 		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 		const client = new Client({ name: "host", version: "1" });
+
 		const running = runConnector(
 			{
 				via: "claude",
@@ -345,6 +378,7 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 			},
 			serverTransport,
 		);
+
 		const registration = await waitFile(path);
 		cleanup.push(async () => {
 			await client.close();
@@ -352,6 +386,7 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 			await running;
 		});
 		await client.connect(clientTransport);
+
 		if (channelEnabled) {
 			storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
 				registration: path,
@@ -366,6 +401,7 @@ test("Claude registrations isolate sessions and reject disabled channels and clo
 				"enable its channel",
 			);
 		}
+
 		await client.close();
 		await running;
 		expect(existsSync(path)).toBe(false);
@@ -381,6 +417,7 @@ test("fresh Codex thread stays pending until listed and keeps its identity", asy
 	const native = fakeCodexServer();
 	native.state.pages = [{ data: [], nextCursor: null }];
 	const path = join(directory, "registration.json");
+
 	const running = runConnector({
 		via: "codex",
 		contextKey: record.contextKey,
@@ -388,6 +425,7 @@ test("fresh Codex thread stays pending until listed and keeps its identity", asy
 		registration: path,
 		nativeSocket: native.path,
 	});
+
 	const registration = await waitFile(path);
 	cleanup.push(async () => {
 		await closeRegistration(registration).catch(() => {});
@@ -403,10 +441,12 @@ test("fresh Codex thread stays pending until listed and keeps its identity", asy
 	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("pending");
 	native.state.pages = undefined;
 	const deadline = Date.now() + 3000;
+
 	while ((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state !== "ready") {
 		if (Date.now() > deadline) throw new Error("Persisted thread did not become ready");
 		await Bun.sleep(25);
 	}
+
 	expect(storage.getStartup(record.contextKey)?.assignmentRevision).toBe(record.assignmentRevision);
 	expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
 });
@@ -419,6 +459,7 @@ test("a superseded connection closes even when identity and selection stay the s
 	const path = join(directory, "old.json");
 	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 	const client = new Client({ name: "host", version: "1" });
+
 	const running = runConnector(
 		{
 			via: "claude",
@@ -429,6 +470,7 @@ test("a superseded connection closes even when identity and selection stay the s
 		},
 		serverTransport,
 	);
+
 	const registration = await waitFile(path);
 	cleanup.push(async () => {
 		await client.close();
@@ -454,6 +496,7 @@ test("a killed Claude owner can restart at the same registration path without di
 	const directory = fixture();
 	environment({ YELLO_CONFIG_DIR: directory });
 	const path = join(directory, "registration.json");
+
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -476,6 +519,7 @@ test("a killed Claude owner can restart at the same registration path without di
 			stderr: "pipe",
 		},
 	);
+
 	cleanup.push(async () => {
 		child.kill();
 		await child.exited;
@@ -487,6 +531,7 @@ test("a killed Claude owner can restart at the same registration path without di
 	expect(existsSync(path)).toBe(true);
 	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 	const client = new Client({ name: "host", version: "1" });
+
 	const options = {
 		via: "claude" as const,
 		contextKey: "claude:one",
@@ -494,12 +539,15 @@ test("a killed Claude owner can restart at the same registration path without di
 		registration: path,
 		channelEnabled: true,
 	};
+
 	const running = runConnector(options, serverTransport);
 	const deadline = Date.now() + 3000;
+
 	while (readRegistration(path).generation === old.generation) {
 		if (Date.now() > deadline) throw new Error("Registration was not replaced");
 		await Bun.sleep(10);
 	}
+
 	const current = readRegistration(path);
 	cleanup.push(async () => {
 		await client.close();

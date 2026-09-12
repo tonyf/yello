@@ -6,7 +6,7 @@ type Work = {
 	run(): Promise<void>;
 	promise: Promise<QueueOutcome>;
 	resolve(value: QueueOutcome): void;
-	reject(error: unknown): void;
+	reject(cause: unknown): void;
 };
 
 /** Coalesced work with FIFO service in each priority class. Callers own cancellation. */

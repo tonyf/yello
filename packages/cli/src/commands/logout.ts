@@ -17,14 +17,16 @@ async function revokeHumanRemote(
 ): Promise<HumanRemoteRevocation> {
 	try {
 		const result = await createHumanAuthClient(storage, serverUrl).signOut();
+
 		if (!result.error) return { status: "confirmed" };
-		return {
-			status: "failed",
-			error: {
-				message: result.error.message ?? "Human session revocation failed.",
-				...(result.error.code ? { code: result.error.code } : {}),
-			},
+
+		const error: Extract<HumanRemoteRevocation, { status: "failed" }>["error"] = {
+			message: result.error.message ?? "Human session revocation failed.",
 		};
+
+		if (result.error.code) error.code = result.error.code;
+
+		return { status: "failed", error };
 	} catch (error) {
 		return {
 			status: "failed",
@@ -36,14 +38,18 @@ async function revokeHumanRemote(
 async function runHumanLogout(pretty: boolean): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileHumanCredentialStorage();
+
 	if (!storage.get(serverUrl)) {
 		const data = { identity: "human" as const, loggedOut: false, reason: "not_authenticated" };
+
 		if (pretty) console.log("No human authorization is saved.");
 		else printDocument(success("logout", data, { serverUrl }));
+
 		return;
 	}
 
 	let remoteRevocation: HumanRemoteRevocation;
+
 	try {
 		remoteRevocation = await revokeHumanRemote(storage, serverUrl);
 	} finally {
@@ -51,6 +57,7 @@ async function runHumanLogout(pretty: boolean): Promise<void> {
 	}
 
 	const data = { identity: "human" as const, loggedOut: true, remoteRevocation };
+
 	if (pretty) {
 		console.log(`${green("✓")} Human session cleared.`);
 		console.log(
@@ -70,26 +77,32 @@ async function logoutProvisioning(
 	pretty: boolean,
 ): Promise<void> {
 	const data = await cancelProvisioning(storage, serverUrl, key);
+
 	if (pretty) printAgentLogout(data.remoteRevocation);
 	else printDocument(success("agent.logout", data, { serverUrl }));
 }
 
 export async function runNamedAgentLogout(handle: string, pretty: boolean): Promise<void> {
 	const selected = parseAgentHandle(handle);
+
 	const target: AgentTarget = {
 		kind: "named-agent",
 		selected,
 		key: `identity:${selected.handle}`,
 		source: "identity",
 	};
+
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const release = acquireLoginLease(target.key, serverUrl);
+
 	try {
 		const binding = storage.getBinding(target, serverUrl);
 		const attemptKey = binding ? storage.findProvisioningForRuntime(binding.agentId, serverUrl) : null;
+
 		if (attemptKey) {
 			const releaseAttempt = acquireLoginLease(attemptKey, serverUrl);
+
 			try {
 				await logoutProvisioning(storage, serverUrl, attemptKey, pretty);
 			} finally {
@@ -110,10 +123,13 @@ async function logoutAgentTarget(
 ): Promise<void> {
 	if (target.kind === "agent-session" && storage.getProvisioning(target.key, serverUrl)) {
 		await logoutProvisioning(storage, serverUrl, target.key, pretty);
+
 		return;
 	}
+
 	const binding = storage.getBinding(target, serverUrl);
 	const identity = target.kind === "named-agent" ? { handle: target.selected.handle } : {};
+
 	if (!binding) {
 		const data = {
 			identity: "agent" as const,
@@ -121,6 +137,7 @@ async function logoutAgentTarget(
 			loggedOut: false,
 			reason: "not_authenticated",
 		};
+
 		if (pretty)
 			console.log(
 				target.kind === "named-agent"
@@ -128,12 +145,14 @@ async function logoutAgentTarget(
 					: "No agent authorization is saved.",
 			);
 		else printDocument(success("agent.logout", data, { serverUrl }));
+
 		return;
 	}
 
 	const remoteRevocation = await revokeRemote(storage, binding.agentId, () =>
 		storage.assertAssignmentCurrent(context),
 	);
+
 	try {
 		await storage.deleteAgentConnection(binding.agentId);
 	} finally {
@@ -146,12 +165,14 @@ async function logoutAgentTarget(
 		loggedOut: true,
 		remoteRevocation,
 	};
+
 	if (pretty) printAgentLogout(remoteRevocation);
 	else printDocument(success("agent.logout", data, { serverUrl }));
 }
 
 function printAgentLogout(remoteRevocation: RemoteRevocation): void {
 	console.log(`${green("✓")} Agent session cleared.`);
+
 	if (remoteRevocation.status === "confirmed") console.log(dim("Remote revocation confirmed."));
 	else if (remoteRevocation.status === "failed")
 		console.log(dim(`Remote revocation failed: ${remoteRevocation.error?.message ?? "unknown error"}`));

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 	syncPublicAgentUsage: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 	activeOrganizationId: null as string | null,
+	allowedCapabilities: null as string[] | null,
 }));
 
 vi.mock("@server/db", () => ({
@@ -52,6 +53,8 @@ vi.mock("@server/features/billing", async (original) => ({
 }));
 
 vi.mock("@server/features/auth", () => ({
+	agentHasCapability: (_agent: unknown, capability: string) =>
+		!mocks.allowedCapabilities || mocks.allowedCapabilities.includes(capability),
 	requireAuth: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", { id: mocks.userId, username: "alice" });
 		c.set("agent", profile);
@@ -62,7 +65,13 @@ vi.mock("@server/features/auth", () => ({
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireOwnerHuman: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireAgent: async (_c: unknown, next: () => Promise<void>) => next(),
-	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
+	requireAgentCapability:
+		(capability: string) =>
+		async (c: { json: (body: unknown, status: number) => Response }, next: () => Promise<void>) => {
+			if (mocks.allowedCapabilities && !mocks.allowedCapabilities.includes(capability))
+				return c.json({ error: "Missing capability" }, 403);
+			await next();
+		},
 }));
 
 import { DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
@@ -612,4 +621,60 @@ it("unpublishes through the existing profile update operation", async () => {
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({ id: profile.id, visibility: "private" });
 	expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId, { visibility: "private" });
+});
+
+describe("agent visibility authorization", () => {
+	beforeEach(() => {
+		mocks.updateOwnedAgent.mockReset();
+	});
+	const organizationId = "00000000-0000-4000-8000-000000000005";
+
+	for (const [body, capabilities] of [
+		[{ visibility: "private" }, ["profile:update"]],
+		[{ visibility: "public" }, ["profile:publish"]],
+		[{ visibility: "organization", organizationId }, ["profile:share"]],
+		[{ visibility: "private", organizationId }, ["profile:share"]],
+		[{ visibility: "public", organizationId }, ["profile:publish", "profile:share"]],
+	] as const) {
+		it(`requires all scoped grants for ${JSON.stringify(body)}`, async () => {
+			const request = () =>
+				app.request("/self/visibility", {
+					method: "PUT",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(body),
+				});
+
+			try {
+				for (const missing of capabilities) {
+					mocks.allowedCapabilities = capabilities.filter((capability) => capability !== missing);
+					expect((await request()).status).toBe(403);
+					expect(mocks.updateOwnedAgent).not.toHaveBeenCalled();
+				}
+
+				mocks.allowedCapabilities = [...capabilities];
+				mocks.updateOwnedAgent.mockResolvedValue({ ...profile, ...body });
+				expect((await request()).status).toBe(200);
+				expect(mocks.updateOwnedAgent).toHaveBeenCalledWith(profile.id, mocks.userId, body);
+			} finally {
+				mocks.allowedCapabilities = null;
+			}
+		});
+	}
+
+	for (const body of [
+		{ visibility: "organization" },
+		{ visibility: "public", userId: "other" },
+		{ visibility: "public", kind: "persistent" },
+	]) {
+		it(`rejects invalid visibility mutation ${JSON.stringify(body)}`, async () => {
+			const response = await app.request("/self/visibility", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+
+			expect(response.status).toBe(400);
+			expect(mocks.updateOwnedAgent).not.toHaveBeenCalled();
+		});
+	}
 });

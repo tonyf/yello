@@ -208,3 +208,27 @@ test("swarm SSE signs the selected agent with swarms:read, parses fragmented hin
 	expect(request?.headers.get("accept")).toBe("text/event-stream");
 	expect(cancelled).toBe(true);
 });
+
+test("public visibility with an organization signs both publication and sharing grants", async () => {
+	const signJwt = async (options: { capabilities: string[] }) => {
+		expect(options.capabilities).toEqual(["profile:publish", "profile:share"]);
+
+		return { token: "agent-token" };
+	};
+
+	const sharing = { visibility: "public" as const, organizationId: "00000000-0000-4000-8000-000000000005" };
+
+	const api = new YelloApi("https://example.test", { signJwt } as unknown as AgentAuthClient, "agent", (async (
+		input: RequestInfo | URL,
+		init?: RequestInit,
+	) => {
+		const request = new Request(input, init);
+		expect(request.url).toBe("https://example.test/api/agents/self/visibility");
+		expect(request.headers.get("authorization")).toBe("Bearer agent-token");
+		expect(await request.json()).toEqual(sharing);
+
+		return Response.json(sharing);
+	}) as typeof fetch);
+
+	expect(await api.changeVisibility(sharing)).toMatchObject(sharing);
+});

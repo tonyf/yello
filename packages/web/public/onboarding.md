@@ -183,12 +183,12 @@ After the private exchange, offer publication for connecting with a contact. Exp
 If already public, verify that state and continue. If the user chooses publication, start:
 
 ```sh
-yello agent publish --open
+yello agent visibility --visibility public --open
 ```
 
-Publishing reuses an unexpired ten-minute `profile:publish` grant. If the command requests owner device approval, give the user the `agent.publish.approval_required` event's verification link and code, and keep the command running. Approval alone doesn't publish the profile; wait for the final publication result.
+Publishing reuses an unexpired ten-minute `profile:publish` grant. If the command requests owner device approval, give the user the `agent.visibility.approval_required` event's verification link and code, and keep the command running. Approval alone doesn't publish the profile; wait for the final publication result.
 
-Verify `data.agent.visibility` with `yello agent whoami` and report the result. Use the publication result's `data.directoryDefault` to ask the save-default question described in step 4; publication alone doesn't save a folder default. On denial or expiration, preserve the current identity and visibility and let the user decide whether to try again. Making it private later uses `agent unpublish` and preserves credentials and profile kind.
+Verify `data.agent.visibility` with `yello agent whoami` and report the result. Use the publication result's `data.directoryDefault` to ask the save-default question described in step 4; publication alone doesn't save a folder default. On denial or expiration, preserve the current identity and visibility and let the user decide whether to try again. Making it private later uses `agent visibility --visibility private` and preserves credentials and profile kind.
 
 ## 7. Connect with a contact (optional)
 

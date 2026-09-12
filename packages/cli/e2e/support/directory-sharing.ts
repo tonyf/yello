@@ -29,6 +29,30 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 		return (result.json as { data: T }).data;
 	};
 
+	const approveVisibility = async (args: string[], capabilities: string[]) => {
+		const command = harness.alice.spawn(args, { env: context });
+
+		const event = (await command.readJsonLine(
+			(value) =>
+				!!value &&
+				typeof value === "object" &&
+				"type" in value &&
+				value.type === "agent.visibility.approval_required",
+			30000,
+		)) as { data: { userCode: string; verificationUriComplete: string } };
+
+		const agentId = new URL(event.data.verificationUriComplete).searchParams.get("agent_id");
+
+		if (!agentId) throw new Error("Missing approval agent ID");
+		await harness.aliceHuman.previewAgentApproval(agentId, event.data.userCode);
+		await harness.aliceHuman.approveCapabilities(agentId, event.data.userCode, capabilities);
+		const result = await command.waitForExit();
+		expect(result.exitCode, result.stderr).toBe(0);
+		const last = result.stdout.trim().split("\n").at(-1)!;
+
+		return (JSON.parse(last) as { data: SharingResult }).data;
+	};
+
 	const start = async (index: number) => {
 		const host = hosts[index];
 
@@ -65,7 +89,7 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 		expect(readDirectorySharing(directory).sharing).toBeNull();
 		const inspected = await run<{ organizations: Array<{ id: string; name: string }> }>(["agent", "visibility"]);
 		expect(inspected.organizations).toContainEqual({ id: org.id, name: org.name });
-		const published = await run<SharingResult>(["agent", "visibility", "--visibility", "public"]);
+		const published = await approveVisibility(["agent", "visibility", "--visibility", "public"], ["profile:publish"]);
 		expect(published.agent).toMatchObject({ id: first.profile.id, kind: "ephemeral", visibility: "public" });
 		expect(published.directoryDefault.question).toContain("all new chats");
 		expect(published.directoryDefault.saveCommand).toContain(directory);
@@ -78,14 +102,10 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 			organization_id: null,
 		});
 
-		const orgSharing = await run<SharingResult>([
-			"agent",
-			"visibility",
-			"--visibility",
-			"organization",
-			"--organization",
-			org.id,
-		]);
+		const orgSharing = await approveVisibility(
+			["agent", "visibility", "--visibility", "organization", "--organization", org.id],
+			["profile:share"],
+		);
 
 		expect(orgSharing.agent).toMatchObject({
 			id: first.profile.id,

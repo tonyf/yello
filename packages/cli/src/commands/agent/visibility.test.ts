@@ -3,7 +3,7 @@ import type { AgentAuthClient } from "@auth/agent";
 import { YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 import * as runtimeModule from "@/lib/runtime";
-import publish from "./publish";
+import { visibilityCommand } from "./visibility";
 
 for (const changeAt of ["status", "approval", "signing"] as const) {
 	test(`publication rejects a selection changed during ${changeAt}`, async () => {
@@ -48,13 +48,15 @@ for (const changeAt of ["status", "approval", "signing"] as const) {
 			assertCurrent,
 			serverUrl: api.serverUrl,
 			authAgentId: "runtime",
-			agent: { id: "profile", handle: "alice/worker" },
+			agent: { id: "profile", handle: "alice/worker", organizationId: null },
 		} as runtimeModule.AgentRuntime;
 
 		const run = spyOn(runtimeModule, "withAgentRuntime").mockImplementation(async (callback) => callback(runtime));
 
 		try {
-			await expect(publish.run!({ values: { pretty: false, open: false } } as never)).rejects.toMatchObject({
+			await expect(
+				visibilityCommand.run!({ values: { pretty: false, open: false, visibility: "public" } } as never),
+			).rejects.toMatchObject({
 				code: "assignment_changed",
 			});
 			expect(requests).toBe(0);

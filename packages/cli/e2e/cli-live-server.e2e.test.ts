@@ -87,10 +87,10 @@ async function loginAgent(input: {
 	const agent = record(created.agent);
 	expect(agent.visibility).toBe("private");
 	await success(input.client, ["agent", "use", string(created.handle), "--session", input.session], "agent.use");
-	const publish = input.client.spawn(["agent", "publish"]);
+	const publish = input.client.spawn(["agent", "visibility", "--visibility", "public"]);
 
 	const approval = record(
-		await publish.readJsonLine((value) => record(value).type === "agent.publish.approval_required", 30000),
+		await publish.readJsonLine((value) => record(value).type === "agent.visibility.approval_required", 30000),
 	);
 
 	const data = record(approval.data);
@@ -107,9 +107,9 @@ async function loginAgent(input: {
 
 	const final = jsonLines(published.stdout)
 		.map((value) => record(value))
-		.find((line) => line.command === "agent.publish");
+		.find((line) => line.command === "agent.visibility");
 
-	expect(final).toMatchObject({ data: { id: agent.id, visibility: "public" } });
+	expect(final).toMatchObject({ data: { agent: { id: agent.id, visibility: "public" } } });
 	await success(input.client, ["logout"], "logout");
 
 	return { ...agent, visibility: "public" } as AgentProfile;

@@ -2357,137 +2357,154 @@ test("session switch during swarm lookup prevents the subsequent mutation", asyn
 	expect(mutations).toBe(0);
 });
 
-for (const outcome of ["approved", "denied", "changed", "granted", "expired"] as const) {
-	test(`publication reuses capability device authorization (${outcome})`, async () => {
-		let storage: FileAgentStorage;
-		let published = 0;
-		let requested = false;
-		let approvalPolls = 0;
-		const calls: string[] = [];
+for (const visibility of ["public", "organization"] as const) {
+	const capability = visibility === "public" ? "profile:publish" : "profile:share";
+	const organizationId = "00000000-0000-4000-8000-000000000005";
 
-		function publicationGrants() {
-			if (requested && approvalPolls < 3) return [...grants(), { capability: "profile:publish", status: "pending" }];
+	for (const outcome of ["approved", "denied", "changed", "granted", "expired"] as const) {
+		test(`${visibility} visibility reuses capability device authorization (${outcome})`, async () => {
+			let storage: FileAgentStorage;
+			let published = 0;
+			let requested = false;
+			let approvalPolls = 0;
+			const calls: string[] = [];
 
-			if (requested && outcome === "denied")
-				return [...grants(), { capability: "profile:publish", status: "denied" }];
+			function publicationGrants() {
+				if (requested && approvalPolls < 3) return [...grants(), { capability: capability, status: "pending" }];
 
-			if (requested || outcome === "granted")
-				return [...grants(), { capability: "profile:publish", status: "active" }];
+				if (requested && outcome === "denied") return [...grants(), { capability: capability, status: "denied" }];
 
-			if (outcome === "expired")
-				return [
-					...grants(),
-					{
-						capability: "profile:publish",
+				if (requested || outcome === "granted") return [...grants(), { capability: capability, status: "active" }];
+
+				if (outcome === "expired")
+					return [
+						...grants(),
+						{
+							capability: capability,
+							status: "active",
+							expires_at: new Date(Date.now() - 1000).toISOString(),
+						},
+					];
+
+				return grants();
+			}
+
+			const serverUrl = await fixtureServer(async (request) => {
+				const path = new URL(request.url).pathname;
+				calls.push(path);
+
+				if (path === "/api/auth/agent/request-capability") {
+					requested = true;
+					expect(request.headers.get("authorization")).toMatch(/^Bearer /);
+					expect(await request.json()).toMatchObject({ capabilities: [capability] });
+
+					return json({
+						agent_id: "auth-self",
+						status: "pending",
+						agent_capability_grants: [{ capability: capability, status: "pending" }],
+						approval: {
+							method: "device_authorization",
+							verification_uri: `${serverUrl}/device/approve`,
+							verification_uri_complete: `${serverUrl}/device/approve?agent_id=auth-self&code=ABCD`,
+							user_code: "ABCD",
+							expires_in: 60,
+							interval: 0,
+						},
+					});
+				}
+
+				if (path === "/api/auth/agent/status") {
+					if (requested) approvalPolls++;
+
+					if (requested && outcome === "changed")
+						storage.clearAssignment(
+							"codex:publish-context",
+							storage.getAssignment("codex:publish-context")!.revision,
+						);
+
+					return json({
+						agent_id: "auth-self",
+						host_id: "host-self",
+						name: "Test agent",
+						mode: "delegated",
 						status: "active",
-						expires_at: new Date(Date.now() - 1000).toISOString(),
-					},
-				];
+						agent_capability_grants: publicationGrants(),
+					});
+				}
 
-			return grants();
-		}
+				if (path === "/api/agents/self/visibility" && request.method === "PUT") {
+					published++;
+					const jwt = request.headers.get("authorization")!.slice(7).split(".")[1]!;
+					expect(JSON.parse(Buffer.from(jwt, "base64url").toString()).capabilities).toEqual([capability]);
 
-		const serverUrl = await fixtureServer(async (request) => {
-			const path = new URL(request.url).pathname;
-			calls.push(path);
+					return json({
+						...profile(),
+						visibility,
+						organizationId: visibility === "organization" ? organizationId : null,
+					});
+				}
 
-			if (path === "/api/auth/agent/request-capability") {
-				requested = true;
-				expect(await request.json()).toMatchObject({ capabilities: ["profile:publish"] });
+				return handleCommandFixture(request, []);
+			});
 
-				return json({
-					agent_id: "auth-self",
-					status: "pending",
-					agent_capability_grants: [{ capability: "profile:publish", status: "pending" }],
-					approval: {
-						method: "device_authorization",
-						verification_uri: `${serverUrl}/device/approve`,
-						verification_uri_complete: `${serverUrl}/device/approve?agent_id=auth-self&code=ABCD`,
-						user_code: "ABCD",
-						expires_in: 60,
-						interval: 0,
-					},
+			const configDir = fixtureDir();
+			storage = await seedAgent(configDir, serverUrl);
+
+			if (outcome === "granted") {
+				const connection = (await storage.getAgentConnection("auth-self"))!;
+				await storage.setAgentConnection("auth-self", {
+					...connection,
+					capabilityGrants: [...connection.capabilityGrants, { capability: capability, status: "active" }],
 				});
 			}
 
-			if (path === "/api/auth/agent/status") {
-				if (requested) approvalPolls++;
+			storage.assignSession("codex:publish-context", null, storage.getIdentity("alice/test-agent", serverUrl)!);
 
-				if (requested && outcome === "changed")
-					storage.clearAssignment(
-						"codex:publish-context",
-						storage.getAssignment("codex:publish-context")!.revision,
-					);
-
-				return json({
-					agent_id: "auth-self",
-					host_id: "host-self",
-					name: "Test agent",
-					mode: "delegated",
-					status: "active",
-					agent_capability_grants: publicationGrants(),
-				});
-			}
-
-			if (path === "/api/agents/self/publication" && request.method === "PUT") {
-				published++;
-				const jwt = request.headers.get("authorization")!.slice(7).split(".")[1]!;
-				expect(JSON.parse(Buffer.from(jwt, "base64url").toString()).capabilities).toEqual(["profile:publish"]);
-
-				return json({ ...profile(), visibility: "public" });
-			}
-
-			return handleCommandFixture(request, []);
-		});
-
-		const configDir = fixtureDir();
-		storage = await seedAgent(configDir, serverUrl);
-
-		if (outcome === "granted") {
-			const connection = (await storage.getAgentConnection("auth-self"))!;
-			await storage.setAgentConnection("auth-self", {
-				...connection,
-				capabilityGrants: [...connection.capabilityGrants, { capability: "profile:publish", status: "active" }],
-			});
-		}
-
-		storage.assignSession("codex:publish-context", null, storage.getIdentity("alice/test-agent", serverUrl)!);
-
-		const result = await runCli(["agent", "publish"], {
-			YELLO_CONFIG_DIR: configDir,
-			YELLO_SERVER_URL: serverUrl,
-			CODEX_THREAD_ID: "publish-context",
-		});
-
-		const events = result.stdout
-			.trim()
-			.split("\n")
-			.filter(Boolean)
-			.map((line) => JSON.parse(line));
-
-		if (outcome !== "granted")
-			expect(events[0]).toMatchObject({ type: "agent.publish.approval_required", data: { userCode: "ABCD" } });
-
-		if (outcome === "approved" || outcome === "granted" || outcome === "expired") {
-			expect(result.exitCode, result.stderr).toBe(0);
-			expect(published).toBe(1);
-			expect(events.at(-1)).toMatchObject({
-				command: "agent.publish",
-				data: { id: "profile-self", visibility: "public" },
-			});
-		} else {
-			expect(result.exitCode).toBe(1);
-			expect(published).toBe(0);
-			expect(JSON.parse(result.stderr).error.code).toBe(
-				outcome === "denied" ? "agent_rejected" : "assignment_changed",
+			const result = await runCli(
+				[
+					"agent",
+					"visibility",
+					"--visibility",
+					visibility,
+					...(visibility === "organization" ? ["--organization", organizationId] : []),
+				],
+				{
+					YELLO_CONFIG_DIR: configDir,
+					YELLO_SERVER_URL: serverUrl,
+					CODEX_THREAD_ID: "publish-context",
+				},
 			);
-		}
 
-		expect(requested).toBe(outcome !== "granted");
+			const events = result.stdout
+				.trim()
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line));
 
-		if (requested) expect(approvalPolls).toBeGreaterThanOrEqual(3);
-		expect(calls.some((path) => path.startsWith("/api/agent-publications"))).toBe(false);
-	});
+			if (outcome !== "granted")
+				expect(events[0]).toMatchObject({ type: "agent.visibility.approval_required", data: { userCode: "ABCD" } });
+
+			if (outcome === "approved" || outcome === "granted" || outcome === "expired") {
+				expect(result.exitCode, result.stderr).toBe(0);
+				expect(published).toBe(1);
+				expect(events.at(-1)).toMatchObject({
+					command: "agent.visibility",
+					data: { agent: { id: "profile-self", visibility } },
+				});
+			} else {
+				expect(result.exitCode).toBe(1);
+				expect(published).toBe(0);
+				expect(JSON.parse(result.stderr).error.code).toBe(
+					outcome === "denied" ? "agent_rejected" : "assignment_changed",
+				);
+			}
+
+			expect(requested).toBe(outcome !== "granted");
+
+			if (requested) expect(approvalPolls).toBeGreaterThanOrEqual(3);
+			expect(calls.some((path) => path.startsWith("/api/agent-publications"))).toBe(false);
+		});
+	}
 }
 
 // Exercise the shared session-aware login engine after public login became explicitly named.
@@ -2632,18 +2649,23 @@ test("expired credentials with stale ephemeral metadata suggest named recovery f
 	expect(error.message.indexOf("agent login")).toBeLessThan(error.message.indexOf("agent create"));
 });
 
-test("unpublish returns the updated profile through existing update authorization", async () => {
+test("private visibility returns the updated profile through existing update authorization", async () => {
 	const serverUrl = await fixtureServer((request) =>
-		new URL(request.url).pathname === "/api/agents/self/publication"
+		new URL(request.url).pathname === "/api/agents/self/visibility"
 			? json({ ...profile(), visibility: "private" })
 			: handleCommandFixture(request, []),
 	);
 
 	const configDir = fixtureDir();
 	await seedAgent(configDir, serverUrl);
-	const result = await runCli(["agent", "unpublish"], { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl });
+
+	const result = await runCli(["agent", "visibility", "--visibility", "private"], {
+		YELLO_CONFIG_DIR: configDir,
+		YELLO_SERVER_URL: serverUrl,
+	});
+
 	expect(result.exitCode, result.stderr).toBe(0);
-	expect(JSON.parse(result.stdout).data).toMatchObject({ id: "profile-self", visibility: "private" });
+	expect(JSON.parse(result.stdout).data.agent).toMatchObject({ id: "profile-self", visibility: "private" });
 });
 
 test("send preserves its request ID and honors explicit pretty output", async () => {
@@ -2797,3 +2819,35 @@ for (const failure of ["request_timeout", "append_requires_inspection", "message
 		}
 	});
 }
+
+for (const command of ["publish", "unpublish"]) {
+	test(`agent ${command} is removed`, async () => {
+		const result = await runCli(["agent", command]);
+		expect(result.exitCode).not.toBe(0);
+		expect(JSON.parse(result.stderr).error).toMatchObject({
+			code: "invalid_arguments",
+			message: `Command not found: ${command}`,
+		});
+	});
+}
+
+test("visibility inspection lists organizations using only agent credentials", async () => {
+	const organizations = [{ id: "00000000-0000-4000-8000-000000000005", name: "Team" }];
+
+	const serverUrl = await fixtureServer((request) => {
+		if (new URL(request.url).pathname === "/api/agents/self/organizations") {
+			const jwt = request.headers.get("authorization")!.slice(7).split(".")[1]!;
+			expect(JSON.parse(Buffer.from(jwt, "base64url").toString()).capabilities).toEqual(["profile:read"]);
+
+			return json(organizations);
+		}
+
+		return handleCommandFixture(request, []);
+	});
+
+	const configDir = fixtureDir();
+	await seedAgent(configDir, serverUrl);
+	const result = await runCli(["agent", "visibility"], { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl });
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(JSON.parse(result.stdout).data).toMatchObject({ agent: { id: "profile-self" }, organizations });
+});

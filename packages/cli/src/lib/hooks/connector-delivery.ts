@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
+import { nativeCliCommand } from "@/lib/current-cli";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
@@ -104,7 +105,7 @@ export class ConnectorDelivery {
 				api: runtime.api,
 				adapter: this.adapter,
 				connectionReady: this.connectionReady,
-				commandPrefix: "yello delivery",
+				commandPrefix: `${nativeCliCommand()} delivery`,
 				preference: () => {
 					const preference = this.storage.getDeliveryPreference(target);
 

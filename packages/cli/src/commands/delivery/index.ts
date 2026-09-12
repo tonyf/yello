@@ -1,7 +1,7 @@
 import { define } from "gunshi";
 import { z } from "zod";
 import { defineGroup } from "@/commands/group";
-import { localDeliveryRequest, nativeDeliveryStatus } from "@/lib/delivery/client";
+import { localDeliveryRequest, nativeDeliveryStatus, manualDeliverySelected } from "@/lib/delivery/client";
 import { configureDelivery } from "@/lib/delivery/preferences";
 
 export { localDeliveryRequest } from "@/lib/delivery/client";
@@ -42,7 +42,7 @@ const status = define({
 	description: "Inspect delivery selection, discovery, and per-chat recovery",
 	args: { chat: { type: "string" }, offset: { type: "number", default: 0 } },
 	run: async ({ values }) => {
-		if (process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
+		if (manualDeliverySelected() && process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
 			const { meta, ...data } = z
 				.object({
 					meta: z

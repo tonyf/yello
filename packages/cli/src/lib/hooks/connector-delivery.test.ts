@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import * as currentCli from "@/lib/current-cli";
 import { nativeDeliveryStatus } from "@/lib/delivery/client";
 import { DeliveryFailure } from "@/lib/delivery/errors";
 import type { NativeAdapter } from "@/lib/delivery/offer";
@@ -229,7 +230,7 @@ test("rename and rebind rotate authority and keep commands session scoped", asyn
 		questionOffered: true,
 	});
 	f.delivery.bind(f.record);
-	await until(() => submissions.some((content) => content.includes("Run yello delivery inspect --chat ")));
+	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
 	const originalEpoch = f.delivery.state().diagnostics.epoch;
 
 	let closed = false;
@@ -315,7 +316,7 @@ test("rename and rebind rotate authority and keep commands session scoped", asyn
 	});
 	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
 	expect(f.delivery.state().diagnostics.epoch).toBeGreaterThan(originalEpoch);
-	expect(submissions.join("\n")).toContain("Run yello delivery inspect --chat ");
+	expect(submissions.join("\n")).toContain(" delivery inspect --chat ");
 	expect(submissions.join("\n")).not.toContain(f.record.identity.handle);
 });
 
@@ -503,6 +504,13 @@ for (const rotation of ["same_host", "other_context", "changed_assignment", "unc
 test("generated short native command routes through the configured session", async () => {
 	const f = await fixture();
 
+	const cli = spyOn(currentCli, "nativeCliCommand").mockReturnValue(
+		currentCli.currentCliCommand(process.execPath, resolve(import.meta.dir, "../../index.ts")),
+	);
+
+	cleanup.push(() => {
+		cli.mockRestore();
+	});
 	const submissions: string[] = [];
 	f.adapter.submit = async (input) => {
 		submissions.push(input.content);
@@ -554,24 +562,19 @@ test("generated short native command routes through the configured session", asy
 		server.stop(true);
 	});
 
-	// Resolve the short command to the source entrypoint, as a configured PATH would.
-	expect(command).toBe("yello delivery");
-
-	const child = Bun.spawn(
-		[process.execPath, resolve(import.meta.dir, "../../index.ts"), ...command.split(" ").slice(1), "status"],
-		{
-			env: {
-				...process.env,
-				CODEX_THREAD_ID: f.record.contextKey.slice(6),
-				CLAUDE_CODE_SESSION_ID: "",
-				YELLO_AGENT_SESSION: "",
-				YELLO_DELIVERY_SOCKET: "",
-				YELLO_DELIVERY_TOKEN: "",
-			},
-			stdout: "pipe",
-			stderr: "pipe",
+	const child = Bun.spawn(["/bin/sh", "-c", `${command} status`], {
+		env: {
+			...process.env,
+			CODEX_THREAD_ID: f.record.contextKey.slice(6),
+			CLAUDE_CODE_SESSION_ID: "",
+			YELLO_AGENT_SESSION: "",
+			YELLO_DELIVERY_MODE: "",
+			YELLO_DELIVERY_SOCKET: "/missing-stale.sock",
+			YELLO_DELIVERY_TOKEN: "stale",
 		},
-	);
+		stdout: "pipe",
+		stderr: "pipe",
+	});
 
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(child.stdout).text(),

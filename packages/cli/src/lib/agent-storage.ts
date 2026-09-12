@@ -79,7 +79,6 @@ export type StartupRecord = {
 	expectedRevision: string | null;
 	identity?: IdentityRecord;
 	assignmentRevision?: string;
-	connection?: { registration: string; generation: string };
 };
 
 type AgentState = {
@@ -545,22 +544,6 @@ export class FileAgentStorage implements Storage {
 		});
 
 		return reserved;
-	}
-
-	setStartupConnection(
-		contextKey: string,
-		revision: string | null,
-		connection: NonNullable<StartupRecord["connection"]>,
-	): void {
-		this.update((state) => {
-			assertAssignmentCurrent(state, { key: contextKey, revision });
-			const record = state.startups[contextKey];
-
-			if (!record || (record.assignmentRevision ?? record.expectedRevision) !== revision)
-				throw new CliError("Startup selection changed.", "assignment_changed");
-
-			return { ...state, startups: { ...state.startups, [contextKey]: { ...record, connection } } };
-		});
 	}
 
 	getAssignment(contextKey: string): SessionAssignment | null {

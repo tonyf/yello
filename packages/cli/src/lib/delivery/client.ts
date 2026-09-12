@@ -73,17 +73,7 @@ function nativeEndpoint(action: string, runtime?: AgentRuntime) {
 		attachment.identity.agentId !== runtime.authAgentId
 	)
 		throw new CliError("Resume this native session to attach its selected identity.", "native_binding_mismatch");
-	const registrationPath = process.env.YELLO_NATIVE_REGISTRATION?.trim() || attachment.connection.registration;
-
-	if (registrationPath !== attachment.connection.registration)
-		throw new CliError(
-			"The configured registration differs from this session's attachment.",
-			"native_binding_mismatch",
-		);
-	const registration = readRegistration(registrationPath);
-
-	if (registration.protocolVersion !== 2)
-		throw new CliError("Restart the native connector with this CLI version.", "native_connector_upgrade_required");
+	const registration = readRegistration(attachment.connection.registration);
 
 	if (
 		registration.contextKey !== context.key ||

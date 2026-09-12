@@ -1,16 +1,16 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import type { StartupRecord } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import type { NativeAttachment } from "./attachment";
 
+/** A Claude channel starts unbound (null context) and binds when its session's hook or CLI attaches. */
 export const NativeRegistration = z.object({
-	version: z.literal(1),
-	protocolVersion: z.literal(2).optional(),
+	version: z.literal(2),
 	via: z.enum(["codex", "claude"]),
-	contextKey: z.string(),
+	contextKey: z.string().nullable(),
+	hostPid: z.number().int().optional(),
 	serverUrl: z.string(),
 	generation: z.string().uuid(),
 	socket: z.string(),
@@ -43,11 +43,17 @@ export function readRegistration(path: string): NativeRegistration {
 
 	return value;
 }
-
+export const RegistrationStatus = z.object({
+	generation: z.string(),
+	contextKey: z.string().nullable(),
+	serverUrl: z.string(),
+	state: z.enum(["ready", "pending", "unbound"]),
+});
 export async function registrationRequest(
 	registration: NativeRegistration,
 	action: "status" | "bind",
-	payload?: StartupRecord | NativeAttachment,
+	contextKey: string,
+	payload?: NativeAttachment,
 ) {
 	const response = await fetch(`http://localhost/${action}`, {
 		unix: registration.socket,
@@ -55,7 +61,7 @@ export async function registrationRequest(
 		headers: { authorization: `Bearer ${registration.token}`, "content-type": "application/json" },
 		body: JSON.stringify({
 			generation: registration.generation,
-			contextKey: registration.contextKey,
+			contextKey,
 			serverUrl: registration.serverUrl,
 			payload,
 		}),
@@ -68,31 +74,22 @@ export async function registrationRequest(
 			"native_binding_rejected",
 		);
 	}
-
-	return z
-		.object({
-			generation: z.string(),
-			contextKey: z.string(),
-			serverUrl: z.string(),
-			state: z.enum(["ready", "pending", "unbound"]),
-			channelEnabled: z.boolean(),
-		})
-		.parse(await response.json());
+	return RegistrationStatus.parse(await response.json());
 }
-
+/** An unbound channel can still serve this context; a channel bound elsewhere cannot. */
 export async function verifyRegistration(registration: NativeRegistration, contextKey: string, serverUrl: string) {
-	if (registration.contextKey !== contextKey || registration.serverUrl !== serverUrl)
+	if (
+		(registration.contextKey !== null && registration.contextKey !== contextKey) ||
+		registration.serverUrl !== serverUrl
+	)
 		throw new CliError("The native connector belongs to another thread or server.", "native_binding_mismatch");
-	const result = await registrationRequest(registration, "status");
-
+	const result = await registrationRequest(registration, "status", contextKey);
 	if (
 		result.generation !== registration.generation ||
-		result.contextKey !== contextKey ||
-		result.serverUrl !== serverUrl ||
-		!result.channelEnabled
+		(result.contextKey !== null && result.contextKey !== contextKey) ||
+		result.serverUrl !== serverUrl
 	)
-		throw new CliError("Configure the matching native connector and enable its channel.", "native_binding_mismatch");
-
+		throw new CliError("The native connector belongs to another thread or server.", "native_binding_mismatch");
 	return result;
 }
 
@@ -108,15 +105,4 @@ export async function closeRegistration(registration: NativeRegistration) {
 		}),
 		signal: AbortSignal.timeout(1000),
 	});
-}
-
-export function matchesRegistration(
-	value: { generation?: string; contextKey?: string; serverUrl?: string },
-	expected: NativeRegistration,
-) {
-	return (
-		value.generation === expected.generation &&
-		value.contextKey === expected.contextKey &&
-		value.serverUrl === expected.serverUrl
-	);
 }

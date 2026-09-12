@@ -61,14 +61,14 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 
 		for (const output of initial) expect(output).toContain("Yello: ready.");
 		const record = storage.getStartup("codex:hook-one");
+		const attachment = storage.getNativeAttachment("codex:hook-one");
 
-		if (!record?.identity || !record.connection)
-			throw new Error("Hook did not save its selected identity and connection");
+		if (!record?.identity || !attachment) throw new Error("Hook did not save its selected identity and connection");
 		expect(storage.getAssignment("codex:inherited-parent")).toBeNull();
 		expect(await hook("hook-one", first.path, "compact")).toContain(record.identity.handle);
 		expect(storage.getStartup("codex:hook-one")?.assignmentRevision).toBe(record.assignmentRevision);
-		expect(storage.getStartup("codex:hook-one")?.connection).toEqual(record.connection);
-		const registration = readRegistration(record.connection.registration);
+		expect(storage.getNativeAttachment("codex:hook-one")?.connection).toEqual(attachment.connection);
+		const registration = readRegistration(attachment.connection.registration);
 		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
 		const [profile] = await sql`SELECT kind, visibility FROM agent_profile WHERE id=${record.identity.profileId}`;
 		expect(profile).toEqual({ kind: "ephemeral", visibility: "private" });
@@ -91,7 +91,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		await exerciseDiscoveryScheduling(harness);
 	} finally {
 		for (const key of ["codex:hook-one", "codex:hook-two"]) {
-			const reference = storage.getStartup(key)?.connection;
+			const reference = storage.getNativeAttachment(key)?.connection;
 
 			try {
 				if (reference) await closeRegistration(readRegistration(reference.registration));

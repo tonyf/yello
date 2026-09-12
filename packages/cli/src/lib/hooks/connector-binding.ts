@@ -1,14 +1,14 @@
 import { z } from "zod";
-import type { FileAgentStorage, StartupRecord } from "@/lib/agent-storage";
+import type { FileAgentStorage } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
 import { NativeAttachment } from "./attachment";
 import type { BindingObservation } from "./binding-observation";
 import type { ConnectorDelivery } from "./connector-delivery";
-import { matchesRegistration, type NativeRegistration } from "./registration";
+import type { NativeRegistration } from "./registration";
 
 const ConnectorBody = z.object({
 	generation: z.string().optional(),
-	contextKey: z.string().optional(),
+	contextKey: z.string().nullable().optional(),
 	serverUrl: z.string().optional(),
 	payload: z.json().optional(),
 	identity: z.json().optional(),
@@ -16,21 +16,8 @@ const ConnectorBody = z.object({
 
 export type ConnectorBody = z.infer<typeof ConnectorBody>;
 
-const StartupBinding = z.object({
-	kind: z.never().optional(),
-	version: z.literal(1),
-	contextKey: z.string(),
-	serverUrl: z.string(),
-	attemptId: z.string(),
-	phase: z.enum(["reserved", "provisioned", "selected"]),
-	expectedRevision: z.string().nullable(),
-	identity: NativeAttachment.shape.identity.extend({ profileId: z.string().optional() }).optional(),
-	assignmentRevision: z.string().optional(),
-	connection: NativeAttachment.shape.connection.optional(),
-});
-
 export class ConnectorBinding {
-	private binding?: StartupRecord | NativeAttachment;
+	private binding?: NativeAttachment;
 	clear() {
 		this.binding = undefined;
 	}
@@ -41,18 +28,17 @@ export class ConnectorBinding {
 	) {}
 	observe(): BindingObservation {
 		if (!this.binding) return { kind: "current" };
-		let saved: StartupRecord | NativeAttachment | null | undefined;
+		let saved: NativeAttachment | null | undefined;
 
 		try {
-			saved = this.readRecord(this.binding);
+			saved = this.storage.getNativeAttachment(this.binding.contextKey);
 		} catch (error) {
 			return { kind: "invalid", error };
 		}
 
 		if (
 			saved?.assignmentRevision === this.binding.assignmentRevision &&
-			(saved?.connection?.generation !== this.registration.generation ||
-				saved?.connection?.registration !== this.path)
+			(saved?.connection.generation !== this.registration.generation || saved?.connection.registration !== this.path)
 		)
 			return { kind: "replaced" };
 
@@ -67,11 +53,14 @@ export class ConnectorBinding {
 	get selected() {
 		return this.binding !== undefined;
 	}
+	get contextKey() {
+		return this.binding?.contextKey;
+	}
 	assertCurrent() {
 		if (!this.binding) return;
-		this.assertRecord(this.binding, this.readRecord(this.binding));
+		this.assertRecord(this.binding, this.storage.getNativeAttachment(this.binding.contextKey));
 	}
-	bind(candidate: StartupRecord | NativeAttachment | undefined) {
+	bind(candidate: NativeAttachment | undefined) {
 		if (
 			!candidate ||
 			candidate.contextKey !== this.registration.contextKey ||
@@ -81,29 +70,18 @@ export class ConnectorBinding {
 
 		if (this.binding && this.binding.assignmentRevision !== candidate.assignmentRevision)
 			throw new CliError("Native connector cannot replace its identity.", "native_binding_mismatch");
-		this.assertRecord(candidate, this.readRecord(candidate));
+		this.assertRecord(candidate, this.storage.getNativeAttachment(candidate.contextKey));
 		this.binding = candidate;
 	}
-	private readRecord(record: StartupRecord | NativeAttachment) {
-		return "kind" in record
-			? this.storage.getNativeAttachment(record.contextKey)
-			: this.storage.getStartup(record.contextKey);
-	}
-	private assertRecord(
-		record: StartupRecord | NativeAttachment,
-		saved: StartupRecord | NativeAttachment | null | undefined,
-	) {
-		if (!record.identity || !record.assignmentRevision)
-			throw new CliError("No selected startup identity.", "native_binding_mismatch");
-
+	private assertRecord(record: NativeAttachment, saved: NativeAttachment | null | undefined) {
 		if (
-			saved?.identity?.agentId !== record.identity.agentId ||
-			saved?.identity?.profileId !== record.identity.profileId ||
-			saved?.identity?.serverUrl !== record.identity.serverUrl ||
-			saved?.identity?.assignmentRevision !== record.identity.assignmentRevision ||
+			saved?.identity.agentId !== record.identity.agentId ||
+			saved?.identity.profileId !== record.identity.profileId ||
+			saved?.identity.serverUrl !== record.identity.serverUrl ||
+			saved?.identity.assignmentRevision !== record.identity.assignmentRevision ||
 			saved?.assignmentRevision !== record.assignmentRevision ||
-			saved?.connection?.generation !== this.registration.generation ||
-			saved?.connection?.registration !== this.path
+			saved?.connection.generation !== this.registration.generation ||
+			saved?.connection.registration !== this.path
 		)
 			throw new CliError("Startup binding changed.", "native_binding_mismatch");
 		this.storage.assertSelectionCurrent(
@@ -121,10 +99,10 @@ export function connectorHandler(
 	native: {
 		closed(): boolean;
 		initialized(): Promise<boolean>;
-		channelEnabled: boolean;
 		stop(): void;
 		refresh?(): void;
-		bound?(record: StartupRecord | NativeAttachment): void;
+		/** The connector owns context transitions; the binding only validates the record it is handed. */
+		bind(record: NativeAttachment | undefined): void;
 		request?: ConnectorDelivery["request"];
 		deliveryState?: ConnectorDelivery["state"];
 	},
@@ -137,8 +115,8 @@ export function connectorHandler(
 
 			const body = ConnectorBody.parse(await request.json());
 
-			if (!matchesRegistration(body, registration)) return new Response(null, { status: 409 });
 			const action = new URL(request.url).pathname;
+			if (!admitted(action, body, registration)) return new Response(null, { status: 409 });
 
 			if (action === "/close") {
 				native.stop();
@@ -146,13 +124,11 @@ export function connectorHandler(
 				return new Response(null, { status: 204 });
 			}
 
-			if (action === "/bind" && native.channelEnabled) {
-				const candidate = z.union([NativeAttachment, StartupBinding]).safeParse(body.payload);
-
+			if (action === "/bind") {
+				const candidate = NativeAttachment.safeParse(body.payload);
 				if (!candidate.success)
 					throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
-				binding.bind(candidate.data);
-				native.bound?.(candidate.data);
+				native.bind(candidate.data);
 			} else if (action.startsWith("/delivery/") && native.request) {
 				binding.assertCurrent();
 
@@ -168,13 +144,26 @@ export function connectorHandler(
 				contextKey: registration.contextKey,
 				serverUrl: registration.serverUrl,
 				state: connectionState(binding.selected, initialized),
-				channelEnabled: native.channelEnabled,
 				delivery: native.deliveryState?.(),
 			});
 		} catch (error) {
 			return connectorError(error);
 		}
 	};
+}
+
+/** A bind names the context it wants; every other action must name the bound context. */
+function admitted(action: string, body: ConnectorBody, registration: NativeRegistration) {
+	if (body.generation !== registration.generation || body.serverUrl !== registration.serverUrl) return false;
+
+	if (action === "/bind") {
+		const candidate = NativeAttachment.safeParse(body.payload);
+		return body.contextKey != null && candidate.success && candidate.data.contextKey === body.contextKey;
+	}
+
+	if (action === "/status" && registration.contextKey === null) return true;
+
+	return body.contextKey === registration.contextKey;
 }
 
 function connectionState(selected: boolean, initialized: boolean) {

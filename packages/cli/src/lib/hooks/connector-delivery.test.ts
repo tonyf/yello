@@ -1,10 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
-import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
+import { FileAgentStorage } from "@/lib/agent-storage";
 import * as currentCli from "@/lib/current-cli";
 import { DeliveryFailure } from "@/lib/delivery/errors";
 import type { NativeAdapter } from "@/lib/delivery/offer";
@@ -14,8 +14,9 @@ import { refreshBinding } from "./binding-observation";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
 import { monitorFileChanges } from "./file-change-monitor";
+import { codexDaemonSocket } from "./native-paths";
 import { readRegistration, type NativeRegistration } from "./registration";
-import { rotateRegistration } from "./registration-file";
+import { rotatedAuthority, updateRegistration } from "./registration-file";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 
@@ -120,17 +121,19 @@ async function fixture() {
 	const identity = storage.getIdentity(handle, serverUrl)!;
 	const contextKey = `codex:${crypto.randomUUID()}`;
 	const assignment = storage.assignSession(contextKey, null, identity);
-	const path = join(directory, "registration.json");
+	// Codex connections live at the thread's deterministic registration path.
+	const path = join(directory, "native", "codex", `${contextKey.slice(6)}.json`);
+	mkdirSync(join(directory, "native", "codex"), { recursive: true, mode: 0o700 });
 
 	const registration: NativeRegistration = {
-		version: 1,
-		protocolVersion: 2,
+		version: 2,
 		via: "codex",
 		contextKey,
 		serverUrl,
 		generation: crypto.randomUUID(),
 		socket: join(directory, "control.sock"),
 		token: crypto.randomUUID(),
+		nativeSocket: resolve(codexDaemonSocket()),
 	};
 
 	const record: NativeAttachment = {
@@ -155,7 +158,7 @@ async function fixture() {
 		close: async () => {},
 	};
 
-	const delivery = new ConnectorDelivery(storage, registration, path, binding, adapter);
+	const delivery = new ConnectorDelivery(storage, registration, binding, adapter);
 	cleanup.push(() => delivery.close());
 
 	return { delivery, record, state, requests, adapter, storage, registration, binding };
@@ -229,7 +232,6 @@ test("rename and rebind rotate authority and generate commands with the new hand
 	const handler = connectorHandler(f.registration, f.binding, {
 		closed: () => closed,
 		initialized: async () => true,
-		channelEnabled: true,
 		stop: () => {
 			closed = true;
 		},
@@ -240,7 +242,7 @@ test("rename and rebind rotate authority and generate commands with the new hand
 				observe: () => f.binding.observe(),
 				invalidate: (error) => f.delivery.invalidate(error),
 				clear: () => f.binding.clear(),
-				rotate: () => rotateRegistration(path, f.registration),
+				rotate: () => updateRegistration(path, f.registration, rotatedAuthority()),
 				stop: () => {
 					closed = true;
 				},
@@ -248,7 +250,10 @@ test("rename and rebind rotate authority and generate commands with the new hand
 
 			if (!closed) f.delivery.refresh();
 		},
-		bound: (record) => f.delivery.bind(record),
+		bind: (record) => {
+			f.binding.bind(record);
+			if (record) f.delivery.bind(record);
+		},
 		deliveryState: () => f.delivery.state(),
 	});
 
@@ -355,8 +360,8 @@ test("canceled authenticated HTTP commands cannot start provisional chat lookups
 	const handler = connectorHandler(f.registration, f.binding, {
 		closed: () => false,
 		initialized: async () => true,
-		channelEnabled: true,
 		stop() {},
+		bind: (record) => f.binding.bind(record),
 		request: (action, payload, identity, signal) => f.delivery.request(action, payload, identity, signal),
 	});
 
@@ -454,7 +459,7 @@ for (const rotation of ["same_host", "other_context", "changed_assignment", "unc
 				expect(body.generation).toBe(f.registration.generation);
 				expect(request.headers.get("authorization")).toBe(`Bearer ${f.registration.token}`);
 
-				return Response.json({ ...f.registration, state: "ready", channelEnabled: true });
+				return Response.json({ ...f.registration, state: "ready" });
 			},
 		});
 
@@ -579,7 +584,7 @@ for (const pretty of [true, false]) {
 		const server = Bun.serve({
 			unix: f.registration.socket,
 			fetch() {
-				return Response.json({ ...f.registration, state: "ready", channelEnabled: true });
+				return Response.json({ ...f.registration, state: "ready" });
 			},
 		});
 
@@ -639,55 +644,6 @@ for (const pretty of [true, false]) {
 	});
 }
 
-for (const pending of [false, true]) {
-	test(`T03 modern binding drains before legacy mode (preparation pending: ${pending})`, async () => {
-		const f = await fixture(),
-			gate = Promise.withResolvers<void>();
-
-		if (pending) f.state.selfGate = gate.promise;
-		f.delivery.bind(f.record);
-
-		try {
-			await until(() =>
-				pending ? f.requests.includes("/api/agents/self") : f.delivery.state().state === "running",
-			);
-
-			const legacy: StartupRecord = {
-				version: 1,
-				contextKey: f.record.contextKey,
-				serverUrl: f.record.serverUrl,
-				attemptId: "legacy",
-				phase: "selected",
-				expectedRevision: null,
-				assignmentRevision: f.record.assignmentRevision,
-				identity: f.record.identity,
-				connection: f.record.connection,
-			};
-
-			const saved = JSON.parse(readFileSync(f.storage.file, "utf8"));
-			saved.startups[f.record.contextKey] = legacy;
-			writeFileSync(f.storage.file, JSON.stringify(saved), { mode: 0o600 });
-			f.binding.bind(legacy);
-			f.delivery.bind(legacy);
-			expect(f.delivery.state().phase).toBe("draining");
-		} finally {
-			gate.resolve();
-		}
-
-		await until(() => f.delivery.state().phase === "legacy");
-		await expect(f.delivery.nativeRequest("read", {})).rejects.toMatchObject({
-			code: "native_connector_upgrade_required",
-		});
-		const calls = f.requests.length;
-		await Bun.sleep(150);
-		expect(f.requests).toHaveLength(calls);
-		f.binding.bind(f.record);
-		f.delivery.bind(f.record);
-		await until(() => f.delivery.state().state === "running");
-		expect(f.requests.filter((path) => path === "/api/agents/self")).toHaveLength(2);
-	});
-}
-
 for (const path of ["timer", "request"] as const) {
 	test(`T04 malformed attachment is contained on the ${path} path without reparsing or rotating`, async () => {
 		const f = await fixture();
@@ -724,8 +680,8 @@ for (const path of ["timer", "request"] as const) {
 			const handler = connectorHandler(f.registration, f.binding, {
 				closed: () => false,
 				initialized: async () => true,
-				channelEnabled: true,
 				stop() {},
+				bind: (record) => f.binding.bind(record),
 				refresh,
 				deliveryState: () => f.delivery.state(),
 			});

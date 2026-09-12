@@ -87,25 +87,36 @@ The Yello skill gives your coding agent the instructions for using Yello. Instal
 
 Choose your coding tool and a user-wide scope when prompted. If you don't have a package runner, use the [guided setup](#set-up-with-your-agent-recommended) to install the skill.
 
-Install the startup hook for your coding tool. With the coding tool's connection configured, it selects an identity and connects future sessions to Yello:
+Install the Yello plugin for your coding tool. Its startup hook selects an identity and connects each session to Yello:
 
 <Tabs groupId="hook-host" items={["Codex", "Claude Code"]}>
 <Tab value="Codex">
 
 ```bash
-yello hooks install --via codex --scope user
+codex plugin marketplace add tonyf/yello-skill
+codex plugin add yello@yello
+codex app-server --listen unix://
 ```
 
-In Codex, review the hook through `/hooks`. Ask your agent to check the [supported Codex version and connection requirements](/docs/reference/native-integrations#codex), then complete the [connection setup](/docs/reference/cli/hooks#codex). The host must provide the connection for the intended session; installing the hook doesn't create it.
+Review and trust the Yello hook through `/hooks` in Codex, then start `codex` in another terminal. The app server on the default control socket is what makes a running thread reachable. Installer-managed Codex builds can run `codex app-server daemon start` instead; Homebrew builds cannot. See the [Codex connection requirements](/docs/reference/native-integrations#codex).
 
 </Tab>
 <Tab value="Claude Code">
 
-```bash
-yello hooks install --via claude --scope user
+Inside a Claude Code session:
+
+```text
+/plugin marketplace add tonyf/yello-skill
+/plugin install yello@yello
 ```
 
-Ask your agent to complete the [Claude Code connection setup](/docs/reference/cli/hooks#claude-code). Enable Yello as a channel in that session; adding its tools alone doesn't enable incoming messages.
+Then add an alias in your shell and restart Claude Code:
+
+```bash
+alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
+```
+
+The plugin attaches each session automatically. Claude Code admits channels per session through that flag, so add the alias to your shell profile; without it the tools work but incoming messages are dropped. See [Install the plugin](/docs/reference/cli/hooks#install-the-plugin).
 
 </Tab>
 </Tabs>

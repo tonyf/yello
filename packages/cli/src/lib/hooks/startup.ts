@@ -22,8 +22,6 @@ export async function sessionStartup(
 ): Promise<StartupResult> {
 	let release: (() => void) | undefined;
 	let record: StartupRecord | null = null;
-	let connection: Awaited<ReturnType<typeof connectionFor>> | undefined;
-	let bound = false;
 	let verified = false;
 
 	try {
@@ -38,50 +36,43 @@ export async function sessionStartup(
 
 		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
 			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
-		connection = await connectionFor(context, via, serverUrl, record, nativeSocket, signal);
-		record = await startIdentity(
-			storage,
-			context,
-			serverUrl,
-			record,
-			{
-				registration: connection.path,
-				generation: connection.registration.generation,
-			},
-			cwd,
-		);
+		// The identity is durable before any host connection is attempted, so a missing
+		// channel or daemon leaves a verified identity behind instead of a repeated provisioning.
+		record = await startIdentity(storage, context, serverUrl, record, cwd);
 		verified = true;
-		const result = await attachSelectedSession(context, nativeSocket, signal, { question: "defer", connection });
+		const connection = await connectionFor(context, via, serverUrl, nativeSocket, signal);
+		let bound = false;
+		try {
+			const result = await attachSelectedSession(context, nativeSocket, signal, { question: "defer", connection });
+			if (!result) throw new CliError("Native attachment is unavailable.", "native_binding_mismatch");
+			if (!["ready", "pending"].includes(result.state))
+				throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
+			const profile = await verifyStartupIdentity(storage, record);
+			const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
 
-		if (!result) throw new CliError("Native attachment is unavailable.", "native_binding_mismatch");
+			const preference = storage.offerStartupQuestions(
+				{ contextKey: context.key, serverUrl, profileId: profile.id },
+				result.delivery.assignmentRevision,
+				{ sharing: askSharing, deliveryRevision: result.askDelivery ? result.delivery.revision : undefined },
+			);
 
-		if (!["ready", "pending"].includes(result.state))
-			throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
-		const profile = await verifyStartupIdentity(storage, record);
-		const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
-
-		const preference = storage.offerStartupQuestions(
-			{ contextKey: context.key, serverUrl, profileId: profile.id },
-			result.delivery.assignmentRevision,
-			{ sharing: askSharing, deliveryRevision: result.askDelivery ? result.delivery.revision : undefined },
-		);
-
-		result.delivery.revision = preference?.revision ?? result.delivery.revision;
-		bound = true;
-
-		return {
-			...result,
-			state: result.state,
-			handle: record.identity?.handle,
-			serverUrl,
-			visibility: profile.visibility,
-			directory: record.directory?.path,
-			askSharing,
-		};
+			result.delivery.revision = preference?.revision ?? result.delivery.revision;
+			bound = true;
+			return {
+				...result,
+				state: result.state,
+				handle: record.identity?.handle,
+				serverUrl,
+				visibility: profile.visibility,
+				directory: record.directory?.path,
+				askSharing,
+			};
+		} finally {
+			if (connection.owned && !bound) await closeRegistration(connection.registration).catch(() => {});
+		}
 	} catch (error) {
 		return startupFailure(error, signal, verified ? record : null);
 	} finally {
-		if (connection?.owned && !bound) await closeRegistration(connection.registration).catch(() => {});
 		release?.();
 	}
 }

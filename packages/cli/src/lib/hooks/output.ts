@@ -46,7 +46,6 @@ export function hookOutput(result: StartupResult) {
 		},
 	};
 }
-
 const ACTIONS = new Map<string, string>(
 	Object.entries({
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
@@ -55,8 +54,13 @@ const ACTIONS = new Map<string, string>(
 		public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",
 		billing_unavailable:
 			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
-		native_configuration_required: "Configure the native connector for this exact thread, then resume it.",
-		native_connection_failed: "Check the native socket and supported host version, then resume this thread.",
+		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
+		claude_channel_required:
+			"Enable the Yello plugin and start Claude Code with --channels plugin:yello@yello so its channel can attach, then resume this session.",
+		codex_daemon_required:
+			"Cannot connect to the Codex app-server. Is it running? Keep codex app-server --listen unix:// running in another terminal (or run codex app-server daemon start with the installer build), then start Codex again in a terminal.",
+		native_connection_failed:
+			"Cannot attach to this thread through the Codex app-server on its control socket. Use a terminal Codex session on a supported version, then resume this thread.",
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
 		missing_human_session: "Run yello login, then start or resume this thread.",
 		unsupported_platform: "Run the native integration in WSL on Windows.",
@@ -66,10 +70,8 @@ const ACTIONS = new Map<string, string>(
 			"The saved runtime needs attention. Resume its provisioning explicitly before retrying this hook.",
 	}),
 );
-
 export function startupFailure(cause: unknown, signal: AbortSignal, verified: StartupRecord | null): StartupResult {
 	const code = cause instanceof CliError ? cause.code : "";
-
 	if (["assignment_changed", "startup_selection_exists"].includes(code))
 		return { state: "skipped", action: "This thread's concurrent identity selection is preserved." };
 
@@ -81,7 +83,7 @@ export function startupFailure(cause: unknown, signal: AbortSignal, verified: St
 		action: signal.aborted
 			? "Yello startup timed out. Resume this thread to retry its saved attempt."
 			: (ACTIONS.get(code) ??
-				"Yello setup could not be verified. Check the native connector and use yello agent status to inspect this thread before retrying."),
+				`Yello setup could not be verified (${code || "unknown_error"}). Check the native connector and use yello agent status to inspect this thread before retrying.`),
 	};
 }
 

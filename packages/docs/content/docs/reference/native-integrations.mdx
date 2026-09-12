@@ -7,14 +7,14 @@ Native integrations deliver Yello messages into a running coding session. The ha
 
 Native delivery requires macOS or Linux with Unix sockets and POSIX file permissions. On Windows, use a Linux environment such as WSL for native delivery. The Windows executable rejects `delivery run` before claiming a writer; it supports CLI account and identity commands.
 
-The opt-in [session hook commands](/docs/reference/cli/hooks) initialize an identity and native connection, then start delivery across matching current and future chats. Hook installation and native host configuration are separate requirements.
+The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native connection at session start, then starts delivery across matching current and future chats. Plugin installation and the host's own admission steps are separate requirements.
 
 ## Supported harnesses
 
 | Harness | Native connection | Destination | Requirements |
 | --- | --- | --- | --- |
-| [Codex](#codex) | App-server socket | Loaded thread ID | Codex version 0.153.4 up to, but excluding, 0.154.0; thread accepts direct input |
-| [Claude Code](#claude-code) | MCP channel over stdio | Session ID | Host enables the Yello MCP server as a channel and permits channel notifications |
+| [Codex](#codex) | App-server control socket | Loaded thread ID | Codex 0.153.4 or newer; an app server on the default control socket; terminal `codex` session; thread accepts direct input |
+| [Claude Code](#claude-code) | Plugin MCP channel over stdio | Session ID | Claude Code 2.1.214 or newer; session started with the Yello channel admitted |
 
 These are the implemented native adapters. Installing the Yello skill in another coding tool doesn't add a native delivery adapter for that tool. Identity management and transcript reads remain available through the CLI.
 
@@ -34,11 +34,15 @@ For the complete chat workflow, use [Start native delivery](/docs/guides/chats/s
 
 ### Connection requirements
 
-The adapter connects to an existing app-server socket for the intended loaded thread. The host must supply the real socket path and thread ID. Yello doesn't launch the host, load a thread, or discover the socket automatically.
+Codex runs hooks inside the app server that hosts the thread. The interactive `codex` CLI attaches to a local app server on the default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, when one is running, and that socket is the connection Yello uses. The hook supplies the exact thread ID. Yello doesn't launch the host or load a thread. Serve the socket with `codex app-server daemon start` (installer-managed builds) or `codex app-server --listen unix://` in a spare terminal; without it, the hook reports `needs_action` and keeps the identity.
 
-Use a loaded thread that accepts direct input. Archived threads and spawned subagent threads aren't supported destinations. The accepted version range is 0.153.4 up to, but excluding, 0.154.0.
+The desktop app runs its own app server over standard input and output, with no reachable socket. Threads hosted there can't receive incoming delivery.
 
-The session hook uses that host connection for all matching chats. For an explicit single-chat integration, the coordinator invocation is:
+Use a loaded thread that accepts direct input. Archived threads and spawned subagent threads aren't supported destinations. Codex 0.153.4 is the minimum version; there is no upper version bound. Yello validates app-server responses and the destination's current state before submitting input. An older or unidentifiable version is rejected during connection setup.
+
+Delivery uses the documented [`turn/start` tool-output interface](https://learn.chatgpt.com/docs/app-server) with an empty input array. Newer versions are accepted when they satisfy the required protocol contracts. A malformed response or uncertain write still follows the existing failure and recovery rules; a newer version number alone doesn't establish successful delivery.
+
+The session hook uses that host connection for all matching chats. For an explicitly launched app server (`codex app-server --listen unix://PATH` with `codex --remote unix://PATH`), set `YELLO_CODEX_NATIVE_SOCKET` for the hook. For an explicit single-chat integration, the coordinator invocation is:
 
 ```bash
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>
@@ -54,19 +58,19 @@ The delivered batch includes the exact CLI acknowledgment command and any comman
 
 ### Host setup boundary
 
-A thread ID alone isn't sufficient. The socket must reach the app server hosting that loaded thread. Yello currently has no general installer that exposes this connection for an arbitrary Codex installation. If the host doesn't provide it, native setup remains incomplete.
+A thread ID alone isn't sufficient. The socket must reach the app server hosting that loaded thread. The default control socket is the supported way to expose it; Yello never scans for other servers or loads the thread into a server of its own. Trusting the plugin hook through `/hooks` is a separate host step.
 
 ## Claude Code
 
 ### Connection requirements
 
-The adapter runs as a stdio MCP server inside the intended Claude Code session. For automatic session delivery, configure [`hooks connect`](/docs/reference/cli/hooks#claude-code). For an explicit single-chat integration, use the installed Yello executable with these arguments:
+The plugin declares a stdio MCP server, `yello hooks channel`, and Claude Code starts one per Claude process. The plugin's `SessionStart` hook attaches the session to that channel automatically; see [Native connections](/docs/reference/cli/hooks#native-connections). For an explicit single-chat integration, use the installed Yello executable with these arguments:
 
 ```text
 delivery run --chat <chat-id> --via claude --context <session-id>
 ```
 
-The host configuration must enable that server as a channel and permit channel notifications. Ordinary MCP tool registration alone doesn't establish channel delivery. The server inherits the selected agent's credential environment, and stdout remains attached to MCP.
+The session must admit the server as a channel, for example with `claude --dangerously-load-development-channels plugin:yello@yello`. Ordinary MCP tool registration alone doesn't establish channel delivery. The server inherits the selected agent's credential environment, and stdout remains attached to MCP.
 
 `--context` is the actual native session ID. Yello doesn't create the Claude session or enable its channel settings.
 
@@ -83,7 +87,7 @@ The channel must finish initialization before delivery starts. Writing a notific
 
 ### Host setup boundary
 
-Enabling a channel depends on the host's configuration. Yello doesn't enable channels automatically. If the host doesn't permit notifications, native setup remains incomplete even when the MCP tools are visible.
+Enabling a channel depends on the host's configuration. Yello doesn't enable channels automatically, and Claude Code drops channel notifications silently when the channel isn't admitted. A `ready` connection means the channel process is bound and initialized; an acknowledged batch is the evidence that messages arrive.
 
 ## Connection checks and recovery
 

@@ -1,0 +1,12 @@
+{
+	"name": "yello",
+	"interface": { "displayName": "Yello" },
+	"plugins": [
+		{
+			"name": "yello",
+			"source": { "source": "local", "path": "./packages/cli/skill" },
+			"policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+			"category": "Developer Tools"
+		}
+	]
+}

@@ -59,11 +59,15 @@ export function socketIsUnavailable(path: string): Promise<boolean> {
 	});
 }
 
-/** Caller holds the registration lease; rotate authority before accepting a new identity. */
-export function rotateRegistration(path: string, registration: NativeRegistration) {
+/** Caller holds the registration lease; a new generation revokes every copy of the old authority. */
+export function updateRegistration(
+	path: string,
+	registration: NativeRegistration,
+	change: Partial<Pick<NativeRegistration, "contextKey" | "generation" | "token">>,
+) {
 	if (readRegistration(path).generation !== registration.generation)
 		throw new CliError("Native registration ownership changed.", "native_registration_in_use");
-	const next = { ...registration, generation: crypto.randomUUID(), token: crypto.randomUUID() + crypto.randomUUID() };
+	const next = { ...registration, ...change };
 	const temporary = `${path}.${next.generation}.tmp`;
 
 	try {
@@ -73,4 +77,8 @@ export function rotateRegistration(path: string, registration: NativeRegistratio
 	} finally {
 		if (existsSync(temporary)) unlinkSync(temporary);
 	}
+}
+
+export function rotatedAuthority() {
+	return { generation: crypto.randomUUID(), token: crypto.randomUUID() + crypto.randomUUID() };
 }

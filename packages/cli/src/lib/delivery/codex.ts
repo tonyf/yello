@@ -8,13 +8,7 @@ import {
 	type Thread,
 } from "./codex-protocol";
 import { type CodexConnection, CodexRpc, CodexRpcError, CodexTransportError } from "./codex-rpc";
-import {
-	CODEX_ACTIVE_TURN_MIN_VERSION,
-	CODEX_REJECTION_CODES,
-	CODEX_TESTED_VERSIONS,
-	CODEX_THREAD_LIST_LIMIT,
-	READINESS_MAX_AGE_MS,
-} from "./constants";
+import { CODEX_MIN_VERSION, CODEX_REJECTION_CODES, CODEX_THREAD_LIST_LIMIT, READINESS_MAX_AGE_MS } from "./constants";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
 
@@ -188,24 +182,10 @@ export class CodexAdapter implements NativeAdapter {
 
 		try {
 			const version = rpc.serverVersion;
-
-			const tested =
-				version !== undefined &&
-				CODEX_TESTED_VERSIONS.some((range) => {
-					const [minimum, maximum] = range.split(" ");
-
-					return (
-						minimum !== undefined &&
-						maximum !== undefined &&
-						compareVersions(version, minimum.slice(2)) >= 0 &&
-						compareVersions(version, maximum.slice(1)) < 0
-					);
-				});
-
-			if (!tested)
+			if (version === undefined || compareVersions(version, CODEX_MIN_VERSION) < 0)
 				throw new DeliveryFailure(
-					"This Codex version has not passed the native delivery gate.",
-					"codex_untested_version",
+					`Native delivery requires Codex ${CODEX_MIN_VERSION} or newer. Check the app-server version.`,
+					"codex_unsupported_version",
 					"stop",
 				);
 
@@ -277,10 +257,7 @@ export class CodexAdapter implements NativeAdapter {
 
 		const ready =
 			thread.status.type === "idle" ||
-			(thread.status.type === "active" &&
-				rpc.serverVersion !== undefined &&
-				compareVersions(rpc.serverVersion, CODEX_ACTIVE_TURN_MIN_VERSION) >= 0 &&
-				!thread.status.activeFlags?.includes("waitingOnApproval"));
+			(thread.status.type === "active" && !thread.status.activeFlags?.includes("waitingOnApproval"));
 
 		if (revision === this.readinessRevision) this.readiness = { at: this.now(), ready };
 

@@ -11,6 +11,7 @@ usage documentation lives in [packages/docs](../packages/docs/content/docs).
 
 Proposed follow-ups remain separate from shipped behavior:
 
+- [Plugin and native delivery](design/plugin-native-delivery.md): how the Claude Code and Codex plugins attach a session, what each host provides, and what stays unsupported.
 - [Creator retirement](design/swarm-lifecycle.md)
 - [Unified receiving across direct chats](design/swarm-receive.md)
 

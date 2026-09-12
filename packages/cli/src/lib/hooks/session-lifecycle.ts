@@ -12,7 +12,6 @@ export type SessionState<T, R> =
 	| { phase: "unbound"; epoch: number }
 	| { phase: "attaching"; epoch: number; target: T }
 	| { phase: "active"; epoch: number; target: T; resource: R }
-	| { phase: "legacy"; epoch: number; target: T }
 	| { phase: "draining"; epoch: number; next: Destination<T>; code?: string }
 	| { phase: "failed"; epoch: number; code: string }
 	| { phase: "closed"; epoch: number };
@@ -25,7 +24,6 @@ export class SessionLifecycle<T, R> {
 	constructor(
 		private readonly effects: {
 			same(a: T, b: T): boolean;
-			legacy(target: T): boolean;
 			prepare(target: T, assertCurrent: () => void): Promise<R>;
 			validate(target: T): void;
 			start(resource: R): void;
@@ -50,11 +48,7 @@ export class SessionLifecycle<T, R> {
 		if (state.phase === "draining" && state.code)
 			throw new CliError("Previous delivery resources have not closed.", state.code);
 
-		if (
-			(state.phase === "attaching" || state.phase === "active" || state.phase === "legacy") &&
-			this.effects.same(state.target, target)
-		)
-			return;
+		if ((state.phase === "attaching" || state.phase === "active") && this.effects.same(state.target, target)) return;
 		this.drainTo({ kind: "bind", target });
 	}
 
@@ -113,13 +107,6 @@ export class SessionLifecycle<T, R> {
 		this.pending = Promise.resolve()
 			.then(async () => {
 				assertCurrent();
-
-				if (this.effects.legacy(target)) {
-					this.current = { phase: "legacy", epoch, target };
-
-					return;
-				}
-
 				const resource = await this.effects.prepare(target, assertCurrent);
 
 				try {

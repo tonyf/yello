@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
+import type { FileAgentStorage } from "@/lib/agent-storage";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
@@ -26,36 +26,28 @@ function quote(value: string) {
 /** Owns each manager lifetime while retaining the host's single native transport. */
 export class ConnectorDelivery {
 	private readonly lifecycle: SessionLifecycle<
-		StartupRecord | NativeAttachment,
+		NativeAttachment,
 		{ manager: SessionDeliveryManager; runtime: AgentRuntime }
 	>;
 	constructor(
 		private readonly storage: FileAgentStorage,
 		private readonly registration: NativeRegistration,
-		private readonly path: string,
 		private readonly binding: ConnectorBinding,
 		private readonly adapter: NativeAdapter,
 		private readonly connectionReady: () => boolean = () => true,
 	) {
 		this.lifecycle = new SessionLifecycle({
 			same: (a, b) =>
-				"kind" in a === "kind" in b &&
 				a.contextKey === b.contextKey &&
 				a.serverUrl === b.serverUrl &&
 				a.assignmentRevision === b.assignmentRevision &&
-				a.identity?.profileId === b.identity?.profileId &&
-				a.identity?.agentId === b.identity?.agentId &&
-				a.identity?.assignmentRevision === b.identity?.assignmentRevision &&
-				a.connection?.generation === b.connection?.generation &&
-				a.connection?.registration === b.connection?.registration,
-			legacy: (target) => !("kind" in target),
+				a.identity.profileId === b.identity.profileId &&
+				a.identity.agentId === b.identity.agentId &&
+				a.identity.assignmentRevision === b.identity.assignmentRevision &&
+				a.connection.generation === b.connection.generation &&
+				a.connection.registration === b.connection.registration,
 			validate: () => this.binding.assertCurrent(),
-			prepare: (target, assertCurrent) => {
-				if (!("kind" in target))
-					throw new CliError("Legacy startup cannot initialize delivery.", "native_connector_upgrade_required");
-
-				return this.prepare(target, assertCurrent);
-			},
+			prepare: (target, assertCurrent) => this.prepare(target, assertCurrent),
 			start: ({ manager }) => manager.start(),
 			stop: async ({ manager, runtime }) => {
 				try {
@@ -67,7 +59,7 @@ export class ConnectorDelivery {
 		});
 	}
 
-	bind(record: StartupRecord | NativeAttachment) {
+	bind(record: NativeAttachment) {
 		this.lifecycle.bind(record);
 	}
 	reset() {
@@ -113,7 +105,7 @@ export class ConnectorDelivery {
 
 			const contextVariable = this.registration.via === "codex" ? "CODEX_THREAD_ID" : "CLAUDE_CODE_SESSION_ID";
 			const otherVariable = this.registration.via === "codex" ? "CLAUDE_CODE_SESSION_ID" : "CODEX_THREAD_ID";
-			const commandPrefix = `${contextVariable}=${quote(record.contextKey.slice(this.registration.via.length + 1))} ${otherVariable}='' YELLO_AGENT_SESSION='' YELLO_DELIVERY_SOCKET='' YELLO_DELIVERY_TOKEN='' YELLO_NATIVE_REGISTRATION=${quote(this.path)} ${currentRecoveryCommand(["--as", record.identity.handle, "delivery"], record.serverUrl)}`;
+			const commandPrefix = `${contextVariable}=${quote(record.contextKey.slice(this.registration.via.length + 1))} ${otherVariable}='' YELLO_AGENT_SESSION='' YELLO_DELIVERY_SOCKET='' YELLO_DELIVERY_TOKEN='' ${currentRecoveryCommand(["--as", record.identity.handle, "delivery"], record.serverUrl)}`;
 
 			const manager = new SessionDeliveryManager({
 				profileId: runtime.agent.id,
@@ -169,12 +161,6 @@ export class ConnectorDelivery {
 	private active() {
 		this.binding.assertCurrent();
 		const current = this.lifecycle.snapshot();
-
-		if (current.phase === "legacy")
-			throw new CliError(
-				"Resume this session with the updated startup hook to enable session delivery.",
-				"native_connector_upgrade_required",
-			);
 
 		if (current.phase === "failed")
 			throw new CliError(

@@ -7,7 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { z } from "zod";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
-import { closeRegistration, readRegistration, registrationRequest } from "../../src/lib/hooks/registration";
+import { closeRegistration, readRegistration } from "../../src/lib/hooks/registration";
 import type { CliE2EHarness } from "./harness";
 import { basicProcessEnvironment } from "./managed-process";
 
@@ -51,14 +51,15 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		host: fakeCodexServer(id),
 	}));
 
-	const claudePath = join(harness.temporaryRoot, "delivery-claude.json"),
+	// The channel registers by its parent PID; this test process plays the Claude process.
+	const claudePath = join(harness.alice.configDirectory, "native", "claude", `${process.pid}.json`),
 		claudeId = "delivery-persistent";
 
 	const claudeEnv = {
 		YELLO_AGENT_SESSION: "",
 		CODEX_THREAD_ID: "",
 		CLAUDE_CODE_SESSION_ID: claudeId,
-		YELLO_NATIVE_REGISTRATION: claudePath,
+		CLAUDE_PID: String(process.pid),
 	};
 
 	const claude = new Client({ name: "yello-delivery-e2e", version: "1" });
@@ -83,12 +84,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 
 		if (!attachment) throw new Error(`No attachment: ${id}`);
 
-		return {
-			CODEX_THREAD_ID: id,
-			CLAUDE_CODE_SESSION_ID: "",
-			YELLO_AGENT_SESSION: "",
-			YELLO_NATIVE_REGISTRATION: attachment.connection.registration,
-		};
+		return { CODEX_THREAD_ID: id, CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
 	};
 
 	try {
@@ -229,27 +225,8 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			envFor(receiver.id),
 		);
 
-		// An old startup hook can bind this same selected identity, but must drain modern delivery first.
-		const modern = storage.getNativeAttachment(`codex:${receiver.id}`)!;
-		const legacy = storage.getStartup(`codex:${receiver.id}`)!;
-		const registration = readRegistration(modern.connection.registration);
-		await registrationRequest(registration, "bind", legacy);
-		await until(async () => {
-			const status = await harness.alice.spawn(["delivery", "status"], { env: envFor(receiver.id) }).waitForExit();
-
-			return status.exitCode !== 0 && status.stderr.includes("native_connector_upgrade_required");
-		}, "legacy binding has no delivery route");
-		const nativeCount = codexContents(receiver.host).length;
-		await run(["chats", "send", String(replacement.id), "held during legacy mode"], envFor(one.id));
-		await Bun.sleep(600);
-		expect(codexContents(receiver.host)).toHaveLength(nativeCount);
-		await registrationRequest(registration, "bind", modern);
-		await until(
-			async () =>
-				(await harness.alice.spawn(["delivery", "status"], { env: envFor(receiver.id) }).waitForExit()).exitCode ===
-				0,
-			"modern manager after legacy mode",
-		);
+		// A message sent around an explicit recovery must still reach the recovered writer exactly once.
+		await run(["chats", "send", String(replacement.id), "held during recovery"], envFor(one.id));
 		const inspected = await run(["delivery", "inspect", "--chat", String(replacement.id)], envFor(receiver.id));
 		const owner = z.object({ ownerId: z.string() }).parse(inspected.owner);
 		await run(
@@ -266,12 +243,12 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			envFor(receiver.id),
 		);
 		await until(
-			() => codexContents(receiver.host).some((content) => content.includes("held during legacy mode")),
+			() => codexContents(receiver.host).some((content) => content.includes("held during recovery")),
 			"explicitly recovered modern writer",
 		);
 
 		const recoveredInput = receipt(
-			codexContents(receiver.host).find((content) => content.includes("held during legacy mode"))!,
+			codexContents(receiver.host).find((content) => content.includes("held during recovery"))!,
 		);
 
 		await run(
@@ -306,17 +283,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 		await claude.connect(
 			new StdioClientTransport({
 				command: harness.executable,
-				args: [
-					"hooks",
-					"connect",
-					"--via",
-					"claude",
-					"--context",
-					claudeId,
-					"--registration",
-					claudePath,
-					"--channel-enabled",
-				],
+				args: ["hooks", "channel"],
 				env: {
 					...basicProcessEnvironment(),
 					...claudeEnv,

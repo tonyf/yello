@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FileAgentStorage } from "@/lib/agent-storage";
@@ -28,8 +28,7 @@ function fixture(sessionId = "one") {
 		expiresAt: new Date(Date.now() + 60000).toISOString(),
 	});
 	cleanup.push(async () => {
-		const registration = storage.getStartup(`codex:${sessionId}`)?.connection?.registration;
-
+		const registration = storage.getNativeAttachment(`codex:${sessionId}`)?.connection.registration;
 		try {
 			if (registration) await closeRegistration(readRegistration(registration));
 		} catch {
@@ -174,8 +173,7 @@ YelloApi.prototype.self = async function (...args) {
 	expect(f.storage.getDeliveryPreference(target)).toMatchObject({ questionOffered: false });
 	// The failed hook closes its owned connector asynchronously. Resume after
 	// that connector removes its registration and releases the native session.
-	const registration = f.storage.getStartup("codex:one")!.connection!.registration;
-
+	const registration = f.storage.getNativeAttachment("codex:one")!.connection.registration;
 	for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
 	expect(existsSync(registration)).toBe(false);
 	const retried = await f.run({ preload });
@@ -229,7 +227,7 @@ FileAgentStorage.prototype.update = function (change) {
 			questionOffered: fault === "revision",
 			selection: { mode: fault === "revision" ? "all" : "unconfigured" },
 		});
-		const registration = f.storage.getStartup("codex:one")!.connection!.registration;
+		const registration = f.storage.getNativeAttachment("codex:one")!.connection.registration;
 
 		for (let attempt = 0; attempt < 100 && existsSync(registration); attempt++) await Bun.sleep(10);
 		expect(existsSync(registration)).toBe(false);
@@ -341,7 +339,8 @@ test("failed bootstrap resumes the exact runtime and verifies the already commit
 	const before = f.storage.getAssignment("codex:one")?.revision;
 	expect(state((await f.run()).stdout)).toContain("ready");
 	expect(f.storage.getAssignment("codex:one")?.revision).toBe(before);
-	expect(f.native.requests.filter(({ method }) => method === "initialize")).toHaveLength(2);
+	// The failed bootstrap never reached the host; the surviving connector serves both later runs.
+	expect(f.native.requests.filter(({ method }) => method === "initialize")).toHaveLength(1);
 });
 
 test.each(["commitRegistration", "assignSession"])("crash before %s preserves the recovery attempt", async (method) => {
@@ -387,21 +386,6 @@ test("revoked credentials never cause automatic replacement and unexpected appro
 	expect(pending.api.state.registrations).toBe(1);
 });
 
-test("install all reports partial configuration without modifying a malformed host file", async () => {
-	const f = fixture();
-	const first = await f.run({ args: ["hooks", "install", "--via", "all"] });
-	expect(first.exitCode, first.stderr).toBe(0);
-	const claude = join(f.directory, "claude", "settings.json");
-	writeFileSync(claude, "malformed");
-	const second = await f.run({ args: ["hooks", "install", "--via", "all"] });
-	expect(second.exitCode).toBe(1);
-	expect(JSON.parse(second.stdout).data.results).toMatchObject([
-		{ via: "codex", configuration: "unchanged" },
-		{ via: "claude", configuration: "failed" },
-	]);
-	expect(readFileSync(claude, "utf8")).toBe("malformed");
-});
-
 test("the command deadline cancels an outstanding request before provisioning", async () => {
 	const f = fixture();
 	f.api.state.delaySession = true;
@@ -426,8 +410,8 @@ test("a killed startup owner is reclaimed immediately and resumes its reserved a
 	writeFileSync(
 		preload,
 		`import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
-const original = FileAgentStorage.prototype.setStartupConnection;
-FileAgentStorage.prototype.setStartupConnection = function(...args) { original.apply(this, args); process.kill(process.pid, "SIGKILL"); };`,
+const original = FileAgentStorage.prototype.reserveStartup;
+FileAgentStorage.prototype.reserveStartup = function(...args) { const reserved = original.apply(this, args); process.kill(process.pid, "SIGKILL"); return reserved; };`,
 	);
 	const killed = await f.run({ preload });
 	expect(killed.exitCode).not.toBe(0);

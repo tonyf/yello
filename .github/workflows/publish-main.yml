@@ -68,7 +68,7 @@ jobs:
           gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$key_dir/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $key_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key_dir/known_hosts"
           bash .github/scripts/publish-skill.sh \
-            packages/cli/skill/skills/yello-agent/SKILL.md \
+            packages/cli/skill \
             git@github.com:tonyf/yello-skill.git "$SOURCE_SHA"
 
   autumn:

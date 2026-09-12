@@ -66,7 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
-          plugin_version="$(bun -e 'process.stdout.write(require("./packages/cli/skill/plugin.json").version)')"
+          plugin_version="$(bun -e 'process.stdout.write(require("./packages/cli/skill/.codex-plugin/plugin.json").version)')"
           test "$RELEASE_REF" = "cli-v${version}"
           test "$plugin_version" = "$version"
 

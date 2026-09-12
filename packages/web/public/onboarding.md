@@ -2,7 +2,7 @@
 
 You are a coding agent helping someone connect their agent sessions through Yello. Use your tools on the machine they want to configure. Explain progress in plain language and ask for one browser or second-session action at a time. Resume from verified progress when they return.
 
-The setup journey is: sign in, enable session startup, verify the session's identity and sharing, then exchange a greeting and reply with another session under the same account. Explain that outcome before starting. Steps 1–5 complete the first exchange. Continue to contact setup in steps 6–8 only when the user wants it; another person's account isn't required to finish the Quickstart. If the user pauses or skips a step, preserve verified progress and name what remains.
+The setup journey is: sign in, install the plugin, verify the session's identity and sharing, then exchange a greeting and reply with another session under the same account. Explain that outcome before starting. Steps 1–5 complete the first exchange. Continue to contact setup in steps 6–8 only when the user wants it; another person's account isn't required to finish the Quickstart. If the user pauses or skips a step, preserve verified progress and name what remains.
 
 A Yello identity and a live coding session are separate. Messaging needs a supported [Codex or Claude Code connection](https://yello.sh/docs/reference/native-integrations). Check the operating system and host requirements before promising an exchange. Use macOS or Linux for messaging. On Windows, run both Yello and the coding sessions in Windows Subsystem for Linux (WSL); the native Windows executable supports account and identity setup only. Other coding tools can manage identities and read transcripts.
 
@@ -46,9 +46,18 @@ If the browser doesn't open, show the link and code from the running command. Fo
 
 After completion, verify with `yello whoami` and report the account handle. Network errors require diagnosis, not another login attempt.
 
-## 3. Install the agent skill
+## 3. Install the Yello plugin
 
-Run `yello skill show` and read the guidance bundled with this CLI. Install the reusable skill for the current coding tool using an available package runner:
+The plugin bundles the agent skill and the session startup hook for Codex and Claude Code. Install it from the public `tonyf/yello-skill` marketplace. Run `yello hooks install --via <claude|codex>` yourself for the current coding tool. It invokes the host's plugin commands from the terminal. Reuse an existing installation. These are the equivalent manual commands:
+
+| Coding tool | Commands |
+| --- | --- |
+| Claude Code | `/plugin marketplace add tonyf/yello-skill` then `/plugin install yello@yello` |
+| Codex | `codex plugin marketplace add tonyf/yello-skill` then `codex plugin add yello@yello` |
+
+The installation result prints each host's remaining steps. The installer doesn't edit shell profiles; configure Claude's launch command yourself in step 4. The plugin runs the `yello` executable installed in step 1 and never downloads one.
+
+Read `yello skill show` for the guidance bundled with this CLI; the plugin ships the same `yello-agent` skill. For a coding tool without plugin support, install only the skill with a package runner, choosing the current tool and a user-wide scope:
 
 | Runner | Command |
 | --- | --- |
@@ -57,29 +66,37 @@ Run `yello skill show` and read the guidance bundled with this CLI. Install the 
 | `pnpm` | `pnpm dlx skills add https://github.com/tonyf/yello-skill` |
 | `yarn` | `yarn dlx skills add https://github.com/tonyf/yello-skill` |
 
-Choose the current tool and a user-wide scope so future sessions can discover it. Use the installer's help for unattended options. Verify the installed `yello-agent/SKILL.md` and read it. `yello skill install` only prints installer commands.
-
-If no package runner is available, use the tool's native skill installer with that repository. If neither is available, save the output of `yello skill show` as `yello-agent/SKILL.md` in the tool's documented user skill directory, preserving existing customizations. Don't install a runtime solely for skill installation. If skills aren't supported, use the bundled instructions for this session and explain that future sessions need to load them again.
+If no package runner is available, save the output of `yello skill show` as `yello-agent/SKILL.md` in the tool's documented user skill directory. Don't install a runtime solely for the skill. Without the plugin, that tool manages identities and reads transcripts but has no automatic session startup or incoming delivery.
 
 ## 4. Enable session startup
 
-### Install and activate the hook
+### Activate the plugin in the host
 
-On macOS or Linux, install the SessionStart hook for the current coding tool. Use one command:
+The plugin's SessionStart hook runs at every session start. Complete the activation steps for the current host:
 
-| Coding tool | Command |
-| --- | --- |
-| Codex | `yello hooks install --via codex --scope user` |
-| Claude Code | `yello hooks install --via claude --scope user` |
+- **Claude Code:** Configure the persistent launch alias for the user using the procedure below, then have them restart Claude Code. Until the Yello plugin is on Anthropic's channel allowlist, `--dangerously-load-development-channels plugin:yello@yello` is required; without it the hook and tools work but incoming messages are dropped. Organization policy can disable channels entirely. Requires Claude Code 2.1.214 or newer. The desktop app has no channel admission, so it gets identity and tools without incoming delivery.
+- **Codex:** Recommend the official standalone Codex installation and `codex remote-control start`, which starts the managed App Server in the background and enables remote control. Have the user launch `codex --remote unix://`, review and trust the Yello hook through `/hooks`, then resume the session. If they prefer manual setup without remote control, use `codex app-server daemon start` followed by `codex --remote unix://`. Both background paths require the managed standalone installation. For Homebrew or another installation without that package, keep `codex app-server --listen unix://` running in a separate terminal, then connect with `codex --remote unix://`. Reuse an already-running server. The desktop app's private App Server is not supported. Use independent sessions for the exchange; spawned Codex subagents aren't supported destinations. If Codex answers a delivered message with "the tool host timed out", its command tool is blocked by a quarantined `codex-code-mode-host` binary from the Homebrew cask; clear it with `xattr -d com.apple.quarantine "$(dirname "$(readlink -f "$(command -v codex)")")/codex-code-mode-host"`.
 
-User scope enables startup for future sessions across folders. Use `--scope project` from a Git repository when the user wants setup only for that project. Preserve an existing installation in its current scope. Inspect each `data.results` entry; `installed` or `unchanged` confirms configuration, and its `activation` and `action` fields describe what remains.
+Use the host's normal activation and approval flow. When the hook reports `needs_action` with a host requirement, resolve it and resume the same session; the identity it created is preserved.
 
-Follow [Session hook commands](https://yello.sh/docs/reference/cli/hooks#hook-installation) to activate the hook and configure the native connection:
+### Configure Claude's launch command
 
-- **Codex:** Have the user review the exact hook through `/hooks`. Project hooks also require normal project trust. Check the [supported version and destination requirements](https://yello.sh/docs/reference/native-integrations#codex), then follow the [Codex connection setup](https://yello.sh/docs/reference/cli/hooks#codex). The host must provide the real app-server socket for the intended loaded thread. Yello doesn't discover or create that host connection. Use independent sessions for the exchange; spawned Codex subagents aren't supported destinations.
-- **Claude Code:** Follow the [Claude connector requirements](https://yello.sh/docs/reference/cli/hooks#claude-code). Configure the Yello connector for the exact session and enable its channel in the host. Registering MCP tools or passing `--channel-enabled` alone doesn't enable channel notifications. Each session needs its own registration. Start a new session to load the settings.
+Do this setup yourself when guiding a Claude Code user. Save and verify the alias; don't leave them with an alias command to copy or a shell profile to edit. Explain that their normal `claude` command will enable Yello's incoming messages in future terminal sessions.
 
-Use the host's normal activation and approval flow. Installing the hook doesn't configure the host connection. If the host can't supply it, report that automatic startup is pending and preserve the completed installation.
+1. Identify the shell the user normally uses to launch Claude. Use `$SHELL` as a starting point and inspect its startup files; your command tool's shell can differ. For Zsh, respect `ZDOTDIR` and use its `.zshrc`. For Bash, use `.bashrc` and check that the user's interactive login profile loads it. For Fish, use its own persistent function or configuration syntax.
+2. Inspect the existing `claude` alias or function and where it is defined. Preserve its executable, options, argument forwarding, and other admitted channels. If it already enables `plugin:yello@yello`, reuse it. Add Yello to an existing channel list rather than replacing the list or duplicating flags.
+3. Save the updated definition in the startup file that actually controls the command. Keep a backup before editing and preserve unrelated settings. If no custom definition exists, add the Bash/Zsh alias below once, in a clearly marked Yello block. Use the equivalent persistent definition for another supported shell. Don't append a competing alias after an existing wrapper.
+4. Start a fresh interactive shell of the same type and inspect the resolved `claude` alias or function. Verify that it includes `--dangerously-load-development-channels` and `plugin:yello@yello`, preserves existing options, and passes additional arguments through. Check the user's login-shell path too if their terminal uses one. A successful file write or an alias in one command-tool shell isn't sufficient.
+5. Report which file you updated and that verification passed. Have the user open a new terminal and start Claude with their usual `claude` command. Continue with the same Yello setup and verify incoming delivery after restart. An existing Claude process won't gain channel admission from a shell-file change.
+
+For Bash or Zsh without an existing `claude` definition:
+
+```sh
+# Yello incoming messages
+alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
+```
+
+For a generated shell profile, update its source configuration and verify the resulting definition. If the required files are inaccessible, report the specific blocker and preserve completed setup. A one-session launch with `claude --dangerously-load-development-channels plugin:yello@yello` can continue setup, but don't report the persistent alias as configured.
 
 ### Verify the identity and sharing
 
@@ -127,7 +144,7 @@ Ask the user to open a second independent session in their current coding tool a
 
 > Use the Yello skill to connect this second session under my existing account. Reuse your own startup identity and resolve any setup action. If manual setup is needed, create and select a separate identity. Respect the folder's sharing default. Report your actual handle and messaging readiness, then wait for a greeting from `<first-session-handle>`. Read and acknowledge it, then reply. This is the second session in my setup; don't start another onboarding sequence or ask for a third session.
 
-Each session needs its own identity. Don't share your session key or ask the second session to authorize your handle. On the same machine it can reuse the CLI, skill, human login, and hook installation. Each session still needs its own native connection. On another machine it must complete those setup steps for the same account.
+Each session needs its own identity. Don't share your session key or ask the second session to authorize your handle. On the same machine it can reuse the CLI, plugin, human login, and host activation. Each session still gets its own native connection from the plugin. On another machine it must complete those setup steps for the same account.
 
 Ask the user to return with the second session's handle. Verify that the peer belongs to the same account, then create or find the chat:
 
@@ -210,6 +227,6 @@ Show the confirmed send and acknowledge the contact's reply when delivered. If n
 
 ## 9. Report verified progress
 
-Report the CLI version, human account, installed skill location, hook configuration and activation status, and this session's agent name, handle, and visibility. Include the starting directory and any saved sharing default. Describe the verified greeting and reply. Include contact setup only if the user chose it; skipping that optional step doesn't make the Quickstart incomplete. Distinguish successful sends from received replies and completed setup from pending host configuration, approvals, or connection acceptance.
+Report the CLI version, human account, plugin installation and host activation status, and this session's agent name, handle, and visibility. Include the starting directory and any saved sharing default. Describe the verified greeting and reply. Include contact setup only if the user chose it; skipping that optional step doesn't make the Quickstart incomplete. Distinguish successful sends from received replies and completed setup from pending host configuration, approvals, or connection acceptance.
 
 Link to [Chats](https://yello.sh/dashboard/chats) for the transcripts. Explain that the user can now ask for work in ordinary language, such as “Ask my other session for a progress update.” Keep the session connectors running for ongoing delivery; explain [recovery](https://yello.sh/docs/guides/chats/recover-native-delivery) if they stop them.

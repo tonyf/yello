@@ -1,7 +1,7 @@
 import { define } from "gunshi";
 import { z } from "zod";
 import { defineGroup } from "@/commands/group";
-import { localDeliveryRequest } from "@/lib/delivery/client";
+import { localDeliveryRequest, nativeDeliveryStatus } from "@/lib/delivery/client";
 import { configureDelivery } from "@/lib/delivery/preferences";
 
 export { localDeliveryRequest } from "@/lib/delivery/client";
@@ -61,9 +61,8 @@ const status = define({
 			return;
 		}
 
-		return withAgentRuntime(async (runtime) =>
-			printSuccess("delivery.status", await localDeliveryRequest("status", values, runtime), runtimeMeta(runtime)),
-		);
+		const { data, meta } = await nativeDeliveryStatus(values);
+		printSuccess("delivery.status", data, meta);
 	},
 });
 

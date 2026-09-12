@@ -1,8 +1,10 @@
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
-import { installHook } from "@/lib/hooks/install";
+import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
+import { claudeRegistrationPath } from "@/lib/hooks/native-paths";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, printSuccess } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
@@ -14,7 +16,7 @@ const viaArg = { type: "string" as const, required: true as const, description: 
 const start = define({
 	name: "session-start",
 	description: "Initialize the native thread identified by SessionStart hook input",
-	args: { via: viaArg, "native-socket": { type: "string" } },
+	args: { via: viaArg, "native-socket": { type: "string", description: "Codex app-server socket override" } },
 	run: async ({ values }) => {
 		const via = hookHost(values.via);
 
@@ -39,20 +41,17 @@ const start = define({
 
 const install = define({
 	name: "install",
-	description: "Register the opt-in SessionStart hook in host configuration",
+	description: "Install the Yello plugin through the coding tool's plugin commands",
 	args: {
 		via: { ...viaArg, description: "Coding tool: codex, claude, or all (both)" },
-		scope: { type: "string", default: "user" },
+		marketplace: { type: "string", default: PLUGIN_MARKETPLACE, description: "Marketplace repository or path" },
 	},
 	run: ({ values }) => {
-		if (values.scope !== "user" && values.scope !== "project")
-			throw new CliError("Use --scope user or project.", "invalid_arguments");
-		const scope = values.scope;
 		const hosts = values.via === "all" ? (["codex", "claude"] as const) : [hookHost(values.via)];
 
 		const results = hosts.map((host) => {
 			try {
-				return installHook(host, scope);
+				return installHook(host, values.marketplace);
 			} catch (error) {
 				return {
 					via: host,
@@ -60,7 +59,7 @@ const install = define({
 					error:
 						error instanceof CliError
 							? { code: error.code, message: error.message }
-							: { code: "hook_install_failed", message: "Unable to install the host hook." },
+							: { code: "plugin_install_failed", message: "Unable to install the plugin." },
 				};
 			}
 		});
@@ -71,43 +70,85 @@ const install = define({
 	},
 });
 
+const uninstall = define({
+	name: "uninstall",
+	description: "Uninstall the Yello plugin through the coding tool's plugin commands",
+	args: { via: { ...viaArg, description: "Coding tool: codex, claude, or all (both)" } },
+	run: ({ values }) => {
+		const hosts = values.via === "all" ? (["codex", "claude"] as const) : [hookHost(values.via)];
+
+		const results = hosts.map((host) => {
+			try {
+				return uninstallHook(host);
+			} catch (error) {
+				return {
+					via: host,
+					configuration: "failed",
+					error:
+						error instanceof CliError
+							? { code: error.code, message: error.message }
+							: { code: "plugin_uninstall_failed", message: "Unable to uninstall the plugin." },
+				};
+			}
+		});
+
+		printSuccess("hooks.uninstall", { results });
+
+		if (results.some((result) => result.configuration === "failed")) process.exitCode = 1;
+	},
+});
+
+const channel = define({
+	name: "channel",
+	description: "Serve the Claude Code channel for the Claude process that launched this MCP server",
+	run: async () => {
+		await runConnector({
+			via: "claude",
+			serverUrl: getServerUrl(),
+			registration: claudeRegistrationPath(process.ppid),
+			hostPid: process.ppid,
+		});
+	},
+});
+
 const connect = define({
 	name: "connect",
-	description: "Run the host-owned native connector without selecting a chat",
+	description: "Run the Codex thread connector that session-start spawns",
 	args: {
-		via: viaArg,
-		context: { type: "string", required: true },
-		registration: { type: "string", required: true },
-		"native-socket": { type: "string" },
-		"channel-enabled": {
+		context: { type: "string", required: true, description: "Codex thread ID" },
+		"native-socket": { type: "string", required: true, description: "App-server socket hosting the thread" },
+		registration: { type: "string", required: true, description: "Private registration file path" },
+		"supervisor-pid": { type: "number", description: "Owning supervisor process for this worker" },
+		supervise: {
 			type: "boolean",
-			description: "Host integration confirms this MCP server is enabled as a channel",
+			description: "Restart this thread connector after a crash while its host remains available",
 		},
 	},
-	run: ({ values }) => {
-		const via = hookHost(values.via);
-
-		const context = resolveSessionContext(
-			undefined,
-			via === "codex" ? { CODEX_THREAD_ID: values.context } : { CLAUDE_CODE_SESSION_ID: values.context },
-		);
-
-		if (via === "codex" && !values["native-socket"])
-			throw new CliError("Codex requires --native-socket.", "invalid_arguments");
-
-		return runConnector({
-			via,
-			contextKey: context.key,
+	run: async ({ values }) => {
+		const options = {
+			via: "codex" as const,
+			contextKey: resolveSessionContext(undefined, { CODEX_THREAD_ID: values.context }).key,
 			serverUrl: getServerUrl(),
 			registration: values.registration,
 			nativeSocket: values["native-socket"],
-			channelEnabled: values["channel-enabled"],
-		});
+			supervisorPid: values["supervisor-pid"],
+		};
+
+		if (values.supervise) await superviseCodex(options);
+		else {
+			const outcome = await runConnector(options);
+
+			if (outcome.kind === "retry") process.exitCode = 75;
+			else if (outcome.kind === "failed") {
+				process.stdout.write(JSON.stringify({ code: outcome.code }) + "\n");
+				process.exitCode = 76;
+			}
+		}
 	},
 });
 
 export default defineGroup({
 	name: "hooks",
-	description: "Opt-in native session startup and host integration",
-	commands: [install, start, connect],
+	description: "Native session startup and host integration",
+	commands: [install, uninstall, start, channel, connect],
 });

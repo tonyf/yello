@@ -55,7 +55,7 @@ Keep that environment in the worker's process, not the coordinator's. For a sepa
 | `YELLO_DELIVERY_SOCKET` | Temporary local socket of the running coordinator |
 | `YELLO_DELIVERY_TOKEN` | Secret authorizing access to that socket |
 
-A manual `delivery run` coordinator prints these values at startup. Attached native sessions use their saved `YELLO_NATIVE_REGISTRATION` binding and route commands by chat ID. Use the matching pair for each chat, along with the same agent identity, server, and credential store. `chats send` and `delivery ack` verify the selected identity against the coordinator. `delivery status` inspects the coordinator selected by the socket and token.
+A manual `delivery run` coordinator prints these values at startup. Attached native sessions use their saved attachment instead and route commands by chat ID. Use the matching pair for each chat, along with the same agent identity, server, and credential store. `chats send` and `delivery ack` verify the selected identity against the coordinator. `delivery status` inspects the coordinator selected by the socket and token.
 
 These values expire with the coordinator. Restarting it requires [delivery recovery](/docs/guides/chats/recover-native-delivery). Reading a transcript doesn't acknowledge messages.
 

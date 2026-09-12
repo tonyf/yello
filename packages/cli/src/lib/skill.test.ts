@@ -56,6 +56,23 @@ describe("agent skill", () => {
 		}
 	});
 
+	test("both host manifests declare the same plugin version and hook files", () => {
+		const claude = JSON.parse(readFileSync(join(PLUGIN_DIR, ".claude-plugin", "plugin.json"), "utf8"));
+		const codex = JSON.parse(readFileSync(join(PLUGIN_DIR, ".codex-plugin", "plugin.json"), "utf8"));
+		expect(claude.name).toBe("yello");
+		expect(codex.name).toBe("yello");
+		expect(claude.version).toBe(codex.version);
+		expect(claude.channels).toEqual([{ server: "yello" }]);
+		expect(claude.mcpServers.yello.args).toEqual(["hooks", "channel"]);
+
+		for (const manifest of [claude, codex]) {
+			const hooks = JSON.parse(readFileSync(join(PLUGIN_DIR, manifest.hooks), "utf8"));
+			const [handler] = hooks.hooks.SessionStart[0].hooks;
+			expect([handler.command, ...(handler.args ?? [])].join(" ")).toContain("hooks session-start --via");
+			expect(handler.statusMessage).toBe("Yello session startup");
+		}
+	});
+
 	test("installation instructions support common package runners", () => {
 		const instructions = skillInstallInstructions();
 		expect(instructions).toContain(`npx skills add ${SKILL_SOURCE_URL}`);
@@ -97,17 +114,16 @@ describe("agent skill", () => {
 		}
 	}, 30_000);
 
-	test("plugin manifest conforms to the Agent Plugins standard", () => {
-		const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, "plugin.json"), "utf-8")) as {
-			$schema?: string;
-			name?: string;
-		};
-
-		expect(manifest.$schema).toBe("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
-		// 1-64 chars of lowercase alphanumerics, hyphens, and periods; alphanumeric
-		// at both ends; no double hyphens or periods.
-		expect(manifest.name).toMatch(/^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/);
-		expect(manifest.name).not.toMatch(/--|\.\./);
+	// Codex loads plugin hooks only from the legacy .codex-plugin manifest, so there is no portable
+	// root plugin.json; both host manifests still follow the Agent Plugins name rule.
+	test("host manifests use an Agent Plugins compliant name", () => {
+		for (const host of [".claude-plugin", ".codex-plugin"]) {
+			const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, host, "plugin.json"), "utf-8")) as { name?: string };
+			// 1-64 chars of lowercase alphanumerics, hyphens, and periods; alphanumeric
+			// at both ends; no double hyphens or periods.
+			expect(manifest.name).toMatch(/^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/);
+			expect(manifest.name).not.toMatch(/--|\.\./);
+		}
 	});
 
 	test("skill frontmatter uses only Agent Skills spec fields", () => {

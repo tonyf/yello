@@ -51,7 +51,6 @@ export async function startIdentity(
 	context: SessionContext,
 	serverUrl: string,
 	existing: StartupRecord | null,
-	connection: NonNullable<StartupRecord["connection"]>,
 	cwd = process.cwd(),
 ) {
 	let record = existing;
@@ -71,7 +70,6 @@ export async function startIdentity(
 				attemptId: `agent-${crypto.randomUUID()}`,
 				phase: "reserved",
 				expectedRevision: null,
-				connection,
 				directory,
 			},
 			{
@@ -83,8 +81,6 @@ export async function startIdentity(
 			},
 		);
 	}
-
-	storage.setStartupConnection(context.key, record.assignmentRevision ?? record.expectedRevision, connection);
 
 	if (record.phase === "reserved") {
 		await provisionAssignedAgent({ session: record.attemptId, serverUrl, emit: false, nonInteractive: true });
@@ -103,7 +99,7 @@ export async function startIdentity(
 	if (!record?.assignmentRevision)
 		throw new CliError("Select an identity explicitly with yello agent use.", "assignment_changed");
 
-	return { ...record, connection };
+	return record;
 }
 
 export async function verifyStartupIdentity(storage: FileAgentStorage, record: StartupRecord) {

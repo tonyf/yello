@@ -1,6 +1,7 @@
 """Exercise publishing against local bare repositories; no credentials or network."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,38 +34,82 @@ class PublishingTests(unittest.TestCase):
         return run("git", "rev-parse", "HEAD", cwd=self.work)
 
     def test_skill_initial_publish_repeat_update_and_unrelated_files(self):
-        skill = self.root / "SKILL.md"
+        plugin = self.root / "plugin"
+        skill = plugin / "skills/yello-agent/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        for host in [".claude-plugin", ".codex-plugin"]:
+            manifest = plugin / host / "plugin.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"name":"yello","version":"0.2.0"}\n')
+        wrapper = plugin / "scripts/yello"
+        wrapper.parent.mkdir()
+        wrapper.write_text("#!/bin/sh\nexit 0\n")
+        wrapper.chmod(0o755)
         skill.write_text("---\nname: yello-agent\n---\nFirst\n")
-        publish = lambda: run("bash", str(SCRIPTS / "publish-skill.sh"), str(skill),
+        publish = lambda: run("bash", str(SCRIPTS / "publish-skill.sh"), str(plugin),
                               str(self.remote), "a" * 40)
         publish()
         first = run("git", "--git-dir", str(self.remote), "rev-parse", "main")
+        for host in [".claude-plugin", ".codex-plugin"]:
+            self.assertEqual("yello", json.loads(run("git", "--git-dir", str(self.remote),
+                             "show", f"main:plugin/{host}/plugin.json"))["name"])
+        for marketplace in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"]:
+            self.assertEqual("yello", json.loads(run("git", "--git-dir", str(self.remote),
+                             "show", f"main:{marketplace}"))["name"])
+        self.assertTrue(run("git", "--git-dir", str(self.remote), "ls-tree", "main", "plugin/scripts/yello").startswith("100755"))
         publish()
         self.assertEqual(first, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
         run("git", "pull", "origin", "main", cwd=self.work)
         (self.work / "README.md").write_text("Keep this file\n")
         self.commit()
         skill.write_text("Updated skill\n")
+        wrapper.unlink()
         publish()
         self.assertEqual("Updated skill", run("git", "--git-dir", str(self.remote), "show", "main:SKILL.md"))
+        self.assertEqual("", run("git", "--git-dir", str(self.remote), "ls-tree", "main", "plugin/scripts/yello"))
         self.assertEqual("Keep this file", run("git", "--git-dir", str(self.remote), "show", "main:README.md"))
 
     def test_release_versions_retry_and_main_preservation(self):
-        for name in ["packages/cli/package.json", "packages/cli/skill/plugin.json"]:
+        for name in ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
+                     "packages/cli/skill/.codex-plugin/plugin.json"]:
             path = self.work / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('{"name": "@yellobook/cli", "version": "0.2.0"}\n')
         (self.work / "bun.lock").write_text(
             '{"workspaces": {"packages/cli": {"name": "@yellobook/cli", "version": "0.2.0",}}}\n')
+        skill_path = self.work / "packages/cli/skill/skills/yello-agent/SKILL.md"
+        skill_path.parent.mkdir(parents=True)
+        skill_path.write_text("Release skill\n")
+        mirror = self.root / "skill.git"
+        run("git", "init", "--bare", "--initial-branch=main", str(mirror))
         source = self.commit()
+        def publish_release(version, source_sha):
+            # The marketplace job must consume the prepared tag, not the source checkout.
+            workflow = (SCRIPTS.parent / "workflows/publish-main.yml").read_text()
+            skill_job = workflow.split("\n  skill:\n", 1)[1].split("\n  autumn:\n", 1)[0]
+            self.assertIn("needs: [current, prepare, release]", skill_job)
+            self.assertIn("ref: ${{ needs.prepare.outputs.tag }}", skill_job)
+            self.assertIn("!cancelled()", skill_job)
+            self.assertIn("needs.prepare.result == 'success'", skill_job)
+            self.assertIn("needs.release.result == 'success' || needs.release.result == 'skipped'", skill_job)
+            self.assertIn('https://downloads.yello.sh/cli/releases/$version/SHA256SUMS', skill_job)
+            run("git", "checkout", "--detach", f"cli-v{version}", cwd=self.work)
+            run("bash", str(SCRIPTS / "publish-skill.sh"), str(self.work / "packages/cli/skill"),
+                str(mirror), source_sha)
+            for host in [".claude-plugin", ".codex-plugin"]:
+                metadata = json.loads(run("git", "--git-dir", str(mirror), "show",
+                                          f"main:plugin/{host}/plugin.json"))
+                self.assertEqual(version, metadata["version"])
         def prepare(sha):
             run("git", "checkout", "--detach", sha, cwd=self.work)
             return run("python3", str(SCRIPTS / "prepare-cli-release.py"), sha, cwd=self.work)
         prepare(source)
+        publish_release("0.2.1", source)
         first = run("git", "rev-parse", "cli-v0.2.1", cwd=self.work)
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
         self.assertEqual(source, run("git", "rev-parse", "cli-v0.2.1^", cwd=self.work))
-        for name in ["packages/cli/package.json", "packages/cli/skill/plugin.json"]:
+        for name in ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
+                     "packages/cli/skill/.codex-plugin/plugin.json"]:
             self.assertEqual("0.2.1", json.loads(run("git", "show", f"cli-v0.2.1:{name}", cwd=self.work))["version"])
         self.assertIn('"version": "0.2.1"', run("git", "show", "cli-v0.2.1:bun.lock", cwd=self.work))
         run("git", "checkout", "--detach", source, cwd=self.work)
@@ -76,21 +121,52 @@ class PublishingTests(unittest.TestCase):
         test_path.parent.mkdir(parents=True, exist_ok=True)
         test_path.write_text("// Test-only change\n")
         unrelated_source = self.commit()
-        self.assertIn("skipping release", prepare(unrelated_source))
+        output = self.root / "outputs"
+        run("git", "checkout", "--detach", unrelated_source, cwd=self.work)
+        result = subprocess.check_output(
+            ["python3", str(SCRIPTS / "prepare-cli-release.py"), unrelated_source],
+            cwd=self.work, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        )
+        self.assertIn("skipping release", result)
+        self.assertEqual("tag=cli-v0.2.1\npublish=false\n", output.read_text())
         self.assertEqual("cli-v0.2.1", run("git", "tag", cwd=self.work))
         self.assertEqual(unrelated_source, run("git", "rev-parse", "HEAD", cwd=self.work))
+        # Recover a missing marketplace after a later, unrelated main push.
+        run("git", "--git-dir", str(mirror), "update-ref", "-d", "refs/heads/main")
+        publish_release("0.2.1", unrelated_source)
+
 
         run("git", "checkout", "main", cwd=self.work)
         (self.work / "packages/cli/src/index.ts").write_text("// CLI behavior changed\n")
         next_source = self.commit()
         prepare(next_source)
+        publish_release("0.2.2", next_source)
         self.assertEqual(next_source, run("git", "rev-parse", "cli-v0.2.2^", cwd=self.work))
 
         run("git", "checkout", "main", cwd=self.work)
-        (self.work / "packages/cli/skill/SKILL.md").write_text("Updated agent instructions\n")
+        skill = self.work / "packages/cli/skill/skills/yello-agent/SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text("Updated agent instructions\n")
         skill_source = self.commit()
         prepare(skill_source)
         self.assertEqual(skill_source, run("git", "rev-parse", "cli-v0.2.3^", cwd=self.work))
+
+    def test_release_rejects_either_host_version_mismatch(self):
+        paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
+                 "packages/cli/skill/.codex-plugin/plugin.json"]
+        for mismatched in paths[1:]:
+            with self.subTest(manifest=mismatched):
+                for name in paths:
+                    path = self.work / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    version = "0.1.0" if name == mismatched else "0.2.0"
+                    path.write_text(json.dumps({"name": "yello", "version": version}) + "\n")
+                source = self.commit()
+                with self.assertRaises(subprocess.CalledProcessError) as caught:
+                    run("python3", str(SCRIPTS / "prepare-cli-release.py"), source, cwd=self.work)
+                self.assertIn("CLI and plugin versions must match", caught.exception.output)
+                self.assertEqual("", run("git", "tag", cwd=self.work))
+                self.assertEqual("", run("git", "status", "--porcelain", cwd=self.work))
 
     def test_release_rejects_mismatched_source(self):
         (self.work / "README.md").write_text("Source\n")

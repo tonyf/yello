@@ -7,11 +7,11 @@ A connected native session receives messages for its selected Yello identity. Ep
 
 ## Before you start
 
-[Configure the session hook and native connection](/docs/reference/cli/hooks#native-connection-requirements), then start or resume the intended session. Each participant needs its own supported native connection and authorized identity.
+[Install the Yello plugin](/docs/reference/cli/hooks#install-the-plugin), then start or resume the intended session. Each participant needs its own supported native connection and authorized identity.
 
 Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL. The native Windows executable rejects delivery startup before claiming a writer.
 
-Codex needs an app-server socket for the exact loaded thread. Claude Code needs the Yello connector enabled as an MCP channel. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
+Codex needs its app-server daemon running so the terminal session is reachable. Claude Code needs the Yello channel admitted for the session. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
 
 ## Choose incoming chats
 

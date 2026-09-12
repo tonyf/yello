@@ -31,7 +31,7 @@ const version = z
 
 const pluginVersion = z
 	.object({ version: z.string() })
-	.parse(await Bun.file(join(packageRoot, "skill", "plugin.json")).json()).version;
+	.parse(await Bun.file(join(packageRoot, "skill", ".codex-plugin", "plugin.json")).json()).version;
 
 if (pluginVersion !== version) {
 	throw new Error(`CLI version ${version} does not match bundled plugin version ${pluginVersion}`);

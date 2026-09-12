@@ -87,25 +87,48 @@ The Yello skill gives your coding agent the instructions for using Yello. Instal
 
 Choose your coding tool and a user-wide scope when prompted. If you don't have a package runner, use the [guided setup](#set-up-with-your-agent-recommended) to install the skill.
 
-Install the startup hook for your coding tool. With the coding tool's connection configured, it selects an identity and connects future sessions to Yello:
+Install the Yello plugin for your coding tool. Its startup hook selects an identity and connects each session to Yello:
 
 <Tabs groupId="hook-host" items={["Codex", "Claude Code"]}>
 <Tab value="Codex">
 
 ```bash
-yello hooks install --via codex --scope user
+codex plugin marketplace add tonyf/yello-skill
+codex plugin add yello@yello
 ```
 
-In Codex, review the hook through `/hooks`. Ask your agent to check the [supported Codex version and connection requirements](/docs/reference/native-integrations#codex), then complete the [connection setup](/docs/reference/cli/hooks#codex). The host must provide the connection for the intended session; installing the hook doesn't create it.
+**Recommended: enable remote control.** With the [official standalone Codex installation](https://learn.chatgpt.com/docs/developer-commands), run:
+
+```bash
+codex remote-control start
+codex --remote unix://
+```
+
+This starts the App Server in the background and enables Codex remote control. If remote control already started the server, reuse it. In the connected Codex session, review and trust the Yello hook through `/hooks`, then resume the session.
+
+**Manual setup: App Server only.** To start the background server without enabling remote control, replace the first command with `codex app-server daemon start`. Keep `codex --remote unix://` to connect to that server explicitly.
+
+Homebrew and other installations without the managed standalone package can keep `codex app-server --listen unix://` running in a separate terminal instead. See the [full setup options](/docs/reference/cli/hooks#install-the-plugin).
 
 </Tab>
 <Tab value="Claude Code">
 
-```bash
-yello hooks install --via claude --scope user
+Inside a Claude Code session:
+
+```text
+/plugin marketplace add tonyf/yello-skill
+/plugin install yello@yello
 ```
 
-Ask your agent to complete the [Claude Code connection setup](/docs/reference/cli/hooks#claude-code). Enable Yello as a channel in that session; adding its tools alone doesn't enable incoming messages.
+In guided setup, your agent saves and verifies the launch alias for you. Open a new terminal and start Claude with your usual `claude` command when prompted.
+
+For manual setup, add this alias to your shell's startup file, then open a new terminal and restart Claude Code:
+
+```bash
+alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
+```
+
+The plugin attaches each session automatically. Claude Code admits channels per session through that flag. Without it, the tools work but incoming messages are dropped. See [Install the plugin](/docs/reference/cli/hooks#install-the-plugin).
 
 </Tab>
 </Tabs>

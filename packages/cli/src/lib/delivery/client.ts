@@ -1,12 +1,43 @@
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { readSupervisor, supervisorIsLive } from "@/lib/hooks/codex-supervisor-state";
 import { readRegistration } from "@/lib/hooks/registration";
+import { resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
+import { getServerUrl } from "@/lib/runtime";
 import type { AgentRuntime } from "@/lib/runtime";
+import { assignedAgent } from "@/lib/session-auth";
 import { resolveSessionContext, standaloneSession } from "@/lib/session-context";
 import { deliveryIdentity } from "./identity";
 
-export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: AgentRuntime) {
+type LocalRuntime = Pick<AgentRuntime, "serverUrl" | "authAgentId" | "assertCurrent"> & {
+	agent: Pick<AgentRuntime["agent"], "id" | "handle">;
+};
+
+/** Status must remain available while the remote identity endpoint is unavailable. */
+export async function nativeDeliveryStatus(payload: { chat?: string; offset: number }) {
+	const storage = new FileAgentStorage();
+	const serverUrl = getServerUrl();
+	const { target, context } = assignedAgent(resolveAgentTarget(), serverUrl, storage);
+	const binding = storage.getBinding(target, serverUrl);
+
+	if (!binding?.profileId || !binding.handle)
+		throw new CliError("Select this session's identity before checking delivery.", "native_binding_mismatch");
+
+	const runtime: LocalRuntime = {
+		serverUrl,
+		authAgentId: binding.agentId,
+		agent: { id: binding.profileId, handle: binding.handle },
+		assertCurrent: () => storage.assertSelectionCurrent(target, serverUrl, binding, context),
+	};
+
+	const data = await localDeliveryRequest("status", payload, runtime);
+	runtime.assertCurrent();
+
+	return { data, meta: { serverUrl, agentId: runtime.agent.id, handle: runtime.agent.handle } };
+}
+
+export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: LocalRuntime) {
 	runtime?.assertCurrent();
 
 	const legacySocket = process.env.YELLO_DELIVERY_SOCKET,
@@ -27,6 +58,18 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 		socket = legacySocket;
 		token = legacyToken;
 	} else {
+		const health = supervisorHealth(runtime);
+
+		if (health) {
+			if (action === "status") return health;
+			throw new CliError(
+				"Native delivery is recovering. Inspect delivery status before retrying.",
+				"delivery_initializing",
+				undefined,
+				health,
+			);
+		}
+
 		({ socket, token, path, scope } = nativeEndpoint(action, runtime));
 	}
 
@@ -56,7 +99,7 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 	return z.json().parse(result);
 }
 
-function nativeEndpoint(action: string, runtime?: AgentRuntime) {
+function nativeBinding(runtime?: LocalRuntime) {
 	if (!runtime) throw new CliError("Select the native session's identity first.", "delivery_coordinator_required");
 	const context = nativeContext();
 	const storage = new FileAgentStorage();
@@ -73,28 +116,46 @@ function nativeEndpoint(action: string, runtime?: AgentRuntime) {
 		attachment.identity.agentId !== runtime.authAgentId
 	)
 		throw new CliError("Resume this native session to attach its selected identity.", "native_binding_mismatch");
-	const registrationPath = process.env.YELLO_NATIVE_REGISTRATION?.trim() || attachment.connection.registration;
 
-	if (registrationPath !== attachment.connection.registration)
-		throw new CliError(
-			"The configured registration differs from this session's attachment.",
-			"native_binding_mismatch",
-		);
-	const registration = readRegistration(registrationPath);
+	return { context, attachment };
+}
 
-	if (registration.protocolVersion !== 2)
-		throw new CliError("Restart the native connector with this CLI version.", "native_connector_upgrade_required");
+function supervisorHealth(runtime?: LocalRuntime) {
+	const { context, attachment } = nativeBinding(runtime);
+
+	if (context.harness !== "codex") return undefined;
+	const supervisor = readSupervisor(attachment.connection.registration);
+
+	if (!supervisor || supervisor.contextKey !== context.key || supervisor.serverUrl !== attachment.serverUrl)
+		return undefined;
+	const live = supervisorIsLive(supervisor);
+
+	if (live && supervisor.state === "running") return undefined;
+
+	return {
+		state: live ? supervisor.state : "needs_action",
+		connection: "disconnected",
+		phase: "supervisor",
+		code: supervisor.code ?? (live ? "native_connection_failed" : "native_supervisor_stopped"),
+		attempt: supervisor.attempt,
+		retryAt: supervisor.retryAt,
+	};
+}
+
+function nativeEndpoint(action: string, runtime?: LocalRuntime) {
+	const { context, attachment } = nativeBinding(runtime);
+	const registration = readRegistration(attachment.connection.registration);
 
 	if (
 		registration.contextKey !== context.key ||
-		registration.serverUrl !== runtime.serverUrl ||
+		registration.serverUrl !== attachment.serverUrl ||
 		registration.generation !== attachment.connection.generation
 	)
 		throw new CliError("Native registration changed. Resume this session.", "native_binding_mismatch");
 	const socket = registration.socket;
 	const token = registration.token;
 	const path = `delivery/${action}`;
-	const scope = { generation: registration.generation, contextKey: context.key, serverUrl: runtime.serverUrl };
+	const scope = { generation: registration.generation, contextKey: context.key, serverUrl: attachment.serverUrl };
 
 	return { socket, token, path, scope };
 }

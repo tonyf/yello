@@ -115,13 +115,13 @@ test.each([
 	}
 });
 
-test.each(["0.153.3", "0.154.0", "unknown", "999.1.0"])("version %s is gated without submitting", async (version) => {
+test.each(["0.153.3", "unknown"])("version %s is rejected before submitting", async (version) => {
 	const server = fakeCodexServer();
 	server.state.version = `Codex ${version}`;
 	const adapter = CodexAdapter.forSocket("one", server.path);
 
 	try {
-		await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_untested_version", disposition: "stop" });
+		await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_unsupported_version", disposition: "stop" });
 		expect(server.requests.some((request) => request.method === "turn/start")).toBe(false);
 	} finally {
 		await adapter.close();
@@ -129,7 +129,28 @@ test.each(["0.153.3", "0.154.0", "unknown", "999.1.0"])("version %s is gated wit
 	}
 });
 
-test("first semantic version in userAgent determines the tested version", async () => {
+test.each(["0.153.4", "0.154.0", "1.0.0", "999.1.0"])(
+	"version %s accepts tool output while idle and active without a ceiling",
+	async (version) => {
+		const server = fakeCodexServer();
+		server.state.version = `Codex ${version}`;
+		const adapter = CodexAdapter.forSocket("one", server.path);
+
+		try {
+			expect(await adapter.submit(presentation)).toMatchObject({ kind: "success" });
+			server.state.thread.status = { type: "active", activeFlags: [] };
+			expect(await adapter.submit(presentation)).toMatchObject({ kind: "success" });
+			server.state.thread.status = { type: "active", activeFlags: ["waitingOnApproval"] };
+			expect(await adapter.submit(presentation)).toMatchObject({ kind: "rejected" });
+			expect(server.requests.filter(({ method }) => method === "turn/start")).toHaveLength(2);
+		} finally {
+			await adapter.close();
+			server.close();
+		}
+	},
+);
+
+test("first semantic version in userAgent determines the minimum-version check", async () => {
 	const server = fakeCodexServer();
 	server.state.version = "prefix-v0.153.5+build (secondary 0.154.0)";
 	const adapter = CodexAdapter.forSocket("one", server.path);
@@ -412,8 +433,8 @@ test("idle protocol failure is reported once and cannot implicitly reconnect", a
 	}
 });
 
-for (const changedVersion of [false, true]) {
-	test(`transient disconnect reconnects and revalidates the native host (changed version: ${changedVersion})`, async () => {
+for (const version of ["0.153.4", "0.154.0", "0.153.3"]) {
+	test(`transient disconnect revalidates host version ${version}`, async () => {
 		const server = fakeCodexServer();
 		const disconnected = Promise.withResolvers<void>();
 		const adapter = CodexAdapter.forSocket("one", server.path, undefined, () => disconnected.resolve());
@@ -422,15 +443,14 @@ for (const changedVersion of [false, true]) {
 			expect(await adapter.ready()).toBe(true);
 			server.disconnect();
 			await disconnected.promise;
-
-			if (changedVersion) server.state.version = "codex-app-server/0.154.0 (darwin)";
+			server.state.version = `codex-app-server/${version} (darwin)`;
 			const result = await adapter.submit(presentation);
 			expect(server.requests.filter(({ method }) => method === "initialize")).toHaveLength(2);
 
-			if (changedVersion) {
+			if (version === "0.153.3") {
 				expect(result).toMatchObject({
 					kind: "rejected",
-					failure: { code: "codex_untested_version", disposition: "stop" },
+					failure: { code: "codex_unsupported_version", disposition: "stop" },
 				});
 				expect(server.requests.filter(({ method }) => method === "turn/start")).toHaveLength(0);
 			} else {

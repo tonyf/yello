@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { acquireLoginLease } from "./agent-storage";
-import { installHook } from "./hooks/install";
 import { CliError } from "./json-output";
 import { acquireProcessLease } from "./process-lease";
 
@@ -44,7 +43,7 @@ test("old empty installer lock files are reclaimed without removing live directo
 	release();
 });
 
-test("SIGKILL leaves recoverable startup, provisioning, and both installer leases", async () => {
+test("SIGKILL leaves recoverable startup, provisioning, and legacy installer leases", async () => {
 	const root = fixture();
 	const home = join(root, "claude");
 	mkdirSync(home);
@@ -99,5 +98,10 @@ console.log("ready"); setInterval(() => {}, 1000);
 	const provisioning = acquireLoginLease("explicit:attempt", "https://test.example");
 	startup();
 	provisioning();
-	expect(installHook("claude", "user").configuration).toBe("installed");
+
+	for (const path of [join(home, ".yello-hooks-install.lock"), join(home, "settings.json.yello.lock")]) {
+		const release = acquireProcessLease(path, busy());
+		expect(readdirSync(path)).toHaveLength(1);
+		release();
+	}
 });

@@ -1,0 +1,303 @@
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
+import { z } from "zod";
+import { FileAgentStorage } from "@/lib/agent-storage";
+import { CodexAdapter } from "@/lib/delivery/codex";
+import { classifyLifecycleFailure } from "@/lib/delivery/errors";
+import { currentCliArguments, assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
+import { CliError } from "@/lib/json-output";
+import { acquireProcessLease } from "@/lib/process-lease";
+import { requestDelay, requestScope } from "@/lib/request";
+import type { NativeAttachment } from "./attachment";
+import { attachSelectedSession } from "./attachment-service";
+import { removeSupervisor, supervisorPath, writeSupervisor, type SupervisorState } from "./codex-supervisor-state";
+import type { ConnectorOptions } from "./connector";
+import { recoveryBackoff } from "./recovery-backoff";
+import { readRegistration, type NativeRegistration } from "./registration";
+
+type Options = Extract<ConnectorOptions, { via: "codex" }>;
+
+/** Supervises only a worker it launches; never starts the host or loads a thread. */
+export async function superviseCodex(options: Options) {
+	assertNativeDeliveryPlatform();
+
+	if (!isAbsolute(options.registration) || !isAbsolute(options.nativeSocket))
+		throw new CliError("Use absolute native connection paths.", "invalid_arguments");
+	mkdirSync(dirname(options.registration), { recursive: true, mode: 0o700 });
+
+	const release = acquireProcessLease(
+		`${supervisorPath(options.registration)}.lock`,
+		new CliError("This Codex thread already has a supervisor.", "native_supervisor_in_use"),
+	);
+
+	const supervisor = new CodexSupervisor(options);
+
+	try {
+		await supervisor.run();
+	} finally {
+		release();
+	}
+}
+
+class CodexSupervisor {
+	private readonly storage = new FileAgentStorage();
+	private readonly lifetime = new AbortController();
+	private readonly stop = () => this.lifetime.abort();
+	private readonly health: SupervisorState;
+	constructor(private readonly options: Options) {
+		this.health = {
+			version: 1,
+			pid: process.pid,
+			contextKey: options.contextKey,
+			serverUrl: options.serverUrl,
+			nativeSocket: options.nativeSocket,
+			state: "connecting",
+			attempt: 0,
+		};
+	}
+	private report(state: SupervisorState["state"], code?: string, retryAt?: number) {
+		Object.assign(this.health, { state, code, retryAt });
+		writeSupervisor(this.options.registration, this.health);
+	}
+	async run() {
+		process.once("SIGTERM", this.stop);
+		process.once("SIGINT", this.stop);
+
+		try {
+			await this.supervise();
+		} catch (cause) {
+			if (!this.lifetime.signal.aborted) {
+				this.report("needs_action", cause instanceof CliError ? cause.code : "native_connection_failed");
+
+				return;
+			}
+		} finally {
+			process.off("SIGTERM", this.stop);
+			process.off("SIGINT", this.stop);
+
+			if (this.health.state !== "needs_action") removeSupervisor(this.options.registration);
+		}
+	}
+	private async supervise() {
+		let previous: NativeAttachment | undefined;
+
+		for (;;) {
+			this.lifetime.signal.throwIfAborted();
+
+			if (previous) await this.checkHost(previous);
+			const started = Date.now();
+			const code = await this.worker(previous);
+
+			if (this.lifetime.signal.aborted || code === 0) return;
+			previous = this.storage.getNativeAttachment(this.options.contextKey) ?? undefined;
+
+			if (!previous) throw new CliError("Resume this session to finish native setup.", "native_binding_mismatch");
+			this.assertSelected(previous);
+
+			if (Date.now() - started >= 60000) this.health.attempt = 0;
+			await this.backoff("native_connection_failed");
+		}
+	}
+	private async backoff(code: string) {
+		this.health.attempt++;
+
+		if (this.health.attempt > 5)
+			throw new CliError("The Codex connector repeatedly failed. Resume after resolving the failure.", code);
+		const delay = recoveryBackoff(this.health.attempt);
+		this.report("retrying", code, Date.now() + delay);
+		await requestDelay(delay, this.lifetime.signal);
+	}
+
+	private assertSelected(previous: NativeAttachment, generation = previous.connection.generation) {
+		if (
+			previous.contextKey !== this.options.contextKey ||
+			previous.serverUrl !== this.options.serverUrl ||
+			previous.connection.registration !== this.options.registration
+		)
+			throw new CliError("Native destination changed.", "native_binding_mismatch");
+		this.storage.assertSelectionCurrent(
+			{ kind: "agent-session", key: `identity:${previous.identity.handle}`, source: "hook" },
+			previous.serverUrl,
+			previous.identity,
+			{ key: previous.contextKey, revision: previous.assignmentRevision },
+		);
+		const saved = this.storage.getNativeAttachment(previous.contextKey);
+
+		if (
+			saved?.assignmentRevision !== previous.assignmentRevision ||
+			saved.connection.registration !== this.options.registration ||
+			![previous.connection.generation, generation].includes(saved.connection.generation)
+		)
+			throw new CliError("Native attachment changed during recovery.", "native_binding_mismatch");
+	}
+	private async checkHost(previous: NativeAttachment) {
+		for (;;) {
+			this.lifetime.signal.throwIfAborted();
+			this.assertSelected(previous);
+
+			if (!existsSync(this.options.nativeSocket)) {
+				await this.backoff("codex_daemon_required");
+				continue;
+			}
+
+			const adapter = CodexAdapter.forSocket(this.options.contextKey.slice(6), this.options.nativeSocket);
+			let retryCode: string;
+
+			try {
+				await adapter.attach({ signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(5000)]) });
+				this.assertSelected(previous);
+
+				return;
+			} catch (cause) {
+				// Unloaded, archived, or missing threads must never be loaded by recovery.
+				if (cause instanceof CliError && cause.code === "codex_thread_unavailable") throw cause;
+				const failure = classifyLifecycleFailure(cause, "initialize", Date.now());
+
+				if (failure.disposition !== "retry" || failure.evidence !== "read-only") throw cause;
+				retryCode = failure.code;
+			} finally {
+				await adapter.close();
+			}
+
+			await this.backoff(retryCode);
+		}
+	}
+
+	private async worker(previous?: NativeAttachment) {
+		this.report("connecting");
+
+		const child = Bun.spawn(
+			[
+				...currentCliArguments(),
+				"hooks",
+				"connect",
+				"--supervisor-pid",
+				String(process.pid),
+				"--context",
+				this.options.contextKey.slice(6),
+				"--native-socket",
+				this.options.nativeSocket,
+				"--registration",
+				this.options.registration,
+			],
+			{
+				stdin: "ignore",
+				stdout: "pipe",
+				stderr: "ignore",
+				env: { ...process.env, YELLO_SERVER_URL: this.options.serverUrl },
+			},
+		);
+
+		this.health.workerPid = child.pid;
+		this.report("connecting");
+		const ended = new AbortController();
+
+		const failureOutput = (async () => {
+			let output = "";
+
+			for await (const chunk of child.stdout) {
+				if (output.length <= 8192) output += new TextDecoder().decode(chunk);
+			}
+
+			return output.length <= 8192 ? output : "";
+		})().catch(() => "");
+
+		const exited = child.exited.finally(() => ended.abort());
+
+		const workerExit = async () => {
+			const code = await exited;
+
+			if (code === 76) {
+				const failure = z
+					.object({ code: z.string().min(1).max(128) })
+					.safeParse(JSON.parse((await failureOutput) || "null"));
+
+				throw new CliError(
+					"The Codex connector stopped after a terminal failure.",
+					failure.success ? failure.data.code : "native_connection_failed",
+				);
+			}
+
+			return code;
+		};
+
+		const signal = AbortSignal.any([ended.signal, this.lifetime.signal]);
+		let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+		const stopChild = () => {
+			child.kill("SIGTERM");
+			killTimer ??= setTimeout(() => child.kill("SIGKILL"), 5000);
+		};
+
+		this.lifetime.signal.addEventListener("abort", stopChild, { once: true });
+
+		try {
+			const registration = await this.waitRegistration(child.pid, signal);
+
+			if (previous) await this.reattach(previous, registration, signal);
+			this.report("running");
+
+			return await workerExit();
+		} catch (cause) {
+			if (ended.signal.aborted) return await workerExit();
+			throw cause;
+		} finally {
+			this.lifetime.signal.removeEventListener("abort", stopChild);
+			stopChild();
+			await exited;
+			clearTimeout(killTimer);
+		}
+	}
+	private async waitRegistration(pid: number, signal: AbortSignal) {
+		const deadline = Date.now() + 15000;
+
+		while (Date.now() < deadline) {
+			signal.throwIfAborted();
+
+			if (existsSync(this.options.registration)) {
+				const registration = readRegistration(this.options.registration);
+
+				if (registration.connectorPid === pid) return registration;
+			}
+
+			await requestDelay(25, signal);
+		}
+
+		throw new CliError("Codex connector startup timed out.", "native_connection_failed");
+	}
+	private async reattach(previous: NativeAttachment, registration: NativeRegistration, signal: AbortSignal) {
+		let attempt = 0;
+
+		for (;;) {
+			signal.throwIfAborted();
+			this.assertSelected(previous, registration.generation);
+
+			try {
+				const timeout = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+				await requestScope.run(timeout, () =>
+					attachSelectedSession(
+						{ harness: "codex", key: previous.contextKey, sessionId: previous.contextKey.slice(6) },
+						this.options.nativeSocket,
+						timeout,
+						{
+							question: "defer",
+							expectedAssignmentRevision: previous.assignmentRevision,
+							connection: { path: this.options.registration, registration, owned: false },
+						},
+					),
+				);
+
+				return;
+			} catch (cause) {
+				signal.throwIfAborted();
+				this.assertSelected(previous, registration.generation);
+				const failure = classifyLifecycleFailure(cause, "initialize", Date.now());
+
+				if (failure.disposition !== "retry" || failure.evidence !== "read-only") throw cause;
+				const delay = recoveryBackoff(++attempt);
+				this.report("retrying", failure.code, Date.now() + delay);
+				await requestDelay(delay, signal);
+			}
+		}
+	}
+}

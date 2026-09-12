@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { generateKeypair } from "@auth/agent";
@@ -7,10 +7,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
+import type { NativeAttachment } from "./attachment";
 import { runConnector } from "./connector";
+import { connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
 import { parseHookInput } from "./input";
-import { installHook, mergeHook, writeHookConfig } from "./install";
+import { claimNativeContext } from "./native-owner";
+import { claudeRegistrationPath, codexRegistrationPath } from "./native-paths";
 import { closeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -96,6 +99,25 @@ async function selected(storage: FileAgentStorage, record: StartupRecord) {
 	return result;
 }
 
+/** The hook's attachment record names the connector authority it verified. */
+function attach(storage: FileAgentStorage, record: StartupRecord, path: string, generation: string) {
+	if (!record.identity?.profileId || !record.assignmentRevision) throw new Error("missing selected identity");
+
+	const attachment: NativeAttachment = {
+		version: 1,
+		kind: "native-attachment",
+		contextKey: record.contextKey,
+		serverUrl: record.serverUrl,
+		identity: { ...record.identity, profileId: record.identity.profileId },
+		assignmentRevision: record.assignmentRevision,
+		connection: { registration: path, generation },
+	};
+
+	storage.setNativeAttachment(attachment);
+
+	return attachment;
+}
+
 async function waitFile(path: string) {
 	const deadline = Date.now() + 3000;
 
@@ -134,49 +156,6 @@ test("hook payload selects its exact native thread and ignores untrusted fields"
 		JSON.stringify({ ...input, extra: "x".repeat(65536) }),
 	])
 		expect(() => parseHookInput(data, "claude")).toThrow();
-});
-
-test("installation preserves unrelated settings and handlers, and detects concurrent edits", () => {
-	const original = {
-		permissions: { allow: ["Read"] },
-		hooks: {
-			Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
-			SessionStart: [{ matcher: "resume", hooks: [{ type: "command", command: "echo resume" }] }],
-		},
-	};
-
-	const merged = mergeHook(original, "'/path with spaces/yello' hooks session-start --via claude");
-	expect(merged).toMatchObject({ permissions: original.permissions, hooks: { Stop: original.hooks.Stop } });
-	expect(merged.hooks.SessionStart[0]).toEqual(original.hooks.SessionStart[0]);
-	expect(mergeHook(merged, "'/path with spaces/yello' hooks session-start --via claude")).toEqual(merged);
-	const file = join(fixture(), "settings.json");
-	writeFileSync(file, JSON.stringify(original));
-	expect(() =>
-		writeHookConfig(file, JSON.stringify(original), JSON.stringify(merged), () =>
-			writeFileSync(file, "changed by host"),
-		),
-	).toThrow("changed during installation");
-	expect(readFileSync(file, "utf8")).toBe("changed by host");
-});
-
-test("installer merges inline Codex TOML and flags another active Yello layer", () => {
-	const root = fixture();
-	const codex = join(root, "codex-home");
-	mkdirSync(codex);
-	environment({ CODEX_HOME: codex });
-	writeFileSync(
-		join(codex, "config.toml"),
-		'model = "test-model"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "echo stop"\n',
-	);
-	expect(installHook("codex", "user").configuration).toBe("installed");
-	expect(installHook("codex", "user").configuration).toBe("unchanged");
-	expect(existsSync(join(codex, "hooks.json"))).toBe(false);
-	expect(Bun.TOML.parse(readFileSync(join(codex, "config.toml"), "utf8"))).toMatchObject({ model: "test-model" });
-	writeFileSync(
-		join(codex, "hooks.json"),
-		JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "yello hooks session-start --via codex" }] }] } }),
-	);
-	expect(() => installHook("codex", "user")).toThrow("already exists");
 });
 
 test("native reservation and remote commit retain recovery ownership across crashes", async () => {
@@ -247,13 +226,7 @@ test.each([false, true])(
 		const client = new Client({ name: "host", version: "1" });
 
 		const running = runConnector(
-			{
-				via: "claude",
-				contextKey: record.contextKey,
-				serverUrl: record.serverUrl,
-				registration: path,
-				channelEnabled: true,
-			},
+			{ via: "claude", serverUrl: record.serverUrl, registration: path, hostPid: 4242 },
 			serverTransport,
 		);
 
@@ -263,15 +236,17 @@ test.each([false, true])(
 			await closeRegistration(registration).catch(() => {});
 			await running;
 		});
+		expect(registration.contextKey).toBeNull();
 
 		if (initializeFirst) await client.connect(clientTransport);
-		storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
-			registration: path,
-			generation: registration.generation,
-		});
-		expect((await registrationRequest(registration, "bind", record)).state).toBe(
+		const attachment = attach(storage, record, path, registration.generation);
+		expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe(
 			initializeFirst ? "ready" : "pending",
 		);
+		expect(readRegistration(path)).toMatchObject({
+			contextKey: record.contextKey,
+			generation: registration.generation,
+		});
 
 		if (!initializeFirst) await client.connect(clientTransport);
 		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
@@ -282,11 +257,10 @@ test.each([false, true])(
 		});
 
 		expect(result.isError).toBe(true);
-		expect(JSON.stringify(result)).toContain("native_connector_upgrade_required");
-		const wrong = { ...registration, contextKey: "claude:two" };
-		await expect(registrationRequest(wrong, "bind", record)).rejects.toThrow();
+		const wrong = { ...registration, token: crypto.randomUUID() + crypto.randomUUID() };
+		await expect(registrationRequest(wrong, "status", record.contextKey)).rejects.toThrow();
 		storage.clearAssignment(record.contextKey, record.assignmentRevision ?? null);
-		await expect(registrationRequest(registration, "status")).rejects.toThrow();
+		await expect(registrationRequest(registration, "status", record.contextKey)).rejects.toThrow();
 	},
 );
 
@@ -320,29 +294,6 @@ test("Codex connection accepts a busy thread, remains live, and never submits in
 	]);
 });
 
-test("installer detects enabled plugin hooks and reports disabled hooks without changing host policy", () => {
-	const home = fixture();
-	const plugin = join(home, "plugins", "cache", "test", "yello", "1.0");
-	mkdirSync(join(plugin, "hooks"), { recursive: true });
-	writeFileSync(
-		join(plugin, "hooks", "hooks.json"),
-		JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: "yello hooks session-start --via codex" }] }] } }),
-	);
-	environment({ CODEX_HOME: home });
-	expect(() => installHook("codex", "user")).toThrow("plugin");
-	expect(existsSync(join(home, "hooks.json"))).toBe(false);
-	writeFileSync(join(home, "config.toml"), '[plugins."yello@test"]\nenabled = false\n[features]\nhooks = false\n');
-	expect(installHook("codex", "user")).toMatchObject({
-		configuration: "installed",
-		activation: "blocked",
-		disabledByConfiguration: true,
-	});
-	expect(Bun.TOML.parse(readFileSync(join(home, "config.toml"), "utf8"))).toEqual({
-		plugins: { "yello@test": { enabled: false } },
-		features: { hooks: false },
-	});
-});
-
 test("legacy binding on another server prevents native startup without migrating or replacing it", () => {
 	const storage = new FileAgentStorage(join(fixture(), "state.json"));
 	storage.setSession("codex:one", "legacy-runtime", "https://old.example");
@@ -354,60 +305,72 @@ test("legacy binding on another server prevents native startup without migrating
 	).toThrow("independent identity");
 });
 
-test("Claude registrations isolate sessions and reject disabled channels and closed owners", async () => {
-	const directory = fixture();
-	environment({ YELLO_CONFIG_DIR: directory });
-	const storage = new FileAgentStorage();
-
-	for (const [id, channelEnabled] of [
-		["one", true],
-		["two", false],
-	] as const) {
-		const record = await selected(storage, startup(`claude:${id}`));
-		const path = join(directory, `${id}.json`);
+test.each([false, true])(
+	"a Claude channel moves to the next session through preflight (rotate during probe: %s)",
+	async (rotateDuringProbe) => {
+		const directory = fixture();
+		environment({ YELLO_CONFIG_DIR: directory, CLAUDE_PID: "4242" });
+		const storage = new FileAgentStorage();
+		const one = await selected(storage, startup("claude:one"));
+		const two = await selected(storage, startup("claude:two"));
+		const path = claudeRegistrationPath(4242);
 		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 		const client = new Client({ name: "host", version: "1" });
 
 		const running = runConnector(
-			{
-				via: "claude",
-				contextKey: record.contextKey,
-				serverUrl: record.serverUrl,
-				registration: path,
-				channelEnabled,
-			},
+			{ via: "claude", serverUrl: one.serverUrl, registration: path, hostPid: 4242 },
 			serverTransport,
 		);
 
 		const registration = await waitFile(path);
 		cleanup.push(async () => {
 			await client.close();
-			await closeRegistration(registration).catch(() => {});
+
+			if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
 			await running;
 		});
 		await client.connect(clientTransport);
+		expect((await verifyRegistration(registration, "claude:one", one.serverUrl)).state).toBe("unbound");
+		const first = attach(storage, one, path, registration.generation);
+		expect((await registrationRequest(registration, "bind", one.contextKey, first)).state).toBe("ready");
+		// Another session's commands cannot use this channel's authority while it serves session one.
+		await expect(verifyRegistration(readRegistration(path), "claude:two", one.serverUrl)).rejects.toThrow(
+			"another thread",
+		);
+		expect(() => claimNativeContext("claude:one")).toThrow("already has a connector");
 
-		if (channelEnabled) {
-			storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
-				registration: path,
-				generation: registration.generation,
-			});
-			expect((await registrationRequest(registration, "bind", record)).state).toBe("ready");
-			await expect(verifyRegistration(registration, "claude:two", record.serverUrl)).rejects.toThrow(
-				"another thread",
-			);
-		} else {
-			await expect(verifyRegistration(registration, record.contextKey, record.serverUrl)).rejects.toThrow(
-				"enable its channel",
-			);
-		}
+		// After /clear the hook for the next conversation binds the same channel. Old authority is
+		// revoked before the new session can bind, so the stale copy is rejected and retried.
+		if (rotateDuringProbe) storage.clearAssignment(one.contextKey, one.assignmentRevision ?? null);
 
+		const connection = await connectionFor(
+			{ harness: "claude", key: two.contextKey, sessionId: "two" },
+			"claude",
+			one.serverUrl,
+			undefined,
+			AbortSignal.timeout(5000),
+		);
+
+		expect(connection.registration.contextKey).toBe(one.contextKey);
+		const stale = attach(storage, two, path, connection.registration.generation);
+		await expect(registrationRequest(connection.registration, "bind", two.contextKey, stale)).rejects.toThrow(
+			"rejected",
+		);
+		const moved = readRegistration(path);
+		expect(moved.contextKey).toBe("claude:two");
+		expect(moved.generation).not.toBe(registration.generation);
+		await expect(registrationRequest(registration, "status", "claude:one")).rejects.toThrow();
+		claimNativeContext("claude:one")();
+		const second = attach(storage, two, path, moved.generation);
+		expect((await registrationRequest(moved, "bind", two.contextKey, second)).state).toBe("ready");
+		expect((await verifyRegistration(moved, "claude:two", one.serverUrl)).state).toBe("ready");
+		await expect(verifyRegistration(moved, "claude:one", one.serverUrl)).rejects.toThrow("another thread");
 		await client.close();
 		await running;
 		expect(existsSync(path)).toBe(false);
-		await expect(registrationRequest(registration, "bind", record)).rejects.toThrow();
-	}
-});
+		claimNativeContext("claude:two")();
+	},
+);
 
 test("fresh Codex thread stays pending until listed and keeps its identity", async () => {
 	const directory = fixture();
@@ -432,11 +395,8 @@ test("fresh Codex thread stays pending until listed and keeps its identity", asy
 		await running;
 		native.close();
 	});
-	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
-		registration: path,
-		generation: registration.generation,
-	});
-	expect((await registrationRequest(registration, "bind", record)).state).toBe("pending");
+	const attachment = attach(storage, record, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("pending");
 	await Bun.sleep(250);
 	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("pending");
 	native.state.pages = undefined;
@@ -461,13 +421,7 @@ test("a superseded connection closes even when identity and selection stay the s
 	const client = new Client({ name: "host", version: "1" });
 
 	const running = runConnector(
-		{
-			via: "claude",
-			contextKey: record.contextKey,
-			serverUrl: record.serverUrl,
-			registration: path,
-			channelEnabled: true,
-		},
+		{ via: "claude", serverUrl: record.serverUrl, registration: path, hostPid: 4242 },
 		serverTransport,
 	);
 
@@ -478,40 +432,25 @@ test("a superseded connection closes even when identity and selection stay the s
 		await running;
 	});
 	await client.connect(clientTransport);
-	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
-		registration: path,
-		generation: registration.generation,
-	});
-	expect((await registrationRequest(registration, "bind", record)).state).toBe("ready");
-	storage.setStartupConnection(record.contextKey, record.assignmentRevision ?? null, {
-		registration: join(directory, "new.json"),
-		generation: crypto.randomUUID(),
+	const attachment = attach(storage, record, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("ready");
+	storage.setNativeAttachment({
+		...attachment,
+		connection: { registration: join(directory, "new.json"), generation: crypto.randomUUID() },
 	});
 	await running;
 	expect(existsSync(path)).toBe(false);
 	expect(storage.getAssignment(record.contextKey)?.revision).toBe(record.assignmentRevision);
 });
 
-test("a killed Claude owner can restart at the same registration path without displacing a live owner", async () => {
+test("a killed Claude channel can restart at its process path without displacing a live owner", async () => {
 	const directory = fixture();
 	environment({ YELLO_CONFIG_DIR: directory });
-	const path = join(directory, "registration.json");
+	// The channel registers by its parent PID, which is this test process.
+	const path = join(directory, "native", "claude", `${process.pid}.json`);
 
 	const child = Bun.spawn(
-		[
-			process.execPath,
-			"--no-env-file",
-			resolve(import.meta.dir, "../../index.ts"),
-			"hooks",
-			"connect",
-			"--via",
-			"claude",
-			"--context",
-			"one",
-			"--registration",
-			path,
-			"--channel-enabled",
-		],
+		[process.execPath, "--no-env-file", resolve(import.meta.dir, "../../index.ts"), "hooks", "channel"],
 		{
 			env: { ...process.env, YELLO_SERVER_URL: "https://test.example", YELLO_SENTRY_DSN: "" },
 			stdin: "pipe",
@@ -525,6 +464,7 @@ test("a killed Claude owner can restart at the same registration path without di
 		await child.exited;
 	});
 	const old = await waitFile(path);
+	expect(old).toMatchObject({ via: "claude", contextKey: null, hostPid: process.pid });
 	cleanup.push(() => rmSync(dirname(old.socket), { recursive: true, force: true }));
 	child.kill("SIGKILL");
 	await child.exited;
@@ -534,10 +474,9 @@ test("a killed Claude owner can restart at the same registration path without di
 
 	const options = {
 		via: "claude" as const,
-		contextKey: "claude:one",
 		serverUrl: "https://test.example",
 		registration: path,
-		channelEnabled: true,
+		hostPid: process.pid,
 	};
 
 	const running = runConnector(options, serverTransport);
@@ -556,7 +495,64 @@ test("a killed Claude owner can restart at the same registration path without di
 	});
 	await client.connect(clientTransport);
 	const [duplicateTransport] = InMemoryTransport.createLinkedPair();
-	await expect(runConnector(options, duplicateTransport)).rejects.toMatchObject({ code: "native_session_in_use" });
+	await expect(runConnector(options, duplicateTransport)).rejects.toMatchObject({
+		code: "native_registration_in_use",
+	});
 	expect(readRegistration(path)).toEqual(current);
-	expect((await verifyRegistration(current, options.contextKey, options.serverUrl)).state).toBe("unbound");
+	expect((await verifyRegistration(current, "claude:one", options.serverUrl)).state).toBe("unbound");
+});
+
+test("Codex identity switching retries authority rotated by status and binds the new identity", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const storage = new FileAgentStorage();
+	const first = await selected(storage, startup("codex:one"));
+	const second = await selected(storage, startup("codex:two"));
+
+	if (!second.identity) throw new Error("missing replacement identity");
+	const native = fakeCodexServer();
+	const path = codexRegistrationPath("one");
+
+	const running = runConnector({
+		via: "codex",
+		contextKey: first.contextKey,
+		serverUrl: first.serverUrl,
+		registration: path,
+		nativeSocket: native.path,
+	});
+
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+		await running;
+		native.close();
+	});
+	const initial = attach(storage, first, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", first.contextKey, initial)).state).toBe("ready");
+	const assignment = storage.assignSession(first.contextKey, first.assignmentRevision ?? null, second.identity);
+
+	const connection = await connectionFor(
+		{ harness: "codex", key: first.contextKey, sessionId: "one" },
+		"codex",
+		first.serverUrl,
+		native.path,
+		AbortSignal.timeout(5000),
+	);
+
+	expect(connection.owned).toBe(false);
+	expect(connection.registration.generation).not.toBe(registration.generation);
+	expect(connection.registration.socket).toBe(registration.socket);
+
+	const replacement = attach(
+		storage,
+		{ ...first, identity: second.identity, assignmentRevision: assignment.revision },
+		path,
+		connection.registration.generation,
+	);
+
+	expect((await registrationRequest(connection.registration, "bind", first.contextKey, replacement)).state).toBe(
+		"ready",
+	);
+	await expect(registrationRequest(registration, "status", first.contextKey)).rejects.toThrow("rejected");
+	expect(storage.getNativeAttachment(first.contextKey)?.identity.profileId).toBe(second.identity.profileId);
 });

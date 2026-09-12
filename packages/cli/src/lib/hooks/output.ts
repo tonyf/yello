@@ -55,8 +55,13 @@ const ACTIONS = new Map<string, string>(
 		public_agent_limit_reached: "Free a public-agent slot before resuming this thread's saved startup attempt.",
 		billing_unavailable:
 			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
-		native_configuration_required: "Configure the native connector for this exact thread, then resume it.",
-		native_connection_failed: "Check the native socket and supported host version, then resume this thread.",
+		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
+		claude_channel_required:
+			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
+		codex_daemon_required:
+			"Cannot connect to the Codex App Server. With the official standalone installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. For manual setup without remote control, use codex app-server daemon start instead. Without the managed package, keep codex app-server --listen unix:// running in a separate terminal.",
+		native_connection_failed:
+			"Cannot attach to this thread through the Codex app-server on its control socket. Use a terminal Codex session on a supported version, then resume this thread.",
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
 		missing_human_session: "Run yello login, then start or resume this thread.",
 		unsupported_platform: "Run the native integration in WSL on Windows.",

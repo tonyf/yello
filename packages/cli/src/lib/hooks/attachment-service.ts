@@ -3,15 +3,15 @@ import { CliError } from "@/lib/json-output";
 import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
 import type { NativeAttachment } from "./attachment";
-import { connectionFor } from "./host-connection";
-import { readRegistration, registrationRequest, verifyRegistration, type NativeRegistration } from "./registration";
+import { connectionFor, type HostConnection } from "./host-connection";
+import { readRegistration, registrationRequest, verifyRegistration } from "./registration";
 
 /** Attach an already selected identity without provisioning another runtime. */
 export async function attachSelectedSession(
 	context: SessionContext,
 	nativeSocket?: string,
 	signal = AbortSignal.timeout(15000),
-	options: { question?: "offer" | "defer"; connection?: Awaited<ReturnType<typeof connectionFor>> } = {},
+	options: { question?: "offer" | "defer"; connection?: HostConnection; expectedAssignmentRevision?: string } = {},
 ) {
 	if (context.harness === "standalone") return undefined;
 	const storage = new FileAgentStorage();
@@ -21,16 +21,17 @@ export async function attachSelectedSession(
 		runtime.assertCurrent();
 		const assignment = storage.getAssignment(context.key);
 
-		if (!assignment || assignment.cleared)
+		if (
+			!assignment ||
+			assignment.cleared ||
+			(options.expectedAssignmentRevision !== undefined &&
+				options.expectedAssignmentRevision !== assignment.revision)
+		)
 			throw new CliError("Select an identity for this session first.", "assignment_changed");
-		const previous = storage.getNativeAttachment(context.key) ?? storage.getStartup(context.key);
 
 		const connection =
-			options.connection ??
-			(await connectionFor(context, context.harness, runtime.serverUrl, previous, nativeSocket, signal));
+			options.connection ?? (await connectionFor(context, context.harness, runtime.serverUrl, nativeSocket, signal));
 
-		if (connection.registration.protocolVersion !== 2)
-			throw new CliError("Restart the native connector with this CLI version.", "native_connector_upgrade_required");
 		runtime.assertCurrent();
 
 		const record: NativeAttachment = {
@@ -43,8 +44,6 @@ export async function attachSelectedSession(
 			connection: { registration: connection.path, generation: connection.registration.generation },
 		};
 
-		storage.setNativeAttachment(record);
-
 		let preference = storage.initializeDeliveryPreference(
 			{ contextKey: context.key, serverUrl: runtime.serverUrl, profileId: runtime.agent.id },
 			runtime.agent.kind,
@@ -52,7 +51,7 @@ export async function attachSelectedSession(
 		);
 
 		const askDelivery = preference.selection.mode === "unconfigured" && !preference.questionOffered;
-		const result = await bindSelection(storage, runtime, connection, record);
+		const result = await bindSelection(runtime, connection, record);
 		runtime.assertCurrent();
 
 		if (askDelivery && options.question !== "defer")
@@ -91,14 +90,9 @@ export async function attachSelectedSession(
 	}
 }
 
-async function bindSelection(
-	storage: FileAgentStorage,
-	runtime: AgentRuntime,
-	connection: { path: string; registration: NativeRegistration },
-	record: NativeAttachment,
-) {
+async function bindSelection(runtime: AgentRuntime, connection: HostConnection, record: NativeAttachment) {
 	try {
-		return await registrationRequest(connection.registration, "bind", record);
+		return await registrationRequest(connection.registration, "bind", record.contextKey, record);
 	} catch (error) {
 		if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
 		runtime.assertCurrent();
@@ -107,7 +101,6 @@ async function bindSelection(
 		if (refreshed.generation === connection.registration.generation) throw error;
 
 		if (
-			refreshed.protocolVersion !== 2 ||
 			refreshed.via !== connection.registration.via ||
 			refreshed.socket !== connection.registration.socket ||
 			refreshed.nativeSocket !== connection.registration.nativeSocket
@@ -116,10 +109,9 @@ async function bindSelection(
 		await verifyRegistration(refreshed, record.contextKey, runtime.serverUrl);
 		runtime.assertCurrent();
 		record.connection.generation = refreshed.generation;
-		storage.setNativeAttachment(record);
 
-		// Identity replacement rotates authority while rejecting the first bind. Retry once
-		// with the verified authority, keeping the same assignment and native endpoint.
-		return registrationRequest(refreshed, "bind", record);
+		// Identity replacement and a Claude session change both rotate authority while rejecting
+		// the first bind. Retry once with the verified authority and the same assignment.
+		return registrationRequest(refreshed, "bind", record.contextKey, record);
 	}
 }

@@ -70,15 +70,16 @@ def main(source_sha):
             print(f"No CLI or skill release inputs changed since {previous}; skipping release.")
             if os.environ.get("GITHUB_OUTPUT"):
                 with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                    output.write("publish=false\n")
+                    output.write(f"tag={previous}\npublish=false\n")
             return
 
     package_path = Path("packages/cli/package.json")
-    plugin_path = Path("packages/cli/skill/plugin.json")
+    plugin_paths = [Path(f"packages/cli/skill/{host}/plugin.json")
+                    for host in [".claude-plugin", ".codex-plugin"]]
     package = json.loads(package_path.read_text())
-    plugin = json.loads(plugin_path.read_text())
+    plugins = [(path, json.loads(path.read_text())) for path in plugin_paths]
     current = package["version"]
-    if plugin["version"] != current:
+    if any(plugin["version"] != current for _, plugin in plugins):
         raise ValueError("CLI and plugin versions must match")
     highest = max([stable_version(current), *[stable_version(tag[5:]) for tag in tags]])
     version = f"{highest[0]}.{highest[1]}.{highest[2] + 1}"
@@ -92,7 +93,7 @@ def main(source_sha):
     )
     if replacements != 1:
         raise ValueError("Expected one matching CLI workspace version in bun.lock")
-    for path, metadata in [(package_path, package), (plugin_path, plugin)]:
+    for path, metadata in [(package_path, package), *plugins]:
         # Preserve formatting and change only the top-level version field.
         text, replacements = re.subn(
             r'("version"\s*:\s*")' + re.escape(metadata["version"]) + r'(")',
@@ -102,7 +103,7 @@ def main(source_sha):
             raise ValueError(f"Missing version in {path}")
         path.write_text(text)
     lock_path.write_text(lock)
-    git("add", "--", str(package_path), str(plugin_path), str(lock_path))
+    git("add", "--", str(package_path), *map(str, plugin_paths), str(lock_path))
     git("-c", "user.name=github-actions[bot]", "-c",
         "user.email=41898282+github-actions[bot]@users.noreply.github.com",
         "-c", "core.hooksPath=/dev/null", "commit", "-m", f"Release CLI {version}", "-m", marker)

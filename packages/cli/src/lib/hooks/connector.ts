@@ -5,26 +5,32 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
+import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { requestScope } from "@/lib/request";
+import type { NativeAttachment } from "./attachment";
+import { attachSelectedSession } from "./attachment-service";
 import { refreshBinding } from "./binding-observation";
 import { prepareCodexStartup } from "./codex-startup";
 import { ConnectorBinding, connectorHandler } from "./connector-binding";
 import { ConnectorDelivery } from "./connector-delivery";
 import { monitorFileChanges } from "./file-change-monitor";
-import type { HookHost } from "./input";
 import { claimNativeContext } from "./native-owner";
+import { claudeHostRecordPath, readClaudeHostRecord } from "./native-paths";
 import { type NativeRegistration, readRegistration } from "./registration";
-import { claimRegistration, rotateRegistration } from "./registration-file";
+import { claimRegistration, rotatedAuthority, updateRegistration } from "./registration-file";
 
-export type ConnectorOptions = {
-	via: HookHost;
-	contextKey: string;
-	serverUrl: string;
-	registration: string;
-	nativeSocket?: string;
-	channelEnabled?: boolean;
-};
+export type ConnectorOptions =
+	| { via: "claude"; serverUrl: string; registration: string; hostPid: number }
+	| {
+			via: "codex";
+			serverUrl: string;
+			registration: string;
+			contextKey: string;
+			nativeSocket: string;
+			supervisorPid?: number;
+	  };
 
 function privateDirectory(path: string) {
 	mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -41,17 +47,13 @@ function privateDirectory(path: string) {
 
 export async function runConnector(options: ConnectorOptions, transport?: Transport) {
 	assertNativeDeliveryPlatform();
-	const release = claimNativeContext(options.contextKey);
 
-	try {
-		return await new NativeConnector(options).run(transport);
-	} finally {
-		release();
-	}
+	return new NativeConnector(options).run(transport);
 }
 
 class NativeConnector {
 	private closed = false;
+	private outcome: { kind: "closed" | "retry" } | { kind: "failed"; code: string } = { kind: "closed" };
 	private everBound = false;
 	private registered = false;
 	private finish: () => void = () => {};
@@ -65,9 +67,13 @@ class NativeConnector {
 	private readonly socketDirectory: string;
 	private server?: Bun.Server<undefined>;
 	private releaseRegistration?: () => void;
+	private releaseContext?: () => void;
 	private codex?: Awaited<ReturnType<typeof prepareCodexStartup>>;
 	private unwatch?: () => void;
 	private unboundTimer?: ReturnType<typeof setTimeout>;
+	private selfBindTimer?: ReturnType<typeof setTimeout>;
+	private supervisorMonitor?: ReturnType<typeof setInterval>;
+	private readonly lifetime = new AbortController();
 	private readonly stateFile: string;
 	private readonly unboundDeadline = Date.now() + 60000;
 
@@ -80,19 +86,19 @@ class NativeConnector {
 			join(process.platform === "darwin" ? "/tmp" : tmpdir(), "yello-native-socket-"),
 		);
 		this.registration = {
-			version: 1,
-			protocolVersion: 2,
+			version: 2,
+			connectorPid: process.pid,
 			via: options.via,
-			contextKey: options.contextKey,
+			contextKey: options.via === "codex" ? options.contextKey : null,
+			hostPid: options.via === "claude" ? options.hostPid : undefined,
 			serverUrl: options.serverUrl,
-			generation: crypto.randomUUID(),
 			socket: join(this.socketDirectory, "control.sock"),
-			token: crypto.randomUUID() + crypto.randomUUID(),
-			nativeSocket: options.nativeSocket,
+			nativeSocket: options.via === "codex" ? options.nativeSocket : undefined,
+			...rotatedAuthority(),
 		};
 		this.adapter =
 			options.via === "codex"
-				? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket ?? "", this.stop, this.stop)
+				? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
 				: new ClaudeAdapter({
 						read: (input) => this.delivery.nativeRequest("read", input),
 						acknowledge: (input) => this.delivery.nativeRequest("ack", input),
@@ -104,14 +110,19 @@ class NativeConnector {
 		this.delivery = new ConnectorDelivery(
 			storage,
 			this.registration,
-			options.registration,
 			this.binding,
 			this.adapter,
 			() => !this.closed && (this.options.via !== "codex" || this.codex?.ready() === true),
 		);
 	}
+	private disconnected = (failure: DeliveryFailure) => {
+		this.outcome = failure.disposition === "retry" ? { kind: "retry" } : { kind: "failed", code: failure.code };
+		this.stop();
+	};
 	private stop = () => {
 		this.closed = true;
+		this.lifetime.abort();
+		clearTimeout(this.selfBindTimer);
 		void this.delivery?.close().catch(() => {});
 		this.finish();
 	};
@@ -124,12 +135,39 @@ class NativeConnector {
 			invalidate: (error) => this.delivery.invalidate(error),
 			clear: () => this.binding.clear(),
 			rotate: () => {
-				if (this.registered) rotateRegistration(this.options.registration, this.registration);
+				if (this.registered) updateRegistration(this.options.registration, this.registration, rotatedAuthority());
 			},
 			stop: this.stop,
 		});
 
 		if (!this.closed) this.delivery.refresh();
+	};
+	private bind = (record: NativeAttachment | undefined) => {
+		if (!record) throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
+		this.binding.assertCandidate(record);
+
+		if (this.registration.contextKey === null) {
+			// A Claude channel learns its session from the first hook or CLI attachment.
+			this.releaseContext = claimNativeContext(record.contextKey);
+			updateRegistration(this.options.registration, this.registration, { contextKey: record.contextKey });
+		} else if (this.registration.contextKey !== record.contextKey) {
+			// /clear and interactive resume move a Claude process to another conversation. Old authority
+			// is revoked before the new session can bind, so the caller retries with the rotated copy.
+			const release = claimNativeContext(record.contextKey);
+			this.delivery.reset();
+			this.binding.clear();
+			this.releaseContext?.();
+			this.releaseContext = release;
+			updateRegistration(this.options.registration, this.registration, {
+				contextKey: record.contextKey,
+				...rotatedAuthority(),
+			});
+			throw new CliError("The native connector moved to this session. Retry the binding.", "native_binding_rotated");
+		}
+
+		this.binding.publish(record);
+		this.everBound = true;
+		this.delivery.bind(record);
 	};
 	private handler() {
 		return connectorHandler(this.registration, this.binding, {
@@ -138,29 +176,82 @@ class NativeConnector {
 				this.adapter instanceof CodexAdapter
 					? Promise.resolve(this.codex?.ready() === true && !this.closed)
 					: this.adapter.ready(),
-			channelEnabled: this.options.via === "codex" || this.options.channelEnabled === true,
 			refresh: this.refresh,
 			stop: this.stop,
-			bound: (record) => {
-				this.everBound = true;
-				this.delivery.bind(record);
-			},
+			bind: this.bind,
 			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
 		});
 	}
-	async run(transport?: Transport) {
-		this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
-		this.unboundTimer = setTimeout(
-			() => {
-				if (this.options.via === "codex" && !this.everBound && !this.binding.selected) this.stop();
+	/** Claude Code reconnects a plugin server without rerunning hooks; the hook's host record fills that gap. */
+	private async selfBind(signal: AbortSignal) {
+		if (this.options.via !== "claude" || this.closed || this.everBound) return;
+		const record = readClaudeHostRecord(claudeHostRecordPath(this.options.hostPid));
+
+		// The spawn-time session ID is documented; it only differs from the record when the record is stale.
+		if (!record || record.contextKey !== `claude:${process.env.CLAUDE_CODE_SESSION_ID}`) return;
+		await attachSelectedSession(
+			{ harness: "claude", key: record.contextKey, sessionId: record.contextKey.slice(7) },
+			undefined,
+			signal,
+			{
+				question: "defer",
+				connection: { path: this.options.registration, registration: this.registration, owned: false },
 			},
-			Math.max(0, this.unboundDeadline - Date.now()),
 		);
-		process.once("SIGTERM", this.stop);
-		process.once("SIGINT", this.stop);
+	}
+	private async trySelfBind(attempt = 0) {
+		if (this.closed || this.everBound) return;
+		const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]);
 
 		try {
+			await requestScope.run(signal, () => this.selfBind(signal));
+		} catch {
+			if (this.closed || this.everBound) return;
+
+			if (attempt >= 4) {
+				process.stderr.write(
+					"Yello: channel attachment failed after retries. Resume this Claude session to retry its saved identity.\n",
+				);
+
+				return;
+			}
+
+			this.selfBindTimer = setTimeout(
+				() => {
+					void this.trySelfBind(attempt + 1);
+				},
+				Math.min(1000 * 2 ** attempt, 5000),
+			);
+		}
+	}
+
+	async run(transport?: Transport) {
+		try {
+			if (this.options.via === "codex" && this.options.supervisorPid !== undefined) {
+				const expectedParent = this.options.supervisorPid;
+
+				if (process.ppid !== expectedParent)
+					throw new CliError("Codex supervisor does not own this worker.", "native_binding_mismatch");
+				this.supervisorMonitor = setInterval(() => {
+					if (process.ppid !== expectedParent) this.stop();
+				}, 1000);
+			}
+
+			if (this.options.via === "codex") this.releaseContext = claimNativeContext(this.options.contextKey);
+			this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
+			this.unboundTimer = setTimeout(
+				() => {
+					if (this.options.via === "codex" && !this.everBound && !this.binding.selected) {
+						if (this.options.supervisorPid !== undefined) this.outcome = { kind: "retry" };
+						this.stop();
+					}
+				},
+				Math.max(0, this.unboundDeadline - Date.now()),
+			);
+			process.once("SIGTERM", this.stop);
+			process.once("SIGINT", this.stop);
+
 			if (this.adapter instanceof CodexAdapter)
 				this.codex = await prepareCodexStartup(this.adapter, this.stop, () => this.delivery.connectionChanged());
 			this.server = Bun.serve({
@@ -176,20 +267,27 @@ class NativeConnector {
 			this.registered = true;
 
 			if (this.adapter instanceof ClaudeAdapter) {
+				void this.trySelfBind();
 				const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
 				await this.adapter.attach(transport ?? new StdioServerTransport());
 			}
 
 			await this.stopped;
+
+			return this.outcome;
 		} finally {
 			await this.close();
 		}
 	}
 	private async close() {
+		this.closed = true;
+		this.lifetime.abort();
+		clearTimeout(this.selfBindTimer);
 		this.unwatch?.();
 		clearTimeout(this.unboundTimer);
 		process.off("SIGTERM", this.stop);
 		process.off("SIGINT", this.stop);
+		clearInterval(this.supervisorMonitor);
 		this.server?.stop(true);
 		await this.delivery.close();
 		await this.codex?.close();
@@ -197,6 +295,7 @@ class NativeConnector {
 		rmSync(this.socketDirectory, { recursive: true, force: true });
 		removeRegistration(this.options.registration, this.registration.generation, this.registered);
 		this.releaseRegistration?.();
+		this.releaseContext?.();
 	}
 }
 

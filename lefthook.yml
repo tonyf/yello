@@ -13,3 +13,8 @@ pre-commit:
       root: "packages/web/"
       glob: "*.{ts,tsx}"
       run: bun run lint:classnames
+
+    - name: docs prose
+      root: "packages/docs/"
+      glob: "*.{md,mdx}"
+      run: bun run lint:prose

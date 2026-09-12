@@ -1,0 +1,31 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+const wrapper = resolve(import.meta.dir, "../../../skill/scripts/yello");
+
+test.each([
+	["YELLO_HOME", "custom/current/yello"],
+	["YELLO_INSTALL_DIR", "custom/yello"],
+	["XDG_DATA_HOME", "custom/yello/current/yello"],
+	["YELLO_BIN", "custom"],
+	["", "home/.local/bin/yello"],
+	["", "home/.local/share/yello/current/yello"],
+])("plugin hooks find %s installations without a shell PATH (%s)", (variable, relative) => {
+	const root = mkdtempSync(join(tmpdir(), "yello-wrapper-"));
+
+	try {
+		const executable = join(root, relative);
+		mkdirSync(dirname(executable), { recursive: true });
+		writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+		const env: Record<string, string> = { HOME: join(root, "home"), PATH: join(root, "empty") };
+
+		if (variable) env[variable] = join(root, "custom");
+		const result = Bun.spawnSync(["/bin/sh", wrapper, "hooks", "session-start", "argument with spaces"], { env });
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout.toString()).toBe("hooks\nsession-start\nargument with spaces\n");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

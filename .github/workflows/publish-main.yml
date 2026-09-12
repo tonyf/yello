@@ -41,16 +41,34 @@ jobs:
           fi
 
   skill:
-    name: Publish agent skill
-    needs: [current, release]
-    if: needs.current.outputs.publish == 'true'
+    name: Publish agent skill and plugins
+    needs: [current, prepare, release]
+    if: >-
+      !cancelled() &&
+      needs.current.outputs.publish == 'true' &&
+      needs.prepare.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.prepare.outputs.tag }}
           persist-credentials: false
+
+      # A docs-only main push can repair a failed mirror sync without allocating a release.
+      # Never publish a plugin for a tag whose CLI artifacts are not available yet.
+      - name: Verify published CLI release
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#cli-v}"
+          curl --fail --silent --show-error --retry 3 \
+            "https://downloads.yello.sh/cli/releases/$version/SHA256SUMS" \
+            --output "$RUNNER_TEMP/cli-checksums"
+          test -s "$RUNNER_TEMP/cli-checksums"
 
       - name: Sync skill mirror
         env:
@@ -68,7 +86,7 @@ jobs:
           gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$key_dir/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $key_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$key_dir/known_hosts"
           bash .github/scripts/publish-skill.sh \
-            packages/cli/skill/skills/yello-agent/SKILL.md \
+            packages/cli/skill \
             git@github.com:tonyf/yello-skill.git "$SOURCE_SHA"
 
   autumn:

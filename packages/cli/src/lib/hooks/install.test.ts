@@ -1,0 +1,139 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { z } from "zod";
+
+const roots: string[] = [];
+
+afterEach(() => {
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function fixture(hosts = ["codex", "claude"], failure = "") {
+	const root = mkdtempSync(join(tmpdir(), "yello-plugin-command-"));
+	roots.push(root);
+	const bin = join(root, "bin");
+	const calls = join(root, "calls.jsonl");
+	mkdirSync(bin);
+	const config = join(root, "yello");
+	mkdirSync(config);
+	const credentials = join(config, "credentials.json");
+	writeFileSync(credentials, "{}\n");
+
+	for (const host of hosts)
+		writeFileSync(
+			join(bin, host),
+			`#!${process.execPath}\nimport { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(calls)}, JSON.stringify({ host: ${JSON.stringify(host)}, args: process.argv.slice(2) }) + "\\n");\nif (${JSON.stringify(failure)} === ${JSON.stringify(host)}) { console.error("host refused removal"); process.exit(1); }\nconsole.log("{}");\n`,
+			{ mode: 0o755 },
+		);
+
+	return {
+		credentials,
+		calls: () =>
+			existsSync(calls)
+				? readFileSync(calls, "utf8")
+						.trim()
+						.split("\n")
+						.map((line) => z.object({ host: z.string(), args: z.array(z.string()) }).parse(JSON.parse(line)))
+				: [],
+		run: async (args: string[]) => {
+			const child = Bun.spawn(
+				[process.execPath, "--no-env-file", resolve(import.meta.dir, "../../index.ts"), "hooks", ...args],
+				{
+					cwd: root,
+					env: { ...process.env, PATH: bin, YELLO_CONFIG_DIR: config, YELLO_SENTRY_DSN: "" },
+					stdin: "ignore",
+					stdout: "pipe",
+					stderr: "pipe",
+				},
+			);
+
+			const [stdout, stderr, exitCode] = await Promise.all([
+				new Response(child.stdout).text(),
+				new Response(child.stderr).text(),
+				child.exited,
+			]);
+
+			return { stdout, stderr, exitCode };
+		},
+	};
+}
+
+const Success = z.object({
+	command: z.string(),
+	data: z.object({
+		results: z.array(
+			z.object({
+				via: z.string(),
+				configuration: z.string(),
+				error: z.object({ code: z.string(), message: z.string() }).optional(),
+			}),
+		),
+	}),
+});
+
+const removal = {
+	codex: ["plugin", "remove", "yello@yello", "--json"],
+	claude: ["plugin", "uninstall", "yello@yello", "--scope", "user", "--keep-data", "--yes", "--json"],
+};
+
+test.each(["codex", "claude", "all"] as const)(
+	"hooks uninstall removes only the selected host plugins: %s",
+	async (via) => {
+		const f = fixture();
+		const result = await f.run(["uninstall", "--via", via]);
+		expect(result.exitCode, result.stderr).toBe(0);
+		const hosts = via === "all" ? (["codex", "claude"] as const) : [via];
+		expect(Success.parse(JSON.parse(result.stdout))).toMatchObject({
+			command: "hooks.uninstall",
+			data: { results: hosts.map((host) => ({ via: host, configuration: "uninstalled" })) },
+		});
+		expect(f.calls()).toEqual(hosts.map((host) => ({ host, args: removal[host] })));
+		expect(readFileSync(f.credentials, "utf8")).toBe("{}\n");
+	},
+);
+
+test("hooks uninstall all attempts both hosts and reports a partial failure", async () => {
+	const f = fixture(undefined, "codex");
+	const result = await f.run(["uninstall", "--via", "all"]);
+	expect(result.exitCode).toBe(1);
+	expect(Success.parse(JSON.parse(result.stdout)).data.results).toMatchObject([
+		{
+			via: "codex",
+			configuration: "failed",
+			error: { code: "plugin_uninstall_failed", message: expect.stringContaining("host refused removal") },
+		},
+		{ via: "claude", configuration: "uninstalled" },
+	]);
+	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude"]);
+});
+
+test("hooks uninstall reports a missing host CLI without claiming removal", async () => {
+	const f = fixture([]);
+	const result = await f.run(["uninstall", "--via", "codex"]);
+	expect(result.exitCode).toBe(1);
+	expect(Success.parse(JSON.parse(result.stdout)).data.results).toMatchObject([
+		{ via: "codex", configuration: "failed", error: { code: "host_cli_missing" } },
+	]);
+	expect(f.calls()).toEqual([]);
+});
+
+test("hooks uninstall rejects an unknown host before invoking host commands", async () => {
+	const f = fixture();
+	const result = await f.run(["uninstall", "--via", "other"]);
+	expect(result.exitCode).toBe(1);
+	expect(f.calls()).toEqual([]);
+});
+
+test("hooks install retains marketplace registration and host-specific installation", async () => {
+	const f = fixture();
+	const result = await f.run(["install", "--via", "all", "--marketplace", "/local/marketplace"]);
+	expect(result.exitCode, result.stderr).toBe(0);
+	expect(f.calls()).toEqual([
+		{ host: "codex", args: ["plugin", "marketplace", "add", "/local/marketplace", "--json"] },
+		{ host: "codex", args: ["plugin", "add", "yello@yello", "--json"] },
+		{ host: "claude", args: ["plugin", "marketplace", "add", "/local/marketplace"] },
+		{ host: "claude", args: ["plugin", "install", "yello@yello", "--scope", "user", "--yes", "--json"] },
+	]);
+});

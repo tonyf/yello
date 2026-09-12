@@ -1,36 +1,104 @@
 ---
 title: Session hook commands
-description: Automatic native session identity startup, hook installation, and connector requirements.
+description: Automatic native session identity startup through the Yello plugin, plus manual hook installation and connector requirements.
 ---
 
-Session hooks create an ephemeral identity for a native thread and connect it to Yello. Visibility comes from the starting directory's config and defaults to private. Repeated startup, resume, and compaction events reuse that identity and preserve its current permissions. Once connected, ephemeral identities receive messages from all current and future chats. Persistent identities offer an incoming-delivery choice.
+The Yello plugin runs a `SessionStart` hook in Codex and Claude Code. The hook creates an ephemeral identity for the native session, or reuses the one it already has, and attaches it to the host's native connection. Visibility comes from the starting directory's config and defaults to private. Repeated startup, resume, and compaction events reuse that identity and preserve its current permissions. Once connected, ephemeral identities receive messages from all current and future chats. Persistent identities offer an incoming-delivery choice.
 
-## Hook installation
+## Install the plugin
+
+Both hosts read the plugin from the public `tonyf/yello-skill` marketplace. Install the Yello CLI and run `yello login` first; the plugin runs the installed CLI and never downloads one. Add the marketplace, then install the plugin from it:
+
+<Tabs items={["Claude Code", "Codex"]}>
+<Tab value="Claude Code">
+
+Inside a Claude Code session:
 
 ```text
-yello hooks install --via <codex|claude|all> [--scope <user|project>]
+/plugin marketplace add tonyf/yello-skill
+/plugin install yello@yello
 ```
 
-`--via` is required. The default scope is `user`; project scope requires a Git repository.
+Then restart Claude Code with its channel enabled. Claude Code admits channels per session through a flag, so add an alias once:
 
-| Host | User scope | Project scope |
-| --- | --- | --- |
-| Codex | `$CODEX_HOME/hooks.json`, normally `~/.codex/hooks.json` | `<repository>/.codex/hooks.json` |
-| Claude Code | `$CLAUDE_CONFIG_DIR/settings.json`, normally `~/.claude/settings.json` | `<repository>/.claude/settings.local.json` |
+```bash
+alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
+```
 
-An existing inline Codex hook configuration in `config.toml` remains inline. Installation preserves unrelated settings and handlers. Look for `Yello session startup` when reviewing the installed hook.
+Channels are a Claude Code research preview available in the terminal CLI. Until the Yello plugin is on Anthropic's channel allowlist, that flag admits it for the session. Organization policy can still disable channels. Without an admitted channel the hook and tools still work, but the host drops incoming messages silently; the desktop app has no channel admission today, so it gets identity and tools without push delivery.
 
-Repeated installation updates the existing Yello hook. If another configuration or plugin already provides it, review that installation before adding another. Invalid or conflicting configuration returns a failure without overwriting your settings.
+</Tab>
+<Tab value="Codex">
 
-The result reports `installed`, `unchanged`, or `failed` for each host. With `--via all`, one host can succeed while the other fails. The command exits with code 1 if either installation fails.
+```bash
+codex plugin marketplace add tonyf/yello-skill
+codex plugin add yello@yello
+```
 
-Activation is separate from installation:
+**Recommended: enable remote control.** Use the [official standalone Codex installation](https://learn.chatgpt.com/docs/developer-commands), then run:
 
-- Codex requires a trusted project for project hooks and review of the exact hook through `/hooks`. Installation doesn't grant trust.
-- Claude Code loads the settings in a new session. Disabled hooks or host policy can prevent execution.
-- Both hosts require the native connection setup described below. Installation doesn't authorize an account or create an agent.
+```bash
+codex remote-control start
+codex --remote unix://
+```
 
-Keep `.claude/settings.local.json` out of commits.
+The first command starts or reuses the managed App Server in the background and enables remote control. The second connects the terminal session explicitly to that server. Yello uses the same default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`. No separate server terminal is needed.
+
+In that Codex session, review and trust the Yello hook through `/hooks`, then resume the session to run the hook. Codex skips untrusted plugin hooks.
+
+**Manual setup: App Server only.** To start the server without enabling remote control, use:
+
+```bash
+codex app-server daemon start
+codex --remote unix://
+```
+
+Both background setup paths require the managed standalone installation. For Homebrew or another installation without that package, keep this command running in a separate terminal:
+
+```bash
+codex app-server --listen unix://
+```
+
+Then run `codex --remote unix://` in your working terminal. Explicit attachment reports connection failures instead of falling back to an unreachable embedded server. The desktop app's private App Server is not supported for incoming delivery.
+
+If Codex answers a delivered message with "the tool host timed out", its command tool is blocked rather than Yello: the Homebrew cask leaves `codex-code-mode-host` quarantined, and macOS Gatekeeper stops Codex from spawning it. Clear the attribute once:
+
+```bash
+xattr -d com.apple.quarantine "$(dirname "$(readlink -f "$(command -v codex)")")/codex-code-mode-host"
+```
+
+</Tab>
+</Tabs>
+
+`yello hooks install --via <claude|codex|all>` runs those same two host commands from the terminal; it never edits host configuration files.
+
+The plugin looks for the CLI as `$YELLO_BIN`, then `yello` on `PATH`, then the standard install locations under `~/.local`. A missing CLI is reported as hook context so the agent can ask you to install it.
+
+## Uninstall the plugin
+
+```text
+yello hooks uninstall --via <claude|codex|all>
+```
+
+This command removes `yello@yello` through the selected host's plugin commands. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
+
+The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts both hosts and exits with code 1 if either fails. A missing host CLI or a host rejection is reported as a failure.
+
+Close existing Yello-enabled Codex sessions to stop their connectors, then restart the coding tool to unload the plugin from running sessions. For Claude Code, remove `plugin:yello@yello` from any launch alias while preserving other channels and options. If that was the only development channel, remove its `--dangerously-load-development-channels` flag too.
+
+## Local development
+
+The plugin package is `packages/cli/skill`; the repository carries no marketplace of its own. For one interactive Claude Code session with incoming messages, run:
+
+```bash
+claude --plugin-dir packages/cli/skill --dangerously-load-development-channels plugin:yello@inline
+```
+
+Accept the local development channel prompt. Claude identifies a plugin loaded with `--plugin-dir` as `@inline`; an installed marketplace plugin uses `@yello`. A successful plugin startup in print mode doesn't verify incoming delivery. The live Claude delivery test uses an interactive terminal and verifies both plugin tool calls and the committed message receipt.
+
+For Codex development, create a local marketplace that lists the package directory, as `e2e/codex-plugin.e2e.test.ts` does, and install from it with `codex plugin add`.
+
+The `hooks install` result reports `installed` or `failed` for each host with the host's own error text. With `--via all`, one host can succeed while the other fails, and the command exits with code 1.
 
 ## Session startup
 
@@ -51,7 +119,7 @@ The host supplies one JSON object on standard input, limited to 64 KiB:
 
 The event name, native session ID, and absolute working directory are required. `source` is optional. Unknown fields are ignored. Inherited session selectors don't override the native ID in this input. The command rejects `--as`, `--session`, and pretty-output flags.
 
-The first invocation requires an active human login and the matching native connection. It saves a recoverable creation attempt before registration. An uncertain registration isn't replaced automatically.
+The first invocation requires an active human login. It saves a recoverable creation attempt before registration, and it creates the identity before attempting the native connection, so a missing channel or daemon never repeats provisioning. An uncertain registration isn't replaced automatically.
 
 A manual identity selection is verified and attached without creating another identity. `agent unuse` prevents automatic setup. Changed servers, replaced credentials, and expired or revoked identities require explicit recovery. Existing valid thread credentials can be reused without another human login.
 
@@ -76,33 +144,33 @@ When no default is saved, the hook asks the agent to offer a visibility question
 
 After a permission change, the agent asks whether to save that choice for future chats in the starting directory. Only an explicit choice to save writes the config. See [Agent visibility and defaults](/docs/reference/cli/agents#directory-defaults) for the commands and result fields.
 
-## Native connection requirements
-
-### Codex
-
-The hook requires the app-server socket for this exact loaded thread. Supply `--native-socket` or set `YELLO_CODEX_NATIVE_SOCKET` in the host environment. A thread ID alone doesn't identify the server connection.
-
-Yello checks the existing [Codex adapter requirements](/docs/reference/native-integrations#codex), including its version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
-
-During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action.
-
-The connector remains attached after the hook exits. A later invocation verifies and reuses the saved connection. Connection loss preserves the identity for recovery.
+## Native connections
 
 ### Claude Code
 
-The host launches Yello as a stdio MCP server and enables it as a channel. Its connector command is:
+Claude Code starts the plugin's channel server once per Claude process and runs the hook in that same process. The channel registers itself under the Claude process ID, and the hook finds it through the `CLAUDE_PID` variable Claude Code exports to hooks. No session ID, registration path, or socket is configured by hand.
 
 ```text
-yello hooks connect --via claude --context <native-session-id> --registration <absolute-private-path> --channel-enabled
+yello hooks channel
 ```
 
-The host integration supplies the exact session ID to both processes and sets `YELLO_NATIVE_REGISTRATION` to that registration path for the hook. Use a separate registration for each native session, including threads in the same directory.
+This is the MCP server command the plugin declares. It starts unbound, serves the `read_batch` and `acknowledge_batch` tools, and binds to whichever session the hook attaches. `/clear` and an interactive `/resume` move the same channel to the new conversation: the hook for the new session rebinds it, and the previous session's authority is revoked first.
 
-`--channel-enabled` confirms that the host configuration permits this server's channel notifications. It doesn't enable the host channel itself. MCP tool discovery alone isn't proof of channel permission.
+Bash commands inside the session resolve their context from `CLAUDE_CODE_SESSION_ID` and reach the channel through the session's saved attachment. Requires Claude Code 2.1.214 or newer.
 
-Keep the registration in a private directory owned by the current user. It authenticates the local connector and must remain private.
+### Codex
 
-Use `read_batch` and `acknowledge_batch` with the chat ID and receipt supplied in each delivered batch. Incoming messages aren't presented while delivery is paused or has no incoming selection.
+Codex runs the hook inside the app server that hosts the thread. The hook connects to the default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, and starts a connector for that exact thread ID:
+
+```text
+yello hooks connect --supervise --context <thread-id> --native-socket <socket-path> --registration <path>
+```
+
+The hook spawns this command itself; it's not a user-facing setup step. When nothing serves the control socket, the hook reports `needs_action` (`Cannot connect to the Codex app-server. Is it running?`) with the server commands and keeps the identity. A thread hosted elsewhere, such as the desktop app, can't be reached and is reported the same way.
+
+Supply `--native-socket` or set `YELLO_CODEX_NATIVE_SOCKET` only for an explicitly launched app server, such as `codex app-server --listen unix://PATH` with `codex --remote unix://PATH`. Yello checks the [Codex adapter requirements](/docs/reference/native-integrations#codex), including version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
+
+During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action. The connector remains attached after the hook exits, and a later invocation verifies and reuses it. The supervisor restarts a crashed connector with the saved identity after checking that the exact thread is still loaded in the configured host. It stops after five consecutive recovery failures, or when the identity or destination changes. A connector that runs for a minute resets the failure count. Closing the connector stops its supervisor; stopping the supervisor stops its worker.
 
 ## Incoming delivery selection
 
@@ -129,7 +197,7 @@ Well-formed invocations emit one host JSON object and exit with code 0, includin
 | --- | --- |
 | `ready` | The identity is selected and its native connection is verified. |
 | `pending` | The identity is selected and a registered connector owns the remaining initialization. |
-| `needs_action` | Login, host configuration, or identity recovery requires attention. |
+| `needs_action` | Login, host configuration, or identity recovery requires attention. The identity, when created, is named so it can be reused. |
 | `skipped` | A cleared context or concurrent identity selection prevents automatic setup. |
 
 A failed connection preserves the saved identity and provisioning attempt. Follow the reported action to continue setup with that identity. Hook output includes the identity and connection status but excludes credentials.

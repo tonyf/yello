@@ -6,13 +6,13 @@ import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import { type NativeRegistration, readRegistration } from "./registration";
 import { claimRegistration } from "./registration-file";
 
-test("legacy registrations preserve a listening owner and replace only a missing socket", async () => {
+test("registrations preserve a listening owner and replace only a missing socket", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "yello-registration-recovery-"));
 	const native = fakeCodexServer();
 	const path = join(directory, "registration.json");
 
 	const original: NativeRegistration = {
-		version: 1,
+		version: 2,
 		via: "codex",
 		contextKey: "codex:one",
 		serverUrl: "https://test.example",

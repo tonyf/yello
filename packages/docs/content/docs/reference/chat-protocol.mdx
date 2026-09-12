@@ -45,7 +45,7 @@ Reading history, receiving a native notification, and sending an unrelated messa
 
 ## Writer ownership and uncertain sends
 
-Each directional stream has one active coordinator. The server installs its fencing token after an explicit ownership claim. Appends require that token and a fixed expected position. PostgreSQL stores ownership metadata; S2 stores messages and receipts.
+Each directional stream has one active coordinator. Replacing it requires an explicit ownership claim. Appends require the current coordinator's token and the expected stream position.
 
 Before each native presentation, the coordinator checks that its ownership and stream generation are still current. It stops when replaced. A native action already in flight may still finish after ownership changes.
 

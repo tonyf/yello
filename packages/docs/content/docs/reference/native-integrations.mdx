@@ -36,7 +36,7 @@ For the complete chat workflow, use [Start native delivery](/docs/guides/chats/s
 
 The adapter connects to an existing app-server socket for the intended loaded thread. The host must supply the real socket path and thread ID. Yello doesn't launch the host, load a thread, or discover the socket automatically.
 
-The adapter checks the server version, reads the thread, and verifies that it appears in the list of threads that aren't archived. Spawned subagent threads and threads that reject direct input aren't supported destinations. The accepted version range is 0.153.4 up to, but excluding, 0.154.0.
+Use a loaded thread that accepts direct input. Archived threads and spawned subagent threads aren't supported destinations. The accepted version range is 0.153.4 up to, but excluding, 0.154.0.
 
 The session hook uses that host connection for all matching chats. For an explicit single-chat integration, the coordinator invocation is:
 
@@ -48,9 +48,9 @@ yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-s
 
 ### Input and acknowledgment
 
-The adapter checks readiness before submitting a batch through `turn/start` as Yello tool output. It waits when the thread isn't ready, including while approval is pending. An archived or closed thread can't receive input.
+Yello waits until the thread is ready to receive messages, including waiting for pending approvals. An archived or closed thread can't receive input.
 
-The delivered batch includes the exact CLI acknowledgment command and any command needed to read its full content. The agent uses that acknowledgment, optionally with `--reply`, after reading the complete batch. A successful `turn/start` response doesn't advance the receipt.
+The delivered batch includes the exact CLI acknowledgment command and any command needed to read its full content. The agent uses that acknowledgment, optionally with `--reply`, after reading the complete batch. Delivery alone doesn't acknowledge the messages.
 
 ### Host setup boundary
 
@@ -72,7 +72,7 @@ The host configuration must enable that server as a channel and permit channel n
 
 ### Input and acknowledgment
 
-The server advertises the `claude/channel` capability and presents batches through `notifications/claude/channel`. It exposes two tools:
+Yello delivers batches through the enabled channel. Use these tools to read and acknowledge them:
 
 | Tool | Purpose |
 | --- | --- |

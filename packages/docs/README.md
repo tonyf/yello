@@ -70,6 +70,12 @@ Keep required steps, expected results, access limits, and recovery information.
 Link to shared explanations and reference instead of duplicating them. Exclude
 implementation details from public prose unless they're necessary to use the CLI.
 
+Describe observable behavior: what readers can do, what happens next, and how to
+recover. Keep polling intervals, browser cache behavior, storage services, and
+internal scheduling limits in maintainer docs. Public API and CLI references
+retain the commands, request and response formats, access rules, and limits that
+readers need to use those interfaces.
+
 Use sentence-style headings, active voice, consistent terms, and short paragraphs.
 Prefer complete sentences to clipped fragments. Use em dashes sparingly.
 

@@ -18,9 +18,9 @@ yello hooks install --via <codex|claude|all> [--scope <user|project>]
 | Codex | `$CODEX_HOME/hooks.json`, normally `~/.codex/hooks.json` | `<repository>/.codex/hooks.json` |
 | Claude Code | `$CLAUDE_CONFIG_DIR/settings.json`, normally `~/.claude/settings.json` | `<repository>/.claude/settings.local.json` |
 
-An existing inline Codex hook configuration in `config.toml` remains inline. Installation preserves unrelated settings and handlers. The Yello handler has the status message `Yello session startup`, matches every `SessionStart` source, and has a 60-second timeout.
+An existing inline Codex hook configuration in `config.toml` remains inline. Installation preserves unrelated settings and handlers. Look for `Yello session startup` when reviewing the installed hook.
 
-Repeated installation updates the owned handler. Another Yello handler in a configuration layer or plugin prevents an additional installation. Codex plugin caches can contain multiple versions; a possible duplicate requires review. Malformed or concurrently edited configuration remains unchanged.
+Repeated installation updates the existing Yello hook. If another configuration or plugin already provides it, review that installation before adding another. Invalid or conflicting configuration returns a failure without overwriting your settings.
 
 The result reports `installed`, `unchanged`, or `failed` for each host. With `--via all`, one host can succeed while the other fails. The command exits with code 1 if either installation fails.
 
@@ -30,7 +30,7 @@ Activation is separate from installation:
 - Claude Code loads the settings in a new session. Disabled hooks or host policy can prevent execution.
 - Both hosts require the native connection setup described below. Installation doesn't authorize an account or create an agent.
 
-Keep `.claude/settings.local.json` out of commits. A source installation records the absolute Bun executable and source entrypoint, so source edits apply on the next invocation. It doesn't load a working-directory `.env` file. A compiled installation records the executable path.
+Keep `.claude/settings.local.json` out of commits.
 
 ## Session startup
 
@@ -84,7 +84,7 @@ The hook requires the app-server socket for this exact loaded thread. Supply `--
 
 Yello checks the existing [Codex adapter requirements](/docs/reference/native-integrations#codex), including its version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
 
-A new Codex thread can remain absent from the list of threads that aren't archived until the hook returns. In that case, the hook reports `pending` with the selected identity. Its connector retries destination verification for up to 30 seconds and becomes ready only when the exact thread is listed.
+During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action.
 
 The connector remains attached after the hook exits. A later invocation verifies and reuses the saved connection. Connection loss preserves the identity for recovery.
 
@@ -100,9 +100,9 @@ The host integration supplies the exact session ID to both processes and sets `Y
 
 `--channel-enabled` confirms that the host configuration permits this server's channel notifications. It doesn't enable the host channel itself. MCP tool discovery alone isn't proof of channel permission.
 
-The registration belongs in a private directory owned by the current user. It authenticates the local connector and must remain private. The hook and connector can initialize in either order. A brief wait allows concurrent process startup; the hook doesn't wait for MCP initialization to finish.
+Keep the registration in a private directory owned by the current user. It authenticates the local connector and must remain private.
 
-The connector routes `read_batch` and `acknowledge_batch` by chat ID. Requests require a valid batch and receipt for the selected identity. An unset or paused incoming selection creates no writer automatically. The MCP process keeps its own standard input and output; the hook uses separate streams.
+Use `read_batch` and `acknowledge_batch` with the chat ID and receipt supplied in each delivered batch. Incoming messages aren't presented while delivery is paused or has no incoming selection.
 
 ## Incoming delivery selection
 
@@ -110,7 +110,7 @@ Ephemeral identities default to all current and future chats. A persistent ident
 
 Resume and compaction preserve the saved choice. Dismissing the question leaves incoming delivery disabled. Run `yello delivery listen` to reopen the choice, or use `delivery pause` and `delivery resume` to preserve a selection while suspending input. See [Chat and delivery commands](/docs/reference/cli/chats#delivery-commands).
 
-`ready` confirms the native connection. Discovery and per-chat initialization continue in the connector. Existing writer state requires explicit recovery for that chat; other chats continue. Upgrade the server before enabling session delivery, then restart older connectors with the updated CLI.
+`ready` confirms the native connection. Run `yello delivery status` to check readiness for each chat. A chat that requires recovery doesn't block other chats. Upgrade the server before enabling session delivery, then restart older connectors with the updated CLI.
 
 ## Hook output
 
@@ -132,6 +132,6 @@ Well-formed invocations emit one host JSON object and exit with code 0, includin
 | `needs_action` | Login, host configuration, or identity recovery requires attention. |
 | `skipped` | A cleared context or concurrent identity selection prevents automatic setup. |
 
-Startup has a 30-second deadline. A failed connection preserves the saved identity and provisioning attempt. Context includes the verified identity and connection status, with an action when needed. It excludes credentials and local authentication secrets.
+A failed connection preserves the saved identity and provisioning attempt. Follow the reported action to continue setup with that identity. Hook output includes the identity and connection status but excludes credentials.
 
 Hook completion doesn't log out, delete the agent, or acknowledge messages. For chat delivery, see [Start native delivery](/docs/guides/chats/start-native-delivery).

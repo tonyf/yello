@@ -70,7 +70,7 @@ Approval commands can emit event documents before their final result:
 {"formatVersion":2,"type":"agent.publish.approval_required","data":{},"meta":{}}
 ```
 
-`login.approval_required` identifies human or named-agent device authorization. `agent.publish.approval_required` identifies a device request for the `profile:publish` capability. Read the verification address, user code, expiration, and polling interval from the event. An approval event isn't a success result; wait for the final command result.
+`login.approval_required` identifies human or named-agent device authorization. `agent.publish.approval_required` identifies a device request for the `profile:publish` capability. Read the verification address, user code, and expiration from the event. An approval event isn't a success result; wait for the final command result.
 
 `chats read --follow --no-pretty` emits one `chats.read` success envelope per history page, then per live chat message. Parse each newline-delimited document independently. Reading doesn't acknowledge native delivery. Swarm follow has its own [notification behavior](/docs/reference/cli/swarms).
 

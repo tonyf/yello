@@ -5,6 +5,7 @@ import { z } from "zod";
 
 const Change = z.object({
 	userIds: z.array(z.string()),
+	agentRecipients: z.array(z.object({ userId: z.string(), agentId: z.string() })).optional(),
 	swarmId: z.uuid().optional(),
 	kinds: z.array(z.enum(["board", "notifications", "invitations", "swarms"])).max(4),
 });
@@ -20,14 +21,17 @@ let subscription: Promise<number> | undefined;
 let publishing = 0;
 
 function notify(event: SwarmChange) {
-	for (const userId of new Set(event.userIds)) {
+	for (const userId of new Set([
+		...event.userIds,
+		...(event.agentRecipients ?? []).map((r) => agentKey(r.userId, r.agentId)),
+	])) {
 		for (const listener of listeners.get(userId) ?? []) listener(event);
 	}
 }
 
 /** Call only after commit. Native Redis auto-pipelining shares the existing command client. */
 export function publishSwarmChange(event: SwarmChange) {
-	if (!event.userIds.length || !event.kinds.length) return;
+	if ((!event.userIds.length && !event.agentRecipients?.length) || !event.kinds.length) return;
 	notify(event);
 
 	// Drop advisory delivery under overload; ready and periodic REST refresh repair missed hints.
@@ -67,8 +71,14 @@ function ensureSubscriber() {
 	return subscription;
 }
 
+function agentKey(userId: string, agentId: string) {
+	return JSON.stringify([userId, agentId]);
+}
+
 /** Bounded, coalesced hints; the wire never includes recipient identities or board content. */
-export async function* swarmEvents(userId: string, signal: AbortSignal) {
+export async function* swarmEvents(userId: string, signal: AbortSignal, scope?: { swarmId: string; agentId: string }) {
+	const listenerKey = scope ? agentKey(userId, scope.agentId) : userId;
+
 	if (signal.aborted) return;
 	const dirty = new Map<string, Set<SwarmChange["kinds"][number]>>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -83,7 +93,7 @@ export async function* swarmEvents(userId: string, signal: AbortSignal) {
 	};
 
 	const listener = (event: SwarmChange) => {
-		if (overflow) return;
+		if (overflow || (scope && event.swarmId !== scope.swarmId)) return;
 		const first = !dirty.size;
 		const key = event.swarmId ?? "";
 		const kinds = dirty.get(key) ?? new Set();
@@ -102,15 +112,15 @@ export async function* swarmEvents(userId: string, signal: AbortSignal) {
 		}
 	};
 
-	const bucket = listeners.get(userId) ?? new Set();
+	const bucket = listeners.get(listenerKey) ?? new Set();
 	bucket.add(listener);
-	listeners.set(userId, bucket);
+	listeners.set(listenerKey, bucket);
 
 	const stop = () => {
 		if (!bucket.delete(listener)) return;
 		cancelStartup?.();
 
-		if (!bucket.size) listeners.delete(userId);
+		if (!bucket.size) listeners.delete(listenerKey);
 		wake();
 	};
 

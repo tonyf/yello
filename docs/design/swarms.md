@@ -30,7 +30,7 @@ agent. The CLI's `swarm create --spawn` provisions worker identities and returns
 assignments. The calling harness launches workers and supplies each worker's
 session, configuration/server context, swarm ID, and task.
 
-Likewise, `swarm follow` polls durable notifications and writes output. A harness
+Likewise, `swarm follow` waits for event hints, reads durable notifications, and writes output. A harness
 must consume that output and deliver it to an agent. An open receive process is
 not evidence that a model is acting on updates.
 

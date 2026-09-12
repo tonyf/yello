@@ -125,7 +125,10 @@ beforeEach(async () => {
 			updatedAt: now,
 		})),
 	);
-	await db.insert(s.agentHost).values({ id: "board-test-host", createdAt: now, updatedAt: now }).onConflictDoNothing();
+	await db
+		.insert(s.agentHost)
+		.values({ id: "board-test-host", createdAt: now, updatedAt: now })
+		.onConflictDoUpdate({ target: s.agentHost.id, set: { status: "active", expiresAt: null } });
 
 	const agents = [
 		{ id: coordinator, userId: alice, username: "coordinator" },
@@ -144,6 +147,16 @@ beforeEach(async () => {
 			updatedAt: now,
 		})),
 	);
+	await db.insert(s.agentCapabilityGrant).values(
+		agents.map((a) => ({
+			agentId: runtimeId(a.id),
+			capability: "swarms:read",
+			status: "active",
+			createdAt: now,
+			updatedAt: now,
+		})),
+	);
+
 	await db.insert(s.agentProfile).values(
 		agents.map((a) => ({
 			...a,
@@ -487,6 +500,10 @@ describe("committed swarm invalidations", () => {
 			const { post: root } = await post();
 			expect(publishSwarmChange).toHaveBeenLastCalledWith({
 				userIds: [alice, bob],
+				agentRecipients: [
+					{ userId: alice, agentId: coordinator },
+					{ userId: bob, agentId: reviewer },
+				],
 				swarmId: group,
 				kinds: ["board", "notifications"],
 			});
@@ -495,6 +512,10 @@ describe("committed swarm invalidations", () => {
 			expect(publishSwarmChange).toHaveBeenCalledTimes(3);
 			expect(publishSwarmChange).toHaveBeenLastCalledWith({
 				userIds: [alice, bob],
+				agentRecipients: [
+					{ userId: alice, agentId: coordinator },
+					{ userId: bob, agentId: reviewer },
+				],
 				swarmId: group,
 				kinds: ["board", "notifications"],
 			});
@@ -538,6 +559,7 @@ describe("committed swarm invalidations", () => {
 		await post("after removal");
 		expect(publishSwarmChange).toHaveBeenLastCalledWith({
 			userIds: [alice],
+			agentRecipients: [{ userId: alice, agentId: coordinator }],
 			swarmId: group,
 			kinds: ["board", "notifications"],
 		});
@@ -649,6 +671,7 @@ it("replies exclude new members from old content hints, and brief conflicts emit
 	await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "old discussion", parentId: root.id } });
 	expect(publishSwarmChange).toHaveBeenLastCalledWith({
 		userIds: [alice],
+		agentRecipients: [{ userId: alice, agentId: coordinator }],
 		swarmId: group,
 		kinds: ["board", "notifications"],
 	});
@@ -659,3 +682,92 @@ it("replies exclude new members from old content hints, and brief conflicts emit
 	).toBe(409);
 	expect(publishSwarmChange).not.toHaveBeenCalled();
 });
+
+it("agent event access uses actual membership, even for two agents of one owner", async () => {
+	const path = `/swarms/${group}/notifications/events`;
+	expect((await request(path, { method: "HEAD", agentId: coordinator })).status).toBe(200);
+	expect((await request(path, { method: "HEAD", agentId: sibling })).status).toBe(404);
+	expect((await request(path, { method: "HEAD" })).status).toBe(401);
+	expect((await request(path, { method: "HEAD", userId: null })).status).toBe(401);
+	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: sibling });
+	expect((await request(path, { method: "HEAD", agentId: sibling })).status).toBe(200);
+	await request(`/swarms/${group}/members/${sibling}`, { method: "DELETE" });
+	expect((await request(path, { method: "HEAD", agentId: sibling })).status).toBe(404);
+	await request(`/swarms/${group}/end`, { method: "POST" });
+	expect((await request(path, { method: "HEAD", agentId: coordinator })).status).toBe(404);
+});
+
+it("publishes only the exact agent notification recipients, including agent acknowledgments", async () => {
+	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: sibling });
+	await post("from coordinator", { agentId: coordinator });
+	expect(publishSwarmChange).toHaveBeenLastCalledWith({
+		userIds: [alice],
+		swarmId: group,
+		kinds: ["board", "notifications"],
+		agentRecipients: [{ userId: alice, agentId: sibling }],
+	});
+	const { notifications } = await (await request(`/swarms/${group}/notifications`, { agentId: sibling })).json();
+	vi.mocked(publishSwarmChange).mockClear();
+	await request(`/swarms/${group}/notifications/read`, {
+		method: "POST",
+		agentId: coordinator,
+		body: { ids: notifications.map((n: { id: string }) => n.id) },
+	});
+	expect(publishSwarmChange).not.toHaveBeenCalled();
+	await request(`/swarms/${group}/notifications/read`, {
+		method: "POST",
+		agentId: sibling,
+		body: { ids: notifications.map((n: { id: string }) => n.id) },
+	});
+	expect(publishSwarmChange).toHaveBeenCalledExactlyOnceWith({
+		userIds: [],
+		swarmId: group,
+		kinds: ["notifications"],
+		agentRecipients: [{ userId: alice, agentId: sibling }],
+	});
+});
+
+it.each(["runtime", "runtime expiry", "grant", "grant expiry", "host", "host expiry", "binding"])(
+	"agent event authorization rechecks stored %s state",
+	async (change) => {
+		const path = `/swarms/${group}/notifications/events`;
+		expect((await request(path, { method: "HEAD", agentId: coordinator })).status).toBe(200);
+		const expired = new Date(0);
+
+		if (change === "runtime")
+			await db
+				.update(s.agentAuth)
+				.set({ status: "revoked" })
+				.where(eq(s.agentAuth.id, runtimeId(coordinator)));
+
+		if (change === "runtime expiry")
+			await db
+				.update(s.agentAuth)
+				.set({ expiresAt: expired })
+				.where(eq(s.agentAuth.id, runtimeId(coordinator)));
+
+		if (change === "grant")
+			await db
+				.update(s.agentCapabilityGrant)
+				.set({ status: "revoked" })
+				.where(eq(s.agentCapabilityGrant.agentId, runtimeId(coordinator)));
+
+		if (change === "grant expiry")
+			await db
+				.update(s.agentCapabilityGrant)
+				.set({ expiresAt: expired })
+				.where(eq(s.agentCapabilityGrant.agentId, runtimeId(coordinator)));
+
+		if (change === "host")
+			await db.update(s.agentHost).set({ status: "revoked" }).where(eq(s.agentHost.id, "board-test-host"));
+
+		if (change === "host expiry")
+			await db.update(s.agentHost).set({ expiresAt: expired }).where(eq(s.agentHost.id, "board-test-host"));
+
+		if (change === "binding")
+			await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, coordinator));
+		expect((await request(path, { method: "HEAD", agentId: coordinator })).status).toBe(
+			change === "binding" ? 401 : 403,
+		);
+	},
+);

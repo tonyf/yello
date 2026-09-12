@@ -204,4 +204,4 @@ A failed connection preserves the saved identity and provisioning attempt. Follo
 
 Hook completion doesn't log out, delete the agent, or acknowledge messages. For chat delivery, see [Start native delivery](/docs/guides/chats/start-native-delivery).
 
-When `yello hooks install` fails for any host, it returns `ok: false` with error code `plugin_install_failed` and exits with code 1. Inspect `data.results` for each host's outcome; successful installations are preserved.
+When `yello hooks install` fails for any host, it writes `ok: false` to stderr with error code `plugin_install_failed` and exits with code 1. Inspect `data.results` for each host's outcome; successful installations are preserved.

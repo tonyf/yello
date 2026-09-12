@@ -142,7 +142,8 @@ test("hooks install reports top-level failure while preserving successful hosts"
 	const f = fixture(undefined, "codex");
 	const result = await f.run(["install", "--via", "all"]);
 	expect(result.exitCode).toBe(1);
-	expect(JSON.parse(result.stdout)).toMatchObject({
+	expect(result.stdout).toBe("");
+	expect(JSON.parse(result.stderr)).toMatchObject({
 		ok: false,
 		error: { code: "plugin_install_failed" },
 		data: {

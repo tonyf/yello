@@ -42,6 +42,8 @@ const status = define({
 	description: "Inspect delivery selection, discovery, and per-chat recovery",
 	args: { pretty: prettyArg, chat: { type: "string" }, offset: { type: "number", default: 0 } },
 	run: async ({ values }) => {
+		const payload = { chat: values.chat, offset: values.offset };
+
 		if (process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
 			const { meta, ...data } = z
 				.object({
@@ -54,14 +56,14 @@ const status = define({
 						.optional(),
 				})
 				.catchall(z.json())
-				.parse(await localDeliveryRequest("status", values));
+				.parse(await localDeliveryRequest("status", payload));
 
 			printSuccess("delivery.status", data, meta);
 
 			return;
 		}
 
-		const { data, meta } = await nativeDeliveryStatus(values);
+		const { data, meta } = await nativeDeliveryStatus(payload);
 		printSuccess("delivery.status", data, meta);
 	},
 });

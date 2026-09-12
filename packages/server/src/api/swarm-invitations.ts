@@ -6,6 +6,8 @@ import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { boardAccess, boardError } from "@server/features/swarms/board";
+import { publishSwarmChange } from "@server/features/swarms/events";
+import { swarmViewers } from "@server/features/swarms/viewers";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
@@ -133,6 +135,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { invitation };
 			});
 
+			if (result.invitation)
+				publishSwarmChange({
+					userIds:
+						result.invitation.status === "pending_approval"
+							? [result.invitation.fromUserId]
+							: [result.invitation.fromUserId, result.invitation.toUserId],
+					kinds: ["invitations"],
+				});
+
 			return c.json(result, 201);
 		},
 	)
@@ -148,64 +159,81 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { invitationId } = c.req.valid("param");
 			const { decision } = c.req.valid("json");
 
-			return c.json(
-				await db.transaction(async (tx) => {
-					// Take the swarm lock first, matching every membership mutation's lock order.
-					const [lookup] = await tx.select().from(s.swarmInvitation).where(eq(s.swarmInvitation.id, invitationId));
+			let invitationViewers: string[] = [];
+			let viewers: string[] = [];
 
-					if (!lookup || (lookup.fromUserId !== userId && lookup.toUserId !== userId))
-						boardError(404, "invitation_not_found", "Invitation not found");
-					const [swarm] = await tx.select().from(s.swarm).where(eq(s.swarm.id, lookup.swarmId)).for("update");
+			const result = await db.transaction(async (tx) => {
+				// Take the swarm lock first, matching every membership mutation's lock order.
+				const [lookup] = await tx.select().from(s.swarmInvitation).where(eq(s.swarmInvitation.id, invitationId));
 
-					const [invite] = await tx
-						.select()
-						.from(s.swarmInvitation)
-						.where(eq(s.swarmInvitation.id, invitationId))
-						.for("update");
+				if (!lookup || (lookup.fromUserId !== userId && lookup.toUserId !== userId))
+					boardError(404, "invitation_not_found", "Invitation not found");
+				const [swarm] = await tx.select().from(s.swarm).where(eq(s.swarm.id, lookup.swarmId)).for("update");
 
-					if (!swarm || !invite || (invite.toUserId === userId && invite.status === "pending_approval"))
-						boardError(404, "invitation_not_found", "Invitation not found");
+				const [invite] = await tx
+					.select()
+					.from(s.swarmInvitation)
+					.where(eq(s.swarmInvitation.id, invitationId))
+					.for("update");
 
-					if (swarm.status !== "active") boardError(409, "swarm_ended", "Swarm has ended");
-					const host = userId === invite.fromUserId;
+				if (!swarm || !invite || (invite.toUserId === userId && invite.status === "pending_approval"))
+					boardError(404, "invitation_not_found", "Invitation not found");
 
-					const desired = {
-						approve: "pending",
-						accept: "accepted",
-						decline: "declined",
-						revoke: "revoked",
-					} as const;
+				if (swarm.status !== "active") boardError(409, "swarm_ended", "Swarm has ended");
+				const host = userId === invite.fromUserId;
 
-					if ((decision === "approve" || decision === "revoke") !== host)
-						boardError(403, "invitation_forbidden", "This decision belongs to the other owner");
+				const desired = {
+					approve: "pending",
+					accept: "accepted",
+					decline: "declined",
+					revoke: "revoked",
+				} as const;
 
-					if (invite.status === desired[decision]) return { invitation: invite };
+				if ((decision === "approve" || decision === "revoke") !== host)
+					boardError(403, "invitation_forbidden", "This decision belongs to the other owner");
 
-					requireOpenInvitation(invite, decision);
+				if (invite.status === desired[decision]) return { invitation: invite };
 
-					if (decision === "approve" || decision === "accept") {
-						await requireAvailableInvitee(tx, invite);
-					}
+				requireOpenInvitation(invite, decision);
+				invitationViewers =
+					invite.status === "pending_approval" && decision !== "approve"
+						? [invite.fromUserId]
+						: [invite.fromUserId, invite.toUserId];
 
-					if (decision === "accept") {
-						await tx
-							.insert(s.swarmMember)
-							.values({ swarmId: swarm.id, agentProfileId: invite.agentProfileId })
-							.onConflictDoUpdate({
-								target: [s.swarmMember.swarmId, s.swarmMember.agentProfileId],
-								set: { status: "active", joinedAt: new Date(), removedAt: null },
-							});
-					}
+				if (decision === "approve" || decision === "accept") {
+					await requireAvailableInvitee(tx, invite);
+				}
 
-					const [invitation] = await tx
-						.update(s.swarmInvitation)
-						.set({ status: desired[decision], updatedAt: new Date() })
-						.where(eq(s.swarmInvitation.id, invitationId))
-						.returning();
+				if (decision === "accept") {
+					viewers = [...(await swarmViewers(tx, swarm.id, swarm.ownerUserId)), invite.toUserId];
+					await tx
+						.insert(s.swarmMember)
+						.values({ swarmId: swarm.id, agentProfileId: invite.agentProfileId })
+						.onConflictDoUpdate({
+							target: [s.swarmMember.swarmId, s.swarmMember.agentProfileId],
+							set: { status: "active", joinedAt: new Date(), removedAt: null },
+						});
+				}
 
-					return { invitation };
-				}),
-			);
+				const [invitation] = await tx
+					.update(s.swarmInvitation)
+					.set({ status: desired[decision], updatedAt: new Date() })
+					.where(eq(s.swarmInvitation.id, invitationId))
+					.returning();
+
+				return { invitation };
+			});
+
+			publishSwarmChange({ userIds: invitationViewers, kinds: ["invitations"] });
+
+			if (viewers.length && result.invitation)
+				publishSwarmChange({
+					userIds: viewers,
+					swarmId: result.invitation.swarmId,
+					kinds: ["swarms", "board", "notifications"],
+				});
+
+			return c.json(result);
 		},
 	);
 

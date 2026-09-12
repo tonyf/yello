@@ -22,8 +22,11 @@ vi.mock("@server/features/presence/presence", () => ({
 	queryPresenceSnapshots: async () => ({ available: false, snapshots: [] }),
 }));
 
+vi.mock("@server/features/swarms/events", () => ({ publishSwarmChange: vi.fn() }));
+
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
+import { publishSwarmChange } from "@server/features/swarms/events";
 import boardRoutes from "./swarm-board";
 import invitationRoutes from "./swarm-invitations";
 import swarmRoutes from "./swarms";
@@ -109,6 +112,7 @@ beforeAll(async () => {
 afterAll(() => client.close());
 
 beforeEach(async () => {
+	vi.mocked(publishSwarmChange).mockReset();
 	await db.delete(s.user);
 	const now = new Date();
 	await db.insert(s.user).values(
@@ -459,4 +463,199 @@ it("paginates newest replies without shifting when replies arrive between pages"
 	const { post: wrongRoot } = await post("Other root");
 	expect((await request(`/swarms/${group}/posts/${wrongRoot.id}?order=newest&beforeId=${cursor}`)).status).toBe(404);
 	expect((await request(`/swarms/${group}/posts/${root.id}?beforeId=${cursor}`)).status).toBe(400);
+});
+
+describe("committed swarm invalidations", () => {
+	it("publishes posts, replies and brief changes for their stored audience only after commit", async () => {
+		await enrollBob();
+		let inTransaction = false;
+		const transaction = db.transaction.bind(db);
+
+		const spy = vi.spyOn(db, "transaction").mockImplementation(async (callback) => {
+			inTransaction = true;
+
+			try {
+				return await transaction(callback);
+			} finally {
+				inTransaction = false;
+			}
+		});
+
+		vi.mocked(publishSwarmChange).mockImplementation(() => expect(inTransaction).toBe(false));
+
+		try {
+			const { post: root } = await post();
+			expect(publishSwarmChange).toHaveBeenLastCalledWith({
+				userIds: [alice, bob],
+				swarmId: group,
+				kinds: ["board", "notifications"],
+			});
+			await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "reply", parentId: root.id } });
+			await request(`/swarms/${group}/brief`, { method: "PUT", body: { body: "brief", revision: 0 } });
+			expect(publishSwarmChange).toHaveBeenCalledTimes(3);
+			expect(publishSwarmChange).toHaveBeenLastCalledWith({
+				userIds: [alice, bob],
+				swarmId: group,
+				kinds: ["board", "notifications"],
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("a rollback after inserting the post and durable notifications emits nothing", async () => {
+		const transaction = db.transaction.bind(db);
+
+		const spy = vi.spyOn(db, "transaction").mockImplementationOnce((callback) =>
+			transaction(async (tx) => {
+				await callback(tx);
+				throw new Error("forced rollback before commit");
+			}),
+		);
+
+		try {
+			expect(
+				(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "rolled back" } })).status,
+			).toBe(500);
+			expect(publishSwarmChange).not.toHaveBeenCalled();
+			expect(await db.select().from(s.swarmPost)).toHaveLength(0);
+			expect(await db.select().from(s.swarmNotification)).toHaveLength(0);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("removal refreshes both viewers, then later board writes exclude the former member", async () => {
+		await enrollBob();
+		const removed = await request(`/swarms/${group}/members/${reviewer}`, { method: "DELETE" });
+		expect(removed.status).toBe(200);
+		expect(publishSwarmChange).toHaveBeenLastCalledWith({
+			userIds: [alice, bob],
+			swarmId: group,
+			kinds: ["swarms", "board", "notifications"],
+		});
+		expect((await request(`/swarms/${group}/board`, { userId: bob })).status).toBe(404);
+		await post("after removal");
+		expect(publishSwarmChange).toHaveBeenLastCalledWith({
+			userIds: [alice],
+			swarmId: group,
+			kinds: ["board", "notifications"],
+		});
+	});
+
+	it("unapproved proposals stay with the host, approval reaches the nonmember, and acceptance refreshes membership", async () => {
+		const response = await request("/invitations", {
+			agentId: coordinator,
+			method: "POST",
+			body: { swarmId: group, handle: "bob/reviewer" },
+		});
+
+		expect(response.status).toBe(201);
+		const { invitation } = await response.json();
+		expect(publishSwarmChange).toHaveBeenLastCalledWith({ userIds: [alice], kinds: ["invitations"] });
+		expect((await request(`/swarms/${group}/board`, { userId: bob })).status).toBe(404);
+		expect(
+			(await request(`/invitations/${invitation.id}/decision`, { method: "POST", body: { decision: "approve" } }))
+				.status,
+		).toBe(200);
+		expect(publishSwarmChange).toHaveBeenLastCalledWith({ userIds: [alice, bob], kinds: ["invitations"] });
+		expect(
+			(
+				await request(`/invitations/${invitation.id}/decision`, {
+					userId: bob,
+					method: "POST",
+					body: { decision: "accept" },
+				})
+			).status,
+		).toBe(200);
+		expect(publishSwarmChange).toHaveBeenLastCalledWith({
+			userIds: [alice, bob],
+			swarmId: group,
+			kinds: ["swarms", "board", "notifications"],
+		});
+		expect((await request(`/swarms/${group}/board`, { userId: bob })).status).toBe(200);
+	});
+
+	it("revoking an unapproved proposal never notifies its recipient and failed decisions emit nothing", async () => {
+		const { invitation } = await (
+			await request("/invitations", {
+				agentId: coordinator,
+				method: "POST",
+				body: { swarmId: group, handle: "bob/reviewer" },
+			})
+		).json();
+
+		vi.mocked(publishSwarmChange).mockClear();
+		expect(
+			(
+				await request(`/invitations/${invitation.id}/decision`, {
+					userId: bob,
+					method: "POST",
+					body: { decision: "accept" },
+				})
+			).status,
+		).toBe(404);
+		expect(publishSwarmChange).not.toHaveBeenCalled();
+		expect(
+			(await request(`/invitations/${invitation.id}/decision`, { method: "POST", body: { decision: "revoke" } }))
+				.status,
+		).toBe(200);
+		expect(publishSwarmChange).toHaveBeenCalledExactlyOnceWith({ userIds: [alice], kinds: ["invitations"] });
+	});
+
+	it("acknowledgement refreshes only the human inbox and preserves durable rows", async () => {
+		await post("by agent", { agentId: coordinator });
+		const { notifications } = await (await request(`/swarms/${group}/notifications`)).json();
+		vi.mocked(publishSwarmChange).mockClear();
+		await request(`/swarms/${group}/notifications/read`, {
+			method: "POST",
+			body: { ids: notifications.map((n: { id: string }) => n.id) },
+		});
+		expect(publishSwarmChange).toHaveBeenCalledExactlyOnceWith({
+			userIds: [alice],
+			swarmId: group,
+			kinds: ["notifications"],
+		});
+		expect((await db.select().from(s.swarmNotification)).some((row) => row.readAt)).toBe(true);
+	});
+});
+
+it("new swarms and visibility changes invalidate only the affected swarm's list and detail", async () => {
+	const response = await request("/swarms", { method: "POST", body: { name: "new-group" } });
+	expect(response.status).toBe(201);
+	const { swarm: created } = await response.json();
+	expect(publishSwarmChange).toHaveBeenLastCalledWith({ userIds: [alice], swarmId: created.id, kinds: ["swarms"] });
+	await enrollBob();
+	expect((await request(`/swarms/${group}`, { method: "PATCH", body: { visibility: "private" } })).status).toBe(200);
+	expect(publishSwarmChange).toHaveBeenLastCalledWith({ userIds: [alice, bob], swarmId: group, kinds: ["swarms"] });
+});
+
+it("ending refreshes removed members and clears pending invitations for nonmembers", async () => {
+	await request("/invitations", { method: "POST", body: { swarmId: group, handle: "bob/reviewer" } });
+	vi.mocked(publishSwarmChange).mockClear();
+	expect((await request(`/swarms/${group}/end`, { method: "POST" })).status).toBe(200);
+	expect(publishSwarmChange).toHaveBeenCalledWith({
+		userIds: [alice],
+		swarmId: group,
+		kinds: ["swarms", "board", "notifications"],
+	});
+	expect(publishSwarmChange).toHaveBeenCalledWith({ userIds: [alice, bob], kinds: ["invitations"] });
+	expect((await (await request("/invitations", { userId: bob })).json()).invitations).toEqual([]);
+});
+
+it("replies exclude new members from old content hints, and brief conflicts emit nothing", async () => {
+	const { post: root } = await post("before Bob joined");
+	await enrollBob();
+	await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "old discussion", parentId: root.id } });
+	expect(publishSwarmChange).toHaveBeenLastCalledWith({
+		userIds: [alice],
+		swarmId: group,
+		kinds: ["board", "notifications"],
+	});
+	await request(`/swarms/${group}/brief`, { method: "PUT", body: { body: "brief", revision: 0 } });
+	vi.mocked(publishSwarmChange).mockClear();
+	expect(
+		(await request(`/swarms/${group}/brief`, { method: "PUT", body: { body: "conflict", revision: 0 } })).status,
+	).toBe(409);
+	expect(publishSwarmChange).not.toHaveBeenCalled();
 });

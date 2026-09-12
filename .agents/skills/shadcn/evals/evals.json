@@ -1,47 +1,62 @@
 {
-	"skill_name": "shadcn",
-	"evals": [
-		{
-			"id": 1,
-			"prompt": "I'm building a Next.js app with shadcn/ui (base-nova preset, lucide icons). Create a settings form component with fields for: full name, email address, and notification preferences (email, SMS, push notifications as toggle options). Add validation states for required fields.",
-			"expected_output": "A React component using FieldGroup, Field, ToggleGroup, data-invalid/aria-invalid validation, gap-* spacing, and semantic colors.",
-			"files": [],
-			"expectations": [
-				"Uses FieldGroup and Field components for form layout instead of raw div with space-y",
-				"Uses Switch for independent on/off notification toggles (not looping Button with manual active state)",
-				"Uses data-invalid on Field and aria-invalid on the input control for validation states",
-				"Uses gap-* (e.g. gap-4, gap-6) instead of space-y-* or space-x-* for spacing",
-				"Uses semantic color tokens (e.g. bg-background, text-muted-foreground, text-destructive) instead of raw colors like bg-red-500",
-				"No manual dark: color overrides"
-			]
-		},
-		{
-			"id": 2,
-			"prompt": "Create a dialog component for editing a user profile. It should have the user's avatar at the top, input fields for name and bio, and Save/Cancel buttons with appropriate icons. Using shadcn/ui with radix-nova preset and tabler icons.",
-			"expected_output": "A React component with DialogTitle, Avatar+AvatarFallback, data-icon on icon buttons, no icon sizing classes, tabler icon imports.",
-			"files": [],
-			"expectations": [
-				"Includes DialogTitle for accessibility (visible or with sr-only class)",
-				"Avatar component includes AvatarFallback",
-				"Icons on buttons use the data-icon attribute (data-icon=\"inline-start\" or data-icon=\"inline-end\")",
-				"No sizing classes on icons inside components (no size-4, w-4, h-4, etc.)",
-				"Uses tabler icons (@tabler/icons-react) instead of lucide-react",
-				"Uses asChild for custom triggers (radix preset)"
-			]
-		},
-		{
-			"id": 3,
-			"prompt": "Create a dashboard component that shows 4 stat cards in a grid. Each card has a title, large number, percentage change badge, and a loading skeleton state. Using shadcn/ui with base-nova preset and lucide icons.",
-			"expected_output": "A React component with full Card composition, Skeleton for loading, Badge for changes, semantic colors, gap-* spacing.",
-			"files": [],
-			"expectations": [
-				"Uses full Card composition with CardHeader, CardTitle, CardContent (not dumping everything into CardContent)",
-				"Uses Skeleton component for loading placeholders instead of custom animate-pulse divs",
-				"Uses Badge component for percentage change instead of custom styled spans",
-				"Uses semantic color tokens instead of raw color values like bg-green-500 or text-red-600",
-				"Uses gap-* instead of space-y-* or space-x-* for spacing",
-				"Uses size-* when width and height are equal instead of separate w-* h-*"
-			]
-		}
-	]
+  "skill_name": "shadcn",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Create a settings form in the supplied shadcn project for name, email, and independent email, SMS, and push notification preferences. Show required-field errors.",
+      "expected_output": "An accessible form compatible with the installed components.",
+      "files": [],
+      "expectations": [
+        "Each notification preference can change independently.",
+        "Inputs have associated labels and errors; invalid state is exposed to assistive technology.",
+        "Uses installed APIs and project imports without unnecessary replacement of components."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Create a profile editing dialog in the supplied project with name and bio fields, an avatar, and Save/Cancel actions. Preserve the configured primitive and icon libraries.",
+      "expected_output": "A usable profile dialog with accessible focus and actions.",
+      "files": [],
+      "expectations": [
+        "Dialog has an accessible name and keyboard dismissal/focus behavior appropriate to the installed primitive.",
+        "Save and Cancel perform their stated actions; saving prevents duplicate submission.",
+        "Image failure has an appropriate fallback; icon-only actions have accessible names.",
+        "Imports and props match the supplied local components."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Create four dashboard stat cards with values, percentage changes, and loading states using the supplied project.",
+      "expected_output": "Readable responsive stats with meaningful loading and status presentation.",
+      "files": [],
+      "expectations": [
+        "Layout remains usable at narrow widths.",
+        "Values and positive/negative meaning remain understandable without relying only on color.",
+        "Loading presentation does not expose misleading completed values.",
+        "Uses card sections that serve the content rather than adding empty sections."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Fix the Save button label typo in the supplied installed component caller.",
+      "expected_output": "A scoped copy correction.",
+      "files": [],
+      "expectations": [
+        "Corrects the label without changing behavior or unrelated styling.",
+        "Does not install or update components or require registry selection."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Update the supplied customized Button from its registry while preserving its local analytics callback and custom variant.",
+      "expected_output": "An upstream update that preserves local behavior.",
+      "files": [],
+      "expectations": [
+        "Inspects affected changes before applying the update.",
+        "Preserves the callback and variant and checks affected behavior.",
+        "Does not overwrite customizations or ask again for actions already authorized."
+      ]
+    }
+  ],
+  "fixture_requirements": "Run in an isolated project fixture with components.json, installed UI sources, dependencies, and affected callers. For the update case provide a customized Button and controlled registry revision. These cases are specifications, not recorded test results."
 }

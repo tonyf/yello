@@ -1,5 +1,7 @@
 # Customization & Theming
 
+For preset changes, follow [updates and presets](updates.md) before applying commands that replace configuration, CSS, or components.
+
 Components reference semantic CSS variable tokens. Change the variables to change every component.
 
 ## Contents
@@ -86,7 +88,7 @@ Or edit CSS variables directly in `globals.css`.
 
 ## Adding Custom Colors
 
-Add variables to the file at `tailwindCssFile` from `npx shadcn@latest info` (typically `globals.css`). Never create a new CSS file for this.
+Add variables to the file at `tailwindCssFile` from `npx shadcn@latest info` (typically `globals.css`). Prefer the existing theme file; create another only when the project architecture calls for it.
 
 ```css
 /* 1. Define in the global CSS file. */

@@ -5,7 +5,7 @@
 - Forms use FieldGroup + Field
 - InputGroup requires InputGroupInput/InputGroupTextarea
 - Buttons inside inputs use InputGroup + InputGroupAddon
-- Option sets (2–7 choices) use ToggleGroup
+- Choose controls by behavior
 - FieldSet + FieldLegend for grouping related fields
 - Field validation and disabled states
 
@@ -13,7 +13,7 @@
 
 ## Forms use FieldGroup + Field
 
-Always use `FieldGroup` + `Field` — never raw `div` with `space-y-*`:
+Prefer installed `FieldGroup` and `Field` components for consistent form layout. Preserve an existing accessible form abstraction when it fits:
 
 ```tsx
 <FieldGroup>
@@ -38,7 +38,7 @@ Use `Field orientation="horizontal"` for settings pages. Use `FieldLabel classNa
 - Native HTML select (no JS) → `native-select`
 - Boolean toggle → `Switch` (for settings) or `Checkbox` (for forms)
 - Single choice from few options → `RadioGroup`
-- Toggle between 2–5 options → `ToggleGroup` + `ToggleGroupItem`
+- Group of toggle buttons → `ToggleGroup` + `ToggleGroupItem`
 - OTP/verification code → `InputOTP`
 - Multi-line text → `Textarea`
 
@@ -70,7 +70,7 @@ import { InputGroup, InputGroupInput } from "@/components/ui/input-group"
 
 ## Buttons inside inputs use InputGroup + InputGroupAddon
 
-Never place a `Button` directly inside or adjacent to an `Input` with custom positioning.
+Prefer an installed `InputGroup` for an input with an embedded action. Adjacent standalone buttons and custom layouts can be appropriate; preserve accessible names and focus behavior.
 
 **Incorrect:**
 
@@ -91,7 +91,7 @@ import { InputGroup, InputGroupInput, InputGroupAddon } from "@/components/ui/in
 <InputGroup>
   <InputGroupInput placeholder="Search..." />
   <InputGroupAddon>
-    <Button size="icon">
+    <Button size="icon" aria-label="Search">
       <SearchIcon data-icon="inline-start" />
     </Button>
   </InputGroupAddon>
@@ -100,60 +100,15 @@ import { InputGroup, InputGroupInput, InputGroupAddon } from "@/components/ui/in
 
 ---
 
-## Option sets (2–7 choices) use ToggleGroup
+## Choose controls by behavior
 
-Don't manually loop `Button` components with active state.
-
-**Incorrect:**
-
-```tsx
-const [selected, setSelected] = useState("daily")
-
-<div className="flex gap-2">
-  {["daily", "weekly", "monthly"].map((option) => (
-    <Button
-      key={option}
-      variant={selected === option ? "default" : "outline"}
-      onClick={() => setSelected(option)}
-    >
-      {option}
-    </Button>
-  ))}
-</div>
-```
-
-**Correct:**
-
-```tsx
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-
-<ToggleGroup spacing={2}>
-  <ToggleGroupItem value="daily">Daily</ToggleGroupItem>
-  <ToggleGroupItem value="weekly">Weekly</ToggleGroupItem>
-  <ToggleGroupItem value="monthly">Monthly</ToggleGroupItem>
-</ToggleGroup>
-```
-
-Combine with `Field` for labelled toggle groups:
-
-```tsx
-<Field orientation="horizontal">
-  <FieldTitle id="theme-label">Theme</FieldTitle>
-  <ToggleGroup aria-labelledby="theme-label" spacing={2}>
-    <ToggleGroupItem value="light">Light</ToggleGroupItem>
-    <ToggleGroupItem value="dark">Dark</ToggleGroupItem>
-    <ToggleGroupItem value="system">System</ToggleGroupItem>
-  </ToggleGroup>
-</Field>
-```
-
-> **Note:** `defaultValue` and `type`/`multiple` props differ between base and radix. See [base-vs-radix.md](./base-vs-radix.md#togglegroup).
+Use `Switch` or `Checkbox` for independent boolean preferences, `RadioGroup` or `Select` for mutually exclusive form choices, and `Tabs` for switching panels. Use `ToggleGroup` when a group of toggle buttons matches the interaction. Option count alone does not determine the control. Preserve the installed primitive's single/multiple selection API; see [Base versus Radix](base-vs-radix.md#togglegroup).
 
 ---
 
 ## FieldSet + FieldLegend for grouping related fields
 
-Use `FieldSet` + `FieldLegend` for related checkboxes, radios, or switches — not `div` with a heading:
+Use `FieldSet` and `FieldLegend`, or equivalent semantic fieldset and legend elements, to name related controls:
 
 ```tsx
 <FieldSet>
@@ -178,8 +133,8 @@ Both attributes are needed — `data-invalid`/`data-disabled` styles the field (
 // Invalid.
 <Field data-invalid>
   <FieldLabel htmlFor="email">Email</FieldLabel>
-  <Input id="email" aria-invalid />
-  <FieldDescription>Invalid email address.</FieldDescription>
+  <Input id="email" aria-invalid aria-describedby="email-error" />
+  <FieldDescription id="email-error">Invalid email address.</FieldDescription>
 </Field>
 
 // Disabled.
@@ -189,4 +144,4 @@ Both attributes are needed — `data-invalid`/`data-disabled` styles the field (
 </Field>
 ```
 
-Works for all controls: `Input`, `Textarea`, `Select`, `Checkbox`, `RadioGroupItem`, `Switch`, `Slider`, `NativeSelect`, `InputOTP`.
+Apply state props to the appropriate element in the installed control API. Relevant controls include: `Input`, `Textarea`, `Select`, `Checkbox`, `RadioGroupItem`, `Switch`, `Slider`, `NativeSelect`, `InputOTP`.

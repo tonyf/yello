@@ -1,26 +1,28 @@
-# Component Composition
+# Component composition
+
+Use these examples when the installed component APIs match. Prefer existing abstractions when they fit; the catalog does not require replacing suitable semantic markup. Preserve accessibility and local behavior.
 
 ## Contents
 
-- Items always inside their Group component
+- Item grouping
 - Callouts use Alert
 - Empty states use Empty component
 - Toast notifications use sonner
 - Choosing between overlay components
 - Dialog, Sheet, and Drawer always need a Title
 - Card structure
-- Button has no isPending or isLoading prop
+- Button loading states
 - TabsTrigger must be inside TabsList
-- Avatar always needs AvatarFallback
+- Avatar fallback
 - Use Separator instead of raw hr or border divs
 - Use Skeleton for loading placeholders
 - Use Badge instead of custom styled spans
 
 ---
 
-## Items always inside their Group component
+## Item grouping
 
-Never render items directly inside the content container.
+Use groups when required by the installed primitive or when related items need a shared label. Inspect local APIs rather than assuming every item requires a wrapper.
 
 **Incorrect:**
 
@@ -42,7 +44,7 @@ Never render items directly inside the content container.
 </SelectContent>
 ```
 
-This applies to all group-based components:
+Common item/group pairs:
 
 | Item | Group |
 |------|-------|
@@ -127,7 +129,7 @@ toast("File deleted.", {
 
 ## Card structure
 
-Use full composition — don't dump everything into `CardContent`:
+Use the card sections the content needs. Omit descriptions, headers, or footers that serve no purpose:
 
 ```tsx
 <Card>
@@ -144,9 +146,9 @@ Use full composition — don't dump everything into `CardContent`:
 
 ---
 
-## Button has no isPending or isLoading prop
+## Button loading states
 
-Compose with `Spinner` + `data-icon` + `disabled`:
+Check the local Button API. If it has no loading prop, compose a progress indicator and prevent duplicate submissions while saving:
 
 ```tsx
 <Button disabled>
@@ -173,9 +175,9 @@ Never render `TabsTrigger` directly inside `Tabs` — always wrap in `TabsList`:
 
 ---
 
-## Avatar always needs AvatarFallback
+## Avatar fallback
 
-Always include `AvatarFallback` for when the image fails to load:
+Provide an appropriate fallback when the image is unavailable:
 
 ```tsx
 <Avatar>

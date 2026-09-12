@@ -293,10 +293,11 @@ test.each(["request abort", "reader cancel", "expiry"] as const)(
 		const removals: ReturnType<typeof vi.fn>[] = [];
 
 		const listen = vi.spyOn(fanout, "addDiscoveryListener").mockImplementation((listener) => {
-			const remove = vi.fn(originalListen(listener));
+			const subscription = originalListen(listener);
+			const remove = vi.fn(subscription.remove);
 			removals.push(remove);
 
-			return remove;
+			return { ...subscription, remove };
 		});
 
 		const authorize = vi.spyOn(discoveryList, "authorizedDiscoveryChats");

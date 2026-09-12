@@ -1,4 +1,5 @@
 import { logger, serializeError } from "@server/infra/logger";
+import { resolvePortlessUrl } from "@server/infra/portless";
 import { getRedisClient } from "@server/infra/redis";
 import { z } from "zod";
 
@@ -12,7 +13,7 @@ const listeners = new Set<Listener>();
 
 const channel = "chat-discovery:v1:invalidations";
 
-let subscriberStarted = false;
+let subscription: Promise<number> | undefined;
 
 function notify(event: DiscoveryInvalidation) {
 	for (const listener of listeners) {
@@ -60,39 +61,38 @@ async function drain() {
 }
 
 function ensureSubscriber() {
-	if (subscriberStarted || process.env.NODE_ENV === "test" || !process.env.REDIS_URL) return;
+	if (subscription) return subscription;
 	const Redis = globalThis.Bun?.RedisClient;
 
-	if (!Redis) return;
-	subscriberStarted = true;
-
-	try {
-		const subscriber = new Redis(process.env.REDIS_URL);
-
-		void subscriber
-			.subscribe(channel, (value) => {
+	if (process.env.NODE_ENV === "test" || !process.env.REDIS_URL || !Redis) return Promise.resolve();
+	const subscriber = new Redis(resolvePortlessUrl(process.env.REDIS_URL));
+	subscription = Promise.resolve()
+		.then(() =>
+			subscriber.subscribe(channel, (value) => {
 				try {
 					notify(Invalidation.parse(JSON.parse(value)));
 				} catch {
-					/* Malformed advisory input cannot change chat or receipt state. */
+					/* Advisory input only. */
 				}
-			})
-			.catch((error) => {
-				subscriberStarted = false;
-				subscriber.close();
-				logger.warn("chat discovery subscription failed", serializeError(error));
-			});
-	} catch (error) {
-		subscriberStarted = false;
-		logger.warn("chat discovery subscriber unavailable", serializeError(error));
-	}
+			}),
+		)
+		.catch((error) => {
+			subscription = undefined;
+			subscriber.close();
+			throw error;
+		});
+
+	return subscription;
 }
 
 export function addDiscoveryListener(listener: Listener) {
-	ensureSubscriber();
+	const ready = ensureSubscriber();
 	listeners.add(listener);
 
-	return () => {
-		listeners.delete(listener);
+	return {
+		ready,
+		remove: () => {
+			listeners.delete(listener);
+		},
 	};
 }

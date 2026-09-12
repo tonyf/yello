@@ -24,7 +24,7 @@ import {
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { parsePostgresError } from "@server/infra/postgres-errors";
-import { type ChatStore, createS2Basin, useChatStore } from "@server/infra/s2";
+import { type ChatStore, getS2Basin, useChatStore } from "@server/infra/s2";
 import {
 	AppendOperation,
 	DirectionalLayout,
@@ -49,6 +49,7 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { streamSSE } from "hono/streaming";
 import type { z } from "zod";
+import { chatActivity } from "./chat-activity";
 import { chatDiscovery } from "./chat-discovery";
 
 function chatListWhere(userId: string, agentId?: string, peerUserId?: string) {
@@ -146,6 +147,7 @@ const app = new Hono<{
 }>()
 	.use("*", requireAuth)
 	.route("/discovery", chatDiscovery)
+	.route("/activity", chatActivity)
 	.use("/:chatId/*", useChatStore)
 
 	/*
@@ -311,7 +313,7 @@ const app = new Hono<{
 
 			const newChatId = crypto.randomUUID();
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
-			const basin = createS2Basin();
+			const basin = getS2Basin();
 			await createDirectionalStreams(basin, storage);
 
 			const created = await insertDirectionalChat(basin, storage, {
@@ -578,7 +580,10 @@ const app = new Hono<{
 				throw asDirectionalError(error) ?? new DirectionalError("append_requires_inspection", 503);
 			}
 
-			if (input.message) publishDiscoveryInvalidation({ profileId: peer.agentId, chatId: store.chatId });
+			if (input.message) {
+				for (const direction of store.layout.directions)
+					publishDiscoveryInvalidation({ profileId: direction.agentId, chatId: store.chatId });
+			}
 
 			await markGrantRevealsDelivered(revealIds);
 
@@ -608,7 +613,7 @@ const app = new Hono<{
 				store.layout.directions
 					.filter((d) => !fromAgentId || d.agentId === fromAgentId)
 					.map(async (d) => {
-						const inspection = await store.activity(d.agentId);
+						const inspection = await store.activity(d.agentId, c.req.raw.signal);
 
 						return {
 							agentId: d.agentId,
@@ -800,7 +805,7 @@ const app = new Hono<{
 				if (deleted.storage)
 					await Promise.all(
 						deleted.storage.directions.map((direction) =>
-							createS2Basin().streams.delete({ stream: direction.streamId }),
+							getS2Basin().streams.delete({ stream: direction.streamId }),
 						),
 					);
 			} catch (error) {

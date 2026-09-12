@@ -17,7 +17,11 @@ function requireEnv(name: "S2_ACCESS_TOKEN" | "S2_BASIN") {
 	return value;
 }
 
-export function createS2Basin() {
+let basin: S2Basin | undefined;
+
+/** One SDK client per server process; configuration is fixed at startup. */
+export function getS2Basin() {
+	if (basin) return basin;
 	const basinEndpoint = process.env.S2_BASIN_ENDPOINT;
 
 	const options: ConstructorParameters<typeof S2>[0] = {
@@ -29,11 +33,11 @@ export function createS2Basin() {
 
 	if (basinEndpoint) options.endpoints = { basin: basinEndpoint };
 
-	return new S2(options).basin(requireEnv("S2_BASIN"));
+	return (basin = new S2(options).basin(requireEnv("S2_BASIN")));
 }
 
 /** Delete every generation belonging to a deleted chat. */
-export async function deleteChatStreams(chatId: string, basin = createS2Basin()) {
+export async function deleteChatStreams(chatId: string, basin = getS2Basin()) {
 	for await (const stream of basin.streams.listAll({ prefix: `chats/${chatId}/` }))
 		await deleteStreamIfPresent(basin, stream.name);
 }
@@ -53,6 +57,6 @@ async function deleteStreamIfPresent(basin: S2Basin, stream: string) {
 }
 
 export const useChatStore = createMiddleware(async (c, next) => {
-	c.set("basin", createS2Basin());
+	c.set("basin", getS2Basin());
 	await next();
 });

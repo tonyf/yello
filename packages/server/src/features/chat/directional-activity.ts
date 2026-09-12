@@ -37,7 +37,8 @@ export class DirectionalActivityIndex {
 		const local = this.local.get(key);
 
 		if (local) {
-			this.remember(key, local);
+			this.local.delete(key);
+			this.local.set(key, local);
 
 			return structuredClone(local);
 		}

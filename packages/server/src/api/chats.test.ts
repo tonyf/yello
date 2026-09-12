@@ -62,7 +62,7 @@ vi.mock("@server/infra/s2", () => {
 	};
 
 	return {
-		createS2Basin: () => basin,
+		getS2Basin: () => basin,
 		useChatStore: async (c: { set(k: string, v: unknown): void }, next: () => Promise<void>) => {
 			c.set("basin", basin);
 			await next();
@@ -223,7 +223,7 @@ it("A13 deletion invalidates both participants after commit and before slow stre
 	const committed = Promise.withResolvers<void>();
 	const cleaned = Promise.withResolvers<void>();
 	const events: DiscoveryInvalidation[] = [];
-	const remove = addDiscoveryListener((event) => events.push(event));
+	const { remove } = addDiscoveryListener((event) => events.push(event));
 	const lifetime = new AbortController();
 	const frames = new Map<string, string[]>();
 
@@ -277,7 +277,7 @@ it.each(["shared", "missing", "raced", "database"] as const)(
 	"A13 %s deletion emits no invalidation",
 	async (failure) => {
 		const events: DiscoveryInvalidation[] = [];
-		const remove = addDiscoveryListener((event) => events.push(event));
+		const { remove } = addDiscoveryListener((event) => events.push(event));
 
 		if (failure === "shared")
 			mocks.find.mockResolvedValue({ id: chatId, agentA: { userId }, agentB: { userId: "another-user" } });
@@ -301,7 +301,7 @@ it.each(["shared", "missing", "raced", "database"] as const)(
 
 it("A13 stream cleanup failure preserves committed deletion invalidations", async () => {
 	const events: DiscoveryInvalidation[] = [];
-	const remove = addDiscoveryListener((event) => events.push(event));
+	const { remove } = addDiscoveryListener((event) => events.push(event));
 	mocks.remove.mockRejectedValue(new Error("Stream cleanup unavailable"));
 
 	try {
@@ -324,7 +324,7 @@ it("A15 a Redis publication failure cannot fail a committed delete", async () =>
 it("creation invalidates both participants only after its database insert commits", async () => {
 	const committed = Promise.withResolvers<void>();
 	const events: DiscoveryInvalidation[] = [];
-	const remove = addDiscoveryListener((event) => events.push(event));
+	const { remove } = addDiscoveryListener((event) => events.push(event));
 	mocks.select.mockReturnValue({
 		from: () => ({
 			where: async () => [
@@ -649,3 +649,37 @@ it.each(["", "&before=tail"])(
 		expect(damagedRead).not.toHaveBeenCalled();
 	},
 );
+
+it("committed messages notify both participants, while receipts and failed appends produce no activity hint", async () => {
+	const events: DiscoveryInvalidation[] = [];
+	const { remove } = addDiscoveryListener((event) => events.push(event));
+
+	try {
+		expect((await send(body())).status).toBe(201);
+		expect(events).toEqual([
+			{ profileId: agentId, chatId },
+			{ profileId: peerId, chatId },
+		]);
+		events.length = 0;
+		const { message: _message, ...input } = body();
+		expect(
+			(
+				await send({
+					...input,
+					receipt: {
+						peerStreamId: storage.directions[1].streamId,
+						peerGeneration: storage.directions[1].generation,
+						nextPosition: "0",
+						batchId: "receipt",
+					},
+				})
+			).status,
+		).toBe(201);
+		expect(events).toEqual([]);
+		mocks.append.mockRejectedValueOnce(new Error("append unavailable"));
+		expect((await send(body())).status).toBe(503);
+		expect(events).toEqual([]);
+	} finally {
+		remove();
+	}
+});

@@ -291,18 +291,18 @@ it("indexes activity incrementally across history requests without replaying an 
 	const next = new DirectionalStore(f.basin, f.chatId, f.layout, new DirectionalActivityIndex(backend));
 	const scan = vi.spyOn(next, "scan");
 	expect(await next.activity(a)).toEqual(first);
-	expect(scan).toHaveBeenLastCalledWith(own, "1201", "1201");
+	expect(scan).not.toHaveBeenCalled();
 	await next.append(own, "1201", "owner", [f.message(a, "new")]);
 	expect(await next.activity(a)).toMatchObject({
 		tail: "1202",
 		latestMessagePosition: "1202",
 		receipt: { nextPosition: "1" },
 	});
-	expect(scan).toHaveBeenLastCalledWith(own, "1201", "1202");
+	expect(scan).toHaveBeenLastCalledWith(own, "1201", "1202", undefined);
 	await next.append(own, "1202", "owner", [f.receipt("0")]);
 	await expect(next.activity(a)).rejects.toThrow("receipt_regression");
 	await expect(next.activity(a)).rejects.toThrow("receipt_regression");
-	expect(scan).toHaveBeenLastCalledWith(own, "1202", "1203");
+	expect(scan).toHaveBeenLastCalledWith(own, "1202", "1203", undefined);
 });
 
 it.each(["position", "tail"] as const)("rejects unsafe cursor %s as a client error", async (field) => {
@@ -339,4 +339,18 @@ it("skips indexed receipt-only directions while paginating recent messages", asy
 	const receiptReads = scan.mock.calls.filter(([d, start, tail]) => d.agentId === a && start !== tail);
 	// Build the activity index once; neither backward page replays those control records.
 	expect(receiptReads.map(([, start, tail]) => [start, tail])).toEqual([["0", "5000"]]);
+});
+
+it("unchanged activity checks only its own tail and does not replay or rewrite the index", async () => {
+	const f = setup();
+	const index = new DirectionalActivityIndex(() => null);
+	const store = new DirectionalStore(f.basin, f.chatId, f.layout, index);
+	await store.activity(a);
+	const tail = vi.spyOn(store, "tail");
+	const scan = vi.spyOn(store, "scan");
+	const write = vi.spyOn(index, "set");
+	await store.activity(a);
+	expect(tail).toHaveBeenCalledExactlyOnceWith(f.layout.directions[0], undefined);
+	expect(scan).not.toHaveBeenCalled();
+	expect(write).not.toHaveBeenCalled();
 });

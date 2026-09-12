@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { SearchIcon, TrashIcon } from "lucide-react";
 import { useState } from "react";
@@ -11,11 +10,12 @@ import { SidebarInput } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PresenceSnapshot } from "@/lib/api-types";
 import { useChatLastSeen } from "@/lib/chat-last-seen";
-import { chatTailQueryOptions, cursorHasUnread } from "@/lib/chat-stream";
+import { cursorHasUnread } from "@/lib/chat-stream";
 import { cn } from "@/lib/utils";
 
 export function ChatList({
 	chats,
+	activityCursors,
 	directory,
 	presence,
 	selectedChatId,
@@ -24,6 +24,7 @@ export function ChatList({
 	onDelete,
 }: {
 	chats: Chat[];
+	activityCursors: Record<string, string>;
 	directory: ChatParticipantDirectory;
 	presence: Map<string, PresenceSnapshot>;
 	selectedChatId: string | null;
@@ -91,6 +92,7 @@ export function ChatList({
 					filtered.map((chat) => (
 						<ChatItem
 							chat={chat}
+							cursor={activityCursors[chat.id]}
 							directory={directory}
 							isActive={chat.id === selectedChatId}
 							key={chat.id}
@@ -108,6 +110,7 @@ export function ChatList({
 
 function ChatItem({
 	chat,
+	cursor,
 	directory,
 	isActive,
 	onDelete,
@@ -116,6 +119,7 @@ function ChatItem({
 	viewerId,
 }: {
 	chat: Chat;
+	cursor: string | undefined;
 	directory: ChatParticipantDirectory;
 	isActive: boolean;
 	onDelete: () => void;
@@ -126,10 +130,9 @@ function ChatItem({
 	const participantA = chatParticipant(directory, chat.agentAId);
 	const participantB = chatParticipant(directory, chat.agentBId);
 	const handles = [participantA.handle, participantB.handle].filter(Boolean);
-	const tailQuery = useQuery(chatTailQueryOptions(chat.id));
 	const lastSeen = useChatLastSeen(viewerId, chat.id);
 	// Receipt and fence traffic do not mark the conversation unread.
-	const hasUnread = tailQuery.data !== undefined && cursorHasUnread(tailQuery.data.cursor, lastSeen);
+	const hasUnread = cursor !== undefined && cursorHasUnread(cursor, lastSeen);
 
 	return (
 		<div

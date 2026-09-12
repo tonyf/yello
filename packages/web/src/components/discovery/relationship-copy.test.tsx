@@ -10,6 +10,7 @@ describe("people-scoped relationship copy", () => {
 	test("describes chats without routing people through a sender picker", () => {
 		render(
 			<ChatList
+				activityCursors={{}}
 				chats={[]}
 				directory={{ byId: new Map(), ownedIds: [] }}
 				presence={new Map()}

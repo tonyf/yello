@@ -247,21 +247,6 @@ export function useChatMessages(chatId: string, enabled = true): ChatStreamState
 	return { ...state, loadEarlier: () => loadEarlier.current() };
 }
 
-export function chatTailQueryOptions(chatId: string) {
-	return {
-		queryKey: ["chats", "tail", chatId] as const,
-		queryFn: async () => {
-			const page = await parseApiResponse(
-				api.chats[":chatId"].messages.$get({ param: { chatId }, query: { limit: "1" } }),
-			);
-
-			return { cursor: page.activityCursor };
-		},
-		staleTime: 60000,
-		refetchInterval: 60000,
-	};
-}
-
 export function cursorHasUnread(current: string, seen: string | null) {
 	try {
 		const tail = decodeConversationCursor(current),

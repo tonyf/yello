@@ -79,8 +79,10 @@ export class DirectionalStore {
 
 		return peer;
 	}
-	async tail(d: Direction) {
-		const { tail } = await this.basin.stream(d.streamId).checkTail();
+	async tail(d: Direction, signal?: AbortSignal) {
+		signal?.throwIfAborted();
+		const { tail } = await this.basin.stream(d.streamId).checkTail({ signal });
+		signal?.throwIfAborted();
 		positionNumber(String(tail.seqNum));
 
 		return String(tail.seqNum);
@@ -92,6 +94,8 @@ export class DirectionalStore {
 		if (position > end) throw new DirectionalError("cursor_beyond_tail");
 
 		while (position < end) {
+			signal?.throwIfAborted();
+
 			const batch = await this.basin.stream(d.streamId).read(
 				{
 					start: { from: { seqNum: position }, clamp: false },
@@ -99,6 +103,8 @@ export class DirectionalStore {
 				},
 				{ signal },
 			);
+
+			signal?.throwIfAborted();
 
 			if (!batch.records.length) throw new DirectionalError("history_unavailable");
 
@@ -139,26 +145,30 @@ export class DirectionalStore {
 
 		return { own, peer, tail, peerTail, receipt, recent, latestMessagePosition };
 	}
-	async activity(agentId: string) {
+	async activity(agentId: string, signal?: AbortSignal) {
 		const own = this.direction(agentId);
-		// Capture these after the history page's live cursor, preserving receipt causality.
-		const tail = await this.tail(own);
-		const peerTail = await this.tail(this.peer(agentId));
+		// Capture our stream before validating any new receipt against its peer.
+		const tail = await this.tail(own, signal);
 		const key = `yello:directional-activity:v1:${JSON.stringify([this.chatId, this.layout])}` + `:${agentId}`;
 		const cached = await this.activityIndex.get(key);
+		signal?.throwIfAborted();
+
+		// Unchanged streams need neither replay nor another index write.
+		if (cached?.tail === tail) return cached;
 
 		const checkpoint =
 			cached && BigInt(cached.tail) <= BigInt(tail)
 				? cached
 				: { tail: "0", receipt: null, latestMessagePosition: "0" };
 
-		if (checkpoint.receipt) this.validateReceipt(agentId, checkpoint.receipt, peerTail);
+		let peerTail: string | undefined;
 
-		for await (const entry of this.scan(own, checkpoint.tail, tail)) {
+		for await (const entry of this.scan(own, checkpoint.tail, tail, signal)) {
 			if (entry.record?.type === "chat.message")
 				checkpoint.latestMessagePosition = String(BigInt(entry.position) + 1n);
 
 			if (entry.record?.type !== "chat.receipt") continue;
+			peerTail ??= await this.tail(this.peer(agentId), signal);
 			this.validateReceipt(agentId, entry.record, peerTail);
 
 			if (checkpoint.receipt && BigInt(entry.record.nextPosition) < BigInt(checkpoint.receipt.nextPosition))
@@ -166,6 +176,7 @@ export class DirectionalStore {
 			checkpoint.receipt = entry.record;
 		}
 
+		signal?.throwIfAborted();
 		checkpoint.tail = tail;
 		await this.activityIndex.set(key, checkpoint);
 

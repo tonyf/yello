@@ -75,21 +75,29 @@ async function claudeStatus(path: string, registration: NativeRegistration, cont
 		return { registration, status };
 	} catch (error) {
 		if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
-		const refreshed = readRegistration(path);
-
-		if (
-			refreshed.generation === registration.generation ||
-			refreshed.via !== registration.via ||
-			refreshed.hostPid !== registration.hostPid ||
-			refreshed.socket !== registration.socket ||
-			refreshed.serverUrl !== registration.serverUrl ||
-			refreshed.contextKey !== registration.contextKey
-		)
-			throw error;
+		const refreshed = rotatedRegistration(path, registration, error);
 		const status = await registrationRequest(refreshed, "status", refreshed.contextKey ?? contextKey);
 
 		return { registration: refreshed, status };
 	}
+}
+
+/** Retry only rotated authority from the same host, context, and server. */
+function rotatedRegistration(path: string, registration: NativeRegistration, error: CliError) {
+	const refreshed = readRegistration(path);
+
+	if (
+		refreshed.generation === registration.generation ||
+		refreshed.via !== registration.via ||
+		refreshed.hostPid !== registration.hostPid ||
+		refreshed.socket !== registration.socket ||
+		refreshed.nativeSocket !== registration.nativeSocket ||
+		refreshed.serverUrl !== registration.serverUrl ||
+		refreshed.contextKey !== registration.contextKey
+	)
+		throw error;
+
+	return refreshed;
 }
 
 /** Codex hooks run inside the app-server hosting the thread; the daemon's control socket reaches it. */
@@ -184,7 +192,14 @@ async function savedConnection(path: string, context: SessionContext, serverUrl:
 
 		if (registration.via !== "codex" || registration.nativeSocket !== nativeSocket)
 			throw new CliError("The native registration does not match the configured host.", "native_binding_mismatch");
-		await verifyRegistration(registration, context.key, serverUrl);
+
+		try {
+			await verifyRegistration(registration, context.key, serverUrl);
+		} catch (error) {
+			if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
+			registration = rotatedRegistration(path, registration, error);
+			await verifyRegistration(registration, context.key, serverUrl);
+		}
 
 		return { path, registration, owned: false };
 	} catch (error) {

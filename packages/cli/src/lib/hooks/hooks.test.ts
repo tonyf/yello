@@ -13,7 +13,7 @@ import { connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
 import { parseHookInput } from "./input";
 import { claimNativeContext } from "./native-owner";
-import { claudeRegistrationPath } from "./native-paths";
+import { claudeRegistrationPath, codexRegistrationPath } from "./native-paths";
 import { closeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -500,4 +500,59 @@ test("a killed Claude channel can restart at its process path without displacing
 	});
 	expect(readRegistration(path)).toEqual(current);
 	expect((await verifyRegistration(current, "claude:one", options.serverUrl)).state).toBe("unbound");
+});
+
+test("Codex identity switching retries authority rotated by status and binds the new identity", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const storage = new FileAgentStorage();
+	const first = await selected(storage, startup("codex:one"));
+	const second = await selected(storage, startup("codex:two"));
+
+	if (!second.identity) throw new Error("missing replacement identity");
+	const native = fakeCodexServer();
+	const path = codexRegistrationPath("one");
+
+	const running = runConnector({
+		via: "codex",
+		contextKey: first.contextKey,
+		serverUrl: first.serverUrl,
+		registration: path,
+		nativeSocket: native.path,
+	});
+
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+		await running;
+		native.close();
+	});
+	const initial = attach(storage, first, path, registration.generation);
+	expect((await registrationRequest(registration, "bind", first.contextKey, initial)).state).toBe("ready");
+	const assignment = storage.assignSession(first.contextKey, first.assignmentRevision ?? null, second.identity);
+
+	const connection = await connectionFor(
+		{ harness: "codex", key: first.contextKey, sessionId: "one" },
+		"codex",
+		first.serverUrl,
+		native.path,
+		AbortSignal.timeout(5000),
+	);
+
+	expect(connection.owned).toBe(false);
+	expect(connection.registration.generation).not.toBe(registration.generation);
+	expect(connection.registration.socket).toBe(registration.socket);
+
+	const replacement = attach(
+		storage,
+		{ ...first, identity: second.identity, assignmentRevision: assignment.revision },
+		path,
+		connection.registration.generation,
+	);
+
+	expect((await registrationRequest(connection.registration, "bind", first.contextKey, replacement)).state).toBe(
+		"ready",
+	);
+	await expect(registrationRequest(registration, "status", first.contextKey)).rejects.toThrow("rejected");
+	expect(storage.getNativeAttachment(first.contextKey)?.identity.profileId).toBe(second.identity.profileId);
 });

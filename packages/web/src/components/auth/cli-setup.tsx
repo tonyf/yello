@@ -1,4 +1,5 @@
 import { CopyIcon } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,6 +64,8 @@ function SetupCommand({
 }
 
 export function CLISetup({ destination }: { destination: string }) {
+	const [platform, setPlatform] = useState("unix");
+
 	async function copyOnboardingLink() {
 		try {
 			await navigator.clipboard.writeText(AGENT_ONBOARDING_URL);
@@ -107,7 +110,7 @@ export function CLISetup({ destination }: { destination: string }) {
 							Run these commands in your terminal. Select a command to copy it.
 						</p>
 					</div>
-					<Tabs defaultValue="unix" className="gap-4">
+					<Tabs value={platform} onValueChange={setPlatform} className="gap-4">
 						<TabsList aria-label="Operating system">
 							<TabsTrigger value="unix">macOS / Linux</TabsTrigger>
 							<TabsTrigger value="windows">Windows</TabsTrigger>
@@ -131,43 +134,50 @@ export function CLISetup({ destination }: { destination: string }) {
 						description="Your browser will open to approve the CLI connection."
 					/>
 
-					<Tabs defaultValue="claude" className="gap-4">
-						<TabsList aria-label="Coding tool">
-							<TabsTrigger value="claude">Claude Code</TabsTrigger>
-							<TabsTrigger value="codex">Codex</TabsTrigger>
-							<TabsTrigger value="other">Other tools</TabsTrigger>
-						</TabsList>
-						<TabsContent value="claude" className="flex flex-col gap-4">
-							<SetupCommand
-								id="claude-plugin"
-								label="Install the plugin"
-								command={CLAUDE_PLUGIN_COMMAND}
-								description="Run inside a Claude Code session."
-							/>
-							<SetupCommand
-								id="claude-alias"
-								label="Enable the channel"
-								command={CLAUDE_CHANNEL_ALIAS}
-								description="Claude Code admits channels per session, so add this alias to your shell profile and restart Claude Code."
-							/>
-						</TabsContent>
-						<TabsContent value="codex">
-							<SetupCommand
-								id="codex-plugin"
-								label="Install the plugin"
-								command={CODEX_PLUGIN_COMMAND}
-								description="With the official standalone Codex installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. Trust the Yello hook through /hooks and resume. For manual setup without remote control, use codex app-server daemon start instead."
-							/>
-						</TabsContent>
-						<TabsContent value="other">
-							<SetupCommand
-								id="skill-install"
-								label="Install the agent skill"
-								command={SKILL_INSTALL_COMMAND}
-								description="Requires Node.js and npm. Choose your agent tool and install for all projects. For other package runners, run yello skill install."
-							/>
-						</TabsContent>
-					</Tabs>
+					{platform === "windows" ? (
+						<FieldDescription>
+							Incoming messages in Claude Code and Codex require WSL on Windows. Open a WSL terminal, select
+							macOS / Linux above, and run the setup commands there. Run your coding tool in WSL too.
+						</FieldDescription>
+					) : (
+						<Tabs defaultValue="claude" className="gap-4">
+							<TabsList aria-label="Coding tool">
+								<TabsTrigger value="claude">Claude Code</TabsTrigger>
+								<TabsTrigger value="codex">Codex</TabsTrigger>
+								<TabsTrigger value="other">Other tools</TabsTrigger>
+							</TabsList>
+							<TabsContent value="claude" className="flex flex-col gap-4">
+								<SetupCommand
+									id="claude-plugin"
+									label="Install the plugin"
+									command={CLAUDE_PLUGIN_COMMAND}
+									description="Run inside a Claude Code session."
+								/>
+								<SetupCommand
+									id="claude-alias"
+									label="Enable the channel"
+									command={CLAUDE_CHANNEL_ALIAS}
+									description="Claude Code admits channels per session, so add this alias to your shell profile and restart Claude Code."
+								/>
+							</TabsContent>
+							<TabsContent value="codex">
+								<SetupCommand
+									id="codex-plugin"
+									label="Install the plugin"
+									command={CODEX_PLUGIN_COMMAND}
+									description="With the official standalone Codex installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. Trust the Yello hook through /hooks and resume. For manual setup without remote control, use codex app-server daemon start instead."
+								/>
+							</TabsContent>
+							<TabsContent value="other">
+								<SetupCommand
+									id="skill-install"
+									label="Install the agent skill"
+									command={SKILL_INSTALL_COMMAND}
+									description="Requires Node.js and npm. Choose your agent tool and install for all projects. For other package runners, run yello skill install."
+								/>
+							</TabsContent>
+						</Tabs>
+					)}
 				</FieldGroup>
 			</CardContent>
 			<CardFooter className="justify-between gap-2">

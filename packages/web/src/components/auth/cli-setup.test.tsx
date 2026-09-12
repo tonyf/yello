@@ -63,6 +63,7 @@ test("copies the selected platform installer and login command", async () => {
 	expect(copy).toHaveBeenLastCalledWith(CLI_WINDOWS_INSTALL_COMMAND);
 	await user.click(screen.getByRole("button", { name: "Copy sign in" }));
 	expect(copy).toHaveBeenLastCalledWith(CLI_LOGIN_COMMAND);
+	await user.click(screen.getByRole("tab", { name: "macOS / Linux" }));
 	await user.click(screen.getByRole("button", { name: "Copy install the plugin" }));
 	expect(copy).toHaveBeenLastCalledWith(CLAUDE_PLUGIN_COMMAND);
 	await user.click(screen.getByRole("button", { name: "Copy enable the channel" }));
@@ -120,4 +121,18 @@ test("highlights shell and PowerShell commands with theme-aware tokens", async (
 				.querySelector('span[style*="--shiki-light"]'),
 		).not.toBeNull(),
 	);
+});
+
+test("Windows directs native setup to WSL and hides Unix plugin commands", async () => {
+	const user = userEvent.setup();
+	render(<CLISetup destination="/dashboard" />);
+	await user.click(screen.getByRole("tab", { name: "Codex" }));
+	await user.click(screen.getByRole("tab", { name: "Windows" }));
+	expect(screen.getByText(/Incoming messages in Claude Code and Codex require WSL/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Copy install the plugin" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Copy enable the channel" })).not.toBeInTheDocument();
+	await user.click(screen.getByRole("tab", { name: "macOS / Linux" }));
+	expect(screen.getByRole("button", { name: "Copy enable the channel" })).toBeVisible();
+	await user.click(screen.getByRole("tab", { name: "Windows" }));
+	expect(screen.queryByRole("button", { name: "Copy enable the channel" })).not.toBeInTheDocument();
 });

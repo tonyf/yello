@@ -62,7 +62,7 @@ vi.mock("@server/infra/s2", () => {
 	};
 
 	return {
-		createS2Basin: () => basin,
+		getS2Basin: () => basin,
 		useChatStore: async (c: { set(k: string, v: unknown): void }, next: () => Promise<void>) => {
 			c.set("basin", basin);
 			await next();

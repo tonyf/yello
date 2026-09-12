@@ -28,15 +28,15 @@ test("viewer streams share Redis readiness, cancel pending startup, and retain c
 			close = vi.fn();
 		},
 	});
-	const { viewerActivityEvents } = await import("./viewer-activity");
-	const { publishDiscoveryInvalidation } = await import("../chat-discovery/fanout");
+	const { discoveryBatches } = await import("./batches");
+	const { publishDiscoveryInvalidation } = await import("./fanout");
 	const hint = { profileId: crypto.randomUUID(), chatId: crypto.randomUUID() };
 
 	const canceled = new AbortController(),
 		active = new AbortController();
 
-	const first = viewerActivityEvents(new Set([hint.profileId]), canceled.signal);
-	const second = viewerActivityEvents(new Set([hint.profileId]), active.signal);
+	const first = discoveryBatches((event) => event.profileId === hint.profileId, canceled.signal);
+	const second = discoveryBatches((event) => event.profileId === hint.profileId, active.signal);
 	const firstReady = first.next();
 	const observedReady = vi.fn();
 
@@ -77,12 +77,14 @@ test("failed subscription emits no ready and the next viewer retries establishme
 			close = close;
 		},
 	});
-	const { viewerActivityEvents } = await import("./viewer-activity");
+	const { discoveryBatches } = await import("./batches");
 	const lifetime = new AbortController();
-	const profiles = new Set([crypto.randomUUID()]);
-	await expect(viewerActivityEvents(profiles, lifetime.signal).next()).rejects.toThrow("subscription failed");
+	const profiles = new Set<string>([crypto.randomUUID()]);
+	await expect(discoveryBatches((event) => profiles.has(event.profileId), lifetime.signal).next()).rejects.toThrow(
+		"subscription failed",
+	);
 	expect(close).toHaveBeenCalledOnce();
-	const next = viewerActivityEvents(profiles, lifetime.signal);
+	const next = discoveryBatches((event) => profiles.has(event.profileId), lifetime.signal);
 	expect(await next.next()).toMatchObject({ value: { type: "ready" } });
 	expect(subscribe).toHaveBeenCalledTimes(2);
 	lifetime.abort();

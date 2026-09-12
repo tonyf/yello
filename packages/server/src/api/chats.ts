@@ -24,7 +24,7 @@ import {
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { parsePostgresError } from "@server/infra/postgres-errors";
-import { type ChatStore, createS2Basin, useChatStore } from "@server/infra/s2";
+import { type ChatStore, getS2Basin, useChatStore } from "@server/infra/s2";
 import {
 	AppendOperation,
 	DirectionalLayout,
@@ -313,7 +313,7 @@ const app = new Hono<{
 
 			const newChatId = crypto.randomUUID();
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
-			const basin = createS2Basin();
+			const basin = getS2Basin();
 			await createDirectionalStreams(basin, storage);
 
 			const created = await insertDirectionalChat(basin, storage, {
@@ -805,7 +805,7 @@ const app = new Hono<{
 				if (deleted.storage)
 					await Promise.all(
 						deleted.storage.directions.map((direction) =>
-							createS2Basin().streams.delete({ stream: direction.streamId }),
+							getS2Basin().streams.delete({ stream: direction.streamId }),
 						),
 					);
 			} catch (error) {

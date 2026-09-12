@@ -4,10 +4,9 @@ import { authorizedDiscoveryChats, listDiscoveryChats } from "@server/features/c
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
 import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalError } from "@server/features/chat/directional-store";
-import { logger, serializeError } from "@server/infra/logger";
+import { advisorySSE } from "@server/infra/sse";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
-import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
 export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -42,52 +41,16 @@ export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		},
 	)
-	.get("/events", (c) => {
-		const profileId = c.get("agent").id;
+	.get("/events", (c) =>
+		advisorySSE(c, async function* (signal) {
+			const profileId = c.get("agent").id;
 
-		const headers = {
-			"content-type": "text/event-stream; charset=utf-8",
-			"cache-control": "no-cache, no-transform",
-		};
-
-		// Hono dispatches HEAD through GET, then discards the body without canceling it.
-		if (c.req.method === "HEAD") return c.body(null, 200, headers);
-
-		const response = streamSSE(c, async (stream) => {
-			const lifetime = new AbortController();
-
-			const abort = () => {
-				lifetime.abort();
-				stream.abort();
-			};
-
-			const expiry = setTimeout(abort, 60_000);
-			const requestSignal = c.req.raw.signal;
-			stream.onAbort(abort);
-			requestSignal.addEventListener("abort", abort, { once: true });
-
-			if (requestSignal.aborted) abort();
-
-			try {
-				for await (const event of discoveryEvents(
-					profileId,
-					(ids) => authorizedDiscoveryChats(profileId, ids),
-					lifetime.signal,
-				)) {
-					if (lifetime.signal.aborted) break;
-					await stream.writeSSE({ event: event.type, data: JSON.stringify(event) });
-				}
-			} catch (error) {
-				if (!lifetime.signal.aborted)
-					logger.warn("chat discovery stream failed", { profileId, ...serializeError(error) });
-			} finally {
-				lifetime.abort();
-				clearTimeout(expiry);
-				requestSignal.removeEventListener("abort", abort);
+			for await (const event of discoveryEvents(
+				profileId,
+				(ids) => authorizedDiscoveryChats(profileId, ids),
+				signal,
+			)) {
+				yield { event: event.type, data: JSON.stringify(event) };
 			}
-		});
-
-		for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
-
-		return response;
-	});
+		}),
+	);

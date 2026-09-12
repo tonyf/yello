@@ -1,5 +1,6 @@
 import type { AuthType } from "@server/features/auth/middleware";
 import type { DiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
+import { directionalActivityIndex } from "@server/features/chat/directional-activity";
 import { decodeConversationCursor, newDirectionalLayout, type DirectionalRecord } from "@server/protocol/directional";
 import { Hono } from "hono";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -20,7 +21,7 @@ vi.mock("@server/features/auth", async () => import("@server/features/auth/middl
 
 vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 
-vi.mock("@server/infra/s2", () => ({ createS2Basin: () => ({ stream: mocks.stream }) }));
+vi.mock("@server/infra/s2", () => ({ getS2Basin: () => ({ stream: mocks.stream }) }));
 
 vi.mock("@server/features/chat-discovery/fanout", () => ({
 	addDiscoveryListener(listener: (event: DiscoveryInvalidation) => void) {
@@ -206,20 +207,27 @@ test("one stream coalesces multiple chats and drops unauthorized IDs and unrelat
 		`event: chat_activity\ndata: ${JSON.stringify({ chatIds: ids.slice(0, 2) })}\n\n`,
 	);
 	expect(mocks.chats).toHaveBeenCalledOnce();
+	expect(mocks.profiles).toHaveBeenCalledOnce();
 	expect(mocks.removals).toHaveLength(1);
 });
 
-test("revoked ownership suppresses queued IDs and updates the profile filter", async () => {
+test("revoked ownership suppresses queued IDs; idle refresh updates the profile filter", async () => {
 	const { reader } = await connect();
 	publish();
 	mocks.profiles.mockResolvedValue([]);
+	mocks.chats.mockResolvedValue([]);
 	const next = reader.read();
 	await vi.advanceTimersByTimeAsync(100);
 	expect(new TextDecoder().decode((await next).value)).toBe(": heartbeat\n\n");
-	expect(mocks.chats).not.toHaveBeenCalled();
+	expect(mocks.chats).toHaveBeenCalledOnce();
+	expect(mocks.profiles).toHaveBeenCalledOnce();
+	const heartbeat = reader.read();
+	await vi.advanceTimersByTimeAsync(25_000);
+	await heartbeat;
 	publish();
 	await vi.advanceTimersByTimeAsync(100);
-	expect(mocks.profiles).toHaveBeenCalledTimes(3);
+	expect(mocks.chats).toHaveBeenCalledOnce();
+	expect(mocks.profiles).toHaveBeenCalledTimes(2);
 });
 
 test.each(["request", "reader", "expiry"])(
@@ -227,7 +235,7 @@ test.each(["request", "reader", "expiry"])(
 	async (how) => {
 		const { reader, lifetime } = await connect();
 		const pending = Promise.withResolvers<{ id: string }[]>();
-		mocks.profiles.mockReturnValueOnce(pending.promise);
+		mocks.chats.mockReturnValueOnce(pending.promise);
 		publish();
 		await vi.advanceTimersByTimeAsync(100);
 
@@ -245,6 +253,7 @@ test("HEAD and pre-aborted requests do not subscribe; overflow emits a bounded r
 	expect((await request("/events", { method: "HEAD" })).body).toBeNull();
 	await request("/events", { signal: AbortSignal.abort() });
 	expect(mocks.removals).toHaveLength(0);
+	expect(mocks.profiles).not.toHaveBeenCalled();
 	const { reader } = await connect();
 
 	for (let i = 0; i < 10_000; i++) publish(crypto.randomUUID());
@@ -425,4 +434,49 @@ test("a failed direction cancels its sibling before the worker starts another ch
 	expect(peak).toBeLessThanOrEqual(10);
 	expect(active).toBe(0);
 	expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each(["get", "set"] as const)(
+	"viewer deadline bounds a stalled index %s without changing store policy",
+	async (method) => {
+		const pending = Promise.withResolvers<never>();
+		const operation = vi.spyOn(directionalActivityIndex, method).mockImplementation(() => pending.promise);
+
+		try {
+			const response = cursors();
+			await vi.advanceTimersByTimeAsync(10_000);
+			const body = await (await response).json();
+			expect(body.data).toEqual(rows.map((row) => ({ chatId: row.id, cursor: null })));
+			pending.reject(new Error("late index failure"));
+			await vi.advanceTimersByTimeAsync(0);
+		} finally {
+			operation.mockRestore();
+		}
+	},
+);
+
+test("100 unchanged chats use 200 tail requests, no index writes, and two batched ownership queries", async () => {
+	rows = Array.from({ length: 100 }, () => {
+		const id = crypto.randomUUID();
+
+		return { id, storage: newDirectionalLayout(id, a, b) };
+	});
+	const tail = vi.fn(async () => ({ tail: { seqNum: 0 } }));
+	mocks.stream.mockImplementation(() => ({ checkTail: tail }));
+	const chatIds = rows.map((row) => row.id);
+	await cursors(chatIds);
+	tail.mockClear();
+	mocks.chats.mockClear();
+	const write = vi.spyOn(directionalActivityIndex, "set");
+
+	try {
+		const body = await (await cursors(chatIds)).json();
+		expect(body.data).toHaveLength(100);
+		expect(tail).toHaveBeenCalledTimes(200);
+		expect(write).not.toHaveBeenCalled();
+		expect(mocks.chats).toHaveBeenCalledTimes(2);
+		expect(mocks.chats.mock.calls[1][0].columns).toEqual({ id: true });
+	} finally {
+		write.mockRestore();
+	}
 });

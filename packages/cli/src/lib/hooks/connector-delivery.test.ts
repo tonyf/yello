@@ -8,7 +8,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
-import * as currentCli from "@/lib/current-cli";
 import { nativeDeliveryStatus } from "@/lib/delivery/client";
 import { DeliveryFailure } from "@/lib/delivery/errors";
 import type { NativeAdapter } from "@/lib/delivery/offer";
@@ -197,7 +196,7 @@ test("failed initialization retries in the same generation and duplicate binds s
 	expect(f.storage.getNativeAttachment(f.record.contextKey)?.connection.generation).toBe(f.registration.generation);
 });
 
-test("rename and rebind rotate authority and generate commands with the new handle", async () => {
+test("rename and rebind rotate authority and keep commands session scoped", async () => {
 	const f = await fixture();
 	const path = f.record.connection.registration;
 	writeFileSync(path, JSON.stringify(f.registration), { mode: 0o600 });
@@ -230,7 +229,7 @@ test("rename and rebind rotate authority and generate commands with the new hand
 		questionOffered: true,
 	});
 	f.delivery.bind(f.record);
-	await until(() => submissions.some((content) => content.includes(f.record.identity.handle)));
+	await until(() => submissions.some((content) => content.includes("Run yello delivery inspect --chat ")));
 	const originalEpoch = f.delivery.state().diagnostics.epoch;
 
 	let closed = false;
@@ -316,7 +315,7 @@ test("rename and rebind rotate authority and generate commands with the new hand
 	});
 	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
 	expect(f.delivery.state().diagnostics.epoch).toBeGreaterThan(originalEpoch);
-	expect(submissions.join("\n")).toContain(`--as ${f.state.handle} delivery`);
+	expect(submissions.join("\n")).toContain("Run yello delivery inspect --chat ");
 	expect(submissions.join("\n")).not.toContain(f.record.identity.handle);
 });
 
@@ -501,16 +500,9 @@ for (const rotation of ["same_host", "other_context", "changed_assignment", "unc
 	});
 }
 
-test("generated native command ignores inherited manual coordinator credentials", async () => {
+test("generated short native command routes through the configured session", async () => {
 	const f = await fixture();
 
-	const cli = spyOn(currentCli, "currentCliCommand").mockReturnValue(
-		currentCli.currentCliCommand(process.execPath, resolve(import.meta.dir, "../../index.ts")),
-	);
-
-	cleanup.push(() => {
-		cli.mockRestore();
-	});
 	const submissions: string[] = [];
 	f.adapter.submit = async (input) => {
 		submissions.push(input.content);
@@ -562,16 +554,24 @@ test("generated native command ignores inherited manual coordinator credentials"
 		server.stop(true);
 	});
 
-	// Execute the generated command against the CLI entrypoint with stale manual credentials.
-	const child = Bun.spawn(["/bin/sh", "-c", `${command} status`], {
-		env: {
-			...process.env,
-			YELLO_DELIVERY_SOCKET: join(resolve(f.registration.socket, ".."), "missing.sock"),
-			YELLO_DELIVERY_TOKEN: "stale-token",
+	// Resolve the short command to the source entrypoint, as a configured PATH would.
+	expect(command).toBe("yello delivery");
+
+	const child = Bun.spawn(
+		[process.execPath, resolve(import.meta.dir, "../../index.ts"), ...command.split(" ").slice(1), "status"],
+		{
+			env: {
+				...process.env,
+				CODEX_THREAD_ID: f.record.contextKey.slice(6),
+				CLAUDE_CODE_SESSION_ID: "",
+				YELLO_AGENT_SESSION: "",
+				YELLO_DELIVERY_SOCKET: "",
+				YELLO_DELIVERY_TOKEN: "",
+			},
+			stdout: "pipe",
+			stderr: "pipe",
 		},
-		stdout: "pipe",
-		stderr: "pipe",
-	});
+	);
 
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(child.stdout).text(),

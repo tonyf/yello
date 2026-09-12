@@ -7,7 +7,7 @@ export type BindingObservation =
 export function refreshBinding(ports: {
 	owned(): boolean;
 	observe(): BindingObservation;
-	invalidate(error: unknown): void;
+	invalidate(cause: unknown): void;
 	clear(): void;
 	rotate(): void;
 	stop(): void;

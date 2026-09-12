@@ -16,21 +16,28 @@ $ yello profile tony/front-desk`,
 		withAgentRuntime(async (runtime) => {
 			const handle = cleanHandle(flags.handle);
 			const profile = await runtime.api.profile(handle);
+
 			if (!flags.pretty) return printSuccess("profile", profile, runtimeMeta(runtime));
+
 			if ("profile" in profile) {
 				const rows: [string, string][] = [
 					["Name", profile.profile.name],
 					["Handle", `@${profile.profile.username}`],
 					["User ID", profile.profile.userId],
 				];
-				if (typeof profile.profile.bio === "string") rows.push(["Bio", profile.profile.bio]);
+
+				if (profile.profile.bio != null) rows.push(["Bio", profile.profile.bio]);
 				printTable(rows);
 				console.log(`\n${bold("Visible agents")}`);
+
 				if (profile.agents.length === 0) console.log(dim("  none"));
+
 				for (const agent of profile.agents)
 					console.log(terminalSafeText(`  ${agent.name} (${profile.profile.username}/${agent.username})`));
+
 				return;
 			}
+
 			printTable([
 				["Name", profile.agent.name],
 				["Handle", `${profile.owner.username}/${profile.agent.username}`],

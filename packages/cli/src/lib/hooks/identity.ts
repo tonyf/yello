@@ -12,6 +12,7 @@ import type { SessionContext } from "@/lib/session-context";
 export async function startupLease(contextKey: string, signal: AbortSignal) {
 	for (;;) {
 		signal.throwIfAborted();
+
 		try {
 			return acquireLoginLease(`startup:${contextKey}`, "native-startup");
 		} catch (error) {
@@ -20,23 +21,31 @@ export async function startupLease(contextKey: string, signal: AbortSignal) {
 		}
 	}
 }
+
 export function inspectStartup(storage: FileAgentStorage, contextKey: string, serverUrl: string) {
 	const record = storage.getStartup(contextKey);
 	const assignment = storage.getAssignment(contextKey);
+
 	if (assignment?.cleared) return { skipped: true as const };
+
 	if (!record) {
 		if (assignment || storage.hasContextBinding(contextKey)) return { skipped: true as const };
+
 		return { skipped: false as const, record: null };
 	}
+
 	if (record.version !== 1 || record.serverUrl !== serverUrl)
 		throw new CliError(
 			"Restore this thread's original Yello server or explicitly select an identity.",
 			"startup_server_changed",
 		);
+
 	if ((assignment?.revision ?? null) !== (record.assignmentRevision ?? record.expectedRevision))
 		return { skipped: true as const };
+
 	return { skipped: false as const, record };
 }
+
 export async function startIdentity(
 	storage: FileAgentStorage,
 	context: SessionContext,
@@ -46,8 +55,10 @@ export async function startIdentity(
 	cwd = process.cwd(),
 ) {
 	let record = existing;
+
 	if (!record) {
 		const directory = readDirectorySharing(cwd);
+
 		if (!(await getHumanSession(serverUrl)))
 			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
 		const name = `${context.harness} ${context.key.slice(-8)}`;
@@ -72,25 +83,34 @@ export async function startIdentity(
 			},
 		);
 	}
+
 	storage.setStartupConnection(context.key, record.assignmentRevision ?? record.expectedRevision, connection);
+
 	if (record.phase === "reserved") {
 		await provisionAssignedAgent({ session: record.attemptId, serverUrl, emit: false, nonInteractive: true });
 		record = storage.getStartup(context.key);
 	}
+
 	if (!record?.identity)
 		throw new CliError("Inspect the saved provisioning attempt before retrying startup.", "startup_incomplete");
 	await verifyStartupIdentity(storage, record);
+
 	if (!record.assignmentRevision) {
 		storage.assignSession(context.key, record.expectedRevision, record.identity, record.attemptId);
 		record = storage.getStartup(context.key);
 	}
+
 	if (!record?.assignmentRevision)
 		throw new CliError("Select an identity explicitly with yello agent use.", "assignment_changed");
+
 	return { ...record, connection };
 }
+
 export async function verifyStartupIdentity(storage: FileAgentStorage, record: StartupRecord) {
 	const identity = record.identity;
+
 	if (!identity) throw new CliError("Startup has no verified identity.", "startup_incomplete");
+
 	const target = {
 		kind: "named-agent" as const,
 		key: `identity:${identity.handle}`,
@@ -101,11 +121,14 @@ export async function verifyStartupIdentity(storage: FileAgentStorage, record: S
 			username: identity.handle.split("/")[1] ?? "",
 		},
 	};
+
 	const context = { key: record.contextKey, revision: record.assignmentRevision ?? record.expectedRevision };
 	storage.assertSelectionCurrent(target, record.serverUrl, identity, context);
 	const auth = createAgentAuthClient(storage, {}, record.serverUrl);
+
 	try {
 		const profile = await new YelloApi(record.serverUrl, auth, identity.agentId).self();
+
 		if (
 			profile.id !== identity.profileId ||
 			profile.agentAuthId !== identity.agentId ||
@@ -116,6 +139,7 @@ export async function verifyStartupIdentity(storage: FileAgentStorage, record: S
 				"identity_mismatch",
 			);
 		storage.assertSelectionCurrent(target, record.serverUrl, identity, context);
+
 		return profile;
 	} finally {
 		auth.destroy();

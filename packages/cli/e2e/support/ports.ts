@@ -6,6 +6,7 @@ export function allocateLoopbackPort(): number {
 			data() {},
 		},
 	});
+
 	try {
 		return listener.port;
 	} finally {

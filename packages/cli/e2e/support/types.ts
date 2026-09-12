@@ -39,6 +39,7 @@ export type HumanSession = {
 };
 
 export type PendingApproval = Record<string, unknown>;
+
 export type AgentProfile = {
 	id: string;
 	name: string;

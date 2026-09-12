@@ -13,9 +13,11 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 	const runtimeId = String(alice.agentAuthId);
 	const api = new YelloApi(harness.serverOrigin, auth, runtimeId);
 	const sql = new SQL(harness.databaseUrl);
+
 	try {
 		const [grant] =
 			await sql`SELECT expires_at,created_at FROM agent_capability_grant WHERE agent_id=${runtimeId} AND capability='profile:publish' AND status='active' ORDER BY created_at DESC LIMIT 1`;
+
 		expect(grant).toBeDefined();
 		expect(new Date(grant.expires_at).getTime() - new Date(grant.created_at).getTime()).toBeGreaterThan(590000);
 		expect(new Date(grant.expires_at).getTime() - new Date(grant.created_at).getTime()).toBeLessThanOrEqual(601000);
@@ -27,19 +29,23 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 		expect((await api.self()).visibility).toBe("public");
 		await api.unpublishSelf();
 		const updateToken = await auth.signJwt({ agentId: runtimeId, capabilities: ["profile:update"] });
+
 		const rejected = await fetch(`${harness.serverOrigin}/api/agents/self/publication`, {
 			method: "PUT",
 			headers: { authorization: `Bearer ${updateToken.token}` },
 		});
+
 		expect(rejected.status).toBe(403);
 		expect((await api.self()).visibility).toBe("private");
 		await sql`UPDATE agent_capability_grant SET expires_at=now()-interval '1 second' WHERE agent_id=${runtimeId} AND capability='profile:publish'`;
 		const publish = harness.alice.spawn(["agent", "publish"]);
+
 		const event = (await publish.readJsonLine(
 			(value) =>
 				!!value && typeof value === "object" && "type" in value && value.type === "agent.publish.approval_required",
 			30000,
 		)) as { data: { userCode: string; verificationUriComplete: string } };
+
 		const { userCode, verificationUriComplete } = event.data;
 		expect(new URL(verificationUriComplete).pathname).toBe("/device/approve");
 		expect(await harness.aliceHuman.previewAgentApproval(runtimeId, userCode)).toMatchObject({

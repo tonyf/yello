@@ -8,6 +8,7 @@ import { CliError } from "@/lib/json-output";
 import { currentRecoveryCommand } from "@/lib/recovery-command";
 import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
 import type { NativeAttachment } from "./attachment";
+import type { ConnectorBody } from "./connector-binding";
 import type { ConnectorBinding } from "./connector-binding";
 import type { NativeRegistration } from "./registration";
 import { SessionLifecycle } from "./session-lifecycle";
@@ -49,7 +50,12 @@ export class ConnectorDelivery {
 				a.connection?.registration === b.connection?.registration,
 			legacy: (target) => !("kind" in target),
 			validate: () => this.binding.assertCurrent(),
-			prepare: (target, assertCurrent) => this.prepare(target as NativeAttachment, assertCurrent),
+			prepare: (target, assertCurrent) => {
+				if (!("kind" in target))
+					throw new CliError("Legacy startup cannot initialize delivery.", "native_connector_upgrade_required");
+
+				return this.prepare(target, assertCurrent);
+			},
 			start: ({ manager }) => manager.start(),
 			stop: async ({ manager, runtime }) => {
 				try {
@@ -67,8 +73,8 @@ export class ConnectorDelivery {
 	reset() {
 		this.lifecycle.reset();
 	}
-	invalidate(error: unknown) {
-		this.lifecycle.fail(error);
+	invalidate(cause: unknown) {
+		this.lifecycle.fail(cause);
 	}
 	refresh() {
 		const current = this.lifecycle.snapshot();
@@ -182,16 +188,37 @@ export class ConnectorDelivery {
 
 		return current.resource;
 	}
-	async request(action: string, payload: unknown, identity: unknown, signal?: AbortSignal) {
+	async request(
+		action: string,
+		payload: ConnectorBody["payload"],
+		identity: ConnectorBody["identity"],
+		signal?: AbortSignal,
+	) {
 		const { manager, runtime } = this.active();
 		assertDeliveryIdentity(deliveryIdentity(runtime), identity);
 
 		return this.dispatch(manager, action, payload, signal);
 	}
-	async nativeRequest(action: "read" | "ack", payload: unknown) {
-		return this.dispatch(this.active().manager, action, payload);
+	async nativeRequest(action: "read" | "ack", payload: ConnectorBody["payload"]) {
+		const manager = this.active().manager;
+		manager.refreshPreference();
+
+		if (action === "read") {
+			const input = ReadBatchInput.parse(payload);
+
+			return manager.read(input.chat, input.batch, input.receipt);
+		}
+
+		const input = AcknowledgeBatchInput.parse(payload);
+
+		return manager.ack(input.chat, input.batch, input.receipt, input.reply);
 	}
-	private async dispatch(manager: SessionDeliveryManager, action: string, payload: unknown, signal?: AbortSignal) {
+	private async dispatch(
+		manager: SessionDeliveryManager,
+		action: string,
+		payload: ConnectorBody["payload"],
+		signal?: AbortSignal,
+	) {
 		if (action !== "status") manager.refreshPreference();
 
 		if (action === "status") {

@@ -6,11 +6,13 @@ import { fakeCodexServer } from "./fixtures/fake-codex-server";
 
 test("Unix WebSocket transport initializes and sends monotonic request IDs without an extra version field", async () => {
 	const server = fakeCodexServer();
+
 	const rpc = await CodexRpc.connect(
 		server.path,
 		() => {},
 		() => {},
 	);
+
 	try {
 		expect(rpc.serverVersion).toBe("0.153.4");
 		await rpc.request("thread/read", { threadId: "one", includeTurns: false });
@@ -43,12 +45,15 @@ test.each([
 	{ name: "invalid JSON", behavior: { kind: "raw", text: "broken" } },
 ] as const)("RPC rejects $name as a protocol error", async ({ behavior }) => {
 	const server = fakeCodexServer();
+
 	const rpc = await CodexRpc.connect(
 		server.path,
 		() => {},
 		() => {},
 	);
+
 	server.behaviors.set("turn/start", [behavior]);
+
 	try {
 		await expect(
 			rpc.request("turn/start", {
@@ -66,6 +71,7 @@ test.each([
 test("RPC timeout and abort settle pending calls while server requests stay unanswered", async () => {
 	const server = fakeCodexServer();
 	let notifications = 0;
+
 	const rpc = await CodexRpc.connect(
 		server.path,
 		() => {
@@ -74,6 +80,7 @@ test("RPC timeout and abort settle pending calls while server requests stay unan
 		() => {},
 		50,
 	);
+
 	try {
 		server.notify("item/commandExecution/requestApproval", { threadId: "one" }, 400);
 		server.behaviors.set("thread/read", [{ kind: "block" }, { kind: "block" }]);
@@ -95,12 +102,15 @@ test("RPC timeout and abort settle pending calls while server requests stay unan
 
 test("valid method errors retain numeric code and message", async () => {
 	const server = fakeCodexServer();
+
 	const rpc = await CodexRpc.connect(
 		server.path,
 		() => {},
 		() => {},
 	);
+
 	server.behaviors.set("turn/start", [{ kind: "error", code: -32001, message: "overloaded" }]);
+
 	try {
 		await expect(
 			rpc.request("turn/start", {
@@ -117,11 +127,13 @@ test("valid method errors retain numeric code and message", async () => {
 
 test("string-ID server approvals are ignored without breaking the connection", async () => {
 	const server = fakeCodexServer();
+
 	const rpc = await CodexRpc.connect(
 		server.path,
 		() => {},
 		() => {},
 	);
+
 	try {
 		server.notify("item/commandExecution/requestApproval", { threadId: "one" }, "approval-id");
 		expect(await rpc.request("thread/read", { threadId: "one", includeTurns: false })).toHaveProperty(
@@ -136,11 +148,13 @@ test("string-ID server approvals are ignored without breaking the connection", a
 
 test("request deadline bounds RPC and an expired deadline prevents a write", async () => {
 	const server = fakeCodexServer();
+
 	const rpc = await CodexRpc.connect(
 		server.path,
 		() => {},
 		() => {},
 	);
+
 	try {
 		const count = server.requests.length;
 		await expect(
@@ -159,11 +173,13 @@ test("request deadline bounds RPC and an expired deadline prevents a write", asy
 
 test("relative socket paths resolve from the caller directory before aliasing", async () => {
 	const server = fakeCodexServer();
+
 	const rpc = await CodexRpc.connect(
 		relative(process.cwd(), server.path),
 		() => {},
 		() => {},
 	);
+
 	try {
 		expect(rpc.serverVersion).toBe("0.153.4");
 		expect(await rpc.request("thread/read", { threadId: "one", includeTurns: false })).toHaveProperty(

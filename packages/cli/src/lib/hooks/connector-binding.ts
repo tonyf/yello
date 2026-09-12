@@ -1,8 +1,33 @@
+import { z } from "zod";
 import type { FileAgentStorage, StartupRecord } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
-import type { NativeAttachment } from "./attachment";
+import { NativeAttachment } from "./attachment";
 import type { BindingObservation } from "./binding-observation";
+import type { ConnectorDelivery } from "./connector-delivery";
 import { matchesRegistration, type NativeRegistration } from "./registration";
+
+const ConnectorBody = z.object({
+	generation: z.string().optional(),
+	contextKey: z.string().optional(),
+	serverUrl: z.string().optional(),
+	payload: z.json().optional(),
+	identity: z.json().optional(),
+});
+
+export type ConnectorBody = z.infer<typeof ConnectorBody>;
+
+const StartupBinding = z.object({
+	kind: z.never().optional(),
+	version: z.literal(1),
+	contextKey: z.string(),
+	serverUrl: z.string(),
+	attemptId: z.string(),
+	phase: z.enum(["reserved", "provisioned", "selected"]),
+	expectedRevision: z.string().nullable(),
+	identity: NativeAttachment.shape.identity.extend({ profileId: z.string().optional() }).optional(),
+	assignmentRevision: z.string().optional(),
+	connection: NativeAttachment.shape.connection.optional(),
+});
 
 export class ConnectorBinding {
 	private binding?: StartupRecord | NativeAttachment;
@@ -100,8 +125,8 @@ export function connectorHandler(
 		stop(): void;
 		refresh?(): void;
 		bound?(record: StartupRecord | NativeAttachment): void;
-		request?(action: string, payload: unknown, identity: unknown, signal?: AbortSignal): Promise<unknown>;
-		deliveryState?(): unknown;
+		request?: ConnectorDelivery["request"];
+		deliveryState?: ConnectorDelivery["state"];
 	},
 ) {
 	return async (request: Request) => {
@@ -110,13 +135,7 @@ export function connectorHandler(
 
 			if (!authorized(request, registration, native.closed())) return new Response(null, { status: 403 });
 
-			const body = (await request.json()) as {
-				generation?: string;
-				contextKey?: string;
-				serverUrl?: string;
-				payload?: StartupRecord | NativeAttachment;
-				identity?: unknown;
-			};
+			const body = ConnectorBody.parse(await request.json());
 
 			if (!matchesRegistration(body, registration)) return new Response(null, { status: 409 });
 			const action = new URL(request.url).pathname;
@@ -128,9 +147,12 @@ export function connectorHandler(
 			}
 
 			if (action === "/bind" && native.channelEnabled) {
-				binding.bind(body.payload);
+				const candidate = z.union([NativeAttachment, StartupBinding]).safeParse(body.payload);
 
-				if (body.payload) native.bound?.(body.payload);
+				if (!candidate.success)
+					throw new CliError("Native connector binding does not match.", "native_binding_mismatch");
+				binding.bind(candidate.data);
+				native.bound?.(candidate.data);
 			} else if (action.startsWith("/delivery/") && native.request) {
 				binding.assertCurrent();
 
@@ -167,11 +189,11 @@ function authorized(request: Request, registration: NativeRegistration, closed: 
 	);
 }
 
-function connectorError(error: unknown) {
-	if (error instanceof CliError)
+function connectorError(cause: unknown) {
+	if (cause instanceof CliError)
 		return Response.json(
-			{ error: error.code, message: error.message, details: error.details },
-			{ status: error.status ?? 409 },
+			{ error: cause.code, message: cause.message, details: cause.details },
+			{ status: cause.status ?? 409 },
 		);
 
 	return Response.json({ error: "native_request_failed", message: "Native request failed." }, { status: 409 });

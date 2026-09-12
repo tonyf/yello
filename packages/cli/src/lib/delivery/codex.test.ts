@@ -59,11 +59,13 @@ test("attach paginates thread/list for the matching loaded thread and caches rea
 		{ data: [], nextCursor: "1" },
 		{ data: [server.state.thread], nextCursor: null },
 	];
+
 	const adapter = new CodexAdapter(
 		"one",
 		(notify, disconnected) => CodexRpc.connect(server.path, notify, disconnected),
 		() => now,
 	);
+
 	try {
 		expect(await adapter.ready()).toBe(true);
 		expect(await adapter.ready()).toBe(true);
@@ -102,6 +104,7 @@ test.each([
 ] as const)("readiness %s with %j is %s", async (type, activeFlags, expected) => {
 	const server = fakeCodexServer();
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await adapter.attach();
 		server.state.thread.status = { type, activeFlags: [...activeFlags] };
@@ -116,6 +119,7 @@ test.each(["0.153.3", "0.154.0", "unknown", "999.1.0"])("version %s is gated wit
 	const server = fakeCodexServer();
 	server.state.version = `Codex ${version}`;
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_untested_version", disposition: "stop" });
 		expect(server.requests.some((request) => request.method === "turn/start")).toBe(false);
@@ -129,6 +133,7 @@ test("first semantic version in userAgent determines the tested version", async 
 	const server = fakeCodexServer();
 	server.state.version = "prefix-v0.153.5+build (secondary 0.154.0)";
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		expect(await adapter.ready()).toBe(true);
 	} finally {
@@ -151,6 +156,7 @@ test.each([
 	const server = fakeCodexServer();
 	Object.assign(server.state.thread, fields);
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await expect(adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported", disposition: "stop" });
 	} finally {
@@ -163,6 +169,7 @@ test("an unloaded thread fails as codex_thread_unavailable with retry and starts
 	const server = fakeCodexServer();
 	server.state.thread.status = { type: "notLoaded" };
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await expect(adapter.attach()).rejects.toMatchObject({
 			message: "The Codex thread is not loaded.",
@@ -181,6 +188,7 @@ test("an unreadable thread fails as codex_thread_unavailable before any listing"
 	const server = fakeCodexServer();
 	server.state.thread.id = "another";
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_thread_unavailable" });
 		expect(server.requests.filter((request) => request.method === "thread/list")).toHaveLength(0);
@@ -195,6 +203,7 @@ test("a readable subagent thread that the list omits disables push, not attachme
 	Object.assign(server.state.thread, { parentThreadId: "parent" });
 	server.state.pages = [{ data: [], nextCursor: null }];
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await expect(adapter.ready()).rejects.toMatchObject({ code: "delivery_unsupported", disposition: "stop" });
 	} finally {
@@ -210,6 +219,7 @@ test("thread missing at null cursor or page bound fails as codex_thread_unavaila
 			? Array.from({ length: CODEX_THREAD_LIST_LIMIT }, (_, index) => ({ data: [], nextCursor: String(index + 1) }))
 			: [{ data: [], nextCursor: null }];
 		const adapter = CodexAdapter.forSocket("one", server.path);
+
 		try {
 			await expect(adapter.ready()).rejects.toMatchObject({ code: "codex_thread_unavailable" });
 			expect(server.requests.filter((request) => request.method === "thread/list")).toHaveLength(
@@ -231,6 +241,7 @@ test.each([
 	const server = fakeCodexServer();
 	server.behaviors.set("turn/start", [{ kind: "error", code, message }]);
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		expect(await adapter.submit(presentation)).toMatchObject({
 			kind: "rejected",
@@ -251,9 +262,11 @@ test.each([
 ] as const)("unproven outcome %j after write is uncertain", async (behavior) => {
 	const server = fakeCodexServer();
 	server.behaviors.set("turn/start", [behavior]);
+
 	const adapter = new CodexAdapter("one", (notify, disconnected) =>
 		CodexRpc.connect(server.path, notify, disconnected, 50),
 	);
+
 	try {
 		expect(await adapter.submit(presentation)).toMatchObject({
 			kind: "uncertain",
@@ -285,6 +298,7 @@ test.each(["thread/archived", "thread/closed"] as const)(
 		const server = fakeCodexServer();
 		const ended = Promise.withResolvers<string>();
 		const adapter = CodexAdapter.forSocket("one", server.path, (reason) => ended.resolve(reason));
+
 		try {
 			await adapter.ready();
 			server.notify(method, { threadId: "other" });
@@ -304,6 +318,7 @@ test.each(["thread/archived", "thread/closed"] as const)(
 test("cancellation during a readiness read rejects definitively without writing turn/start", async () => {
 	const server = fakeCodexServer();
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await adapter.attach();
 		server.behaviors.set("thread/read", [{ kind: "block" }]);
@@ -322,6 +337,7 @@ test("cancellation during a readiness read rejects definitively without writing 
 test("cancelled turn/start remains uncertain after the request was written", async () => {
 	const server = fakeCodexServer();
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await adapter.attach();
 		server.behaviors.set("turn/start", [{ kind: "block" }]);
@@ -340,6 +356,7 @@ test("cancelled turn/start remains uncertain after the request was written", asy
 test("thread/read overload is retryable before turn/start", async () => {
 	const server = fakeCodexServer();
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await adapter.attach();
 		server.behaviors.set("thread/read", [{ kind: "error", code: -32001, message: "busy" }]);
@@ -357,6 +374,7 @@ test("thread/read overload is retryable before turn/start", async () => {
 test("active status without documented flags is a protocol error", async () => {
 	const server = fakeCodexServer();
 	const adapter = CodexAdapter.forSocket("one", server.path);
+
 	try {
 		await adapter.attach();
 		server.behaviors.set("thread/read", [
@@ -373,10 +391,12 @@ test("idle protocol failure is reported once and cannot implicitly reconnect", a
 	const server = fakeCodexServer();
 	const ended = Promise.withResolvers<void>();
 	const failures: string[] = [];
+
 	const adapter = CodexAdapter.forSocket("one", server.path, undefined, (failure) => {
 		failures.push(failure.code);
 		ended.resolve();
 	});
+
 	try {
 		await adapter.ready();
 		server.notify("thread/status/changed", { threadId: "one", status: { type: "active" } });
@@ -397,13 +417,16 @@ for (const changedVersion of [false, true]) {
 		const server = fakeCodexServer();
 		const disconnected = Promise.withResolvers<void>();
 		const adapter = CodexAdapter.forSocket("one", server.path, undefined, () => disconnected.resolve());
+
 		try {
 			expect(await adapter.ready()).toBe(true);
 			server.disconnect();
 			await disconnected.promise;
+
 			if (changedVersion) server.state.version = "codex-app-server/0.154.0 (darwin)";
 			const result = await adapter.submit(presentation);
 			expect(server.requests.filter(({ method }) => method === "initialize")).toHaveLength(2);
+
 			if (changedVersion) {
 				expect(result).toMatchObject({
 					kind: "rejected",

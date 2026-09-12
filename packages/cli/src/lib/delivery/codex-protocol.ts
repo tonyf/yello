@@ -12,6 +12,7 @@ export const SOURCE_KINDS = [
 	"subAgentOther",
 	"unknown",
 ] as const;
+
 export const SUBAGENT_SOURCES = [
 	"subAgent",
 	"subAgentReview",
@@ -19,7 +20,9 @@ export const SUBAGENT_SOURCES = [
 	"subAgentThreadSpawn",
 	"subAgentOther",
 ] as const;
+
 export const SUBAGENT_REFUSAL = "direct app-server input is not allowed for multi-agent v2 sub-agents";
+
 export const Thread = z.object({
 	id: z.string().min(1),
 	status: z
@@ -31,7 +34,9 @@ export const Thread = z.object({
 	canAcceptDirectInput: z.boolean().nullable().optional(),
 	source: z.union([z.string(), z.object({ subAgent: z.unknown() }).passthrough()]).optional(),
 });
+
 export const RpcError = z.object({ code: z.number().int(), message: z.string(), data: z.unknown().optional() });
+
 export const RpcMessage = z.object({
 	id: z.union([z.number().int(), z.string()]).optional(),
 	method: z.string().optional(),
@@ -39,6 +44,7 @@ export const RpcMessage = z.object({
 	result: z.unknown().optional(),
 	error: RpcError.optional(),
 });
+
 export const Notification = z.discriminatedUnion("method", [
 	z.object({ method: z.literal("thread/archived"), params: z.object({ threadId: z.string() }) }),
 	z.object({ method: z.literal("thread/closed"), params: z.object({ threadId: z.string() }) }),
@@ -47,12 +53,14 @@ export const Notification = z.discriminatedUnion("method", [
 		params: z.object({ threadId: z.string(), status: Thread.shape.status }),
 	}),
 ]);
+
 export const Results = {
 	initialize: z.object({ userAgent: z.string() }),
 	"thread/list": z.object({ data: z.array(Thread), nextCursor: z.string().nullable() }),
 	"thread/read": z.object({ thread: Thread }),
 	"turn/start": z.object({ turn: z.object({ id: z.string().min(1), status: z.string() }) }),
 };
+
 export const Requests = {
 	initialize: z.object({
 		clientInfo: z.object({ name: z.literal("yello"), title: z.literal("Yello"), version: z.string() }),
@@ -72,6 +80,11 @@ export const Requests = {
 		toolOutput: z.object({ name: z.literal("yello_events"), namespace: z.literal("yello"), output: z.string() }),
 	}),
 };
+
 export type Method = keyof typeof Results;
+
+export type Params<M extends Method> = z.input<(typeof Requests)[M]>;
+
 export type Result<M extends Method> = z.infer<(typeof Results)[M]>;
+
 export type Notify = (notification: z.infer<typeof Notification>) => void;

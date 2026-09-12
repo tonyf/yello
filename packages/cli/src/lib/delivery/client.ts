@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { readRegistration } from "@/lib/hooks/registration";
 import { CliError } from "@/lib/json-output";
@@ -5,7 +6,7 @@ import type { AgentRuntime } from "@/lib/runtime";
 import { resolveSessionContext, standaloneSession } from "@/lib/session-context";
 import { deliveryIdentity } from "./identity";
 
-export async function localDeliveryRequest(action: string, payload: unknown, runtime?: AgentRuntime) {
+export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: AgentRuntime) {
 	runtime?.assertCurrent();
 
 	const legacySocket = process.env.YELLO_DELIVERY_SOCKET,
@@ -15,7 +16,7 @@ export async function localDeliveryRequest(action: string, payload: unknown, run
 		token: string,
 		path = action;
 
-	let scope: Record<string, unknown> = {};
+	let scope: Partial<ReturnType<typeof nativeEndpoint>["scope"]> = {};
 
 	if (legacySocket || legacyToken) {
 		if (!legacySocket || !legacyToken)
@@ -40,7 +41,10 @@ export async function localDeliveryRequest(action: string, payload: unknown, run
 	const result = await response.json().catch(() => ({}));
 
 	if (!response.ok) {
-		const error = result as { error?: string; message?: string; details?: unknown };
+		const error = z
+			.object({ error: z.string().optional(), message: z.string().optional(), details: z.json().optional() })
+			.parse(result);
+
 		throw new CliError(
 			error.message ?? "Coordinator request failed.",
 			error.error ?? "delivery_request_failed",
@@ -49,7 +53,7 @@ export async function localDeliveryRequest(action: string, payload: unknown, run
 		);
 	}
 
-	return result;
+	return z.json().parse(result);
 }
 
 function nativeEndpoint(action: string, runtime?: AgentRuntime) {

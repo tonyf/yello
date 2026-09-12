@@ -12,7 +12,9 @@ describe("chat stream parsing", () => {
 			refId: "request-1",
 			createdAt: "2026-01-01T00:00:00.000Z",
 		});
+
 		const encoder = new TextEncoder();
+
 		const body = new ReadableStream<Uint8Array>({
 			start(controller) {
 				controller.enqueue(encoder.encode("event: message\r"));
@@ -23,6 +25,7 @@ describe("chat stream parsing", () => {
 		});
 
 		const events = [];
+
 		for await (const event of parseChatStream(new Response(body), new AbortController().signal)) {
 			events.push(event);
 		}

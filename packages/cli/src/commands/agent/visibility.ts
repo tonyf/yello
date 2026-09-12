@@ -14,13 +14,16 @@ const sharingArgs = {
 	visibility: { type: "string" as const, description: "private, organization, or public" },
 	organization: { type: "string" as const, description: "Organization ID; required for organization visibility" },
 };
+
 function sharing(visibility: string, organizationId: string | undefined) {
 	const parsed = AgentSharing.safeParse({ visibility, organizationId: organizationId ?? null });
+
 	if (!parsed.success)
 		throw new CliError(
 			"Choose private, public, or organization with --organization <organization-id>.",
 			"invalid_arguments",
 		);
+
 	return parsed.data;
 }
 
@@ -32,22 +35,30 @@ export const visibilityCommand = define({
 		if (values.organization && !values.visibility)
 			throw new CliError("Provide --visibility with --organization.", "invalid_arguments");
 		const selected = values.visibility === undefined ? undefined : sharing(values.visibility, values.organization);
+
 		return withAgentRuntime(async (runtime) => {
 			const directory = sharingDirectory(runtime);
+
 			if (!selected) {
 				const organizations = await sharingOrganizations(runtime.serverUrl);
 				const result = { agent: runtime.agent, directory: readDirectorySharing(directory), organizations };
+
 				if (values.pretty) console.log(JSON.stringify(result, null, 2));
 				else printSuccess("agent.visibility", result, runtimeMeta(runtime));
+
 				return;
 			}
-			const agent = await changeAgentSharing(runtime, {
-				visibility: selected.visibility,
-				...(values.organization === undefined ? {} : { organizationId: selected.organizationId }),
-			});
+
+			const update: Parameters<typeof changeAgentSharing>[1] = { visibility: selected.visibility };
+
+			if (values.organization !== undefined) update.organizationId = selected.organizationId;
+			const agent = await changeAgentSharing(runtime, update);
+
 			const directoryDefault = directoryDefaultQuestion(directory, AgentSharing.parse(agent), runtime.serverUrl);
+
 			if (values.pretty) {
 				console.log(`${agent.handle} is ${agent.visibility}.`);
+
 				if (directoryDefault) console.log(`${directoryDefault.question}\nTo save: ${directoryDefault.saveCommand}`);
 			} else printSuccess("agent.visibility", { agent, directoryDefault }, runtimeMeta(runtime));
 		});
@@ -66,10 +77,12 @@ export const defaultsCommand = define({
 		if (values.organization && !values.visibility)
 			throw new CliError("Provide --visibility with --organization.", "invalid_arguments");
 		const directory = values.directory ?? process.cwd();
+
 		const result =
 			values.visibility === undefined
 				? readDirectorySharing(directory)
 				: saveDirectorySharing(directory, sharing(values.visibility, values.organization));
+
 		if (values.pretty) console.log(JSON.stringify(result, null, 2));
 		else printSuccess("agent.defaults", result, { serverUrl: getServerUrl() });
 	},

@@ -8,10 +8,13 @@ import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 
 const cleanup: Array<() => void> = [];
+
 afterEach(() => {
 	while (cleanup.length) cleanup.pop()?.();
 });
+
 const swarmId = "01900000-0000-7000-8000-000000000001";
+
 const profile = (username = "coordinator") => ({
 	id: `profile-${username}`,
 	kind: "ephemeral",
@@ -43,6 +46,7 @@ async function fixture(
 	const requests: Array<{ path: string; method: string; body: unknown; authorization: string | null }> = [];
 	const capabilities = DEFAULT_AGENT_CAPABILITIES;
 	const grants = capabilities.map((capability) => ({ capability, status: "active" as const }));
+
 	const controls = {
 		failWorkerSelf: false,
 		failRevoke: false,
@@ -54,13 +58,17 @@ async function fixture(
 		runtimeStatus: "active",
 		peerDescription: "",
 	};
+
 	const workers = new Map<string, ReturnType<typeof profile>>();
+
 	function swarmResponse(path: string, method: string, body?: { username?: string }) {
 		const swarm = { id: swarmId, name: "checkout-fix", status: "active", visibility: "private" };
+
 		if (path === "/api/swarms")
 			return method === "POST"
 				? Response.json({ swarm, membership: { status: "active" } }, { status: 201 })
 				: Response.json({ data: [{ swarm, membership: { status: "active" } }], pagination: { hasMore: false } });
+
 		if (path === `/api/swarms/${swarmId}`)
 			return Response.json({
 				swarm,
@@ -76,18 +84,23 @@ async function fixture(
 				canManage: true,
 				pagination: { hasMore: false },
 			});
+
 		if (path === `/api/swarms/${swarmId}/members`) {
 			if (options.failEnroll === "all" || body?.username === options.failEnroll)
 				return Response.json({ error: "agent_inactive", message: "Agent runtime is not active" }, { status: 409 });
+
 			return Response.json({ member: { handle: `alice/${body?.username}` }, created: true }, { status: 201 });
 		}
+
 		return Response.json({ error: `Unexpected ${method} ${path}` }, { status: 500 });
 	}
+
 	function workerResponse(path: string, body: Record<string, string>): Response | undefined {
 		switch (path) {
 			case "/api/auth/agent/status":
 				if (controls.pendingStatus-- > 0)
 					return Response.json({ status: "pending", agent_capability_grants: grants });
+
 				return Response.json({ status: controls.runtimeStatus, agent_capability_grants: grants });
 			case "/api/auth/agent/revoke":
 				return Response.json({}, { status: controls.failRevoke ? 500 : 200 });
@@ -95,6 +108,7 @@ async function fixture(
 				if (controls.failRegistration) return Response.json({ error: "temporary" }, { status: 500 });
 				const id = crypto.randomUUID();
 				workers.set(id, { ...profile(body.name), agentAuthId: id });
+
 				return Response.json({
 					agent_id: id,
 					host_id: "host-one",
@@ -104,24 +118,32 @@ async function fixture(
 					agent_capability_grants: grants,
 				});
 			}
+
 			case "/api/agents/ephemeral/bootstrap": {
 				const worker = { ...profile(body.username), agentAuthId: body.agentId };
 				workers.set(body.agentId, worker);
 				controls.unboundWorker = false;
+
 				return Response.json(worker, { status: controls.loseBootstrapResponse ? 500 : 201 });
 			}
 		}
 	}
+
 	function selfResponse(subject: string): Response {
 		const worker = workers.get(subject);
+
 		if (worker && controls.unboundWorker) return Response.json({ error: "unbound" }, { status: 403 });
+
 		if (worker && controls.failCommit) storage.setIdentity(worker.handle, "auth-coordinator", serverUrl);
+
 		if (controls.failWorkerSelf && workers.has(subject))
 			return Response.json({ error: "temporary" }, { status: 500 });
+
 		return options.expiredParent && subject === "auth-coordinator"
 			? Response.json({ error: "expired" }, { status: 401 })
 			: Response.json(workers.get(subject) ?? profile());
 	}
+
 	function authenticationResponse(path: string, subject: string): Response | undefined {
 		switch (path) {
 			case "/api/agents/self":
@@ -151,6 +173,7 @@ async function fixture(
 				return Response.json({ hostId: "host-one", status: "active", default_capabilities: capabilities });
 		}
 	}
+
 	const server = Bun.serve({
 		port: 0,
 		async fetch(request) {
@@ -163,25 +186,33 @@ async function fixture(
 				authorization: request.headers.get("authorization"),
 			});
 			const token = request.headers.get("authorization")?.split(" ")[1];
+
 			const subject = token?.includes(".")
 				? JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub
 				: undefined;
+
 			if (options.delayRegistration && url.pathname === "/api/auth/agent/register") await Bun.sleep(100);
+
 			const authentication =
 				workerResponse(url.pathname, body ?? {}) ?? authenticationResponse(url.pathname, subject);
+
 			if (authentication) return authentication;
+
 			if (url.pathname.startsWith("/api/profiles/alice/"))
 				return Response.json({
 					agent: profile(url.pathname.split("/").at(-1)),
 					owner: { username: "alice", name: "Alice" },
 				});
+
 			return swarmResponse(url.pathname, request.method, body);
 		},
 	});
+
 	cleanup.push(() => server.stop(true));
 	const serverUrl = `http://localhost:${server.port}`;
 	const storage = new FileAgentStorage(join(configDir, "agent-auth-v2/state.json"));
 	const issuer = `${serverUrl}/api/auth`;
+
 	const provider: ProviderConfig = {
 		version: "1",
 		provider_name: "Yello",
@@ -192,6 +223,7 @@ async function fixture(
 		approval_methods: ["device_authorization"],
 		endpoints: { register: "/agent/register", status: "/agent/status", revoke: "/agent/revoke" },
 	};
+
 	await storage.setProviderConfig(issuer, provider);
 	await storage.setAgentConnection("auth-coordinator", {
 		agentId: "auth-coordinator",
@@ -205,12 +237,14 @@ async function fixture(
 	});
 	storage.setSession("default", "auth-coordinator", serverUrl);
 	storage.setIdentity("alice/coordinator", "auth-coordinator", serverUrl, { name: "Coordinator", kind: "ephemeral" });
+
 	if (!options.missingHuman)
 		new FileHumanCredentialStorage(join(configDir, "credentials.json")).set(serverUrl, {
 			accessToken: "human-token",
 			tokenType: "Bearer",
 			expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
 		});
+
 	const run = async (args: string[], session = "") => {
 		const process = Bun.spawn(["bun", "src/index.ts", ...args], {
 			cwd: join(import.meta.dir, "../.."),
@@ -226,13 +260,16 @@ async function fixture(
 			stdout: "pipe",
 			stderr: "pipe",
 		});
+
 		const [stdout, stderr, exitCode] = await Promise.all([
 			new Response(process.stdout).text(),
 			new Response(process.stderr).text(),
 			process.exited,
 		]);
+
 		return { stdout, stderr, exitCode };
 	};
+
 	return { run, requests, storage, configDir, serverUrl, workers, controls };
 }
 
@@ -273,10 +310,12 @@ describe("recoverable swarm creation", () => {
 		expect(assignment.recoveryCommand).toBe(
 			`YELLO_SERVER_URL=${f.serverUrl} YELLO_CONFIG_DIR=${f.configDir} yello --as alice/coordinator swarm add ${swarmId} --agents ${assignment.agent.handle}`,
 		);
+
 		const binding = f.storage.getSession(
 			`explicit:${assignment.session.requiredEnvironment.YELLO_AGENT_SESSION}`,
 			f.serverUrl,
 		);
+
 		expect(binding?.agentId).toBe(assignment.agent.agentAuthId);
 		expect(f.requests.filter((request) => request.path === "/api/auth/agent/register")).toHaveLength(1);
 		expect(f.requests.some((request) => request.path === "/api/agents/ephemeral/bootstrap")).toBe(true);
@@ -338,10 +377,12 @@ test("concurrent worker provisioning serializes host defaults and preserves huma
 	const human = new FileHumanCredentialStorage(join(f.configDir, "credentials.json"));
 	const originalHuman = human.get(f.serverUrl);
 	const originalCoordinator = f.storage.getSession("default", f.serverUrl);
+
 	const results = await Promise.all([
 		f.run(["agent", "create", "--name", "Worker one", "--username", "worker-one"]),
 		f.run(["agent", "create", "--name", "Worker two", "--username", "worker-two"]),
 	]);
+
 	for (const result of results) {
 		expect(result.exitCode, result.stderr).toBe(0);
 		const data = JSON.parse(result.stdout).data;
@@ -349,11 +390,13 @@ test("concurrent worker provisioning serializes host defaults and preserves huma
 			f.storage.getSession(`explicit:${data.session.requiredEnvironment.YELLO_AGENT_SESSION}`, f.serverUrl)?.agentId,
 		).toBe(data.agent.agentAuthId);
 	}
+
 	const stages = f.requests
 		.map(({ path }) => path)
 		.filter((path) =>
 			["/api/auth/host/create", "/api/auth/agent/register", "/api/agents/ephemeral/bootstrap"].includes(path),
 		);
+
 	expect(stages).toEqual(
 		Array(2).fill(["/api/auth/host/create", "/api/auth/agent/register", "/api/agents/ephemeral/bootstrap"]).flat(),
 	);
@@ -376,6 +419,7 @@ test("failed provisioning exposes a session that resumes and returns the same as
 	expect(details.cleanupCommand).toContain(`agent create --resume ${session} --cancel`);
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("registering");
 	f.controls.failWorkerSelf = false;
+
 	for (const alreadyAuthorized of [false, true]) {
 		const resumed = await f.run(["agent", "create", "--resume", session]);
 		expect(resumed.exitCode, resumed.stderr).toBe(0);
@@ -384,6 +428,7 @@ test("failed provisioning exposes a session that resumes and returns the same as
 		expect(data.agent.username).toBe("recover-worker");
 		expect(data.alreadyAuthorized).toBe(alreadyAuthorized);
 	}
+
 	const login = await f.run(["agent", "create", "--resume", session], session);
 	expect(login.exitCode, login.stderr).toBe(0);
 	expect(JSON.parse(login.stdout).data.alreadyAuthorized).toBe(true);
@@ -425,10 +470,12 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	expect(error.message).not.toContain("retry logout");
 	expect(await f.storage.getAgentConnection(details.agentId)).not.toBeNull();
 	f.controls.failRevoke = false;
+
 	for (let i = 0; i < 2; i++) {
 		const cleaned = await f.run(["agent", "create", "--resume", session, "--cancel"], session);
 		expect(cleaned.exitCode, cleaned.stderr).toBe(0);
 	}
+
 	expect(await f.storage.getAgentConnection(details.agentId)).toBeNull();
 	expect(f.storage.getProvisioning(`explicit:${session}`, f.serverUrl)?.phase).toBe("cancelled");
 	const resumed = await f.run(["agent", "create", "--resume", session]);
@@ -501,6 +548,7 @@ test("recovery bootstrap waits for the host lease and pending approval can conti
 	const session = details.session.requiredEnvironment.YELLO_AGENT_SESSION;
 	const key = `explicit:${session}`;
 	const attempt = f.storage.getProvisioning(key, f.serverUrl);
+
 	if (!attempt) throw new Error("Missing attempt");
 	f.storage.setProvisioning(key, f.serverUrl, {
 		...attempt,
@@ -522,21 +570,26 @@ test("recovery bootstrap waits for the host lease and pending approval can conti
 	const previous = process.env.YELLO_CONFIG_DIR;
 	process.env.YELLO_CONFIG_DIR = f.configDir;
 	const release = acquireLoginLease("host-bootstrap", f.serverUrl);
+
 	if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
 	else process.env.YELLO_CONFIG_DIR = previous;
 	const recovery = f.run(["agent", "create", "--resume", session]);
+
 	try {
 		await Bun.sleep(1300);
 		expect(f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap")).toHaveLength(1);
 	} finally {
 		release();
 	}
+
 	const result = await recovery;
 	expect(result.exitCode, result.stderr).toBe(0);
+
 	const lines = result.stdout
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line));
+
 	expect(lines[0].data.session).toBe(session);
 	expect(lines.at(-1).data.agent.agentAuthId).toBe(details.agentId);
 	expect(f.requests.filter(({ path }) => path === "/api/agents/ephemeral/bootstrap")).toHaveLength(2);

@@ -23,7 +23,7 @@ VS Code recommends the extension automatically. Both editors use Oxlint fixes an
 
 The root `.oxlintrc.json` configures Oxlint for all packages. Correctness rules report errors.
 Non-null assertions, accessibility diagnostics, and React Compiler diagnostics report warnings by default.
-In the server and web packages, all configured warning-level rules report errors.
+In the CLI, server, and web packages, all configured warning-level rules report errors.
 Inline exceptions use `oxlint-disable-next-line` with a rule name and a reason.
 
 The root `.oxfmtrc.json` uses tabs, a tab width of 3, a line width of 120, and double quotes.
@@ -49,11 +49,12 @@ The repository's Tailwind class check and docs prose linting remain separate che
 ## Anti-slop rules
 
 All 18 generic [anti-slop rules](https://github.com/dmmulroy/anti-slop) are enabled, along with `oxc/no-accumulating-spread`.
-They report errors in production server and web code and warnings by default in other packages.
+They report errors in production CLI, server, and web code and warnings by default in other packages.
 Package lint commands, commit hooks, and CI enforce the same configuration.
 
-Server and web `.test` and `.spec` files keep correctness and readable-spacing checks.
+CLI, server, and web `.test` and `.spec` files keep correctness and readable-spacing checks.
 They disable complexity, the other anti-slop rules, explicit-any and non-null-assertion restrictions, and accumulating-spread checks.
+The CLI’s `e2e/support` and `src/**/fixtures` directories use the same test exceptions.
 This permits module mocks, fixture casts, and longer test scenarios without per-fixture exceptions.
 The rules cover type assertions and safety comments, broad types, module mocking, runtime type checks, array processing, and readable spacing.
 Review findings before changing behavior. For example, omitting an object property differs from assigning `undefined`.

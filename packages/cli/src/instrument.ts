@@ -13,8 +13,10 @@ Sentry.init({
 			iteratee: (frame) => {
 				if (frame.filename) {
 					frame.filename = sentrySourceFilename(frame.filename);
+
 					if (frame.filename.startsWith("app:///packages/")) frame.in_app = true;
 				}
+
 				return frame;
 			},
 		}),

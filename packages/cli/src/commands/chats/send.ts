@@ -18,15 +18,19 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 	},
 	run: async ({ values: flags, rest }) => {
 		const content = [...(flags.message ?? []), ...rest].join(" ").trim();
+
 		if (!content) {
 			throw new CliError("Provide a message.", "invalid_arguments");
 		}
 
 		const requestId = flags["request-id"] ?? randomUUID();
+
 		if (!z.uuid().safeParse(requestId).success)
 			throw new CliError("--request-id must be a UUID.", "invalid_arguments");
+
 		return withAgentRuntime(async (runtime) => {
 			let result: unknown;
+
 			try {
 				result = await localDeliveryRequest("send", { chat: flags.chat, content, requestId }, runtime);
 			} catch (error) {
@@ -38,12 +42,16 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 					{ requestId, chatId: flags.chat, cause: error instanceof CliError ? error.details : undefined },
 				);
 			}
+
 			if (flags.pretty) {
 				console.log(`Message sent to ${flags.chat}. Request ID: ${requestId}`);
+
 				return;
 			}
+
 			return printSuccess("chats.send", result, runtimeMeta(runtime));
 		});
 	},
 });
+
 export default sendCommand;

@@ -4,21 +4,30 @@ import { pollForHumanToken } from "@/lib/human-auth";
 describe("pollForHumanToken", () => {
 	test("continues through pending and slow-down responses", async () => {
 		const sleeps: number[] = [];
+
 		const responses = [
 			{ error: { error: "authorization_pending" } },
 			{ error: { error: "slow_down" } },
 			{ data: { access_token: "human-token", token_type: "Bearer", expires_in: 3600 } },
 		];
+
 		const requests: unknown[] = [];
+
 		const token = await pollForHumanToken(
 			async (request) => {
 				requests.push(request);
+
 				return responses.shift() ?? {};
 			},
 			"device-code",
 			1,
 			10_000,
-			{ now: () => 0, sleep: async (milliseconds) => sleeps.push(milliseconds) },
+			{
+				now: () => 0,
+				sleep: async (milliseconds) => {
+					sleeps.push(milliseconds);
+				},
+			},
 		);
 
 		expect(token.access_token).toBe("human-token");
@@ -59,9 +68,11 @@ describe("pollForHumanToken", () => {
 
 	test("stops once the device code expires", async () => {
 		let requested = false;
+
 		const expired = pollForHumanToken(
 			async () => {
 				requested = true;
+
 				return {};
 			},
 			"device-code",

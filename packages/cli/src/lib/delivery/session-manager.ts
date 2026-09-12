@@ -1,4 +1,5 @@
 import type { DiscoveryChat } from "@yellobook/server/chat-discovery";
+import { z } from "zod";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import { assertCommandActive, commandBudget, waitForCommand } from "./command-budget";
@@ -31,7 +32,7 @@ export type SessionDeliveryOptions = {
 	preference(): DeliveryPreference;
 	assertCurrent(): void;
 	connectionReady?(): boolean;
-	fatal(error: unknown): void;
+	fatal(cause: unknown): void;
 	readSliceMs?: number;
 	sweepMs?: number;
 	bufferLimit?: number;
@@ -839,16 +840,16 @@ export class SessionDeliveryManager {
 		this.changed(child);
 	}
 
-	private childFailure(child: SessionChild, error: unknown, operation: OperationKind = "initialize") {
+	private childFailure(child: SessionChild, cause: unknown, operation: OperationKind = "initialize") {
 		if (!this.completionCurrent(child)) return;
 
-		const fault = classifyLifecycleFailure(error, operation, this.clock.now());
+		const fault = classifyLifecycleFailure(cause, operation, this.clock.now());
 		this.lastFault = { operation, ...fault };
 
 		if (fault.disposition === "ignore") return;
 
 		if (fault.disposition === "stop") {
-			this.fail(error);
+			this.fail(cause);
 
 			return;
 		}
@@ -860,24 +861,27 @@ export class SessionDeliveryManager {
 			return;
 		}
 
-		const failure = { code: fault.code, retryAt: fault.retryAt, ownerContext: undefined as string | undefined };
+		const failure: ChildFailure = { code: fault.code, retryAt: fault.retryAt, ownerContext: undefined };
 
-		if (error instanceof CliError && error.details && typeof error.details === "object" && "context" in error.details)
-			failure.ownerContext = String(error.details.context);
+		const details = z
+			.object({ context: z.unknown() })
+			.safeParse(cause instanceof CliError ? cause.details : undefined);
+
+		if (details.success && "context" in details.data) failure.ownerContext = String(details.data.context);
 		child.failed(operation, failure);
 		this.changed(child);
 
 		if (fault.disposition === "review") this.applyEligibility(child);
 	}
 
-	private checkFatal(error: unknown) {
-		if (classifyLifecycleFailure(error, "check", this.clock.now()).disposition !== "stop") return false;
-		this.fail(error);
+	private checkFatal(cause: unknown) {
+		if (classifyLifecycleFailure(cause, "check", this.clock.now()).disposition !== "stop") return false;
+		this.fail(cause);
 
 		return true;
 	}
 
-	private fail(error: unknown) {
+	private fail(cause: unknown) {
 		if (this.lifetime.signal.aborted) return;
 		this.lifetime.abort();
 		this.stopWatchingNative();
@@ -885,7 +889,7 @@ export class SessionDeliveryManager {
 		for (const child of this.children.values()) this.retire(child);
 
 		try {
-			this.options.fatal(error);
+			this.options.fatal(cause);
 		} catch {
 			/* Failure reporting must not escape a timer or completion. */
 		}
@@ -1242,15 +1246,15 @@ export class SessionDeliveryManager {
 		child.install(coordinator);
 	}
 
-	private failRecovery(child: SessionChild, error: unknown, drainPending: boolean) {
-		if (classifyLifecycleFailure(error, "initialize", this.clock.now()).disposition === "retire") {
+	private failRecovery(child: SessionChild, cause: unknown, drainPending: boolean) {
+		if (classifyLifecycleFailure(cause, "initialize", this.clock.now()).disposition === "retire") {
 			this.retire(child);
 
 			return;
 		}
 
-		this.checkFatal(error);
-		child.failRecovery({ code: error instanceof CliError ? error.code : "delivery_unavailable" }, drainPending);
+		this.checkFatal(cause);
+		child.failRecovery({ code: cause instanceof CliError ? cause.code : "delivery_unavailable" }, drainPending);
 	}
 
 	status(chatId?: string, offset = 0, limit = 100) {

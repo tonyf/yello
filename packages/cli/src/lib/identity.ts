@@ -11,9 +11,11 @@ export function parseAgentHandle(value: string): AgentHandle {
 	const [owner, username, ...rest] = value.trim().replace(/^@/, "").toLowerCase().split("/");
 	const parsedOwner = Username.safeParse(owner);
 	const parsedUsername = Username.safeParse(username);
+
 	if (rest.length > 0 || !parsedOwner.success || !parsedUsername.success) {
 		throw new CliError("Use an agent handle in the form owner/agent.", "invalid_agent_handle");
 	}
+
 	return {
 		owner: parsedOwner.data,
 		username: parsedUsername.data,
@@ -35,7 +37,9 @@ export type AgentTarget =
 
 export function resolveAgentTarget(explicitSession?: string, useSelection = true): AgentTarget {
 	const selected = useSelection ? selectedAgentHandle() : undefined;
+
 	if (selected) return { kind: "named-agent", selected, key: `identity:${selected.handle}`, source: "identity" };
+
 	return { kind: "agent-session", ...resolveSessionKey(explicitSession ?? standaloneSession()) };
 }
 

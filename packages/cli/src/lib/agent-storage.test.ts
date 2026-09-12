@@ -33,6 +33,7 @@ describe("agent credential storage", () => {
 	test("atomically stores exact per-session bindings with owner-only modes", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-agent-state-"));
 		const file = join(root, "agent-auth-v2", "state.json");
+
 		try {
 			const storage = new FileAgentStorage(file);
 			const connection = await fixtureConnection("agent-a");
@@ -59,6 +60,7 @@ describe("agent credential storage", () => {
 	test("indexes saved credentials by full agent handle", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-agent-identities-"));
 		const file = join(root, "agent-auth-v2", "state.json");
+
 		try {
 			const storage = new FileAgentStorage(file);
 			const connection = await fixtureConnection("agent-a");
@@ -85,6 +87,7 @@ describe("agent credential storage", () => {
 	test("keeps the same harness session independently bound across servers", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-server-sessions-"));
 		const file = join(root, "agent-auth-v2", "state.json");
+
 		try {
 			const storage = new FileAgentStorage(file);
 			storage.setSession("default", "agent-a", "https://a.example");
@@ -111,6 +114,7 @@ describe("agent credential storage", () => {
 	test("keeps the current session until a replacement registration commits", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-registration-transaction-"));
 		const file = join(root, "agent-auth-v2", "state.json");
+
 		try {
 			const storage = new FileAgentStorage(file);
 			const current = await fixtureConnection("agent-current");
@@ -149,6 +153,7 @@ describe("agent credential storage", () => {
 	test("migrates an early v2 harness-only binding without overwriting another server", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-session-migration-"));
 		const file = join(root, "agent-auth-v2", "state.json");
+
 		try {
 			const storage = new FileAgentStorage(file);
 			storage.setSession("default", "agent-a", "https://a.example");
@@ -174,6 +179,7 @@ describe("agent credential storage", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-login-lease-"));
 		const previous = process.env.YELLO_CONFIG_DIR;
 		process.env.YELLO_CONFIG_DIR = root;
+
 		try {
 			const release = acquireLoginLease("session-one", "https://example.test");
 			expect(() => acquireLoginLease("session-one", "https://example.test")).toThrow("already in progress");
@@ -192,6 +198,7 @@ describe("agent credential storage", () => {
 	test("atomically keeps one shared host identity across storage adapters", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-host-identity-"));
 		const file = join(root, "agent-auth-v2", "state.json");
+
 		try {
 			const first = new FileAgentStorage(file);
 			const second = new FileAgentStorage(file);
@@ -208,14 +215,17 @@ describe("credential replacement conflicts", () => {
 	for (const change of ["replace", "logout"] as const)
 		test(`registration cannot overwrite a concurrent ${change}`, async () => {
 			const root = mkdtempSync(join(tmpdir(), "yello-commit-conflict-"));
+
 			try {
 				const storage = new FileAgentStorage(join(root, "state.json"));
 				const server = "https://example.test";
+
 				for (const id of ["old", "candidate", "other"])
 					await storage.setAgentConnection(id, await fixtureConnection(id));
 				storage.setSession("default", "old", server);
 				const expected = storage.getSession("default", server);
 				storage.stageRegistration("default", "candidate", server);
+
 				if (change === "replace") storage.setSession("default", "other", server);
 				else await storage.deleteAgentConnection("old");
 				expect(() => storage.commitRegistration("default", "candidate", server, expected)).toThrow(
@@ -231,12 +241,14 @@ describe("credential replacement conflicts", () => {
 
 	test("a delayed lookup cannot restore a logged-out identity", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-refresh-conflict-"));
+
 		try {
 			const storage = new FileAgentStorage(join(root, "state.json"));
 			const server = "https://example.test";
 			await storage.setAgentConnection("worker", await fixtureConnection("worker"));
 			storage.setSession("default", "worker", server);
 			const expected = storage.getSession("default", server);
+
 			if (!expected) throw new Error("Missing fixture binding");
 			await storage.deleteAgentConnection("worker");
 			expect(() =>
@@ -252,6 +264,7 @@ describe("credential replacement conflicts", () => {
 
 	test("refreshing a renamed profile removes its old handle without changing session assignments", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-handle-refresh-"));
+
 		try {
 			const storage = new FileAgentStorage(join(root, "state.json"));
 			const server = "https://example.test";
@@ -259,6 +272,7 @@ describe("credential replacement conflicts", () => {
 			storage.setIdentity("alice/old-name", "worker", server, { profileId: "profile-worker" });
 			storage.setSession("default", "worker", server);
 			const expected = storage.getSession("default", server);
+
 			if (!expected) throw new Error("Missing fixture binding");
 			storage.refreshIdentity({ kind: "agent-session", key: "default", source: "default" }, server, expected, {
 				handle: "alice/new-name",
@@ -275,10 +289,12 @@ describe("credential replacement conflicts", () => {
 
 test("a delayed registration cannot overwrite an identity committed by another harness", async () => {
 	const root = mkdtempSync(join(tmpdir(), "yello-shared-identity-conflict-"));
+
 	try {
 		const storage = new FileAgentStorage(join(root, "state.json"));
 		const server = "https://example.test";
 		const identity = { handle: "alice/researcher", kind: "persistent" as const, profileId: "profile-researcher" };
+
 		for (const id of ["older", "newer"]) await storage.setAgentConnection(id, await fixtureConnection(id));
 		const expected = storage.getIdentity(identity.handle, server);
 		storage.stageRegistration("codex:first", "older", server);
@@ -291,6 +307,7 @@ test("a delayed registration cannot overwrite an identity committed by another h
 		expect(storage.getSession("codex:first", server)).toBeNull();
 		expect(storage.getRegistration("codex:first", server)?.agentId).toBe("older");
 		const newer = storage.getSession("codex:second", server);
+
 		if (!newer) throw new Error("Missing committed runtime");
 		storage.refreshIdentity({ kind: "agent-session", key: "codex:second", source: "codex" }, server, newer, identity);
 		expect(storage.getIdentity(identity.handle, server)?.agentId).toBe("newer");
@@ -302,23 +319,29 @@ test("a delayed registration cannot overwrite an identity committed by another h
 for (const legacy of [false, true]) {
 	test(`metadata refresh does not invalidate authorization (legacy: ${legacy})`, async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-revision-"));
+
 		try {
 			const storage = new FileAgentStorage(join(root, "state.json"));
 			const server = "https://example.test";
+
 			const target = {
 				kind: "named-agent" as const,
 				selected: { owner: "alice", username: "worker", handle: "alice/worker" },
 				key: "identity:alice/worker",
 				source: "identity" as const,
 			};
+
 			for (const id of ["old", "new"]) await storage.setAgentConnection(id, await fixtureConnection(id));
 			storage.setIdentity("alice/worker", "old", server, { profileId: "profile-worker" });
+
 			if (legacy) {
 				const state = JSON.parse(readFileSync(storage.file, "utf8"));
 				delete state.sessions[sessionBindingKey(target.key, server)].assignmentRevision;
 				writeFileSync(storage.file, JSON.stringify(state));
 			}
+
 			const expected = storage.getIdentity("alice/worker", server);
+
 			if (!expected) throw new Error("Missing binding");
 			storage.stageRegistration(target.key, "new", server);
 			await Bun.sleep(2);
@@ -340,9 +363,11 @@ for (const legacy of [false, true]) {
 
 test("reassigning the same runtime still invalidates an older authorization snapshot", async () => {
 	const root = mkdtempSync(join(tmpdir(), "yello-reassign-"));
+
 	try {
 		const storage = new FileAgentStorage(join(root, "state.json"));
 		const server = "https://example.test";
+
 		for (const id of ["old", "new"]) await storage.setAgentConnection(id, await fixtureConnection(id));
 		storage.setSession("default", "old", server);
 		const expected = storage.getSession("default", server);

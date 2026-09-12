@@ -1,13 +1,17 @@
 import { define } from "gunshi";
+import { z } from "zod";
 import { defineGroup } from "@/commands/group";
 import { localDeliveryRequest } from "@/lib/delivery/client";
 import { configureDelivery } from "@/lib/delivery/preferences";
+
 export { localDeliveryRequest } from "@/lib/delivery/client";
+
 import { runNativeDelivery } from "@/lib/delivery/runner";
 import { printSuccess } from "@/lib/json-output";
 import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const chatArg = { type: "string" as const, required: true as const, description: "Chat ID" };
+
 const inspect = define({
 	name: "inspect",
 	description: "Inspect durable S2 receipts, recent operations, and writer ownership",
@@ -17,6 +21,7 @@ const inspect = define({
 			printSuccess("delivery.inspect", await runtime.api.inspectDelivery(values.chat), runtimeMeta(runtime)),
 		),
 });
+
 const ack = define({
 	name: "ack",
 	description: "Explicitly acknowledge the currently presented batch",
@@ -31,24 +36,37 @@ const ack = define({
 			printSuccess("delivery.ack", await localDeliveryRequest("ack", values, runtime), runtimeMeta(runtime)),
 		),
 });
+
 const status = define({
 	name: "status",
 	description: "Inspect delivery selection, discovery, and per-chat recovery",
 	args: { chat: { type: "string" }, offset: { type: "number", default: 0 } },
 	run: async ({ values }) => {
 		if (process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
-			const { meta, ...data } = (await localDeliveryRequest("status", values)) as {
-				meta?: ReturnType<typeof runtimeMeta>;
-				[key: string]: unknown;
-			};
+			const { meta, ...data } = z
+				.object({
+					meta: z
+						.object({
+							serverUrl: z.string().optional(),
+							agentId: z.string().optional(),
+							handle: z.string().optional(),
+						})
+						.optional(),
+				})
+				.catchall(z.json())
+				.parse(await localDeliveryRequest("status", values));
+
 			printSuccess("delivery.status", data, meta);
+
 			return;
 		}
+
 		return withAgentRuntime(async (runtime) =>
 			printSuccess("delivery.status", await localDeliveryRequest("status", values, runtime), runtimeMeta(runtime)),
 		);
 	},
 });
+
 const read = define({
 	name: "read",
 	description: "Read the complete presented batch",
@@ -58,6 +76,7 @@ const read = define({
 			printSuccess("delivery.read", await localDeliveryRequest("read", values, runtime), runtimeMeta(runtime)),
 		),
 });
+
 const listen = define({
 	name: "listen",
 	description: "Choose incoming delivery for all chats or specific peer handles or profile IDs",
@@ -74,6 +93,7 @@ const listen = define({
 			printSuccess("delivery.listen", await configureDelivery(runtime, "listen", values), runtimeMeta(runtime)),
 		),
 });
+
 const pause = define({
 	name: "pause",
 	description: "Pause incoming delivery while preserving its selection",
@@ -82,6 +102,7 @@ const pause = define({
 			printSuccess("delivery.pause", await configureDelivery(runtime, "pause", {}), runtimeMeta(runtime)),
 		),
 });
+
 const resume = define({
 	name: "resume",
 	description: "Resume the saved incoming delivery selection",
@@ -90,6 +111,7 @@ const resume = define({
 			printSuccess("delivery.resume", await configureDelivery(runtime, "resume", {}), runtimeMeta(runtime)),
 		),
 });
+
 const recover = define({
 	name: "recover",
 	description: "Recover one chat using explicitly reviewed writer state",
@@ -111,6 +133,7 @@ const recover = define({
 			),
 		),
 });
+
 const run = define({
 	name: "run",
 	description: "Run one in-memory native delivery coordinator for a chat",

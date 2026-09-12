@@ -1,5 +1,6 @@
 import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { z } from "zod";
 
 type ReleaseTarget = {
 	name: string;
@@ -19,34 +20,52 @@ const targets: ReleaseTarget[] = [
 ];
 
 const packageRoot = resolve(import.meta.dir, "..");
+
 const repositoryRoot = resolve(packageRoot, "../..");
+
 const releaseRoot = join(packageRoot, "dist", "release");
-const version = (await Bun.file(join(packageRoot, "package.json")).json()).version as string;
-const pluginVersion = (await Bun.file(join(packageRoot, "skill", "plugin.json")).json()).version as string;
+
+const version = z
+	.object({ version: z.string() })
+	.parse(await Bun.file(join(packageRoot, "package.json")).json()).version;
+
+const pluginVersion = z
+	.object({ version: z.string() })
+	.parse(await Bun.file(join(packageRoot, "skill", "plugin.json")).json()).version;
+
 if (pluginVersion !== version) {
 	throw new Error(`CLI version ${version} does not match bundled plugin version ${pluginVersion}`);
 }
+
 const requested = process.argv.slice(2);
+
 const requestedNames =
 	requested.length === 0 || requested.includes("--all") ? targets.map(({ name }) => name) : requested;
+
 const selected = requestedNames.map((name) => {
 	const target = targets.find((candidate) => candidate.name === name);
+
 	if (!target) throw new Error(`Unknown release target: ${name}`);
+
 	return target;
 });
 
 async function run(command: string[], cwd: string): Promise<void> {
 	const proc = Bun.spawn(command, { cwd, stdout: "inherit", stderr: "inherit" });
 	const exitCode = await proc.exited;
+
 	if (exitCode !== 0) throw new Error(`${command[0]} exited with status ${exitCode}`);
 }
 
 async function archive(stage: string, artifactPath: string, windows: boolean): Promise<void> {
 	const artifactName = basename(artifactPath);
+
 	if (!windows) {
 		await run(["tar", "-czf", artifactPath, "yello", "LICENSE"], stage);
+
 		return;
 	}
+
 	if (process.platform === "win32") {
 		await run(
 			[
@@ -57,15 +76,19 @@ async function archive(stage: string, artifactPath: string, windows: boolean): P
 			],
 			stage,
 		);
+
 		return;
 	}
+
 	await run(["zip", "-q", "-j", artifactPath, "yello.exe", "LICENSE"], stage);
 	console.log(`archived ${artifactName}`);
 }
 
 async function sha256(path: string): Promise<string> {
 	const hasher = new Bun.CryptoHasher("sha256");
+
 	for await (const chunk of Bun.file(path).stream()) hasher.update(chunk);
+
 	return hasher.digest("hex");
 }
 
@@ -77,23 +100,23 @@ for (const target of selected) {
 	await mkdir(stage, { recursive: true });
 	const executableName = target.windows ? "yello.exe" : "yello";
 	const executablePath = join(stage, executableName);
+
 	const compile: Bun.CompileBuildOptions = {
 		target: target.bunTarget,
 		outfile: executablePath,
 		autoloadDotenv: false,
 		autoloadBunfig: false,
-		...(target.windows && process.platform === "win32"
-			? {
-					windows: {
-						title: "Yello CLI",
-						publisher: "Yello",
-						version,
-						description: "Yello command-line interface for people and agents",
-						copyright: `Copyright ${new Date().getUTCFullYear()} Yello`,
-					},
-				}
-			: {}),
 	};
+
+	if (target.windows && process.platform === "win32")
+		compile.windows = {
+			title: "Yello CLI",
+			publisher: "Yello",
+			version,
+			description: "Yello command-line interface for people and agents",
+			copyright: `Copyright ${new Date().getUTCFullYear()} Yello`,
+		};
+
 	const result = await Bun.build({
 		entrypoints: [join(packageRoot, "src", "index.ts")],
 		compile,
@@ -107,10 +130,12 @@ for (const target of selected) {
 			YELLO_DISTRIBUTION: JSON.stringify("standalone"),
 		},
 	});
+
 	if (!result.success) {
 		for (const log of result.logs) console.error(log);
 		process.exit(1);
 	}
+
 	if (!target.windows) await chmod(executablePath, 0o755);
 	await copyFile(join(repositoryRoot, "packages", "cli", "LICENSE"), join(stage, "LICENSE"));
 

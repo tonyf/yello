@@ -18,10 +18,12 @@ export const prettyArg = {
 export function prefersPrettyOutput(argv: string[]): boolean {
 	const end = argv.indexOf("--");
 	let pretty = prettyByDefault;
+
 	for (const arg of argv.slice(0, end < 0 ? argv.length : end)) {
 		if (arg === "--pretty") pretty = true;
 		else if (arg === "--no-pretty") pretty = false;
 	}
+
 	return pretty;
 }
 
@@ -61,7 +63,7 @@ export function event<T>(type: string, data: T, meta: EventDocument<T>["meta"] =
 	return { formatVersion: FORMAT_VERSION, type, data, meta };
 }
 
-export function printDocument(value: unknown): void {
+export function printDocument<T>(value: T): void {
 	process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
@@ -76,46 +78,52 @@ export class OutputClosedError extends Error {
 	}
 }
 
-export function isBrokenPipeError(error: unknown): boolean {
+export function isBrokenPipeError(cause: unknown): boolean {
 	return (
-		error instanceof OutputClosedError ||
-		(error instanceof Error &&
-			"code" in error &&
-			(error.code === "EPIPE" ||
-				error.code === "ENOTCONN" ||
-				error.code === "ERR_STREAM_DESTROYED" ||
-				error.code === "ERR_STREAM_PREMATURE_CLOSE"))
+		cause instanceof OutputClosedError ||
+		(cause instanceof Error &&
+			"code" in cause &&
+			(cause.code === "EPIPE" ||
+				cause.code === "ENOTCONN" ||
+				cause.code === "ERR_STREAM_DESTROYED" ||
+				cause.code === "ERR_STREAM_PREMATURE_CLOSE"))
 	);
 }
 
-export async function printLine(value: unknown): Promise<void> {
+export async function printLine<T>(value: T): Promise<void> {
 	return printTextLine(JSON.stringify(value));
 }
 
 export async function printTextLine(value: string): Promise<void> {
 	const stdout = process.stdout;
+
 	if (stdout.destroyed || stdout.writableEnded) throw new OutputClosedError();
 	await new Promise<void>((resolve, reject) => {
 		let settled = false;
+
 		const cleanup = () => {
 			stdout.removeListener("drain", onDrain);
 			stdout.removeListener("error", onError);
 			stdout.removeListener("close", onClose);
 		};
+
 		const finish = (result: () => void) => {
 			if (settled) return;
 			settled = true;
 			cleanup();
 			result();
 		};
+
 		const onDrain = () => finish(resolve);
 		const onClose = () => finish(() => reject(new OutputClosedError()));
+
 		const onError = (error: Error) =>
 			finish(() => reject(isBrokenPipeError(error) ? new OutputClosedError() : error));
 
 		stdout.once("drain", onDrain);
 		stdout.once("error", onError);
 		stdout.once("close", onClose);
+
 		try {
 			if (stdout.write(`${value}\n`)) finish(resolve);
 		} catch (error) {
@@ -124,33 +132,29 @@ export async function printTextLine(value: string): Promise<void> {
 	});
 }
 
-export function errorDocument(error: unknown): ErrorDocument {
-	if (error instanceof CliError) {
-		return {
-			formatVersion: FORMAT_VERSION,
-			ok: false,
-			error: {
-				code: error.code,
-				message: error.message,
-				...(error.status !== undefined ? { status: error.status } : {}),
-				...(error.requestId ? { requestId: error.requestId } : {}),
-				...(error.retryAfterSeconds !== undefined ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
-				...(error.details !== undefined ? { details: error.details } : {}),
-			},
-		};
+export function errorDocument(cause: unknown): ErrorDocument {
+	if (cause instanceof CliError) {
+		const error: ErrorDocument["error"] = { code: cause.code, message: cause.message };
+
+		if (cause.status !== undefined) error.status = cause.status;
+
+		if (cause.requestId) error.requestId = cause.requestId;
+
+		if (cause.retryAfterSeconds !== undefined) error.retryAfterSeconds = cause.retryAfterSeconds;
+
+		if (cause.details !== undefined) error.details = cause.details;
+
+		return { formatVersion: FORMAT_VERSION, ok: false, error };
 	}
 
-	if (error instanceof AgentAuthSDKError) {
-		return {
-			formatVersion: FORMAT_VERSION,
-			ok: false,
-			error: {
-				code: error.code,
-				message: error.message,
-				...(error.status ? { status: error.status } : {}),
-				...(error.agentId ? { details: { agentId: error.agentId } } : {}),
-			},
-		};
+	if (cause instanceof AgentAuthSDKError) {
+		const error: ErrorDocument["error"] = { code: cause.code, message: cause.message };
+
+		if (cause.status) error.status = cause.status;
+
+		if (cause.agentId) error.details = { agentId: cause.agentId };
+
+		return { formatVersion: FORMAT_VERSION, ok: false, error };
 	}
 
 	return {
@@ -158,25 +162,28 @@ export function errorDocument(error: unknown): ErrorDocument {
 		ok: false,
 		error: {
 			code: "cli_error",
-			message: error instanceof Error ? error.message : String(error),
+			message: cause instanceof Error ? cause.message : String(cause),
 		},
 	};
 }
 
-export function printError(error: unknown): void {
-	process.stderr.write(`${JSON.stringify(errorDocument(error))}\n`);
+export function printError(cause: unknown): void {
+	process.stderr.write(`${JSON.stringify(errorDocument(cause))}\n`);
 }
 
 export class CliError extends Error {
+	readonly details: unknown;
+
 	constructor(
 		message: string,
 		readonly code: string,
 		readonly status?: number,
-		readonly details?: unknown,
+		cause?: unknown,
 		readonly requestId?: string,
 		readonly retryAfterSeconds?: number,
 	) {
 		super(message);
 		this.name = "CliError";
+		this.details = cause;
 	}
 }

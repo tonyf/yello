@@ -69,7 +69,9 @@ function requireSavedBinding(
 	target: AgentTarget,
 ): NonNullable<ReturnType<FileAgentStorage["getSession"]>> {
 	const binding = storage.getBinding(target, serverUrl);
+
 	if (binding) return binding;
+
 	if (target.kind === "named-agent") {
 		const selectedAgent = target.selected;
 		const available = storage.listIdentities(serverUrl).map(({ handle }) => handle);
@@ -80,21 +82,26 @@ function requireSavedBinding(
 			{ handle: selectedAgent.handle, available },
 		);
 	}
+
 	if (hasLegacyCredentials()) {
 		throw new CliError(
 			"Legacy Yello credentials are not used by CLI 0.2. Run `yello agent create` to authorize this agent session.",
 			"legacy_credentials",
 		);
 	}
+
 	throw new CliError("Not authorized as an agent. Run `yello agent create`.", "not_authenticated");
 }
 
 function authorizationRecovery(binding: { handle?: string }, target: AgentTarget, assigned: boolean) {
 	const handle = binding.handle ?? (target.kind === "named-agent" ? target.selected.handle : undefined);
+
 	if (!handle) return "Run `yello agent create` and select its returned handle.";
+
 	const selection = assigned
 		? ` Then run \`yello agent use ${handle}\` in the same session to select the renewed credentials.`
 		: "";
+
 	return `Run \`yello agent login ${handle}\` again.${selection} If the server reports that the profile is ephemeral, run \`yello agent create\` and select its returned handle.`;
 }
 
@@ -109,6 +116,7 @@ export async function requireAgentRuntime(
 	const recovery = authorizationRecovery(binding, target, Boolean(context));
 
 	const connection = await storage.getAgentConnection(binding.agentId);
+
 	if (!connection) {
 		storage.deleteBinding(target, serverUrl, binding.agentId);
 		throw new CliError(`Saved agent credentials are unavailable. ${recovery}`, "missing_credentials");
@@ -117,13 +125,16 @@ export async function requireAgentRuntime(
 	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
 	const api = new YelloApi(serverUrl, auth, binding.agentId);
 	let agent: AgentSelf;
+
 	try {
 		agent = await api.self();
 	} catch (error) {
 		auth.destroy();
+
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
 			throw new CliError(`Agent authorization expired or was revoked. ${recovery}`, "auth_expired", error.status);
 		}
+
 		throw error;
 	}
 
@@ -145,7 +156,9 @@ export async function requireAgentRuntime(
 		target.kind === "named-agent"
 			? { ...target, key: `identity:${agent.handle}`, selected: parseAgentHandle(agent.handle) }
 			: target;
+
 	const assertCurrent = () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
+
 	return {
 		serverUrl,
 		auth,
@@ -159,6 +172,7 @@ export async function requireAgentRuntime(
 
 export async function requireNamedAgentRuntime(handle: string): Promise<AgentRuntime> {
 	const selected = parseAgentHandle(handle);
+
 	return requireAgentRuntime(
 		{},
 		{ kind: "named-agent", key: `identity:${selected.handle}`, source: "identity", selected },
@@ -171,8 +185,10 @@ export async function withAgentRuntime<T>(
 	callbacks: AgentAuthCallbacks = {},
 ): Promise<T> {
 	const runtime = await requireAgentRuntime(callbacks);
+
 	try {
 		runtime.assertCurrent();
+
 		return await operation(runtime);
 	} finally {
 		runtime.auth.destroy();
@@ -185,9 +201,11 @@ export function runtimeMeta(runtime: Pick<AgentRuntime, "agent" | "serverUrl">) 
 
 export function cleanHandle(value: string): string {
 	const handle = value.trim().replace(/^@/, "");
+
 	if (!handle || handle.startsWith("/") || handle.endsWith("/") || handle.split("/").length > 2) {
 		throw new CliError("Use @person or owner/agent.", "invalid_handle");
 	}
+
 	return handle;
 }
 
@@ -198,11 +216,15 @@ export function requireAgentHandle(value: string): { owner: string; username: st
 export function openUrl(url: string): void {
 	if (platform() === "darwin") {
 		execFile("open", [url]);
+
 		return;
 	}
+
 	if (platform() === "win32") {
 		execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
+
 		return;
 	}
+
 	execFile("xdg-open", [url]);
 }

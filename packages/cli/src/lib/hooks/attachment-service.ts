@@ -62,20 +62,12 @@ export async function attachSelectedSession(
 				questionOffered: true,
 			});
 
-		return {
+		const attached = {
 			state: result.state === "unbound" ? ("pending" as const) : result.state,
 			handle: runtime.agent.handle,
 			serverUrl: runtime.serverUrl,
 			visibility: runtime.agent.visibility,
 			askDelivery,
-			...(askDelivery
-				? {
-						question: "Receive messages from all current and future chats, specific peers, or not now?",
-						choices: ["All chats", "Specific peers", "Not now"],
-						instructions:
-							"Use the host's native question tool. Apply the choice with delivery listen --all, --peer <handle-or-profile-id> (repeat for multiple peers), or --not-now, including the returned assignment and preference revision flags. If dismissed, leave incoming delivery unconfigured.",
-					}
-				: {}),
 			delivery: {
 				selection: preference.selection,
 				paused: preference.paused,
@@ -83,6 +75,17 @@ export async function attachSelectedSession(
 				assignmentRevision: assignment.revision,
 			},
 		};
+
+		const output: typeof attached & { question?: string; choices?: string[]; instructions?: string } = attached;
+
+		if (askDelivery) {
+			output.question = "Receive messages from all current and future chats, specific peers, or not now?";
+			output.choices = ["All chats", "Specific peers", "Not now"];
+			output.instructions =
+				"Use the host's native question tool. Apply the choice with delivery listen --all, --peer <handle-or-profile-id> (repeat for multiple peers), or --not-now, including the returned assignment and preference revision flags. If dismissed, leave incoming delivery unconfigured.";
+		}
+
+		return output;
 	} finally {
 		runtime.auth.destroy();
 	}
@@ -100,7 +103,9 @@ async function bindSelection(
 		if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
 		runtime.assertCurrent();
 		const refreshed = readRegistration(connection.path);
+
 		if (refreshed.generation === connection.registration.generation) throw error;
+
 		if (
 			refreshed.protocolVersion !== 2 ||
 			refreshed.via !== connection.registration.via ||
@@ -112,6 +117,7 @@ async function bindSelection(
 		runtime.assertCurrent();
 		record.connection.generation = refreshed.generation;
 		storage.setNativeAttachment(record);
+
 		// Identity replacement rotates authority while rejecting the first bind. Retry once
 		// with the verified authority, keeping the same assignment and native endpoint.
 		return registrationRequest(refreshed, "bind", record);

@@ -67,7 +67,7 @@ export async function initializeCoordinator(options: CoordinatorOptions) {
 			assertCurrent();
 
 			try {
-				return await api.checkWriter(chatId, proof, signal);
+				await api.checkWriter(chatId, proof, signal);
 			} catch (error) {
 				if (error instanceof CliError && error.code === "writer_fenced") options.onFenced?.();
 				throw error;

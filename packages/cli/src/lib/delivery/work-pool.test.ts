@@ -87,17 +87,22 @@ test("T16 canceled queued work reports cancellation instead of a successful init
 test("promotion preserves completion identity and serves hints in their arrival order", async () => {
 	const pool = new WorkPool(1),
 		gate = Promise.withResolvers<void>();
+
 	const first = pool.schedule("active", () => gate.promise);
 	const calls: string[] = [];
+
 	const older = pool.schedule("older-sweep", async () => {
 		calls.push("older-sweep");
 	});
+
 	const hinted = pool.schedule("first-hint", async () => {
 		calls.push("first-hint");
 	});
+
 	const ordinary = pool.schedule("ordinary", async () => {
 		calls.push("ordinary");
 	});
+
 	pool.promote("first-hint");
 	pool.promote("older-sweep");
 
@@ -118,6 +123,7 @@ test("promotion preserves completion identity and serves hints in their arrival 
 test("urgent work cannot starve sweep work and canceled urgent work never starts", async () => {
 	const pool = new WorkPool(1),
 		gate = Promise.withResolvers<void>();
+
 	const pending = [pool.schedule("active", () => gate.promise)];
 	const calls: string[] = [];
 
@@ -138,6 +144,7 @@ test("urgent work cannot starve sweep work and canceled urgent work never starts
 				true,
 			),
 		);
+
 	const canceled = pool.schedule(
 		"canceled",
 		async () => {
@@ -145,6 +152,7 @@ test("urgent work cannot starve sweep work and canceled urgent work never starts
 		},
 		true,
 	);
+
 	pool.cancel("canceled");
 	expect(await canceled).toEqual({ kind: "cancelled-before-start" });
 	gate.resolve();

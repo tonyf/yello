@@ -12,10 +12,12 @@ export default define({
 	},
 	run: async ({ values }) => {
 		const result = await selectSession(values.handle, values.session);
+
 		if (values.pretty) {
 			console.log(
 				`Selected ${result.assignment.handle} for ${result.context.key} at ${result.assignment.serverUrl}.`,
 			);
+
 			if (result.delivery) console.log(JSON.stringify(result.delivery, null, 2));
 		} else printSuccess("agent.use", result);
 	},

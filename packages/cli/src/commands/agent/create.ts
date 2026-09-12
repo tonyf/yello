@@ -1,4 +1,5 @@
 import { define } from "gunshi";
+import { z } from "zod";
 import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { cancelProvisioning, provisionAssignedAgent } from "@/lib/assigned-agent";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
@@ -11,8 +12,10 @@ export { type AssignedAgentResult, provisionAssignedAgent as createAssignedAgent
 /** Check the existing bootstrap authorization before creating a swarm. */
 export async function preflightAssignedAgent(runtime: AgentRuntime): Promise<void> {
 	const session = await getHumanSession(runtime.serverUrl);
+
 	if (!session)
 		throw new CliError("Run yello login before creating worker identities.", "frictionless_agent_required");
+
 	if (session.user.id !== runtime.agent.userId)
 		throw new CliError("The human login must own the coordinator's identity.", "not_owned");
 }
@@ -21,6 +24,7 @@ async function cancelAttempt(attemptId: string) {
 	const key = resolveSessionKey(attemptId).key;
 	const serverUrl = getServerUrl();
 	const release = acquireLoginLease(key, serverUrl);
+
 	try {
 		return await cancelProvisioning(new FileAgentStorage(), serverUrl, key);
 	} catch (error) {
@@ -30,7 +34,7 @@ async function cancelAttempt(attemptId: string) {
 			`Remote cleanup could not be confirmed. The attempt and credentials are preserved. Retry with: ${retry}`,
 			error.code,
 			error.status,
-			{ ...(error.details as object), attemptId, recoveryCommand: retry },
+			{ ...z.record(z.string(), z.json()).safeParse(error.details).data, attemptId, recoveryCommand: retry },
 		);
 	} finally {
 		release();
@@ -52,6 +56,7 @@ $ yello agent create --name "Coordinator" --username coordinator`,
 	run: async ({ values }) => {
 		if (values.resume && (values.name !== undefined || values.username !== undefined))
 			throw new CliError("A resumed attempt cannot change its name or username.", "invalid_arguments");
+
 		if (
 			values.resume &&
 			!new FileAgentStorage().getProvisioning(resolveSessionKey(values.resume).key, getServerUrl())
@@ -60,13 +65,17 @@ $ yello agent create --name "Coordinator" --username coordinator`,
 				"Provisioning attempt not found. Use the attempt ID returned by agent create.",
 				"unknown_provisioning_session",
 			);
+
 		if (values.cancel) {
 			if (!values.resume) throw new CliError("--cancel requires --resume <attempt-id>.", "invalid_arguments");
 			const result = await cancelAttempt(values.resume);
+
 			if (values.pretty) console.log("Provisioning attempt cancelled.");
 			else printSuccess("agent.create.cancel", result);
+
 			return;
 		}
+
 		await provisionAssignedAgent({ ...values, session: values.resume });
 	},
 });

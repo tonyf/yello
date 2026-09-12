@@ -9,15 +9,17 @@ import { resolveSessionContext, standaloneSession } from "./session-context";
 
 export async function sharingOrganizations(serverUrl: string) {
 	if (!new FileHumanCredentialStorage().get(serverUrl)) return [];
+
 	return z
 		.array(z.object({ id: z.uuid(), name: z.string() }))
-		.parse(await humanRequest(serverUrl, "/api/auth/organization/list"));
+		.parse(await (await humanRequest(serverUrl, "/api/auth/organization/list")).json());
 }
 
 export function sharingDirectory(runtime: AgentRuntime): string {
 	try {
 		const context = resolveSessionContext(standaloneSession());
 		const startup = new FileAgentStorage().getStartup(context.key);
+
 		if (
 			startup?.identity?.profileId === runtime.agent.id &&
 			startup.serverUrl === runtime.serverUrl &&
@@ -27,19 +29,24 @@ export function sharingDirectory(runtime: AgentRuntime): string {
 	} catch {
 		/* Commands outside native startup use their current directory. */
 	}
+
 	return process.cwd();
 }
 
 export function directoryDefaultQuestion(directory: string, sharing: AgentSharing, serverUrl: string) {
 	try {
 		const existing = readDirectorySharing(directory).sharing;
+
 		if (existing?.visibility === sharing.visibility && existing.organizationId === sharing.organizationId)
 			return null;
 	} catch {
 		/* Keep a successful permission change successful; saving reports config errors separately. */
 	}
+
 	const args = ["agent", "defaults", "--directory", directory, "--visibility", sharing.visibility];
+
 	if (sharing.organizationId) args.push("--organization", sharing.organizationId);
+
 	return {
 		question: `Use ${sharing.visibility} visibility by default for all new chats started in ${JSON.stringify(directory)}?`,
 		options: ["Yes, save for this folder", "No, only this chat"],
@@ -60,5 +67,6 @@ export async function changeAgentSharing(
 	runtime.assertCurrent();
 	await humanRequest(runtime.serverUrl, `/api/agents/${runtime.agent.id}`, "PATCH", sharing);
 	runtime.assertCurrent();
+
 	return runtime.api.self();
 }

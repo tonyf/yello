@@ -83,21 +83,7 @@
 			}
 		},
 		{
-			"files": ["packages/cli/**"],
-			"rules": {
-				"complexity/complexity": [
-					"error",
-					{
-						"cognitive": 15,
-						"cyclomatic": 20,
-						"minLines": 0,
-						"enableExtraction": false
-					}
-				]
-			}
-		},
-		{
-			"files": ["packages/server/**", "packages/web/**"],
+			"files": ["packages/server/**", "packages/web/**", "packages/cli/**"],
 			"rules": {
 				"typescript/no-explicit-any": "error",
 				"typescript/no-non-null-assertion": "error",
@@ -148,7 +134,11 @@
 				"packages/server/**/*.test.{ts,tsx,js,jsx}",
 				"packages/server/**/*.spec.{ts,tsx,js,jsx}",
 				"packages/web/**/*.test.{ts,tsx,js,jsx}",
-				"packages/web/**/*.spec.{ts,tsx,js,jsx}"
+				"packages/web/**/*.spec.{ts,tsx,js,jsx}",
+				"packages/cli/**/*.test.{ts,tsx,js,jsx}",
+				"packages/cli/**/*.spec.{ts,tsx,js,jsx}",
+				"packages/cli/e2e/support/**",
+				"packages/cli/src/**/fixtures/**"
 			],
 			"rules": {
 				"typescript/no-explicit-any": "off",

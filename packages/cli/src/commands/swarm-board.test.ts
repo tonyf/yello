@@ -1,4 +1,6 @@
 import { expect, mock, spyOn, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { resolve } from "node:path";
 import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import "./swarm";
@@ -140,7 +142,7 @@ for (const mode of ["fetch", "output", "cancel"] as const)
 		}
 	});
 
-test("cancellation releases blocked output and pending stream, without acknowledging", async () => {
+test("cancellation unwinds a pending output promise without acknowledging", async () => {
 	const { api, runtime } = fixture();
 	const blocked = Promise.withResolvers<void>();
 	const spy = spyOn(process.stdout, "write").mockImplementation(() => {
@@ -300,3 +302,68 @@ test("a new event wakes a caught-up follower and acknowledges its new batch", as
 		spy.mockRestore();
 	}
 });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+	for (const markdown of [false, true])
+		test(`follow exits with an unread stdout pipe on ${signal} (Markdown: ${markdown})`, async () => {
+			const code = `
+import { spyOn } from "bun:test";
+import ${JSON.stringify(resolve(import.meta.dir, "swarm.ts"))};
+import { swarmBoardCommands } from ${JSON.stringify(resolve(import.meta.dir, "swarm-board.ts"))};
+import * as runtimeModule from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime.ts"))};
+const runtime = { agent: { id: "agent" }, api: {
+ swarm: async () => ({ swarm: { id: "swarm" } }),
+ swarmNotifications: async () => ({ notifications: Array.from({length: 100}, (_, i) => ({id: String(i), postId: String(i)})), hasMore: false }),
+ swarmPost: async (_, id) => ({post: {id, author: "test", createdAt: "today", body: "x".repeat(20000)}}),
+ readSwarmNotifications: async () => { process.stderr.write("ACK\\n"); },
+}};
+spyOn(runtimeModule, "withAgentRuntime").mockImplementation(async (operation) => {
+ try { return await operation(runtime); }
+ finally { process.stderr.write("released\\n"); }
+});
+let writing = false;
+const write = process.stdout.write.bind(process.stdout);
+process.stdout.write = (chunk, callback) => {
+ writing = true;
+ return write(chunk, (error) => { writing = false; callback(error); });
+};
+const stalled = setInterval(() => {
+ if (writing) {
+  clearInterval(stalled);
+  process.stderr.write("blocked\\n");
+ }
+}, 50);
+const command = swarmBoardCommands.find((command) => command.name === "follow");
+await command.run({ values: { swarm: "30000000-0000-4000-8000-000000000001", markdown: ${markdown} } });
+`;
+			const child = spawn(process.execPath, ["--no-env-file", "--eval", code], {
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			const blocked = Promise.withResolvers<void>();
+			let stderr = "";
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr += chunk.toString();
+				if (stderr.includes("blocked")) blocked.resolve();
+			});
+			const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+			const deadline = setTimeout(() => child.kill("SIGKILL"), 2000);
+			try {
+				// Leave stdout unread: only the operating system pipe can accept output.
+				await Promise.race([
+					blocked.promise,
+					exited.then(() => {
+						throw new Error(`Exited before blocking: ${stderr}`);
+					}),
+				]);
+				child.kill(signal);
+				expect(await exited).toBe(0);
+				expect(stderr).toContain("released");
+				expect(stderr).not.toContain("ACK");
+			} finally {
+				clearTimeout(deadline);
+				if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+				await exited;
+				child.stdout.destroy();
+				child.stderr.destroy();
+			}
+		}, 10_000);

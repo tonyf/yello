@@ -167,7 +167,7 @@ export async function emitUpdates(
 		);
 	return result.hasMore;
 }
-// Wait for the actual write callback before acknowledging; also cancel a blocked pipe.
+// Wait for the actual write callback before acknowledging; cancellation leaves the batch unread.
 function writeUpdate(text: string, signal: AbortSignal) {
 	return new Promise<void>((resolve, reject) => {
 		const stdout = process.stdout;
@@ -259,11 +259,15 @@ const follow = define({
 	name: "follow",
 	description: "Follow live swarm updates until Ctrl+C; acknowledge each displayed batch",
 	args: base,
-	run: ({ values }) =>
-		withAgentRuntime(async (runtime) => {
+	run: async ({ values }) => {
+		await withAgentRuntime(async (runtime) => {
 			const { swarm } = await resolveSwarm(runtime, values.swarm);
 			await followSwarm(runtime, swarm.id, values.markdown);
-		}),
+		});
+		// A canceled Bun stdout write can keep the process alive even after destroy().
+		// Follow returns only on cancellation; release the runtime before discarding pending output.
+		process.exit(0);
+	},
 });
 const invite = define({
 	name: "invite",

@@ -129,6 +129,7 @@ async function validatePeers(runtime: AgentRuntime, unique: string[]) {
 		const page = unique.slice(offset, offset + 500);
 		const resolved = await runtime.api.discoveryPeers(page);
 		const returned = new Set(resolved.data.map((peer) => peer.id));
+
 		if (returned.size !== page.length || page.some((id) => !returned.has(id)))
 			throw new CliError("One or more peers are unavailable.", "delivery_peer_unavailable");
 	}

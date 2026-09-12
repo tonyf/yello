@@ -8,14 +8,18 @@ import { CliError } from "./json-output";
 import { acquireProcessLease } from "./process-lease";
 
 const cleanups: Array<() => void | Promise<void>> = [];
+
 afterEach(async () => {
 	while (cleanups.length) await cleanups.pop()?.();
 });
+
 function fixture() {
 	const root = mkdtempSync(join(tmpdir(), "yello-process-lease-"));
 	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
 	return root;
 }
+
 const busy = () => new CliError("busy", "busy");
 
 test("a live owner cannot expire by age and an old release cannot remove a replacement", () => {
@@ -44,10 +48,12 @@ test("SIGKILL leaves recoverable startup, provisioning, and both installer lease
 	const root = fixture();
 	const home = join(root, "claude");
 	mkdirSync(home);
+
 	const previous = {
 		YELLO_CONFIG_DIR: process.env.YELLO_CONFIG_DIR,
 		CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
 	};
+
 	process.env.YELLO_CONFIG_DIR = root;
 	process.env.CLAUDE_CONFIG_DIR = home;
 	cleanups.push(() => {
@@ -59,6 +65,7 @@ test("SIGKILL leaves recoverable startup, provisioning, and both installer lease
 	const leaseModule = resolve(import.meta.dir, "process-lease.ts");
 	const storageModule = resolve(import.meta.dir, "agent-storage.ts");
 	const errorModule = resolve(import.meta.dir, "json-output.ts");
+
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -76,6 +83,7 @@ console.log("ready"); setInterval(() => {}, 1000);
 		],
 		{ env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
 	);
+
 	cleanups.push(async () => {
 		child.kill();
 		await child.exited;

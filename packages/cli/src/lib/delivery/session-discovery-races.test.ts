@@ -369,6 +369,7 @@ test.each(["inspect", "claim", "recover-inspect", "recover-claim"] as const)(
 	"A11 typed access loss at %s retires only that child",
 	async (boundary) => {
 		const f = fixture();
+
 		const affected = f.add("held input"),
 			healthy = f.add("healthy input");
 
@@ -405,6 +406,7 @@ test.each(["inspect", "claim", "recover-inspect", "recover-claim"] as const)(
 test.each(["inspect", "claim"] as const)("A11 an arbitrary 404 at %s is retained for review", async (boundary) => {
 	const f = fixture();
 	const chat = f.add();
+
 	const fail = async () => {
 		throw new CliError("Endpoint missing", "endpoint_missing", 404);
 	};

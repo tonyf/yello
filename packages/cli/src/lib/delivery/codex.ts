@@ -23,6 +23,7 @@ type Connect = (
 	disconnected: (failure: DeliveryFailure) => void,
 	options: NativeCallOptions,
 ) => Promise<CodexConnection>;
+
 export type TurnStartOutcome =
 	| { kind: "success"; turnId: string }
 	| { kind: "error"; error: unknown }
@@ -35,34 +36,46 @@ export function classifyTurnStart(outcome: TurnStartOutcome): PresentationResult
 	// A preflight failure proves no turn/start write occurred.
 	if (outcome.kind === "not_written") return { kind: "rejected", failure: outcome.failure };
 	const { error } = outcome;
+
 	if (error instanceof CodexRpcError) {
 		if (error.rpcCode === -32001)
 			return { kind: "rejected", failure: new DeliveryFailure(error.message, "-32001", "retry") };
+
 		if (error.rpcCode === -32600 && error.message === SUBAGENT_REFUSAL)
 			return { kind: "rejected", failure: new DeliveryFailure(error.message, "delivery_unsupported", "stop") };
+
 		if (CODEX_REJECTION_CODES.some((code) => code === error.rpcCode))
 			return { kind: "rejected", failure: new DeliveryFailure(error.message, "codex_rejected", "stop") };
 	}
+
 	// No write is also definitive. The same transport error after send is uncertain.
 	if (error instanceof CodexTransportError && !error.written) return { kind: "rejected", failure: error };
+
 	return { kind: "uncertain" };
 }
 
 function compareVersions(actual: string, required: string) {
 	const left = actual.split(".").map(Number);
 	const right = required.split(".").map(Number);
+
 	for (let part = 0; part < left.length; part++) {
 		const difference = (left[part] ?? 0) - (right[part] ?? 0);
+
 		if (difference !== 0) return difference;
 	}
+
 	return 0;
 }
+
 function assertCodexDestination(thread: z.infer<typeof Thread>) {
 	const { canAcceptDirectInput, parentThreadId, source } = thread;
+
 	const subagent =
+		// oxlint-disable-next-line anti-slop/no-runtime-typeof -- Thread already parses this protocol union; its string arm has no discriminator property.
 		typeof source === "string"
 			? SUBAGENT_SOURCES.some((kind) => kind === source)
 			: source !== undefined && "subAgent" in source;
+
 	if (canAcceptDirectInput === false || parentThreadId != null || subagent)
 		throw new DeliveryFailure(
 			"This Codex thread cannot receive direct native input.",
@@ -124,6 +137,7 @@ export class CodexAdapter implements NativeAdapter {
 	private notify: Notify = (notification) => {
 		if (notification.params.threadId !== this.threadId) return;
 		this.invalidateReadiness();
+
 		if (notification.method === "thread/archived" || notification.method === "thread/closed") {
 			this.ended = notification.method;
 			this.onEnded(notification.method);
@@ -148,6 +162,7 @@ export class CodexAdapter implements NativeAdapter {
 			...options,
 			signal: AbortSignal.any([this.lifetime.signal, ...[options.signal].filter((value) => value !== undefined)]),
 		});
+
 		try {
 			return await this.connecting;
 		} finally {
@@ -163,18 +178,22 @@ export class CodexAdapter implements NativeAdapter {
 
 				this.connection = undefined;
 				this.invalidateReadiness();
+
 				if (failure.disposition !== "retry") this.lifetime.abort(failure);
 				this.onDisconnected(failure);
 			},
 			options,
 		);
 		this.connection = rpc;
+
 		try {
 			const version = rpc.serverVersion;
+
 			const tested =
 				version !== undefined &&
 				CODEX_TESTED_VERSIONS.some((range) => {
 					const [minimum, maximum] = range.split(" ");
+
 					return (
 						minimum !== undefined &&
 						maximum !== undefined &&
@@ -182,21 +201,24 @@ export class CodexAdapter implements NativeAdapter {
 						compareVersions(version, maximum.slice(1)) < 0
 					);
 				});
+
 			if (!tested)
 				throw new DeliveryFailure(
 					"This Codex version has not passed the native delivery gate.",
 					"codex_untested_version",
 					"stop",
 				);
+
 			// Spawned subagent threads are readable but never listed, so the destination check reads first.
 			const read = await rpc
 				.request("thread/read", { threadId: this.threadId, includeTurns: false }, options)
-				.catch((error: unknown) => {
+				.catch((cause: unknown) => {
 					// Overload is already a retryable failure by the time it leaves the transport.
-					if (error instanceof CodexRpcError)
+					if (cause instanceof CodexRpcError)
 						throw new DeliveryFailure("The Codex thread cannot be read.", "codex_thread_unavailable", "stop");
-					throw error;
+					throw cause;
 				});
+
 			if (read.thread.id !== this.threadId)
 				throw new DeliveryFailure("Codex read a different thread.", "codex_protocol_error", "stop");
 			assertCodexDestination(read.thread);
@@ -207,27 +229,33 @@ export class CodexAdapter implements NativeAdapter {
 
 			let found = false;
 			let cursor: string | null = null;
+
 			for (let page = 0; page < CODEX_THREAD_LIST_LIMIT; page++) {
 				const result: Result<"thread/list"> = await rpc.request(
 					"thread/list",
 					{
 						archived: false,
-						sourceKinds: SOURCE_KINDS,
+						sourceKinds: [...SOURCE_KINDS],
 						limit: CODEX_THREAD_LIST_LIMIT,
 						cursor,
 					},
 					options,
 				);
+
 				const thread = result.data.find((candidate) => candidate.id === this.threadId);
+
 				if (thread) {
 					assertCodexDestination(thread);
 					found = true;
 					break;
 				}
+
 				if (result.nextCursor === null) break;
 				cursor = result.nextCursor;
 			}
+
 			if (!found) throw new CodexThreadNotListed();
+
 			return rpc;
 		} catch (error) {
 			// A rejected discovery must never leave a closed connection reusable by attach().
@@ -238,12 +266,15 @@ export class CodexAdapter implements NativeAdapter {
 	}
 	async ready(maxAgeMs = READINESS_MAX_AGE_MS, options: NativeCallOptions = {}) {
 		const rpc = await this.attach(options);
+
 		if (this.readiness && this.now() - this.readiness.at < maxAgeMs) return this.readiness.ready;
 		const revision = this.readinessRevision;
 		const { thread } = await rpc.request("thread/read", { threadId: this.threadId, includeTurns: false }, options);
+
 		if (thread.id !== this.threadId)
 			throw new DeliveryFailure("Codex read a different thread.", "codex_protocol_error", "stop");
 		assertCodexDestination(thread);
+
 		const ready =
 			thread.status.type === "idle" ||
 			(thread.status.type === "active" &&
@@ -252,11 +283,13 @@ export class CodexAdapter implements NativeAdapter {
 				!thread.status.activeFlags?.includes("waitingOnApproval"));
 
 		if (revision === this.readinessRevision) this.readiness = { at: this.now(), ready };
+
 		return ready;
 	}
 	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {
 		const { content } = presentation;
 		let rpc: CodexConnection;
+
 		try {
 			// Readiness is refreshed after reservation because approval state can change between ticks.
 			if (!(await this.ready(0, options)))
@@ -275,8 +308,10 @@ export class CodexAdapter implements NativeAdapter {
 						: new DeliveryFailure("Codex readiness failed.", "internal_error", "stop"),
 			});
 		}
+
 		await options.beforeWrite?.();
 		options.signal?.throwIfAborted();
+
 		try {
 			const { turn } = await rpc.request(
 				"turn/start",
@@ -287,6 +322,7 @@ export class CodexAdapter implements NativeAdapter {
 				},
 				options,
 			);
+
 			return classifyTurnStart({ kind: "success", turnId: turn.id });
 		} catch (error) {
 			return classifyTurnStart({ kind: "error", error });

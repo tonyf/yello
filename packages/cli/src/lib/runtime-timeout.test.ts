@@ -4,10 +4,13 @@ import { withAgentAuthRequestTimeout } from "@/lib/runtime";
 function abortAwareFetch(signals: AbortSignal[]): typeof globalThis.fetch {
 	return ((_input: RequestInfo | URL, init?: RequestInit) => {
 		const signal = init?.signal;
+
 		if (!signal) return Promise.reject(new Error("missing signal"));
 		signals.push(signal);
+
 		return new Promise<Response>((_resolve, reject) => {
 			const rejectForAbort = () => reject(signal.reason);
+
 			if (signal.aborted) rejectForAbort();
 			else signal.addEventListener("abort", rejectForAbort, { once: true });
 		});
@@ -20,6 +23,7 @@ describe("Agent Auth request timeout", () => {
 		const fetchWithTimeout = withAgentAuthRequestTimeout(abortAwareFetch(observed), 1_000);
 		const requestController = new AbortController();
 		const initController = new AbortController();
+
 		const pending = fetchWithTimeout(new Request("https://example.test", { signal: requestController.signal }), {
 			signal: initController.signal,
 		});
@@ -29,10 +33,12 @@ describe("Agent Auth request timeout", () => {
 
 		const secondRequestController = new AbortController();
 		const secondInitController = new AbortController();
+
 		const secondPending = fetchWithTimeout(
 			new Request("https://example.test", { signal: secondRequestController.signal }),
 			{ signal: secondInitController.signal },
 		);
+
 		secondInitController.abort(new Error("init cancelled"));
 		await expect(secondPending).rejects.toThrow("init cancelled");
 

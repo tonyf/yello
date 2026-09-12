@@ -6,6 +6,7 @@ export async function prepareCodexStartup(adapter: CodexAdapter, failed: () => v
 	const lifetime = new AbortController();
 	const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)]);
 	let ready = false;
+
 	const attach = async () => {
 		try {
 			await adapter.attach({ signal });
@@ -15,16 +16,20 @@ export async function prepareCodexStartup(adapter: CodexAdapter, failed: () => v
 			if (!(error instanceof CodexThreadNotListed)) throw error;
 		}
 	};
+
 	await attach();
+
 	const finish = async () => {
 		while (!ready) {
 			await requestDelay(100, signal);
 			await attach();
 		}
 	};
+
 	const completion = finish().catch(() => {
 		if (!lifetime.signal.aborted) failed();
 	});
+
 	return {
 		ready: () => ready,
 		close: async () => {

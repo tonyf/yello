@@ -6,15 +6,20 @@ import { FileAgentStorage } from "./agent-storage";
 import { assignedAgent } from "./session-auth";
 
 const roots: string[] = [];
+
 afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
 const origin = "https://test.example";
+
 const context = { kind: "agent-session" as const, key: "codex:one", source: "codex" };
+
 async function fixture() {
 	const root = mkdtempSync("/tmp/yello-session-test-");
 	roots.push(root);
 	const storage = new FileAgentStorage(join(root, "state.json"));
+
 	for (const id of ["one", "two"]) {
 		const connection: AgentConnection = {
 			agentId: id,
@@ -26,9 +31,11 @@ async function fixture() {
 			capabilityGrants: [],
 			createdAt: Date.now(),
 		};
+
 		await storage.setAgentConnection(id, connection);
 		storage.setIdentity(`alice/${id}`, id, origin, { profileId: `profile-${id}` });
 	}
+
 	return { storage, one: storage.getIdentity("alice/one", origin)!, two: storage.getIdentity("alice/two", origin)! };
 }
 
@@ -73,12 +80,14 @@ test("reselecting the same identity preserves its revision but rotated credentia
 test("explicit identities do not inherit a session assignment or its origin", async () => {
 	const { storage, one } = await fixture();
 	storage.assignSession(context.key, null, one);
+
 	const target = {
 		kind: "named-agent" as const,
 		key: "identity:alice/two",
 		source: "identity" as const,
 		selected: { owner: "alice", username: "two", handle: "alice/two" },
 	};
+
 	expect(assignedAgent(target, "https://other.example", storage)).toEqual({ target, context: undefined });
 });
 
@@ -128,6 +137,7 @@ for (const provisioningOrigin of [origin, "https://other.example"])
 			expect(storage.clearAssignment(context.key, selected.revision).cleared).toBe(true);
 		});
 	}
+
 test("unuse suppresses legacy fallback, preserves credentials and changes the selection revision", async () => {
 	const { storage, one } = await fixture();
 	storage.setSession(context.key, one.agentId, origin);

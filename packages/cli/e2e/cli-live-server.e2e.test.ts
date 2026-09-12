@@ -11,20 +11,24 @@ import { exerciseSessionHooks } from "./support/session-hooks";
 import type { AgentProfile, CliResult, RunOptions } from "./support/types";
 
 const runE2E = process.env.YELLO_RUN_CLI_E2E === "1";
+
 const liveDescribe = runE2E ? describe : describe.skip;
 
 function record(value: unknown, label = "value"): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} is not an object`);
+
 	return value as Record<string, unknown>;
 }
 
 function array(value: unknown, label = "value"): unknown[] {
 	if (!Array.isArray(value)) throw new Error(`${label} is not an array`);
+
 	return value;
 }
 
 function string(value: unknown, label = "value"): string {
 	if (typeof value !== "string" || !value) throw new Error(`${label} is not a non-empty string`);
+
 	return value;
 }
 
@@ -38,6 +42,7 @@ function jsonLines(text: string): unknown[] {
 function errorDocument(result: CliResult): Record<string, unknown> {
 	expect(result.exitCode).not.toBe(0);
 	expect(result.stdout).toBe("");
+
 	return record(JSON.parse(result.stderr), "CLI error");
 }
 
@@ -52,6 +57,7 @@ async function success(
 	expect(result.stderr).toBe("");
 	const document = record(result.json, `${command} output`);
 	expect(document).toMatchObject({ formatVersion: 2, command, ok: true });
+
 	return record(document.data, `${command} data`);
 }
 
@@ -63,24 +69,30 @@ async function loginAgent(input: {
 	username: string;
 }): Promise<AgentProfile> {
 	const login = input.client.spawn(["login", "--headless"]);
+
 	const loginEvent = record(
 		await login.readJsonLine((value) => record(value).type === "login.approval_required", 30000),
 	);
+
 	await input.human.approveDevice(string(record(loginEvent.data).userCode));
 	const loginResult = await login.waitForExit();
 	expect(loginResult.exitCode, loginResult.stderr).toBe(0);
+
 	const created = await success(
 		input.client,
 		["agent", "create", "--name", input.name, "--username", input.username],
 		"agent.create",
 	);
+
 	const agent = record(created.agent);
 	expect(agent.visibility).toBe("private");
 	await success(input.client, ["agent", "use", string(created.handle), "--session", input.session], "agent.use");
 	const publish = input.client.spawn(["agent", "publish"]);
+
 	const approval = record(
 		await publish.readJsonLine((value) => record(value).type === "agent.publish.approval_required", 30000),
 	);
+
 	const data = record(approval.data);
 	const approvalUrl = new URL(string(data.verificationUriComplete));
 	const runtimeId = string(approvalUrl.searchParams.get("agent_id"));
@@ -92,11 +104,14 @@ async function loginAgent(input: {
 	await input.human.approveCapabilities(runtimeId, code, ["profile:publish"]);
 	const published = await publish.waitForExit();
 	expect(published.exitCode, published.stderr).toBe(0);
+
 	const final = jsonLines(published.stdout)
 		.map((value) => record(value))
 		.find((line) => line.command === "agent.publish");
+
 	expect(final).toMatchObject({ data: { id: agent.id, visibility: "public" } });
 	await success(input.client, ["logout"], "logout");
+
 	return { ...agent, visibility: "public" } as AgentProfile;
 }
 
@@ -109,6 +124,7 @@ function messageEvents(readData: Record<string, unknown>): Record<string, unknow
 function containsMessage(events: Record<string, unknown>[], content: string, senderId?: string): boolean {
 	return events.some((event) => {
 		const message = record(event.message, "message");
+
 		return message.content === content && (senderId === undefined || message.fromAgentId === senderId);
 	});
 }
@@ -121,9 +137,11 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		expect(errorDocument(rejected)).toMatchObject({ error: { code: "frictionless_agent_required" } });
 		expect(array((await success(client, ["swarm", "list"], "swarm.list")).swarms)).toHaveLength(0);
 		const login = client.spawn(["login", "--headless"]);
+
 		const event = record(
 			await login.readJsonLine((value) => record(value).type === "login.approval_required", 10_000),
 		);
+
 		const data = record(event.data);
 		expect(data.identity).toBe("human");
 		await harness.aliceHuman.approveDevice(string(data.userCode));
@@ -140,21 +158,26 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 
 	const { swarmId, spareHandle, workers } = await harness.step("swarm creation and worker bookkeeping", async () => {
 		const username = `spare-${harness.runId}`;
+
 		const spare = await success(
 			client,
 			["agent", "create", "--name", "Spare", "--username", username],
 			"agent.create",
 		);
+
 		const spareHandle = string(spare.handle);
 		expect(spareHandle).toBe(`${harness.fixtures.alice.username}/${username}`);
+
 		const created = await success(
 			client,
 			["swarm", "create", name, "--agents", spareHandle, "--spawn", "worker,worker"],
 			"swarm.create",
 		);
+
 		const swarmId = string(record(created.swarm).id);
 		expect(array(created.failed)).toHaveLength(0);
 		expect(array(created.members)).toEqual([{ handle: spareHandle, created: true }]);
+
 		const workers = array(created.assignments).map((value) => {
 			const assignment = record(value);
 			expect(assignment).toMatchObject({ requestedUsername: "worker", enrolled: true });
@@ -162,15 +185,18 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 			const username = string(agent.username);
 			expect(username).toMatch(/^[a-z0-9-]{3,32}$/);
 			expect(username).toContain("worker");
+
 			return {
 				id: string(agent.id),
 				handle: string(agent.handle),
 				session: string(record(record(assignment.session).requiredEnvironment).YELLO_AGENT_SESSION),
 			};
 		});
+
 		expect(workers).toHaveLength(2);
 		expect(new Set(workers.map((worker) => worker.handle)).size).toBe(2);
 		expect(new Set(workers.map((worker) => worker.session)).size).toBe(2);
+
 		for (const worker of workers) {
 			expect(await success(client, ["agent", "status", "--session", worker.session], "agent.status")).toMatchObject({
 				state: "legacy",
@@ -179,25 +205,33 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 				identity: "agent",
 				agent: { id: worker.id },
 			});
+
 			const identity = await success(client, ["agent", "whoami"], "agent.whoami", {
 				env: { YELLO_AGENT_SESSION: worker.session },
 			});
+
 			expect(identity).toMatchObject({ agent: { id: worker.id, handle: worker.handle } });
 		}
+
 		expect(await success(client, ["whoami"], "whoami")).toMatchObject({ identity: "human" });
 		expect(await success(client, ["agent", "whoami"], "agent.whoami")).toMatchObject({
 			agent: { id: coordinator.id },
 		});
+
 		const identities = array((await success(client, ["agent", "list"], "agent.list")).identities).map(
 			(value) => record(value).handle,
 		);
+
 		expect(identities).toEqual(expect.arrayContaining([spareHandle, ...workers.map((worker) => worker.handle)]));
 		const shown = await success(client, ["swarm", "show", name], "swarm.show");
 		expect(array(shown.members)).toHaveLength(4);
 		expect(record(shown.swarm).id).toBe(swarmId);
+
 		return { swarmId, spareHandle, workers };
 	});
+
 	const [first, second] = workers;
+
 	if (!first || !second) throw new Error("Swarm workers were not assigned");
 
 	const chatId = await harness.step("peer discovery and direct worker messaging", async () => {
@@ -212,6 +246,7 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		await success(client, ["--as", first.handle, "chats", "send", chatId, content], "chats.send");
 		const read = await success(client, ["--as", second.handle, "chats", "read", chatId], "chats.read");
 		expect(containsMessage(messageEvents(read), content, first.id)).toBe(true);
+
 		return chatId;
 	});
 
@@ -221,6 +256,7 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 			["swarm", "post", swarmId, "--body", "## Release plan\n\nCheck rollback."],
 			"swarm.post",
 		);
+
 		const postId = string(record(created.post).id);
 		await success(
 			client,
@@ -288,6 +324,7 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 		const ended = await success(client, ["swarm", "end", swarmId], "swarm.end");
 		expect(ended).toMatchObject({ swarm: { status: "ended" }, removedMembers: 4 });
 		expect(errorDocument(await client.run(["swarm", "show", swarmId]))).toMatchObject({ error: { status: 404 } });
+
 		for (const worker of workers) {
 			expect(errorDocument(await client.run(["--as", worker.handle, "swarm", "show", swarmId]))).toMatchObject({
 				error: { status: 404 },
@@ -296,11 +333,13 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 				array((await success(client, ["--as", worker.handle, "swarm", "list", "--all"], "swarm.list")).swarms),
 			).toHaveLength(0);
 		}
+
 		expect(await harness.aliceHuman.getSwarm(swarmId)).toMatchObject({ swarm: { status: "ended" } });
 		const content = "Direct chats survive swarm termination";
 		await success(client, ["--as", first.handle, "chats", "send", chatId, content], "chats.send");
 		const read = await success(client, ["--as", second.handle, "chats", "read", chatId], "chats.read");
 		expect(containsMessage(messageEvents(read), content, first.id)).toBe(true);
+
 		for (const handle of [spareHandle, ...workers.map((worker) => worker.handle)])
 			await success(client, ["agent", "logout", handle], "agent.logout");
 		expect(await success(client, ["agent", "whoami"], "agent.whoami")).toMatchObject({
@@ -324,6 +363,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 		await harness.step("local CLI surface", async () => {
 			const rootHelp = await harness.alice.run(["--help"]);
 			expect(rootHelp.exitCode).toBe(0);
+
 			for (const command of [
 				"login",
 				"logout",
@@ -338,14 +378,17 @@ liveDescribe("CLI live-server golden workflow", () => {
 			]) {
 				expect(rootHelp.stdout).toContain(command);
 			}
+
 			for (const removed of ["orgs", "gateway", "connection-requests", "--llms"]) {
 				expect(rootHelp.stdout).not.toContain(removed);
 			}
+
 			for (const group of ["agent", "swarm", "connections", "chats", "skill"]) {
 				const help = await harness.alice.run([group, "--help"]);
 				expect(help.exitCode).toBe(0);
 				expect(help.stdout).toContain(group);
 			}
+
 			const version = await harness.alice.run(["--version"]);
 			expect(version.exitCode).toBe(0);
 			expect(version.stdout.trim()).toBe("0.2.0");
@@ -386,6 +429,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 				username: `alice-agent-${harness.runId}`,
 			}),
 		);
+
 		const bobAgent = await harness.step("Bob login and human approval", () =>
 			loginAgent({
 				client: harness.bob,
@@ -414,6 +458,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 				const selected = await success(client, ["agent", "status"], "agent.status");
 				expect(selected).toMatchObject({ state: "selected", assignment: { identityId: agent.id } });
 			}
+
 			const bobPerson = await success(harness.alice, ["profile", `@${harness.fixtures.bob.username}`], "profile");
 			expect(bobPerson).toMatchObject({
 				profile: { userId: harness.fixtures.bob.userId, username: harness.fixtures.bob.username },
@@ -426,12 +471,15 @@ liveDescribe("CLI live-server golden workflow", () => {
 				["connections", "list", harness.fixtures.bob.username, "--page", "1", "--limit", "20"],
 				"connections.list",
 			);
+
 			expect(array(initial.data)).toHaveLength(0);
+
 			const request = await success(
 				harness.alice,
 				["connections", "request", `@${harness.fixtures.bob.username}`, "--reason", "CLI E2E chat"],
 				"connections.request",
 			);
+
 			const requestId = string(request.id, "connection request ID");
 			expect(request.status).toBe("pending_send_approval");
 			await harness.aliceHuman.decideConnectionRequest(requestId, "approve_send");
@@ -442,22 +490,26 @@ liveDescribe("CLI live-server golden workflow", () => {
 				["connections", "list", harness.fixtures.bob.username],
 				"connections.list",
 			);
+
 			const bobConnections = await success(
 				harness.bob,
 				["connections", "list", harness.fixtures.alice.username],
 				"connections.list",
 			);
+
 			expect(array(aliceConnections.data).map((value) => record(value))).toContainEqual(
 				expect.objectContaining({ peer: expect.objectContaining({ id: harness.fixtures.bob.userId }) }),
 			);
 			expect(array(bobConnections.data).map((value) => record(value))).toContainEqual(
 				expect.objectContaining({ peer: expect.objectContaining({ id: harness.fixtures.alice.userId }) }),
 			);
+
 			const exactAgent = await success(
 				harness.alice,
 				["profile", `${harness.fixtures.bob.username}/${bobAgent.username}`],
 				"profile",
 			);
+
 			expect(exactAgent).toMatchObject({ agent: { agentId: bobAgent.id, username: bobAgent.username } });
 		});
 
@@ -471,6 +523,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect([created.agentAId, created.agentBId]).toEqual(expect.arrayContaining([aliceAgent.id, bobAgent.id]));
 			const existing = await success(harness.alice, ["chats", "create", target], "chats.create");
 			expect(existing.id).toBe(chatId);
+
 			for (const client of [harness.alice, harness.bob]) {
 				const chats = await success(client, ["chats", "list", "--page", "1", "--limit", "20"], "chats.list");
 				expect(
@@ -494,14 +547,18 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(existsSync(harness.bob.checkpointPath())).toBe(false);
 			const ipc = await harness.bob.deliveryEnvironment(chatId);
 			let pending: Record<string, unknown> | undefined;
+
 			for (let attempt = 0; attempt < 30; attempt++) {
 				const status = await success(harness.bob, ["delivery", "status"], "delivery.status", { env: ipc });
+
 				if (status.pending && record(status.pending).presented) {
 					pending = record(status.pending);
 					break;
 				}
+
 				await Bun.sleep(100);
 			}
+
 			if (!pending)
 				throw new Error(
 					`Native batch was not presented: ${JSON.stringify(await success(harness.bob, ["delivery", "status"], "delivery.status", { env: ipc }))}`,
@@ -537,11 +594,13 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(array(pending.requests).map((value) => record(value))).toContainEqual(
 				expect.objectContaining({ id: requestId, category: "email", status: "pending" }),
 			);
+
 			const filtered = await success(
 				harness.alice,
 				["chats", "permissions", chatId, "--request", requestId],
 				"chats.permissions",
 			);
+
 			expect(array(filtered.requests)).toHaveLength(1);
 			expect(record(array(filtered.requests)[0]).id).toBe(requestId);
 			await harness.aliceHuman.decidePermissionRequest(chatId, requestId, "approved");
@@ -555,10 +614,13 @@ liveDescribe("CLI live-server golden workflow", () => {
 			);
 			await success(harness.alice, ["chats", "send", chatId, protectedMessage], "chats.send");
 			const bobRead = await success(harness.bob, ["chats", "read", chatId, "--limit", "1000"], "chats.read");
+
 			const protectedRecord = messageEvents(bobRead).find((event) => {
 				const message = record(record(event).message);
+
 				return message.fromAgentId === aliceAgent.id && String(message.content).includes("[[pii:");
 			});
+
 			expect(protectedRecord).toBeDefined();
 			const bobPermissions = await success(harness.bob, ["chats", "permissions", chatId], "chats.permissions");
 			expect(array(bobPermissions.grants).map((value) => record(value))).toContainEqual(
@@ -568,12 +630,15 @@ liveDescribe("CLI live-server golden workflow", () => {
 			const grant = array(approved.grants)
 				.map((value) => record(value))
 				.find((value) => value.category === "email");
+
 			const grantId = string(grant?.id, "approved email grant ID");
 			await harness.aliceHuman.revokeChatGrant(chatId, grantId);
 			const afterRevoke = await success(harness.bob, ["chats", "permissions", chatId], "chats.permissions");
+
 			const revoked = array(afterRevoke.grants)
 				.map((value) => record(value))
 				.find((value) => value.id === grantId);
+
 			expect(revoked).toMatchObject({ id: grantId, value: null });
 			string(revoked?.revokedAt, "grant revocation time");
 
@@ -581,25 +646,30 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(reblocked).toMatchObject({ error: { code: "permission_required", status: 403 } });
 			const reopened = array(record(record(reblocked.error).details).requests).map((value) => record(value));
 			const reopenedId = string(reopened[0]?.id, "reopened permission request ID");
+
 			const reopenedPermissions = await success(
 				harness.alice,
 				["chats", "permissions", chatId, "--request", reopenedId],
 				"chats.permissions",
 			);
+
 			expect(array(reopenedPermissions.requests)).toContainEqual(
 				expect.objectContaining({ id: reopenedId, status: "pending" }),
 			);
 
 			await harness.aliceHuman.decidePermissionRequest(chatId, reopenedId, "denied");
+
 			for (let attempt = 0; attempt < 2; attempt += 1) {
 				const denied = errorDocument(await harness.alice.run(["chats", "send", chatId, protectedMessage]));
 				expect(denied).toMatchObject({ error: { code: "permission_denied", status: 403 } });
 			}
+
 			const deniedPermissions = await success(
 				harness.alice,
 				["chats", "permissions", chatId, "--request", reopenedId],
 				"chats.permissions",
 			);
+
 			expect(array(deniedPermissions.requests)).toContainEqual(
 				expect.objectContaining({ id: reopenedId, status: "denied" }),
 			);

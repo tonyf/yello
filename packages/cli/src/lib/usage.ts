@@ -1,4 +1,5 @@
 import type { ArgSchema } from "gunshi";
+import { z } from "zod";
 import { bold, dim } from "@/lib/format";
 
 type HelpCommand = {
@@ -35,7 +36,9 @@ const ROOT_CLUSTERS = [
 ];
 
 const COMMON_FLAGS = new Set(["help", "version"]);
+
 const INDENT = "  ";
+
 const GUTTER = 2;
 
 export function renderHelp(ctx: HelpContext): string {
@@ -52,15 +55,18 @@ export function renderHelp(ctx: HelpContext): string {
 
 	// gunshi injects the entry command into the top-level map; it is not a subcommand.
 	const children = (node.subCommands ? subEntries(node.subCommands) : []).filter(([name]) => name !== bin);
+
 	if (children.length > 0) {
 		sections.push([bold("Usage:"), `${INDENT}${path} <command> [args] [flags]`]);
 		sections.push(commandsSection(ctx, children));
+
 		if (ctx.commandPath.length === 0) sections.push(flagsSection(ctx.args));
 	} else {
 		sections.push(...leafSections(ctx, path));
 	}
 
-	const examples = typeof node.examples === "string" ? node.examples : undefined;
+	const examples = z.string().safeParse(node.examples).data;
+
 	if (examples) {
 		sections.push([bold("Examples:"), ...examples.split("\n").map((line) => `${INDENT}${line}`)]);
 	}
@@ -78,6 +84,7 @@ function leafSections(ctx: HelpContext, path: string): string[][] {
 	const positionals = positionalEntries(ctx.args);
 	const usage = [path, ...positionals.map(([name, schema]) => positionalHint(name, schema)), "[flags]"];
 	sections.push([bold("Usage:"), `${INDENT}${usage.join(" ")}`]);
+
 	if (positionals.length > 0) {
 		sections.push(
 			table(
@@ -86,43 +93,57 @@ function leafSections(ctx: HelpContext, path: string): string[][] {
 			),
 		);
 	}
+
 	sections.push(flagsSection(ctx.args));
+
 	return sections;
 }
 
 function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]>): string[] {
 	const rows = children.map(([name, child]): [string, string] => {
 		const hints = positionalEntries(child.args ?? {}).map(([key, schema]) => positionalHint(key, schema));
+
 		return [[name, ...hints].join(" "), child.description ?? ""];
 	});
 
 	if (ctx.commandPath.length > 0) return table(bold("Commands:"), rows);
 
-	const byName = new Map(rows.map((row) => [row[0].split(" ")[0] as string, row]));
-	const clustered = ROOT_CLUSTERS.map((cluster) =>
-		cluster.flatMap((name) => {
+	const byName = new Map(rows.map((row) => [row[0].split(" ")[0] ?? "", row]));
+
+	const clustered = ROOT_CLUSTERS.flatMap((cluster) => {
+		const clusterRows = cluster.flatMap((name) => {
 			const row = byName.get(name);
+
 			if (row) byName.delete(name);
+
 			return row ? [row] : [];
-		}),
-	).filter((cluster) => cluster.length > 0);
+		});
+
+		return clusterRows.length > 0 ? [clusterRows] : [];
+	});
+
 	if (byName.size > 0) clustered.push([...byName.values()]);
 
 	const width = Math.max(...rows.map(([label]) => label.length));
+
 	const lines = clustered.map((cluster) =>
 		cluster.map(([label, desc]) => `${INDENT}${label.padEnd(width + GUTTER)}${desc}`.trimEnd()).join("\n"),
 	);
+
 	return [bold("Commands:"), lines.join("\n\n")];
 }
 
 function flagsSection(args: Record<string, ArgSchema>): string[] {
 	const hasTargetVersion = "target-version" in args;
+
 	const declared = Object.entries(args).filter(
 		([name, schema]) => schema.type !== "positional" && !schema.hidden && !COMMON_FLAGS.has(name),
 	);
+
 	const common = Object.entries(args).filter(
 		([name, schema]) => COMMON_FLAGS.has(name) && !schema.hidden && !(name === "version" && hasTargetVersion),
 	);
+
 	return table(
 		bold("Flags:"),
 		[...declared, ...common].map(([name, schema]) => [flagLabel(name, schema), flagDescription(schema)]),
@@ -133,9 +154,13 @@ function flagLabel(name: string, schema: ArgSchema): string {
 	const displayName = name === "target-version" ? "version" : name;
 	const long = schema.type === "boolean" && schema.negatable ? `--[no-]${displayName}` : `--${displayName}`;
 	const flag = schema.short ? `-${schema.short}, ${long}` : long;
+
 	if (schema.type === "enum") return `${flag} <${(schema.choices ?? []).join("|")}>`;
+
 	if (schema.type === "string") return `${flag} <${displayName}>`;
+
 	if (schema.type === "number") return `${flag} <n>`;
+
 	return flag;
 }
 
@@ -143,12 +168,14 @@ function flagDescription(schema: ArgSchema): string {
 	// Off is what a flag means when omitted; only non-false defaults are worth a note.
 	const noteworthy = schema.default !== undefined && !(schema.type === "boolean" && schema.default === false);
 	const suffix = noteworthy ? ` (default: ${String(schema.default)})` : "";
+
 	return `${schema.description ?? ""}${suffix}`.trim();
 }
 
 function table(header: string, rows: Array<[string, string]>): string[] {
 	if (rows.length === 0) return [header];
 	const width = Math.max(...rows.map(([label]) => label.length));
+
 	return [header, ...rows.map(([label, desc]) => `${INDENT}${label.padEnd(width + GUTTER)}${desc}`.trimEnd())];
 }
 
@@ -167,16 +194,20 @@ function subEntries(commands: NonNullable<HelpCommand["subCommands"]>): Array<[s
 function resolveNode(ctx: HelpContext): HelpCommand {
 	// Root examples live on the injected entry command, keyed by the binary name.
 	const entry = ctx.env.subCommands ? new Map(subEntries(ctx.env.subCommands)).get(ctx.env.name ?? "") : undefined;
+
 	let node: HelpCommand = {
 		name: ctx.env.name,
 		description: ctx.description,
 		examples: entry?.examples,
 		subCommands: ctx.env.subCommands,
 	};
+
 	for (const segment of ctx.commandPath) {
 		const child = node.subCommands ? new Map(subEntries(node.subCommands)).get(segment) : undefined;
+
 		if (!child) return { name: ctx.name, description: ctx.description, args: ctx.args };
 		node = child;
 	}
+
 	return node;
 }

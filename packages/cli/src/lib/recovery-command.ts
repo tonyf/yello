@@ -34,6 +34,7 @@ export function recoveryCommand(
 			: ` ${Object.entries(standaloneEnvironment(agentSession))
 					.map(([key, value]) => `${key}=${shellWord(value)}`)
 					.join(" ")}`;
+
 	return `YELLO_SERVER_URL=${shellWord(serverUrl)} YELLO_CONFIG_DIR=${shellWord(configDir)}${session} ${command} ${args.map(shellWord).join(" ")}`;
 }
 

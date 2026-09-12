@@ -1,6 +1,7 @@
 import { define } from "gunshi";
 import { runNamedAgentLogout } from "@/commands/logout";
 import { prettyArg } from "@/lib/json-output";
+
 export default define({
 	name: "logout",
 	description: "Revoke and remove an agent's saved runtime credentials",

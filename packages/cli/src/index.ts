@@ -49,6 +49,7 @@ const commands = {
 };
 
 const meta = { name: "yello", version: CLI_VERSION, description: "Yello command-line interface for people and agents" };
+
 let argv = process.argv.slice(2);
 
 // A closed pipeline consumer (for example `head -n1`) is normal termination,
@@ -78,6 +79,7 @@ try {
 	const context = extractSessionArg(identity.argv);
 	argv = normalizeUpdateVersionArg(context.argv);
 	validateIdentityCommand(argv, identity.handle, context.session);
+
 	if (context.session !== undefined) resolveSessionContext(context.session);
 	selectStandaloneSession(context.session);
 	selectAgent(identity.handle);
@@ -96,10 +98,13 @@ try {
 	} else {
 		const entries = error instanceof AggregateError ? error.errors : [error];
 		const validationFailure = entries.some((entry) => isArgsValidationError(entry) || isCommandNotFoundError(entry));
+
 		const outputError = validationFailure
 			? new CliError(describeCliError(error).join("; "), "invalid_arguments")
 			: error;
+
 		if (!validationFailure && !(error instanceof CliError)) Sentry.captureException(error);
+
 		if (argv[0] === "hooks" && (argv[1] === "session-start" || argv[1] === "connect")) {
 			process.stderr.write(`${describeCliError(outputError).join("; ")}\n`);
 		} else if (prefersPrettyOutput(argv)) {
@@ -107,6 +112,7 @@ try {
 		} else {
 			printError(outputError);
 		}
+
 		process.exitCode = 1;
 	}
 } finally {

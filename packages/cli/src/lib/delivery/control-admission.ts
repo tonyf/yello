@@ -11,7 +11,7 @@ type Intent = {
 	queuedAt: number;
 	active: boolean;
 	run(): Promise<void>;
-	failed(error: unknown): void;
+	failed(cause: unknown): void;
 	retained: boolean;
 	completion?: Completion;
 };
@@ -44,7 +44,7 @@ export class ControlAdmission {
 		key: string,
 		lane: AdmissionLane,
 		run: () => Promise<void>,
-		failed: (error: unknown) => void,
+		failed: (cause: unknown) => void,
 		retained = false,
 	) {
 		if (this.closed || this.intents.has(key)) return;

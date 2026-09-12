@@ -6,7 +6,8 @@ import {
 	DirectionalStreamError,
 	directionalEvents,
 } from "@yellobook/server/directional-protocol";
-import { hc, type InferResponseType, parseResponse } from "hono/client";
+import { hc, type InferResponseType, type InferRequestType, parseResponse } from "hono/client";
+import { z } from "zod";
 import type { Capability } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
@@ -16,6 +17,7 @@ import { discoveryEvents } from "./delivery/discovery-events";
 const CAPABILITY_HEADER = "x-yello-cli-capability";
 
 type RpcClient = ReturnType<typeof hc<ApiType>>;
+
 export type AgentSelf = InferResponseType<RpcClient["agents"]["self"]["$get"], 200>;
 
 export class YelloApi {
@@ -50,25 +52,33 @@ export class YelloApi {
 		stream = false,
 	): Promise<Response> {
 		const headers = new Headers(init?.headers);
+		// SAFETY: Only options() writes this private header, using its Capability parameter.
 		const capability = explicitCapability ?? (headers.get(CAPABILITY_HEADER) as Capability | null);
 		headers.delete(CAPABILITY_HEADER);
+
 		if (!capability) {
 			throw new CliError("API request is missing an explicit capability scope.", "missing_request_scope");
 		}
+
 		this.assertCurrent?.();
+
 		const { token } = await this.auth.signJwt({
 			agentId: this.agentId,
 			capabilities: Array.isArray(capability) ? capability : [capability],
 		});
+
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
 		this.assertCurrent?.();
+
 		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
 			...init,
 			headers,
 			redirect: "manual",
 		});
+
 		if (!response.ok) await throwResponse(response);
+
 		return response;
 	}
 
@@ -90,7 +100,9 @@ export class YelloApi {
 
 	async profile(handle: string) {
 		const [owner, agent, extra] = handle.split("/");
+
 		if (!owner || extra !== undefined) throw new CliError("Use @person or owner/agent.", "invalid_handle");
+
 		if (agent) {
 			return parseResponse(
 				await this.rpc.profiles[":handle"][":username"].$get(
@@ -99,33 +111,29 @@ export class YelloApi {
 				),
 			);
 		}
+
 		return parseResponse(
 			await this.rpc.profiles[":handle"].$get({ param: { handle: owner } }, this.options("profile:read")),
 		);
 	}
 
 	async connections(query: { q?: string; page: number; pageSize: number }) {
-		return parseResponse(
-			await this.rpc.connections.$get(
-				{
-					query: {
-						page: String(query.page),
-						pageSize: String(query.pageSize),
-						...(query.q ? { q: query.q } : {}),
-					},
-				},
-				this.options("connections:list"),
-			),
-		);
+		const search: InferRequestType<RpcClient["connections"]["$get"]>["query"] = {
+			page: String(query.page),
+			pageSize: String(query.pageSize),
+		};
+
+		if (query.q) search.q = query.q;
+
+		return parseResponse(await this.rpc.connections.$get({ query: search }, this.options("connections:list")));
 	}
 
 	async requestConnection(username: string, reason?: string) {
-		return parseResponse(
-			await this.rpc.connections.requests.$post(
-				{ json: { username, ...(reason ? { reason } : {}) } },
-				this.options("connections:request"),
-			),
-		);
+		const json: InferRequestType<RpcClient["connections"]["requests"]["$post"]>["json"] = { username };
+
+		if (reason) json.reason = reason;
+
+		return parseResponse(await this.rpc.connections.requests.$post({ json }, this.options("connections:request")));
 	}
 
 	async chats(query: { page: number; pageSize: number }) {
@@ -139,8 +147,10 @@ export class YelloApi {
 
 	async discoveryPage(cursor?: string) {
 		const url = new URL(`${this.serverUrl}/api/chats/discovery`);
+
 		if (cursor) url.searchParams.set("cursor", cursor);
 		const response = await this.authorizedFetch(url.toString(), undefined, "chats:list");
+
 		return DiscoveryPage.parse(await response.json());
 	}
 
@@ -154,6 +164,7 @@ export class YelloApi {
 			},
 			["chats:list", "profile:read"],
 		);
+
 		return DiscoveryPeers.parse(await response.json());
 	}
 
@@ -167,6 +178,7 @@ export class YelloApi {
 			"chats:list",
 			true,
 		);
+
 		yield* discoveryEvents(response, signal);
 	}
 
@@ -360,13 +372,16 @@ export class YelloApi {
 		signal: AbortSignal,
 	) {
 		const url = new URL(`${this.serverUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream`);
+
 		for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, value);
+
 		const response = await this.authorizedFetch(
 			url.toString(),
 			{ headers: { accept: "text/event-stream" }, signal },
 			"chats:read",
 			true,
 		);
+
 		yield* directionalEvents(response, signal);
 	}
 }
@@ -376,19 +391,25 @@ type JsonResponse = Pick<Response, "status" | "headers" | "text">;
 async function throwResponse(response: JsonResponse): Promise<never> {
 	const text = await response.text();
 	let details: unknown;
+
 	try {
 		details = text ? JSON.parse(text) : undefined;
 	} catch {
 		details = text || undefined;
 	}
-	const body = details && typeof details === "object" ? (details as Record<string, unknown>) : undefined;
-	const message =
-		(typeof body?.message === "string" && body.message) ||
-		(typeof body?.error === "string" && body.error) ||
-		`HTTP ${response.status}`;
-	const errorCode =
-		(typeof body?.code === "string" && body.code) ||
-		(typeof body?.error === "string" && /^[a-z][a-z0-9_]*$/.test(body.error) ? body.error : undefined);
+
+	const body = z
+		.object({
+			message: z.string().optional().catch(undefined),
+			error: z.string().optional().catch(undefined),
+			code: z.string().optional().catch(undefined),
+		})
+		.safeParse(details).data;
+
+	const message = body?.message || body?.error || `HTTP ${response.status}`;
+
+	const errorCode = body?.code || (body?.error && /^[a-z][a-z0-9_]*$/.test(body.error) ? body.error : undefined);
+
 	throw new CliError(
 		message,
 		errorCode ?? `http_${response.status}`,
@@ -399,22 +420,26 @@ async function throwResponse(response: JsonResponse): Promise<never> {
 	);
 }
 
-export function isTransientError(error: unknown): boolean {
+export function isTransientError(cause: unknown): boolean {
 	return (
-		error instanceof TypeError ||
-		(error instanceof DirectionalStreamError && error.retryable) ||
-		(error instanceof CliError &&
-			error.status !== undefined &&
-			([408, 425, 429].includes(error.status) || error.status >= 500))
+		cause instanceof TypeError ||
+		(cause instanceof DirectionalStreamError && cause.retryable) ||
+		(cause instanceof CliError &&
+			cause.status !== undefined &&
+			([408, 425, 429].includes(cause.status) || cause.status >= 500))
 	);
 }
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
 	if (!value) return undefined;
+
 	if (/^\d+$/.test(value)) {
 		const seconds = Number(value);
+
 		return Number.isSafeInteger(seconds) ? seconds : undefined;
 	}
+
 	const date = Date.parse(value);
+
 	return Number.isNaN(date) ? undefined : Math.max(0, Math.ceil((date - now) / 1000));
 }

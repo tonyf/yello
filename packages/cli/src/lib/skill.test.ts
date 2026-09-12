@@ -19,6 +19,7 @@ describe("agent skill", () => {
 
 	test("skill references only commands that exist", () => {
 		const markdown = bundledSkillMarkdown();
+
 		// Every `yello <group>` mentioned in the skill must be a real command group.
 		// Agent commands can carry a global identity selector before their group.
 		const groups = new Set(
@@ -26,6 +27,7 @@ describe("agent skill", () => {
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
+
 		const known = new Set([
 			"agent",
 			"delivery",
@@ -37,6 +39,7 @@ describe("agent skill", () => {
 			"swarm",
 			"update",
 		]);
+
 		for (const group of groups) {
 			expect(known.has(group), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
 		}
@@ -46,6 +49,7 @@ describe("agent skill", () => {
 		const markdown = bundledSkillMarkdown();
 		const targets = [...markdown.matchAll(/yello connections request\s+(\S+)/g)].map((match) => match[1]);
 		expect(targets.length).toBeGreaterThan(0);
+
 		for (const target of targets) {
 			expect(target?.startsWith("@")).toBe(true);
 			expect(target).not.toContain("/");
@@ -63,6 +67,7 @@ describe("agent skill", () => {
 	test("standalone binary shows the embedded skill and prints installation instructions", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
 		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
+
 		try {
 			const build = Bun.spawnSync([
 				"bun",
@@ -73,6 +78,7 @@ describe("agent skill", () => {
 				"--outfile",
 				binary,
 			]);
+
 			expect(build.exitCode, build.stderr.toString()).toBe(0);
 
 			const show = Bun.spawnSync([binary, "skill", "show"], { cwd: root });
@@ -83,6 +89,7 @@ describe("agent skill", () => {
 				cwd: root,
 				env: { ...process.env, AI_AGENT: "test" },
 			});
+
 			expect(install.exitCode, install.stderr.toString()).toBe(0);
 			expect(install.stdout.toString()).toBe(skillInstallInstructions());
 		} finally {
@@ -95,6 +102,7 @@ describe("agent skill", () => {
 			$schema?: string;
 			name?: string;
 		};
+
 		expect(manifest.$schema).toBe("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
 		// 1-64 chars of lowercase alphanumerics, hyphens, and periods; alphanumeric
 		// at both ends; no double hyphens or periods.
@@ -106,6 +114,7 @@ describe("agent skill", () => {
 		const frontmatter = bundledSkillMarkdown().split("---\n")[1] ?? "";
 		const keys = [...frontmatter.matchAll(/^([a-z-]+):/gm)].map((match) => match[1]);
 		const specFields = new Set(["name", "description", "license", "compatibility", "metadata", "allowed-tools"]);
+
 		for (const key of keys) {
 			expect(specFields.has(key ?? ""), `non-spec frontmatter field: ${key}`).toBe(true);
 		}

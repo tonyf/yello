@@ -8,12 +8,15 @@ describe("agent API client", () => {
 	test("uses the injected fetch transport and narrowly scopes normal and streaming JWTs", async () => {
 		const signed: unknown[] = [];
 		const requests: Array<{ url: string; authorization: string | null; internalScope: string | null }> = [];
+
 		const auth = {
 			signJwt: async (options: unknown) => {
 				signed.push(options);
+
 				return { token: "signed-token", expiresAt: Date.now() + 60_000 };
 			},
 		} as unknown as AgentAuthClient;
+
 		const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const request = new Request(input, init);
 			requests.push({
@@ -21,19 +24,23 @@ describe("agent API client", () => {
 				authorization: request.headers.get("authorization"),
 				internalScope: request.headers.get("x-yello-cli-capability"),
 			});
+
 			if (new URL(request.url).pathname.startsWith("/api/agents/self")) {
 				return Response.json({ id: "profile-self", name: "Agent", username: "agent" });
 			}
+
 			return new Response(": ping\n\n", {
 				headers: { "content-type": "text/event-stream" },
 			});
 		}) as typeof globalThis.fetch;
+
 		const api = new YelloApi("https://example.test", auth, "auth-self", fetchFn);
 
 		await api.self();
 		await api.updateSelf({ name: "Investigator", description: "Checking logs" });
 		await api.publishSelf();
 		await api.unpublishSelf();
+
 		for await (const _event of api.stream("chat/one", { cursor: "resume" }, new AbortController().signal)) {
 			// Consume the stream so the lazy async generator performs its request.
 		}
@@ -89,26 +96,33 @@ for (const changeDuringSigning of [false, true]) {
 		let current = true;
 		let calls = 0;
 		let signing = 0;
+
 		const auth = {
 			signJwt: async () => {
 				signing++;
+
 				if (changeDuringSigning && signing > 1) current = false;
+
 				return { token: "token" };
 			},
 		} as unknown as AgentAuthClient;
+
 		const api = new YelloApi(
 			"https://example.test",
 			auth,
 			"runtime",
 			(async () => {
 				calls++;
+
 				return Response.json({ id: "profile" });
 			}) as unknown as typeof fetch,
 			() => {
 				if (!current) throw new CliError("Selection changed", "assignment_changed");
 			},
 		);
+
 		await api.self();
+
 		if (!changeDuringSigning) current = false;
 		await expect(api.updateSelf({ name: "After approval" })).rejects.toMatchObject({ code: "assignment_changed" });
 		await expect(api.publishSelf()).rejects.toMatchObject({ code: "assignment_changed" });
@@ -123,15 +137,19 @@ test("only transient directional SSE errors reconnect", () => {
 
 test("peer validation signs both required scopes while discovery alone stays narrowly scoped", async () => {
 	const signed: unknown[] = [];
+
 	const auth = {
 		signJwt: async (input: unknown) => {
 			signed.push(input);
+
 			return { token: "test" };
 		},
 	} as unknown as AgentAuthClient;
+
 	const transport = Object.assign(async () => Response.json({ data: [], cursor: null }), {
 		preconnect: fetch.preconnect,
 	});
+
 	const api = new YelloApi("https://test.example", auth, "selected", transport);
 	await api.discoveryPage();
 	await api.discoveryPeers([crypto.randomUUID()]);

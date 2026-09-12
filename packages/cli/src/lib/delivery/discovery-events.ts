@@ -31,8 +31,10 @@ function oversized() {
 export async function* discoveryEvents(response: Response, signal: AbortSignal) {
 	if (!response.body) throw new CliError("Discovery stream has no body.", "discovery_unavailable");
 	const reader = response.body.getReader();
+
 	const decoder = new TextDecoder(),
 		frames = new EventFrames();
+
 	const cancel = () => {
 		void reader.cancel().catch(() => {});
 	};

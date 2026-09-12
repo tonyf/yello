@@ -14,7 +14,7 @@ export type DiscoveryOptions = {
 	traversalStarted?(traversal: number): void;
 	traversalFinished?(traversal: number): void;
 	activity(chatId: string): void;
-	failure(error: unknown): void;
+	failure(cause: unknown): void;
 	changed?(): void;
 	intervalMs?: number;
 	clock?: LifecycleClock;
@@ -160,13 +160,13 @@ export class ChatDiscovery {
 		}
 	}
 
-	private failed(error: unknown, source: "snapshot" | "feed") {
+	private failed(cause: unknown, source: "snapshot" | "feed") {
 		if (this.options.signal.aborted) return;
-		const state = error instanceof CliError && error.status === 404 ? "server_upgrade_required" : "degraded";
+		const state = cause instanceof CliError && cause.status === 404 ? "server_upgrade_required" : "degraded";
 
 		if (source === "snapshot") this.pollState = state;
 		else this.feedState = state;
-		this.options.failure(error);
+		this.options.failure(cause);
 		this.options.changed?.();
 	}
 }

@@ -14,11 +14,14 @@ const requestCommand = define({
 	},
 	run: async ({ values: flags }) => {
 		const username = cleanHandle(flags.person);
+
 		if (username.includes("/")) {
 			throw new CliError("Connection requests target people, not agents.", "invalid_handle");
 		}
+
 		return withAgentRuntime(async (runtime) => {
 			const request = await runtime.api.requestConnection(username, flags.reason?.trim());
+
 			if (!flags.pretty) return printSuccess("connections.request", request, runtimeMeta(runtime));
 			console.log(`${green("✓")} Proposed a connection to ${bold(`@${username}`)}.`);
 			console.log(`Request ${request.id} is ${request.status}; its owner must decide in the browser.`);

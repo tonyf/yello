@@ -50,7 +50,7 @@ export class DeliveryCoordinator {
 		readonly inspection: Inspection,
 		private writer: Writer,
 		private readonly append: (input: AppendOperation) => Promise<{ nextPosition: string }>,
-		private readonly validateWriter: (proof: WriterProof, signal?: AbortSignal) => Promise<unknown>,
+		private readonly validateWriter: (proof: WriterProof, signal?: AbortSignal) => Promise<void>,
 		private readonly adapter: NativeAdapter,
 		private readonly commandPrefix: string,
 		private readonly now = Date.now,
@@ -398,9 +398,11 @@ export class DeliveryCoordinator {
 			generation: this.inspection.own.generation,
 			expectedPosition: this.writer.nextPosition,
 			operationId,
-			...(content ? { message: { content, clientMessageId: operationId } } : {}),
-			...(receipt ? { receipt } : {}),
 		};
+
+		if (content) operation.message = { content, clientMessageId: operationId };
+
+		if (receipt) operation.receipt = receipt;
 
 		if (Buffer.byteLength(JSON.stringify(operation)) > API_BODY_LIMIT_BYTES)
 			throw new CliError(

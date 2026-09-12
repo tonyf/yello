@@ -785,3 +785,44 @@ test("T04 unreadable or replaced registration evidence only closes the owner", (
 		expect(calls).toEqual(["stop"]);
 	}
 });
+
+test("binding parses native payloads before invoking the connector", async () => {
+	const f = await fixture();
+	const bound: Array<StartupRecord | NativeAttachment> = [];
+
+	const handler = connectorHandler(f.registration, f.binding, {
+		closed: () => false,
+		initialized: async () => true,
+		channelEnabled: true,
+		stop() {},
+		bound: (record) => {
+			bound.push(record);
+		},
+	});
+
+	for (const payload of [null, [], { ...f.record, identity: { ...f.record.identity, profileId: 42 } }]) {
+		const response = await handler(
+			new Request("http://localhost/bind", {
+				method: "POST",
+				headers: { authorization: `Bearer ${f.registration.token}` },
+				body: JSON.stringify({ ...f.registration, payload }),
+			}),
+		);
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({ error: "native_binding_mismatch" });
+	}
+
+	expect(bound).toHaveLength(0);
+
+	const response = await handler(
+		new Request("http://localhost/bind", {
+			method: "POST",
+			headers: { authorization: `Bearer ${f.registration.token}` },
+			body: JSON.stringify({ ...f.registration, payload: f.record }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(bound).toEqual([f.record]);
+});

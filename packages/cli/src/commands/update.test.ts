@@ -10,11 +10,13 @@ async function runUpdate(args: string[] = []) {
 		stdout: "pipe",
 		stderr: "pipe",
 	});
+
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
 		proc.exited,
 	]);
+
 	return { stdout, stderr, exitCode };
 }
 

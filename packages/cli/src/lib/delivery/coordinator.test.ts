@@ -12,7 +12,7 @@ import { fakeCodexServer } from "./fixtures/fake-codex-server";
 import type { NativeAdapter } from "./offer";
 import { present } from "./runner";
 
-function fixture(validateWriter: () => Promise<unknown> = async () => {}) {
+function fixture(validateWriter: () => Promise<void> = async () => {}) {
 	const chatId = crypto.randomUUID(),
 		layout = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()),
 		[own, peer] = layout.directions;

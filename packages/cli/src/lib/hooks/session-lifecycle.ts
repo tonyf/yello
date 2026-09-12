@@ -149,8 +149,8 @@ export class SessionLifecycle<T, R> {
 	reset() {
 		this.drainTo({ kind: "unbound" });
 	}
-	fail(error: unknown) {
-		this.drainTo({ kind: "failed", code: error instanceof CliError ? error.code : "delivery_unavailable" });
+	fail(cause: unknown) {
+		this.drainTo({ kind: "failed", code: cause instanceof CliError ? cause.code : "delivery_unavailable" });
 	}
 	async settled() {
 		for (;;) {

@@ -1,6 +1,7 @@
 import skillMarkdown from "../../skill/skills/yello-agent/SKILL.md" with { type: "text" };
 
 export const SKILL_NAME = "yello-agent";
+
 export const SKILL_SOURCE_URL = "https://github.com/tonyf/yello-skill";
 
 export function bundledSkillMarkdown() {

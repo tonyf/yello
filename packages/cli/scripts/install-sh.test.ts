@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repositoryRoot = resolve(import.meta.dir, "../../..");
+
 const installerPath = join(repositoryRoot, "packages", "web", "public", "install.sh");
+
 const cleanup: Array<() => void> = [];
 
 afterEach(() => {
@@ -14,11 +16,13 @@ afterEach(() => {
 function fixtureDir(prefix: string): string {
 	const path = mkdtempSync(join(tmpdir(), prefix));
 	cleanup.push(() => rmSync(path, { recursive: true, force: true }));
+
 	return path;
 }
 
 function currentTarget(): string {
 	const arch = process.arch === "arm64" ? "arm64" : "x64";
+
 	return process.platform === "darwin" ? `darwin-${arch}` : `linux-${arch}-glibc`;
 }
 
@@ -33,11 +37,13 @@ async function runInstaller(home: string, baseUrl: string, ...args: string[]) {
 		stdout: "pipe",
 		stderr: "pipe",
 	});
+
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
 		proc.exited,
 	]);
+
 	return { stdout, stderr, exitCode };
 }
 
@@ -49,6 +55,7 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 		const home = fixtureDir("yello-installer-home-");
 		const payloadDir = join(fixture, "payload");
 		mkdirSync(payloadDir, { recursive: true });
+
 		for (const releaseVersion of [version, "1.2.4"]) {
 			const releaseDir = join(fixture, "cli", "releases", releaseVersion);
 			const artifact = `yello-v${releaseVersion}-${target}.tar.gz`;
@@ -59,15 +66,20 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 			);
 			chmodSync(join(payloadDir, "yello"), 0o755);
 			writeFileSync(join(payloadDir, "LICENSE"), "test license\n");
+
 			const tar = Bun.spawnSync(["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE"], {
 				cwd: payloadDir,
 			});
+
 			expect(tar.exitCode).toBe(0);
+
 			const digest = new Bun.CryptoHasher("sha256")
 				.update(await Bun.file(join(releaseDir, artifact)).arrayBuffer())
 				.digest("hex");
+
 			writeFileSync(join(releaseDir, "SHA256SUMS"), `${digest}  ${artifact}\n`);
 		}
+
 		writeFileSync(join(fixture, "cli", "latest"), `${version}\n`);
 
 		const server = Bun.serve({
@@ -75,9 +87,11 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 			async fetch(request) {
 				const path = join(fixture, new URL(request.url).pathname.slice(1));
 				const file = Bun.file(path);
+
 				return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
 			},
 		});
+
 		cleanup.push(() => server.stop(true));
 		const baseUrl = `http://127.0.0.1:${server.port}`;
 
@@ -117,13 +131,16 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 		writeFileSync(join(fixture, "cli", "latest"), `${version}\n`);
 		writeFileSync(join(releaseDir, artifact), "not an archive");
 		writeFileSync(join(releaseDir, "SHA256SUMS"), `${"0".repeat(64)}  ${artifact}\n`);
+
 		const server = Bun.serve({
 			port: 0,
 			async fetch(request) {
 				const file = Bun.file(join(fixture, new URL(request.url).pathname.slice(1)));
+
 				return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
 			},
 		});
+
 		cleanup.push(() => server.stop(true));
 
 		const result = await runInstaller(home, `http://127.0.0.1:${server.port}`, "--quiet");

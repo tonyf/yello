@@ -26,6 +26,7 @@ describe("describeCliError", () => {
 			commandName: "chast",
 			candidates: ["agents", "chats", "connections", "orgs"],
 		});
+
 		expect(describeCliError(error)).toEqual(["Command not found: chast. Did you mean chats?"]);
 	});
 
@@ -34,6 +35,7 @@ describe("describeCliError", () => {
 			commandName: "frobnicate",
 			candidates: ["agents", "chats", "connections", "orgs"],
 		});
+
 		expect(describeCliError(error)).toEqual(["Command not found: frobnicate"]);
 	});
 
@@ -44,6 +46,7 @@ describe("describeCliError", () => {
 				values: { rawName: "--jsn", candidates: ["--json", "--help"] },
 			}),
 		]);
+
 		expect(describeCliError(error)).toEqual(["Unknown option: --jsn. Did you mean --json?"]);
 	});
 

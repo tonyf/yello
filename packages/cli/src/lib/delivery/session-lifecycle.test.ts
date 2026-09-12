@@ -28,6 +28,7 @@ test.each(["connection", "adapter"])("discovery upgrade notices wait for %s read
 	let connected = gate !== "connection",
 		ready = gate !== "adapter",
 		attempts = 0;
+
 	const f = fixture({ connectionReady: () => connected, discovery: (options) => new ChatDiscovery(options) });
 	f.api.discoveryPage = async () => {
 		throw new CliError("Older server", "http_404", 404);

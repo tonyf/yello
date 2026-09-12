@@ -13,14 +13,14 @@ export class DeliveryFailure extends CliError {
 }
 
 /** Protocol uncertainty takes precedence over transport status (including a 503 after dispatch). */
-export function classifyLifecycleFailure(error: unknown, operation: OperationKind, now: number): LifecycleFault {
-	const code = error instanceof CliError ? error.code : "delivery_unavailable";
-	const status = error instanceof CliError ? error.status : undefined;
+export function classifyLifecycleFailure(cause: unknown, operation: OperationKind, now: number): LifecycleFault {
+	const code = cause instanceof CliError ? cause.code : "delivery_unavailable";
+	const status = cause instanceof CliError ? cause.status : undefined;
 
 	if (["delivery_suspended", "recovery_in_progress", "delivery_notice_obsolete"].includes(code))
 		return { code, scope: "operation", disposition: "ignore", evidence: "definite-rejection" };
 
-	if (isSessionFailure(error, code, status))
+	if (isSessionFailure(cause, code, status))
 		return { code, scope: "session", disposition: "stop", evidence: "definite-rejection" };
 
 	if (code === "delivery_outcome_unknown" || code === "fence_installation_requires_inspection")
@@ -37,25 +37,25 @@ export function classifyLifecycleFailure(error: unknown, operation: OperationKin
 
 	if (
 		operation === "check" ||
-		isTransientError(error) ||
+		isTransientError(cause) ||
 		code === "request_timeout" ||
-		(error instanceof DeliveryFailure && error.disposition === "retry")
+		(cause instanceof DeliveryFailure && cause.disposition === "retry")
 	) {
 		return {
 			code,
 			scope: "operation",
 			disposition: "retry",
 			evidence: "read-only",
-			retryAt: retryDeadline(error, now),
+			retryAt: retryDeadline(cause, now),
 		};
 	}
 
 	return { code, scope: "chat", disposition: "review", evidence: "definite-rejection" };
 }
 
-function isSessionFailure(error: unknown, code: string, status?: number) {
+function isSessionFailure(cause: unknown, code: string, status?: number) {
 	return (
-		(error instanceof DeliveryFailure && error.disposition === "stop") ||
+		(cause instanceof DeliveryFailure && cause.disposition === "stop") ||
 		status === 401 ||
 		(status === 403 && code === "http_403") ||
 		["auth_expired", "assignment_changed", "delivery_identity_mismatch", "native_binding_mismatch"].includes(code)
@@ -69,8 +69,8 @@ function isChatRemoval(code: string, status?: number) {
 	);
 }
 
-function retryDeadline(error: unknown, now: number) {
-	const seconds = error instanceof CliError ? error.retryAfterSeconds : undefined;
+function retryDeadline(cause: unknown, now: number) {
+	const seconds = cause instanceof CliError ? cause.retryAfterSeconds : undefined;
 	const delay = seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
 
 	return now + Math.max(5000, Number.isFinite(delay) ? delay : 0);

@@ -1,8 +1,18 @@
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { z } from "zod";
 import { CLI_VERSION } from "@/lib/version";
-import { type Method, Notification, type Notify, Requests, type Result, Results, RpcMessage } from "./codex-protocol";
+import {
+	type Method,
+	type Params,
+	Notification,
+	type Notify,
+	Requests,
+	type Result,
+	Results,
+	RpcMessage,
+} from "./codex-protocol";
 import { CODEX_MAX_MESSAGE_BYTES, CODEX_RPC_TIMEOUT_MS } from "./constants";
 import { DeliveryFailure } from "./errors";
 import type { NativeCallOptions } from "./offer";
@@ -15,6 +25,7 @@ export class CodexRpcError extends Error {
 		super(message);
 	}
 }
+
 export class CodexTransportError extends DeliveryFailure {
 	constructor(
 		message: string,
@@ -24,16 +35,18 @@ export class CodexTransportError extends DeliveryFailure {
 		super(message, code, code === "codex_protocol_error" ? "stop" : "retry");
 	}
 }
+
 type Waiting = {
 	method: Method;
-	resolve(value: unknown): void;
+	resolve(value: Result<Method>): void;
 	reject(error: Error): void;
 	timer: ReturnType<typeof setTimeout>;
 	cleanup(): void;
 };
+
 export interface CodexConnection {
 	readonly serverVersion?: string;
-	request<M extends Method>(method: M, params: unknown, options?: NativeCallOptions): Promise<Result<M>>;
+	request<M extends Method>(method: M, params: Params<M>, options?: NativeCallOptions): Promise<Result<M>>;
 	close(): void;
 }
 
@@ -58,16 +71,19 @@ export class CodexRpc implements CodexConnection {
 		const target = resolve(path);
 		const directory = await mkdtemp(join(tmpdir(), "yello-codex-"));
 		let rpc: CodexRpc | undefined;
+
 		try {
 			// A safe alias prevents %, # and ? in the socket path from being interpreted as URL syntax.
 			const alias = join(directory, "control.sock");
 			await symlink(target, alias);
-			// The Codex app server closes the handshake when the permessage-deflate extension is offered. Bun's
-			// constructor accepts the option, but the DOM lib's WebSocket type hides it, hence the cast.
-			const socket = new (WebSocket as unknown as new (url: string, options: Bun.WebSocketOptions) => WebSocket)(
-				`ws+unix://${alias}`,
-				{ perMessageDeflate: false },
-			);
+
+			// SAFETY: This CLI runs on Bun, whose WebSocket constructor supports perMessageDeflate; DOM types omit that overload.
+			const BunWebSocket = WebSocket as typeof WebSocket & {
+				new (url: string, options: Bun.WebSocketOptions): WebSocket;
+			};
+
+			const socket = new BunWebSocket(`ws+unix://${alias}`, { perMessageDeflate: false });
+
 			const connection = new CodexRpc(socket, timeoutMs, disconnected);
 			rpc = connection;
 			socket.addEventListener("message", (event) => connection.receive(event.data, notify));
@@ -82,23 +98,30 @@ export class CodexRpc implements CodexConnection {
 					socket.removeEventListener("open", opened);
 					socket.removeEventListener("close", failed);
 					socket.removeEventListener("error", failed);
+
 					if (error) reject(error);
 					else resolve();
 				};
+
 				const opened = () => finish();
+
 				const failed = () =>
 					finish(new CodexTransportError("Codex socket unavailable.", "codex_unavailable", false));
+
 				const timer = setTimeout(
 					failed,
 					Math.max(0, Math.min(timeoutMs, (options.deadline ?? Infinity) - performance.now())),
 				);
+
 				options.signal?.addEventListener("abort", failed, { once: true });
 
 				socket.addEventListener("open", opened);
 				socket.addEventListener("close", failed);
 				socket.addEventListener("error", failed);
+
 				if (options.signal?.aborted) failed();
 			});
+
 			const initialization = await connection.request(
 				"initialize",
 				{
@@ -107,8 +130,10 @@ export class CodexRpc implements CodexConnection {
 				},
 				options,
 			);
+
 			connection.serverVersion = initialization.userAgent.match(/\d+\.\d+\.\d+/)?.[0];
 			socket.send(JSON.stringify(Requests.initialized.parse({ method: "initialized" })));
+
 			return connection;
 		} catch (error) {
 			rpc?.close();
@@ -120,21 +145,25 @@ export class CodexRpc implements CodexConnection {
 		}
 	}
 
-	async request<M extends Method>(method: M, params: unknown, options: NativeCallOptions = {}): Promise<Result<M>> {
+	async request<M extends Method>(method: M, params: Params<M>, options: NativeCallOptions = {}): Promise<Result<M>> {
 		if (this.closed || options.signal?.aborted)
 			throw new CodexTransportError("Codex connection closed.", "codex_unavailable", false);
+
 		if (options.deadline !== undefined && options.deadline <= performance.now())
 			throw new CodexTransportError("Codex request deadline expired.", "request_timeout", false);
 		const checked = Requests[method].safeParse(params);
+
 		if (!checked.success) throw new CodexTransportError("Invalid Codex request.", "codex_protocol_error", false);
 		const id = ++this.sequence;
-		const value = await new Promise<unknown>((resolve, reject) => {
+
+		const value = await new Promise<Result<Method>>((resolve, reject) => {
 			const cancel = () => {
 				this.pending.delete(id);
 				clearTimeout(timer);
 				options.signal?.removeEventListener("abort", cancel);
 				reject(new CodexTransportError("Codex request cancelled.", "codex_unavailable", true));
 			};
+
 			const timer = setTimeout(
 				() => {
 					this.pending.delete(id);
@@ -143,6 +172,7 @@ export class CodexRpc implements CodexConnection {
 				},
 				Math.max(0, Math.min(this.timeoutMs, (options.deadline ?? Infinity) - performance.now())),
 			);
+
 			this.pending.set(id, {
 				method,
 				resolve,
@@ -151,6 +181,7 @@ export class CodexRpc implements CodexConnection {
 				cleanup: () => options.signal?.removeEventListener("abort", cancel),
 			});
 			options.signal?.addEventListener("abort", cancel, { once: true });
+
 			try {
 				this.socket.send(JSON.stringify({ id, method, params: checked.data }));
 			} catch {
@@ -160,31 +191,50 @@ export class CodexRpc implements CodexConnection {
 				reject(new CodexTransportError("Codex request was not written.", "codex_unavailable", false));
 			}
 		});
-		// The key selects the checked result schema. This assertion preserves that key's generic return type.
+
+		// SAFETY: receive validates with Results[waiting.method]; the pending ID preserves the request method M.
 		return value as Result<M>;
 	}
 
+	// oxlint-disable-next-line anti-slop/no-unknown-parameters -- WebSocket message boundary; text and RPC schemas validate it below.
 	private receive(data: unknown, notify: Notify) {
-		if (typeof data !== "string" || Buffer.byteLength(data) > CODEX_MAX_MESSAGE_BYTES) {
+		const text = z.string().safeParse(data);
+
+		if (!text.success || Buffer.byteLength(text.data) > CODEX_MAX_MESSAGE_BYTES) {
 			this.fail("Invalid or oversized Codex message.", "codex_protocol_error");
 			this.socket.close();
+
 			return;
 		}
+
 		try {
-			const { method, id, params, error: messageError, result: messageResult } = RpcMessage.parse(JSON.parse(data));
+			const {
+				method,
+				id,
+				params,
+				error: messageError,
+				result: messageResult,
+			} = RpcMessage.parse(JSON.parse(text.data));
+
 			// Approvals belong to the native client. This connection stays silent.
 			if (method !== undefined) {
 				if (id !== undefined) return;
+
 				if (["thread/archived", "thread/closed", "thread/status/changed"].includes(method))
 					notify(Notification.parse({ method, params }));
+
 				return;
 			}
-			if (typeof id !== "number") throw new Error("Missing response ID");
-			const waiting = this.pending.get(id);
+
+			const responseId = z.number().parse(id);
+			const waiting = this.pending.get(responseId);
+
 			if (!waiting) return;
+
 			if ((messageError !== undefined) === (messageResult !== undefined)) throw new Error("Invalid response union");
+
 			if (messageError) {
-				this.pending.delete(id);
+				this.pending.delete(responseId);
 				clearTimeout(waiting.timer);
 				waiting.cleanup();
 				const { code, message } = messageError;
@@ -193,10 +243,12 @@ export class CodexRpc implements CodexConnection {
 						? new DeliveryFailure(message, "-32001", "retry")
 						: new CodexRpcError(code, message),
 				);
+
 				return;
 			}
+
 			const result = Results[waiting.method].parse(messageResult);
-			this.pending.delete(id);
+			this.pending.delete(responseId);
 			clearTimeout(waiting.timer);
 			waiting.cleanup();
 			waiting.resolve(result);
@@ -210,11 +262,13 @@ export class CodexRpc implements CodexConnection {
 		if (this.closed) return;
 
 		this.closed = true;
+
 		for (const waiting of this.pending.values()) {
 			clearTimeout(waiting.timer);
 			waiting.cleanup();
 			waiting.reject(new CodexTransportError(message, code, true));
 		}
+
 		this.pending.clear();
 		this.disconnected(new DeliveryFailure(message, code, code === "codex_protocol_error" ? "stop" : "retry"));
 	}

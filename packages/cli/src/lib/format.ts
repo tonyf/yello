@@ -5,10 +5,15 @@ import { getAgentProfile } from "gunshi/agent";
 const plain = getAgentProfile().isAgent;
 
 const W = plain ? "" : "\x1b[0m";
+
 const D = plain ? "" : "\x1b[2m";
+
 const B = plain ? "" : "\x1b[1m";
+
 const R = plain ? "" : "\x1b[31m";
+
 const G = plain ? "" : "\x1b[32m";
+
 const C = plain ? "" : "\x1b[36m";
 
 export function dim(text: string) {
@@ -38,10 +43,13 @@ export function formatDeviceUserCode(value: string) {
 const terminalSequence =
 	// oxlint-disable-next-line eslint/no-control-regex -- terminal escape sequences are the input being removed.
 	/[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*)?\u0007)|(?:(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g;
+
 // oxlint-disable-next-line eslint/no-control-regex -- terminal string sequences are the input being removed.
 const terminalString = /(?:\u001b[\]PX^_]|\u0090|\u0098|\u009d|\u009e|\u009f)[\s\S]*?(?:\u0007|\u001b\\|\u009c|$)/g;
+
 // oxlint-disable-next-line eslint/no-control-regex -- unsafe control characters are the input being removed.
 const unsafeControl = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
+
 // Directional formatting characters are invisible but can reorder surrounding
 // terminal text. Unicode's Bidi_Control property includes the marks, embeddings,
 // overrides, and isolates while excluding ordinary RTL letters.
@@ -64,10 +72,13 @@ export function printTable(rows: [string, string][]) {
 				terminalSafeText(value.replace(/\r\n?|\u2028|\u2029/g, "\n")),
 			] as const,
 	);
+
 	const maxLabel = Math.max(...safeRows.map(([label]) => label.length));
+
 	for (const [label, value] of safeRows) {
 		const [firstLine, ...continuationLines] = value.split("\n");
 		console.log(`  ${dim(label.padEnd(maxLabel + 2))}${firstLine}`);
+
 		for (const line of continuationLines) console.log(`  ${dim("".padEnd(maxLabel + 2))}${line}`);
 	}
 }

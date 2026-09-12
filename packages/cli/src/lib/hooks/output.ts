@@ -58,7 +58,7 @@ const ACTIONS = new Map<string, string>(
 		claude_channel_required:
 			"Enable the Yello plugin and start Claude Code with --channels plugin:yello@yello so its channel can attach, then resume this session.",
 		codex_daemon_required:
-			"Cannot connect to the Codex app-server. Is it running? Keep codex app-server --listen unix:// running in another terminal (or run codex app-server daemon start with the installer build), then start Codex again in a terminal.",
+			"Cannot connect to the Codex App Server. With the official standalone installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. For manual setup without remote control, use codex app-server daemon start instead. Without the managed package, keep codex app-server --listen unix:// running in a separate terminal.",
 		native_connection_failed:
 			"Cannot attach to this thread through the Codex app-server on its control socket. Use a terminal Codex session on a supported version, then resume this thread.",
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",

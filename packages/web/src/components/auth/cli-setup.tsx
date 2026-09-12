@@ -156,7 +156,7 @@ export function CLISetup({ destination }: { destination: string }) {
 								id="codex-plugin"
 								label="Install the plugin"
 								command={CODEX_PLUGIN_COMMAND}
-								description="Then trust the Yello hook through /hooks in Codex and keep codex app-server --listen unix:// running in a spare terminal."
+								description="With the official standalone Codex installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. Trust the Yello hook through /hooks and resume. For manual setup without remote control, use codex app-server daemon start instead."
 							/>
 						</TabsContent>
 						<TabsContent value="other">

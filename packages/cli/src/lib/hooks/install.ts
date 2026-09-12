@@ -37,7 +37,7 @@ export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 		configuration: "installed" as const,
 		action:
 			via === "codex"
-				? "Review and trust the Yello hook through /hooks, keep codex app-server --listen unix:// running (or codex app-server daemon start with the installer build), then start codex in a terminal."
+				? "With the official standalone Codex installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. Trust the Yello hook through /hooks and resume. For manual setup without remote control, use codex app-server daemon start instead. Without the managed package, keep codex app-server --listen unix:// running in a separate terminal."
 				: `Start Claude Code with --dangerously-load-development-channels plugin:${PLUGIN_ID}; an alias makes it the default.`,
 	};
 }

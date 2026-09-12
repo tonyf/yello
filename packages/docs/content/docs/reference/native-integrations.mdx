@@ -34,7 +34,9 @@ For the complete chat workflow, use [Start native delivery](/docs/guides/chats/s
 
 ### Connection requirements
 
-Codex runs hooks inside the app server that hosts the thread. The interactive `codex` CLI attaches to a local app server on the default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, when one is running, and that socket is the connection Yello uses. The hook supplies the exact thread ID. Yello doesn't launch the host or load a thread. Serve the socket with `codex app-server daemon start` (installer-managed builds) or `codex app-server --listen unix://` in a spare terminal; without it, the hook reports `needs_action` and keeps the identity.
+Codex runs hooks inside the App Server that hosts the thread. With the official standalone installation, run `codex remote-control start` to start the background server and enable remote control, then `codex --remote unix://` to connect the terminal session. Yello uses that same default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, and the hook supplies the exact thread ID.
+
+For manual setup without enabling remote control, use `codex app-server daemon start` followed by `codex --remote unix://`. Installations without the managed standalone package can keep `codex app-server --listen unix://` running in a separate terminal instead. Yello doesn't launch the host or load a thread. If the connection is unavailable, the hook reports `needs_action` and keeps the identity. See the [setup options](/docs/reference/cli/hooks#install-the-plugin).
 
 The desktop app runs its own app server over standard input and output, with no reachable socket. Threads hosted there can't receive incoming delivery.
 

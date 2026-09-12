@@ -38,6 +38,8 @@ describe("agent auth registration", () => {
 		};
 
 		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:publish" })).toBe(600);
+		expect(CAPABILITIES.find(({ name }) => name === "profile:share")).toMatchObject({ approvalStrength: "session" });
+		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:share" })).toBe(600);
 		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:read" })).toBeUndefined();
 	});
 

@@ -145,7 +145,8 @@ test("missing config offers the native question once and only an explicit save c
 	expect((await f.run()).stdout).not.toContain("No folder sharing default");
 	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
 	const changed = await f.run({ args: ["agent", "visibility", "--visibility", "public", "--no-pretty"], env });
-	expect(changed.exitCode).toBe(0);
+	expect(changed.exitCode, changed.stderr).toBe(0);
+	expect(f.api.state.capabilityRequests).toEqual([["profile:publish"]]);
 	const data = JSON.parse(changed.stdout).data;
 	expect(data.agent).toMatchObject({ kind: "ephemeral", visibility: "public" });
 	expect(data.directoryDefault.question).toContain("all new chats");
@@ -298,12 +299,14 @@ test("visibility-only changes preserve organization scope and offer that scope a
 
 	for (const visibility of ["public", "private"]) {
 		const result = await f.run({ args: ["agent", "visibility", "--visibility", visibility, "--no-pretty"], env });
-		expect(result.exitCode).toBe(0);
+		expect(result.exitCode, result.stderr).toBe(0);
 		const data = JSON.parse(result.stdout).data;
 		expect(data.agent).toMatchObject({ visibility, organizationId, kind: "ephemeral" });
 		expect(data.directoryDefault.saveCommand).toContain(`--organization ${organizationId}`);
 	}
 
+	expect(f.api.state.capabilityRequests).toEqual([["profile:publish"]]);
+	expect(f.api.requests).not.toContain("/api/agents/profile-hook");
 	expect(f.api.state.sharingUpdates).toEqual([{ visibility: "public" }, { visibility: "private" }]);
 	expect(readDirectorySharing(f.directory).sharing).toEqual({ visibility: "organization", organizationId });
 });

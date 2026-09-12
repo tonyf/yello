@@ -256,7 +256,7 @@ function rejectLegacyAgentCommand(subcommand: string, tokens: string[], session?
 		replaced("Use yello agent create --resume <attempt-id> to resume provisioning.");
 
 	if (subcommand === "update" && tokens.some((value) => /^--(?:public|private)(?:=|$)/.test(value)))
-		replaced("Use yello agent publish or yello agent unpublish to change visibility.");
+		replaced("Use yello agent visibility --visibility <private|organization|public> to change visibility.");
 }
 
 function acceptsSelectors(command: string, subcommand: string): boolean {

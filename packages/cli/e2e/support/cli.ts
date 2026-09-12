@@ -147,7 +147,7 @@ export class CliClient {
 
 		try {
 			const { line } = await child.managed.waitForLine(
-				(line) => line.startsWith("YELLO_DELIVERY_SOCKET="),
+				(line) => line.startsWith("YELLO_DELIVERY_MODE=manual YELLO_DELIVERY_SOCKET="),
 				20000,
 				"stderr",
 			);
@@ -156,7 +156,7 @@ export class CliClient {
 				token = /YELLO_DELIVERY_TOKEN=(\S+)/.exec(line)?.[1];
 
 			if (!socket || !token) throw new Error("Missing coordinator IPC credentials");
-			const ipc = { YELLO_DELIVERY_SOCKET: socket, YELLO_DELIVERY_TOKEN: token };
+			const ipc = { YELLO_DELIVERY_MODE: "manual", YELLO_DELIVERY_SOCKET: socket, YELLO_DELIVERY_TOKEN: token };
 			this.writers.set(key, { env: ipc, close: () => native.close() });
 
 			return ipc;

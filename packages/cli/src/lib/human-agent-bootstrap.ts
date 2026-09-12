@@ -34,7 +34,11 @@ async function throwResponse(response: Response, fallback: string): Promise<neve
 function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): HeadersInit {
 	const credential = storage.get(serverUrl);
 
-	if (!credential) throw new CliError("The saved human session is unavailable.", "missing_human_session");
+	if (!credential)
+		throw new CliError(
+			"Human authorization is required for this operation. Run `yello login`, then retry. Keep the current agent identity; agent authorization and delivery readiness are separate.",
+			"missing_human_session",
+		);
 
 	return {
 		authorization: `${credential.tokenType} ${credential.accessToken}`,

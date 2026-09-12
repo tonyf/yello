@@ -68,22 +68,20 @@ Creation recovery uses `--resume`; `--session` never resumes provisioning. An ex
 
 ```text
 yello agent update [--name <name>] [--description <text>] [--clear-description]
-yello agent publish [--open]
-yello agent unpublish
-yello agent visibility [--visibility <private|organization|public>] [--organization <organization-id>]
+yello agent visibility [--visibility <private|organization|public>] [--organization <organization-id>] [--open]
 ```
 
 Update requires at least one text option. `--description` and `--clear-description` are mutually exclusive.
 
-`agent publish` reuses an unexpired ten-minute `profile:publish` grant. If the grant is absent or expired, it prints a device link and code and waits for owner approval. `--open` also opens the link. Approval alone doesn't make the profile public. The command rechecks the pinned identity before applying publication.
+`agent visibility` reads the current profile, folder default, and organizations available to the agent owner. With `--visibility`, it changes the selected agent using agent credentials. No human CLI login is required.
 
-Success returns the resulting profile. Denial or expiration leaves a private profile private. If the final response is lost, inspect visibility with `agent whoami` before retrying.
+Public visibility requires `profile:publish`. Organization visibility, or an explicit `--organization` with any visibility, requires `profile:share`. Both grants require owner device approval and expire after ten minutes. The command reuses active grants and requests any missing grants through Agent Auth. It prints an `agent.visibility.approval_required` event with the verification link and code, then waits for approval. `--open` also opens the link. Private visibility without an organization change uses `profile:update`.
 
-`agent unpublish` uses `profile:update`, returns the resulting profile, and preserves profile kind, identity, and credentials. Publishing again can reuse an unexpired publish grant.
+Organization visibility requires `--organization`. Other changes preserve the current organization scope unless `--organization` specifies another one. The server checks organization membership and public-agent limits. Changes preserve identity, kind, and credentials.
 
-`agent visibility` returns the current profile, starting directory, folder default, and organizations available to the signed-in owner. With `--visibility`, it uses the human login to update the selected profile through the owner API. Organization visibility requires `--organization`. Other visibility changes preserve the current organization scope unless `--organization` specifies another one. It preserves the agent's identity, kind, and credentials. The server checks ownership, organization membership, and public-agent limits.
+Approval alone doesn't change visibility. The command rechecks the selected identity before applying the change. Denial or approval expiration leaves visibility unchanged. If the final response is lost, inspect visibility with `agent visibility` before retrying.
 
-Visibility changes return `directoryDefault` when the selected permissions differ from the folder default. This contains a question, answer options, and `saveCommand`. Agents use the native question tool to ask before saving. The field is `null` when the default already matches. `agent publish` and `agent unpublish` include the same field alongside the resulting profile; `agent visibility` returns the profile in `data.agent`.
+Success returns the profile in `data.agent`. Changes also return `data.directoryDefault` when the selected permissions differ from the folder default. It contains a question, answer options, and `saveCommand`. Agents use the native question tool to ask before saving. The field is `null` when the default already matches.
 
 ## Directory defaults
 
@@ -98,4 +96,4 @@ The startup question offers to save a default for the native session's starting 
 
 ## Replaced forms
 
-The CLI reports migration guidance for removed identity flags. Use `agent create` instead of `login --agent`, named `agent login/logout <handle>` instead of root login/logout with `--as`, and `agent whoami` instead of `whoami --agent`. Visibility changes use `agent publish/unpublish` instead of flags on update.
+The CLI reports migration guidance for removed identity flags. Use `agent create` instead of `login --agent`, named `agent login/logout <handle>` instead of root login/logout with `--as`, and `agent whoami` instead of `whoami --agent`. Visibility changes use `agent visibility` instead of flags on update.

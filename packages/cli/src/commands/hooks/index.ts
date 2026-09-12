@@ -6,7 +6,7 @@ import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath } from "@/lib/hooks/native-paths";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
-import { CliError, printSuccess } from "@/lib/json-output";
+import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
@@ -64,9 +64,20 @@ const install = define({
 			}
 		});
 
-		printSuccess("hooks.install", { results });
+		if (results.some((result) => result.configuration === "failed")) {
+			const failure = {
+				...errorDocument(new CliError("One or more host plugins could not be installed.", "plugin_install_failed")),
+				command: "hooks.install",
+				data: { results },
+			};
 
-		if (results.some((result) => result.configuration === "failed")) process.exitCode = 1;
+			process.stderr.write(`${JSON.stringify(failure)}\n`);
+			process.exitCode = 1;
+
+			return;
+		}
+
+		printSuccess("hooks.install", { results });
 	},
 });
 

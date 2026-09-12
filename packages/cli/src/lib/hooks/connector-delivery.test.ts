@@ -553,6 +553,7 @@ test("generated short native command routes through the configured session", asy
 		async fetch(request) {
 			received = new URL(request.url).pathname;
 			expect(request.headers.get("authorization")).toBe(`Bearer ${f.registration.token}`);
+			expect((await request.json()).payload).toEqual({ chat: chatId, offset: 0 });
 
 			return Response.json({ contextKey: f.record.contextKey, chats: [] });
 		},
@@ -562,7 +563,7 @@ test("generated short native command routes through the configured session", asy
 		server.stop(true);
 	});
 
-	const child = Bun.spawn(["/bin/sh", "-c", `${command} status`], {
+	const child = Bun.spawn(["/bin/sh", "-c", `${command} status --no-pretty --chat ${chatId}`], {
 		env: {
 			...process.env,
 			CODEX_THREAD_ID: f.record.contextKey.slice(6),
@@ -897,4 +898,59 @@ test("delivery status exposes manager retry health without remote authentication
 	const status = await nativeDeliveryStatus({ offset: 0 });
 	expect(status.data).toMatchObject({ state: "retrying", code: "unavailable", connection: "ready", attempt: 1 });
 	expect(f.requests).toHaveLength(requests);
+});
+
+test("manual status sends only coordinator fields for every output mode", async () => {
+	const root = mkdtempSync(join(tmpdir(), "yello-status-payload-"));
+	const socket = join(root, "status.sock");
+	const payloads: unknown[] = [];
+
+	const server = Bun.serve({
+		unix: socket,
+		async fetch(request) {
+			payloads.push((await request.json()).payload);
+
+			return Response.json({ connection: "ready" });
+		},
+	});
+
+	try {
+		for (const flags of [[], ["--no-pretty"], ["--pretty"]]) {
+			const child = Bun.spawn(
+				[
+					process.execPath,
+					"--no-env-file",
+					resolve(import.meta.dir, "../../index.ts"),
+					"delivery",
+					"status",
+					...flags,
+				],
+				{
+					env: {
+						...process.env,
+						YELLO_DELIVERY_MODE: "manual",
+						YELLO_DELIVERY_SOCKET: socket,
+						YELLO_DELIVERY_TOKEN: "test",
+						YELLO_SENTRY_DSN: "",
+					},
+					stdout: "pipe",
+					stderr: "pipe",
+				},
+			);
+
+			const [stdout, stderr, exitCode] = await Promise.all([
+				new Response(child.stdout).text(),
+				new Response(child.stderr).text(),
+				child.exited,
+			]);
+
+			expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+			expect(JSON.parse(stdout).data.connection).toBe("ready");
+		}
+
+		expect(payloads).toEqual([{ offset: 0 }, { offset: 0 }, { offset: 0 }]);
+	} finally {
+		server.stop(true);
+		rmSync(root, { recursive: true, force: true });
+	}
 });

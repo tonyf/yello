@@ -285,14 +285,20 @@ mv "$release_stage" "$release_dir"
 current_stage="$INSTALL_ROOT/.current.$$"
 rm -f "$current_stage"
 ln -s "$release_dir" "$current_stage"
-mv -f "$current_stage" "$CURRENT_LINK"
+# Replace the link itself, not a file inside the release directory it points to.
+if [ "$os" = darwin ]; then
+  mv -fh "$current_stage" "$CURRENT_LINK"
+else
+  mv -fT "$current_stage" "$CURRENT_LINK"
+fi
 
 mkdir -p "$BIN_DIR"
 bin_stage="$BIN_DIR/.yello.$$"
 rm -f "$bin_stage"
 ln -s "$CURRENT_LINK/yello" "$bin_stage"
 mv -f "$bin_stage" "$BIN_PATH"
-"$BIN_PATH" --version >/dev/null
+active_version="$("$BIN_PATH" --version | awk '{ print $NF }' | sed 's/^v//')"
+[ "$active_version" = "$VERSION" ] || { echo "Active Yello binary reported version $active_version, expected $VERSION." >&2; exit 1; }
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) path_configured=true ;;

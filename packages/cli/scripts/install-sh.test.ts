@@ -42,31 +42,33 @@ async function runInstaller(home: string, baseUrl: string, ...args: string[]) {
 }
 
 describe.skipIf(process.platform === "win32")("install.sh", () => {
-	test("installs idempotently, verifies the archive, and preserves user state on uninstall", async () => {
+	test("installs idempotently, activates upgrades, and preserves user state on uninstall", async () => {
 		const version = "1.2.3";
 		const target = currentTarget();
-		const artifact = `yello-v${version}-${target}.tar.gz`;
 		const fixture = fixtureDir("yello-installer-fixture-");
 		const home = fixtureDir("yello-installer-home-");
-		const releaseDir = join(fixture, "cli", "releases", version);
 		const payloadDir = join(fixture, "payload");
-		mkdirSync(releaseDir, { recursive: true });
 		mkdirSync(payloadDir, { recursive: true });
+		for (const releaseVersion of [version, "1.2.4"]) {
+			const releaseDir = join(fixture, "cli", "releases", releaseVersion);
+			const artifact = `yello-v${releaseVersion}-${target}.tar.gz`;
+			mkdirSync(releaseDir, { recursive: true });
+			writeFileSync(
+				join(payloadDir, "yello"),
+				`#!/bin/sh\nif [ "\${1:-}" = "--version" ]; then printf '${releaseVersion}\\n'; exit 0; fi\nexit 0\n`,
+			);
+			chmodSync(join(payloadDir, "yello"), 0o755);
+			writeFileSync(join(payloadDir, "LICENSE"), "test license\n");
+			const tar = Bun.spawnSync(["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE"], {
+				cwd: payloadDir,
+			});
+			expect(tar.exitCode).toBe(0);
+			const digest = new Bun.CryptoHasher("sha256")
+				.update(await Bun.file(join(releaseDir, artifact)).arrayBuffer())
+				.digest("hex");
+			writeFileSync(join(releaseDir, "SHA256SUMS"), `${digest}  ${artifact}\n`);
+		}
 		writeFileSync(join(fixture, "cli", "latest"), `${version}\n`);
-		writeFileSync(
-			join(payloadDir, "yello"),
-			`#!/bin/sh\nif [ "\${1:-}" = "--version" ]; then printf '${version}\\n'; exit 0; fi\nexit 0\n`,
-		);
-		chmodSync(join(payloadDir, "yello"), 0o755);
-		writeFileSync(join(payloadDir, "LICENSE"), "test license\n");
-		const tar = Bun.spawnSync(["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE"], {
-			cwd: payloadDir,
-		});
-		expect(tar.exitCode).toBe(0);
-		const digest = new Bun.CryptoHasher("sha256")
-			.update(await Bun.file(join(releaseDir, artifact)).arrayBuffer())
-			.digest("hex");
-		writeFileSync(join(releaseDir, "SHA256SUMS"), `${digest}  ${artifact}\n`);
 
 		const server = Bun.serve({
 			port: 0,
@@ -87,6 +89,12 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 		const profile = readFileSync(join(home, ".profile"), "utf8");
 		expect(profile.match(/# >>> Yello installer >>>/g)).toHaveLength(1);
 		expect(existsSync(join(home, ".local", "bin", "yello"))).toBe(true);
+		writeFileSync(join(fixture, "cli", "latest"), "1.2.4\n");
+		const upgrade = await runInstaller(home, baseUrl, "--quiet", "--print-version");
+		expect(upgrade).toMatchObject({ exitCode: 0, stdout: "1.2.4\n" });
+		const active = Bun.spawnSync([join(home, ".local", "bin", "yello"), "--version"]);
+		expect(active.exitCode).toBe(0);
+		expect(active.stdout.toString().trim()).toBe("1.2.4");
 
 		const configDir = join(home, ".config", "yello");
 		mkdirSync(configDir, { recursive: true });

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -488,55 +488,59 @@ globalThis.fetch = async (...args) => {
 	expect(f.api.state.registrations).toBe(1);
 });
 
-test.each([true, false])("a crashed Codex connector recovers with session resume=%s", async (resume) => {
-	const f = fixture();
-	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
-	const key = "codex:one";
-	const attachment = f.storage.getNativeAttachment(key);
+test.each([true, false])(
+	"a crashed Codex connector recovers with session resume=%s",
+	async (resume) => {
+		const f = fixture();
+		expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+		const key = "codex:one";
+		const attachment = f.storage.getNativeAttachment(key);
 
-	if (!attachment) throw new Error("missing attachment");
-	const path = attachment.connection.registration;
-	const previous = readRegistration(path);
-	const owner = readdirSync(`${path}.lock`)[0];
-	const pid = Number(/^owner-(\d+)-/.exec(owner ?? "")?.[1]);
+		if (!attachment) throw new Error("missing attachment");
+		const path = attachment.connection.registration;
+		const previous = readRegistration(path);
+		const owner = readdirSync(`${path}.lock`)[0];
+		const pid = Number(/^owner-(\d+)-/.exec(owner ?? "")?.[1]);
 
-	if (!Number.isInteger(pid) || pid <= 1) throw new Error("missing connector owner");
-	process.kill(pid, "SIGKILL");
-	const deadline = Date.now() + 5000;
+		if (!Number.isInteger(pid) || pid <= 1) throw new Error("missing connector owner");
+		process.kill(pid, "SIGKILL");
+		const deadline = Date.now() + 5000;
 
-	while (true) {
-		try {
-			process.kill(pid, 0);
-		} catch {
-			break;
+		while (true) {
+			try {
+				process.kill(pid, 0);
+			} catch {
+				break;
+			}
+
+			if (Date.now() >= deadline) throw new Error("connector did not exit");
+			await Bun.sleep(10);
 		}
 
-		if (Date.now() >= deadline) throw new Error("connector did not exit");
-		await Bun.sleep(10);
-	}
+		if (resume) expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+		const recovered = Date.now() + 10000;
 
-	if (resume) expect(state((await f.run()).stdout)).toContain("Yello: ready.");
-	const recovered = Date.now() + 10000;
+		while (f.storage.getNativeAttachment(key)?.connection.generation === previous.generation) {
+			if (Date.now() > recovered) throw new Error("Supervisor did not reattach the saved identity");
+			await Bun.sleep(25);
+		}
 
-	while (f.storage.getNativeAttachment(key)?.connection.generation === previous.generation) {
-		if (Date.now() > recovered) throw new Error("Supervisor did not reattach the saved identity");
-		await Bun.sleep(25);
-	}
-
-	const replacement = readRegistration(path);
-	expect(replacement.generation).not.toBe(previous.generation);
-	expect(f.storage.getNativeAttachment(key)?.identity).toMatchObject({
-		agentId: attachment.identity.agentId,
-		profileId: attachment.identity.profileId,
-		handle: attachment.identity.handle,
-		assignmentRevision: attachment.identity.assignmentRevision,
-	});
-	expect(f.api.state.registrations).toBe(1);
-	// Repeated startup reuses the live replacement instead of spawning another owner.
-	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
-	expect(readRegistration(path).generation).toBe(replacement.generation);
-	expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
-});
+		const replacement = readRegistration(path);
+		expect(replacement.generation).not.toBe(previous.generation);
+		expect(f.storage.getNativeAttachment(key)?.identity).toMatchObject({
+			agentId: attachment.identity.agentId,
+			profileId: attachment.identity.profileId,
+			handle: attachment.identity.handle,
+			assignmentRevision: attachment.identity.assignmentRevision,
+		});
+		expect(f.api.state.registrations).toBe(1);
+		// Repeated startup reuses the live replacement instead of spawning another owner.
+		expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+		expect(readRegistration(path).generation).toBe(replacement.generation);
+		expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
+	},
+	45000,
+);
 
 test.each(["recover", "close", "session-change"])(
 	"Claude reconnect retries a failed self-bind: %s",
@@ -614,32 +618,36 @@ test.each(["recover", "close", "session-change"])(
 	20000,
 );
 
-test.each(["unuse", "unloaded", "closed"])("Codex recovery stops when the destination becomes %s", async (change) => {
-	const f = fixture();
-	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
-	const key = "codex:one";
-	const attachment = f.storage.getNativeAttachment(key);
+test.each(["unuse", "unloaded", "closed"])(
+	"Codex recovery stops when the destination becomes %s",
+	async (change) => {
+		const f = fixture();
+		expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+		const key = "codex:one";
+		const attachment = f.storage.getNativeAttachment(key);
 
-	if (!attachment) throw new Error("missing attachment");
-	const path = attachment.connection.registration;
-	const registration = readRegistration(path);
+		if (!attachment) throw new Error("missing attachment");
+		const path = attachment.connection.registration;
+		const registration = readRegistration(path);
 
-	if (!registration.connectorPid) throw new Error("missing worker PID");
-	process.kill(registration.connectorPid, "SIGKILL");
+		if (!registration.connectorPid) throw new Error("missing worker PID");
+		process.kill(registration.connectorPid, "SIGKILL");
 
-	if (change === "unuse") f.storage.clearAssignment(key, attachment.assignmentRevision);
-	else if (change === "unloaded") f.native.state.thread.status = { type: "notLoaded" };
-	else f.native.close();
-	const deadline = Date.now() + 10000;
+		if (change === "unuse") f.storage.clearAssignment(key, attachment.assignmentRevision);
+		else if (change === "unloaded") f.native.state.thread.status = { type: "notLoaded" };
+		else f.native.close();
+		const deadline = Date.now() + 40000;
 
-	while (readSupervisor(path)?.state !== "needs_action") {
-		if (Date.now() > deadline) throw new Error("Supervisor kept recovering an invalid destination");
-		await Bun.sleep(25);
-	}
+		while (readSupervisor(path)?.state !== "needs_action") {
+			if (Date.now() > deadline) throw new Error("Supervisor kept recovering an invalid destination");
+			await Bun.sleep(25);
+		}
 
-	expect(f.storage.getNativeAttachment(key)?.connection.generation).toBe(registration.generation);
-	expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
-});
+		expect(f.storage.getNativeAttachment(key)?.connection.generation).toBe(registration.generation);
+		expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
+	},
+	45000,
+);
 
 test("closing a Codex connector intentionally also stops its supervisor", async () => {
 	const f = fixture();
@@ -719,3 +727,65 @@ test("delivery status remains local while Codex reattachment waits for the serve
 
 	expect(f.api.state.registrations).toBe(1);
 });
+
+test("Codex recovery waits for a temporarily absent socket and reuses the loaded thread", async () => {
+	const f = fixture();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const attachment = f.storage.getNativeAttachment("codex:one");
+
+	if (!attachment) throw new Error("missing attachment");
+	const path = attachment.connection.registration;
+	const supervisor = readSupervisor(path);
+	const parked = `${f.native.path}.parked`;
+	renameSync(f.native.path, parked);
+	f.native.disconnect();
+	const deadline = Date.now() + 10000;
+
+	while (readSupervisor(path)?.code !== "codex_daemon_required") {
+		if (Date.now() > deadline) throw new Error("Missing socket did not enter retry state");
+		await Bun.sleep(25);
+	}
+
+	expect(readSupervisor(path)).toMatchObject({ state: "retrying", pid: supervisor?.pid });
+	renameSync(parked, f.native.path);
+
+	while (f.storage.getNativeAttachment("codex:one")?.connection.generation === attachment.connection.generation) {
+		if (Date.now() > deadline) throw new Error("Socket restoration did not recover delivery");
+		await Bun.sleep(25);
+	}
+
+	expect(f.storage.getAssignment("codex:one")?.revision).toBe(attachment.assignmentRevision);
+	expect(f.api.state.registrations).toBe(1);
+	expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
+}, 15000);
+
+test("terminal Codex protocol failures remain visible after the worker exits", async () => {
+	const f = fixture();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const attachment = f.storage.getNativeAttachment("codex:one");
+
+	if (!attachment) throw new Error("missing attachment");
+	const path = attachment.connection.registration;
+	const supervisor = readSupervisor(path);
+
+	if (!supervisor) throw new Error("missing supervisor");
+	f.native.notify("thread/status/changed", { threadId: "one", status: { type: 42 } });
+	const deadline = Date.now() + 10000;
+
+	while (supervisorIsLive(supervisor)) {
+		if (Date.now() > deadline) throw new Error("Terminal failure did not stop the supervisor");
+		await Bun.sleep(25);
+	}
+
+	expect(existsSync(path)).toBe(false);
+	expect(readSupervisor(path)).toMatchObject({ state: "needs_action", code: "codex_protocol_error", attempt: 0 });
+
+	const status = await f.run({
+		args: ["delivery", "status"],
+		env: { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" },
+	});
+
+	expect(status.exitCode, status.stderr).toBe(0);
+	expect(JSON.parse(status.stdout).data).toMatchObject({ state: "needs_action", code: "codex_protocol_error" });
+	expect(f.storage.getNativeAttachment("codex:one")).toEqual(attachment);
+}, 15000);

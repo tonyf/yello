@@ -107,7 +107,15 @@ const connect = define({
 		};
 
 		if (values.supervise) await superviseCodex(options);
-		else if (await runConnector(options)) process.exitCode = 75;
+		else {
+			const outcome = await runConnector(options);
+
+			if (outcome.kind === "retry") process.exitCode = 75;
+			else if (outcome.kind === "failed") {
+				process.stdout.write(JSON.stringify({ code: outcome.code }) + "\n");
+				process.exitCode = 76;
+			}
+		}
 	},
 });
 

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { CodexAdapter } from "@/lib/delivery/codex";
 import { classifyLifecycleFailure } from "@/lib/delivery/errors";
@@ -134,8 +135,11 @@ class CodexSupervisor {
 			this.lifetime.signal.throwIfAborted();
 			this.assertSelected(previous);
 
-			if (!existsSync(this.options.nativeSocket))
-				throw new CliError("The configured Codex host is unavailable.", "codex_daemon_required");
+			if (!existsSync(this.options.nativeSocket)) {
+				await this.backoff("codex_daemon_required");
+				continue;
+			}
+
 			const adapter = CodexAdapter.forSocket(this.options.contextKey.slice(6), this.options.nativeSocket);
 			let retryCode: string;
 
@@ -178,7 +182,7 @@ class CodexSupervisor {
 			],
 			{
 				stdin: "ignore",
-				stdout: "ignore",
+				stdout: "pipe",
 				stderr: "ignore",
 				env: { ...process.env, YELLO_SERVER_URL: this.options.serverUrl },
 			},
@@ -187,7 +191,36 @@ class CodexSupervisor {
 		this.health.workerPid = child.pid;
 		this.report("connecting");
 		const ended = new AbortController();
+
+		const failureOutput = (async () => {
+			let output = "";
+
+			for await (const chunk of child.stdout) {
+				if (output.length <= 8192) output += new TextDecoder().decode(chunk);
+			}
+
+			return output.length <= 8192 ? output : "";
+		})().catch(() => "");
+
 		const exited = child.exited.finally(() => ended.abort());
+
+		const workerExit = async () => {
+			const code = await exited;
+
+			if (code === 76) {
+				const failure = z
+					.object({ code: z.string().min(1).max(128) })
+					.safeParse(JSON.parse((await failureOutput) || "null"));
+
+				throw new CliError(
+					"The Codex connector stopped after a terminal failure.",
+					failure.success ? failure.data.code : "native_connection_failed",
+				);
+			}
+
+			return code;
+		};
+
 		const signal = AbortSignal.any([ended.signal, this.lifetime.signal]);
 		let killTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -204,9 +237,9 @@ class CodexSupervisor {
 			if (previous) await this.reattach(previous, registration, signal);
 			this.report("running");
 
-			return await exited;
+			return await workerExit();
 		} catch (cause) {
-			if (ended.signal.aborted) return await exited;
+			if (ended.signal.aborted) return await workerExit();
 			throw cause;
 		} finally {
 			this.lifetime.signal.removeEventListener("abort", stopChild);

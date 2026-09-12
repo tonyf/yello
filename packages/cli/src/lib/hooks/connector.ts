@@ -53,7 +53,7 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 
 class NativeConnector {
 	private closed = false;
-	private restartable = false;
+	private outcome: { kind: "closed" | "retry" } | { kind: "failed"; code: string } = { kind: "closed" };
 	private everBound = false;
 	private registered = false;
 	private finish: () => void = () => {};
@@ -116,7 +116,7 @@ class NativeConnector {
 		);
 	}
 	private disconnected = (failure: DeliveryFailure) => {
-		this.restartable = failure.disposition === "retry";
+		this.outcome = failure.disposition === "retry" ? { kind: "retry" } : { kind: "failed", code: failure.code };
 		this.stop();
 	};
 	private stop = () => {
@@ -243,7 +243,7 @@ class NativeConnector {
 			this.unboundTimer = setTimeout(
 				() => {
 					if (this.options.via === "codex" && !this.everBound && !this.binding.selected) {
-						this.restartable = this.options.supervisorPid !== undefined;
+						if (this.options.supervisorPid !== undefined) this.outcome = { kind: "retry" };
 						this.stop();
 					}
 				},
@@ -274,7 +274,7 @@ class NativeConnector {
 
 			await this.stopped;
 
-			return this.restartable;
+			return this.outcome;
 		} finally {
 			await this.close();
 		}

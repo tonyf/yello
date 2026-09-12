@@ -563,7 +563,7 @@ test("generated native command ignores inherited manual coordinator credentials"
 	});
 
 	// Execute the generated command against the CLI entrypoint with stale manual credentials.
-	const child = Bun.spawn(["/bin/sh", "-c", `${command} status`], {
+	const child = Bun.spawn(["/bin/sh", "-c", `${command} status --no-pretty --chat ${chatId}`], {
 		env: {
 			...process.env,
 			YELLO_DELIVERY_SOCKET: join(resolve(f.registration.socket, ".."), "missing.sock"),

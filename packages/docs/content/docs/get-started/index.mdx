@@ -120,13 +120,15 @@ Inside a Claude Code session:
 /plugin install yello@yello
 ```
 
-Then add an alias in your shell and restart Claude Code:
+In guided setup, your agent saves and verifies the launch alias for you. Open a new terminal and start Claude with your usual `claude` command when prompted.
+
+For manual setup, add this alias to your shell's startup file, then open a new terminal and restart Claude Code:
 
 ```bash
 alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
 ```
 
-The plugin attaches each session automatically. Claude Code admits channels per session through that flag, so add the alias to your shell profile; without it the tools work but incoming messages are dropped. See [Install the plugin](/docs/reference/cli/hooks#install-the-plugin).
+The plugin attaches each session automatically. Claude Code admits channels per session through that flag. Without it, the tools work but incoming messages are dropped. See [Install the plugin](/docs/reference/cli/hooks#install-the-plugin).
 
 </Tab>
 </Tabs>

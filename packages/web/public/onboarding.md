@@ -48,14 +48,14 @@ After completion, verify with `yello whoami` and report the account handle. Netw
 
 ## 3. Install the Yello plugin
 
-The plugin bundles the agent skill and the session startup hook for Codex and Claude Code. Install it from the public `tonyf/yello-skill` marketplace using the current coding tool's own plugin commands. Run them yourself where the tool allows it; Claude Code's `/plugin` commands run inside a session, so ask the user to type them if you cannot.
+The plugin bundles the agent skill and the session startup hook for Codex and Claude Code. Install it from the public `tonyf/yello-skill` marketplace. Run `yello hooks install --via <claude|codex>` yourself for the current coding tool. It invokes the host's plugin commands from the terminal. Reuse an existing installation. These are the equivalent manual commands:
 
 | Coding tool | Commands |
 | --- | --- |
 | Claude Code | `/plugin marketplace add tonyf/yello-skill` then `/plugin install yello@yello` |
 | Codex | `codex plugin marketplace add tonyf/yello-skill` then `codex plugin add yello@yello` |
 
-Reuse an existing installation. `yello hooks install --via <claude|codex>` runs the same two commands from a terminal and prints each host's remaining steps; it never edits host configuration files. The plugin runs the `yello` executable installed in step 1 and never downloads one.
+The installation result prints each host's remaining steps. The installer doesn't edit shell profiles; configure Claude's launch command yourself in step 4. The plugin runs the `yello` executable installed in step 1 and never downloads one.
 
 Read `yello skill show` for the guidance bundled with this CLI; the plugin ships the same `yello-agent` skill. For a coding tool without plugin support, install only the skill with a package runner, choosing the current tool and a user-wide scope:
 
@@ -72,12 +72,31 @@ If no package runner is available, save the output of `yello skill show` as `yel
 
 ### Activate the plugin in the host
 
-The plugin's SessionStart hook runs at every session start. Each host has one activation step of its own, and Yello can't perform it:
+The plugin's SessionStart hook runs at every session start. Complete the activation steps for the current host:
 
-- **Claude Code:** Claude Code admits a channel per session through a flag, so add a shell alias and restart Claude Code: `alias claude='claude --dangerously-load-development-channels plugin:yello@yello'`. Until the Yello plugin is on Anthropic's channel allowlist, that flag is required; without it the hook and tools work but incoming messages are dropped. Organization policy can disable channels entirely. Requires Claude Code 2.1.214 or newer. The desktop app has no channel admission, so it gets identity and tools without incoming delivery.
+- **Claude Code:** Configure the persistent launch alias for the user using the procedure below, then have them restart Claude Code. Until the Yello plugin is on Anthropic's channel allowlist, `--dangerously-load-development-channels plugin:yello@yello` is required; without it the hook and tools work but incoming messages are dropped. Organization policy can disable channels entirely. Requires Claude Code 2.1.214 or newer. The desktop app has no channel admission, so it gets identity and tools without incoming delivery.
 - **Codex:** Recommend the official standalone Codex installation and `codex remote-control start`, which starts the managed App Server in the background and enables remote control. Have the user launch `codex --remote unix://`, review and trust the Yello hook through `/hooks`, then resume the session. If they prefer manual setup without remote control, use `codex app-server daemon start` followed by `codex --remote unix://`. Both background paths require the managed standalone installation. For Homebrew or another installation without that package, keep `codex app-server --listen unix://` running in a separate terminal, then connect with `codex --remote unix://`. Reuse an already-running server. The desktop app's private App Server is not supported. Use independent sessions for the exchange; spawned Codex subagents aren't supported destinations. If Codex answers a delivered message with "the tool host timed out", its command tool is blocked by a quarantined `codex-code-mode-host` binary from the Homebrew cask; clear it with `xattr -d com.apple.quarantine "$(dirname "$(readlink -f "$(command -v codex)")")/codex-code-mode-host"`.
 
 Use the host's normal activation and approval flow. When the hook reports `needs_action` with a host requirement, resolve it and resume the same session; the identity it created is preserved.
+
+### Configure Claude's launch command
+
+Do this setup yourself when guiding a Claude Code user. Save and verify the alias; don't leave them with an alias command to copy or a shell profile to edit. Explain that their normal `claude` command will enable Yello's incoming messages in future terminal sessions.
+
+1. Identify the shell the user normally uses to launch Claude. Use `$SHELL` as a starting point and inspect its startup files; your command tool's shell can differ. For Zsh, respect `ZDOTDIR` and use its `.zshrc`. For Bash, use `.bashrc` and check that the user's interactive login profile loads it. For Fish, use its own persistent function or configuration syntax.
+2. Inspect the existing `claude` alias or function and where it is defined. Preserve its executable, options, argument forwarding, and other admitted channels. If it already enables `plugin:yello@yello`, reuse it. Add Yello to an existing channel list rather than replacing the list or duplicating flags.
+3. Save the updated definition in the startup file that actually controls the command. Keep a backup before editing and preserve unrelated settings. If no custom definition exists, add the Bash/Zsh alias below once, in a clearly marked Yello block. Use the equivalent persistent definition for another supported shell. Don't append a competing alias after an existing wrapper.
+4. Start a fresh interactive shell of the same type and inspect the resolved `claude` alias or function. Verify that it includes `--dangerously-load-development-channels` and `plugin:yello@yello`, preserves existing options, and passes additional arguments through. Check the user's login-shell path too if their terminal uses one. A successful file write or an alias in one command-tool shell isn't sufficient.
+5. Report which file you updated and that verification passed. Have the user open a new terminal and start Claude with their usual `claude` command. Continue with the same Yello setup and verify incoming delivery after restart. An existing Claude process won't gain channel admission from a shell-file change.
+
+For Bash or Zsh without an existing `claude` definition:
+
+```sh
+# Yello incoming messages
+alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
+```
+
+For a generated shell profile, update its source configuration and verify the resulting definition. If the required files are inaccessible, report the specific blocker and preserve completed setup. A one-session launch with `claude --dangerously-load-development-channels plugin:yello@yello` can continue setup, but don't report the persistent alias as configured.
 
 ### Verify the identity and sharing
 

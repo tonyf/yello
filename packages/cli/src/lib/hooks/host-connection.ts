@@ -5,6 +5,7 @@ import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import type { HookHost } from "./input";
 import {
 	claudeHostPid,
@@ -90,6 +91,7 @@ function rotatedRegistration(path: string, registration: NativeRegistration, err
 		refreshed.generation === registration.generation ||
 		refreshed.via !== registration.via ||
 		refreshed.hostPid !== registration.hostPid ||
+		refreshed.connectorPid !== registration.connectorPid ||
 		refreshed.socket !== registration.socket ||
 		refreshed.nativeSocket !== registration.nativeSocket ||
 		refreshed.serverUrl !== registration.serverUrl ||
@@ -111,6 +113,25 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 		if (existing) return existing;
 	}
 
+	const supervisor = () => {
+		const state = readSupervisor(path);
+
+		return (
+			state &&
+			state.contextKey === context.key &&
+			state.serverUrl === serverUrl &&
+			state.nativeSocket === nativeSocket &&
+			supervisorIsLive(state)
+		);
+	};
+
+	if (supervisor()) {
+		const registration = await waitForReplacement(path, previousGeneration, () => !supervisor(), signal);
+		await verifyRegistration(registration, context.key, serverUrl);
+
+		return { path, registration, owned: false };
+	}
+
 	if (!existsSync(nativeSocket))
 		throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
 	const executable = currentCliArguments();
@@ -121,6 +142,7 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 			...executable.slice(1),
 			"hooks",
 			"connect",
+			"--supervise",
 			"--context",
 			context.key.slice(6),
 			"--native-socket",
@@ -140,7 +162,7 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 	});
 
 	try {
-		const registration = await waitForReplacement(path, previousGeneration, () => failed, signal);
+		const registration = await waitForReplacement(path, previousGeneration, () => failed && !supervisor(), signal);
 		await verifyRegistration(registration, context.key, serverUrl);
 		child.unref();
 

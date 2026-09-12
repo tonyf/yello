@@ -4,7 +4,9 @@ import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
 
-export function deliveryIdentity(runtime: AgentRuntime) {
+export function deliveryIdentity(
+	runtime: Pick<AgentRuntime, "serverUrl" | "authAgentId"> & { agent: Pick<AgentRuntime["agent"], "id"> },
+) {
 	return { serverUrl: runtime.serverUrl, agentId: runtime.agent.id, runtimeId: runtime.authAgentId };
 }
 

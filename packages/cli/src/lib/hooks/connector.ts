@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
+import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
@@ -22,7 +23,14 @@ import { claimRegistration, rotatedAuthority, updateRegistration } from "./regis
 
 export type ConnectorOptions =
 	| { via: "claude"; serverUrl: string; registration: string; hostPid: number }
-	| { via: "codex"; serverUrl: string; registration: string; contextKey: string; nativeSocket: string };
+	| {
+			via: "codex";
+			serverUrl: string;
+			registration: string;
+			contextKey: string;
+			nativeSocket: string;
+			supervisorPid?: number;
+	  };
 
 function privateDirectory(path: string) {
 	mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -45,6 +53,7 @@ export async function runConnector(options: ConnectorOptions, transport?: Transp
 
 class NativeConnector {
 	private closed = false;
+	private restartable = false;
 	private everBound = false;
 	private registered = false;
 	private finish: () => void = () => {};
@@ -63,6 +72,7 @@ class NativeConnector {
 	private unwatch?: () => void;
 	private unboundTimer?: ReturnType<typeof setTimeout>;
 	private selfBindTimer?: ReturnType<typeof setTimeout>;
+	private supervisorMonitor?: ReturnType<typeof setInterval>;
 	private readonly lifetime = new AbortController();
 	private readonly stateFile: string;
 	private readonly unboundDeadline = Date.now() + 60000;
@@ -77,6 +87,7 @@ class NativeConnector {
 		);
 		this.registration = {
 			version: 2,
+			connectorPid: process.pid,
 			via: options.via,
 			contextKey: options.via === "codex" ? options.contextKey : null,
 			hostPid: options.via === "claude" ? options.hostPid : undefined,
@@ -87,7 +98,7 @@ class NativeConnector {
 		};
 		this.adapter =
 			options.via === "codex"
-				? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.stop)
+				? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
 				: new ClaudeAdapter({
 						read: (input) => this.delivery.nativeRequest("read", input),
 						acknowledge: (input) => this.delivery.nativeRequest("ack", input),
@@ -104,6 +115,10 @@ class NativeConnector {
 			() => !this.closed && (this.options.via !== "codex" || this.codex?.ready() === true),
 		);
 	}
+	private disconnected = (failure: DeliveryFailure) => {
+		this.restartable = failure.disposition === "retry";
+		this.stop();
+	};
 	private stop = () => {
 		this.closed = true;
 		this.lifetime.abort();
@@ -212,18 +227,31 @@ class NativeConnector {
 	}
 
 	async run(transport?: Transport) {
-		if (this.options.via === "codex") this.releaseContext = claimNativeContext(this.options.contextKey);
-		this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
-		this.unboundTimer = setTimeout(
-			() => {
-				if (this.options.via === "codex" && !this.everBound && !this.binding.selected) this.stop();
-			},
-			Math.max(0, this.unboundDeadline - Date.now()),
-		);
-		process.once("SIGTERM", this.stop);
-		process.once("SIGINT", this.stop);
-
 		try {
+			if (this.options.via === "codex" && this.options.supervisorPid !== undefined) {
+				const expectedParent = this.options.supervisorPid;
+
+				if (process.ppid !== expectedParent)
+					throw new CliError("Codex supervisor does not own this worker.", "native_binding_mismatch");
+				this.supervisorMonitor = setInterval(() => {
+					if (process.ppid !== expectedParent) this.stop();
+				}, 1000);
+			}
+
+			if (this.options.via === "codex") this.releaseContext = claimNativeContext(this.options.contextKey);
+			this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
+			this.unboundTimer = setTimeout(
+				() => {
+					if (this.options.via === "codex" && !this.everBound && !this.binding.selected) {
+						this.restartable = this.options.supervisorPid !== undefined;
+						this.stop();
+					}
+				},
+				Math.max(0, this.unboundDeadline - Date.now()),
+			);
+			process.once("SIGTERM", this.stop);
+			process.once("SIGINT", this.stop);
+
 			if (this.adapter instanceof CodexAdapter)
 				this.codex = await prepareCodexStartup(this.adapter, this.stop, () => this.delivery.connectionChanged());
 			this.server = Bun.serve({
@@ -245,6 +273,8 @@ class NativeConnector {
 			}
 
 			await this.stopped;
+
+			return this.restartable;
 		} finally {
 			await this.close();
 		}
@@ -257,6 +287,7 @@ class NativeConnector {
 		clearTimeout(this.unboundTimer);
 		process.off("SIGTERM", this.stop);
 		process.off("SIGINT", this.stop);
+		clearInterval(this.supervisorMonitor);
 		this.server?.stop(true);
 		await this.delivery.close();
 		await this.codex?.close();

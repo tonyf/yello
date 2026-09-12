@@ -11,7 +11,7 @@ export async function attachSelectedSession(
 	context: SessionContext,
 	nativeSocket?: string,
 	signal = AbortSignal.timeout(15000),
-	options: { question?: "offer" | "defer"; connection?: HostConnection } = {},
+	options: { question?: "offer" | "defer"; connection?: HostConnection; expectedAssignmentRevision?: string } = {},
 ) {
 	if (context.harness === "standalone") return undefined;
 	const storage = new FileAgentStorage();
@@ -21,7 +21,12 @@ export async function attachSelectedSession(
 		runtime.assertCurrent();
 		const assignment = storage.getAssignment(context.key);
 
-		if (!assignment || assignment.cleared)
+		if (
+			!assignment ||
+			assignment.cleared ||
+			(options.expectedAssignmentRevision !== undefined &&
+				options.expectedAssignmentRevision !== assignment.revision)
+		)
 			throw new CliError("Select an identity for this session first.", "assignment_changed");
 
 		const connection =

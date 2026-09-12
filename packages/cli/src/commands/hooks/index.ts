@@ -1,5 +1,6 @@
 import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
+import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
@@ -72,13 +73,14 @@ const install = define({
 const channel = define({
 	name: "channel",
 	description: "Serve the Claude Code channel for the Claude process that launched this MCP server",
-	run: () =>
-		runConnector({
+	run: async () => {
+		await runConnector({
 			via: "claude",
 			serverUrl: getServerUrl(),
 			registration: claudeRegistrationPath(process.ppid),
 			hostPid: process.ppid,
-		}),
+		});
+	},
 });
 
 const connect = define({
@@ -88,15 +90,25 @@ const connect = define({
 		context: { type: "string", required: true, description: "Codex thread ID" },
 		"native-socket": { type: "string", required: true, description: "App-server socket hosting the thread" },
 		registration: { type: "string", required: true, description: "Private registration file path" },
+		"supervisor-pid": { type: "number", description: "Owning supervisor process for this worker" },
+		supervise: {
+			type: "boolean",
+			description: "Restart this thread connector after a crash while its host remains available",
+		},
 	},
-	run: ({ values }) =>
-		runConnector({
-			via: "codex",
+	run: async ({ values }) => {
+		const options = {
+			via: "codex" as const,
 			contextKey: resolveSessionContext(undefined, { CODEX_THREAD_ID: values.context }).key,
 			serverUrl: getServerUrl(),
 			registration: values.registration,
 			nativeSocket: values["native-socket"],
-		}),
+			supervisorPid: values["supervisor-pid"],
+		};
+
+		if (values.supervise) await superviseCodex(options);
+		else if (await runConnector(options)) process.exitCode = 75;
+	},
 });
 
 export default defineGroup({

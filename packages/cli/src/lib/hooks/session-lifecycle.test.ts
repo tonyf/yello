@@ -32,7 +32,7 @@ function fixture() {
 			preparing.push(target);
 			await preparation;
 
-			if (failPrepare) throw new CliError("Try again", "request_timeout");
+			if (failPrepare) throw new CliError("Try again", "initialization_failed");
 			const resource = { id: resources.length, target, starts: 0, stops: 0 };
 			resources.push(resource);
 
@@ -238,3 +238,111 @@ test.each([7, 23, 123])(
 		await f.owner.close();
 	},
 );
+
+function recovering(failure: CliError, delay = 1) {
+	let calls = 0;
+	let failures = 1;
+	let valid = true;
+	const started: string[] = [];
+
+	const owner = new SessionLifecycle<Target, Target>(
+		{
+			same: (a, b) => a.identity === b.identity,
+			validate: () => {
+				if (!valid) throw new CliError("Selection changed", "assignment_changed");
+			},
+			prepare: async (target) => {
+				calls++;
+
+				if (failures-- > 0) throw failure;
+
+				return target;
+			},
+			start: (target) => {
+				started.push(target.identity);
+			},
+			stop: async () => {},
+		},
+		() => delay,
+	);
+
+	return {
+		owner,
+		started,
+		calls: () => calls,
+		invalidate: () => {
+			valid = false;
+		},
+	};
+}
+
+test.each([
+	new CliError("Timed out", "request_timeout"),
+	new CliError("Unavailable", "http_503", 503),
+	new CliError("Slow down", "http_429", 429),
+])("transient initialization recovers without another bind: %s", async (failure) => {
+	const f = recovering(failure);
+	f.owner.bind(modern());
+	await f.owner.settled();
+	expect(f.calls()).toBe(2);
+	expect(f.started).toEqual(["a"]);
+	await f.owner.close();
+});
+
+test.each([
+	new CliError("Unauthorized", "auth_expired", 401),
+	new CliError("Changed", "assignment_changed"),
+	new CliError("Uncertain", "delivery_outcome_unknown", 503),
+	new CliError("Inspect ownership", "fence_installation_requires_inspection", 503),
+])("permanent or uncertain failures never retry initialization: %s", async (failure) => {
+	const f = recovering(failure);
+	f.owner.bind(modern());
+	await f.owner.settled();
+	expect(f.calls()).toBe(1);
+	expect(f.started).toEqual([]);
+	expect(f.owner.snapshot()).toMatchObject({ phase: "failed", code: failure.code });
+	await f.owner.close();
+});
+
+test("closing or replacing the identity cancels backoff immediately", async () => {
+	for (const action of ["close", "replace"] as const) {
+		const f = recovering(new CliError("Timed out", "request_timeout"), 60000);
+		f.owner.bind(modern());
+		await flush();
+		expect(f.owner.snapshot()).toMatchObject({ phase: "retrying", attempt: 1, code: "request_timeout" });
+
+		if (action === "close") await f.owner.close();
+		else {
+			f.owner.bind(modern("b"));
+			await f.owner.settled();
+			expect(f.started).toEqual(["b"]);
+			await f.owner.close();
+		}
+
+		expect(f.started).not.toContain("a");
+	}
+});
+
+test("selection is revalidated before a scheduled initialization retry", async () => {
+	const f = recovering(new CliError("Timed out", "request_timeout"), 10);
+	f.owner.bind(modern());
+	await flush();
+	expect(f.owner.snapshot().phase).toBe("retrying");
+	f.invalidate();
+	await f.owner.settled();
+	expect(f.calls()).toBe(1);
+	expect(f.owner.snapshot()).toMatchObject({ phase: "failed", code: "assignment_changed" });
+	await f.owner.close();
+});
+
+test("initialization status honors the server Retry-After deadline", async () => {
+	const f = recovering(new CliError("Slow down", "http_429", 429, undefined, undefined, 60));
+	const started = Date.now();
+	f.owner.bind(modern());
+	await flush();
+	const state = f.owner.snapshot();
+
+	if (state.phase !== "retrying") throw new Error("Expected retry health");
+	expect(state.retryAt).toBeGreaterThanOrEqual(started + 60000);
+	await f.owner.close();
+});

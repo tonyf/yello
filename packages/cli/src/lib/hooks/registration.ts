@@ -11,6 +11,7 @@ export const NativeRegistration = z.object({
 	via: z.enum(["codex", "claude"]),
 	contextKey: z.string().nullable(),
 	hostPid: z.number().int().optional(),
+	connectorPid: z.number().int().positive().optional(),
 	serverUrl: z.string(),
 	generation: z.string().uuid(),
 	socket: z.string(),

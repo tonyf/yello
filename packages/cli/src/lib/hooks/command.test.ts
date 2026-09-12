@@ -8,6 +8,7 @@ import { FileAgentStorage } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import { readDirectorySharing, saveDirectorySharing } from "@/lib/directory-sharing";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { provisioningServer } from "./fixtures/provisioning-server";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
@@ -38,6 +39,17 @@ function fixture(sessionId = "one") {
 			if (registration) await closeRegistration(readRegistration(registration));
 		} catch {
 			/* Already closed. */
+		}
+
+		if (registration) {
+			const supervisor = readSupervisor(registration);
+
+			if (supervisor && supervisorIsLive(supervisor)) {
+				process.kill(supervisor.pid, "SIGTERM");
+				const deadline = Date.now() + 6000;
+
+				while (supervisorIsLive(supervisor) && Date.now() < deadline) await Bun.sleep(10);
+			}
 		}
 
 		native.close();
@@ -163,6 +175,7 @@ test("a failed post-bind verification preserves the persistent delivery question
 		`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
@@ -204,6 +217,7 @@ test.each(["revision", "write"])(
 			`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
@@ -364,6 +378,7 @@ test.each(["commitRegistration", "assignSession"])("crash before %s preserves th
 		preload,
 		`import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))}; FileAgentStorage.prototype[${JSON.stringify(method)}] = () => { throw new Error("injected persistent transition failure"); };`,
@@ -429,6 +444,7 @@ test("a killed startup owner is reclaimed immediately and resumes its reserved a
 		preload,
 		`import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
@@ -452,6 +468,7 @@ test("credential replacement while bind completes cannot report ready", async ()
 		preload,
 		`import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
@@ -471,7 +488,7 @@ globalThis.fetch = async (...args) => {
 	expect(f.api.state.registrations).toBe(1);
 });
 
-test("startup replaces a crashed Codex connector and reuses its identity", async () => {
+test.each([true, false])("a crashed Codex connector recovers with session resume=%s", async (resume) => {
 	const f = fixture();
 	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
 	const key = "codex:one";
@@ -498,8 +515,14 @@ test("startup replaces a crashed Codex connector and reuses its identity", async
 		await Bun.sleep(10);
 	}
 
-	expect(existsSync(path)).toBe(true);
-	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	if (resume) expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const recovered = Date.now() + 10000;
+
+	while (f.storage.getNativeAttachment(key)?.connection.generation === previous.generation) {
+		if (Date.now() > recovered) throw new Error("Supervisor did not reattach the saved identity");
+		await Bun.sleep(25);
+	}
+
 	const replacement = readRegistration(path);
 	expect(replacement.generation).not.toBe(previous.generation);
 	expect(f.storage.getNativeAttachment(key)?.identity).toMatchObject({
@@ -512,6 +535,7 @@ test("startup replaces a crashed Codex connector and reuses its identity", async
 	// Repeated startup reuses the live replacement instead of spawning another owner.
 	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
 	expect(readRegistration(path).generation).toBe(replacement.generation);
+	expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
 });
 
 test.each(["recover", "close", "session-change"])(
@@ -589,3 +613,109 @@ test.each(["recover", "close", "session-change"])(
 	},
 	20000,
 );
+
+test.each(["unuse", "unloaded", "closed"])("Codex recovery stops when the destination becomes %s", async (change) => {
+	const f = fixture();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const key = "codex:one";
+	const attachment = f.storage.getNativeAttachment(key);
+
+	if (!attachment) throw new Error("missing attachment");
+	const path = attachment.connection.registration;
+	const registration = readRegistration(path);
+
+	if (!registration.connectorPid) throw new Error("missing worker PID");
+	process.kill(registration.connectorPid, "SIGKILL");
+
+	if (change === "unuse") f.storage.clearAssignment(key, attachment.assignmentRevision);
+	else if (change === "unloaded") f.native.state.thread.status = { type: "notLoaded" };
+	else f.native.close();
+	const deadline = Date.now() + 10000;
+
+	while (readSupervisor(path)?.state !== "needs_action") {
+		if (Date.now() > deadline) throw new Error("Supervisor kept recovering an invalid destination");
+		await Bun.sleep(25);
+	}
+
+	expect(f.storage.getNativeAttachment(key)?.connection.generation).toBe(registration.generation);
+	expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
+});
+
+test("closing a Codex connector intentionally also stops its supervisor", async () => {
+	const f = fixture();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const attachment = f.storage.getNativeAttachment("codex:one");
+
+	if (!attachment) throw new Error("missing attachment");
+	const path = attachment.connection.registration;
+	const supervisor = readSupervisor(path);
+
+	if (!supervisor) throw new Error("missing supervisor");
+	await closeRegistration(readRegistration(path)).catch(() => {});
+	const deadline = Date.now() + 10000;
+
+	while (supervisorIsLive(supervisor)) {
+		if (Date.now() > deadline) throw new Error("Supervisor survived an intentional close");
+		await Bun.sleep(25);
+	}
+
+	expect(existsSync(path)).toBe(false);
+	expect(readSupervisor(path)).toBeUndefined();
+});
+
+test("a killed Codex supervisor does not leave its worker running", async () => {
+	const f = fixture();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const attachment = f.storage.getNativeAttachment("codex:one");
+
+	if (!attachment) throw new Error("missing attachment");
+	const path = attachment.connection.registration;
+	const supervisor = readSupervisor(path);
+
+	if (!supervisor) throw new Error("missing supervisor");
+	process.kill(supervisor.pid, "SIGKILL");
+	const deadline = Date.now() + 10000;
+
+	while (existsSync(path)) {
+		if (Date.now() > deadline) throw new Error("Worker outlived its supervisor");
+		await Bun.sleep(25);
+	}
+
+	expect(supervisorIsLive(supervisor)).toBe(false);
+});
+
+test("delivery status remains local while Codex reattachment waits for the server", async () => {
+	const f = fixture();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const attachment = f.storage.getNativeAttachment("codex:one");
+
+	if (!attachment) throw new Error("missing attachment");
+	const path = attachment.connection.registration;
+	const registration = readRegistration(path);
+
+	if (!registration.connectorPid) throw new Error("missing worker PID");
+	f.api.state.profileStatus = 503;
+	process.kill(registration.connectorPid, "SIGKILL");
+	const deadline = Date.now() + 10000;
+
+	while (readSupervisor(path)?.code !== "http_503") {
+		if (Date.now() > deadline) throw new Error("No reattachment retry");
+		await Bun.sleep(25);
+	}
+
+	const status = await f.run({
+		args: ["delivery", "status"],
+		env: { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" },
+	});
+
+	expect(status.exitCode, status.stderr).toBe(0);
+	expect(JSON.parse(status.stdout).data).toMatchObject({ state: "retrying", phase: "supervisor", code: "http_503" });
+	f.api.state.profileStatus = 200;
+
+	while (f.storage.getNativeAttachment("codex:one")?.connection.generation === registration.generation) {
+		if (Date.now() > deadline) throw new Error("No automatic reattachment after server recovery");
+		await Bun.sleep(25);
+	}
+
+	expect(f.api.state.registrations).toBe(1);
+});

@@ -91,6 +91,16 @@ The channel must finish initialization before delivery starts. Writing a notific
 
 Enabling a channel depends on the host's configuration. Yello doesn't enable channels automatically, and Claude Code drops channel notifications silently when the channel isn't admitted. A `ready` connection means the channel process is bound and initialized; an acknowledged batch is the evidence that messages arrive.
 
+## Automatic recovery
+
+Both integrations retry temporary delivery initialization failures, such as a request timeout or an unavailable identity service. Retries use increasing delays with jitter, capped at 30 seconds unless the server requests a longer wait. Each attempt checks that the selected identity and connector authority still match. A selection change, logout, or permanent authorization failure stops the retry.
+
+Codex session startup launches a supervisor for its connector. After a crash, the supervisor checks the configured app server and the exact loaded thread before reattaching the saved identity. It doesn't start an app server or load a thread. Repeated recovery failures require a session resume. Claude Code owns its MCP server lifetime; when it reconnects the channel, Yello reattaches the saved session.
+
+Run `yello delivery status` to distinguish a ready native connection from a delivery manager that's initializing, retrying, or needs attention. Retry status includes the error code and next retry time. This local status check remains available when the identity service is unavailable.
+
+Reconnecting doesn't replace a chat writer, acknowledge an unseen batch, or repeat an uncertain operation. Chats with existing writer state still require [reviewed recovery](/docs/guides/chats/recover-native-delivery).
+
 ## Connection checks and recovery
 
 An attached session routes delivery commands through its saved native registration. A manual `delivery run` coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. They describe Yello's local coordinator connection, separate from the Codex app-server socket or Claude MCP transport.

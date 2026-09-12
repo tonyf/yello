@@ -145,6 +145,16 @@ export class ConnectorDelivery {
 	state() {
 		const current = this.lifecycle.snapshot();
 
+		if (current.phase === "retrying")
+			return {
+				state: "retrying",
+				phase: current.phase,
+				code: current.code,
+				attempt: current.attempt,
+				retryAt: current.retryAt,
+				diagnostics: this.lifecycle.diagnostics(),
+			};
+
 		return current.phase === "failed" || (current.phase === "draining" && current.code)
 			? {
 					state: "needs_action",
@@ -180,6 +190,21 @@ export class ConnectorDelivery {
 		identity: ConnectorBody["identity"],
 		signal?: AbortSignal,
 	) {
+		// Health remains inspectable while the connected manager initializes or retries.
+		if (action === "status" && this.lifecycle.snapshot().phase !== "active") {
+			Status.parse(payload);
+			this.binding.assertCurrent();
+			const record = this.storage.getNativeAttachment(this.registration.contextKey ?? "");
+
+			if (!record) throw new CliError("Native binding is unavailable.", "native_binding_mismatch");
+			assertDeliveryIdentity(
+				{ serverUrl: record.serverUrl, agentId: record.identity.profileId, runtimeId: record.identity.agentId },
+				identity,
+			);
+
+			return { connection: "ready", ...this.state() };
+		}
+
 		const { manager, runtime } = this.active();
 		assertDeliveryIdentity(deliveryIdentity(runtime), identity);
 
@@ -210,7 +235,7 @@ export class ConnectorDelivery {
 		if (action === "status") {
 			const input = Status.parse(payload);
 
-			return manager.status(input.chat, input.offset);
+			return { ...manager.status(input.chat, input.offset), connection: "ready", initialization: this.state() };
 		}
 
 		if (action === "refresh") return manager.status();

@@ -9,6 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import * as currentCli from "@/lib/current-cli";
+import { nativeDeliveryStatus } from "@/lib/delivery/client";
 import { DeliveryFailure } from "@/lib/delivery/errors";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import type { NativeAttachment } from "./attachment";
@@ -173,12 +174,12 @@ test("failed initialization retries in the same generation and duplicate binds s
 	const f = await fixture();
 	f.state.failSelf = true;
 	f.delivery.bind(f.record);
-	await until(() => f.delivery.state().state === "needs_action");
+	await until(() => f.delivery.state().state === "retrying");
 	expect(f.delivery.state().code).toBe("unavailable");
 	f.state.failSelf = false;
 	const gate = Promise.withResolvers<void>();
 	f.state.selfGate = gate.promise;
-	f.delivery.bind(f.record);
+	// No second bind or session resume is needed to recover.
 
 	try {
 		await until(() => f.requests.filter((path) => path === "/api/agents/self").length === 2);
@@ -821,9 +822,12 @@ test.each([false, true])(
 		const [first, second] = channels;
 
 		if (!first || !second) throw new Error("Missing test channels");
-		await expect(
-			attachSelectedSession(context, undefined, AbortSignal.timeout(5000), { connection: first }),
-		).resolves.toMatchObject({ state: "ready" });
+
+		const attached = await attachSelectedSession(context, undefined, AbortSignal.timeout(5000), {
+			connection: first,
+		});
+
+		expect(attached).toMatchObject({ state: "ready" });
 		const original = f.storage.getNativeAttachment(context.key);
 		const other = { harness: "claude" as const, key: `claude:${crypto.randomUUID()}`, sessionId: "" };
 		other.sessionId = other.key.slice(7);
@@ -848,3 +852,46 @@ test.each([false, true])(
 		expect(readRegistration(second.path).contextKey).toBe(moving ? other.key : null);
 	},
 );
+
+test("delivery status exposes manager retry health without remote authentication", async () => {
+	const f = await fixture();
+
+	const env = {
+		CODEX_THREAD_ID: f.record.contextKey.slice(6),
+		CLAUDE_CODE_SESSION_ID: "",
+		YELLO_AGENT_SESSION: "",
+		YELLO_DELIVERY_SOCKET: "",
+		YELLO_DELIVERY_TOKEN: "",
+	};
+
+	const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+	Object.assign(process.env, env);
+	cleanup.push(() => {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	});
+	writeFileSync(f.record.connection.registration, JSON.stringify(f.registration), { mode: 0o600 });
+
+	const server = Bun.serve({
+		unix: f.registration.socket,
+		fetch: connectorHandler(f.registration, f.binding, {
+			closed: () => false,
+			initialized: async () => true,
+			stop: () => {},
+			bind: (record) => f.binding.bind(record),
+			request: (action, payload, identity, signal) => f.delivery.request(action, payload, identity, signal),
+			deliveryState: () => f.delivery.state(),
+		}),
+	});
+
+	cleanup.push(() => server.stop(true));
+	f.state.failSelf = true;
+	f.delivery.bind(f.record);
+	await until(() => f.delivery.state().state === "retrying");
+	const requests = f.requests.length;
+	const status = await nativeDeliveryStatus({ offset: 0 });
+	expect(status.data).toMatchObject({ state: "retrying", code: "unavailable", connection: "ready", attempt: 1 });
+	expect(f.requests).toHaveLength(requests);
+});

@@ -76,7 +76,15 @@ The plugin looks for the CLI as `$YELLO_BIN`, then `yello` on `PATH`, then the s
 
 ## Local development
 
-The plugin package is `packages/cli/skill`; the repository carries no marketplace of its own. `claude --plugin-dir packages/cli/skill` loads the hook and tools for one session. The channel flag and `codex plugin add` only resolve an installed marketplace plugin, so for incoming messages from a checkout create a local marketplace that lists the package directory, as `e2e/codex-plugin.e2e.test.ts` does, and install from it.
+The plugin package is `packages/cli/skill`; the repository carries no marketplace of its own. For one interactive Claude Code session with incoming messages, run:
+
+```bash
+claude --plugin-dir packages/cli/skill --dangerously-load-development-channels plugin:yello@inline
+```
+
+Accept the local development channel prompt. Claude identifies a plugin loaded with `--plugin-dir` as `@inline`; an installed marketplace plugin uses `@yello`. A successful plugin startup in print mode doesn't verify incoming delivery. The live Claude delivery test uses an interactive terminal and verifies both plugin tool calls and the committed message receipt.
+
+For Codex development, create a local marketplace that lists the package directory, as `e2e/codex-plugin.e2e.test.ts` does, and install from it with `codex plugin add`.
 
 The `hooks install` result reports `installed` or `failed` for each host with the host's own error text. With `--via all`, one host can succeed while the other fails, and the command exits with code 1.
 
@@ -143,14 +151,14 @@ Bash commands inside the session resolve their context from `CLAUDE_CODE_SESSION
 Codex runs the hook inside the app server that hosts the thread. The hook connects to the default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, and starts a connector for that exact thread ID:
 
 ```text
-yello hooks connect --context <thread-id> --native-socket <socket-path> --registration <path>
+yello hooks connect --supervise --context <thread-id> --native-socket <socket-path> --registration <path>
 ```
 
 The hook spawns this command itself; it's not a user-facing setup step. When nothing serves the control socket, the hook reports `needs_action` (`Cannot connect to the Codex app-server. Is it running?`) with the server commands and keeps the identity. A thread hosted elsewhere, such as the desktop app, can't be reached and is reported the same way.
 
 Supply `--native-socket` or set `YELLO_CODEX_NATIVE_SOCKET` only for an explicitly launched app server, such as `codex app-server --listen unix://PATH` with `codex --remote unix://PATH`. Yello checks the [Codex adapter requirements](/docs/reference/native-integrations#codex), including version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
 
-During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action. The connector remains attached after the hook exits, and a later invocation verifies and reuses it.
+During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action. The connector remains attached after the hook exits, and a later invocation verifies and reuses it. The supervisor restarts a crashed connector with the saved identity after checking that the exact thread is still loaded in the configured host. It stops after five consecutive recovery failures, or when the identity or destination changes. A connector that runs for a minute resets the failure count. Closing the connector stops its supervisor; stopping the supervisor stops its worker.
 
 ## Incoming delivery selection
 

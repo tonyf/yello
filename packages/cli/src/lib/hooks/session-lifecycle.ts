@@ -1,4 +1,7 @@
+import { classifyLifecycleFailure } from "@/lib/delivery/errors";
 import { CliError } from "@/lib/json-output";
+import { requestDelay, requestScope } from "@/lib/request";
+import { recoveryBackoff } from "./recovery-backoff";
 
 class CleanupFailure extends Error {}
 
@@ -12,6 +15,7 @@ export type SessionState<T, R> =
 	| { phase: "unbound"; epoch: number }
 	| { phase: "attaching"; epoch: number; target: T }
 	| { phase: "active"; epoch: number; target: T; resource: R }
+	| { phase: "retrying"; epoch: number; target: T; code: string; attempt: number; retryAt: number }
 	| { phase: "draining"; epoch: number; next: Destination<T>; code?: string }
 	| { phase: "failed"; epoch: number; code: string }
 	| { phase: "closed"; epoch: number };
@@ -21,6 +25,7 @@ export class SessionLifecycle<T, R> {
 	private current: SessionState<T, R> = { phase: "unbound", epoch: 0 };
 	private pending: Promise<void> = Promise.resolve();
 	private staleCompletions = 0;
+	private initialization?: AbortController;
 	constructor(
 		private readonly effects: {
 			same(a: T, b: T): boolean;
@@ -29,6 +34,7 @@ export class SessionLifecycle<T, R> {
 			start(resource: R): void;
 			stop(resource: R): Promise<void>;
 		},
+		private readonly retryDelay = recoveryBackoff,
 	) {}
 
 	snapshot() {
@@ -48,7 +54,12 @@ export class SessionLifecycle<T, R> {
 		if (state.phase === "draining" && state.code)
 			throw new CliError("Previous delivery resources have not closed.", state.code);
 
-		if ((state.phase === "attaching" || state.phase === "active") && this.effects.same(state.target, target)) return;
+		if (
+			["attaching", "active", "retrying"].includes(state.phase) &&
+			"target" in state &&
+			this.effects.same(state.target, target)
+		)
+			return;
 		this.drainTo({ kind: "bind", target });
 	}
 
@@ -63,6 +74,7 @@ export class SessionLifecycle<T, R> {
 			return;
 		}
 
+		this.initialization?.abort();
 		const epoch = previous.epoch + 1;
 		this.current = { phase: "draining", epoch, next };
 		// stop closes admission before returning its asynchronous cleanup promise.
@@ -96,9 +108,11 @@ export class SessionLifecycle<T, R> {
 
 	private attach(target: T, epoch: number) {
 		this.current = { phase: "attaching", epoch, target };
+		const initialization = new AbortController();
+		this.initialization = initialization;
 
 		const assertCurrent = () => {
-			if (this.current.epoch !== epoch || !["attaching", "active"].includes(this.current.phase))
+			if (this.current.epoch !== epoch || !["attaching", "active", "retrying"].includes(this.current.phase))
 				throw new CliError("Native binding changed.", "native_binding_mismatch");
 			this.effects.validate(target);
 		};
@@ -107,7 +121,7 @@ export class SessionLifecycle<T, R> {
 		this.pending = Promise.resolve()
 			.then(async () => {
 				assertCurrent();
-				const resource = await this.effects.prepare(target, assertCurrent);
+				const resource = await this.prepare(target, epoch, assertCurrent, initialization.signal);
 
 				try {
 					assertCurrent();
@@ -131,6 +145,44 @@ export class SessionLifecycle<T, R> {
 				if (this.current.epoch === epoch) this.fail(error);
 				else this.staleCompletions++;
 			});
+	}
+
+	/** Preparation only reads identity state. Writer claims begin after the active transition. */
+	private async prepare(target: T, epoch: number, assertCurrent: () => void, signal: AbortSignal): Promise<R> {
+		let attempt = 0;
+
+		for (;;) {
+			signal.throwIfAborted();
+			assertCurrent();
+			this.current = { phase: "attaching", epoch, target };
+
+			try {
+				return await requestScope.run(signal, () => this.effects.prepare(target, assertCurrent));
+			} catch (cause) {
+				signal.throwIfAborted();
+				assertCurrent();
+				const failure = classifyLifecycleFailure(cause, "initialize", Date.now());
+
+				if (failure.disposition !== "retry" || failure.evidence !== "read-only") throw cause;
+				attempt++;
+				const serverDelay = cause instanceof CliError ? cause.retryAfterSeconds : undefined;
+
+				const delay = Math.max(
+					this.retryDelay(attempt),
+					serverDelay !== undefined && Number.isFinite(serverDelay) ? Math.max(0, serverDelay * 1000) : 0,
+				);
+
+				this.current = {
+					phase: "retrying",
+					epoch,
+					target,
+					code: failure.code,
+					attempt,
+					retryAt: Date.now() + delay,
+				};
+				await requestDelay(delay, signal);
+			}
+		}
 	}
 
 	reset() {

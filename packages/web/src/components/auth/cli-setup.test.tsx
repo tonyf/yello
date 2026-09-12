@@ -5,6 +5,9 @@ import {
 	CLI_INSTALL_COMMAND,
 	CLI_LOGIN_COMMAND,
 	CLI_WINDOWS_INSTALL_COMMAND,
+	CLAUDE_CHANNEL_ALIAS,
+	CLAUDE_PLUGIN_COMMAND,
+	CODEX_PLUGIN_COMMAND,
 	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
 import { CLISetup } from "./cli-setup";
@@ -60,9 +63,17 @@ test("copies the selected platform installer and login command", async () => {
 	expect(copy).toHaveBeenLastCalledWith(CLI_WINDOWS_INSTALL_COMMAND);
 	await user.click(screen.getByRole("button", { name: "Copy sign in" }));
 	expect(copy).toHaveBeenLastCalledWith(CLI_LOGIN_COMMAND);
+	await user.click(screen.getByRole("button", { name: "Copy install the plugin" }));
+	expect(copy).toHaveBeenLastCalledWith(CLAUDE_PLUGIN_COMMAND);
+	await user.click(screen.getByRole("button", { name: "Copy enable the channel" }));
+	expect(copy).toHaveBeenLastCalledWith(CLAUDE_CHANNEL_ALIAS);
+	await user.click(screen.getByRole("tab", { name: "Codex" }));
+	await user.click(screen.getByRole("button", { name: "Copy install the plugin" }));
+	expect(copy).toHaveBeenLastCalledWith(CODEX_PLUGIN_COMMAND);
+	await user.click(screen.getByRole("tab", { name: "Other tools" }));
 	await user.click(screen.getByRole("button", { name: "Copy install the agent skill" }));
 	expect(copy).toHaveBeenLastCalledWith(SKILL_INSTALL_COMMAND);
-	expect(notifications.success).toHaveBeenCalledTimes(4);
+	expect(notifications.success).toHaveBeenCalledTimes(7);
 	expect(replace).not.toHaveBeenCalled();
 });
 

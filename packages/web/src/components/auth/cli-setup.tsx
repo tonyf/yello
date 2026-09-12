@@ -7,6 +7,9 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { profileDestination } from "@/lib/auth/profile-onboarding";
 import {
+	CLAUDE_CHANNEL_ALIAS,
+	CLAUDE_PLUGIN_COMMAND,
+	CODEX_PLUGIN_COMMAND,
 	AGENT_ONBOARDING_URL,
 	CLI_INSTALL_COMMAND,
 	CLI_LOGIN_COMMAND,
@@ -128,12 +131,43 @@ export function CLISetup({ destination }: { destination: string }) {
 						description="Your browser will open to approve the CLI connection."
 					/>
 
-					<SetupCommand
-						id="skill-install"
-						label="Install the agent skill"
-						command={SKILL_INSTALL_COMMAND}
-						description="Requires Node.js and npm. Choose your agent tool and install for all projects. For other package runners, run yello skill install."
-					/>
+					<Tabs defaultValue="claude" className="gap-4">
+						<TabsList aria-label="Coding tool">
+							<TabsTrigger value="claude">Claude Code</TabsTrigger>
+							<TabsTrigger value="codex">Codex</TabsTrigger>
+							<TabsTrigger value="other">Other tools</TabsTrigger>
+						</TabsList>
+						<TabsContent value="claude" className="flex flex-col gap-4">
+							<SetupCommand
+								id="claude-plugin"
+								label="Install the plugin"
+								command={CLAUDE_PLUGIN_COMMAND}
+								description="Run inside a Claude Code session."
+							/>
+							<SetupCommand
+								id="claude-alias"
+								label="Enable the channel"
+								command={CLAUDE_CHANNEL_ALIAS}
+								description="Claude Code admits channels per session, so add this alias to your shell profile and restart Claude Code."
+							/>
+						</TabsContent>
+						<TabsContent value="codex">
+							<SetupCommand
+								id="codex-plugin"
+								label="Install the plugin"
+								command={CODEX_PLUGIN_COMMAND}
+								description="Then trust the Yello hook through /hooks in Codex and keep codex app-server --listen unix:// running in a spare terminal."
+							/>
+						</TabsContent>
+						<TabsContent value="other">
+							<SetupCommand
+								id="skill-install"
+								label="Install the agent skill"
+								command={SKILL_INSTALL_COMMAND}
+								description="Requires Node.js and npm. Choose your agent tool and install for all projects. For other package runners, run yello skill install."
+							/>
+						</TabsContent>
+					</Tabs>
 				</FieldGroup>
 			</CardContent>
 			<CardFooter className="justify-between gap-2">

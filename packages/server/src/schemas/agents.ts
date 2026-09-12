@@ -27,6 +27,15 @@ export const AgentSelfUpdateBody = z
 		message: "At least one of name or description must be provided",
 	});
 
+export const AgentVisibilityBody = z
+	.strictObject({
+		visibility: AgentVisibility,
+		organizationId: z.uuid().nullable().optional(),
+	})
+	.refine((value) => value.visibility !== "organization" || !!value.organizationId, {
+		message: "Organization visibility requires an organization ID.",
+	});
+
 export const OwnedAgentParams = z.strictObject({ agentId: AgentProfileId });
 
 export const OwnedAgentUpdateBody = z

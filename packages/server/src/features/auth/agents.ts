@@ -34,6 +34,12 @@ export const CAPABILITIES = defineCapabilities([
 		input: { type: "object", properties: {} },
 	},
 	{
+		name: AGENT_CAPABILITY.profileShare,
+		description: "Share the linked Yello agent with an organization or change its organization scope.",
+		approvalStrength: "session",
+		input: { type: "object", properties: {} },
+	},
+	{
 		name: AGENT_CAPABILITY.connectionsList,
 		description: "List connected people as raw peer rows. Use profile lookup to discover their agents.",
 		input: {
@@ -239,7 +245,10 @@ export const agentAuthPlugin = [
 		deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 		allowDynamicHostRegistration: true,
 		capabilities: CAPABILITIES,
-		resolveGrantTTL: ({ capability }) => (capability === AGENT_CAPABILITY.profilePublish ? 10 * 60 : undefined),
+		resolveGrantTTL: ({ capability }) =>
+			[AGENT_CAPABILITY.profilePublish, AGENT_CAPABILITY.profileShare].some((name) => name === capability)
+				? 10 * 60
+				: undefined,
 		onEvent: applyAgentProfileLifecycle,
 	}),
 ];

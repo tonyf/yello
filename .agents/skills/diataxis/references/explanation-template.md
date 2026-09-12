@@ -1,5 +1,7 @@
 # Explanation Template
 
+Use this as an optional starting point. Adapt or omit sections to fit the reader and existing page conventions. Language patterns are examples, not mandatory phrasing. Preserve technical facts; examples below are illustrative and need verification before use.
+
 **Purpose**: Deepen understanding by providing context, history, and perspective. User reads when reflecting.
 
 **Key Characteristics**:
@@ -11,7 +13,7 @@
 
 ## Structure
 
-```markdown
+````markdown
 # About [Subject]
 
 [One sentence introducing what this is about]
@@ -62,7 +64,7 @@ Others prefer [Approach B] because [reason]. This is better suited for
 - **Learn it**: [Link to Tutorial]
 - **Use it**: [Link to How-to Guide]
 - **Details**: [Link to Reference]
-```
+````
 
 ## Language Patterns
 
@@ -93,4 +95,4 @@ Use these patterns consistently throughout your explanation:
 
 ## Example
 
-See [examples.md](examples.md#example-4-explanation) for a complete working example: "About API rate limiting"
+See [examples.md](examples.md#example-4-explanation) for a illustrative example: "About API rate limiting"

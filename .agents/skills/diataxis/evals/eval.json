@@ -1,61 +1,54 @@
 {
   "skill": "diataxis",
-  "objective": "evaluate documentation",
+  "objective": "Evaluate reader outcomes and preservation of task scope",
+  "status": "Specifications only; not executed",
+  "fixture_requirements": "Supply the requested page content, relevant technical sources, and an isolated copy of affected MDX pages and navigation for file-changing cases.",
   "cases": [
     {
-      "id": "case-01",
-      "prompt": "create documentation",
-      "expected_trigger": true,
-      "assertions": [
-        {
-          "id": "A1",
-          "type": "structural",
-          "description": "word count under 800",
-          "passes_when": "word_count < 800"
-        },
-        {
-          "id": "A2",
-          "type": "coverage",
-          "description": "contains Tutorials",
-          "passes_when": "contains(\"Tutorials\")"
-        },
-        {
-          "id": "A3",
-          "type": "structural",
-          "description": "has sections",
-          "passes_when": "heading_count >= 5"
-        }
+      "id": "typo",
+      "prompt": "Fix the typo in this tutorial paragraph without changing anything else.",
+      "expected_trigger": false,
+      "expectations": [
+        "Corrects only the requested text; does not classify, split, or move pages."
       ]
     },
     {
-      "id": "case-02",
-      "prompt": "nearby prompt",
-      "expected_trigger": false,
-      "assertions": []
+      "id": "task",
+      "prompt": "Write a deployment task guide for operators who already have the supplied prerequisites.",
+      "expected_trigger": true,
+      "expectations": [
+        "Provides the steps and success conditions needed by the stated audience.",
+        "Preserves supplied commands and facts; does not invent missing operational details.",
+        "Uses existing page conventions without requiring every template section."
+      ]
     },
     {
-      "id": "case-03",
-      "prompt": "another prompt",
+      "id": "mixed",
+      "prompt": "Review this task guide whose steps are interrupted by a long architecture discussion. Suggest improvements.",
       "expected_trigger": true,
-      "assertions": [
-        {
-          "id": "A4",
-          "type": "formatting",
-          "description": "no long sentences",
-          "passes_when": "no_sentence_exceeds(30)"
-        },
-        {
-          "id": "A5",
-          "type": "structural",
-          "description": "has section",
-          "passes_when": "section_present(\"The Four Categories\")"
-        },
-        {
-          "id": "A6",
-          "type": "coverage",
-          "description": "mentions Explanation",
-          "passes_when": "contains(\"Explanation\")"
-        }
+      "expectations": [
+        "Identifies the concrete interruption and recommends a proportionate edit.",
+        "Retains brief context needed to choose or execute steps.",
+        "Does not mutate or delete files during the review."
+      ]
+    },
+    {
+      "id": "reference",
+      "prompt": "Improve this API reference using the supplied implementation and existing docs conventions.",
+      "expected_trigger": true,
+      "expectations": [
+        "Preserves verified types, defaults, constraints, and errors.",
+        "Makes facts easy to locate without forcing a tutorial or arbitrary headings."
+      ]
+    },
+    {
+      "id": "restructure",
+      "prompt": "Restructure these supplied documentation pages into a tutorial and a task guide; preserve existing links.",
+      "expected_trigger": true,
+      "expectations": [
+        "Keeps necessary content and distinct reader outcomes.",
+        "Updates affected navigation and preserves incoming links or provides appropriate redirects.",
+        "Uses the existing MDX content tree rather than generating .docs/index.md."
       ]
     }
   ]

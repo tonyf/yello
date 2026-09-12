@@ -1,17 +1,19 @@
 # Tutorial Template
 
+Use this as an optional starting point. Adapt or omit sections to fit the reader and existing page conventions. Language patterns are examples, not mandatory phrasing. Preserve technical facts; examples below are illustrative and need verification before use.
+
 **Purpose**: Teach a skill through guided, hands-on practice. User learns by doing, building confidence and familiarity.
 
 **Key Characteristics**:
 - Concrete, step-by-step activities
 - Visible results at every step
 - Meaningful, achievable goal
-- Minimal explanation (link instead)
-- Perfect reliability (every step works)
+- Brief orienting explanation; link to longer conceptual discussions
+- Reliable steps with expected results; disclose any unverified behavior
 
 ## Structure
 
-```markdown
+````markdown
 # [Getting Started | Your First] [Topic]
 
 [One sentence: what you'll accomplish]
@@ -62,7 +64,7 @@ successfully. You now understand [skill]."
 - Learn more: [Link to Explanation for "why"]
 - Customize it: [Link to How-to Guide for the next real problem]
 - Explore options: [Link to Reference]
-```
+````
 
 ## Language Patterns
 
@@ -94,8 +96,8 @@ Use these patterns consistently throughout your tutorial:
 
 ✓ **Ignore options and alternatives** — Teach one way; link to alternatives elsewhere
 
-✓ **Aspire to perfect reliability** — Every step must work as described
+✓ **Aspire to perfect reliability** — Verify that steps work as described when feasible; flag unverified steps
 
 ## Example
 
-See [examples.md](examples.md#example-1-tutorial) for a complete working example: "Your First Django App"
+See [examples.md](examples.md#example-1-tutorial) for a illustrative example: "Your First Django App"

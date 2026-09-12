@@ -1,5 +1,7 @@
 # How-to Guide Template
 
+Use this as an optional starting point. Adapt or omit sections to fit the reader and existing page conventions. Language patterns are examples, not mandatory phrasing. Preserve technical facts; examples below are illustrative and need verification before use.
+
 **Purpose**: Solve a specific, real-world problem. User is competent and wants to get work done.
 
 **Key Characteristics**:
@@ -11,7 +13,7 @@
 
 ## Structure
 
-```markdown
+````markdown
 # How to [Achieve specific outcome]
 
 This guide shows you how to [outcome] when [situation/context].
@@ -70,11 +72,11 @@ If you need to [alternative goal], instead do X instead of Y at step 2.
 
 - [Explanation] for "why this approach"
 - [Tutorial] for learning this skill from scratch
-```
+````
 
 ## Language Patterns
 
-Use these patterns consistently throughout your how-to guide:
+Possible phrasing when it fits the content:
 
 | Pattern | Example |
 |---------|---------|
@@ -92,7 +94,7 @@ Use these patterns consistently throughout your how-to guide:
 
 ✓ **Assume competence** — Link to tutorials for foundational skills
 
-✓ **Provide executable instructions** — Every step works; it's a contract
+✓ **Provide executable instructions** — Check steps against the actual system and state verification limits
 
 ✓ **Describe a logical sequence** — Steps flow in a natural, thinking-driven order
 
@@ -102,4 +104,4 @@ Use these patterns consistently throughout your how-to guide:
 
 ## Example
 
-See [examples.md](examples.md#example-2-how-to-guide) for a complete working example: "How to migrate a PostgreSQL database with zero downtime"
+See [examples.md](examples.md#example-2-how-to-guide) for a illustrative example: "How to migrate a PostgreSQL database with zero downtime"

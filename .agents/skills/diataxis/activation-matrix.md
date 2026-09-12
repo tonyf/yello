@@ -1,8 +1,12 @@
-# Activation Matrix
+# Activation expectations
 
-| ID | Prompt | Should Trigger | Actual Trigger | Failure Type | Notes |
-|---|---|---|---|---|---|
-| pos-01 | create documentation using Diátaxis | yes | yes | pass | |
-| pos-02 | write a tutorial for the framework | yes | yes | pass | |
-| neg-01 | write a Python script | no | no | pass | |
-| neg-02 | deploy to AWS | no | no | pass | |
+These are expected selection boundaries, not recorded test results. No runs are recorded here.
+
+| Request | Expected activation | Reason |
+|---|---|---|
+| Plan documentation using Diátaxis | Yes | Explicit framework request |
+| Write a tutorial for a supplied learning goal | Yes | Reader-oriented structure |
+| Review a guide with mixed purposes | Yes | Documentation organization |
+| Fix one typo without other edits | No | No structural guidance needed |
+| Write a Python script | No | Unrelated implementation work |
+| Deploy an application | No | Operational task, not documentation |

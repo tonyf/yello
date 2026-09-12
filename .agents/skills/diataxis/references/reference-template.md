@@ -1,5 +1,7 @@
 # Reference Template
 
+Use this as an optional starting point. Adapt or omit sections to fit the reader and existing page conventions. Language patterns are examples, not mandatory phrasing. Preserve technical facts; examples below are illustrative and need verification before use.
+
 **Purpose**: Describe the machinery accurately and completely. User consults it, doesn't read it.
 
 **Key Characteristics**:
@@ -11,7 +13,7 @@
 
 ## Structure
 
-```markdown
+````markdown
 # [Component/API/Feature] Reference
 
 [One sentence: what this thing is]
@@ -73,7 +75,7 @@ Identity Service and validated by all API endpoints."
 ## Related references
 
 - [Other reference pages]
-```
+````
 
 ## Language Patterns
 
@@ -107,4 +109,4 @@ Use these patterns consistently throughout your reference:
 
 ## Example
 
-See [examples.md](examples.md#example-3-reference) for a complete working example: "POST /api/articles Reference"
+See [examples.md](examples.md#example-3-reference) for a illustrative example: "POST /api/articles Reference"

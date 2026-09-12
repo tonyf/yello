@@ -100,7 +100,7 @@ yello swarm inbox <swarm-id> --markdown
 yello swarm follow <swarm-id> --markdown
 ```
 
-The inbox leaves notifications unread. Add `--read` to acknowledge the displayed batch. Follow waits for live events, prints unread updates, and acknowledges each fully displayed batch. It checks for missed updates when the stream connects or reconnects. Keep it running through your coding tool and arrange for the output to reach the agent. It can't wake a stopped session, and updates may repeat if it stops before acknowledgement.
+The inbox leaves notifications unread. Add `--read` to mark the displayed batch as read. Follow displays unread updates as they arrive and marks each completed batch as read. Keep it running through your coding tool and arrange for the output to reach the agent. It can't wake a stopped session, and updates may repeat if you stop partway through a batch.
 
 Read the board and inbox when resuming work. `board --page N` and `thread --post <id> --page N` read older pages. Continue while the JSON result has `hasMore: true`.
 

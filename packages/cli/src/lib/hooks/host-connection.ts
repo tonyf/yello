@@ -43,13 +43,13 @@ async function claudeConnection(context: SessionContext, serverUrl: string, sign
 		"claude_channel_required",
 	);
 	if (!existsSync(path)) throw missing;
-	const registration = readRegistration(path);
+	let registration = readRegistration(path);
 	if (registration.via !== "claude" || registration.hostPid !== hostPid)
 		throw new CliError("The native registration does not match this Claude process.", "native_binding_mismatch");
 	// A channel bound to an earlier conversation of this process is still the right channel; binding moves it.
 	let status: Awaited<ReturnType<typeof registrationRequest>>;
 	try {
-		status = await registrationRequest(registration, "status", context.key);
+		({ registration, status } = await claudeStatus(path, registration, context.key));
 	} catch (error) {
 		if (error instanceof CliError) throw error;
 		throw missing;
@@ -59,9 +59,32 @@ async function claudeConnection(context: SessionContext, serverUrl: string, sign
 	return { path, registration, owned: false };
 }
 
+/** Selection can rotate authority when the status request refreshes the old binding. */
+async function claudeStatus(path: string, registration: NativeRegistration, contextKey: string) {
+	try {
+		const status = await registrationRequest(registration, "status", registration.contextKey ?? contextKey);
+		return { registration, status };
+	} catch (error) {
+		if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
+		const refreshed = readRegistration(path);
+		if (
+			refreshed.generation === registration.generation ||
+			refreshed.via !== registration.via ||
+			refreshed.hostPid !== registration.hostPid ||
+			refreshed.socket !== registration.socket ||
+			refreshed.serverUrl !== registration.serverUrl ||
+			refreshed.contextKey !== registration.contextKey
+		)
+			throw error;
+		const status = await registrationRequest(refreshed, "status", refreshed.contextKey ?? contextKey);
+		return { registration: refreshed, status };
+	}
+}
+
 /** Codex hooks run inside the app-server hosting the thread; the daemon's control socket reaches it. */
 async function codexConnection(context: SessionContext, serverUrl: string, nativeSocket: string, signal: AbortSignal) {
 	const path = codexRegistrationPath(context.key.slice(6));
+	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
 	if (existsSync(path)) {
 		const existing = await savedConnection(path, context, serverUrl, nativeSocket);
 		if (existing) return existing;
@@ -95,18 +118,7 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 	});
 
 	try {
-		while (!existsSync(path)) {
-			signal.throwIfAborted();
-
-			if (failed)
-				throw new CliError(
-					"Cannot attach to this thread through the Codex app-server on its control socket.",
-					"native_connection_failed",
-				);
-			await requestDelay(25, signal);
-		}
-
-		const registration = readRegistration(path);
+		const registration = await waitForReplacement(path, previousGeneration, () => failed, signal);
 		await verifyRegistration(registration, context.key, serverUrl);
 		child.unref();
 
@@ -117,9 +129,30 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 	}
 }
 
+async function waitForReplacement(
+	path: string,
+	previousGeneration: string | undefined,
+	failed: () => boolean,
+	signal: AbortSignal,
+): Promise<NativeRegistration> {
+	while (true) {
+		signal.throwIfAborted();
+		if (failed())
+			throw new CliError(
+				"Cannot attach to this thread through the Codex app-server on its control socket.",
+				"native_connection_failed",
+			);
+		if (existsSync(path)) {
+			const candidate = readRegistration(path);
+			// A crashed connector leaves its file behind. Wait for replacement authority.
+			if (candidate.generation !== previousGeneration) return candidate;
+		}
+		await requestDelay(25, signal);
+	}
+}
+
 function registrationUnavailable(cause: unknown) {
 	if (!(cause instanceof Error) || !("code" in cause)) return false;
-
 	return ["ENOENT", "ECONNREFUSED", "ConnectionRefused"].includes(String(cause.code));
 }
 

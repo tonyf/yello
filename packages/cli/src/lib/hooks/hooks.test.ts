@@ -9,9 +9,11 @@ import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import type { NativeAttachment } from "./attachment";
 import { runConnector } from "./connector";
+import { connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
 import { parseHookInput } from "./input";
 import { claimNativeContext } from "./native-owner";
+import { claudeRegistrationPath } from "./native-paths";
 import { closeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -296,52 +298,66 @@ test("legacy binding on another server prevents native startup without migrating
 	).toThrow("independent identity");
 });
 
-test("a Claude channel starts unbound, binds the hook's session, and moves with the process to the next one", async () => {
-	const directory = fixture();
-	environment({ YELLO_CONFIG_DIR: directory });
-	const storage = new FileAgentStorage();
-	const one = await selected(storage, startup("claude:one"));
-	const two = await selected(storage, startup("claude:two"));
-	const path = join(directory, "registration.json");
-	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
-	const client = new Client({ name: "host", version: "1" });
-	const running = runConnector(
-		{ via: "claude", serverUrl: one.serverUrl, registration: path, hostPid: 4242 },
-		serverTransport,
-	);
-	const registration = await waitFile(path);
-	cleanup.push(async () => {
+test.each([false, true])(
+	"a Claude channel moves to the next session through preflight (rotate during probe: %s)",
+	async (rotateDuringProbe) => {
+		const directory = fixture();
+		environment({ YELLO_CONFIG_DIR: directory, CLAUDE_PID: "4242" });
+		const storage = new FileAgentStorage();
+		const one = await selected(storage, startup("claude:one"));
+		const two = await selected(storage, startup("claude:two"));
+		const path = claudeRegistrationPath(4242);
+		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+		const client = new Client({ name: "host", version: "1" });
+		const running = runConnector(
+			{ via: "claude", serverUrl: one.serverUrl, registration: path, hostPid: 4242 },
+			serverTransport,
+		);
+		const registration = await waitFile(path);
+		cleanup.push(async () => {
+			await client.close();
+			if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+			await running;
+		});
+		await client.connect(clientTransport);
+		expect((await verifyRegistration(registration, "claude:one", one.serverUrl)).state).toBe("unbound");
+		const first = attach(storage, one, path, registration.generation);
+		expect((await registrationRequest(registration, "bind", one.contextKey, first)).state).toBe("ready");
+		// Another session's commands cannot use this channel's authority while it serves session one.
+		await expect(verifyRegistration(readRegistration(path), "claude:two", one.serverUrl)).rejects.toThrow(
+			"another thread",
+		);
+		expect(() => claimNativeContext("claude:one")).toThrow("already has a connector");
+		// After /clear the hook for the next conversation binds the same channel. Old authority is
+		// revoked before the new session can bind, so the stale copy is rejected and retried.
+		if (rotateDuringProbe) storage.clearAssignment(one.contextKey, one.assignmentRevision ?? null);
+		const connection = await connectionFor(
+			{ harness: "claude", key: two.contextKey, sessionId: "two" },
+			"claude",
+			one.serverUrl,
+			undefined,
+			AbortSignal.timeout(5000),
+		);
+		expect(connection.registration.contextKey).toBe(one.contextKey);
+		const stale = attach(storage, two, path, connection.registration.generation);
+		await expect(registrationRequest(connection.registration, "bind", two.contextKey, stale)).rejects.toThrow(
+			"rejected",
+		);
+		const moved = readRegistration(path);
+		expect(moved.contextKey).toBe("claude:two");
+		expect(moved.generation).not.toBe(registration.generation);
+		await expect(registrationRequest(registration, "status", "claude:one")).rejects.toThrow();
+		claimNativeContext("claude:one")();
+		const second = attach(storage, two, path, moved.generation);
+		expect((await registrationRequest(moved, "bind", two.contextKey, second)).state).toBe("ready");
+		expect((await verifyRegistration(moved, "claude:two", one.serverUrl)).state).toBe("ready");
+		await expect(verifyRegistration(moved, "claude:one", one.serverUrl)).rejects.toThrow("another thread");
 		await client.close();
-		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
 		await running;
-	});
-	await client.connect(clientTransport);
-	expect((await verifyRegistration(registration, "claude:one", one.serverUrl)).state).toBe("unbound");
-	const first = attach(storage, one, path, registration.generation);
-	expect((await registrationRequest(registration, "bind", one.contextKey, first)).state).toBe("ready");
-	// Another session's commands cannot use this channel's authority while it serves session one.
-	await expect(verifyRegistration(readRegistration(path), "claude:two", one.serverUrl)).rejects.toThrow(
-		"another thread",
-	);
-	expect(() => claimNativeContext("claude:one")).toThrow("already has a connector");
-	// After /clear the hook for the next conversation binds the same channel. Old authority is
-	// revoked before the new session can bind, so the stale copy is rejected and retried.
-	const stale = attach(storage, two, path, registration.generation);
-	await expect(registrationRequest(registration, "bind", two.contextKey, stale)).rejects.toThrow("rejected");
-	const moved = readRegistration(path);
-	expect(moved.contextKey).toBe("claude:two");
-	expect(moved.generation).not.toBe(registration.generation);
-	await expect(registrationRequest(registration, "status", "claude:one")).rejects.toThrow();
-	claimNativeContext("claude:one")();
-	const second = attach(storage, two, path, moved.generation);
-	expect((await registrationRequest(moved, "bind", two.contextKey, second)).state).toBe("ready");
-	expect((await verifyRegistration(moved, "claude:two", one.serverUrl)).state).toBe("ready");
-	await expect(verifyRegistration(moved, "claude:one", one.serverUrl)).rejects.toThrow("another thread");
-	await client.close();
-	await running;
-	expect(existsSync(path)).toBe(false);
-	claimNativeContext("claude:two")();
-});
+		expect(existsSync(path)).toBe(false);
+		claimNativeContext("claude:two")();
+	},
+);
 
 test("fresh Codex thread stays pending until listed and keeps its identity", async () => {
 	const directory = fixture();

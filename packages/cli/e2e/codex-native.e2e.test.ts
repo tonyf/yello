@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { CodexAdapter } from "../src/lib/delivery/codex";
 import { RpcMessage, Thread } from "../src/lib/delivery/codex-protocol";
+import { exerciseRealCodexDelivery } from "./support/real-codex-delivery";
 
 const liveTest = process.env.YELLO_RUN_CODEX_E2E === "1" ? test : test.skip;
 const ResponseInput = z.object({ input: z.array(z.record(z.string(), z.unknown())) });
@@ -165,6 +166,16 @@ liveTest(
 					),
 				).toBe(true);
 			}
+			if (process.env.YELLO_RUN_CLI_E2E === "1") {
+				await adapter.close();
+				await exerciseRealCodexDelivery(thread.id, path, () =>
+					requests.flatMap(({ input }) =>
+						input
+							.filter((item) => item.type === "function_call_output" && item.name === "yello_events")
+							.map((item) => String(item.output)),
+					),
+				);
+			}
 		} finally {
 			releaseModel.resolve();
 			await adapter?.close();
@@ -177,5 +188,5 @@ liveTest(
 			rmSync(directory, { recursive: true, force: true });
 		}
 	},
-	30000,
+	process.env.YELLO_RUN_CLI_E2E === "1" ? 180000 : 30000,
 );

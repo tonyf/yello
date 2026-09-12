@@ -25,11 +25,15 @@ export function provisioningServer() {
 		sharing: { visibility: "private", organizationId: null } as AgentSharing,
 		bootstrapInputs: [] as Array<Record<string, unknown>>,
 		sharingUpdates: [] as SharingUpdate[],
+		capabilityRequests: [] as string[][],
 		organizations: [] as Array<{ id: string; name: string }>,
 		afterBootstrap: () => {},
 	};
 
-	const capabilities = DEFAULT_AGENT_CAPABILITIES.map((capability) => ({ capability, status: "active" }));
+	const capabilities: Array<{ capability: string; status: string }> = DEFAULT_AGENT_CAPABILITIES.map((capability) => ({
+		capability,
+		status: "active",
+	}));
 
 	const status = () => ({
 		agent_id: runtimeId,
@@ -73,9 +77,9 @@ export function provisioningServer() {
 			requests.push(path);
 
 			switch (path) {
-				case "/api/auth/organization/list":
+				case "/api/agents/self/organizations":
 					return Response.json(state.organizations);
-				case "/api/agents/profile-hook": {
+				case "/api/agents/self/visibility": {
 					const sharing = (await request.json()) as SharingUpdate;
 					state.sharingUpdates.push(sharing);
 					state.sharing = { ...state.sharing, ...sharing };
@@ -121,6 +125,15 @@ export function provisioningServer() {
 					return state.failRegistration
 						? Response.json({ error: "lost_response", message: "SECRET-MUST-NOT-REACH-HOOK" }, { status: 503 })
 						: Response.json(status());
+				}
+
+				case "/api/auth/agent/request-capability": {
+					const body = (await request.json()) as { capabilities: string[] };
+					state.capabilityRequests.push(body.capabilities);
+
+					for (const capability of body.capabilities) capabilities.push({ capability, status: "active" });
+
+					return Response.json(status());
 				}
 
 				case "/api/auth/agent/status":

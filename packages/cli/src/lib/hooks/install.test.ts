@@ -137,3 +137,21 @@ test("hooks install retains marketplace registration and host-specific installat
 		{ host: "claude", args: ["plugin", "install", "yello@yello", "--scope", "user", "--yes", "--json"] },
 	]);
 });
+
+test("hooks install reports top-level failure while preserving successful hosts", async () => {
+	const f = fixture(undefined, "codex");
+	const result = await f.run(["install", "--via", "all"]);
+	expect(result.exitCode).toBe(1);
+	expect(result.stdout).toBe("");
+	expect(JSON.parse(result.stderr)).toMatchObject({
+		ok: false,
+		error: { code: "plugin_install_failed" },
+		data: {
+			results: [
+				{ via: "codex", configuration: "failed" },
+				{ via: "claude", configuration: "installed" },
+			],
+		},
+	});
+	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "claude"]);
+});

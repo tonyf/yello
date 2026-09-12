@@ -1,8 +1,19 @@
 import type { DeliveryFailure } from "./errors";
 
+export type PresentedMessage = { at: string; content: string };
+
 export type NativePresentation =
 	| ({ content: string; receiverId: string; batchId: string } & (
-			| { kind: "message"; chatId: string }
+			| {
+					kind: "message";
+					chatId: string;
+					/** The context-bound receipt handle the agent acknowledges with. */
+					receipt: string;
+					peerId: string;
+					messages: PresentedMessage[];
+					/** The exact CLI acknowledgment for this batch, including its environment and identity. */
+					ack: string;
+			  }
 			| { kind: "probe"; connectionGeneration: string }
 	  ))
 	| { kind: "notice"; content: string; noticeId: string; contextKey: string; chatId?: string };

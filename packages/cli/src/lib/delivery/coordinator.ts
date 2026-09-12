@@ -253,7 +253,8 @@ export class DeliveryCoordinator {
 			// Set before native submission: an immediate native ACK is valid, and uncertainty permits replay.
 			const previouslyPresented = batch.presented;
 			batch.presented = true;
-			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
+			const ack = `${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
+			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${ack}`;
 
 			const result = await this.adapter.submit(
 				{
@@ -261,6 +262,12 @@ export class DeliveryCoordinator {
 					chatId: this.chatId,
 					receiverId: this.writer.ownerId,
 					batchId: batch.id,
+					receipt: batch.handle,
+					peerId: this.inspection.peer.agentId,
+					messages: batch.messages.flatMap((m) =>
+						m.record?.type === "chat.message" ? [{ at: m.timestamp, content: m.record.message.content }] : [],
+					),
+					ack,
 					content,
 				},
 				{
@@ -298,6 +305,12 @@ export class DeliveryCoordinator {
 		}).finally(() => {
 			if (!this.receiving) this.discardUnpresented();
 		});
+	}
+	/** A replaced native destination has not seen the pending batch; present it again without the backoff. */
+	renewPresentation() {
+		if (!this.batch) return;
+		this.batch.attempts = 0;
+		this.batch.lastAttempt = null;
 	}
 	read(batch: string, handle: string) {
 		this.assertCurrent();

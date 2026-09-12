@@ -12,7 +12,9 @@ export function hookHost(value: string): HookHost {
 	return value;
 }
 
-export function parseHookInput(text: string, via: HookHost) {
+export type HookEvent = "SessionStart" | "UserPromptSubmit";
+
+export function parseHookInput(text: string, via: HookHost, event: HookEvent = "SessionStart") {
 	if (Buffer.byteLength(text) > 65536) throw new CliError("Hook input exceeds 64 KiB.", "invalid_hook_input");
 	let raw: unknown;
 
@@ -24,15 +26,14 @@ export function parseHookInput(text: string, via: HookHost) {
 
 	const parsed = z
 		.object({
-			hook_event_name: z.literal("SessionStart"),
+			hook_event_name: z.literal(event),
 			session_id: z.string(),
 			cwd: z.string().refine(isAbsolute),
 			source: z.string().optional(),
 		})
 		.safeParse(raw);
 
-	if (!parsed.success)
-		throw new CliError("SessionStart requires a session_id and an absolute cwd.", "invalid_hook_input");
+	if (!parsed.success) throw new CliError(`${event} requires a session_id and an absolute cwd.`, "invalid_hook_input");
 	const input = parsed.data;
 
 	const context = resolveSessionContext(

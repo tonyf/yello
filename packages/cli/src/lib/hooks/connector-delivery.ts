@@ -4,6 +4,7 @@ import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identit
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
 import { SessionDeliveryManager } from "@/lib/delivery/session-manager";
+import type { DeliveryStream, StreamContext } from "@/lib/delivery/stream";
 import { CliError } from "@/lib/json-output";
 import { currentRecoveryCommand } from "@/lib/recovery-command";
 import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
@@ -35,6 +36,7 @@ export class ConnectorDelivery {
 		private readonly binding: ConnectorBinding,
 		private readonly adapter: NativeAdapter,
 		private readonly connectionReady: () => boolean = () => true,
+		private readonly stream?: DeliveryStream,
 	) {
 		this.lifecycle = new SessionLifecycle({
 			same: (a, b) =>
@@ -69,6 +71,8 @@ export class ConnectorDelivery {
 		this.lifecycle.fail(cause);
 	}
 	refresh() {
+		// A paused or unconfigured selection closes the stream so the agent stops expecting frames.
+		if (this.stream?.attached && this.selectionPaused()) this.stream.disconnect(4004, "selection_paused");
 		const current = this.lifecycle.snapshot();
 
 		if (current.phase !== "active") return;
@@ -83,6 +87,54 @@ export class ConnectorDelivery {
 		const current = this.lifecycle.snapshot();
 
 		if (current.phase === "active") current.resource.manager.nativeChanged();
+	}
+	streamAttached() {
+		const current = this.lifecycle.snapshot();
+
+		if (current.phase === "active") current.resource.manager.nativeReplaced();
+	}
+	private preference() {
+		const record = this.storage.getNativeAttachment(this.registration.contextKey ?? "");
+
+		return record
+			? this.storage.getDeliveryPreference({
+					contextKey: record.contextKey,
+					serverUrl: record.serverUrl,
+					profileId: record.identity.profileId,
+				})
+			: null;
+	}
+	private selectionPaused() {
+		const preference = this.preference();
+
+		return preference === null || preference.paused || preference.selection.mode === "unconfigured";
+	}
+	/** Frames describe the bound identity and selection; the manager supplies peers and pending counts once active. */
+	streamContext(): StreamContext {
+		const current = this.lifecycle.snapshot();
+		const manager = current.phase === "active" ? current.resource.manager : undefined;
+		const record = this.storage.getNativeAttachment(this.registration.contextKey ?? "");
+		const preference = this.preference();
+
+		return {
+			handle: record?.identity.handle ?? "unbound",
+			selection: preference ? (preference.paused ? "paused" : preference.selection.mode) : "unconfigured",
+			pending: manager?.pendingBatches() ?? 0,
+			peerHandle: (peerId) => manager?.peerHandle(peerId) ?? null,
+		};
+	}
+	/** Stream requests need the bound identity, not a running manager. */
+	private attachment(identity: ConnectorBody["identity"]) {
+		this.binding.assertCurrent();
+		const record = this.storage.getNativeAttachment(this.registration.contextKey ?? "");
+
+		if (!record) throw new CliError("Native binding is unavailable.", "native_binding_mismatch");
+		assertDeliveryIdentity(
+			{ serverUrl: record.serverUrl, agentId: record.identity.profileId, runtimeId: record.identity.agentId },
+			identity,
+		);
+
+		return record;
 	}
 
 	private async prepare(record: NativeAttachment, assertCurrent: () => void) {
@@ -190,17 +242,37 @@ export class ConnectorDelivery {
 		identity: ConnectorBody["identity"],
 		signal?: AbortSignal,
 	) {
+		if (action === "stream-status") {
+			const record = this.attachment(identity);
+
+			if (!this.stream) throw new CliError("This native connection has no Yello stream.", "stream_unavailable");
+			const current = this.lifecycle.snapshot();
+
+			return {
+				...this.stream.status(),
+				contextKey: record.contextKey,
+				pending: current.phase === "active" ? current.resource.manager.pendingBatches() : 0,
+			};
+		}
+
+		if (action === "ticket") {
+			const record = this.attachment(identity);
+
+			if (!this.stream) throw new CliError("This native connection has no Yello stream.", "stream_unavailable");
+
+			if (this.selectionPaused())
+				throw new CliError(
+					"Incoming delivery is paused or unconfigured. Choose or resume a selection, then mint a ticket.",
+					"delivery_paused",
+				);
+
+			return { ...this.stream.ticket(), contextKey: record.contextKey, activeStream: this.stream.attached };
+		}
+
 		// Health remains inspectable while the connected manager initializes or retries.
 		if (action === "status" && this.lifecycle.snapshot().phase !== "active") {
 			Status.parse(payload);
-			this.binding.assertCurrent();
-			const record = this.storage.getNativeAttachment(this.registration.contextKey ?? "");
-
-			if (!record) throw new CliError("Native binding is unavailable.", "native_binding_mismatch");
-			assertDeliveryIdentity(
-				{ serverUrl: record.serverUrl, agentId: record.identity.profileId, runtimeId: record.identity.agentId },
-				identity,
-			);
+			this.attachment(identity);
 
 			return { connection: "ready", ...this.state() };
 		}

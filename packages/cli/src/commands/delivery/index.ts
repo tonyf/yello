@@ -37,6 +37,28 @@ const ack = define({
 		),
 });
 
+const ticket = define({
+	name: "ticket",
+	description: "Mint a single-use ticket so the Claude Code Monitor tool can open this session's Yello stream",
+	run: () =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess("delivery.ticket", await localDeliveryRequest("ticket", {}, runtime), runtimeMeta(runtime)),
+		),
+});
+
+const streamStatus = define({
+	name: "stream-status",
+	description: "Report whether a Monitor holds this session's Yello stream and how many batches wait",
+	run: () =>
+		withAgentRuntime(async (runtime) =>
+			printSuccess(
+				"delivery.stream-status",
+				await localDeliveryRequest("stream-status", {}, runtime),
+				runtimeMeta(runtime),
+			),
+		),
+});
+
 const status = define({
 	name: "status",
 	description: "Inspect delivery selection, discovery, and per-chat recovery",
@@ -153,5 +175,5 @@ const run = define({
 export default defineGroup({
 	name: "delivery",
 	description: "Native session delivery and explicit S2 receipts",
-	commands: [run, inspect, ack, read, status, listen, pause, resume, recover],
+	commands: [run, inspect, ack, read, status, ticket, streamStatus, listen, pause, resume, recover],
 });

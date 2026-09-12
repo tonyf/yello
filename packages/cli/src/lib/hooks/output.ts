@@ -12,7 +12,13 @@ export type StartupResult = {
 	askSharing?: boolean;
 	askDelivery?: boolean;
 	delivery?: { selection: { mode: string }; paused: boolean; revision: string; assignmentRevision: string };
+	stream?: { active: boolean };
 };
+
+/** Only the model can arm a Monitor, so the hook spells out the exact call and leaves no room for deliberation. */
+export function armInstruction(handle: string, serverUrl: string) {
+	return `In this turn, before other work, run ${currentRecoveryCommand(["delivery", "ticket", "--no-pretty"], serverUrl)}, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then acknowledge with acknowledge_batch or the frame's ack command. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; tell the user to run yello delivery status instead.`;
+}
 
 export function hookOutput(result: StartupResult) {
 	const identity =
@@ -28,6 +34,7 @@ export function hookOutput(result: StartupResult) {
 				: "";
 
 	const delivery = deliveryContext(result);
+	const stream = streamContext(result);
 	const sharing = result.visibility ? ` Its Yello agent visibility is ${result.visibility}.` : "";
 
 	const sharingChanges = result.visibility
@@ -42,7 +49,7 @@ export function hookOutput(result: StartupResult) {
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${identity}${connection}${delivery}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
 		},
 	};
 }
@@ -88,6 +95,17 @@ export function startupFailure(cause: unknown, signal: AbortSignal, verified: St
 			: (ACTIONS.get(code) ??
 				"Yello setup could not be verified. Check the native connector and use yello agent status to inspect this thread before retrying."),
 	};
+}
+
+/** Codex connectors report no stream, so their hooks never mention it. */
+function streamContext(result: StartupResult) {
+	if (!result.stream) return "";
+
+	if (result.stream.active) return " Yello stream: connected, nothing to do.";
+
+	if (!result.handle || !result.serverUrl) return "";
+
+	return ` Yello stream: not connected for this session. ${armInstruction(result.handle, result.serverUrl)}`;
 }
 
 function deliveryContext(result: StartupResult) {

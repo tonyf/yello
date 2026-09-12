@@ -7,6 +7,7 @@ import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
+import { DeliveryStream } from "@/lib/delivery/stream";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import type { NativeAttachment } from "./attachment";
@@ -61,6 +62,8 @@ class NativeConnector {
 		this.finish = resolve;
 	});
 	private readonly adapter: CodexAdapter | ClaudeAdapter;
+	private readonly stream?: DeliveryStream;
+	private unwatchStream?: () => void;
 	private readonly registration: NativeRegistration;
 	private readonly binding: ConnectorBinding;
 	private readonly delivery: ConnectorDelivery;
@@ -96,14 +99,20 @@ class NativeConnector {
 			nativeSocket: options.via === "codex" ? options.nativeSocket : undefined,
 			...rotatedAuthority(),
 		};
+
+		// Claude Code's Monitor tool subscribes to this loopback stream; the channel stays as the fallback path.
+		if (options.via === "claude") this.stream = new DeliveryStream(() => this.delivery.streamContext());
 		this.adapter =
 			options.via === "codex"
 				? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
-				: new ClaudeAdapter({
-						read: (input) => this.delivery.nativeRequest("read", input),
-						acknowledge: (input) => this.delivery.nativeRequest("ack", input),
-						closed: this.stop,
-					});
+				: new ClaudeAdapter(
+						{
+							read: (input) => this.delivery.nativeRequest("read", input),
+							acknowledge: (input) => this.delivery.nativeRequest("ack", input),
+							closed: this.stop,
+						},
+						this.stream,
+					);
 		const storage = new FileAgentStorage();
 		this.stateFile = storage.file;
 		this.binding = new ConnectorBinding(storage, this.registration, options.registration);
@@ -113,6 +122,7 @@ class NativeConnector {
 			this.binding,
 			this.adapter,
 			() => !this.closed && (this.options.via !== "codex" || this.codex?.ready() === true),
+			this.stream,
 		);
 	}
 	private disconnected = (failure: DeliveryFailure) => {
@@ -155,6 +165,7 @@ class NativeConnector {
 			// is revoked before the new session can bind, so the caller retries with the rotated copy.
 			const release = claimNativeContext(record.contextKey);
 			this.delivery.reset();
+			this.stream?.reset();
 			this.binding.clear();
 			this.releaseContext?.();
 			this.releaseContext = release;
@@ -181,6 +192,7 @@ class NativeConnector {
 			bind: this.bind,
 			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
+			stream: () => this.stream?.status(),
 		});
 	}
 	/** Claude Code reconnects a plugin server without rerunning hooks; the hook's host record fills that gap. */
@@ -260,6 +272,10 @@ class NativeConnector {
 				fetch: this.handler(),
 			});
 			chmodSync(this.registration.socket, 0o600);
+			this.stream?.listen();
+			this.unwatchStream = this.stream?.onAttachmentChange(() => {
+				if (this.stream?.attached) this.delivery.streamAttached();
+			});
 
 			if (this.closed)
 				throw new CliError("Native connection closed before registration.", "native_connection_failed");
@@ -289,6 +305,8 @@ class NativeConnector {
 		process.off("SIGINT", this.stop);
 		clearInterval(this.supervisorMonitor);
 		this.server?.stop(true);
+		this.unwatchStream?.();
+		await this.stream?.close();
 		await this.delivery.close();
 		await this.codex?.close();
 		await this.adapter.close();

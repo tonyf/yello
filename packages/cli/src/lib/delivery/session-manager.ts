@@ -135,6 +135,32 @@ export class SessionDeliveryManager {
 		this.wake.wake();
 	}
 
+	/** A new stream owner has not seen batches the previous destination presented. */
+	nativeReplaced() {
+		if (this.lifetime.signal.aborted) return;
+
+		for (const child of this.children.values()) child.coordinator?.renewPresentation();
+		this.nativeChanged();
+	}
+
+	peerHandle(peerId: string) {
+		for (const child of this.children.values()) {
+			const participant = child.chat.participants.find((entry) => entry.id === peerId);
+
+			if (participant) return participant.handle;
+		}
+
+		return null;
+	}
+
+	pendingBatches() {
+		let pending = 0;
+
+		for (const child of this.children.values()) if (child.coordinator?.batch) pending++;
+
+		return pending;
+	}
+
 	private stopWatchingNative() {
 		this.unwatchNative?.();
 		this.unwatchNative = undefined;

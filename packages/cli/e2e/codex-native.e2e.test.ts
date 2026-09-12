@@ -168,6 +168,10 @@ liveTest(
 				receiverId: "test",
 				batchId: "test",
 				chatId: "test",
+				receipt: "test",
+				peerId: "test",
+				messages: [],
+				ack: "yello delivery ack",
 			};
 
 			const idle = await adapter.submit(presentation, { signal });

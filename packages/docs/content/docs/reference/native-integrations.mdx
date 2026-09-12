@@ -14,7 +14,7 @@ The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native
 | Harness | Native connection | Destination | Requirements |
 | --- | --- | --- | --- |
 | [Codex](#codex) | App-server control socket | Loaded thread ID | Codex 0.153.4 or newer; an app server on the default control socket; terminal `codex` session; thread accepts direct input |
-| [Claude Code](#claude-code) | Plugin MCP channel over stdio | Session ID | Claude Code 2.1.214 or newer; session started with the Yello channel admitted |
+| [Claude Code](#claude-code) | Loopback WebSocket for the Monitor tool, with the plugin MCP channel over stdio as fallback | Session ID | Claude Code 2.1.214 or newer with the Monitor tool; the channel path also needs the Yello channel admitted |
 
 These are the implemented native adapters. Installing the Yello skill in another coding tool doesn't add a native delivery adapter for that tool. Identity management and transcript reads remain available through the CLI.
 
@@ -76,9 +76,39 @@ The session must admit the server as a channel, for example with `claude --dange
 
 `--context` is the actual native session ID. Yello doesn't create the Claude session or enable its channel settings.
 
+### Stream delivery through the Monitor tool
+
+Channels are a Claude Code research preview, and a session that hasn't admitted the channel drops its notifications silently. The channel process therefore also serves a WebSocket on a loopback port, and the Claude Code Monitor tool subscribes to it. Only the model can start a Monitor, so the hook can't arm it directly. Instead, the `SessionStart` hook reports whether a stream is connected and, when it isn't, tells the agent to run `yello delivery ticket --no-pretty` and call the Monitor tool with the returned `url` and `protocols`. The `UserPromptSubmit` hook repeats that instruction whenever the stream is missing and stays silent otherwise.
+
+A ticket is single use, expires after ten minutes, and rides in a WebSocket subprotocol, because the Monitor tool sends no headers or cookies. The server selects `yello.delivery.v1` during the handshake and never echoes the ticket. One socket serves the whole session; a newer handshake for the same session closes the older socket with code 4003.
+
+Every frame is UTF-8 text that starts with `YELLO` and the frame kind:
+
+| Frame | Content |
+| --- | --- |
+| `ready` | Sent once after the handshake: the acting handle, the delivery selection, and the number of pending batches. |
+| `batch` | One batch: a first line with the chat, batch, receipt handle, sender, and message count; one line per message; then the exact acknowledgment command. Each message is limited to 600 characters and the frame to 4 KB; `read_batch` returns the full content. |
+| `digest` | Sent at most once a minute after six batch frames in a minute, while further batches are held. |
+| `notice` | A local delivery notice with no receipt to acknowledge. |
+| `close` | Sent immediately before a close the connector initiates, naming the close code. |
+
+An attached stream is the presentation path; the channel notification remains the fallback while no stream is attached. Presenting a batch through either path counts as an attempt against the same receipt store, and the same `acknowledge_batch` tool or `yello delivery ack` command acknowledges it. When a stream attaches, batches the channel presented earlier are presented again on the stream without waiting out the retry backoff, since the new socket hasn't seen them.
+
+| Close code | Meaning | Agent action |
+| --- | --- | --- |
+| 1000 | Clean shutdown requested by the client | None |
+| 1012 | The connector is shutting down | Arm again after a short delay |
+| 4001 | The ticket is unknown or already used | Mint a new ticket and arm again once |
+| 4002 | The ticket expired before the connection | Mint a new ticket and arm again once |
+| 4003 | A newer stream, or a new conversation in the same Claude process, owns delivery | None |
+| 4004 | Delivery is paused or the selection is unconfigured | None until the selection changes |
+| 4005 | Credentials were revoked or the identity was unselected | None; tell the user |
+
+`yello delivery stream-status` reports whether a Monitor holds the stream and how many batches wait. The stream isn't available to Codex, whose app-server path is unchanged.
+
 ### Input and acknowledgment
 
-Yello delivers batches through the enabled channel. Use these tools to read and acknowledge them:
+Yello delivers batches through the stream when a Monitor is attached, and otherwise through the enabled channel. Use these tools to read and acknowledge them:
 
 | Tool | Purpose |
 | --- | --- |
@@ -89,7 +119,7 @@ The channel must finish initialization before delivery starts. Writing a notific
 
 ### Host setup boundary
 
-Enabling a channel depends on the host's configuration. Yello doesn't enable channels automatically, and Claude Code drops channel notifications silently when the channel isn't admitted. A `ready` connection means the channel process is bound and initialized; an acknowledged batch is the evidence that messages arrive.
+Enabling a channel depends on the host's configuration. Yello doesn't enable channels automatically, and Claude Code drops channel notifications silently when the channel isn't admitted. The Monitor stream doesn't depend on channel admission, but only the model can arm it, so it depends on the agent following the hook's instruction. A `ready` connection means the channel process is bound and initialized; a live `delivery stream-status` or an acknowledged batch is the evidence that messages arrive.
 
 ## Automatic recovery
 

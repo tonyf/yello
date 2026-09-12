@@ -47,6 +47,8 @@ yello delivery listen [--all | --peer <handle-or-profile-id>... | --not-now]
 yello delivery pause
 yello delivery resume
 yello delivery status [--chat <chat-id>] [--offset <n>]
+yello delivery ticket
+yello delivery stream-status
 yello delivery read --chat <chat-id> --batch <batch-id> --receipt <handle>
 yello delivery recover --chat <chat-id> --review-owner <owner-id> --review-tail <position>
 yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
@@ -65,6 +67,8 @@ yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
 | `listen` | Set all current and future chats, select peers by handle or immutable profile ID, or defer incoming delivery; without a choice, return the native question and a page of peers |
 | `pause` / `resume` | Suspend or restore incoming delivery with the saved selection; a selection must be set before resuming |
 | `status` | Inspect connection, selection, discovery, and per-chat readiness; paginate with `nextOffset` |
+| `ticket` | Mint a single-use, ten-minute ticket for the Claude Code Monitor tool: `url`, `protocols`, `expiresAt`, and `activeStream`; refused while delivery is paused or unconfigured |
+| `stream-status` | Report whether a Monitor holds the session's [stream](/docs/reference/native-integrations#stream-delivery-through-the-monitor-tool), its generation and start time, and the pending batch count |
 | `read` | Read the complete presented batch with its receipt handle |
 | `recover` | Replace a chat coordinator only after exact owner and tail review |
 | `ack` | Acknowledge the currently presented batch using its supplied receipt handle |

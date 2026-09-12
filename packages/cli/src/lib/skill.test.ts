@@ -71,6 +71,14 @@ describe("agent skill", () => {
 			expect([handler.command, ...(handler.args ?? [])].join(" ")).toContain("hooks session-start --via");
 			expect(handler.statusMessage).toBe("Yello session startup");
 		}
+
+		// Only Claude Code has the Monitor tool, so only its hooks keep the stream armed on each prompt.
+		const claudeHooks = JSON.parse(readFileSync(join(PLUGIN_DIR, claude.hooks), "utf8"));
+		const [check] = claudeHooks.hooks.UserPromptSubmit[0].hooks;
+		expect([check.command, ...check.args].join(" ")).toContain("hooks prompt-check --via claude");
+		expect(check.timeout).toBeLessThanOrEqual(5);
+		const codexHooks = JSON.parse(readFileSync(join(PLUGIN_DIR, codex.hooks), "utf8"));
+		expect(codexHooks.hooks.UserPromptSubmit).toBeUndefined();
 	});
 
 	test("installation instructions support common package runners", () => {

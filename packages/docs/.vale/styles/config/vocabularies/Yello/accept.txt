@@ -47,3 +47,7 @@ updatable
 [Rr]ollouts?
 [Ss]ubagents?
 [Ss]ubtasks?
+[Ll]oopback
+backoff
+subprotocol
+unconfigured

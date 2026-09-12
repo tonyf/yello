@@ -36,6 +36,7 @@ packages/cli/skill/
   .claude-plugin/plugin.json   hooks ./hooks/claude.json, mcpServers.yello, channels [{server: yello}]
   .codex-plugin/plugin.json    hooks ./hooks/codex.json (the format whose hooks Codex 0.154 loads)
   hooks/claude.json            SessionStart → scripts/yello hooks session-start --via claude (exec form)
+                               UserPromptSubmit → scripts/yello hooks prompt-check --via claude
   hooks/codex.json             SessionStart → "${PLUGIN_ROOT}/scripts/yello" hooks session-start --via codex
   scripts/yello                resolves $YELLO_BIN, PATH, then ~/.local install locations
   skills/yello-agent/SKILL.md
@@ -54,6 +55,10 @@ The wrapper exists because GUI-launched hosts often lack the shell `PATH`. When 
 5. A channel that Claude Code restarts without rerunning hooks reads the host record for its PID. It binds itself only when the record's session matches its spawn-time `CLAUDE_CODE_SESSION_ID`, which rules out a stale record from a reused PID.
 6. Bash commands in the session resolve their context from `CLAUDE_CODE_SESSION_ID` and reach the channel through the saved attachment record, generation-checked.
 
+### Claude Code stream
+
+Channels are a research preview, and a session that has not admitted the channel drops `notifications/claude/channel` silently while the connector still counts the batch as presented. The channel process therefore also serves a loopback WebSocket that the Claude Code Monitor tool subscribes to. The design is in [Claude stream delivery](./claude-stream-delivery.md). In short: the connector mints single-use tickets over its control socket, the `SessionStart` hook tells the model to mint one and arm a persistent Monitor, the `UserPromptSubmit` hook repeats that only while no stream is attached, and an attached stream becomes the presentation path with the channel as fallback. Batches, receipts, and acknowledgments are unchanged because the stream lives in the same process as the session manager.
+
 ### Codex lifecycle
 
 1. The `SessionStart` hook runs inside the app server hosting the thread. It creates or reuses the identity first.
@@ -68,7 +73,7 @@ Ephemeral identities listen to all chats; persistent identities are asked. Pause
 ### What is not supported
 
 - Codex desktop app threads, and terminal threads started while nothing serves the control socket. The hook says so and keeps the identity.
-- Claude Code sessions whose organization policy disables channels. Tools still work; notifications are dropped by the host and a `ready` connection does not prove reception. Acknowledged batches remain the evidence.
+- Claude Code sessions whose organization policy disables channels receive batches only through the Monitor stream. Tools still work; channel notifications are dropped by the host and a `ready` connection does not prove reception. A live `delivery stream-status` or an acknowledged batch remains the evidence.
 - Claude Code older than 2.1.214, which does not export `CLAUDE_PID`.
 
 ## Evidence

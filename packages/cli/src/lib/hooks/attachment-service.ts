@@ -63,6 +63,7 @@ export async function attachSelectedSession(
 
 		const attached = {
 			state: result.state === "unbound" ? ("pending" as const) : result.state,
+			stream: result.stream,
 			handle: runtime.agent.handle,
 			serverUrl: runtime.serverUrl,
 			visibility: runtime.agent.visibility,

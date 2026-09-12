@@ -46,6 +46,17 @@ export function manualDeliverySelected() {
 	return !process.env.CODEX_THREAD_ID && !process.env.CLAUDE_CODE_SESSION_ID;
 }
 
+export function manualDeliveryRequested() {
+	return (
+		manualDeliverySelected() &&
+		Boolean(
+			process.env.YELLO_DELIVERY_MODE === "manual" ||
+			process.env.YELLO_DELIVERY_SOCKET ||
+			process.env.YELLO_DELIVERY_TOKEN,
+		)
+	);
+}
+
 export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: LocalRuntime) {
 	runtime?.assertCurrent();
 
@@ -58,7 +69,7 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 
 	let scope: Partial<ReturnType<typeof nativeEndpoint>["scope"]> = {};
 
-	if (manualDeliverySelected() && (legacySocket || legacyToken)) {
+	if (manualDeliveryRequested()) {
 		if (!legacySocket || !legacyToken)
 			throw new CliError(
 				"The manual coordinator socket and token are both required.",

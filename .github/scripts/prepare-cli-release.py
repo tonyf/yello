@@ -70,7 +70,7 @@ def main(source_sha):
             print(f"No CLI or skill release inputs changed since {previous}; skipping release.")
             if os.environ.get("GITHUB_OUTPUT"):
                 with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                    output.write("publish=false\n")
+                    output.write(f"tag={previous}\npublish=false\n")
             return
 
     package_path = Path("packages/cli/package.json")

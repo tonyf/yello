@@ -1,6 +1,7 @@
 """Exercise publishing against local bare repositories; no credentials or network."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -88,6 +89,10 @@ class PublishingTests(unittest.TestCase):
             skill_job = workflow.split("\n  skill:\n", 1)[1].split("\n  autumn:\n", 1)[0]
             self.assertIn("needs: [current, prepare, release]", skill_job)
             self.assertIn("ref: ${{ needs.prepare.outputs.tag }}", skill_job)
+            self.assertIn("!cancelled()", skill_job)
+            self.assertIn("needs.prepare.result == 'success'", skill_job)
+            self.assertIn("needs.release.result == 'success' || needs.release.result == 'skipped'", skill_job)
+            self.assertIn('https://downloads.yello.sh/cli/releases/$version/SHA256SUMS', skill_job)
             run("git", "checkout", "--detach", f"cli-v{version}", cwd=self.work)
             run("bash", str(SCRIPTS / "publish-skill.sh"), str(self.work / "packages/cli/skill"),
                 str(mirror), source_sha)
@@ -116,9 +121,20 @@ class PublishingTests(unittest.TestCase):
         test_path.parent.mkdir(parents=True, exist_ok=True)
         test_path.write_text("// Test-only change\n")
         unrelated_source = self.commit()
-        self.assertIn("skipping release", prepare(unrelated_source))
+        output = self.root / "outputs"
+        run("git", "checkout", "--detach", unrelated_source, cwd=self.work)
+        result = subprocess.check_output(
+            ["python3", str(SCRIPTS / "prepare-cli-release.py"), unrelated_source],
+            cwd=self.work, text=True, env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        )
+        self.assertIn("skipping release", result)
+        self.assertEqual("tag=cli-v0.2.1\npublish=false\n", output.read_text())
         self.assertEqual("cli-v0.2.1", run("git", "tag", cwd=self.work))
         self.assertEqual(unrelated_source, run("git", "rev-parse", "HEAD", cwd=self.work))
+        # Recover a missing marketplace after a later, unrelated main push.
+        run("git", "--git-dir", str(mirror), "update-ref", "-d", "refs/heads/main")
+        publish_release("0.2.1", unrelated_source)
+
 
         run("git", "checkout", "main", cwd=self.work)
         (self.work / "packages/cli/src/index.ts").write_text("// CLI behavior changed\n")

@@ -11,10 +11,6 @@ export const swarmBoardReadOptions = {
 	retry: (failures: number, error: Error) => failures < 1 && !(error instanceof ApiError && error.status < 500),
 };
 
-export function swarmPollInterval(error: Error | null, active: boolean) {
-	return active && !(error instanceof ApiError && error.status < 500) ? 30_000 : false;
-}
-
 export const loadSwarmBoard = (swarmId: string, beforeId?: string, signal?: AbortSignal) =>
 	parseApiResponse(
 		api.swarms[":swarmId"].board.$get(
@@ -29,7 +25,7 @@ type BasePost = Omit<SwarmBoardData["posts"][number], "replyPreview">;
 
 export type SwarmBoardPost = BasePost & { replyPreview?: { replies: BasePost[]; hasMore: boolean } };
 
-/** Only the newest page polls. Historical pages have a stable cursor and stay cached. */
+/** Only the newest page receives live invalidations. Historical pages have a stable cursor and stay cached. */
 export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean, visible: boolean) {
 	const key = swarmBoardKey(swarmId, viewerId);
 	const qc = useQueryClient();
@@ -40,7 +36,7 @@ export function useSwarmFeed(swarmId: string, viewerId: string, active: boolean,
 		queryKey: [...key, "head"],
 		queryFn: ({ signal }) => loadSwarmBoard(swarmId, undefined, signal),
 		enabled: visible,
-		refetchInterval: (query) => swarmPollInterval(query.state.error, active && visible),
+		meta: { swarmLive: active },
 	});
 
 	const history = useInfiniteQuery({

@@ -63,8 +63,7 @@ export function SwarmInvitations({ viewerId }: { viewerId: string }) {
 
 	const query = useQuery({
 		queryKey: ["swarm-invitations", viewerId, page],
-		queryFn: () => parseApiResponse(endpoint.$get({ query: { page: String(page) } })),
-		refetchInterval: 10000,
+		queryFn: ({ signal }) => parseApiResponse(endpoint.$get({ query: { page: String(page) } }, { init: { signal } })),
 	});
 
 	const decide = useMutation({

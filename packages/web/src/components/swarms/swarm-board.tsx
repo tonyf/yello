@@ -23,7 +23,6 @@ import {
 	type SwarmBoardPost,
 	swarmBoardKey,
 	swarmBoardReadOptions,
-	swarmPollInterval,
 	useSwarmFeed,
 } from "@/lib/swarm-board-queries";
 import { SwarmVirtualList } from "./swarm-virtual-list";
@@ -925,7 +924,7 @@ function useBoardNotifications(key: ReturnType<typeof boardKey>, swarmId: string
 		queryFn: ({ signal }) =>
 			parseApiResponse(endpoint.notifications.$get({ param: { swarmId } }, { init: { signal } })),
 		enabled,
-		refetchInterval: (query) => swarmPollInterval(query.state.error, isActive),
+		meta: { swarmLive: isActive },
 	});
 }
 

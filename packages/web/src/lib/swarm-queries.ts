@@ -25,7 +25,6 @@ export function useSwarms(
 			),
 		enabled: enabled && !!viewerId,
 		staleTime: 60_000,
-		refetchInterval: 60_000,
 		refetchIntervalInBackground: false,
 	});
 }
@@ -33,15 +32,18 @@ export function useSwarms(
 export function useSwarm(swarmId: string | undefined, viewerId: string | undefined, enabled = true) {
 	return useQuery({
 		queryKey: swarmKeys.detail(swarmId ?? "", viewerId),
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			const members: SwarmDetail["members"] = [];
 
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
-					api.swarms[":swarmId"].$get({
-						param: { swarmId: swarmId ?? "" },
-						query: { page: String(page), pageSize: "100" },
-					}),
+					api.swarms[":swarmId"].$get(
+						{
+							param: { swarmId: swarmId ?? "" },
+							query: { page: String(page), pageSize: "100" },
+						},
+						{ init: { signal } },
+					),
 				);
 
 				members.push(...response.members);

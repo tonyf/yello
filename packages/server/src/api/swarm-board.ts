@@ -3,6 +3,7 @@ import * as s from "@server/db/schema";
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { boardAccess, boardAuthor, boardContent, boardError, notifyBoard } from "@server/features/swarms/board";
+import { publishSwarmChange } from "@server/features/swarms/events";
 import {
 	BoardBriefSaveResponse,
 	BoardErrorResponse,
@@ -274,6 +275,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { post, redacted: body !== input.body };
 			});
 
+			publishSwarmChange({ userIds: result.post.audience, swarmId, kinds: ["board", "notifications"] });
+
 			return c.json(result, 201);
 		},
 	)
@@ -288,43 +291,45 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const input = c.req.valid("json");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
 
-			return c.json(
-				await db.transaction(async (tx) => {
-					const access = await boardAccess(tx, swarmId, caller, true);
-					const [existing] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
+			const result = await db.transaction(async (tx) => {
+				const access = await boardAccess(tx, swarmId, caller, true);
+				const [existing] = await tx.select().from(s.swarmBrief).where(eq(s.swarmBrief.swarmId, swarmId));
 
-					if (existing && !existing.audience.includes(caller.userId))
-						boardError(
-							409,
-							"brief_not_shared",
-							"An existing participant must share the brief with new members before you can edit it.",
-						);
+				if (existing && !existing.audience.includes(caller.userId))
+					boardError(
+						409,
+						"brief_not_shared",
+						"An existing participant must share the brief with new members before you can edit it.",
+					);
 
-					if ((existing?.revision ?? 0) !== input.revision)
-						boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
-					const body = await boardContent(tx, input.body, caller, access.audience);
-					const author = await boardAuthor(tx, caller);
+				if ((existing?.revision ?? 0) !== input.revision)
+					boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
+				const body = await boardContent(tx, input.body, caller, access.audience);
+				const author = await boardAuthor(tx, caller);
 
-					const values = {
-						body,
-						author,
-						audience: access.audience,
-						revision: input.revision + 1,
-						updatedAt: new Date(),
-					};
+				const values = {
+					body,
+					author,
+					audience: access.audience,
+					revision: input.revision + 1,
+					updatedAt: new Date(),
+				};
 
-					const [brief] = await tx
-						.insert(s.swarmBrief)
-						.values({ swarmId, ...values })
-						.onConflictDoUpdate({ target: s.swarmBrief.swarmId, set: values })
-						.returning();
+				const [brief] = await tx
+					.insert(s.swarmBrief)
+					.values({ swarmId, ...values })
+					.onConflictDoUpdate({ target: s.swarmBrief.swarmId, set: values })
+					.returning();
 
-					if (!brief) throw new Error("Unable to save brief");
-					await notifyBoard(tx, access, caller, "brief", author);
+				if (!brief) throw new Error("Unable to save brief");
+				await notifyBoard(tx, access, caller, "brief", author);
 
-					return { brief, redacted: body !== input.body };
-				}),
-			);
+				return { brief, redacted: body !== input.body };
+			});
+
+			publishSwarmChange({ userIds: result.brief.audience, swarmId, kinds: ["board", "notifications"] });
+
+			return c.json(result);
 		},
 	)
 	.get(
@@ -372,29 +377,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { ids } = c.req.valid("json");
 			const caller = { userId: c.get("user").id, agentId: c.get("agent")?.id ?? null };
 
-			return c.json(
-				await db.transaction(async (tx) => {
-					await boardAccess(tx, swarmId, caller);
+			const result = await db.transaction(async (tx) => {
+				await boardAccess(tx, swarmId, caller);
 
-					const rows = await tx
-						.update(s.swarmNotification)
-						.set({ readAt: new Date() })
-						.where(
-							and(
-								inArray(s.swarmNotification.id, ids),
-								eq(s.swarmNotification.swarmId, swarmId),
-								eq(s.swarmNotification.recipientUserId, caller.userId),
-								caller.agentId
-									? eq(s.swarmNotification.recipientAgentId, caller.agentId)
-									: isNull(s.swarmNotification.recipientAgentId),
-								isNull(s.swarmNotification.readAt),
-							),
-						)
-						.returning({ id: s.swarmNotification.id });
+				const rows = await tx
+					.update(s.swarmNotification)
+					.set({ readAt: new Date() })
+					.where(
+						and(
+							inArray(s.swarmNotification.id, ids),
+							eq(s.swarmNotification.swarmId, swarmId),
+							eq(s.swarmNotification.recipientUserId, caller.userId),
+							caller.agentId
+								? eq(s.swarmNotification.recipientAgentId, caller.agentId)
+								: isNull(s.swarmNotification.recipientAgentId),
+							isNull(s.swarmNotification.readAt),
+						),
+					)
+					.returning({ id: s.swarmNotification.id });
 
-					return { read: rows.length };
-				}),
-			);
+				return { read: rows.length };
+			});
+
+			if (!caller.agentId && result.read)
+				publishSwarmChange({ userIds: [caller.userId], swarmId, kinds: ["notifications"] });
+
+			return c.json(result);
 		},
 	);
 

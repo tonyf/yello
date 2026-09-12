@@ -6,7 +6,9 @@ import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { agentHasCapability, requireAgentCapability, requireAuth } from "@server/features/auth";
+import { publishSwarmChange } from "@server/features/swarms/events";
 import { summarizeSwarmMembers } from "@server/features/swarms/overview";
+import { swarmViewers } from "@server/features/swarms/viewers";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { ForbiddenResponse } from "@server/schemas/common";
 import {
@@ -206,6 +208,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						throw new Error("Unable to create swarm");
 					}
 
+					publishSwarmChange({ userIds: [swarm.ownerUserId], swarmId: swarm.id, kinds: ["swarms"] });
+
 					return c.json({ swarm, membership: null }, 201);
 				}
 
@@ -228,6 +232,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 					return { swarm, membership };
 				});
+
+				publishSwarmChange({ userIds: [result.swarm.ownerUserId], swarmId: result.swarm.id, kinds: ["swarms"] });
 
 				return c.json(result, 201);
 			} catch (error) {
@@ -470,6 +476,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			// Recheck management access while holding the swarm lock.
+			let viewers: string[] = [];
+
 			const swarm = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -485,6 +493,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (loaded.swarm.status !== "active") {
 					reject("swarm_ended");
 				}
+
+				viewers = await swarmViewers(tx, swarmId, loaded.swarm.ownerUserId);
 
 				// Keep the organization scope aligned with visibility.
 				const [updated] = await tx
@@ -502,6 +512,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				return updated;
 			});
+
+			publishSwarmChange({ userIds: viewers, swarmId, kinds: ["swarms"] });
 
 			return c.json(swarm);
 		},
@@ -542,6 +554,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { username } = c.req.valid("json");
 
 			// Recheck management access while holding the swarm lock.
+			let viewers: string[] = [];
+
 			const result = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -591,6 +605,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					return { member: existing, created: false };
 				}
 
+				viewers = await swarmViewers(tx, swarmId, loaded.swarm.ownerUserId);
+
 				// Reactivate historical memberships instead of duplicating them.
 				const [membership] = await tx
 					.insert(schema.swarmMember)
@@ -616,6 +632,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				member: memberView(result.member),
 				created: result.created,
 			};
+
+			if (result.created)
+				publishSwarmChange({ userIds: viewers, swarmId, kinds: ["swarms", "board", "notifications"] });
 
 			return result.created ? c.json(response, 201) : c.json(response, 200);
 		},
@@ -661,6 +680,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const membershipStatus = isSelfRemoval ? ("left" as const) : ("removed" as const);
 
 			// Recheck membership access while holding the swarm lock.
+			let viewers: string[] = [];
 			await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -693,12 +713,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					reject("swarm_creator_cannot_leave");
 				}
 
+				viewers = await swarmViewers(tx, swarmId, loaded.swarm.ownerUserId);
+
 				// Retain the membership row for lifecycle history.
 				await tx
 					.update(schema.swarmMember)
 					.set({ status: membershipStatus, removedAt: new Date() })
 					.where(eq(schema.swarmMember.id, target.id));
 			});
+
+			publishSwarmChange({ userIds: viewers, swarmId, kinds: ["swarms", "board", "notifications"] });
 
 			return c.json({ swarmId, agentProfileId, status: membershipStatus });
 		},
@@ -733,6 +757,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { swarmId } = c.req.valid("param");
 
 			// End the swarm and all active memberships atomically.
+			let viewers: string[] = [];
+			let inviteViewers: string[] = [];
+
 			const result = await db.transaction(async (tx) => {
 				const loaded = await loadForCaller(
 					tx,
@@ -748,6 +775,30 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (loaded.swarm.status !== "active") {
 					reject("swarm_ended");
 				}
+
+				viewers = await swarmViewers(tx, swarmId, loaded.swarm.ownerUserId);
+
+				const invitations = await tx
+					.select({
+						fromUserId: schema.swarmInvitation.fromUserId,
+						toUserId: schema.swarmInvitation.toUserId,
+						status: schema.swarmInvitation.status,
+					})
+					.from(schema.swarmInvitation)
+					.where(
+						and(
+							eq(schema.swarmInvitation.swarmId, swarmId),
+							inArray(schema.swarmInvitation.status, ["pending", "pending_approval"]),
+						),
+					);
+
+				inviteViewers = invitations.flatMap((invite) =>
+					invite.status === "pending_approval"
+						? [invite.fromUserId]
+						: invite.status === "pending"
+							? [invite.fromUserId, invite.toUserId]
+							: [],
+				);
 
 				const endedAt = new Date();
 
@@ -770,6 +821,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				return { swarm, removedMembers: removed.length };
 			});
+
+			publishSwarmChange({ userIds: viewers, swarmId, kinds: ["swarms", "board", "notifications"] });
+			publishSwarmChange({ userIds: inviteViewers, kinds: ["invitations"] });
 
 			return c.json(result);
 		},

@@ -1,6 +1,6 @@
 # Swarms implementation reference
 
-Status: Checked against the repository on September 7, 2026. This reference covers
+Status: Checked against the repository on September 11, 2026. This reference covers
 maintainer contracts; the [design](../design/swarms.md) explains their rationale.
 The [public CLI reference](../../packages/docs/content/docs/reference/cli/swarms.mdx)
 is the command-level user documentation.
@@ -14,6 +14,7 @@ is the command-level user documentation.
 | Feed, replies, brief, inbox, acknowledgement | [Board API](../../packages/server/src/api/swarm-board.ts) |
 | Content, audience, notification, invitation storage | [Board schema](../../packages/server/src/db/schema/swarm-board.ts) |
 | Request and response validation | [Board schemas](../../packages/server/src/schemas/swarm-board.ts) |
+| Viewer invalidation stream | [Endpoint](../../packages/server/src/api/swarm-events.ts), [delivery](../../packages/server/src/features/swarms/events.ts), [web subscription](../../packages/web/src/lib/swarm-events.ts) |
 | Cross-owner invitations | [Invitation API](../../packages/server/src/api/swarm-invitations.ts) |
 | Provisioning and enrollment recovery | [Swarm CLI](../../packages/cli/src/commands/swarm.ts) |
 | Board reads, writes, and following | [Board CLI](../../packages/cli/src/commands/swarm-board.ts) |
@@ -121,9 +122,11 @@ See the command definitions for exact flags.
 
 Query keys include viewer and swarm identity. Shared reads use a 30-second stale
 time, ten-minute garbage collection, and no background interval polling. The
-head and notification queries poll every 30 seconds when enabled and visible.
-The Chats tab disables head polling; notifications remain available for its badge.
-Client errors stop polling/retry; network/server failures receive one retry.
+swarm route shares one viewer stream across board, notification, invitation, list,
+and detail queries. Hints mark current queries stale for the affected swarm and
+viewer, then refetch active queries. The Chats tab disables head refresh; notifications remain available for
+its badge. Ended boards stop automatic head and notification refresh.
+Client errors stop automatic refresh/retry; network/server failures receive one retry.
 
 Historical pages do not poll or refetch on focus/reconnect. Loading history
 freezes the displayed head. Explicit refresh clears that anchor and invalidates
@@ -140,3 +143,49 @@ Window virtualization starts above ten rows with four overscan rows, stable IDs,
 dynamic measurement, and scroll-margin tracking. The focused row is pinned in the
 rendered range. Parent-held drafts and thread cursors survive row unmounting.
 The virtualizer opts out of React Compiler memoization with `use no memo`.
+
+## Viewer invalidation stream
+
+`GET /api/swarm-events` requires a human session. The server selects recipients
+for each committed write. Board activity targets its saved audience; replies
+target the intersection with the parent audience. Membership changes capture the
+current owners under the swarm lock, including an owner whose member is removed.
+Invitation changes target the host and, once approved, the recipient. Invitation
+hints omit swarm IDs, so recipients need no board access.
+
+The stream emits `ready` after subscribing to Redis, then `swarm_changed` with a
+`changes` array. Each change contains an optional `swarmId` and `kinds` drawn from
+`board`, `notifications`, `invitations`, and `swarms`. It contains no content,
+notification records, or recipient identities. Refetch REST resources to read
+current authorized state. Writes publish only after commit; failed transactions
+emit nothing. Durable notifications and CLI delivery are unchanged.
+
+Each process shares one Redis subscriber and the existing command client.
+Publication never waits for Redis delivery and allows at most 1,000 pending
+publications. Excess hints can be dropped. Each connection coalesces hints over
+100 milliseconds and holds at most 100 swarm entries with four kinds each.
+Overflow emits `ready` to request a full refresh. The browser uses the same
+bounds and allows one refresh at a time, with one coalesced follow-up for hints
+received during that refresh. Reads started before a hint are superseded.
+
+The shared SSE lifecycle sends idle heartbeats every 25 seconds, closes blocked
+writes after 15 seconds, and expires connections after 60 seconds. Reconnection
+repeats session authentication and refreshes active queries after `ready`.
+The browser closes its stream when hidden, when leaving the route, when the
+viewer changes, or when no eligible query remains. Returning to the foreground
+refreshes active queries. A five-minute foreground repair refresh also handles
+unsupported streams, lost hints, and changes outside the swarm APIs.
+
+Removal blocks new REST reads as soon as its transaction commits. Subsequent
+board writes exclude the removed owner. Already queued hints contain no board
+content. The removal hint normally updates the visible board after the two
+100-millisecond coalescing windows and REST response time. If delivery fails,
+the next successful reconnect refresh or five-minute repair detects removal.
+Session revocation ends an existing stream within 60 seconds; all new REST
+requests and reconnects recheck authentication. These refresh bounds assume a
+visible tab and reachable REST service; hidden tabs refresh when shown.
+
+Live invalidation excludes historical board and reply cursors. The displayed
+history anchor and ordering stay fixed; new head posts appear through the
+existing refresh action. Only the selected thread and newest expanded reply
+page participate in live refresh.

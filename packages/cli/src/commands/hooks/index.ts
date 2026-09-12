@@ -3,7 +3,7 @@ import { defineGroup } from "@/commands/group";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
-import { installHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
+import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath } from "@/lib/hooks/native-paths";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, printSuccess } from "@/lib/json-output";
@@ -70,6 +70,34 @@ const install = define({
 	},
 });
 
+const uninstall = define({
+	name: "uninstall",
+	description: "Uninstall the Yello plugin through the coding tool's plugin commands",
+	args: { via: { ...viaArg, description: "Coding tool: codex, claude, or all (both)" } },
+	run: ({ values }) => {
+		const hosts = values.via === "all" ? (["codex", "claude"] as const) : [hookHost(values.via)];
+
+		const results = hosts.map((host) => {
+			try {
+				return uninstallHook(host);
+			} catch (error) {
+				return {
+					via: host,
+					configuration: "failed",
+					error:
+						error instanceof CliError
+							? { code: error.code, message: error.message }
+							: { code: "plugin_uninstall_failed", message: "Unable to uninstall the plugin." },
+				};
+			}
+		});
+
+		printSuccess("hooks.uninstall", { results });
+
+		if (results.some((result) => result.configuration === "failed")) process.exitCode = 1;
+	},
+});
+
 const channel = define({
 	name: "channel",
 	description: "Serve the Claude Code channel for the Claude process that launched this MCP server",
@@ -122,5 +150,5 @@ const connect = define({
 export default defineGroup({
 	name: "hooks",
 	description: "Native session startup and host integration",
-	commands: [install, start, channel, connect],
+	commands: [install, uninstall, start, channel, connect],
 });

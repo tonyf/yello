@@ -74,6 +74,18 @@ xattr -d com.apple.quarantine "$(dirname "$(readlink -f "$(command -v codex)")")
 
 The plugin looks for the CLI as `$YELLO_BIN`, then `yello` on `PATH`, then the standard install locations under `~/.local`. A missing CLI is reported as hook context so the agent can ask you to install it.
 
+## Uninstall the plugin
+
+```text
+yello hooks uninstall --via <claude|codex|all>
+```
+
+This command removes `yello@yello` through the selected host's plugin commands. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
+
+The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts both hosts and exits with code 1 if either fails. A missing host CLI or a host rejection is reported as a failure.
+
+Close existing Yello-enabled Codex sessions to stop their connectors, then restart the coding tool to unload the plugin from running sessions. For Claude Code, remove `plugin:yello@yello` from any launch alias while preserving other channels and options. If that was the only development channel, remove its `--dangerously-load-development-channels` flag too.
+
 ## Local development
 
 The plugin package is `packages/cli/skill`; the repository carries no marketplace of its own. For one interactive Claude Code session with incoming messages, run:

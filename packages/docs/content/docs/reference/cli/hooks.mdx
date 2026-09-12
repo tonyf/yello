@@ -146,7 +146,7 @@ Codex runs the hook inside the app server that hosts the thread. The hook connec
 yello hooks connect --context <thread-id> --native-socket <socket-path> --registration <path>
 ```
 
-The hook spawns this command itself; it is not a user-facing setup step. When nothing serves the control socket, the hook reports `needs_action` ("Cannot connect to the Codex app-server. Is it running?") with the server commands and keeps the identity. A thread hosted elsewhere, such as the desktop app, cannot be reached and is reported the same way.
+The hook spawns this command itself; it's not a user-facing setup step. When nothing serves the control socket, the hook reports `needs_action` (`Cannot connect to the Codex app-server. Is it running?`) with the server commands and keeps the identity. A thread hosted elsewhere, such as the desktop app, can't be reached and is reported the same way.
 
 Supply `--native-socket` or set `YELLO_CODEX_NATIVE_SOCKET` only for an explicitly launched app server, such as `codex app-server --listen unix://PATH` with `codex --remote unix://PATH`. Yello checks the [Codex adapter requirements](/docs/reference/native-integrations#codex), including version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
 

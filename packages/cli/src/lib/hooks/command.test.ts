@@ -2,11 +2,15 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import { readDirectorySharing, saveDirectorySharing } from "@/lib/directory-sharing";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { runConnector } from "./connector";
 import { provisioningServer } from "./fixtures/provisioning-server";
+import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { closeRegistration, readRegistration } from "./registration";
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -157,6 +161,10 @@ test("a failed post-bind verification preserves the persistent delivery question
 	writeFileSync(
 		preload,
 		`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { runConnector } from "./connector";
+import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
 import { CliError } from ${JSON.stringify(resolve(import.meta.dir, "../json-output.ts"))};
 const self = YelloApi.prototype.self;
@@ -194,6 +202,10 @@ test.each(["revision", "write"])(
 		writeFileSync(
 			preload,
 			`import { YelloApi } from ${JSON.stringify(resolve(import.meta.dir, "../api.ts"))};
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { runConnector } from "./connector";
+import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
 import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
 import { CliError } from ${JSON.stringify(resolve(import.meta.dir, "../json-output.ts"))};
 const target = { contextKey: "codex:one", serverUrl: process.env.YELLO_SERVER_URL, profileId: "profile-hook" };
@@ -350,7 +362,11 @@ test.each(["commitRegistration", "assignSession"])("crash before %s preserves th
 	const preload = join(f.directory, "fault.ts");
 	writeFileSync(
 		preload,
-		`import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))}; FileAgentStorage.prototype[${JSON.stringify(method)}] = () => { throw new Error("injected persistent transition failure"); };`,
+		`import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { runConnector } from "./connector";
+import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
+import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))}; FileAgentStorage.prototype[${JSON.stringify(method)}] = () => { throw new Error("injected persistent transition failure"); };`,
 	);
 	expect(state((await f.run({ preload })).stdout)).toContain("needs_action");
 	const attemptId = f.storage.getStartup("codex:one")?.attemptId;
@@ -411,7 +427,11 @@ test("a killed startup owner is reclaimed immediately and resumes its reserved a
 	const preload = join(f.directory, "killed.ts");
 	writeFileSync(
 		preload,
-		`import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+		`import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { runConnector } from "./connector";
+import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
+import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
 const original = FileAgentStorage.prototype.reserveStartup;
 FileAgentStorage.prototype.reserveStartup = function(...args) { const reserved = original.apply(this, args); process.kill(process.pid, "SIGKILL"); return reserved; };`,
 	);
@@ -430,7 +450,11 @@ test("credential replacement while bind completes cannot report ready", async ()
 	const preload = join(f.directory, "replace-on-bind.ts");
 	writeFileSync(
 		preload,
-		`import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
+		`import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { runConnector } from "./connector";
+import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
+import { FileAgentStorage } from ${JSON.stringify(resolve(import.meta.dir, "../agent-storage.ts"))};
 const original = globalThis.fetch;
 globalThis.fetch = async (...args) => {
  const response = await original(...args);
@@ -489,3 +513,79 @@ test("startup replaces a crashed Codex connector and reuses its identity", async
 	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
 	expect(readRegistration(path).generation).toBe(replacement.generation);
 });
+
+test.each(["recover", "close", "session-change"])(
+	"Claude reconnect retries a failed self-bind: %s",
+	async (outcome) => {
+		const f = fixture();
+		await f.run({ args: ["hooks", "session-start", "--via", "claude"], env: { CLAUDE_PID: "4242" } });
+		const assignment = f.storage.getAssignment("claude:one");
+		expect(assignment).not.toBeNull();
+		const values = { YELLO_CONFIG_DIR: f.directory, YELLO_SERVER_URL: f.api.origin, CLAUDE_CODE_SESSION_ID: "one" };
+		const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+		Object.assign(process.env, values);
+		cleanup.push(() => {
+			for (const [key, value] of Object.entries(previous)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		});
+		f.api.state.profileStatus = 503;
+		const before = f.api.requests.filter((path) => path === "/api/agents/self").length;
+		const path = claudeRegistrationPath(4242);
+		const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+		const client = new Client({ name: "reconnect-test", version: "1" });
+
+		const running = runConnector(
+			{ via: "claude", serverUrl: f.api.origin, registration: path, hostPid: 4242 },
+			serverTransport,
+		);
+
+		cleanup.push(async () => {
+			if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+			await client.close();
+			await running;
+		});
+		const deadline = Date.now() + 8000;
+
+		while (!existsSync(path)) {
+			if (Date.now() > deadline) throw new Error("Channel did not register");
+			await Bun.sleep(10);
+		}
+
+		await client.connect(clientTransport);
+
+		while (f.api.requests.filter((p) => p === "/api/agents/self").length === before) {
+			if (Date.now() > deadline) throw new Error("Self-bind never attempted");
+			await Bun.sleep(10);
+		}
+
+		await Bun.sleep(100);
+		expect(readRegistration(path).contextKey).toBeNull();
+		f.api.state.profileStatus = 200;
+
+		if (outcome === "close") {
+			await client.close();
+			await running;
+		} else if (outcome === "session-change") {
+			writeClaudeHostRecord(claudeHostRecordPath(4242), "claude:new-session");
+		}
+
+		if (outcome === "recover") {
+			while (readRegistration(path).contextKey !== "claude:one") {
+				if (Date.now() > deadline) throw new Error("Self-bind did not retry");
+				await Bun.sleep(25);
+			}
+
+			expect(f.storage.getNativeAttachment("claude:one")?.assignmentRevision).toBe(assignment?.revision);
+		} else {
+			const count = f.api.requests.filter((p) => p === "/api/agents/self").length;
+			await Bun.sleep(1500);
+			expect(f.api.requests.filter((p) => p === "/api/agents/self").length).toBe(count);
+		}
+
+		expect(f.storage.getAssignment("claude:one")).toEqual(assignment);
+		expect(f.api.state.registrations).toBe(1);
+	},
+	20000,
+);

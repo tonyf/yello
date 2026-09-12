@@ -7,6 +7,7 @@ import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { requestScope } from "@/lib/request";
 import type { NativeAttachment } from "./attachment";
 import { attachSelectedSession } from "./attachment-service";
 import { refreshBinding } from "./binding-observation";
@@ -61,6 +62,8 @@ class NativeConnector {
 	private codex?: Awaited<ReturnType<typeof prepareCodexStartup>>;
 	private unwatch?: () => void;
 	private unboundTimer?: ReturnType<typeof setTimeout>;
+	private selfBindTimer?: ReturnType<typeof setTimeout>;
+	private readonly lifetime = new AbortController();
 	private readonly stateFile: string;
 	private readonly unboundDeadline = Date.now() + 60000;
 
@@ -103,6 +106,8 @@ class NativeConnector {
 	}
 	private stop = () => {
 		this.closed = true;
+		this.lifetime.abort();
+		clearTimeout(this.selfBindTimer);
 		void this.delivery?.close().catch(() => {});
 		this.finish();
 	};
@@ -163,8 +168,8 @@ class NativeConnector {
 		});
 	}
 	/** Claude Code reconnects a plugin server without rerunning hooks; the hook's host record fills that gap. */
-	private async selfBind() {
-		if (this.options.via !== "claude") return;
+	private async selfBind(signal: AbortSignal) {
+		if (this.options.via !== "claude" || this.closed || this.everBound) return;
 		const record = readClaudeHostRecord(claudeHostRecordPath(this.options.hostPid));
 
 		// The spawn-time session ID is documented; it only differs from the record when the record is stale.
@@ -172,13 +177,39 @@ class NativeConnector {
 		await attachSelectedSession(
 			{ harness: "claude", key: record.contextKey, sessionId: record.contextKey.slice(7) },
 			undefined,
-			AbortSignal.timeout(15000),
+			signal,
 			{
 				question: "defer",
 				connection: { path: this.options.registration, registration: this.registration, owned: false },
 			},
 		);
 	}
+	private async trySelfBind(attempt = 0) {
+		if (this.closed || this.everBound) return;
+		const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(15000)]);
+
+		try {
+			await requestScope.run(signal, () => this.selfBind(signal));
+		} catch {
+			if (this.closed || this.everBound) return;
+
+			if (attempt >= 4) {
+				process.stderr.write(
+					"Yello: channel attachment failed after retries. Resume this Claude session to retry its saved identity.\n",
+				);
+
+				return;
+			}
+
+			this.selfBindTimer = setTimeout(
+				() => {
+					void this.trySelfBind(attempt + 1);
+				},
+				Math.min(1000 * 2 ** attempt, 5000),
+			);
+		}
+	}
+
 	async run(transport?: Transport) {
 		if (this.options.via === "codex") this.releaseContext = claimNativeContext(this.options.contextKey);
 		this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
@@ -207,7 +238,7 @@ class NativeConnector {
 			this.registered = true;
 
 			if (this.adapter instanceof ClaudeAdapter) {
-				void this.selfBind().catch(() => {});
+				void this.trySelfBind();
 				const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
 				await this.adapter.attach(transport ?? new StdioServerTransport());
 			}
@@ -218,6 +249,9 @@ class NativeConnector {
 		}
 	}
 	private async close() {
+		this.closed = true;
+		this.lifetime.abort();
+		clearTimeout(this.selfBindTimer);
 		this.unwatch?.();
 		clearTimeout(this.unboundTimer);
 		process.off("SIGTERM", this.stop);

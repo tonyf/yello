@@ -57,7 +57,7 @@ const ACTIONS = new Map<string, string>(
 			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
 		claude_channel_required:
-			"Enable the Yello plugin and start Claude Code with --channels plugin:yello@yello so its channel can attach, then resume this session.",
+			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
 		codex_daemon_required:
 			"Cannot connect to the Codex App Server. With the official standalone installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. For manual setup without remote control, use codex app-server daemon start instead. Without the managed package, keep codex app-server --listen unix:// running in a separate terminal.",
 		native_connection_failed:
@@ -86,7 +86,7 @@ export function startupFailure(cause: unknown, signal: AbortSignal, verified: St
 		action: signal.aborted
 			? "Yello startup timed out. Resume this thread to retry its saved attempt."
 			: (ACTIONS.get(code) ??
-				`Yello setup could not be verified (${code || "unknown_error"}). Check the native connector and use yello agent status to inspect this thread before retrying.`),
+				"Yello setup could not be verified. Check the native connector and use yello agent status to inspect this thread before retrying."),
 	};
 }
 

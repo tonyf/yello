@@ -33,9 +33,7 @@ export function getS2Basin() {
 
 	if (basinEndpoint) options.endpoints = { basin: basinEndpoint };
 
-	basin = new S2(options).basin(requireEnv("S2_BASIN"));
-
-	return basin;
+	return (basin = new S2(options).basin(requireEnv("S2_BASIN")));
 }
 
 /** Delete every generation belonging to a deleted chat. */

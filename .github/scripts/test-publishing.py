@@ -76,11 +76,30 @@ class PublishingTests(unittest.TestCase):
             path.write_text('{"name": "@yellobook/cli", "version": "0.2.0"}\n')
         (self.work / "bun.lock").write_text(
             '{"workspaces": {"packages/cli": {"name": "@yellobook/cli", "version": "0.2.0",}}}\n')
+        skill_path = self.work / "packages/cli/skill/skills/yello-agent/SKILL.md"
+        skill_path.parent.mkdir(parents=True)
+        skill_path.write_text("Release skill\n")
+        mirror = self.root / "skill.git"
+        run("git", "init", "--bare", "--initial-branch=main", str(mirror))
         source = self.commit()
+        def publish_release(version, source_sha):
+            # The marketplace job must consume the prepared tag, not the source checkout.
+            workflow = (SCRIPTS.parent / "workflows/publish-main.yml").read_text()
+            skill_job = workflow.split("\n  skill:\n", 1)[1].split("\n  autumn:\n", 1)[0]
+            self.assertIn("needs: [current, prepare, release]", skill_job)
+            self.assertIn("ref: ${{ needs.prepare.outputs.tag }}", skill_job)
+            run("git", "checkout", "--detach", f"cli-v{version}", cwd=self.work)
+            run("bash", str(SCRIPTS / "publish-skill.sh"), str(self.work / "packages/cli/skill"),
+                str(mirror), source_sha)
+            for host in [".claude-plugin", ".codex-plugin"]:
+                metadata = json.loads(run("git", "--git-dir", str(mirror), "show",
+                                          f"main:plugin/{host}/plugin.json"))
+                self.assertEqual(version, metadata["version"])
         def prepare(sha):
             run("git", "checkout", "--detach", sha, cwd=self.work)
             return run("python3", str(SCRIPTS / "prepare-cli-release.py"), sha, cwd=self.work)
         prepare(source)
+        publish_release("0.2.1", source)
         first = run("git", "rev-parse", "cli-v0.2.1", cwd=self.work)
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
         self.assertEqual(source, run("git", "rev-parse", "cli-v0.2.1^", cwd=self.work))
@@ -105,11 +124,12 @@ class PublishingTests(unittest.TestCase):
         (self.work / "packages/cli/src/index.ts").write_text("// CLI behavior changed\n")
         next_source = self.commit()
         prepare(next_source)
+        publish_release("0.2.2", next_source)
         self.assertEqual(next_source, run("git", "rev-parse", "cli-v0.2.2^", cwd=self.work))
 
         run("git", "checkout", "main", cwd=self.work)
         skill = self.work / "packages/cli/skill/skills/yello-agent/SKILL.md"
-        skill.parent.mkdir(parents=True)
+        skill.parent.mkdir(parents=True, exist_ok=True)
         skill.write_text("Updated agent instructions\n")
         skill_source = self.commit()
         prepare(skill_source)

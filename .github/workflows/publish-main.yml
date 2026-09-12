@@ -42,14 +42,14 @@ jobs:
 
   skill:
     name: Publish agent skill
-    needs: [current, release]
+    needs: [current, prepare, release]
     if: needs.current.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.prepare.outputs.tag }}
           persist-credentials: false
 
       - name: Sync skill mirror

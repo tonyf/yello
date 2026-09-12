@@ -4,7 +4,7 @@ Rules for writing reference documentation, code examples, and developer text for
 
 ## General principles
 
-- Keep the Microsoft brand voice—warm and relaxed, crisp and clear, ready to lend a hand—even in technical content.
+- Use a clear, conversational, helpful tone suited to the technical audience and the author's identity.
 - Assume developers and IT pros understand fundamental programming concepts. Skip basic knowledge; focus on technology-specific or product-specific information that helps them achieve their goals.
 
 ## Reference documentation

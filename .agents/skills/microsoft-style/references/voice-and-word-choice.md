@@ -1,26 +1,26 @@
 # Voice and word choice
 
-Rules for writing in Microsoft's brand voice and choosing the right words, distilled from the Microsoft Writing Style Guide.
+Editorial defaults for tone and word choice, distilled from the Microsoft Writing Style Guide. Adapt them to the author's identity, audience, and requested scope; preserve technical meaning and exact names.
 
 ## Brand voice principles
 
 Voice is how you talk to people—the interplay of personality, substance, tone, and style. Keep the voice constant, but adapt tone (serious, empathetic, lighthearted) to fit the context and the reader's state of mind. Aim for crisp simplicity: bigger ideas, fewer words; less head, more heart.
 
 - **Be warm and relaxed.** Be natural—less formal, more grounded in real, everyday conversations. Occasionally be fun.
-- **Be crisp and clear.** Get to the point. Write for scanning first, reading second. Make it simple above all.
+- **Be crisp and clear.** Get to the point. Write for scanning first, reading second. Make it clear without losing necessary detail.
 - **Be ready to lend a hand.** Show customers you're on their side. Anticipate their real needs and offer great information at just the right time.
 
 Style tips for writing in this voice:
 
 - **Get to the point fast.** Start with the key takeaway. Put the most important thing in the most noticeable spot. Make choices and next steps obvious. Give people just enough information to make decisions confidently.
-- **Talk like a person.** Choose optimistic, conversational language. Use short everyday words, contractions, and sentence-style capitalization. Shun jargon and acronyms. Never miss an opportunity to find a better word.
+- **Talk like a person.** Choose optimistic, conversational language. Use short everyday words, contractions, and sentence-style capitalization. Use technical terms and acronyms when they suit the audience; explain unfamiliar ones.
 - **Simpler is better.** Break it up. Step it out. Layer. Short sentences and fragments are easier to scan and read. Prune every excess word.
 
 ## Top 10 tips
 
-1. **Use bigger ideas, fewer words.** Shorter is always better.
+1. **Use bigger ideas, fewer words.** Remove unnecessary words while preserving meaning and useful context.
 
-   **Yes:** Ready to buy? Contact us.
+   **Yes:** To buy Office 365 for your organization, contact your Microsoft account representative.
    **No:** If you're ready to purchase Office 365 for your organization, contact your Microsoft account representative.
 
 2. **Write like you speak.** Read your text aloud—does it sound like something a real person would say? Be friendly and conversational. No robot words.
@@ -43,7 +43,7 @@ Style tips for writing in this voice:
    **Yes:** Create a chart that's just right for your data by using the Recommend Charts command on the Insert tab.
    **No:** The Recommended Charts command on the Insert tab recommends charts that are likely to represent your data well. Use the command when you want to visually present data, and you're not sure how to do it.
 
-6. **When in doubt, don't capitalize.** Default to sentence-style capitalization—capitalize only the first word of a heading or phrase and any proper nouns or names. Never Use Title Capitalization (Like This).
+6. **When in doubt, don't capitalize.** Default to sentence-style capitalization—capitalize only the first word of a heading or phrase and any proper nouns or names. Preserve exact capitalization in product names, quoted titles, UI labels, and identifiers.
 
    **Yes:** Find a Microsoft partner. Limited-time offer. Join us online.
    **No:** Find a Microsoft Partner. Limited-Time Offer. Join Us Online.
@@ -63,10 +63,10 @@ Style tips for writing in this voice:
    **Yes:** Use pipelines—logical groups of activities—to consolidate activities that are part of a task.
    **No:** Use pipelines — logical groups of activities — to consolidate activities that are part of a task.
 
-10. **Revise weak writing.** Most of the time, start each statement with a verb. Edit out *you can* and *there is, there are, there were.*
+10. **Make actions clear.** Lead instructions with an action, adding location context when needed. Use natural sentence structure for explanations. Remove *you can* only when doing so preserves the distinction between an available capability and a required action.
 
-    **Yes:** Store files online, access them from all your devices, and share them with coworkers.
-    **No:** You can access Office apps across your devices, and you get online file storage and sharing.
+    **Instruction:** Store files online to access them from your devices and share them with coworkers.
+    **Capability:** You can access Office apps across your devices and store and share files online.
 
 ## Use contractions
 
@@ -141,7 +141,7 @@ Avoid business, marketing, and journalistic jargon, such as using *leverage* to 
 Test for jargon with this checklist:
 
 - If you think a term is jargon, it probably is.
-- If it's an acronym or abbreviation, it may be jargon. Spell it out for clarity.
+- Expand an acronym when its expansion helps the audience; retain familiar forms such as API or USB.
 - If a reviewer questions your use of a term, it may be jargon.
 - If the term appears in major newspapers or general-interest magazines, it might be appropriate for some audiences.
 - If the term appears in technical periodicals, it's probably OK for technical audiences.

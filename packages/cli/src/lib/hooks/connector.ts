@@ -5,6 +5,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexAdapter } from "@/lib/delivery/codex";
+import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
@@ -28,7 +29,8 @@ export type ConnectorOptions =
 			serverUrl: string;
 			registration: string;
 			contextKey: string;
-			nativeSocket: string;
+			/** Without an app-server socket, Codex hooks collect input at turn boundaries. */
+			nativeSocket?: string;
 			supervisorPid?: number;
 	  };
 
@@ -60,7 +62,7 @@ class NativeConnector {
 	private readonly stopped = new Promise<void>((resolve) => {
 		this.finish = resolve;
 	});
-	private readonly adapter: CodexAdapter | ClaudeAdapter;
+	private readonly adapter: CodexAdapter | CodexHookAdapter | ClaudeAdapter;
 	private readonly registration: NativeRegistration;
 	private readonly binding: ConnectorBinding;
 	private readonly delivery: ConnectorDelivery;
@@ -98,7 +100,9 @@ class NativeConnector {
 		};
 		this.adapter =
 			options.via === "codex"
-				? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
+				? options.nativeSocket
+					? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
+					: new CodexHookAdapter()
 				: new ClaudeAdapter({
 						read: (input) => this.delivery.nativeRequest("read", input),
 						acknowledge: (input) => this.delivery.nativeRequest("ack", input),
@@ -112,7 +116,7 @@ class NativeConnector {
 			this.registration,
 			this.binding,
 			this.adapter,
-			() => !this.closed && (this.options.via !== "codex" || this.codex?.ready() === true),
+			() => !this.closed && (!(this.adapter instanceof CodexAdapter) || this.codex?.ready() === true),
 		);
 	}
 	private disconnected = (failure: DeliveryFailure) => {
@@ -181,6 +185,7 @@ class NativeConnector {
 			bind: this.bind,
 			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
+			drain: (signal) => this.delivery.drain(signal),
 		});
 	}
 	/** Claude Code reconnects a plugin server without rerunning hooks; the hook's host record fills that gap. */

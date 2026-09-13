@@ -9,7 +9,7 @@ import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import type { NativeAttachment } from "./attachment";
 import { runConnector } from "./connector";
-import { connectionFor } from "./host-connection";
+import { appServerHostsThread, connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
 import { parseHookInput } from "./input";
 import { claimNativeContext } from "./native-owner";
@@ -555,4 +555,73 @@ test("Codex identity switching retries authority rotated by status and binds the
 	);
 	await expect(registrationRequest(registration, "status", first.contextKey)).rejects.toThrow("rejected");
 	expect(storage.getNativeAttachment(first.contextKey)?.identity.profileId).toBe(second.identity.profileId);
+});
+
+test("only an app server hosting the loaded thread selects the socket transport", async () => {
+	const signal = AbortSignal.timeout(5000);
+	expect(await appServerHostsThread("one", "/tmp/yello-missing-control.sock", signal)).toBe(false);
+	const native = fakeCodexServer();
+	cleanup.push(() => native.close());
+	expect(await appServerHostsThread("one", native.path, signal)).toBe(true);
+
+	// A thread that is loaded but not yet persisted still belongs to this server.
+	native.state.pages = [{ data: [], nextCursor: null }];
+	expect(await appServerHostsThread("one", native.path, signal)).toBe(true);
+	native.state.pages = undefined;
+
+	// The desktop app's threads are not loaded in the daemon; those fall back to hooks.
+	native.state.thread.status = { type: "notLoaded" };
+	expect(await appServerHostsThread("one", native.path, signal)).toBe(false);
+	native.state.thread.status = { type: "idle" };
+	native.state.version = "codex-app-server/0.150.0 (darwin)";
+	expect(await appServerHostsThread("one", native.path, signal)).toBe(false);
+	expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
+});
+
+test("a Codex connector without a socket registers the hook transport and drains nothing while unbound", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const storage = new FileAgentStorage();
+	const record = await selected(storage, startup("codex:hooked"));
+	const path = codexRegistrationPath("hooked");
+
+	const running = runConnector({
+		via: "codex",
+		contextKey: record.contextKey,
+		serverUrl: record.serverUrl,
+		registration: path,
+	});
+
+	const registration = await waitFile(path);
+	cleanup.push(async () => {
+		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
+		await running;
+	});
+	expect(registration.nativeSocket).toBeUndefined();
+	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("unbound");
+
+	const drain = async () =>
+		fetch("http://localhost/drain", {
+			unix: registration.socket,
+			method: "POST",
+			headers: { authorization: `Bearer ${registration.token}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				generation: registration.generation,
+				contextKey: record.contextKey,
+				serverUrl: record.serverUrl,
+			}),
+		});
+
+	const unbound = await drain();
+	expect(unbound.status).toBe(200);
+	expect(await unbound.json()).toMatchObject({ presentations: [], transport: "hooks", state: "pending" });
+	const attachment = attach(storage, record, path, registration.generation);
+	// Hook delivery is ready as soon as the thread is bound; no host connection is awaited.
+	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("ready");
+	const status = await verifyRegistration(registration, record.contextKey, record.serverUrl);
+	expect(status.state).toBe("ready");
+	expect(await (await drain()).json()).toMatchObject({ presentations: [], transport: "hooks" });
+	await closeRegistration(registration).catch(() => {});
+	await running;
+	expect(existsSync(path)).toBe(false);
 });

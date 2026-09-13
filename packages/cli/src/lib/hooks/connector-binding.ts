@@ -130,6 +130,7 @@ export function connectorHandler(
 		bind(record: NativeAttachment | undefined): void;
 		request?: ConnectorDelivery["request"];
 		deliveryState?: ConnectorDelivery["state"];
+		stream?(): { active: boolean; generation?: string; since?: string } | undefined;
 		drain?: ConnectorDelivery["drain"];
 	},
 ) {
@@ -177,6 +178,7 @@ export function connectorHandler(
 				serverUrl: registration.serverUrl,
 				state: connectionState(binding.selected, initialized),
 				delivery: native.deliveryState?.(),
+				stream: native.stream?.(),
 			});
 		} catch (error) {
 			return connectorError(error);

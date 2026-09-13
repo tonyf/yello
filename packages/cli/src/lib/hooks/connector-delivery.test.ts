@@ -11,7 +11,9 @@ import { FileAgentStorage } from "@/lib/agent-storage";
 import * as currentCli from "@/lib/current-cli";
 import { nativeDeliveryStatus } from "@/lib/delivery/client";
 import { DeliveryFailure } from "@/lib/delivery/errors";
+import { deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
+import { DeliveryStream } from "@/lib/delivery/stream";
 import type { NativeAttachment } from "./attachment";
 import { attachSelectedSession } from "./attachment-service";
 import { refreshBinding } from "./binding-observation";
@@ -897,6 +899,72 @@ test("delivery status exposes manager retry health without remote authentication
 	const status = await nativeDeliveryStatus({ offset: 0 });
 	expect(status.data).toMatchObject({ state: "retrying", code: "unavailable", connection: "ready", attempt: 1 });
 	expect(f.requests).toHaveLength(requests);
+});
+
+test("stream tickets follow the bound identity and selection, and a pause closes the socket with 4004", async () => {
+	const f = await fixture();
+	let delivery: ConnectorDelivery;
+	const stream = new DeliveryStream(() => delivery.streamContext());
+	stream.listen();
+	cleanup.push(() => stream.close());
+	delivery = new ConnectorDelivery(f.storage, f.registration, f.binding, f.adapter, () => true, stream);
+	cleanup.push(() => delivery.close());
+
+	const identity = deliveryIdentity({
+		serverUrl: f.record.serverUrl,
+		authAgentId: f.record.identity.agentId,
+		agent: { id: f.record.identity.profileId },
+	});
+
+	// Status and tickets work before any manager runs, but only for the bound identity.
+	expect(await delivery.request("stream-status", undefined, identity)).toEqual({
+		active: false,
+		contextKey: f.record.contextKey,
+		pending: 0,
+	});
+	await expect(
+		delivery.request("stream-status", undefined, { ...identity, agentId: crypto.randomUUID() }),
+	).rejects.toMatchObject({ code: "delivery_identity_mismatch" });
+	// A persistent identity starts unconfigured, which is no place to arm a Monitor.
+	await expect(delivery.request("ticket", undefined, identity)).rejects.toMatchObject({ code: "delivery_paused" });
+
+	const target = {
+		contextKey: f.record.contextKey,
+		serverUrl: f.record.serverUrl,
+		profileId: f.record.identity.profileId,
+	};
+
+	const initial = f.storage.getDeliveryPreference(target)!;
+
+	const listening = f.storage.updateDeliveryPreference(initial, f.record.assignmentRevision, initial.revision, {
+		selection: { mode: "all" },
+		paused: false,
+		questionOffered: true,
+	});
+
+	const ticket = await delivery.request("ticket", undefined, identity);
+	expect(ticket).toMatchObject({ contextKey: f.record.contextKey, activeStream: false });
+	const { url, protocols } = ticket as { url: string; protocols: string[] };
+	const socket = new WebSocket(url, protocols);
+	const frames: string[] = [];
+	socket.addEventListener("message", (event) => void frames.push(String(event.data)));
+	const closed = new Promise<number>((resolve) => socket.addEventListener("close", (event) => resolve(event.code)));
+	await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+	await until(() => frames.length === 1);
+	expect(frames[0]).toBe(`YELLO ready agent=${f.record.identity.handle} selection=all pending=0`);
+	expect(await delivery.request("stream-status", undefined, identity)).toMatchObject({ active: true, pending: 0 });
+
+	delivery.bind(f.record);
+	await until(() => delivery.state().state === "running");
+	f.storage.updateDeliveryPreference(listening, f.record.assignmentRevision, listening.revision, {
+		selection: { mode: "all" },
+		paused: true,
+		questionOffered: true,
+	});
+	delivery.refresh();
+	expect(await closed).toBe(4004);
+	expect(frames.at(-1)).toBe("YELLO close code=4004 reason=selection_paused");
+	await expect(delivery.request("ticket", undefined, identity)).rejects.toMatchObject({ code: "delivery_paused" });
 });
 
 test("manual status sends only coordinator fields for every output mode", async () => {

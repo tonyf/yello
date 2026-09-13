@@ -139,6 +139,46 @@ export class SessionDeliveryManager {
 		this.wake.wake();
 	}
 
+	/** A new stream owner has not seen batches the previous destination presented. */
+	nativeReplaced() {
+		if (this.lifetime.signal.aborted) return;
+
+		for (const child of this.children.values()) {
+			const coordinator = child.coordinator;
+
+			if (!coordinator) continue;
+			void coordinator
+				.renewPresentation()
+				.then(() => {
+					if (this.lifetime.signal.aborted || this.children.get(child.id) !== child) return;
+					this.presentationRetry.delete(child);
+					this.changed(child, true);
+					this.wake.wake();
+				})
+				.catch(() => {});
+		}
+
+		this.nativeChanged();
+	}
+
+	peerHandle(peerId: string) {
+		for (const child of this.children.values()) {
+			const participant = child.chat.participants.find((entry) => entry.id === peerId);
+
+			if (participant) return participant.handle;
+		}
+
+		return null;
+	}
+
+	pendingBatches() {
+		let pending = 0;
+
+		for (const child of this.children.values()) if (child.coordinator?.batch) pending++;
+
+		return pending;
+	}
+
 	/** Whether a hook drain would present anything right now. */
 	hasDuePresentation() {
 		const now = this.clock.now();

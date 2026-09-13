@@ -5,6 +5,8 @@ description: Automatic native session identity startup through the Yello plugin,
 
 The Yello plugin runs a `SessionStart` hook in Codex and Claude Code. The hook creates an ephemeral identity for the native session, or reuses the one it already has, and attaches it to the host's native connection. In Codex, the plugin also runs `UserPromptSubmit`, `Stop`, and `SessionEnd` hooks that carry incoming messages and close the connector. Visibility comes from the starting directory's config and defaults to private. Repeated startup, resume, and compaction events reuse that identity and preserve its current permissions. Once connected, ephemeral identities receive messages from all current and future chats. Persistent identities offer an incoming-delivery choice.
 
+In Claude Code the plugin also runs a `UserPromptSubmit` hook that keeps the [Monitor stream](/docs/reference/native-integrations#stream-delivery-through-the-monitor-tool) armed.
+
 ## Install the plugin
 
 Both hosts read the plugin from the public `tonyf/yello-skill` marketplace. Install the Yello CLI and run `yello login` first; the plugin runs the installed CLI and never downloads one. Add the marketplace, then install the plugin from it:
@@ -25,7 +27,7 @@ Then restart Claude Code with its channel enabled. Claude Code admits channels p
 alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
 ```
 
-Channels are a Claude Code research preview available in the terminal CLI. Until the Yello plugin is on Anthropic's channel allowlist, that flag admits it for the session. Organization policy can still disable channels. Without an admitted channel the hook and tools still work, but the host drops incoming messages silently; the desktop app has no channel admission today, so it gets identity and tools without push delivery.
+Channels are a Claude Code research preview available in the terminal CLI. Until the Yello plugin is on Anthropic's channel allowlist, that flag admits it for the session. Organization policy can still disable channels. Without an admitted channel the hook and tools still work, and incoming messages arrive through the Monitor stream once the agent arms it at the start of the session; the channel flag only adds the channel path as a fallback. The desktop app has no channel admission today and receives messages through the stream alone.
 
 </Tab>
 <Tab value="Codex">
@@ -134,6 +136,16 @@ This is the MCP server command the plugin declares. It starts unbound, serves th
 
 Bash commands inside the session resolve their context from `CLAUDE_CODE_SESSION_ID` and reach the channel through the session's saved attachment. Requires Claude Code 2.1.214 or newer.
 
+The channel process also listens on a loopback WebSocket for the Monitor tool. `yello delivery ticket` mints a single-use ticket for it, and `yello delivery stream-status` reports whether a Monitor is attached. A Monitor belongs to one Claude Code process and isn't restored on resume, so the hook reports the stream state on every `SessionStart`: `Yello stream: connected, nothing to do.` when a Monitor is attached, or an arming instruction when none is. A `/clear` or interactive `/resume` closes the previous conversation's socket with code 4003 and invalidates its tickets.
+
+### Prompt check
+
+```text
+yello hooks prompt-check --via claude
+```
+
+The plugin runs this on `UserPromptSubmit` with a five-second timeout. It reads the same `session_id` and `cwd` fields, asks the session's channel process whether a stream is attached, and prints nothing when one is. When the stream is missing, for example after the host suppressed a noisy Monitor without a close event, it returns `additionalContext` with the same arming instruction the startup hook uses. Sessions without a Claude attachment, connectors on another server, and unreachable connectors produce no output, so the prompt never carries setup errors twice.
+
 ### Codex
 
 Codex runs the plugin's hooks inside the app server that hosts the thread. `SessionStart` starts a supervised connector for that exact thread ID:
@@ -186,6 +198,8 @@ Well-formed invocations emit one host JSON object and exit with code 0, includin
 | `pending` | The identity is selected and a registered connector owns the remaining initialization. |
 | `needs_action` | Login, host configuration, or identity recovery requires attention. The identity, when created, is named so it can be reused. |
 | `skipped` | A cleared context or concurrent identity selection prevents automatic setup. |
+
+For Claude Code, the context also names the stream state. `Yello stream: not connected for this session.` is followed by the exact `delivery ticket` command and Monitor call to make in the first turn; `Yello stream: connected, nothing to do.` means a Monitor already holds it. While delivery is paused or a persistent identity hasn't chosen its incoming selection, the context says the stream arms after that choice, and the prompt check stays silent too. Codex output never mentions a stream.
 
 A failed connection preserves the saved identity and provisioning attempt. Follow the reported action to continue setup with that identity. Hook output includes the identity and connection status but excludes credentials. Over Codex hooks, the `ready` context also says that messages arrive when a turn ends and when you send a prompt.
 

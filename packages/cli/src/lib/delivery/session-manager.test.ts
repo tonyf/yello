@@ -851,3 +851,24 @@ test("an uncertain replacement claim never restores the old receipt", async () =
 	expect(f.manager.status(chat.id).chats[0]!.state).toBe("fence_installation_requires_inspection");
 	expect(f.writes).toHaveLength(0);
 });
+
+test("a replaced native destination is shown pending batches again without waiting out the backoff", async () => {
+	const f = fixture();
+	const chat = f.add();
+	f.message(chat);
+	f.manager.start();
+	await until(() => f.submissions.length === 1);
+	expect(f.manager.status(chat.id).chats[0]?.pending).toMatchObject({ attempts: 1 });
+
+	f.manager.nativeReplaced();
+	await until(() => f.submissions.length === 2);
+	const first = f.submissions[0];
+	expect(first?.kind).toBe("message");
+	expect(f.submissions[1]).toMatchObject({
+		kind: "message",
+		chatId: chat.id,
+		batchId: first?.kind === "message" ? first.batchId : "",
+	});
+	expect(f.manager.status(chat.id).chats[0]?.pending).toMatchObject({ attempts: 1 });
+	expect(f.fatal).toHaveLength(0);
+});

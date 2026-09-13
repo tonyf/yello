@@ -21,6 +21,47 @@ test("Claude channel recovery uses the required development channel flag", () =>
 	expect(result.action).toContain("--dangerously-load-development-channels plugin:yello@yello");
 });
 
+test("a Claude connector without a live stream gets the exact Monitor arming instruction", () => {
+	const delivery = { selection: { mode: "all" }, paused: false, revision: "r", assignmentRevision: "a" };
+	const base = { state: "ready" as const, handle: "alice/helper", serverUrl: "https://yello.sh", delivery };
+	const missing = hookOutput({ ...base, stream: { active: false } }).hookSpecificOutput.additionalContext;
+	expect(missing).toContain("Yello stream: not connected for this session.");
+	expect(missing).toContain("delivery ticket --no-pretty");
+	expect(missing).toContain("call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols");
+	expect(missing).toContain('description "Yello messages for alice/helper"');
+	expect(missing).toContain("Do not arm again after 4003, 4004, or 4005");
+
+	const connected = hookOutput({ ...base, stream: { active: true } }).hookSpecificOutput.additionalContext;
+	expect(connected).toContain("Yello stream: connected, nothing to do.");
+	expect(connected).not.toContain("Monitor tool");
+
+	// Tickets are refused while delivery is paused or unconfigured, so arming waits for the answer.
+	const paused = hookOutput({ ...base, delivery: { ...delivery, paused: true }, stream: { active: false } })
+		.hookSpecificOutput.additionalContext;
+
+	expect(paused).toContain("Yello stream: arms after incoming delivery is resumed.");
+	expect(paused).not.toContain("Monitor tool");
+	const unconfigured = { ...delivery, selection: { mode: "unconfigured" } };
+
+	const dismissed = hookOutput({ ...base, delivery: unconfigured, stream: { active: false } }).hookSpecificOutput
+		.additionalContext;
+
+	expect(dismissed).toContain("Yello stream: arms after incoming delivery is selected.");
+	expect(dismissed).not.toContain("Monitor tool");
+
+	// The startup question is the last hook before the session idles, so the answer leads straight into arming.
+	const asked = hookOutput({ ...base, delivery: unconfigured, askDelivery: true, stream: { active: false } })
+		.hookSpecificOutput.additionalContext;
+
+	expect(asked).toContain(
+		"After the user chooses All chats or Specific peers and the delivery listen command succeeds, run",
+	);
+	expect(asked).toContain("call the Monitor tool");
+
+	// Codex connectors report no stream and never mention one.
+	expect(hookOutput(base).hookSpecificOutput.additionalContext).not.toContain("Yello stream");
+});
+
 test("sharing authorization commands retain the resolved executable and environment", () => {
 	const serverUrl = "https://sharing.example.test";
 	const output = hookOutput({ state: "ready", askSharing: true, directory: "/tmp/project", serverUrl });

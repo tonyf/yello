@@ -6,6 +6,7 @@ import { hookDelivery, hookSessionEnd } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath } from "@/lib/hooks/native-paths";
+import { promptCheck } from "@/lib/hooks/prompt-check";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
@@ -37,6 +38,26 @@ const start = define({
 		);
 
 		console.log(JSON.stringify(hookOutput(result)));
+	},
+});
+
+const check = define({
+	name: "prompt-check",
+	description: "Ask the agent to arm the Yello stream again when UserPromptSubmit finds it disconnected",
+	args: { via: viaArg },
+	run: async ({ values }) => {
+		if (hookHost(values.via) !== "claude") throw new CliError("prompt-check is Claude only.", "invalid_arguments");
+		const signal = AbortSignal.timeout(4000);
+		const { context } = parseHookInput(await readHookInput(signal), "claude", ["UserPromptSubmit"]);
+		const instruction = await requestScope.run(signal, () => promptCheck(context, getServerUrl()));
+
+		// Silence is the healthy result; only a missing stream adds context to the prompt.
+		if (instruction)
+			console.log(
+				JSON.stringify({
+					hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: instruction },
+				}),
+			);
 	},
 });
 
@@ -219,5 +240,5 @@ const end = define({
 export default defineGroup({
 	name: "hooks",
 	description: "Native session startup and host integration",
-	commands: [install, uninstall, start, deliver, end, channel, connect],
+	commands: [install, uninstall, start, check, deliver, end, channel, connect],
 });

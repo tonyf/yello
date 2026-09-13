@@ -105,7 +105,7 @@ try {
 
 		if (!validationFailure && !(error instanceof CliError)) Sentry.captureException(error);
 
-		if (argv[0] === "hooks" && (argv[1] === "session-start" || argv[1] === "connect")) {
+		if (argv[0] === "hooks" && ["session-start", "prompt-check", "connect"].includes(argv[1] ?? "")) {
 			process.stderr.write(`${describeCliError(outputError).join("; ")}\n`);
 		} else if (prefersPrettyOutput(argv)) {
 			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);

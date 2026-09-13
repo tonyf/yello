@@ -11,6 +11,10 @@ const presentation: NativePresentation = {
 	receiverId: "receiver",
 	batchId: "batch",
 	chatId: "chat",
+	receipt: "receipt",
+	peerId: "peer",
+	messages: [],
+	ack: "yello delivery ack",
 };
 
 test("matching readiness notifications invalidate the cache and subscriptions can detach", async () => {

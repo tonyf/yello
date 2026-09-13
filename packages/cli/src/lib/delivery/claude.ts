@@ -8,6 +8,7 @@ import { DELIVERY_INSTRUCTIONS } from "./envelope";
 import { DeliveryFailure } from "./errors";
 import type { NativeAdapter, NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "./schemas";
+import type { DeliveryStream } from "./stream";
 
 export type ChannelActions = {
 	read(input: z.infer<typeof ReadBatchInput>): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
@@ -24,12 +25,18 @@ export class ClaudeAdapter implements NativeAdapter {
 	private readonly readinessListeners = new Set<() => void>();
 	onReadinessChange(changed: () => void) {
 		this.readinessListeners.add(changed);
+		const unwatchStream = this.stream?.onAttachmentChange(changed);
 
 		return () => {
 			this.readinessListeners.delete(changed);
+			unwatchStream?.();
 		};
 	}
-	constructor(actions: ChannelActions) {
+	/** While channels stay a research preview, an attached Monitor stream is the presentation path and the channel the fallback. */
+	constructor(
+		actions: ChannelActions,
+		private readonly stream?: DeliveryStream,
+	) {
 		// Ordinary CLI imports never load the MCP SDK. Only constructing a channel loads its server.
 		this.server = this.createServer(actions);
 	}
@@ -105,9 +112,10 @@ export class ClaudeAdapter implements NativeAdapter {
 		await (await this.server).connect(transport);
 	}
 	async ready() {
-		return this.initialized;
+		return this.stream?.attached === true || this.initialized;
 	}
 	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {
+		if (this.stream?.attached) return this.stream.submit(presentation, options);
 		const server = await this.server;
 
 		if (

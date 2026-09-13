@@ -8,6 +8,7 @@ import { CodexAdapter } from "@/lib/delivery/codex";
 import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
+import { DeliveryStream } from "@/lib/delivery/stream";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import type { NativeAttachment } from "./attachment";
@@ -63,6 +64,8 @@ class NativeConnector {
 		this.finish = resolve;
 	});
 	private readonly adapter: CodexAdapter | CodexHookAdapter | ClaudeAdapter;
+	private readonly stream?: DeliveryStream;
+	private unwatchStream?: () => void;
 	private readonly registration: NativeRegistration;
 	private readonly binding: ConnectorBinding;
 	private readonly delivery: ConnectorDelivery;
@@ -98,16 +101,22 @@ class NativeConnector {
 			nativeSocket: options.via === "codex" ? options.nativeSocket : undefined,
 			...rotatedAuthority(),
 		};
+
+		// Claude Code's Monitor tool subscribes to this loopback stream; the channel stays as the fallback path.
+		if (options.via === "claude") this.stream = new DeliveryStream(() => this.delivery.streamContext());
 		this.adapter =
 			options.via === "codex"
 				? options.nativeSocket
 					? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
 					: new CodexHookAdapter()
-				: new ClaudeAdapter({
-						read: (input) => this.delivery.nativeRequest("read", input),
-						acknowledge: (input) => this.delivery.nativeRequest("ack", input),
-						closed: this.stop,
-					});
+				: new ClaudeAdapter(
+						{
+							read: (input) => this.delivery.nativeRequest("read", input),
+							acknowledge: (input) => this.delivery.nativeRequest("ack", input),
+							closed: this.stop,
+						},
+						this.stream,
+					);
 		const storage = new FileAgentStorage();
 		this.stateFile = storage.file;
 		this.binding = new ConnectorBinding(storage, this.registration, options.registration);
@@ -117,6 +126,7 @@ class NativeConnector {
 			this.binding,
 			this.adapter,
 			() => !this.closed && (!(this.adapter instanceof CodexAdapter) || this.codex?.ready() === true),
+			this.stream,
 		);
 	}
 	private disconnected = (failure: DeliveryFailure) => {
@@ -136,7 +146,11 @@ class NativeConnector {
 			owned: () =>
 				!this.registered || readRegistration(this.options.registration).generation === this.registration.generation,
 			observe: () => this.binding.observe(),
-			invalidate: (error) => this.delivery.invalidate(error),
+			invalidate: (error) => {
+				this.delivery.invalidate(error);
+				// A socket armed under the previous identity must not receive the next identity's batches.
+				this.stream?.revoke();
+			},
 			clear: () => this.binding.clear(),
 			rotate: () => {
 				if (this.registered) updateRegistration(this.options.registration, this.registration, rotatedAuthority());
@@ -159,6 +173,7 @@ class NativeConnector {
 			// is revoked before the new session can bind, so the caller retries with the rotated copy.
 			const release = claimNativeContext(record.contextKey);
 			this.delivery.reset();
+			this.stream?.reset();
 			this.binding.clear();
 			this.releaseContext?.();
 			this.releaseContext = release;
@@ -185,6 +200,7 @@ class NativeConnector {
 			bind: this.bind,
 			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
+			stream: () => (this.stream?.listening ? this.stream.status() : undefined),
 			drain: (signal) => this.delivery.drain(signal),
 		});
 	}
@@ -231,6 +247,21 @@ class NativeConnector {
 		}
 	}
 
+	/** The channel and tools stay available when a sandbox refuses a loopback listener. */
+	private startStream() {
+		if (!this.stream) return;
+
+		try {
+			this.stream.listen();
+			this.unwatchStream = this.stream.onAttachmentChange(() => {
+				if (this.stream?.attached) this.delivery.streamAttached();
+			});
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			process.stderr.write(`Yello: the Monitor stream is unavailable in this session (${reason}).\n`);
+		}
+	}
+
 	async run(transport?: Transport) {
 		try {
 			if (this.options.via === "codex" && this.options.supervisorPid !== undefined) {
@@ -265,6 +296,7 @@ class NativeConnector {
 				fetch: this.handler(),
 			});
 			chmodSync(this.registration.socket, 0o600);
+			this.startStream();
 
 			if (this.closed)
 				throw new CliError("Native connection closed before registration.", "native_connection_failed");
@@ -294,6 +326,8 @@ class NativeConnector {
 		process.off("SIGINT", this.stop);
 		clearInterval(this.supervisorMonitor);
 		this.server?.stop(true);
+		this.unwatchStream?.();
+		await this.stream?.close();
 		await this.delivery.close();
 		await this.codex?.close();
 		await this.adapter.close();

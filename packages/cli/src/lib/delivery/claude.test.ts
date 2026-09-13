@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ClaudeAdapter } from "./claude";
+import { DeliveryStream } from "./stream";
 
 test("Claude notification success cannot invoke ACK; explicit tool validates the same receipt handle", async () => {
 	const calls: unknown[] = [];
@@ -44,6 +45,10 @@ test("Claude notification success cannot invoke ACK; explicit tool validates the
 				chatId: crypto.randomUUID(),
 				receiverId: "context",
 				batchId: "batch",
+				receipt: crypto.randomUUID(),
+				peerId: crypto.randomUUID(),
+				messages: [],
+				ack: "yello delivery ack",
 				content: "external input",
 			}),
 		).toEqual({ kind: "success" });
@@ -74,4 +79,71 @@ test("Claude notification success cannot invoke ACK; explicit tool validates the
 	}
 
 	expect(changes).toBe(1);
+});
+
+test("an attached Monitor stream is the presentation path and the channel remains the fallback", async () => {
+	const stream = new DeliveryStream(() => ({
+		handle: "alice/helper",
+		selection: "all",
+		pending: 0,
+		peerHandle: () => "bob/codex",
+	}));
+
+	stream.listen();
+
+	const adapter = new ClaudeAdapter(
+		{ read: async () => ({}) as never, acknowledge: async () => ({ acknowledged: true }), closed: () => {} },
+		stream,
+	);
+
+	const changes: boolean[] = [];
+	const unsubscribe = adapter.onReadinessChange(() => void changes.push(stream.attached));
+	const client = new Client({ name: "test-harness", version: "1" });
+	const notifications: unknown[] = [];
+	client.fallbackNotificationHandler = async (notification) => void notifications.push(notification);
+	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+
+	try {
+		// The stream alone makes the adapter ready before the MCP channel initializes.
+		expect(await adapter.ready()).toBe(false);
+		const ticket = stream.ticket();
+		const socket = new WebSocket(ticket.url, ticket.protocols);
+		const frames: string[] = [];
+		socket.addEventListener("message", (event) => void frames.push(String(event.data)));
+		await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+		await Bun.sleep(20);
+		expect(await adapter.ready()).toBe(true);
+		expect(changes).toEqual([true]);
+
+		await Promise.all([adapter.attach(serverTransport), client.connect(clientTransport)]);
+
+		const presentation = {
+			kind: "message" as const,
+			chatId: crypto.randomUUID(),
+			receiverId: "context",
+			batchId: "batch",
+			receipt: "receipt",
+			peerId: "peer",
+			messages: [{ at: "t", content: "hello" }],
+			ack: "yello delivery ack",
+			content: "channel envelope",
+		};
+
+		expect(await adapter.submit(presentation)).toEqual({ kind: "success" });
+		await Bun.sleep(20);
+		expect(frames.some((frame) => frame.startsWith("YELLO batch"))).toBe(true);
+		expect(notifications).toHaveLength(0);
+
+		socket.close();
+		await Bun.sleep(20);
+		expect(stream.attached).toBe(false);
+		expect(await adapter.submit(presentation)).toEqual({ kind: "success" });
+		await Bun.sleep(20);
+		expect(notifications).toHaveLength(1);
+	} finally {
+		unsubscribe();
+		await client.close();
+		await adapter.close();
+		await stream.close();
+	}
 });

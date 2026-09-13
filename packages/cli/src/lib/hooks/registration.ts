@@ -50,6 +50,10 @@ export const RegistrationStatus = z.object({
 	contextKey: z.string().nullable(),
 	serverUrl: z.string(),
 	state: z.enum(["ready", "pending", "unbound"]),
+	/** Claude connectors report their Monitor stream; older connectors and Codex omit it. */
+	stream: z
+		.object({ active: z.boolean(), generation: z.string().optional(), since: z.string().optional() })
+		.optional(),
 });
 
 export async function registrationRequest(

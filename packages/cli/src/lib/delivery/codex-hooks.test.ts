@@ -4,7 +4,17 @@ import { DeliveryFailure } from "./errors";
 import type { NativePresentation } from "./offer";
 
 function message(content: string): NativePresentation {
-	return { kind: "message", chatId: crypto.randomUUID(), receiverId: "owner", batchId: "batch", content };
+	return {
+		kind: "message",
+		chatId: crypto.randomUUID(),
+		receiverId: "owner",
+		batchId: "batch",
+		receipt: "receipt",
+		peerId: "peer",
+		messages: [{ at: "t", content }],
+		ack: "yello delivery ack",
+		content,
+	};
 }
 
 test("a submission outside a hook window is deferred for an hour without a native write", async () => {

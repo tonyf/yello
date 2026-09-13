@@ -5,6 +5,9 @@ export function inspectStartupStatus(storage: FileAgentStorage, contextKey: stri
 	const record = storage.getStartup(contextKey);
 
 	if (!record) return null;
+	const revision = storage.getAssignment(contextKey)?.revision ?? null;
+
+	if (revision !== (record.assignmentRevision ?? record.expectedRevision)) return null;
 	const attempt = storage.getProvisioning(`explicit:${record.attemptId}`, record.serverUrl);
 	const uncertain = attempt?.phase === "registering" && !attempt.agentId;
 

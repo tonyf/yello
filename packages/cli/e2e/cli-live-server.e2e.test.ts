@@ -411,12 +411,15 @@ liveDescribe("CLI live-server golden workflow", () => {
 			});
 		});
 
-		await harness.step("unauthenticated whoami", async () => {
+		await harness.step("unassigned session whoami", async () => {
 			const result = await harness.alice.run(["agent", "whoami"]);
 			expect(errorDocument(result)).toMatchObject({
 				formatVersion: 2,
 				ok: false,
-				error: { code: "not_authenticated" },
+				error: {
+					code: "session_unassigned",
+					details: { contextKey: "explicit:alice-e2e", startup: null },
+				},
 			});
 		});
 

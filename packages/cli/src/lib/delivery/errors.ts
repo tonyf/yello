@@ -7,8 +7,9 @@ export class DeliveryFailure extends CliError {
 		message: string,
 		code: string,
 		readonly disposition: "retry" | "stop" | "uncertain",
+		retryAfterSeconds?: number,
 	) {
-		super(message, code);
+		super(message, code, undefined, undefined, undefined, retryAfterSeconds);
 	}
 }
 

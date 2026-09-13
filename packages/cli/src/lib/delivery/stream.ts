@@ -90,6 +90,10 @@ export class DeliveryStream {
 		return this.client !== undefined;
 	}
 
+	get listening() {
+		return this.server !== undefined;
+	}
+
 	onAttachmentChange(changed: () => void) {
 		this.listeners.add(changed);
 
@@ -166,9 +170,11 @@ export class DeliveryStream {
 		this.changed();
 	}
 
-	/** A session change invalidates tickets minted for the previous conversation. */
+	/** A session change invalidates tickets minted for the previous conversation and its frame budget. */
 	reset() {
 		this.tickets.clear();
+		this.batchFrames.length = 0;
+		this.nextDigestAt = 0;
 		this.disconnect(4003, "session_changed");
 	}
 

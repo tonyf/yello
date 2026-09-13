@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { CodexAdapter, CodexThreadNotListed } from "@/lib/delivery/codex";
 import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
@@ -29,7 +30,24 @@ export async function connectionFor(
 ): Promise<HostConnection> {
 	if (via === "claude") return claudeConnection(context, serverUrl, signal);
 
-	return codexConnection(context, serverUrl, resolve(nativeSocket ?? codexDaemonSocket()), signal);
+	return codexConnection(context, serverUrl, nativeSocket === undefined ? undefined : resolve(nativeSocket), signal);
+}
+
+/** Only the app server hosting this thread can accept its input; any other answer means hooks. */
+export async function appServerHostsThread(threadId: string, socketPath: string, signal: AbortSignal) {
+	if (!existsSync(socketPath)) return false;
+	const adapter = CodexAdapter.forSocket(threadId, socketPath);
+
+	try {
+		await adapter.attach({ signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+
+		return true;
+	} catch (error) {
+		// A thread that is loaded but not yet persisted is still hosted here.
+		return error instanceof CodexThreadNotListed;
+	} finally {
+		await adapter.close();
+	}
 }
 
 /** Claude Code launches the plugin channel once per Claude process; CLAUDE_PID names that process. */
@@ -102,13 +120,22 @@ function rotatedRegistration(path: string, registration: NativeRegistration, err
 	return refreshed;
 }
 
-/** Codex hooks run inside the app-server hosting the thread; the daemon's control socket reaches it. */
-async function codexConnection(context: SessionContext, serverUrl: string, nativeSocket: string, signal: AbortSignal) {
+/**
+ * Codex hooks run inside the app server hosting the thread. When the default control socket
+ * reaches that server, delivery pushes through it; otherwise the plugin's turn hooks collect input.
+ * An explicit socket is never replaced by hooks.
+ */
+async function codexConnection(
+	context: SessionContext,
+	serverUrl: string,
+	explicitSocket: string | undefined,
+	signal: AbortSignal,
+) {
 	const path = codexRegistrationPath(context.key.slice(6));
 	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
 
 	if (existsSync(path)) {
-		const existing = await savedConnection(path, context, serverUrl, nativeSocket);
+		const existing = await savedConnection(path, context, serverUrl, explicitSocket);
 
 		if (existing) return existing;
 	}
@@ -120,7 +147,7 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 			state &&
 			state.contextKey === context.key &&
 			state.serverUrl === serverUrl &&
-			state.nativeSocket === nativeSocket &&
+			(explicitSocket === undefined || state.nativeSocket === explicitSocket) &&
 			supervisorIsLive(state)
 		);
 	};
@@ -132,8 +159,7 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 		return { path, registration, owned: false };
 	}
 
-	if (!existsSync(nativeSocket))
-		throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
+	const nativeSocket = await codexTransportSocket(context.key.slice(6), explicitSocket, signal);
 	const executable = currentCliArguments();
 
 	const child = spawn(
@@ -145,8 +171,7 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 			"--supervise",
 			"--context",
 			context.key.slice(6),
-			"--native-socket",
-			nativeSocket,
+			...(nativeSocket === undefined ? [] : ["--native-socket", nativeSocket]),
 			"--registration",
 			path,
 		],
@@ -171,6 +196,20 @@ async function codexConnection(context: SessionContext, serverUrl: string, nativ
 		child.kill();
 		throw error;
 	}
+}
+
+/** An explicit socket must be served; the default socket is used only when it hosts the thread. */
+async function codexTransportSocket(threadId: string, explicitSocket: string | undefined, signal: AbortSignal) {
+	if (explicitSocket !== undefined) {
+		if (!existsSync(explicitSocket))
+			throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
+
+		return explicitSocket;
+	}
+
+	const socket = codexDaemonSocket();
+
+	return (await appServerHostsThread(threadId, socket, signal)) ? socket : undefined;
 }
 
 async function waitForReplacement(
@@ -206,13 +245,21 @@ function registrationUnavailable(cause: unknown) {
 }
 
 /** A dead connector is replaced; a live one that belongs elsewhere is an error. */
-async function savedConnection(path: string, context: SessionContext, serverUrl: string, nativeSocket: string) {
+async function savedConnection(
+	path: string,
+	context: SessionContext,
+	serverUrl: string,
+	explicitSocket: string | undefined,
+) {
 	let registration: NativeRegistration | undefined;
 
 	try {
 		registration = readRegistration(path);
 
-		if (registration.via !== "codex" || registration.nativeSocket !== nativeSocket)
+		if (
+			registration.via !== "codex" ||
+			(explicitSocket !== undefined && registration.nativeSocket !== explicitSocket)
+		)
 			throw new CliError("The native registration does not match the configured host.", "native_binding_mismatch");
 
 		try {

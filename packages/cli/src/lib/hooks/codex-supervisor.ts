@@ -21,7 +21,7 @@ type Options = Extract<ConnectorOptions, { via: "codex" }>;
 export async function superviseCodex(options: Options) {
 	assertNativeDeliveryPlatform();
 
-	if (!isAbsolute(options.registration) || !isAbsolute(options.nativeSocket))
+	if (!isAbsolute(options.registration) || (options.nativeSocket !== undefined && !isAbsolute(options.nativeSocket)))
 		throw new CliError("Use absolute native connection paths.", "invalid_arguments");
 	mkdirSync(dirname(options.registration), { recursive: true, mode: 0o700 });
 
@@ -131,16 +131,21 @@ class CodexSupervisor {
 			throw new CliError("Native attachment changed during recovery.", "native_binding_mismatch");
 	}
 	private async checkHost(previous: NativeAttachment) {
+		const { nativeSocket } = this.options;
+
 		for (;;) {
 			this.lifetime.signal.throwIfAborted();
 			this.assertSelected(previous);
 
-			if (!existsSync(this.options.nativeSocket)) {
+			// Hook delivery has no host connection to verify.
+			if (nativeSocket === undefined) return;
+
+			if (!existsSync(nativeSocket)) {
 				await this.backoff("codex_daemon_required");
 				continue;
 			}
 
-			const adapter = CodexAdapter.forSocket(this.options.contextKey.slice(6), this.options.nativeSocket);
+			const adapter = CodexAdapter.forSocket(this.options.contextKey.slice(6), nativeSocket);
 			let retryCode: string;
 
 			try {
@@ -175,8 +180,7 @@ class CodexSupervisor {
 				String(process.pid),
 				"--context",
 				this.options.contextKey.slice(6),
-				"--native-socket",
-				this.options.nativeSocket,
+				...(this.options.nativeSocket === undefined ? [] : ["--native-socket", this.options.nativeSocket]),
 				"--registration",
 				this.options.registration,
 			],

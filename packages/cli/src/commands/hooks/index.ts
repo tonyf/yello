@@ -2,12 +2,13 @@ import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
+import { hookDelivery, hookSessionEnd } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath } from "@/lib/hooks/native-paths";
 import { promptCheck } from "@/lib/hooks/prompt-check";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
-import { CliError, printSuccess } from "@/lib/json-output";
+import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
@@ -47,7 +48,7 @@ const check = define({
 	run: async ({ values }) => {
 		if (hookHost(values.via) !== "claude") throw new CliError("prompt-check is Claude only.", "invalid_arguments");
 		const signal = AbortSignal.timeout(4000);
-		const { context } = parseHookInput(await readHookInput(signal), "claude", "UserPromptSubmit");
+		const { context } = parseHookInput(await readHookInput(signal), "claude", ["UserPromptSubmit"]);
 		const instruction = await requestScope.run(signal, () => promptCheck(context, getServerUrl()));
 
 		// Silence is the healthy result; only a missing stream adds context to the prompt.
@@ -85,9 +86,20 @@ const install = define({
 			}
 		});
 
-		printSuccess("hooks.install", { results });
+		if (results.some((result) => result.configuration === "failed")) {
+			const failure = {
+				...errorDocument(new CliError("One or more host plugins could not be installed.", "plugin_install_failed")),
+				command: "hooks.install",
+				data: { results },
+			};
 
-		if (results.some((result) => result.configuration === "failed")) process.exitCode = 1;
+			process.stderr.write(`${JSON.stringify(failure)}\n`);
+			process.exitCode = 1;
+
+			return;
+		}
+
+		printSuccess("hooks.install", { results });
 	},
 });
 
@@ -137,7 +149,10 @@ const connect = define({
 	description: "Run the Codex thread connector that session-start spawns",
 	args: {
 		context: { type: "string", required: true, description: "Codex thread ID" },
-		"native-socket": { type: "string", required: true, description: "App-server socket hosting the thread" },
+		"native-socket": {
+			type: "string",
+			description: "App-server socket hosting the thread; without it, Codex hooks collect input",
+		},
 		registration: { type: "string", required: true, description: "Private registration file path" },
 		"supervisor-pid": { type: "number", description: "Owning supervisor process for this worker" },
 		supervise: {
@@ -168,8 +183,62 @@ const connect = define({
 	},
 });
 
+const socketArg = { type: "string" as const, description: "Codex app-server socket override" };
+
+function codexOnly(value: string, flags: { "native-socket"?: string }) {
+	const via = hookHost(value);
+
+	if (via !== "codex") throw new CliError("This hook is Codex only. Use --via codex.", "invalid_arguments");
+
+	return flags["native-socket"] ?? process.env.YELLO_CODEX_NATIVE_SOCKET;
+}
+
+const deliver = define({
+	name: "deliver",
+	description: "Present due Yello batches at a Codex turn boundary (Stop or UserPromptSubmit hook input)",
+	args: { via: viaArg, "native-socket": socketArg },
+	run: async ({ values }) => {
+		const explicitSocket = codexOnly(values.via, values);
+		const signal = AbortSignal.timeout(12000);
+		const { context, event } = parseHookInput(await readHookInput(signal), "codex", ["Stop", "UserPromptSubmit"]);
+		let presentations: string[];
+
+		try {
+			presentations = await requestScope.run(signal, () => hookDelivery(context, explicitSocket, signal));
+		} catch (error) {
+			// A turn boundary must never fail because Yello could not be reached.
+			process.stderr.write(`Yello delivery skipped: ${error instanceof Error ? error.message : String(error)}\n`);
+
+			return;
+		}
+
+		if (!presentations.length) return;
+		const text = presentations.join("\n\n");
+
+		console.log(
+			JSON.stringify(
+				event === "Stop"
+					? { decision: "block", reason: text }
+					: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } },
+			),
+		);
+	},
+});
+
+const end = define({
+	name: "session-end",
+	description: "Close this thread's Yello connector when Codex ends the session (SessionEnd hook input)",
+	args: { via: viaArg },
+	run: async ({ values }) => {
+		codexOnly(values.via, {});
+		const signal = AbortSignal.timeout(2500);
+		const { context } = parseHookInput(await readHookInput(signal), "codex", ["SessionEnd"]);
+		await hookSessionEnd(context, signal).catch(() => false);
+	},
+});
+
 export default defineGroup({
 	name: "hooks",
 	description: "Native session startup and host integration",
-	commands: [install, uninstall, start, check, channel, connect],
+	commands: [install, uninstall, start, check, deliver, end, channel, connect],
 });

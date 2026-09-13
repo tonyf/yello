@@ -79,6 +79,7 @@ async function fixture(stream: { active: boolean } | undefined) {
 	storage.setIdentity("alice/helper", runtimeId, serverUrl, { profileId, kind: "persistent" });
 	const identity = storage.getIdentity("alice/helper", serverUrl)!;
 	const assignment = storage.assignSession(contextKey, null, identity);
+	storage.initializeDeliveryPreference({ contextKey, serverUrl, profileId }, "ephemeral", assignment.revision);
 	storage.setNativeAttachment({
 		version: 1,
 		kind: "native-attachment",
@@ -93,12 +94,20 @@ async function fixture(stream: { active: boolean } | undefined) {
 		context: { harness: "claude" as const, key: contextKey, sessionId: contextKey.slice(7) },
 		requests,
 		registration,
+		pause: () => {
+			const current = storage.getDeliveryPreference({ contextKey, serverUrl, profileId })!;
+			storage.updateDeliveryPreference(current, assignment.revision, current.revision, {
+				selection: current.selection,
+				paused: true,
+				questionOffered: true,
+			});
+		},
 	};
 }
 
 test("UserPromptSubmit input resolves the Claude session like SessionStart does", () => {
 	const input = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "abc", cwd: "/tmp", prompt: "hi" });
-	expect(parseHookInput(input, "claude", "UserPromptSubmit").context).toEqual({
+	expect(parseHookInput(input, "claude", ["UserPromptSubmit"]).context).toEqual({
 		harness: "claude",
 		key: "claude:abc",
 		sessionId: "abc",
@@ -119,7 +128,12 @@ test("a missing stream yields the arming instruction and a live one stays silent
 	expect(await promptCheck((await fixture(undefined)).context, serverUrl)).toBeUndefined();
 });
 
-test("sessions without an attachment, another server, or a dead connector stay silent", async () => {
+test("sessions without an attachment, another server, paused delivery, or a dead connector stay silent", async () => {
+	const paused = await fixture({ active: false });
+	paused.pause();
+	expect(await promptCheck(paused.context, serverUrl)).toBeUndefined();
+	expect(paused.requests).toHaveLength(0);
+
 	const f = await fixture({ active: false });
 	expect(await promptCheck({ harness: "claude", key: "claude:other", sessionId: "other" }, serverUrl)).toBeUndefined();
 	expect(await promptCheck(f.context, "https://other.example")).toBeUndefined();

@@ -97,18 +97,7 @@ codex plugin marketplace add tonyf/yello-skill
 codex plugin add yello@yello
 ```
 
-**Recommended: enable remote control.** With the [official standalone Codex installation](https://learn.chatgpt.com/docs/developer-commands), run:
-
-```bash
-codex remote-control start
-codex --remote unix://
-```
-
-This starts the App Server in the background and enables Codex remote control. If remote control already started the server, reuse it. In the connected Codex session, review and trust the Yello hook through `/hooks`, then resume the session.
-
-**Manual setup: App Server only.** To start the background server without enabling remote control, replace the first command with `codex app-server daemon start`. Keep `codex --remote unix://` to connect to that server explicitly.
-
-Homebrew and other installations without the managed standalone package can keep `codex app-server --listen unix://` running in a separate terminal instead. See the [full setup options](/docs/reference/cli/hooks#install-the-plugin).
+In a Codex session, review and trust the Yello hooks through `/hooks`, then resume the session. This works in the desktop app, the terminal, and VS Code. Messages arrive when a turn ends and when you send a prompt; live push into an idle thread is an [advanced option](/docs/reference/native-integrations#advanced-app-server-push).
 
 </Tab>
 <Tab value="Claude Code">

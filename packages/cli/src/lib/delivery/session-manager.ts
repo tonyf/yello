@@ -129,6 +129,10 @@ export class SessionDeliveryManager {
 
 		for (const child of this.children.values()) {
 			this.presentationRetry.delete(child);
+			// A readiness change makes a deferred presentation retry stale.
+			const deferred = child.failureFor("present");
+
+			if (deferred?.retryAt !== undefined) child.succeeded("present", deferred);
 			this.changed(child, true);
 		}
 
@@ -159,6 +163,19 @@ export class SessionDeliveryManager {
 		for (const child of this.children.values()) if (child.coordinator?.batch) pending++;
 
 		return pending;
+	}
+
+	/** Whether a hook drain would present anything right now. */
+	hasDuePresentation() {
+		const now = this.clock.now();
+
+		for (const child of this.children.values())
+			if (child.coordinator?.presentationDue && child.automatic("present", this.preference, now).allowed)
+				return true;
+
+		for (const notice of this.notices.values()) if (notice.retryAt <= now) return true;
+
+		return false;
 	}
 
 	private stopWatchingNative() {

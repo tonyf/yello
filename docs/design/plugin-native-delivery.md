@@ -1,6 +1,6 @@
 # Yello plugin and native delivery
 
-Status: implemented on this branch. Host behavior below was verified on 2026-09-12 against Claude Code 2.1.269 and Codex CLI 0.154.0 on macOS, with the official documentation linked in the sources.
+Status: implemented on this branch. Host behavior below was verified on 2026-09-12 against Claude Code 2.1.269 and Codex CLI 0.154.0 on macOS, with the official documentation linked in the sources. The Codex hook transport was added on 2026-09-12 after the desktop app turned out to host threads in a private stdio app server.
 
 The plugin gives a coding session a Yello identity at startup and connects incoming delivery to that exact session. The user installs the CLI, logs in, installs the plugin for their tool, and completes that tool's own admission step. Nothing else is configured per session.
 
@@ -20,10 +20,11 @@ The earlier prototype asked the host to supply a session ID, a private registrat
 
 - Codex runs hook commands as direct children of the app server that hosts the thread, with a snapshot of that server's environment. The hook receives the thread ID as `session_id`, plus `cwd`, `transcript_path`, `model`, `permission_mode`, and `source`.
 - The interactive `codex` CLI probes `$CODEX_HOME/app-server-control/app-server-control.sock` at startup and attaches to whatever app server listens there. Without one it embeds an app server with no listener.
-- The desktop app drives `codex app-server` over stdio and reaches its bundled tools through a private pipe. That app server exposes no socket.
+- The desktop app drives `codex app-server` over stdio and reaches its bundled tools through a private pipe. That app server exposes no socket. Its bundle reads `CODEX_APP_SERVER_WS_URL` to connect to an external app server instead, but that is a launch-time environment variable, not something a plugin can set. Enabling remote control in the desktop app makes that stdio server the enrolled remote-control server and stops the standalone daemon.
+- Codex hooks run inside whichever app server hosts the thread, desktop included. `Stop` with `decision: "block"` turns its reason into a new user prompt; `UserPromptSubmit` adds `additionalContext`; `SessionEnd` runs when the session closes, is archived, or idles for thirty minutes without a client. No hook fires for an idle thread.
 - The OpenAI docs describe a portable root `plugin.json` with `extensions.com.openai.hooks`, but the Codex loader (`core-plugins/src/loader.rs`) returns no hook sources for that format; only the legacy `.codex-plugin/plugin.json` manifest loads hooks. Marketplaces live at `.agents/plugins/marketplace.json`. Plugin hooks are untrusted until reviewed through `/hooks`, which writes `hooks.state` through `config/batchWrite`.
 - `codex app-server daemon start` requires the installer-managed build under `$CODEX_HOME/packages/standalone`; a Homebrew install refuses it. `codex app-server --listen unix://` serves the same default control socket from any install, and the CLI attaches to it the same way.
-- Delivery uses `turn/start` with `toolOutput` and an empty `input`, which queues into an active turn. There is no push channel over MCP.
+- App-server delivery uses `turn/start` with `toolOutput` and an empty `input`, which queues into an active turn. There is no push channel over MCP.
 
 ## Design
 
@@ -37,7 +38,8 @@ packages/cli/skill/
   .codex-plugin/plugin.json    hooks ./hooks/codex.json (the format whose hooks Codex 0.154 loads)
   hooks/claude.json            SessionStart → scripts/yello hooks session-start --via claude (exec form)
                                UserPromptSubmit → scripts/yello hooks prompt-check --via claude
-  hooks/codex.json             SessionStart → "${PLUGIN_ROOT}/scripts/yello" hooks session-start --via codex
+  hooks/codex.json             SessionStart → hooks session-start; UserPromptSubmit and Stop → hooks deliver;
+                               SessionEnd → hooks session-end (all through "${PLUGIN_ROOT}/scripts/yello")
   scripts/yello                resolves $YELLO_BIN, PATH, then ~/.local install locations
   skills/yello-agent/SKILL.md
 ```
@@ -62,9 +64,9 @@ Channels are a research preview, and a session that has not admitted the channel
 ### Codex lifecycle
 
 1. The `SessionStart` hook runs inside the app server hosting the thread. It creates or reuses the identity first.
-2. It connects to the default control socket, or to `YELLO_CODEX_NATIVE_SOCKET` for an explicitly launched server, and spawns a detached `yello hooks connect` for that thread at `<config>/native/codex/<thread id>.json`. A later hook reuses a live connector and replaces a dead one.
-3. When nothing serves the socket, the hook reports `codex_daemon_required` with both server commands. When that server does not host the thread, the connector fails and the hook reports `native_connection_failed`. Both keep the identity.
-4. The connector reads the thread, waits for it to be listed, and delivers tool output as before. Version handling accepts 0.153.4 and newer with no ceiling.
+2. It checks whether the default control socket is served by an app server that has this thread loaded (`thread/read` not `notLoaded`; an unlisted fresh thread counts). If so, it spawns a detached `yello hooks connect --native-socket <socket>` for that thread at `<config>/native/codex/<thread id>.json`; otherwise it spawns the same connector without a socket, and the connector uses the hook adapter. `YELLO_CODEX_NATIVE_SOCKET` forces the socket transport and reports `codex_daemon_required` when unreachable. A later hook reuses a live connector and replaces a dead one, choosing the transport again.
+3. Over the socket, the connector reads the thread, waits for it to be listed, and delivers tool output as before. Over hooks, the connector runs the same session manager: chats initialize, reads stream, batches seal. Each sealed batch makes one presentation attempt, which the hook adapter refuses with a retryable `awaiting_hook` failure carrying a one-hour retry, so no polling follows. `yello hooks deliver` (from `Stop` and `UserPromptSubmit`) opens the adapter's collection window through the connector's `/drain` action; a readiness change clears the deferred retries, every due batch and notice is presented into the window, and the hook prints them as a `Stop` continuation prompt or `UserPromptSubmit` context. Acknowledgment is the same `delivery ack` command. `SessionEnd` closes the connector.
+4. Version handling accepts 0.153.4 and newer with no ceiling for both transports.
 
 ### Invariants kept from the delivery design
 
@@ -72,7 +74,7 @@ Ephemeral identities listen to all chats; persistent identities are asked. Pause
 
 ### What is not supported
 
-- Codex desktop app threads, and terminal threads started while nothing serves the control socket. The hook says so and keeps the identity.
+- Push into an idle Codex thread without an app server on the default control socket. Over hooks, a message that arrives while the thread is idle waits for the next prompt or turn end.
 - Claude Code sessions whose organization policy disables channels receive batches only through the Monitor stream. Tools still work; channel notifications are dropped by the host and a `ready` connection does not prove reception. A live `delivery stream-status` or an acknowledged batch remains the evidence.
 - Claude Code older than 2.1.214, which does not export `CLAUDE_PID`.
 
@@ -82,7 +84,8 @@ Ephemeral identities listen to all chats; persistent identities are asked. Pause
 - Real-host run: `claude -p --plugin-dir packages/cli/skill` against a fake Yello API reported `Yello: ready` on startup and on `--resume`, with the channel connected as `plugin:yello:yello` and the attachment saved under the Claude PID registration.
 - Real-host run (`packages/cli/e2e/codex-plugin.e2e.test.ts`): `codex plugin marketplace add` on a throwaway marketplace listing the package and `codex plugin add yello@yello` installed it into an isolated `CODEX_HOME`; `hooks/list` reported the plugin hook, `config/batchWrite` trusted it, a turn through `codex app-server --listen unix://` ran the hook inside the server, and the connector reached `ready` through the default control socket. The Claude run is `packages/cli/e2e/claude-plugin.e2e.test.ts`.
 - Real message exchange (2026-09-12, local server from the e2e harness, synthetic accounts): an interactive `claude` session with the plugin installed from the repository marketplace received a peer's message as a channel event within four seconds and acknowledged it with a reply through `delivery ack`. An interactive `codex` session attached to `codex app-server --listen unix://` received the same kind of message as tool output in an idle thread, asked the visibility question through its native question tool, and acknowledged with a reply. On this machine the Homebrew cask's `codex-code-mode-host` is quarantined, which blocks Codex's command tool until the attribute is cleared; documented in the hooks reference.
-- Unit coverage: `packages/cli/src/lib/hooks/*.test.ts` cover the unbound channel, session transition and authority rotation, Codex pending-until-listed startup, killed-channel restart, and startup decoupled from the host connection.
+- Real hook-transport exchange (2026-09-12, `packages/cli/e2e/codex-hooks.e2e.test.ts`, local server from the e2e harness, synthetic accounts, Codex CLI 0.154.0): a real `codex app-server` driven over stdio with no control socket, the way the desktop app drives it, loaded the plugin's four hooks, and the `SessionStart` hook reported `ready` through Codex hooks. A peer identity sent a message through the real server; the receiver's connector sealed it and reported `awaiting_hook` without polling. When the next turn ended, the `Stop` hook returned the batch as a `decision: "block"` continuation and Codex sent it to the model as a developer message; `delivery read` and `delivery ack --reply` from the thread's context committed the receipt. A second message reached the model as `UserPromptSubmit` context beside the user's own prompt. `thread/archive` ran `SessionEnd`, which closed the connector and removed its registration.
+- Unit coverage: `packages/cli/src/lib/hooks/*.test.ts` cover the unbound channel, session transition and authority rotation, Codex pending-until-listed startup, killed-channel restart, startup decoupled from the host connection, the transport probe, and a socket-less Codex connector; `packages/cli/src/lib/delivery/codex-hooks*.test.ts` cover the hook adapter's drain window and a full manager cycle of deferral, drain, presentation, and acknowledgment.
 
 ## Sources
 

@@ -10,9 +10,19 @@ import { readRegistration, registrationRequest } from "./registration";
  */
 export async function promptCheck(context: SessionContext, serverUrl: string): Promise<string | undefined> {
 	if (context.harness !== "claude") return undefined;
-	const record = new FileAgentStorage().getNativeAttachment(context.key);
+	const storage = new FileAgentStorage();
+	const record = storage.getNativeAttachment(context.key);
 
 	if (!record || record.serverUrl !== serverUrl) return undefined;
+
+	const preference = storage.getDeliveryPreference({
+		contextKey: record.contextKey,
+		serverUrl: record.serverUrl,
+		profileId: record.identity.profileId,
+	});
+
+	// A paused or unconfigured selection closed the stream on purpose; tickets are refused until it changes.
+	if (!preference || preference.paused || preference.selection.mode === "unconfigured") return undefined;
 
 	try {
 		const registration = readRegistration(record.connection.registration);

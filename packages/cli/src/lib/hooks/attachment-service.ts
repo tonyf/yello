@@ -3,6 +3,7 @@ import { CliError } from "@/lib/json-output";
 import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
 import type { NativeAttachment } from "./attachment";
+import { nativeTransport } from "./connector-delivery";
 import { connectionFor, type HostConnection } from "./host-connection";
 import { readRegistration, registrationRequest, verifyRegistration } from "./registration";
 
@@ -64,6 +65,7 @@ export async function attachSelectedSession(
 		const attached = {
 			state: result.state === "unbound" ? ("pending" as const) : result.state,
 			stream: result.stream,
+			transport: nativeTransport(connection.registration),
 			handle: runtime.agent.handle,
 			serverUrl: runtime.serverUrl,
 			visibility: runtime.agent.visibility,

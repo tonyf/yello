@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { CliError } from "@/lib/json-output";
+import { currentRecoveryCommand } from "@/lib/recovery-command";
 import { hookOutput, startupFailure } from "./output";
 
 test("untrusted error codes and messages cannot become hook instructions", () => {
@@ -21,7 +22,8 @@ test("Claude channel recovery uses the required development channel flag", () =>
 });
 
 test("a Claude connector without a live stream gets the exact Monitor arming instruction", () => {
-	const base = { state: "ready" as const, handle: "alice/helper", serverUrl: "https://yello.sh" };
+	const delivery = { selection: { mode: "all" }, paused: false, revision: "r", assignmentRevision: "a" };
+	const base = { state: "ready" as const, handle: "alice/helper", serverUrl: "https://yello.sh", delivery };
 	const missing = hookOutput({ ...base, stream: { active: false } }).hookSpecificOutput.additionalContext;
 	expect(missing).toContain("Yello stream: not connected for this session.");
 	expect(missing).toContain("delivery ticket --no-pretty");
@@ -33,6 +35,28 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	expect(connected).toContain("Yello stream: connected, nothing to do.");
 	expect(connected).not.toContain("Monitor tool");
 
+	// Tickets are refused while delivery is paused or unconfigured, so no arming instruction is given.
+	for (const blocked of [
+		{ ...delivery, paused: true },
+		{ ...delivery, selection: { mode: "unconfigured" } },
+	]) {
+		const text = hookOutput({ ...base, delivery: blocked, stream: { active: false } }).hookSpecificOutput
+			.additionalContext;
+
+		expect(text).toContain("Yello stream: arms after incoming delivery is selected and resumed.");
+		expect(text).not.toContain("Monitor tool");
+	}
+
 	// Codex connectors report no stream and never mention one.
 	expect(hookOutput(base).hookSpecificOutput.additionalContext).not.toContain("Yello stream");
+});
+
+test("sharing authorization commands retain the resolved executable and environment", () => {
+	const serverUrl = "https://sharing.example.test";
+	const output = hookOutput({ state: "ready", askSharing: true, directory: "/tmp/project", serverUrl });
+	const text = output.hookSpecificOutput.additionalContext;
+	expect(text).toContain(currentRecoveryCommand(["whoami", "--no-pretty"], serverUrl));
+	expect(text).toContain(currentRecoveryCommand(["login"], serverUrl));
+	expect(text).not.toContain("with yello whoami");
+	expect(text).not.toContain("offer yello login");
 });

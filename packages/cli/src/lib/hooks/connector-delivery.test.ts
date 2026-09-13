@@ -199,7 +199,7 @@ test("failed initialization retries in the same generation and duplicate binds s
 	expect(f.storage.getNativeAttachment(f.record.contextKey)?.connection.generation).toBe(f.registration.generation);
 });
 
-test("rename and rebind rotate authority and generate commands with the new handle", async () => {
+test("rename and rebind rotate authority and keep commands session scoped", async () => {
 	const f = await fixture();
 	const path = f.record.connection.registration;
 	writeFileSync(path, JSON.stringify(f.registration), { mode: 0o600 });
@@ -232,7 +232,7 @@ test("rename and rebind rotate authority and generate commands with the new hand
 		questionOffered: true,
 	});
 	f.delivery.bind(f.record);
-	await until(() => submissions.some((content) => content.includes(f.record.identity.handle)));
+	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
 	const originalEpoch = f.delivery.state().diagnostics.epoch;
 
 	let closed = false;
@@ -318,7 +318,7 @@ test("rename and rebind rotate authority and generate commands with the new hand
 	});
 	await until(() => submissions.some((content) => content.includes(" inspect --chat ")));
 	expect(f.delivery.state().diagnostics.epoch).toBeGreaterThan(originalEpoch);
-	expect(submissions.join("\n")).toContain(`--as ${f.state.handle} delivery`);
+	expect(submissions.join("\n")).toContain(" delivery inspect --chat ");
 	expect(submissions.join("\n")).not.toContain(f.record.identity.handle);
 });
 
@@ -503,10 +503,10 @@ for (const rotation of ["same_host", "other_context", "changed_assignment", "unc
 	});
 }
 
-test("generated native command ignores inherited manual coordinator credentials", async () => {
+test("generated short native command routes through the configured session", async () => {
 	const f = await fixture();
 
-	const cli = spyOn(currentCli, "currentCliCommand").mockReturnValue(
+	const cli = spyOn(currentCli, "nativeCliCommand").mockReturnValue(
 		currentCli.currentCliCommand(process.execPath, resolve(import.meta.dir, "../../index.ts")),
 	);
 
@@ -555,6 +555,7 @@ test("generated native command ignores inherited manual coordinator credentials"
 		async fetch(request) {
 			received = new URL(request.url).pathname;
 			expect(request.headers.get("authorization")).toBe(`Bearer ${f.registration.token}`);
+			expect((await request.json()).payload).toEqual({ chat: chatId, offset: 0 });
 
 			return Response.json({ contextKey: f.record.contextKey, chats: [] });
 		},
@@ -564,12 +565,14 @@ test("generated native command ignores inherited manual coordinator credentials"
 		server.stop(true);
 	});
 
-	// Execute the generated command against the CLI entrypoint with stale manual credentials.
-	const child = Bun.spawn(["/bin/sh", "-c", `${command} status`], {
+	const child = Bun.spawn(["/bin/sh", "-c", `${command} status --no-pretty --chat ${chatId}`], {
 		env: {
 			...process.env,
-			YELLO_DELIVERY_SOCKET: join(resolve(f.registration.socket, ".."), "missing.sock"),
-			YELLO_DELIVERY_TOKEN: "stale-token",
+			CODEX_THREAD_ID: f.record.contextKey.slice(6),
+			CLAUDE_CODE_SESSION_ID: "",
+			YELLO_AGENT_SESSION: "",
+			YELLO_DELIVERY_SOCKET: "",
+			YELLO_DELIVERY_TOKEN: "",
 		},
 		stdout: "pipe",
 		stderr: "pipe",
@@ -962,4 +965,58 @@ test("stream tickets follow the bound identity and selection, and a pause closes
 	expect(await closed).toBe(4004);
 	expect(frames.at(-1)).toBe("YELLO close code=4004 reason=selection_paused");
 	await expect(delivery.request("ticket", undefined, identity)).rejects.toMatchObject({ code: "delivery_paused" });
+});
+
+test("manual status sends only coordinator fields for every output mode", async () => {
+	const root = mkdtempSync(join(tmpdir(), "yello-status-payload-"));
+	const socket = join(root, "status.sock");
+	const payloads: unknown[] = [];
+
+	const server = Bun.serve({
+		unix: socket,
+		async fetch(request) {
+			payloads.push((await request.json()).payload);
+
+			return Response.json({ connection: "ready" });
+		},
+	});
+
+	try {
+		for (const flags of [[], ["--no-pretty"], ["--pretty"]]) {
+			const child = Bun.spawn(
+				[
+					process.execPath,
+					"--no-env-file",
+					resolve(import.meta.dir, "../../index.ts"),
+					"delivery",
+					"status",
+					...flags,
+				],
+				{
+					env: {
+						...process.env,
+						YELLO_DELIVERY_SOCKET: socket,
+						YELLO_DELIVERY_TOKEN: "test",
+						YELLO_SENTRY_DSN: "",
+					},
+					stdout: "pipe",
+					stderr: "pipe",
+				},
+			);
+
+			const [stdout, stderr, exitCode] = await Promise.all([
+				new Response(child.stdout).text(),
+				new Response(child.stderr).text(),
+				child.exited,
+			]);
+
+			expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+			expect(JSON.parse(stdout).data.connection).toBe("ready");
+		}
+
+		expect(payloads).toEqual([{ offset: 0 }, { offset: 0 }, { offset: 0 }]);
+	} finally {
+		server.stop(true);
+		rmSync(root, { recursive: true, force: true });
+	}
 });

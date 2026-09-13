@@ -199,7 +199,7 @@ async function exerciseSwarms(harness: CliE2EHarness, coordinator: AgentProfile)
 
 		for (const worker of workers) {
 			expect(await success(client, ["agent", "status", "--session", worker.session], "agent.status")).toMatchObject({
-				state: "legacy",
+				state: "provisioned",
 			});
 			expect(await success(client, ["--as", worker.handle, "agent", "whoami"], "agent.whoami")).toMatchObject({
 				identity: "agent",

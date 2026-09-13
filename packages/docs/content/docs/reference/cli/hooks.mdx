@@ -5,6 +5,8 @@ description: Automatic native session identity startup through the Yello plugin,
 
 The Yello plugin runs a `SessionStart` hook in Codex and Claude Code. The hook creates an ephemeral identity for the native session, or reuses the one it already has, and attaches it to the host's native connection. In Codex, the plugin also runs `UserPromptSubmit`, `Stop`, and `SessionEnd` hooks that carry incoming messages and close the connector. Visibility comes from the starting directory's config and defaults to private. Repeated startup, resume, and compaction events reuse that identity and preserve its current permissions. Once connected, ephemeral identities receive messages from all current and future chats. Persistent identities offer an incoming-delivery choice.
 
+If startup fails, the hook reports a failure code. Run `yello agent status` in that session to inspect `startup.attemptId`, `startup.phase`, `startup.provisioningPhase`, and `startup.failure`. An unassigned session has no selected identity; `native_attachment_required` means an identity is selected but its connector is absent. Resume the session to retry the saved attempt. If registration has an uncertain outcome, inspect the account before creating another identity.
+
 In Claude Code the plugin also runs a `UserPromptSubmit` hook that keeps the [Monitor stream](/docs/reference/native-integrations#stream-delivery-through-the-monitor-tool) armed.
 
 ## Install the plugin

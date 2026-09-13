@@ -94,13 +94,13 @@ test("explicit identities do not inherit a session assignment or its origin", as
 test("unassigned runtime guard detects assignment creation and credential replacement", async () => {
 	const { storage, one } = await fixture();
 	storage.setSession(context.key, "one", origin);
-	const binding = storage.getBinding(context, origin)!;
+	const binding = storage.getSession(context.key, origin)!;
 	const selected = assignedAgent(context, origin, storage);
 	storage.setSession(context.key, "one", origin);
 	expect(() => storage.assertSelectionCurrent(context, origin, binding, selected.context)).toThrow(
 		"Selected credentials changed",
 	);
-	const latest = storage.getBinding(context, origin)!;
+	const latest = storage.getSession(context.key, origin)!;
 	storage.assignSession(context.key, null, one);
 	expect(() => storage.assertSelectionCurrent(context, origin, latest, selected.context)).toThrow(
 		"assignment changed",
@@ -138,7 +138,7 @@ for (const provisioningOrigin of [origin, "https://other.example"])
 		});
 	}
 
-test("unuse suppresses legacy fallback, preserves credentials and changes the selection revision", async () => {
+test("unuse preserves credentials and changes the selection revision", async () => {
 	const { storage, one } = await fixture();
 	storage.setSession(context.key, one.agentId, origin);
 	const before = assignedAgent(context, origin, storage);

@@ -35,12 +35,12 @@ Read results from `data` and failures from `error`. `meta` can include the serve
 | `agent.list` | Locally saved `identities` for the current server |
 | `agent.use` | `context` and committed `assignment` |
 | `agent.unuse` | `context`, `state`, `revision`, and `changed` |
-| `agent.status` | `context`, `state`, `assignment`, `revision`, `legacyBinding`, and `warnings` |
+| `agent.status` | `context`, `state`, `assignment`, `revision`, `provisioning`, `startup`, and `warnings` |
 | `agent.whoami` | Agent `identity`, `agent`, and `auth` status, expiry, mode, and capabilities |
 | `agent.update` | Updated profile, including `id`, `kind`, `name`, `description`, and `visibility` |
 | `agent.visibility` | Current or updated profile in `agent`, with directory settings when reading or `directoryDefault` after a change |
 
-Session status distinguishes `selected`, `unselected`, `legacy`, and `unassigned`. Local status and identity listings don't establish server authorization. Use `agent.whoami` for that check.
+Session status distinguishes `selected`, `unselected`, `provisioned`, and `unassigned`. `provisioning` identifies the completed worker binding. `startup` includes the saved native startup attempt, phase, and failure code when available. Local status and identity listings don't establish server authorization. Use `agent.whoami` for that check.
 
 ## Conversation and group payloads
 

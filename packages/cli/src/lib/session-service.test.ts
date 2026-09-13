@@ -63,7 +63,7 @@ for (const replacement of ["runtime-B", "runtime-A"]) {
 }
 
 for (const configuredOrigin of ["https://example.test", "https://other.test"])
-	test(`legacy status is read-only and reports origin mismatch for ${configuredOrigin}`, async () => {
+	test(`unsupported direct bindings are ignored without writes for ${configuredOrigin}`, async () => {
 		const root = mkdtempSync("/tmp/yello-readonly-status-");
 		roots.push(root);
 		process.env.YELLO_CONFIG_DIR = root;
@@ -74,7 +74,7 @@ for (const configuredOrigin of ["https://example.test", "https://other.test"])
 		const original = JSON.stringify({
 			version: 2,
 			sessions: {
-				"explicit:legacy": {
+				"explicit:unused": {
 					agentId: "runtime",
 					serverUrl,
 					handle: "alice/worker",
@@ -91,11 +91,12 @@ for (const configuredOrigin of ["https://example.test", "https://other.test"])
 		const origin = spyOn(runtimeModule, "getServerUrl").mockReturnValue(configuredOrigin);
 
 		try {
-			const status = await sessionStatus("legacy");
+			const status = await sessionStatus("unused");
 			expect(status).toMatchObject({
-				state: "legacy",
-				legacyBinding: { agentId: "runtime" },
-				warnings: [{ code: configuredOrigin === serverUrl ? "missing_credentials" : "server_mismatch" }],
+				state: "unassigned",
+				provisioning: null,
+				startup: null,
+				warnings: [],
 			});
 			expect(readFileSync(file, "utf8")).toBe(original);
 			expect(statSync(file).mode & 0o777).toBe(0o640);

@@ -6,7 +6,7 @@ import { resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import type { AgentRuntime } from "@/lib/runtime";
-import { assignedAgent } from "@/lib/session-auth";
+import { assignedAgent, unassignedSessionError } from "@/lib/session-auth";
 import { resolveSessionContext, standaloneSession } from "@/lib/session-context";
 import { deliveryIdentity } from "./identity";
 
@@ -20,6 +20,8 @@ export async function nativeDeliveryStatus(payload: { chat?: string; offset: num
 	const serverUrl = getServerUrl();
 	const { target, context } = assignedAgent(resolveAgentTarget(), serverUrl, storage);
 	const binding = storage.getBinding(target, serverUrl);
+
+	if (!binding && target.kind === "agent-session") throw unassignedSessionError(storage, target.key);
 
 	if (!binding?.profileId || !binding.handle)
 		throw new CliError("Select this session's identity before checking delivery.", "native_binding_mismatch");
@@ -40,8 +42,8 @@ export async function nativeDeliveryStatus(payload: { chat?: string; offset: num
 export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: LocalRuntime) {
 	runtime?.assertCurrent();
 
-	const legacySocket = process.env.YELLO_DELIVERY_SOCKET,
-		legacyToken = process.env.YELLO_DELIVERY_TOKEN;
+	const manualSocket = process.env.YELLO_DELIVERY_SOCKET,
+		manualToken = process.env.YELLO_DELIVERY_TOKEN;
 
 	let socket: string,
 		token: string,
@@ -49,14 +51,14 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 
 	let scope: Partial<ReturnType<typeof nativeEndpoint>["scope"]> = {};
 
-	if (legacySocket || legacyToken) {
-		if (!legacySocket || !legacyToken)
+	if (manualSocket || manualToken) {
+		if (!manualSocket || !manualToken)
 			throw new CliError(
 				"The manual coordinator socket and token are both required.",
 				"delivery_coordinator_required",
 			);
-		socket = legacySocket;
-		token = legacyToken;
+		socket = manualSocket;
+		token = manualToken;
 	} else {
 		const health = supervisorHealth(runtime);
 
@@ -106,10 +108,25 @@ function nativeBinding(runtime?: LocalRuntime) {
 	const attachment = storage.getNativeAttachment(context.key);
 	const assignment = storage.getAssignment(context.key);
 
+	if (!assignment) throw unassignedSessionError(storage, context.key);
+
+	if (assignment.cleared)
+		throw new CliError(
+			"This session has no selected agent. Run yello agent use <owner/agent>.",
+			"session_unselected",
+		);
+
 	if (
-		!attachment ||
-		!assignment ||
-		assignment.cleared ||
+		assignment.serverUrl !== runtime.serverUrl ||
+		assignment.identityId !== runtime.agent.id ||
+		assignment.runtimeId !== runtime.authAgentId
+	)
+		throw new CliError("Use this native session's selected identity for delivery.", "native_binding_mismatch");
+
+	if (!attachment)
+		throw new CliError("Resume this native session to attach its selected identity.", "native_attachment_required");
+
+	if (
 		attachment.assignmentRevision !== assignment.revision ||
 		attachment.serverUrl !== runtime.serverUrl ||
 		attachment.identity.profileId !== runtime.agent.id ||

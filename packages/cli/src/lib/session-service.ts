@@ -1,4 +1,5 @@
 import { FileAgentStorage } from "./agent-storage";
+import { inspectStartupStatus } from "./hooks/startup-status";
 import { CliError } from "./json-output";
 import { getServerUrl, requireNamedAgentRuntime } from "./runtime";
 import { assignedAgent } from "./session-auth";
@@ -44,35 +45,20 @@ export async function sessionStatus(explicitSession?: string) {
 
 	if (!assignment?.cleared && serverUrl) await checkLocalSelection(context, storage, serverUrl, warnings);
 
-	// Matching-origin credential warnings were collected by checkLocalSelection above.
-	const legacy = assignment ? null : inspectLegacy(storage, context.key, serverUrl, warnings);
+	const provisioning =
+		!assignment && serverUrl
+			? storage.getBinding({ kind: "agent-session", key: context.key, source: context.harness }, serverUrl)
+			: null;
 
 	return {
 		context,
-		state: assignment?.cleared ? "unselected" : assignment ? "selected" : legacy ? "legacy" : "unassigned",
+		state: assignment?.cleared ? "unselected" : assignment ? "selected" : provisioning ? "provisioned" : "unassigned",
 		assignment: assignment?.cleared ? null : assignment,
 		revision: assignment?.revision ?? null,
-		legacyBinding: legacy,
+		provisioning,
+		startup: inspectStartupStatus(storage, context.key),
 		warnings,
 	};
-}
-
-function inspectLegacy(
-	storage: FileAgentStorage,
-	key: string,
-	serverUrl: string | undefined,
-	warnings: Array<{ code: string; message: string }>,
-) {
-	const legacy = (serverUrl ? storage.getSession(key, serverUrl) : null) ?? storage.getLegacySession(key);
-
-	if (legacy && serverUrl && legacy.serverUrl !== serverUrl)
-		warnings.push({
-			code: "server_mismatch",
-			message:
-				"The legacy session binding belongs to a different server. Select an identity for the configured server with agent use.",
-		});
-
-	return legacy;
 }
 
 async function checkLocalSelection(

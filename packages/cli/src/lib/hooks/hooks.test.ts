@@ -294,15 +294,16 @@ test("Codex connection accepts a busy thread, remains live, and never submits in
 	]);
 });
 
-test("legacy binding on another server prevents native startup without migrating or replacing it", () => {
+test("unselected direct bindings do not suppress native startup", () => {
 	const storage = new FileAgentStorage(join(fixture(), "state.json"));
-	storage.setSession("codex:one", "legacy-runtime", "https://old.example");
+	storage.setSession("codex:one", "unused-runtime", "https://old.example");
 	const before = readFileSync(storage.file, "utf8");
-	expect(inspectStartup(storage, "codex:one", "https://test.example")).toEqual({ skipped: true });
+	expect(inspectStartup(storage, "codex:one", "https://test.example")).toEqual({ skipped: false, record: null });
 	expect(readFileSync(storage.file, "utf8")).toBe(before);
-	expect(() =>
-		storage.reserveStartup(startup("codex:one"), { name: "Hook", username: "hook", phase: "ready", identities: [] }),
-	).toThrow("independent identity");
+	const record = startup("codex:one");
+	expect(storage.reserveStartup(record, { name: "Hook", username: "hook", phase: "ready", identities: [] })).toEqual(
+		record,
+	);
 });
 
 test.each([false, true])(

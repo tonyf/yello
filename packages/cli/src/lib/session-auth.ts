@@ -1,6 +1,21 @@
 import type { FileAgentStorage } from "./agent-storage";
+import { inspectStartupStatus } from "./hooks/startup-status";
 import { type AgentTarget, parseAgentHandle } from "./identity";
 import { CliError } from "./json-output";
+
+export function unassignedSessionError(storage: FileAgentStorage, contextKey: string) {
+	const startup = inspectStartupStatus(storage, contextKey);
+	const native = contextKey.startsWith("codex:") || contextKey.startsWith("claude:");
+
+	const action = native
+		? "Run yello agent status to inspect startup, then resume this session so its startup hook can complete. Keep the saved startup attempt; do not create a replacement identity."
+		: "Run yello agent use <owner/agent>, or use the worker environment returned by yello agent create.";
+
+	return new CliError(`This session has no selected Yello agent. ${action}`, "session_unassigned", undefined, {
+		contextKey,
+		startup,
+	});
+}
 
 /** Explicit --as selection bypasses the context assignment; implicit selection never changes origin. */
 export function assignedAgent(target: AgentTarget, serverUrl: string, storage: FileAgentStorage, allowMissing = false) {

@@ -1,7 +1,7 @@
 import { define } from "gunshi";
 import { z } from "zod";
 import { defineGroup } from "@/commands/group";
-import { localDeliveryRequest, nativeDeliveryStatus, manualDeliveryRequested } from "@/lib/delivery/client";
+import { localDeliveryRequest, nativeDeliveryStatus } from "@/lib/delivery/client";
 import { configureDelivery } from "@/lib/delivery/preferences";
 
 export { localDeliveryRequest } from "@/lib/delivery/client";
@@ -44,7 +44,7 @@ const status = define({
 	run: async ({ values }) => {
 		const payload = { chat: values.chat, offset: values.offset };
 
-		if (manualDeliveryRequested()) {
+		if (process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
 			const { meta, ...data } = z
 				.object({
 					meta: z

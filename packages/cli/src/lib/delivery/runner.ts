@@ -261,7 +261,7 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 
 		const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 		const config = process.env.YELLO_CONFIG_DIR ? ` YELLO_CONFIG_DIR=${quote(process.env.YELLO_CONFIG_DIR)}` : "";
-		const prefix = `YELLO_DELIVERY_MODE=manual YELLO_DELIVERY_SOCKET=${quote(socket)} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
+		const prefix = `YELLO_DELIVERY_SOCKET=${quote(socket)} YELLO_DELIVERY_TOKEN=${token} YELLO_SERVER_URL=${quote(runtime.serverUrl)}${config} ${currentCliCommand()} --as ${quote(runtime.agent.handle)} delivery`;
 		coordinator = await initializeCoordinator({
 			chatId: options.chat,
 			contextKey: `${options.via}:${options.context}`,

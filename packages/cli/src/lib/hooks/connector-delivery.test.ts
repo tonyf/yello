@@ -569,9 +569,8 @@ test("generated short native command routes through the configured session", asy
 			CODEX_THREAD_ID: f.record.contextKey.slice(6),
 			CLAUDE_CODE_SESSION_ID: "",
 			YELLO_AGENT_SESSION: "",
-			YELLO_DELIVERY_MODE: "",
-			YELLO_DELIVERY_SOCKET: "/missing-stale.sock",
-			YELLO_DELIVERY_TOKEN: "stale",
+			YELLO_DELIVERY_SOCKET: "",
+			YELLO_DELIVERY_TOKEN: "",
 		},
 		stdout: "pipe",
 		stderr: "pipe",
@@ -928,7 +927,6 @@ test("manual status sends only coordinator fields for every output mode", async 
 				{
 					env: {
 						...process.env,
-						YELLO_DELIVERY_MODE: "manual",
 						YELLO_DELIVERY_SOCKET: socket,
 						YELLO_DELIVERY_TOKEN: "test",
 						YELLO_SENTRY_DSN: "",

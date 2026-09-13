@@ -37,26 +37,6 @@ export async function nativeDeliveryStatus(payload: { chat?: string; offset: num
 	return { data, meta: { serverUrl, agentId: runtime.agent.id, handle: runtime.agent.handle } };
 }
 
-/** Native sessions ignore inherited manual credentials unless explicitly selected. */
-export function manualDeliverySelected() {
-	if (process.env.YELLO_DELIVERY_MODE === "manual") return true;
-
-	if (standaloneSession()) return true;
-
-	return !process.env.CODEX_THREAD_ID && !process.env.CLAUDE_CODE_SESSION_ID;
-}
-
-export function manualDeliveryRequested() {
-	return (
-		manualDeliverySelected() &&
-		Boolean(
-			process.env.YELLO_DELIVERY_MODE === "manual" ||
-			process.env.YELLO_DELIVERY_SOCKET ||
-			process.env.YELLO_DELIVERY_TOKEN,
-		)
-	);
-}
-
 export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: LocalRuntime) {
 	runtime?.assertCurrent();
 
@@ -69,7 +49,7 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 
 	let scope: Partial<ReturnType<typeof nativeEndpoint>["scope"]> = {};
 
-	if (manualDeliveryRequested()) {
+	if (legacySocket || legacyToken) {
 		if (!legacySocket || !legacyToken)
 			throw new CliError(
 				"The manual coordinator socket and token are both required.",

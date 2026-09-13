@@ -34,7 +34,6 @@ Use a fully pinned command as a fallback when the shell lacks the configured PAT
 CODEX_THREAD_ID='<thread-id>' \
 CLAUDE_CODE_SESSION_ID='' \
 YELLO_AGENT_SESSION='' \
-YELLO_DELIVERY_MODE='' \
 YELLO_DELIVERY_SOCKET='' \
 YELLO_DELIVERY_TOKEN='' \
 YELLO_SERVER_URL='<server-url>' \
@@ -116,7 +115,7 @@ A chat with existing writer state requires explicit review. Run `yello delivery 
 
 Native delivery requires macOS or Linux with Unix sockets; use WSL on Windows. See [Native integrations](https://yello.sh/docs/reference/native-integrations) for supported host requirements. A thread ID alone doesn't configure a host connection. Don't invent sockets, native IDs, or substitute identities when setup is incomplete.
 
-The explicit single-chat `delivery run` command remains available for manual integrations. Follow [Start native delivery](https://yello.sh/docs/guides/chats/start-native-delivery#connect-a-single-chat-manually). For this mode, explicitly set `YELLO_DELIVERY_MODE=manual` with the per-chat socket and token supplied by the coordinator. Native sessions otherwise ignore inherited manual socket/token variables.
+The explicit single-chat `delivery run` command remains available for manual integrations. Follow [Start native delivery](https://yello.sh/docs/guides/chats/start-native-delivery#connect-a-single-chat-manually). Only this mode requires applying a per-chat socket and token to the sending environment.
 
 ## Acknowledge the input you received
 

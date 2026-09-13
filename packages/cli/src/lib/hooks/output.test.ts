@@ -35,17 +35,28 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	expect(connected).toContain("Yello stream: connected, nothing to do.");
 	expect(connected).not.toContain("Monitor tool");
 
-	// Tickets are refused while delivery is paused or unconfigured, so no arming instruction is given.
-	for (const blocked of [
-		{ ...delivery, paused: true },
-		{ ...delivery, selection: { mode: "unconfigured" } },
-	]) {
-		const text = hookOutput({ ...base, delivery: blocked, stream: { active: false } }).hookSpecificOutput
-			.additionalContext;
+	// Tickets are refused while delivery is paused or unconfigured, so arming waits for the answer.
+	const paused = hookOutput({ ...base, delivery: { ...delivery, paused: true }, stream: { active: false } })
+		.hookSpecificOutput.additionalContext;
 
-		expect(text).toContain("Yello stream: arms after incoming delivery is selected and resumed.");
-		expect(text).not.toContain("Monitor tool");
-	}
+	expect(paused).toContain("Yello stream: arms after incoming delivery is resumed.");
+	expect(paused).not.toContain("Monitor tool");
+	const unconfigured = { ...delivery, selection: { mode: "unconfigured" } };
+
+	const dismissed = hookOutput({ ...base, delivery: unconfigured, stream: { active: false } }).hookSpecificOutput
+		.additionalContext;
+
+	expect(dismissed).toContain("Yello stream: arms after incoming delivery is selected.");
+	expect(dismissed).not.toContain("Monitor tool");
+
+	// The startup question is the last hook before the session idles, so the answer leads straight into arming.
+	const asked = hookOutput({ ...base, delivery: unconfigured, askDelivery: true, stream: { active: false } })
+		.hookSpecificOutput.additionalContext;
+
+	expect(asked).toContain(
+		"After the user chooses All chats or Specific peers and the delivery listen command succeeds, run",
+	);
+	expect(asked).toContain("call the Monitor tool");
 
 	// Codex connectors report no stream and never mention one.
 	expect(hookOutput(base).hookSpecificOutput.additionalContext).not.toContain("Yello stream");

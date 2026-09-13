@@ -308,9 +308,12 @@ export class DeliveryCoordinator {
 	}
 	/** A replaced native destination has not seen the pending batch; present it again without the backoff. */
 	renewPresentation() {
-		if (!this.batch) return;
-		this.batch.attempts = 0;
-		this.batch.lastAttempt = null;
+		// Queued behind any presentation in flight, so a rejected tick restores its own counters first.
+		return this.serial(async () => {
+			if (!this.batch) return;
+			this.batch.attempts = 0;
+			this.batch.lastAttempt = null;
+		});
 	}
 	read(batch: string, handle: string) {
 		this.assertCurrent();

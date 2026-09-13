@@ -50,7 +50,7 @@ export class DeliveryStream {
 	private client?: Client;
 	private readonly tickets = new Map<string, number>();
 	private readonly listeners = new Set<() => void>();
-	private readonly batchFrames: number[] = [];
+	private readonly frames: number[] = [];
 	private nextDigestAt = 0;
 	constructor(
 		private readonly context: () => StreamContext,
@@ -106,7 +106,7 @@ export class DeliveryStream {
 		for (const changed of this.listeners) changed();
 	}
 
-	/** Single use, ten minutes, bound to this connector generation. The agent mints and connects in one turn. */
+	/** Single use, ten minutes, and gone whenever the connector's authority rotates. The agent mints and connects in one turn. */
 	ticket() {
 		if (!this.server) throw new CliError("The Yello stream is not listening.", "stream_unavailable");
 		const now = this.now();
@@ -172,10 +172,20 @@ export class DeliveryStream {
 
 	/** A session change invalidates tickets minted for the previous conversation and its frame budget. */
 	reset() {
-		this.tickets.clear();
-		this.batchFrames.length = 0;
-		this.nextDigestAt = 0;
+		this.forget();
 		this.disconnect(4003, "session_changed");
+	}
+
+	/** An identity switch or revoked binding must not keep feeding a socket armed under the old authority. */
+	revoke() {
+		this.forget();
+		this.disconnect(4005, "identity_changed");
+	}
+
+	private forget() {
+		this.tickets.clear();
+		this.frames.length = 0;
+		this.nextDigestAt = 0;
 	}
 
 	async submit(presentation: NativePresentation, options: NativeCallOptions = {}): Promise<PresentationResult> {
@@ -194,12 +204,12 @@ export class DeliveryStream {
 		// Probes verify the destination accepts input; an attached socket already proves that.
 		if (presentation.kind === "probe") return { kind: "success" };
 
-		if (presentation.kind === "message" && !this.admit()) {
+		// Notices share the budget: a burst of chats needing review must not trip the host's suppression.
+		if (!this.admit())
 			return {
 				kind: "rejected",
 				failure: new DeliveryFailure("The Yello stream frame budget is exhausted.", "stream_busy", "retry"),
 			};
-		}
 
 		await options.beforeWrite?.();
 		options.signal?.throwIfAborted();
@@ -211,21 +221,24 @@ export class DeliveryStream {
 			};
 		const frame = presentation.kind === "message" ? this.batchFrame(presentation) : this.noticeFrame(presentation);
 
-		// Bun reports a dropped frame as zero bytes; queued backpressure still counts as a write in flight.
-		if (client.socket.send(frame) === 0) return { kind: "uncertain" };
-
-		if (presentation.kind === "message") this.batchFrames.push(this.now());
+		// Bun reports a dropped frame as zero bytes, so nothing reached the socket and the caller may retry.
+		if (client.socket.send(frame) === 0)
+			return {
+				kind: "rejected",
+				failure: new DeliveryFailure("The Yello stream dropped the frame.", "delivery_disconnected", "retry"),
+			};
+		this.frames.push(this.now());
 
 		return { kind: "success" };
 	}
 
-	/** Beyond the cap, hold batches and send one digest per minute until the backlog drains. */
+	/** Beyond the cap, hold batches and notices and send one digest per minute until the backlog drains. */
 	private admit() {
 		const now = this.now();
 
-		while (this.batchFrames.length && (this.batchFrames[0] ?? now) <= now - BATCH_WINDOW_MS) this.batchFrames.shift();
+		while (this.frames.length && (this.frames[0] ?? now) <= now - BATCH_WINDOW_MS) this.frames.shift();
 
-		if (this.batchFrames.length < BATCH_FRAMES_PER_WINDOW) return true;
+		if (this.frames.length < BATCH_FRAMES_PER_WINDOW) return true;
 
 		if (now >= this.nextDigestAt) {
 			this.nextDigestAt = now + BATCH_WINDOW_MS;

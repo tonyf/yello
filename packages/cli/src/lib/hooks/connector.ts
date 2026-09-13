@@ -146,7 +146,11 @@ class NativeConnector {
 			owned: () =>
 				!this.registered || readRegistration(this.options.registration).generation === this.registration.generation,
 			observe: () => this.binding.observe(),
-			invalidate: (error) => this.delivery.invalidate(error),
+			invalidate: (error) => {
+				this.delivery.invalidate(error);
+				// A socket armed under the previous identity must not receive the next identity's batches.
+				this.stream?.revoke();
+			},
 			clear: () => this.binding.clear(),
 			rotate: () => {
 				if (this.registered) updateRegistration(this.options.registration, this.registration, rotatedAuthority());

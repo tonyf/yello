@@ -143,7 +143,21 @@ export class SessionDeliveryManager {
 	nativeReplaced() {
 		if (this.lifetime.signal.aborted) return;
 
-		for (const child of this.children.values()) child.coordinator?.renewPresentation();
+		for (const child of this.children.values()) {
+			const coordinator = child.coordinator;
+
+			if (!coordinator) continue;
+			void coordinator
+				.renewPresentation()
+				.then(() => {
+					if (this.lifetime.signal.aborted || this.children.get(child.id) !== child) return;
+					this.presentationRetry.delete(child);
+					this.changed(child, true);
+					this.wake.wake();
+				})
+				.catch(() => {});
+		}
+
 		this.nativeChanged();
 	}
 

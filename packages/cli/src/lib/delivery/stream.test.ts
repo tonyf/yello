@@ -233,6 +233,10 @@ test("beyond six batch frames a minute the stream holds batches and sends one di
 	expect(await client.next()).toBe("YELLO digest batches=7\nrun: yello delivery status");
 	clock.now += 5000;
 	expect(await stream.submit(batch({ batchId: "held" }))).toMatchObject({ kind: "rejected" });
+	// Notices share the budget so a burst of chats needing review cannot flood the host either.
+	expect(
+		await stream.submit({ kind: "notice", content: "review", noticeId: "n", contextKey: "claude:one" }),
+	).toMatchObject({ kind: "rejected", failure: { code: "stream_busy" } });
 	expect(client.frames).toHaveLength(0);
 
 	clock.now += 60_000;
@@ -258,6 +262,14 @@ test("selection pauses, session changes, and shutdown close the socket with docu
 	// Tickets minted before the session change are gone with it.
 	const stale = await connect(ticket.url, ticket.protocols);
 	expect(await stale.closed).toEqual({ code: 4001, reason: "ticket_invalid" });
+
+	// An identity switch revokes the socket and every ticket minted under the previous authority.
+	const previous = stream.ticket();
+	const switched = await connect(stream.ticket().url, stream.ticket().protocols);
+	await switched.next();
+	stream.revoke();
+	expect(await switched.closed).toEqual({ code: 4005, reason: "identity_changed" });
+	expect(await (await connect(previous.url, previous.protocols)).closed).toMatchObject({ code: 4001 });
 
 	const last = await connect(stream.ticket().url, stream.ticket().protocols);
 	await last.next();

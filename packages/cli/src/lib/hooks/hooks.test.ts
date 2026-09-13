@@ -15,6 +15,7 @@ import { parseHookInput } from "./input";
 import { claimNativeContext } from "./native-owner";
 import { claudeRegistrationPath, codexRegistrationPath } from "./native-paths";
 import { closeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
+import { inspectStartupStatus } from "./startup-status";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 
@@ -214,6 +215,50 @@ test("manual selection and credential replacement win over delayed startup selec
 	expect(() => inspectStartup(storage, other.contextKey, "https://other.example")).toThrow("original Yello server");
 });
 
+test.each(["reserved", "provisioned", "selected"] as const)(
+	"startup diagnostics follow manual selection changes after %s startup",
+	async (phase) => {
+		for (const action of ["use", "unuse"]) {
+			const storage = new FileAgentStorage(join(fixture(), "state.json"));
+			const initial = startup("codex:one");
+
+			const record =
+				phase === "selected"
+					? await selected(storage, initial)
+					: phase === "provisioned"
+						? await provision(storage, initial)
+						: storage.reserveStartup(initial, { name: "Hook", username: "hook", phase: "ready", identities: [] });
+
+			storage.setStartupFailure(record, { code: "http_503", status: 503 });
+			const saved = storage.getStartup(record.contextKey);
+			const diagnostic = inspectStartupStatus(storage, record.contextKey);
+			expect(diagnostic).toMatchObject({
+				attemptId: record.attemptId,
+				phase,
+				failure: { code: "http_503", status: 503 },
+			});
+
+			const revision = storage.getAssignment(record.contextKey)?.revision ?? null;
+
+			if (phase === "selected" && record.identity) {
+				storage.assignSession(record.contextKey, revision, record.identity);
+				expect(inspectStartupStatus(storage, record.contextKey)).toEqual(diagnostic);
+			}
+
+			if (action === "use") {
+				const other = await provision(storage, startup("codex:two"));
+
+				if (!other.identity) throw new Error("missing replacement identity");
+				storage.assignSession(record.contextKey, revision, other.identity);
+			} else storage.clearAssignment(record.contextKey, revision);
+
+			expect(inspectStartup(storage, record.contextKey, record.serverUrl)).toEqual({ skipped: true });
+			expect(inspectStartupStatus(storage, record.contextKey)).toBeNull();
+			expect(storage.getStartup(record.contextKey)).toEqual(saved);
+		}
+	},
+);
+
 test.each([false, true])(
 	"Claude MCP initialization and hook binding commute (initialize first: %s)",
 	async (initializeFirst) => {
@@ -294,15 +339,16 @@ test("Codex connection accepts a busy thread, remains live, and never submits in
 	]);
 });
 
-test("legacy binding on another server prevents native startup without migrating or replacing it", () => {
+test("unselected direct bindings do not suppress native startup", () => {
 	const storage = new FileAgentStorage(join(fixture(), "state.json"));
-	storage.setSession("codex:one", "legacy-runtime", "https://old.example");
+	storage.setSession("codex:one", "unused-runtime", "https://old.example");
 	const before = readFileSync(storage.file, "utf8");
-	expect(inspectStartup(storage, "codex:one", "https://test.example")).toEqual({ skipped: true });
+	expect(inspectStartup(storage, "codex:one", "https://test.example")).toEqual({ skipped: false, record: null });
 	expect(readFileSync(storage.file, "utf8")).toBe(before);
-	expect(() =>
-		storage.reserveStartup(startup("codex:one"), { name: "Hook", username: "hook", phase: "ready", identities: [] }),
-	).toThrow("independent identity");
+	const record = startup("codex:one");
+	expect(storage.reserveStartup(record, { name: "Hook", username: "hook", phase: "ready", identities: [] })).toEqual(
+		record,
+	);
 });
 
 test.each([false, true])(

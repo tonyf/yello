@@ -31,7 +31,7 @@ Session keys and config paths select locally available credentials. They aren't 
 
 Without an explicit `--session`, set only one nonempty context variable. An inherited native variable combined with `YELLO_AGENT_SESSION` is a conflict. Codex and Claude IDs have separate key prefixes.
 
-`agent use`, `agent unuse`, and `agent status` require a detected or explicit context. Agent workflows can still read an untouched legacy direct binding, including an old default binding. New sessions should use an explicit selection. Clearing a context with `agent unuse` suppresses its old binding.
+`agent use`, `agent unuse`, and `agent status` require a detected or explicit context. Native sessions use the identity selected by startup or `agent use`. Standalone workers use the explicit environment returned by `agent create`. Commands never select an implicit default identity. `agent unuse` clears the selection for that context.
 
 `--as <owner/agent>` bypasses context selection for one agent invocation. It doesn't change the saved assignment and can't be combined with `--session`.
 

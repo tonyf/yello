@@ -69,6 +69,7 @@ export type ProvisioningAttempt = {
 };
 
 export type StartupRecord = {
+	failure?: { code: string; status?: number };
 	directory?: DirectorySharing;
 	sharingQuestionOffered?: boolean;
 	version: 1;
@@ -121,21 +122,10 @@ function agentStateFile(): string {
 	return join(configDir(), "agent-auth-v2", "state.json");
 }
 
-export function hasLegacyCredentials(): boolean {
-	return existsSync(join(configDir(), "agent-auth")) || existsSync(join(configDir(), "session.json"));
-}
-
 export function resolveSessionKey(explicit?: string) {
-	try {
-		const context = resolveSessionContext(explicit);
+	const context = resolveSessionContext(explicit);
 
-		return { key: context.key, source: context.harness === "standalone" ? context.source : context.harness };
-	} catch (error) {
-		// Preserve the existing unassigned provisioning workflow, never an implicit agent-use assignment.
-		if (error instanceof CliError && error.code === "session_context_required")
-			return { key: "default", source: "default" };
-		throw error;
-	}
+	return { key: context.key, source: context.harness === "standalone" ? context.source : context.harness };
 }
 
 function assertContextNotReserved(provisioning: Record<string, ProvisioningAttempt>, contextKey: string) {
@@ -400,10 +390,6 @@ export class FileAgentStorage implements Storage {
 		return Object.values(this.read().providers);
 	}
 
-	hasContextBinding(contextKey: string): boolean {
-		return hasContextBinding(this.read().sessions, contextKey);
-	}
-
 	getNativeAttachment(contextKey: string): NativeAttachment | null {
 		const record = this.read().nativeAttachments[contextKey];
 
@@ -531,7 +517,6 @@ export class FileAgentStorage implements Storage {
 			}
 
 			assertAssignmentCurrent(state, { key: record.contextKey, revision: record.expectedRevision });
-			assertNoContextBinding(state.sessions, record.contextKey);
 
 			return {
 				...state,
@@ -548,6 +533,20 @@ export class FileAgentStorage implements Storage {
 
 	getAssignment(contextKey: string): SessionAssignment | null {
 		return this.read().assignments[contextKey] ?? null;
+	}
+
+	setStartupFailure(record: StartupRecord, failure: StartupRecord["failure"]): void {
+		this.update((state) => {
+			const current = state.startups[record.contextKey];
+
+			if (!current || current.attemptId !== record.attemptId) return state;
+			assertAssignmentCurrent(state, {
+				key: record.contextKey,
+				revision: current.assignmentRevision ?? current.expectedRevision,
+			});
+
+			return { ...state, startups: { ...state.startups, [record.contextKey]: { ...current, failure } } };
+		});
 	}
 
 	clearAssignment(contextKey: string, expectedRevision: string | null): SessionAssignment {
@@ -626,7 +625,6 @@ export class FileAgentStorage implements Storage {
 			const startups = { ...state.startups };
 
 			if (startupAttempt) {
-				assertNoContextBinding(state.sessions, contextKey);
 				const record = startups[contextKey];
 
 				if (!record || record.attemptId !== startupAttempt)
@@ -664,44 +662,10 @@ export class FileAgentStorage implements Storage {
 			);
 	}
 
-	/** Inspect an early-v2 binding without filtering its origin or migrating it. */
-	getLegacySession(sessionKey: string): SessionBinding | null {
-		return this.read().sessions[sessionKey] ?? null;
-	}
-
 	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		const sessions = this.read().sessions;
-		const binding = sessions[storageKey];
+		const binding = this.read().sessions[sessionBindingKey(sessionKey, serverUrl)];
 
-		if (binding?.serverUrl === serverUrl) return binding;
-
-		// Early v2 stores keyed only by the harness session. Migrate a matching
-		// entry under the update lock without overwriting a concurrent winner.
-		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
-
-		if (this.options.readOnly) return sessions[sessionKey] ?? null;
-		let migrated: SessionBinding | null = null;
-		this.update((state) => {
-			const current = state.sessions[storageKey];
-
-			if (current?.serverUrl === serverUrl) {
-				migrated = current;
-
-				return state;
-			}
-
-			const legacy = state.sessions[sessionKey];
-
-			if (legacy?.serverUrl !== serverUrl) return state;
-			const next = { ...state.sessions, [storageKey]: legacy };
-			delete next[sessionKey];
-			migrated = legacy;
-
-			return { ...state, sessions: next };
-		});
-
-		return migrated;
+		return binding?.serverUrl === serverUrl ? binding : null;
 	}
 
 	setSession(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
@@ -709,7 +673,6 @@ export class FileAgentStorage implements Storage {
 		this.update((state) => {
 			const sessions = { ...state.sessions };
 
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			sessions[storageKey] = {
 				agentId,
 				serverUrl,
@@ -730,9 +693,15 @@ export class FileAgentStorage implements Storage {
 	}
 
 	getBinding(target: AgentTarget, serverUrl: string): SessionBinding | null {
-		return target.kind === "named-agent"
-			? this.getIdentity(target.selected.handle, serverUrl)
-			: this.getSession(target.key, serverUrl);
+		if (target.kind === "named-agent") return this.getIdentity(target.selected.handle, serverUrl);
+
+		// agent create returns an explicit worker context. Native sessions use assignments.
+		if (!target.key.startsWith("explicit:")) return null;
+
+		const attempt = this.getProvisioning(target.key, serverUrl);
+		const binding = this.getSession(target.key, serverUrl);
+
+		return attempt?.phase === "complete" && binding?.agentId === attempt.agentId ? binding : null;
 	}
 
 	/** Do not erase a replacement saved while a network operation was in flight. */
@@ -786,7 +755,7 @@ export class FileAgentStorage implements Storage {
 				...identity,
 				agentId: expected.agentId,
 				serverUrl,
-				assignmentRevision: assignmentRevision(indexed) ?? assignmentRevision(current),
+				assignmentRevision: indexed?.assignmentRevision ?? current?.assignmentRevision,
 				updatedAt: new Date().toISOString(),
 			};
 			const assignments = renamedAssignments(state.assignments, serverUrl, expected.agentId, identity);
@@ -911,7 +880,6 @@ export class FileAgentStorage implements Storage {
 				};
 			}
 
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
 			const provisioning = { ...state.provisioning };
 			const attempt = provisioning[storageKey];
 
@@ -947,8 +915,6 @@ export class FileAgentStorage implements Storage {
 			const sessions = { ...state.sessions };
 			delete sessions[storageKey];
 
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-
 			return { ...state, sessions };
 		});
 	}
@@ -967,7 +933,7 @@ export class FileAgentStorage implements Storage {
 
 			if (!this.options.readOnly) chmodSync(this.file, 0o600);
 			// SAFETY: This private store is serialized from AgentState by writeStateFile.
-			// The owner/file checks above and version gate below select that format; normalizeState fills legacy omissions.
+			// The owner/file checks above and version gate below select that format.
 			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
 
 			if (parsed.version !== 2) throw new Error("unsupported version");
@@ -1012,12 +978,8 @@ function normalizeState(parsed: Partial<AgentState>): AgentState {
 	};
 }
 
-function assignmentRevision(binding: SessionBinding | null | undefined): string | undefined {
-	return binding?.assignmentRevision ?? binding?.updatedAt;
-}
-
 function sameAssignment(a: SessionBinding | null | undefined, b: SessionBinding | null | undefined): boolean {
-	return a?.agentId === b?.agentId && assignmentRevision(a) === assignmentRevision(b);
+	return a?.agentId === b?.agentId && a?.assignmentRevision === b?.assignmentRevision;
 }
 
 function assertAssignmentCurrent(
@@ -1068,20 +1030,6 @@ function provisionedStartups(
 				: record,
 		]),
 	);
-}
-
-function hasContextBinding(sessions: AgentState["sessions"], contextKey: string) {
-	return Object.keys(sessions).some(
-		(key) =>
-			key === contextKey ||
-			(key.startsWith("server-session:") &&
-				z.tuple([z.string(), z.string()]).parse(JSON.parse(key.slice("server-session:".length)))[1] === contextKey),
-	);
-}
-
-function assertNoContextBinding(sessions: AgentState["sessions"], contextKey: string) {
-	if (hasContextBinding(sessions, contextKey))
-		throw new CliError("An independent identity is already bound to this thread.", "startup_selection_exists");
 }
 
 function preferenceForUpdate(

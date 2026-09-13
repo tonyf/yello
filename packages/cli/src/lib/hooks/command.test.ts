@@ -349,6 +349,7 @@ test("uncertain registration is never repeated and server error content stays ou
 		expect(result.exitCode).toBe(0);
 		expect(result.stderr).toBe("");
 		expect(state(result.stdout)).toContain("needs_action");
+		expect(state(result.stdout)).toContain("Startup failure: registration_outcome_unknown");
 		expect(result.stdout).not.toContain("SECRET-MUST-NOT-REACH-HOOK");
 	}
 
@@ -356,6 +357,70 @@ test("uncertain registration is never repeated and server error content stays ou
 	const record = f.storage.getStartup("codex:one");
 	expect(f.storage.getProvisioning(`explicit:${record?.attemptId}`, f.api.origin)?.phase).toBe("registering");
 	expect(f.storage.getAssignment("codex:one")).toBeNull();
+	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	const requests = f.api.requests.length;
+	const status = await f.run({ args: ["agent", "status", "--no-pretty"], env });
+	expect(JSON.parse(status.stdout).data).toMatchObject({
+		state: "unassigned",
+		startup: {
+			attemptId: record?.attemptId,
+			phase: "reserved",
+			provisioningPhase: "registering",
+			failure: { code: "registration_outcome_unknown" },
+		},
+	});
+	const delivery = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+	expect(JSON.parse(delivery.stderr).error).toMatchObject({
+		code: "session_unassigned",
+		details: { startup: { attemptId: record?.attemptId, failure: { code: "registration_outcome_unknown" } } },
+	});
+	expect(f.api.requests.length).toBe(requests);
+});
+
+test("native startup ignores obsolete bindings and credential files, then reuses its selection", async () => {
+	const sessionId = `current-${crypto.randomUUID()}`;
+	const f = fixture(sessionId);
+	const contextKey = `codex:${sessionId}`;
+	f.storage.setSession(contextKey, "unused-runtime", f.api.origin);
+	f.storage.setSession(contextKey, "unused-other-runtime", "https://other.example");
+	mkdirSync(join(f.directory, "agent-auth"));
+	writeFileSync(join(f.directory, "session.json"), "{}");
+	const env = { CODEX_THREAD_ID: sessionId, CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	const before = await f.run({ args: ["agent", "status", "--no-pretty"], env });
+	expect(JSON.parse(before.stdout).data).toMatchObject({ state: "unassigned", startup: null, provisioning: null });
+	const whoami = await f.run({ args: ["agent", "whoami", "--no-pretty"], env });
+	expect(JSON.parse(whoami.stderr).error.code).toBe("session_unassigned");
+	expect(whoami.stderr).not.toContain("legacy");
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	const assignment = f.storage.getAssignment(contextKey);
+	expect(assignment).not.toBeNull();
+	expect(state((await f.run()).stdout)).toContain("Yello: ready.");
+	expect(f.storage.getAssignment(contextKey)).toEqual(assignment);
+	expect(f.api.state.registrations).toBe(1);
+});
+
+test("delivery distinguishes a selected identity without a connector from an identity mismatch", async () => {
+	const sessionId = `unattached-${crypto.randomUUID()}`;
+	const f = fixture(sessionId);
+	f.native.close();
+	expect(state((await f.run()).stdout)).toContain("Startup failure: codex_daemon_required");
+	const env = { CODEX_THREAD_ID: sessionId, CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	const status = await f.run({ args: ["agent", "status", "--no-pretty"], env });
+	expect(JSON.parse(status.stdout).data).toMatchObject({
+		state: "selected",
+		startup: { phase: "selected", failure: { code: "codex_daemon_required" } },
+	});
+	const delivery = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+	expect(JSON.parse(delivery.stderr).error.code).toBe("native_attachment_required");
+	const handle = f.storage.getAssignment(`codex:${sessionId}`)!.handle;
+
+	const unassigned = await f.run({
+		args: ["--as", handle, "delivery", "status", "--no-pretty"],
+		env: { ...env, CODEX_THREAD_ID: `other-${sessionId}` },
+	});
+
+	expect(JSON.parse(unassigned.stderr).error.code).toBe("session_unassigned");
+	expect(f.api.state.registrations).toBe(1);
 });
 
 test("failed bootstrap resumes the exact runtime and verifies the already committed profile", async () => {
@@ -363,9 +428,11 @@ test("failed bootstrap resumes the exact runtime and verifies the already commit
 	f.api.state.failBootstrap = true;
 	expect(state((await f.run()).stdout)).toContain("needs_action");
 	const attemptId = f.storage.getStartup("codex:one")?.attemptId;
+	expect(f.storage.getStartup("codex:one")?.failure).toEqual({ code: "http_503", status: 503 });
 	f.api.state.failBootstrap = false;
 	expect(state((await f.run()).stdout)).toContain("ready");
 	expect(f.storage.getStartup("codex:one")?.attemptId).toBe(attemptId);
+	expect(f.storage.getStartup("codex:one")?.failure).toBeUndefined();
 	expect(f.api.state.registrations).toBe(1);
 	const before = f.storage.getAssignment("codex:one")?.revision;
 	expect(state((await f.run()).stdout)).toContain("ready");

@@ -10,6 +10,7 @@ import { inspectStartup, startIdentity, startupLease, verifyStartupIdentity } fr
 import type { HookHost } from "./input";
 import { type StartupResult, startupFailure } from "./output";
 import { closeRegistration } from "./registration";
+import { inspectStartupStatus } from "./startup-status";
 
 export { hookOutput } from "./output";
 
@@ -22,12 +23,12 @@ export async function sessionStartup(
 ): Promise<StartupResult> {
 	let release: (() => void) | undefined;
 	let record: StartupRecord | null = null;
-	let verified = false;
+	let verified: StartupRecord | null = null;
+	const storage = new FileAgentStorage();
 
 	try {
 		assertNativeDeliveryPlatform();
 		const serverUrl = getServerUrl();
-		const storage = new FileAgentStorage();
 		release = await startupLease(context.key, signal);
 		const inspected = inspectStartup(storage, context.key, serverUrl);
 
@@ -39,7 +40,7 @@ export async function sessionStartup(
 		// The identity is durable before any host connection is attempted, so a missing
 		// channel or daemon leaves a verified identity behind instead of a repeated provisioning.
 		record = await startIdentity(storage, context, serverUrl, record, cwd);
-		verified = true;
+		verified = record;
 		const connection = await connectionFor(context, via, serverUrl, nativeSocket, signal);
 		let bound = false;
 
@@ -60,6 +61,8 @@ export async function sessionStartup(
 			);
 
 			result.delivery.revision = preference?.revision ?? result.delivery.revision;
+
+			if (record.failure) storage.setStartupFailure(record, undefined);
 			bound = true;
 
 			return {
@@ -75,10 +78,35 @@ export async function sessionStartup(
 			if (connection.owned && !bound) await closeRegistration(connection.registration).catch(() => {});
 		}
 	} catch (error) {
-		return startupFailure(error, signal, verified ? record : null);
+		const result = startupFailure(error, signal, verified);
+
+		return saveStartupFailure(storage, context.key, result, signal, Boolean(release));
 	} finally {
 		release?.();
 	}
+}
+
+function saveStartupFailure(
+	storage: FileAgentStorage,
+	contextKey: string,
+	result: StartupResult,
+	signal: AbortSignal,
+	leased: boolean,
+) {
+	if (!leased || result.state !== "needs_action") return result;
+
+	try {
+		const saved = storage.getStartup(contextKey);
+
+		if (inspectStartupStatus(storage, contextKey)?.failure?.code === "registration_outcome_unknown")
+			result = startupFailure(new CliError("", "registration_outcome_unknown"), signal, null);
+
+		if (saved) storage.setStartupFailure(saved, result.failure);
+	} catch {
+		// A broken store or concurrent selection must not hide the original startup failure.
+	}
+
+	return result;
 }
 
 async function attachExistingSelection(

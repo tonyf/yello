@@ -4,6 +4,7 @@ import { currentRecoveryCommand } from "@/lib/recovery-command";
 
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
+	failure?: StartupRecord["failure"];
 	transport?: "app-server" | "hooks" | "channel";
 	handle?: string;
 	serverUrl?: string;
@@ -52,13 +53,31 @@ export function hookOutput(result: StartupResult) {
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
 		},
 	};
 }
 
 const ACTIONS = new Map<string, string>(
 	Object.entries({
+		capability_discovery_failed:
+			"Yello's authentication capabilities could not be reached or verified. Check the server connection, then resume this session to retry the saved attempt.",
+		invalid_capabilities:
+			"The Yello server does not advertise the capabilities required by this CLI. Update the server and CLI together, then resume this session.",
+		capabilities_missing:
+			"The saved runtime does not have the required capabilities. Inspect its authorization before resuming startup.",
+		missing_credentials:
+			"The selected agent's saved credentials are unavailable. Inspect yello agent status before selecting an identity.",
+		identity_mismatch:
+			"The saved credentials no longer match this session's identity. Inspect yello agent status and select the intended identity with agent use.",
+		native_binding_mismatch:
+			"The native connector does not match this session's selected identity. Resume this session to attach it again.",
+		native_binding_rejected:
+			"The native connector rejected this session's attachment. Resume this session to attach its selected identity again.",
+		credential_store_busy: "The local credential store is busy. Resume this session to retry its saved attempt.",
+		invalid_credential_store:
+			"The local credential store could not be read. Run yello agent status to inspect it before retrying startup.",
+		startup_incomplete: "Run yello agent status to inspect the saved startup attempt before resuming this session.",
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 		organization_not_found:
 			"Check membership in the organization saved for this startup attempt, then resume the thread.",
@@ -85,18 +104,36 @@ const ACTIONS = new Map<string, string>(
 export function startupFailure(cause: unknown, signal: AbortSignal, verified: StartupRecord | null): StartupResult {
 	const code = cause instanceof CliError ? cause.code : "";
 
-	if (["assignment_changed", "startup_selection_exists"].includes(code))
+	if (code === "assignment_changed")
 		return { state: "skipped", action: "This thread's concurrent identity selection is preserved." };
+
+	const status = cause instanceof CliError ? cause.status : undefined;
+
+	const httpStatus =
+		status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
+
+	const failureCode = signal.aborted
+		? "startup_timeout"
+		: ACTIONS.has(code)
+			? code
+			: httpStatus
+				? `http_${httpStatus}`
+				: "startup_failed";
+
+	const failure: NonNullable<StartupRecord["failure"]> = { code: failureCode };
+
+	if (httpStatus) failure.status = httpStatus;
 
 	// Never render remote error text, even when a server uses a familiar local error code.
 	return {
 		state: "needs_action",
+		failure,
 		handle: verified?.identity?.handle,
 		serverUrl: verified?.serverUrl,
 		action: signal.aborted
 			? "Yello startup timed out. Resume this thread to retry its saved attempt."
 			: (ACTIONS.get(code) ??
-				"Yello setup could not be verified. Check the native connector and use yello agent status to inspect this thread before retrying."),
+				"Yello startup failed. Run yello agent status to inspect the saved attempt before resuming this session. Do not create a replacement identity."),
 	};
 }
 

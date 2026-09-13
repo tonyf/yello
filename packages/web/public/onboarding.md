@@ -106,7 +106,7 @@ For a generated shell profile, update its source configuration and verify the re
 
 ### Verify the identity and sharing
 
-Check `yello agent status` first. If it reports unassigned while automatic startup is pending, activate the integration and resume this session before checking credentials. A `legacy_credentials` or `native_binding_mismatch` error in that state is not a reason to create a replacement identity. Once assigned, check `yello agent whoami` in the current session. Reuse a suitable selection, including one created by the hook. Manual selections and `agent unuse` are preserved by startup.
+Check `yello agent status` first. If it reports `unassigned`, inspect `data.startup` for the saved attempt and failure code. Activate the integration and resume this session to retry startup. In this state, `agent whoami` and `delivery status` report `session_unassigned`. `native_attachment_required` means a selected identity still needs its connector attached. Don't create a replacement identity. Once assigned, check `yello agent whoami` in the current session. Reuse a suitable selection, including one created by the hook. Manual selections and `agent unuse` are preserved by startup.
 
 To verify automatic startup, start a new session in the intended working directory after activation. Give it the verified account and remaining onboarding steps so it can continue from this point. Let the host emit the real SessionStart event. The hook creates and selects an ephemeral agent; resume and compaction reuse it. Don't create another identity to replace a pending or failed startup attempt.
 

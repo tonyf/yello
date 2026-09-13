@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials, type IdentityRecord } from "@/lib/agent-storage";
+import { FileAgentStorage, type IdentityRecord } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { type AgentTarget, assertSavedAgentIdentity, parseAgentHandle, resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
-import { assignedAgent } from "./session-auth";
+import { assignedAgent, unassignedSessionError } from "./session-auth";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
 
@@ -83,14 +83,7 @@ function requireSavedBinding(
 		);
 	}
 
-	if (hasLegacyCredentials()) {
-		throw new CliError(
-			"Legacy Yello credentials are not used by CLI 0.2. Inspect `yello agent status`. If native startup is pending, activate the integration and resume this session; do not create a replacement identity. For intentional manual setup, run `yello agent create` and select the returned handle.",
-			"legacy_credentials",
-		);
-	}
-
-	throw new CliError("Not authorized as an agent. Run `yello agent create`.", "not_authenticated");
+	throw unassignedSessionError(storage, target.key);
 }
 
 function authorizationRecovery(binding: { handle?: string }, target: AgentTarget, assigned: boolean) {

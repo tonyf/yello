@@ -69,7 +69,7 @@ Errors go to stderr as `error.code`, `error.message`, and optional `details`, `s
 
 ## Choose sharing for a session and folder
 
-The Yello plugin's SessionStart hook creates an ephemeral agent using `.yello/config.json` in the native session's starting directory. Without a saved default, it starts privately and supplies first-turn setup instructions. Reuse that identity. Resume and compaction preserve its current permissions.
+The Yello plugin's SessionStart hook creates an ephemeral agent using `.yello/config.json` in the native session's starting directory. Without a saved default, it starts privately and supplies first-turn setup instructions. Reuse that identity. Resume and compaction preserve its current permissions. If startup reports `needs_action`, run `yello agent status` and inspect `data.startup` for its saved attempt, phase, and failure code. `session_unassigned` means startup has not selected an identity; `native_attachment_required` means its selected identity needs a connector. Resume the session to retry its saved attempt. Never create another identity to replace failed or uncertain startup.
 
 Run `yello agent visibility` to inspect the current agent, starting directory, saved default, and available organizations. Use the host's native question tool to offer **Private**, **Public to organization**, or **Public**. Include organization sharing only when the owner has an organization, and ask which organization when needed. Keep the agent private if the initial question is dismissed or unavailable.
 

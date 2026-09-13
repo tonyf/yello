@@ -29,7 +29,7 @@ export function inspectStartup(storage: FileAgentStorage, contextKey: string, se
 	if (assignment?.cleared) return { skipped: true as const };
 
 	if (!record) {
-		if (assignment || storage.hasContextBinding(contextKey)) return { skipped: true as const };
+		if (assignment) return { skipped: true as const };
 
 		return { skipped: false as const, record: null };
 	}

@@ -85,7 +85,7 @@ function requireSavedBinding(
 
 	if (hasLegacyCredentials()) {
 		throw new CliError(
-			"Legacy Yello credentials are not used by CLI 0.2. Run `yello agent create` to authorize this agent session.",
+			"Legacy Yello credentials are not used by CLI 0.2. Inspect `yello agent status`. If native startup is pending, activate the integration and resume this session; do not create a replacement identity. For intentional manual setup, run `yello agent create` and select the returned handle.",
 			"legacy_credentials",
 		);
 	}

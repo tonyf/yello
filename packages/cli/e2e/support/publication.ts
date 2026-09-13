@@ -23,7 +23,7 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 		expect(new Date(grant.expires_at).getTime() - new Date(grant.created_at).getTime()).toBeLessThanOrEqual(601000);
 		expect(await api.unpublishSelf()).toMatchObject({ id: alice.id, visibility: "private" });
 		// Existing publication authority is reusable until its ten-minute grant expires.
-		const reused = await harness.alice.run(["agent", "publish"]);
+		const reused = await harness.alice.run(["agent", "visibility", "--visibility", "public"]);
 		expect(reused.exitCode, `reuse: ${reused.stderr}`).toBe(0);
 		expect(reused.stdout).not.toContain("approval_required");
 		expect((await api.self()).visibility).toBe("public");
@@ -38,11 +38,14 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 		expect(rejected.status).toBe(403);
 		expect((await api.self()).visibility).toBe("private");
 		await sql`UPDATE agent_capability_grant SET expires_at=now()-interval '1 second' WHERE agent_id=${runtimeId} AND capability='profile:publish'`;
-		const publish = harness.alice.spawn(["agent", "publish"]);
+		const publish = harness.alice.spawn(["agent", "visibility", "--visibility", "public"]);
 
 		const event = (await publish.readJsonLine(
 			(value) =>
-				!!value && typeof value === "object" && "type" in value && value.type === "agent.publish.approval_required",
+				!!value &&
+				typeof value === "object" &&
+				"type" in value &&
+				value.type === "agent.visibility.approval_required",
 			30000,
 		)) as { data: { userCode: string; verificationUriComplete: string } };
 

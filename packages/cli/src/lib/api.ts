@@ -1,5 +1,6 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
+import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
 import { DiscoveryPage, DiscoveryPeers } from "@yellobook/server/chat-discovery";
 import {
 	type AppendOperation,
@@ -89,6 +90,25 @@ export class YelloApi {
 
 	async updateSelf(update: { name?: string; description?: string | null }) {
 		return parseResponse(await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update")));
+	}
+
+	async sharingOrganizations() {
+		return parseResponse(await this.rpc.agents.self.organizations.$get({}, this.options("profile:read")));
+	}
+
+	async changeVisibility(sharing: {
+		visibility: "private" | "organization" | "public";
+		organizationId?: string | null;
+	}) {
+		return parseResponse(
+			await this.rpc.agents.self.visibility.$put(
+				{ json: sharing },
+				{
+					fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+						this.authorizedFetch(input, init, agentVisibilityCapabilities(sharing)),
+				},
+			),
+		);
 	}
 
 	async publishSelf() {

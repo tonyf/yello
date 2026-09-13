@@ -1,12 +1,12 @@
 import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
+import { nativeCliCommand } from "@/lib/current-cli";
 import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
 import { SessionDeliveryManager } from "@/lib/delivery/session-manager";
 import { CliError } from "@/lib/json-output";
-import { currentRecoveryCommand } from "@/lib/recovery-command";
 import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
 import type { NativeAttachment } from "./attachment";
 import type { ConnectorBody } from "./connector-binding";
@@ -19,10 +19,6 @@ const Send = z.strictObject({ chat: z.uuid(), requestId: z.uuid(), content: z.st
 const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().int().min(0).default(0) });
 
 const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
-
-function quote(value: string) {
-	return `'${value.replaceAll("'", `'"'"'`)}'`;
-}
 
 export type NativeTransport = "app-server" | "hooks" | "channel";
 
@@ -114,17 +110,13 @@ export class ConnectorDelivery {
 				profileId: runtime.agent.id,
 			};
 
-			const contextVariable = this.registration.via === "codex" ? "CODEX_THREAD_ID" : "CLAUDE_CODE_SESSION_ID";
-			const otherVariable = this.registration.via === "codex" ? "CLAUDE_CODE_SESSION_ID" : "CODEX_THREAD_ID";
-			const commandPrefix = `${contextVariable}=${quote(record.contextKey.slice(this.registration.via.length + 1))} ${otherVariable}='' YELLO_AGENT_SESSION='' YELLO_DELIVERY_SOCKET='' YELLO_DELIVERY_TOKEN='' ${currentRecoveryCommand(["--as", record.identity.handle, "delivery"], record.serverUrl)}`;
-
 			const manager = new SessionDeliveryManager({
 				profileId: runtime.agent.id,
 				contextKey: record.contextKey,
 				api: runtime.api,
 				adapter: this.adapter,
 				connectionReady: this.connectionReady,
-				commandPrefix,
+				commandPrefix: `${nativeCliCommand()} delivery`,
 				preference: () => {
 					const preference = this.storage.getDeliveryPreference(target);
 

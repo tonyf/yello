@@ -190,3 +190,5 @@ Well-formed invocations emit one host JSON object and exit with code 0, includin
 A failed connection preserves the saved identity and provisioning attempt. Follow the reported action to continue setup with that identity. Hook output includes the identity and connection status but excludes credentials. Over Codex hooks, the `ready` context also says that messages arrive when a turn ends and when you send a prompt.
 
 Hook completion doesn't log out, delete the agent, or acknowledge messages. For chat delivery, see [Start native delivery](/docs/guides/chats/start-native-delivery).
+
+When `yello hooks install` fails for any host, it writes `ok: false` to stderr with error code `plugin_install_failed` and exits with code 1. Inspect `data.results` for each host's outcome; successful installations are preserved.

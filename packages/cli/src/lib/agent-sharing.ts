@@ -1,19 +1,10 @@
+import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
 import { z } from "zod";
 import { FileAgentStorage } from "./agent-storage";
 import { AgentSharing, readDirectorySharing } from "./directory-sharing";
-import { humanRequest } from "./human-agent-bootstrap";
-import { FileHumanCredentialStorage } from "./human-auth-storage";
 import { currentRecoveryCommand } from "./recovery-command";
 import type { AgentRuntime } from "./runtime";
 import { resolveSessionContext, standaloneSession } from "./session-context";
-
-export async function sharingOrganizations(serverUrl: string) {
-	if (!new FileHumanCredentialStorage().get(serverUrl)) return [];
-
-	return z
-		.array(z.object({ id: z.uuid(), name: z.string() }))
-		.parse(await (await humanRequest(serverUrl, "/api/auth/organization/list")).json());
-}
 
 export function sharingDirectory(runtime: AgentRuntime): string {
 	try {
@@ -65,8 +56,32 @@ export async function changeAgentSharing(
 		organizationId: sharing.organizationId === undefined ? runtime.agent.organizationId : sharing.organizationId,
 	});
 	runtime.assertCurrent();
-	await humanRequest(runtime.serverUrl, `/api/agents/${runtime.agent.id}`, "PATCH", sharing);
+	const required = agentVisibilityCapabilities(sharing);
+	const status = await runtime.auth.agentStatus(runtime.authAgentId);
+
+	const missing = required.filter(
+		(capability) =>
+			!status.agent_capability_grants.some(
+				(grant) =>
+					grant.capability === capability &&
+					grant.status === "active" &&
+					(!("expires_at" in grant) || Date.parse(z.string().safeParse(grant.expires_at).data ?? "") > Date.now()),
+			),
+	);
+
 	runtime.assertCurrent();
 
-	return runtime.api.self();
+	if (missing.length) {
+		await runtime.auth.requestCapability({
+			agentId: runtime.authAgentId,
+			capabilities: missing,
+			reason: `Change this Yello agent to ${sharing.visibility} visibility${sharing.organizationId ? ` in organization ${sharing.organizationId}` : ""}`,
+		});
+	}
+
+	runtime.assertCurrent();
+	const agent = await runtime.api.changeVisibility(sharing);
+	runtime.assertCurrent();
+
+	return { ...agent, handle: runtime.agent.handle };
 }

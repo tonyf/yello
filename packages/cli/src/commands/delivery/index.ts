@@ -7,7 +7,7 @@ import { configureDelivery } from "@/lib/delivery/preferences";
 export { localDeliveryRequest } from "@/lib/delivery/client";
 
 import { runNativeDelivery } from "@/lib/delivery/runner";
-import { printSuccess } from "@/lib/json-output";
+import { prettyArg, printSuccess } from "@/lib/json-output";
 import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const chatArg = { type: "string" as const, required: true as const, description: "Chat ID" };
@@ -40,8 +40,10 @@ const ack = define({
 const status = define({
 	name: "status",
 	description: "Inspect delivery selection, discovery, and per-chat recovery",
-	args: { chat: { type: "string" }, offset: { type: "number", default: 0 } },
+	args: { pretty: prettyArg, chat: { type: "string" }, offset: { type: "number", default: 0 } },
 	run: async ({ values }) => {
+		const payload = { chat: values.chat, offset: values.offset };
+
 		if (process.env.YELLO_DELIVERY_SOCKET && process.env.YELLO_DELIVERY_TOKEN) {
 			const { meta, ...data } = z
 				.object({
@@ -54,14 +56,14 @@ const status = define({
 						.optional(),
 				})
 				.catchall(z.json())
-				.parse(await localDeliveryRequest("status", values));
+				.parse(await localDeliveryRequest("status", payload));
 
 			printSuccess("delivery.status", data, meta);
 
 			return;
 		}
 
-		const { data, meta } = await nativeDeliveryStatus(values);
+		const { data, meta } = await nativeDeliveryStatus(payload);
 		printSuccess("delivery.status", data, meta);
 	},
 });

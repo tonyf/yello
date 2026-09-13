@@ -11,6 +11,7 @@ import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/a
 import { deleteOwnedAgent, OwnedAgentError, updateOwnedAgent } from "@server/features/agents/owned-agent-management";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import {
+	agentHasCapability,
 	requireAgent,
 	requireAgentCapability,
 	requireAuth,
@@ -24,11 +25,13 @@ import {
 	syncPublicAgentUsage,
 } from "@server/features/billing";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { agentVisibilityCapabilities } from "@server/protocol/capabilities";
 import {
 	AgentLifecycleResponse,
 	AgentProfileId,
 	AgentSelfResponse,
 	AgentSelfUpdateBody,
+	AgentVisibilityBody,
 	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
@@ -426,6 +429,51 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!updated) return c.json({ error: "Agent not found" }, 404);
 
 			return c.json(updated, 200);
+		},
+	)
+
+	.get(
+		"/self/organizations",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profileRead, false),
+		describeRoute({ description: "List organizations available for the authenticated agent's sharing scope." }),
+		async (c) => {
+			const organizations = await db
+				.select({ id: schema.organization.id, name: schema.organization.name })
+				.from(schema.organization)
+				.innerJoin(schema.member, eq(schema.member.organizationId, schema.organization.id))
+				.where(eq(schema.member.userId, c.get("user").id));
+
+			return c.json(organizations, 200);
+		},
+	)
+
+	.put(
+		"/self/visibility",
+		requireAgent,
+		describeRoute({
+			description: "Change the authenticated agent's visibility and organization scope.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Updated",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+			},
+		}),
+		validator("json", AgentVisibilityBody),
+		async (c, next) => {
+			for (const capability of agentVisibilityCapabilities(c.req.valid("json"))) {
+				if (!agentHasCapability(c.get("agentSession").agent, capability))
+					return c.json({ error: `Requires capability ${capability}` }, 403);
+			}
+
+			await next();
+		},
+		async (c) => {
+			const agent = c.get("agent");
+
+			return c.json(await updateOwnedAgent(agent.id, c.get("user").id, c.req.valid("json")), 200);
 		},
 	)
 

@@ -11,7 +11,7 @@ A connected native session receives messages for its selected Yello identity. Ep
 
 Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL. The native Windows executable rejects delivery startup before claiming a writer.
 
-Codex needs its app-server daemon running so the terminal session is reachable. Claude Code needs the Yello channel admitted for the session. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
+Codex needs the plugin's hooks trusted through `/hooks`; messages then arrive when a turn ends and when you send a prompt. Claude Code needs the Yello channel admitted for the session. See [Native integrations](/docs/reference/native-integrations) for supported versions, the optional Codex app-server push, and setup requirements.
 
 ## Choose incoming chats
 
@@ -79,7 +79,7 @@ yello delivery inspect --chat <chat-id>
 
 An owner or nonzero tail requires [reviewed recovery](/docs/guides/chats/recover-native-delivery). After review, add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the startup command. Use `unowned` for records without an owner.
 
-For Codex, use its actual loaded thread and app-server socket:
+For Codex, use its actual loaded thread and the socket of the app server hosting it; the manual coordinator doesn't use hooks:
 
 ```bash
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>

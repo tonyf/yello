@@ -4,6 +4,7 @@ import { currentRecoveryCommand } from "@/lib/recovery-command";
 
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
+	transport?: "app-server" | "hooks" | "channel";
 	handle?: string;
 	serverUrl?: string;
 	action?: string;
@@ -22,7 +23,9 @@ export function hookOutput(result: StartupResult) {
 
 	const connection =
 		result.state === "ready"
-			? " Its native connection is ready."
+			? result.transport === "hooks"
+				? " Its Yello connection is ready. Messages arrive through Codex hooks when a turn ends and when you send a prompt, not while the thread is idle."
+				: " Its native connection is ready."
 			: result.state === "pending"
 				? " Its registered native connector is initializing."
 				: "";
@@ -59,9 +62,9 @@ const ACTIONS = new Map<string, string>(
 		claude_channel_required:
 			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
 		codex_daemon_required:
-			"Cannot connect to the Codex App Server. With the official standalone installation, run codex remote-control start to enable remote control and start the background server, then codex --remote unix://. For manual setup without remote control, use codex app-server daemon start instead. Without the managed package, keep codex app-server --listen unix:// running in a separate terminal.",
+			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override so messages arrive through Codex hooks, then resume this thread.",
 		native_connection_failed:
-			"Cannot attach to this thread through the Codex app-server on its control socket. Use a terminal Codex session on a supported version, then resume this thread.",
+			"Cannot attach to this thread through the configured Codex app server. Resume this thread; without an app server, messages arrive through Codex hooks.",
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
 		missing_human_session: "Run yello login, then start or resume this thread.",
 		unsupported_platform: "Run the native integration in WSL on Windows.",

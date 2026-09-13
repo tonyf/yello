@@ -87,7 +87,7 @@ Register a command hook for all `SessionStart` events. Both hosts can emit start
 - The user has enabled the hook and completed the host's required hook trust/configuration steps.
 - Yello has an active human login for first-time ephemeral creation. Existing valid thread credentials can be reused without creating another human session.
 - The platform satisfies the existing native-adapter requirements. Windows uses WSL; unsupported native execution reports an actionable result.
-- Codex supplies the socket for the app server hosting this exact thread, either explicitly or through host registration. A thread ID alone is insufficient.
+- Codex runs the plugin's turn hooks by default. The app-server socket is used only when the default control socket is served by the app server hosting this exact thread, or when a socket is supplied explicitly. A thread ID alone is insufficient for the socket transport.
 - Claude starts the configured Yello MCP server and enables it as a channel. The hook cannot turn an arbitrary detached process into that host's MCP connection.
 
 Validate locally knowable prerequisites before creating an agent. If login or host configuration is missing, report what is needed without opening a browser or starting interactive login. If a configured native connection is still initializing, creation may complete while connection setup remains pending.

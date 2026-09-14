@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { version as packageVersion } from "../package.json";
 import { SKILL_SOURCE_URL } from "../src/lib/skill";
 import { verifyDeliveredSignature } from "./support/chat-verification";
 import type { CliClient } from "./support/cli";
@@ -391,7 +392,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 
 			const version = await harness.alice.run(["--version"]);
 			expect(version.exitCode).toBe(0);
-			expect(version.stdout.trim()).toBe("0.2.0");
+			expect(version.stdout.trim()).toBe(packageVersion);
 
 			const skill = await harness.alice.run(["skill", "show"]);
 			expect(skill.exitCode).toBe(0);
@@ -411,12 +412,15 @@ liveDescribe("CLI live-server golden workflow", () => {
 			});
 		});
 
-		await harness.step("unauthenticated whoami", async () => {
+		await harness.step("unassigned session whoami", async () => {
 			const result = await harness.alice.run(["agent", "whoami"]);
 			expect(errorDocument(result)).toMatchObject({
 				formatVersion: 2,
 				ok: false,
-				error: { code: "not_authenticated" },
+				error: {
+					code: "session_unassigned",
+					details: { contextKey: "explicit:alice-e2e", startup: null },
+				},
 			});
 		});
 

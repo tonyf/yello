@@ -49,12 +49,15 @@ skill. Failed CI runs, pull requests, and commits superseded on
 `main` don't publish. Existing CI concurrency can cancel superseded builds.
 
 The release version is one patch above the highest stable `cli-vX.Y.Z` tag or the CLI package
-version, whichever is greater. With the current `0.2.0` baseline, the first release is `0.2.1`.
-Update both source manifests to a higher minor or major baseline when needed; automatic releases
-continue with the next patch in that series.
+version, whichever is greater. With a `0.3.0` baseline and no higher tag, the next release is `0.3.1`.
+Update the CLI package manifest, both host plugin manifests, and the CLI workspace entry in
+`bun.lock` together to a higher minor or major baseline when needed; automatic releases continue
+with the next patch in that series. CI tests release preparation against the checked-in metadata
+to catch version drift before publishing.
 
 The preparation script creates a commit containing only version changes in `packages/cli/package.json`,
-`packages/cli/skill/plugin.json`, and `bun.lock`. Its parent is the commit that passed CI. It pushes
+`packages/cli/skill/.claude-plugin/plugin.json`, `packages/cli/skill/.codex-plugin/plugin.json`,
+and `bun.lock`. Its parent is the commit that passed CI. It pushes
 that commit as `cli-vX.Y.Z` without changing `main`, so source versions on `main` remain a baseline.
 The CLI binaries use the version from the release tag. npm publishing is disabled for now.
 

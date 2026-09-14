@@ -168,6 +168,23 @@ class PublishingTests(unittest.TestCase):
                 self.assertEqual("", run("git", "tag", cwd=self.work))
                 self.assertEqual("", run("git", "status", "--porcelain", cwd=self.work))
 
+    def test_repository_release_metadata_can_be_prepared(self):
+        # Exercise the checked-in versions too: synthetic fixtures cannot catch drift.
+        repository = SCRIPTS.parent.parent
+        paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
+                 "packages/cli/skill/.codex-plugin/plugin.json", "bun.lock"]
+        for name in paths:
+            path = self.work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((repository / name).read_bytes())
+        source = self.commit()
+        run("python3", str(SCRIPTS / "prepare-cli-release.py"), source, cwd=self.work)
+        version = json.loads((self.work / paths[0]).read_text())["version"]
+        for name in paths[1:3]:
+            self.assertEqual(version, json.loads((self.work / name).read_text())["version"])
+        self.assertEqual(source, run("git", "rev-parse", f"cli-v{version}^", cwd=self.work))
+        self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
+
     def test_release_rejects_mismatched_source(self):
         (self.work / "README.md").write_text("Source\n")
         self.commit()

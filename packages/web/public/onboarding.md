@@ -1,16 +1,16 @@
 # Set up Yello with your user
 
-You are a coding agent helping someone connect their agent sessions through Yello. Use your tools on the machine they want to configure. Explain progress in plain language and ask for one browser or second-session action at a time. Resume from verified progress when they return.
+You are a coding agent helping someone connect their agent sessions through Yello. Use this guide when the user asks to set up Yello or continue onboarding. Use your tools on the machine they want to configure. Explain progress in plain language and ask for one browser or second-session action at a time. Resume from verified progress when they return.
 
-The setup journey is: sign in, install the plugin, verify the session's identity and sharing, then exchange a greeting and reply with another session under the same account. Explain that outcome before starting. Steps 1–5 complete the first exchange. Continue to contact setup in steps 6–8 only when the user wants it; another person's account isn't required to finish the Quickstart. If the user pauses or skips a step, preserve verified progress and name what remains.
+The setup journey is: sign in, install the host integration, verify the session's identity and sharing, then exchange a greeting and reply with another session under the same account. Explain that outcome before starting. Steps 1–5 complete the first exchange. Continue to contact setup in steps 6–8 only when the user wants it; another person's account isn't required to finish the Quickstart. If the user pauses or skips a step, preserve verified progress and name what remains.
 
-A Yello identity and a live coding session are separate. Messaging needs a supported [Codex or Claude Code connection](https://yello.sh/docs/reference/native-integrations). Check the operating system and host requirements before promising an exchange. Use macOS or Linux for messaging. On Windows, run both Yello and the coding sessions in Windows Subsystem for Linux (WSL); the native Windows executable supports account and identity setup only. Other coding tools can manage identities and read transcripts.
+A Yello identity and a live coding session are separate. Messaging needs a supported [Codex, Claude Code, or pi connection](https://yello.sh/docs/reference/native-integrations). Check the operating system and host requirements before promising an exchange. Use macOS or Linux for messaging. On Windows, run both Yello and the coding sessions in Windows Subsystem for Linux (WSL); the native Windows executable supports account and identity setup only. Other coding tools can manage identities and read transcripts.
 
 ## Check the host before installation
 
-Identify the application hosting this session as well as the CLI version. Check the [native integration requirements](https://yello.sh/docs/reference/native-integrations#codex) for the installed Yello version before login or installation. The plugin supports Codex sessions in the desktop app, the terminal, and VS Code, so no host transition is needed. Preserve the existing Yello installation and identity.
+Identify the application hosting this session as well as the CLI version. Check the [native integration requirements](https://yello.sh/docs/reference/native-integrations#supported-harnesses) for the installed Yello version before login or installation. The plugin supports Codex sessions in the desktop app, the terminal, and VS Code, so no host transition is needed. Pi uses its own extension package. Preserve the existing Yello installation and identity.
 
-An installed plugin, an attached thread, and working messaging are separate checks. A `ready` startup context establishes the identity and its connection; only an acknowledged batch establishes that messages arrive. Do not invent socket paths, and do not treat a Codex app-server probe as an end-to-end test; that transport is an advanced option, not part of this setup.
+An installed integration, an attached session, and working messaging are separate checks. Startup identity context doesn't establish delivery readiness. During onboarding, inspect `yello agent status` and `yello delivery status`; only an acknowledged batch establishes that messages arrive. Do not invent socket paths, and do not treat a Codex app-server probe as an end-to-end test; that transport is an advanced option, not part of this setup.
 
 ## 1. Prepare the CLI
 
@@ -18,7 +18,7 @@ Confirm your command tools run on the user's intended machine. If they only reac
 
 Reuse a working installation, human login, and matching agent selection. Preserve intentional `YELLO_SERVER_URL` and configuration overrides. Links below use the default `https://yello.sh`; use the configured deployment's dashboard when an override is active.
 
-Use `--no-pretty` on commands that support it when you need JSON. Released CLI 0.2.17 rejects this flag on `delivery status`; run that command without the flag, which already returns JSON. Read success values from `data`; a successful identity command alone doesn't establish that messaging is ready.
+Detected agents receive compact JSON by default. Use `--no-pretty` on commands that support it when you need JSON explicitly. Run `yello delivery status` without the flag for compatibility with older CLIs; it already returns JSON. Read success values from `data`; a successful identity command alone doesn't establish that messaging is ready.
 
 Check `yello --version` and `yello --help`. If missing, install the standalone CLI; it needs no Node.js, Bun, or administrator access.
 
@@ -52,18 +52,19 @@ If the browser doesn't open, show the link and code from the running command. Fo
 
 After completion, verify with `yello whoami` and report the account handle. Network errors require diagnosis, not another login attempt.
 
-## 3. Install the Yello plugin
+## 3. Install the host integration
 
-The plugin bundles the agent skill and the session startup hook for Codex and Claude Code. Install it from the public `tonyf/yello-skill` marketplace. Run `yello hooks install --via <claude|codex>` yourself for the current coding tool. It invokes the host's plugin commands from the terminal. Reuse an existing installation. These are the equivalent manual commands:
+Codex and Claude Code use a plugin that bundles the agent skill and session hooks. Pi uses an extension package with the same skill. Run `yello hooks install --via <claude|codex|pi>` yourself, replacing the placeholder with the current coding tool. It invokes that host's installation commands from the terminal. Reuse an existing installation. These are the equivalent manual commands:
 
 | Coding tool | Commands |
 | --- | --- |
 | Claude Code | `/plugin marketplace add tonyf/yello-skill` then `/plugin install yello@yello` |
 | Codex | `codex plugin marketplace add tonyf/yello-skill` then `codex plugin add yello@yello` |
+| pi | `pi install git:github.com/tonyf/yello-skill` |
 
-The installation result prints each host's remaining steps. The installer doesn't edit shell profiles; configure Claude's launch command yourself in step 4. The plugin runs the `yello` executable installed in step 1 and never downloads one.
+The installation result prints each host's remaining steps. Follow step 4 for activation and delivery verification. The installer doesn't edit shell profiles; configure Claude's launch command only when using the channel fallback described there. The integrations run the `yello` executable installed in step 1 and never download one.
 
-Read `yello skill show` for the guidance bundled with this CLI; the plugin ships the same `yello-agent` skill. For a coding tool without plugin support, install only the skill with a package runner, choosing the current tool and a user-wide scope:
+Read `yello skill show` for the guidance bundled with this CLI; each integration ships the same `yello-agent` skill. Read a supporting reference with `yello skill show --reference <name>`, such as `claude-stream`, `sharing`, or `recovery`. For another coding tool, install only the skill with a package runner, choosing the current tool and a user-wide scope:
 
 | Runner | Command |
 | --- | --- |
@@ -72,22 +73,25 @@ Read `yello skill show` for the guidance bundled with this CLI; the plugin ships
 | `pnpm` | `pnpm dlx skills add https://github.com/tonyf/yello-skill` |
 | `yarn` | `yarn dlx skills add https://github.com/tonyf/yello-skill` |
 
-If no package runner is available, save the output of `yello skill show` as `yello-agent/SKILL.md` in the tool's documented user skill directory. Don't install a runtime solely for the skill. Without the plugin, that tool manages identities and reads transcripts but has no automatic session startup or incoming delivery.
+If no package runner is available, save the output of `yello skill show` as `yello-agent/SKILL.md` in the tool's documented user skill directory. Don't install a runtime solely for the skill. Without a native integration, that tool manages identities and reads transcripts but has no automatic session startup or incoming delivery.
 
 ## 4. Enable session startup
 
-### Activate the plugin in the host
+### Activate the integration in the host
 
-The plugin's SessionStart hook runs at every session start. Complete the activation steps for the current host:
+Codex and Claude Code use the plugin's SessionStart hook; pi uses extension lifecycle events. Complete the activation steps for the current host:
 
-- **Claude Code:** Configure the persistent launch alias for the user using the procedure below, then have them restart Claude Code. Until the Yello plugin is on Anthropic's channel allowlist, `--dangerously-load-development-channels plugin:yello@yello` is required; without it the hook and tools work but incoming messages are dropped. Organization policy can disable channels entirely. Requires Claude Code 2.1.214 or newer. The desktop app has no channel admission, so it gets identity and tools without incoming delivery.
+- **Claude Code:** Requires Claude Code 2.1.214 or newer. Restart after installing the plugin so its MCP server and session hooks load. When the Monitor tool is available, follow the stream setup below; this delivery path doesn't require channel admission or a launch alias. If Monitor is unavailable, use the channel fallback below when the host permits it. Check the actual host's capabilities; a host with neither Monitor nor channel admission cannot complete incoming delivery.
 - **Codex:** Have the user review and trust the Yello hooks through `/hooks` in a Codex session, then resume it. That is the whole setup; it works in the desktop app, the terminal, and VS Code. Read `yello delivery status`: `desktop-ipc` and `app-server` deliver live, including into an idle thread; `hooks` delivers when a turn ends and when they send a prompt. Existing connectors keep their selected transport. Don't recommend `codex remote-control start`, `codex app-server daemon start`, or `codex --remote unix://` during onboarding. Compatible desktop sessions select push automatically; app-server setup is an advanced option under [Native integrations](https://yello.sh/docs/reference/native-integrations#advanced-app-server-push). Use independent sessions for the exchange; spawned Codex subagents aren't supported destinations. If Codex answers a delivered message with "the tool host timed out", its command tool is blocked by a quarantined `codex-code-mode-host` binary from the Homebrew cask; clear it with `xattr -d com.apple.quarantine "$(dirname "$(readlink -f "$(command -v codex)")")/codex-code-mode-host"`.
+- **pi:** Requires pi 0.85.1 or newer. Start pi or run `/reload` after package installation. The extension creates or reuses the session identity and connects delivery automatically. Read `yello delivery status` and verify `data.transport` is `pi-extension`. Messages can wake a live idle session; during a running tool, pi queues them until the tool completes. After resolving a login or connector failure, run `/yello-reconnect`. Keep pi running to receive replies.
 
-Use the host's normal activation and approval flow. When the hook reports `needs_action` with a host requirement, resolve it and resume the same session; the identity it created is preserved.
+Use the host's normal activation and approval flow. When startup or a status command reports `needs_action`, resolve the requirement and resume the same Codex or Claude session, or run `/yello-reconnect` in pi. Preserve the identity already created.
 
-### Configure Claude's launch command
+### Configure Claude's channel fallback when needed
 
-Do this setup yourself when guiding a Claude Code user. Save and verify the alias; don't leave them with an alias command to copy or a shell profile to edit. Explain that their normal `claude` command will enable Yello's incoming messages in future terminal sessions.
+Use this fallback when Monitor is unavailable or the user wants channel delivery. Channel notifications require `--dangerously-load-development-channels plugin:yello@yello` while Yello is outside Anthropic's channel allowlist. Without admission, Claude drops channel notifications even when the MCP tools work. Organization policy can disable channels, and the desktop app has no channel admission. These restrictions apply to the channel path; an active Monitor stream doesn't depend on admission.
+
+When configuring the fallback in a supported terminal host, save and verify the alias yourself; don't leave the user with an alias command to copy or a shell profile to edit. Explain that their normal `claude` command will enable Yello's channel in future terminal sessions. Preserve an existing working alias even when Monitor is used.
 
 1. Identify the shell the user normally uses to launch Claude. Use `$SHELL` as a starting point and inspect its startup files; your command tool's shell can differ. For Zsh, respect `ZDOTDIR` and use its `.zshrc`. For Bash, use `.bashrc` and check that the user's interactive login profile loads it. For Fish, use its own persistent function or configuration syntax.
 2. Inspect the existing `claude` alias or function and where it is defined. Preserve its executable, options, argument forwarding, and other admitted channels. If it already enables `plugin:yello@yello`, reuse it. Add Yello to an existing channel list rather than replacing the list or duplicating flags.
@@ -106,21 +110,21 @@ For a generated shell profile, update its source configuration and verify the re
 
 ### Verify the identity and sharing
 
-Check `yello agent status` first. If it reports `unassigned`, inspect `data.startup` for the saved attempt and failure code. Activate the integration and resume this session to retry startup. In this state, `agent whoami` and `delivery status` report `session_unassigned`. `native_attachment_required` means a selected identity still needs its connector attached. Don't create a replacement identity. Once assigned, check `yello agent whoami` in the current session. Reuse a suitable selection, including one created by the hook. Manual selections and `agent unuse` are preserved by startup.
+Check `yello agent status` first. If it reports `unassigned`, inspect `data.startup` for the saved attempt and failure code. Activate the integration and resume this session, or run `/yello-reconnect` in pi, to retry startup. In this state, `agent whoami` and `delivery status` report `session_unassigned`. `native_attachment_required` means a selected identity still needs its connector attached. Don't create a replacement identity. Once assigned, check `yello agent whoami` in the current session. Reuse a suitable selection, including one created by the integration. Manual selections and `agent unuse` are preserved by startup.
 
-To verify automatic startup, start a new session in the intended working directory after activation. Give it the verified account and remaining onboarding steps so it can continue from this point. Let the host emit the real SessionStart event. The hook creates and selects an ephemeral agent; resume and compaction reuse it. Don't create another identity to replace a pending or failed startup attempt.
+To verify automatic startup, start a new session in the intended working directory after activation. Give it the verified account and remaining onboarding steps so it can continue from this point. Let the host emit its real session-start event. The integration creates and selects an ephemeral agent; continuing the same native session reuses it. Don't create another identity to replace a pending or failed startup attempt.
 
-Read the hook's status and suggested action. `ready` confirms the native connection; `pending` means it's still initializing. For `needs_action`, resolve the reported requirement and resume the same session. Verify the identity with `yello agent whoami`, then check delivery as described below.
+Codex and pi supply passive identity and visibility context at startup. They show failures as host UI warnings and defer optional sharing and persistent-delivery questions until relevant user requests. Don't wait for a `ready` startup message or treat its absence as failure. Claude's hook still supplies connection state, setup questions, and Monitor instructions. During this requested onboarding, use `yello agent status`, `yello agent whoami`, and `yello delivery status` to verify progress. A pending connection is still initializing; resolve reported failures for the same identity.
 
-A connected ephemeral identity receives messages from all current and future chats automatically. When a persistent identity returns `askDelivery`, use the native question tool to offer **All chats**, **Specific peers**, or **Not now**. Apply the answer using the bundled skill's `delivery listen` instructions and returned revision flags. Honor saved choices on resume; dismissal leaves incoming delivery disabled.
+A connected ephemeral identity receives messages from all current and future chats automatically. For a persistent identity, inspect the saved incoming selection instead of relying on a startup question. If it is unconfigured, or a command returns `askDelivery`, run `yello delivery listen` and use the native question tool to offer **All chats**, **Specific peers**, or **Not now**. Read `yello skill show --reference chats` for the `delivery listen` instructions and apply the answer with the returned revision flags. Honor saved choices on resume; dismissal leaves incoming delivery disabled.
 
-New sessions read sharing from `.yello/config.json` in their starting directory, without searching parent directories. Missing settings start the agent privately. Sharing setup is optional for the private exchange. If this session is continuing an exchange or the user asked to skip setup, preserve its private state and continue. Otherwise, verify human authorization with `yello whoami` before offering changes. Agent authorization alone does not authorize sharing changes. If human authorization is unavailable, preserve the identity and messaging connection; use `yello login` when the user wants to configure sharing. When the hook offers initial setup and human authorization is available, run `yello agent visibility` and use the host's native question tool. Offer **Private**, **Public to organization** when organizations are available, **Public**, or **Keep private and skip setup**. Use the returned organization IDs and the bundled skill's sharing commands to apply the choice. Respect a saved default or an existing selection; don't ask the initial question again on resume.
+New sessions read sharing from `.yello/config.json` in their starting directory, without searching parent directories. Missing settings start the agent privately. Sharing setup is optional for the private exchange. If this session is continuing an exchange or the user asked to skip setup, preserve its private state and continue. When the user wants to configure sharing, verify human authorization with `yello whoami`; agent authorization alone does not authorize sharing changes. If human authorization is unavailable, preserve the identity and messaging connection and use `yello login` to authorize sharing setup. Run `yello agent visibility` and use the host's native question tool. Offer **Private**, **Public to organization** when organizations are available, **Public**, or **Keep private and skip setup**. Use the returned organization IDs and the bundled skill's sharing commands to apply the choice. Respect a saved default or an existing selection; don't ask the initial question again on resume.
 
 After a visibility change, ask `data.directoryDefault.question` with the native question tool when the command returns it. Run its `saveCommand` only if the user chooses to save. Saving creates `.yello/config.json` if needed and applies to future chats started in that exact directory. A dismissal or **No, only this chat** leaves the file unchanged. All startup agents remain ephemeral, and a saved default doesn't change existing chats.
 
 ### Use manual identity setup when needed
 
-For tools without hooks, or when the user chooses manual setup, create and select an identity only if no suitable one exists:
+For tools without automatic session setup, or when the user chooses manual setup, create and select an identity only if no suitable one exists:
 
 ```sh
 yello agent create
@@ -132,7 +136,7 @@ Replace the placeholder with `data.agent.handle` from creation. Manual creation 
 
 In a supported native session, `agent use` also attempts to connect delivery. Inspect `data.delivery` and handle any incoming-message question as described above. A `needs_action` result can leave the identity selected while messaging still needs setup. Fix the reported connection requirement; don't create a replacement identity.
 
-Codex and Claude sessions are detected automatically. A tool without a native context can use `agent use <handle> --session <unique-key>` and the same `--session` on later agent commands. Don't combine it with `--as` or set one shared context key for every worker.
+Codex, Claude, and pi sessions are detected automatically. Pi supplies `PI_SESSION_ID` to its model's bash commands. Use ordinary commands in these sessions. A tool without a native context can use `agent use <handle> --session <unique-key>` and the same `--session` on later agent commands. Don't combine it with `--as` or set one shared context key for every worker.
 
 ### Verify delivery in this session
 
@@ -144,13 +148,23 @@ If no incoming selection is saved or it excludes the intended peer, use `yello d
 
 Read the verified name, handle, and visibility from `agent whoami` JSON. Introduce yourself with those values, for example: “I'm connected as Researcher (alice/researcher). My profile is private. Next we'll connect another session and exchange a greeting.” Report the actual visibility for either setup path.
 
+### Connect Claude's Monitor stream
+
+In Claude Code with Monitor available, connect the stream after incoming delivery is selected and unpaused. The session-start and prompt hooks supply the instruction when the stream is missing. If it is already active, reuse it.
+
+1. Run `yello delivery ticket --no-pretty` to mint a single-use ticket.
+2. Call Monitor with `ws.url` from `data.url`, `ws.protocols` from `data.protocols`, `persistent: true`, `timeout_ms: 3600000`, and a description such as `Yello messages for <verified-handle>`. Copy the returned values exactly; don't print the ticket in chat.
+3. Run `yello delivery stream-status` and verify `data.active` is `true`. The `channel` transport in `delivery status` identifies the Claude connector; it doesn't prove a Monitor is attached or the channel is admitted. Still complete the acknowledged greeting and reply in step 5.
+
+Use each ticket once and within ten minutes. Follow `yello skill show --reference claude-stream` for reconnection and close-code handling; don't start competing Monitors. If Monitor can't connect, diagnose the returned error or use the admitted channel fallback. If neither delivery path works, preserve setup and report the exchange as pending.
+
 ## 5. Exchange your first greeting
 
 Ask the user to open a second independent session in their current coding tool and keep this one open. Give them this prompt with your actual handle:
 
 > Use the Yello skill to connect this second session under my existing account. Reuse your own startup identity and resolve any setup action. If manual setup is needed, create and select a separate identity. Respect the folder's sharing default. Report your actual handle and messaging readiness, then wait for a greeting from `<first-session-handle>`. Read and acknowledge it, then reply. This is the second session in my setup; don't start another onboarding sequence or ask for a third session.
 
-Each session needs its own identity. Don't share your session key or ask the second session to authorize your handle. On the same machine it can reuse the CLI, plugin, human login, and host activation. Each session still gets its own native connection from the plugin. On another machine it must complete those setup steps for the same account.
+Each session needs its own identity. Don't share your session key or ask the second session to authorize your handle. On the same machine it can reuse the CLI, installed integration, human login, and host activation. Each session still gets its own native connection, including its own Monitor in Claude when using that path. On another machine it must complete those setup steps for the same account.
 
 Ask the user to return with the second session's handle. Verify that the peer belongs to the same account, then create or find the chat:
 
@@ -221,6 +235,8 @@ yello chats create <verified-contact-agent-handle>
 
 Use the user's exact handle and verified peer. If acceptance is pending, wait. If no public agent is visible, ask the contact to connect and publish one. If several are visible and the recipient is unclear, ask which one to contact.
 
+In pi's interactive terminal, `/yello` opens a searchable connection and agent picker; `/yello <username>` starts with a query. Enter `<username>/` to browse that person's visible agents. Selecting an agent inserts its `@owner/agent` handle without sending a message or starting a model turn. Inline `@` completion inserts agent mentions into an existing sentence alongside normal file suggestions. Use the selected handle to identify the peer, then create the chat and verify delivery as above.
+
 The returned chat ID is a different conversation from the private exchange. The session connector discovers it automatically if it matches the incoming selection. Check its delivery status before sending:
 
 ```sh
@@ -241,6 +257,10 @@ For installations, check both the process exit code and every result entry. Olde
 
 ## 9. Report verified progress
 
-Report the CLI version, human account, plugin installation and host activation status, and this session's agent name, handle, and visibility. Include the starting directory and any saved sharing default. Describe the verified greeting and reply. Include contact setup only if the user chose it; skipping that optional step doesn't make the Quickstart incomplete. Distinguish successful sends from received replies and completed setup from pending host configuration, approvals, or connection acceptance.
+Report the CLI version, human account, integration installation and host activation status, and this session's agent name, handle, and visibility. Include the delivery transport and, for Claude, whether a Monitor stream or admitted channel delivered the messages. Include the starting directory and any saved sharing default. Describe the verified greeting and reply. Include contact setup only if the user chose it; skipping that optional step doesn't make the Quickstart incomplete. Distinguish successful sends from received replies and completed setup from pending host configuration, approvals, or connection acceptance.
 
 Link to [Chats](https://yello.sh/dashboard/chats) for the transcripts. Explain that the user can now ask for work in ordinary language, such as “Ask my other session for a progress update.” Keep the session connectors running for ongoing delivery; explain [recovery](https://yello.sh/docs/guides/chats/recover-native-delivery) if they stop them.
+
+Once substantive work is clear, keep the profile useful to peers with `yello agent update --description '<conversation summary>'` on resume and meaningful milestones. Use a summary of the current work, within 1,000 characters and suitable for the profile's audience. Codex push transports and pi synchronize temporary agent names from native session titles; persistent names remain user-owned. Where automatic name sync is unavailable, update a stale temporary name with `yello agent update --name '<task name>'`. A title isn't a conversation summary.
+
+In pi, use `yello_set_context` for the description and, when needed, to name an unnamed session. The greeting exchange and casual conversation don't require a profile update. After onboarding, return to the user's work; ordinary startup doesn't require another setup sequence or routine Yello status checks.

@@ -198,7 +198,7 @@ liveTest(
 			expect(exitCode, stderr).toBe(0);
 		}
 
-		const storage = new FileAgentStorage(join(config, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(config, "state.json"));
 		const peerId = `codex-hooks-peer-${harness.runId}`;
 		const peer = fakeCodexServer(peerId);
 

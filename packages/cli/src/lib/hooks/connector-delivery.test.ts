@@ -102,7 +102,14 @@ async function fixture() {
 		server.stop(true);
 	});
 	const serverUrl = `http://127.0.0.1:${server.port}`;
-	const env = { YELLO_CONFIG_DIR: directory, YELLO_SERVER_URL: serverUrl, YELLO_NATIVE_REGISTRATION: "" };
+
+	const env = {
+		HOME: directory,
+		YELLO_CONFIG_DIR: directory,
+		YELLO_SERVER_URL: serverUrl,
+		YELLO_NATIVE_REGISTRATION: "",
+	};
+
 	const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
 	Object.assign(process.env, env);
 	cleanup.push(() => {
@@ -663,7 +670,7 @@ for (const path of ["timer", "request"] as const) {
 		f.delivery.bind(f.record);
 		await until(() => f.delivery.state().state === "running");
 		const saved = JSON.parse(readFileSync(f.storage.file, "utf8"));
-		saved.nativeAttachments[f.record.contextKey].version = 999;
+		saved.agent.nativeAttachments[f.record.contextKey].version = 999;
 		writeFileSync(f.storage.file, JSON.stringify(saved), { mode: 0o600 });
 
 		let rotations = 0,

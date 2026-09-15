@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
@@ -78,7 +78,7 @@ function json(data: unknown, status = 200, headers: HeadersInit = {}): Response 
 }
 
 async function seedAgent(configDir: string, serverUrl: string, agentId = "auth-self", provisioned = true) {
-	const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(configDir, "state.json"));
 	const issuer = `${serverUrl}/api/auth`;
 
 	const provider: ProviderConfig = {
@@ -673,7 +673,7 @@ describe("CLI 0.2 process contract", () => {
 			client_id: "yello-cli",
 		});
 
-		const humanStorage = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+		const humanStorage = new FileHumanCredentialStorage(join(configDir, "state.json"));
 		expect(humanStorage.get(serverUrl)?.accessToken).toBe("human-token-rotated");
 		expect(agentStorage.getSession("explicit:test-session", serverUrl)?.agentId).toBe("auth-self");
 
@@ -1068,7 +1068,6 @@ describe("CLI 0.2 process contract", () => {
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(paths).toContain("/api/chats/chat-1/messages?cursor=resume&limit=100");
 		expect(paths.some((path) => path.endsWith("/cursor"))).toBe(false);
-		expect(existsSync(join(configDir, "chat-offsets.json"))).toBe(false);
 	});
 	test("restart requires review of the current owner before a fence transition", async () => {
 		let transitions = 0;
@@ -1370,7 +1369,7 @@ describe("CLI 0.2 process contract", () => {
 		serverUrl = `http://127.0.0.1:${server.port}`;
 		cleanup.push(() => server.stop(true));
 		const configDir = fixtureDir();
-		new FileHumanCredentialStorage(join(configDir, "credentials.json")).set(serverUrl, {
+		new FileHumanCredentialStorage(join(configDir, "state.json")).set(serverUrl, {
 			accessToken: "human-token",
 			tokenType: "Bearer",
 			expiresAt: "2026-09-07T12:00:00.000Z",
@@ -1393,10 +1392,7 @@ describe("CLI 0.2 process contract", () => {
 			},
 		});
 		expect(
-			new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json")).getSession(
-				`explicit:${session}`,
-				serverUrl,
-			)?.agentId,
+			new FileAgentStorage(join(configDir, "state.json")).getSession(`explicit:${session}`, serverUrl)?.agentId,
 		).toBe("00000000-0000-4000-8000-000000000003");
 		expect(requests.find(({ path }) => path === "/api/auth/host/create")?.body).toMatchObject({
 			default_capabilities: activeCapabilities,
@@ -1500,7 +1496,7 @@ describe("CLI 0.2 process contract", () => {
 			},
 		});
 		expect(registerCalls).toBe(0);
-		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(configDir, "state.json"));
 		expect(await storage.getHostIdentity()).toBeNull();
 		expect(await storage.listAgentConnections()).toEqual([]);
 		expect(storage.getSession("explicit:test-session", serverUrl)).toBeNull();
@@ -1542,7 +1538,7 @@ describe("CLI 0.2 process contract", () => {
 			});
 			expect(state.capabilityCalls).toBe(scenario.expectedCapabilityCalls);
 			expect(state.registerCalls).toBe(0);
-			const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
+			const storage = new FileAgentStorage(join(configDir, "state.json"));
 			expect(await storage.getHostIdentity()).toBeNull();
 			expect(await storage.listAgentConnections()).toEqual([]);
 			expect(storage.getSession("explicit:test-session", state.serverUrl)).toBeNull();
@@ -1609,7 +1605,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		expect(capabilityCalls).toBe(1);
 		expect(registerCalls).toBe(0);
-		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(configDir, "state.json"));
 		expect(await storage.getHostIdentity()).toBeNull();
 		expect(await storage.listAgentConnections()).toEqual([]);
 		expect(storage.getSession("explicit:test-session", serverUrl)).toBeNull();
@@ -1670,7 +1666,7 @@ describe("CLI 0.2 process contract", () => {
 			},
 		});
 		expect(registerCalls).toBe(0);
-		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(configDir, "state.json"));
 		expect(await storage.getHostIdentity()).toBeNull();
 	});
 
@@ -1835,7 +1831,7 @@ async function namedIdentityFixture(options: { human?: boolean; expired?: boolea
 	storage.setIdentity("alice/test-agent", "auth-self", serverUrl, { kind: "ephemeral" });
 	storage.setIdentity("alice/worker", "auth-worker", serverUrl, { kind: "ephemeral" });
 	storage.setSession("explicit:worker-session", "auth-worker", serverUrl);
-	const human = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+	const human = new FileHumanCredentialStorage(join(configDir, "state.json"));
 
 	if (options.human)
 		human.set(serverUrl, {
@@ -1881,10 +1877,7 @@ describe("identity selection contract", () => {
 		const result = await runCli(["logout"], f.env);
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(f.human.get(f.serverUrl)).toBeNull();
-		expect({ ...JSON.parse(readFileSync(f.storage.file, "utf8")), updatedAt: null }).toEqual({
-			...JSON.parse(before),
-			updatedAt: null,
-		});
+		expect(JSON.parse(readFileSync(f.storage.file, "utf8")).agent).toEqual(JSON.parse(before).agent);
 	});
 
 	for (const approved of [true, false])
@@ -1969,7 +1962,7 @@ test("persistent --as login requests device approval with saved agent and human 
 	const configDir = fixtureDir();
 	const storage = await seedAgent(configDir, serverUrl);
 	storage.setIdentity("alice/research-agent", "auth-self", serverUrl, { kind: "persistent" });
-	const human = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+	const human = new FileHumanCredentialStorage(join(configDir, "state.json"));
 	human.set(serverUrl, {
 		accessToken: "human-token",
 		tokenType: "Bearer",
@@ -2178,15 +2171,10 @@ describe("session identity selection", () => {
 
 for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"]) {
 	test(`generated worker cleanup targets the worker under ${native}`, async () => {
-		const { recoveryCommand } = await import("@/lib/recovery-command");
+		const { cliCommand } = await import("@/lib/current-cli");
 		const f = await namedIdentityFixture();
 
-		const command = recoveryCommand(
-			["agent", "logout", "alice/worker"],
-			f.serverUrl,
-			f.env.YELLO_CONFIG_DIR,
-			"worker-session",
-		);
+		const command = cliCommand(["agent", "logout", "alice/worker"], "yello");
 
 		const child = Bun.spawn(["/bin/sh", "-c", `yello() { bun src/index.ts "$@"; }; ${command}`], {
 			cwd: packageRoot,
@@ -2619,9 +2607,9 @@ test("missing named credentials preserve the selected profile in recovery guidan
 	});
 	f.storage.assignSession("explicit:recovery", null, f.storage.getIdentity("alice/worker", f.serverUrl)!);
 	// Simulate an incomplete credential store while retaining its binding and assignment.
-	const path = join(f.env.YELLO_CONFIG_DIR, "agent-auth-v2", "state.json");
+	const path = join(f.env.YELLO_CONFIG_DIR, "state.json");
 	const state = JSON.parse(readFileSync(path, "utf8"));
-	delete state.connections["auth-worker"];
+	delete state.agent.connections["auth-worker"];
 	writeFileSync(path, JSON.stringify(state));
 	const before = readFileSync(path, "utf8");
 	const status = await runCli(["--session", "recovery", "agent", "status"], f.env);

@@ -5,10 +5,11 @@ import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage, type ProvisioningAttempt, resolveSessionKey } from "@/lib/agent-storage";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import { YelloApi } from "@/lib/api";
+import { cliCommand } from "@/lib/current-cli";
 import { acquireBootstrapLease, bootstrapEphemeralAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { CliError, errorDocument, event, isBrokenPipeError, printDocument, printSuccess } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
-import { recoveryCommand, standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
+import { standaloneActivation, standaloneEnvironment } from "@/lib/recovery-command";
 import { assertRequestActive, requestDelay, requestScope } from "@/lib/request";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
@@ -247,7 +248,7 @@ async function finish(c: Context, auth: Auth, attempt: ProvisioningAttempt): Pro
 
 function provisioningError(c: Context, cause: unknown): CliError {
 	if (cause instanceof CliError && cause.code === "provisioning_cancelled") {
-		const fresh = recoveryCommand(["agent", "create"], c.serverUrl);
+		const fresh = cliCommand(["agent", "create"]);
 
 		return new CliError(
 			`This provisioning attempt was cancelled. Start a new attempt with: ${fresh}`,
@@ -258,8 +259,8 @@ function provisioningError(c: Context, cause: unknown): CliError {
 	}
 
 	const attempt = c.storage.getProvisioning(c.key, c.serverUrl);
-	const retry = recoveryCommand(["agent", "create", "--resume", c.session], c.serverUrl);
-	const cleanup = recoveryCommand(["agent", "create", "--resume", c.session, "--cancel"], c.serverUrl);
+	const retry = cliCommand(["agent", "create", "--resume", c.session]);
+	const cleanup = cliCommand(["agent", "create", "--resume", c.session, "--cancel"]);
 	const failureDetails = errorDocument(cause).error;
 
 	return new CliError(

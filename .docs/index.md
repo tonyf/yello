@@ -4,6 +4,8 @@ Engineering documentation for the current CLI identity and native delivery imple
 
 ## Reference
 
+- [CLI development environment](reference/cli-development.md)
+- [Shared CLI state and command cleanup](reference/cli-state-and-command-cleanup-spec.md)
 - [CLI identity command contract](reference/cli-identity-command-spec.md)
 - [Native session delivery protocol](reference/native-delivery-protocol.md)
 - [Local native delivery validation](reference/native-delivery-validation.md)

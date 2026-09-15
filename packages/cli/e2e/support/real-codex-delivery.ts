@@ -25,7 +25,7 @@ export async function exerciseRealCodexDelivery(threadId: string, socket: string
 	const harness = await CliE2EHarness.start();
 	const peerId = `real-codex-peer-${harness.runId}`;
 	const peer = fakeCodexServer(peerId);
-	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 
 	const run = async (args: string[], id: string) => {
 		const result = await harness.alice.spawn(args, { env: env(id) }).waitForExit();

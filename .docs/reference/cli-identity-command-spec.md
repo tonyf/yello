@@ -63,7 +63,7 @@ Generated standalone worker environments include all selectors, clearing native 
 }
 ```
 
-Generated recovery commands quote values and preserve the server and credential directory. Shell activation exports only the identity selectors; when starting a worker shell, also preserve `YELLO_SERVER_URL` and `YELLO_CONFIG_DIR` from its original environment. A worker session key selects credentials already present in that store; it does not transfer them.
+Generated recovery commands quote arguments and preserve operation IDs and explicit acting identities. Normal installed output uses `yello`, with an executable-only fallback when PATH selects another binary or the CLI runs from source. Launchers preserve explicit server and state-directory settings in child environments; command output does not reconstruct them. Shell activation exports only the identity selectors. A worker session key selects credentials in the shared state file; it does not transfer them. See the [state and command cleanup contract](cli-state-and-command-cleanup-spec.md).
 
 ## Creation and authorization
 

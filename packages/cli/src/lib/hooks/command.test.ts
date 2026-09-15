@@ -1,5 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -26,8 +35,8 @@ function fixture(sessionId = "one") {
 	const directory = mkdtempSync(join(tmpdir(), "yello-hook-command-"));
 	const api = provisioningServer();
 	const native = fakeCodexServer(sessionId);
-	const storage = new FileAgentStorage(join(directory, "agent-auth-v2", "state.json"));
-	new FileHumanCredentialStorage(join(directory, "credentials.json")).set(api.origin, {
+	const storage = new FileAgentStorage(join(directory, "state.json"));
+	new FileHumanCredentialStorage(join(directory, "state.json")).set(api.origin, {
 		accessToken: "test-only-human",
 		tokenType: "Bearer",
 		expiresAt: new Date(Date.now() + 60000).toISOString(),
@@ -73,6 +82,7 @@ function fixture(sessionId = "one") {
 				env: {
 					...process.env,
 					YELLO_SENTRY_DSN: "",
+					HOME: directory,
 					YELLO_CONFIG_DIR: directory,
 					YELLO_SERVER_URL: api.origin,
 					YELLO_NATIVE_REGISTRATION: "",
@@ -322,6 +332,7 @@ test("malformed directory config creates no runtime or saved startup attempt", a
 
 test("malformed input and selector flags fail before any registration or assignment", async () => {
 	const f = fixture();
+	const original = readFileSync(f.storage.file, "utf8");
 
 	for (const options of [
 		{ input: "{}" },
@@ -337,7 +348,7 @@ test("malformed input and selector flags fail before any registration or assignm
 	}
 
 	expect(f.api.requests).toEqual([]);
-	expect(existsSync(f.storage.file)).toBe(false);
+	expect(readFileSync(f.storage.file, "utf8")).toBe(original);
 });
 
 test("a rejected registration reports the quota and resumes the same attempt when capacity returns", async () => {
@@ -655,7 +666,14 @@ test.each(["recover", "close", "session-change"])(
 		await f.run({ args: ["hooks", "session-start", "--via", "claude"], env: { CLAUDE_PID: "4242" } });
 		const assignment = f.storage.getAssignment("claude:one");
 		expect(assignment).not.toBeNull();
-		const values = { YELLO_CONFIG_DIR: f.directory, YELLO_SERVER_URL: f.api.origin, CLAUDE_CODE_SESSION_ID: "one" };
+
+		const values = {
+			HOME: f.directory,
+			YELLO_CONFIG_DIR: f.directory,
+			YELLO_SERVER_URL: f.api.origin,
+			CLAUDE_CODE_SESSION_ID: "one",
+		};
+
 		const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
 		Object.assign(process.env, values);
 		cleanup.push(() => {

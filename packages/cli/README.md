@@ -77,7 +77,7 @@ Native batches include explicit acknowledgment instructions. A reply and acknowl
 
 ## Develop locally
 
-The packaged CLI defaults to `https://yello.sh`. Set `YELLO_SERVER_URL` for another server. The development script resolves the Portless API address and trusts its local CA; packaged executables don't discover Portless.
+The packaged CLI defaults to `https://yello.sh`. Set `YELLO_SERVER_URL` for another server. The development script resolves the Portless API address, trusts its local CA, and uses the stable ignored `<checkout>/.data/cli` state directory. Explicit server, state-directory, and certificate overrides are honored. Packaged executables use `~/.config/yello/state.json` by default and do not discover Portless. See [CLI development environment](../../.docs/reference/cli-development.md) for native host setup.
 
 ```bash
 bun install

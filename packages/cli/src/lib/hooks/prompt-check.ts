@@ -37,5 +37,5 @@ export async function promptCheck(context: SessionContext, serverUrl: string): P
 		return undefined;
 	}
 
-	return `Yello stream: disconnected. ${armInstruction(record.identity.handle, serverUrl)}`;
+	return `Yello stream: disconnected. ${armInstruction(record.identity.handle)}`;
 }

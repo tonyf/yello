@@ -4,9 +4,10 @@ import { defineGroup } from "@/commands/group";
 import { swarmBoardCommands } from "@/commands/swarm-board";
 import { friendlyAgentUsername, requestedAgentUsername } from "@/lib/agent-username";
 import type { YelloApi } from "@/lib/api";
+import { cliCommand } from "@/lib/current-cli";
 import { bold, dim, green, terminalSafeText } from "@/lib/format";
 import { CliError, errorDocument, prettyArg, printSuccess } from "@/lib/json-output";
-import { recoveryCommand, standaloneActivation } from "@/lib/recovery-command";
+import { standaloneActivation } from "@/lib/recovery-command";
 import { type AgentRuntime, parseAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 type Visibility = "private" | "organization" | "public";
@@ -55,10 +56,7 @@ function validateOwners(runtime: AgentRuntime, handles: ReturnType<typeof agents
 }
 
 function enrollCommand(runtime: AgentRuntime, swarmId: string, handle: string): string {
-	return recoveryCommand(
-		["--as", runtime.agent.handle, "swarm", "add", swarmId, "--agents", handle],
-		runtime.serverUrl,
-	);
+	return cliCommand(["--as", runtime.agent.handle, "swarm", "add", swarmId, "--agents", handle]);
 }
 
 async function allSwarms(api: YelloApi, status: "active" | "all" = "active"): Promise<SwarmEntry[]> {

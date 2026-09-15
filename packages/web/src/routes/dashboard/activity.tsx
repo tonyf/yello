@@ -58,17 +58,11 @@ function ActivityPage() {
 			live={{
 				data: live.data,
 				isPending: live.isPending,
-				isError: live.isError,
+				isError: live.isError || updates.isError,
 				hasMore: live.hasMore,
 				loadingMore: live.loadingMore,
 				olderError: !!live.olderError,
 				onLoadMore: live.loadOlder,
-				onRefresh: async () => {
-					await Promise.all([
-						live.refresh(),
-						qc.invalidateQueries({ queryKey: ["activity-chat-previews", viewerId] }),
-					]);
-				},
 			}}
 			hasMore={query.hasMore || contacts.hasNextPage}
 			loadingMore={query.loadingMore || contacts.loadingMore}

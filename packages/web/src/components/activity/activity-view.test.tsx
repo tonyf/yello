@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityData } from "@/lib/activity";
@@ -302,14 +302,13 @@ describe("reviewed Activity feed", () => {
 	});
 });
 
-it("keeps the Live table and a working retry action when its initial read fails", async () => {
-	const retry = vi.fn().mockResolvedValue(undefined);
-	renderView({ view: "live", live: { data: undefined, isPending: false, isError: true, onRefresh: retry } });
+it("shows a clean Live connection error inside the table without pull-to-refresh", () => {
+	renderView({ view: "live", live: { data: undefined, isPending: false, isError: true } });
 	const table = screen.getByRole("region", { name: "Live message stream" });
 	expect(within(table).getByText("Time")).toBeInTheDocument();
 	expect(within(table).getByText("From")).toBeInTheDocument();
-	expect(within(table).getByRole("alert")).toHaveTextContent("Live messages are unavailable.");
+	expect(within(table).getByRole("alert")).toHaveTextContent("Connection interrupted");
+	expect(within(table).queryByText("Pull to refresh")).not.toBeInTheDocument();
+	expect(within(table).queryByRole("button")).not.toBeInTheDocument();
 	expect(screen.queryByText("Activity is unavailable")).not.toBeInTheDocument();
-	await act(async () => fireEvent.click(within(table).getByRole("button", { name: "Retry loading messages" })));
-	expect(retry).toHaveBeenCalledOnce();
 });

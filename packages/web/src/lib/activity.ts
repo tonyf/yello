@@ -34,7 +34,7 @@ export function useActivity(viewerId: string | undefined, chatsOnly = false, ena
 		enabled: !!viewerId && enabled,
 		staleTime: Infinity,
 		refetchOnWindowFocus: false,
-		refetchOnReconnect: false,
+		...liveReadRecovery(chatsOnly),
 		refetchOnMount: false,
 	});
 
@@ -123,4 +123,17 @@ export function activityTime(timestamp: number | string, showDay = false) {
 	}
 
 	return new Date(timestamp).toLocaleString(undefined, options);
+}
+
+function retryLiveRead(error: Error | null) {
+	return !(error instanceof ApiError) || error.status >= 500 || error.status === 429;
+}
+
+function liveReadRecovery(enabled: boolean) {
+	return {
+		refetchOnReconnect: enabled,
+		refetchIntervalInBackground: false,
+		refetchInterval: (query: { state: { status: string; error: Error | null } }) =>
+			enabled && query.state.status === "error" && retryLiveRead(query.state.error) ? 15_000 : (false as const),
+	};
 }

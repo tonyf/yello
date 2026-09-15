@@ -35,7 +35,6 @@ export interface PullToRefreshProps {
 	scrollRef?: RefObject<HTMLElement | null>;
 	scrolling?: boolean;
 	refreshLabel?: string;
-	refreshActionVisible?: boolean;
 	/** Keeps the indicator active while an externally managed refresh runs. */
 	refreshing?: boolean;
 	disabled?: boolean;
@@ -185,6 +184,7 @@ function usePullGesture({
 	holdDistance = 68,
 }: PullToRefreshProps) {
 	const rootRef = useRef<HTMLElement>(null);
+	const onRefreshRef = useRef(onRefresh);
 	const suppressClick = useRef(false);
 	const [failed, setFailed] = useState(false);
 	const gestureRef = useRef<Gesture>({ ...EMPTY_GESTURE });
@@ -206,10 +206,11 @@ function usePullGesture({
 	const isRefreshing = refreshing || internalRefreshing;
 
 	useLayoutEffect(() => {
+		onRefreshRef.current = onRefresh;
 		disabledRef.current = disabled;
 		externalRefreshingRef.current = refreshing;
 		refreshingRef.current = isRefreshing;
-	}, [disabled, refreshing, isRefreshing]);
+	}, [onRefresh, disabled, refreshing, isRefreshing]);
 
 	const setStatus = useCallback((next: PullToRefreshStatus) => {
 		if (statusRef.current === next) return;
@@ -254,7 +255,7 @@ function usePullGesture({
 		settle(restingDistance);
 
 		try {
-			await onRefresh();
+			await onRefreshRef.current();
 			rootRef.current?.scrollTo({ top: 0, behavior: "instant" });
 		} catch {
 			setFailed(true);
@@ -269,7 +270,7 @@ function usePullGesture({
 				settle(0);
 			}
 		}
-	}, [onRefresh, restingDistance, rootRef, setStatus, settle]);
+	}, [restingDistance, rootRef, setStatus, settle]);
 
 	const cancelPull = useCallback(() => {
 		gestureRef.current = { ...EMPTY_GESTURE };
@@ -496,7 +497,6 @@ export function PullToRefresh(props: PullToRefreshProps) {
 		scrollRef,
 		scrolling,
 		refreshLabel = "Refresh content",
-		refreshActionVisible = false,
 		disabled = false,
 		pullingLabel = "Pull to refresh",
 		releaseLabel = "Release to refresh",
@@ -562,7 +562,7 @@ export function PullToRefresh(props: PullToRefreshProps) {
 				<Button
 					variant="secondary"
 					size="sm"
-					className={refreshActionVisible ? "m-3" : "sr-only focus:not-sr-only"}
+					className="sr-only focus:not-sr-only"
 					disabled={isRefreshing}
 					onClick={() => void runRefresh()}
 				>

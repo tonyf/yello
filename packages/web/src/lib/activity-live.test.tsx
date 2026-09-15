@@ -64,3 +64,30 @@ it("keeps the feed snapshot unchanged through timers and visibility changes unti
 	expect(fetch).toHaveBeenCalledTimes(2);
 	client.clear();
 });
+
+it("automatically retries a failed Live history read and stops polling once connected", async () => {
+	vi.useFakeTimers();
+	const fetch = vi.fn().mockResolvedValue(Response.json({ error: "Offline" }, { status: 503 }));
+	vi.stubGlobal("fetch", fetch);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+	const hook = renderHook(() => useActivity("viewer", true), {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
+
+	await act(() => vi.advanceTimersByTimeAsync(2_000));
+	expect(hook.result.current.isError).toBe(true);
+	fetch.mockImplementation(async () =>
+		Response.json({ entries: [], authorizedSources: [], ownedAgentIds: [], attention: { requests: [] } }),
+	);
+	await act(() => vi.advanceTimersByTimeAsync(15_000));
+	expect(hook.result.current.isError).toBe(false);
+	expect(hook.result.current.data).toBeDefined();
+	const recoveredReads = fetch.mock.calls.length;
+	await act(() => vi.advanceTimersByTimeAsync(60_000));
+	expect(fetch).toHaveBeenCalledTimes(recoveredReads);
+	hook.unmount();
+	client.clear();
+});

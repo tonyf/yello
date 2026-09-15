@@ -26,7 +26,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 	onLoadMore,
 	onRefresh,
 	onVisibleItemsChange,
-	errorMessage,
+	statusContent,
 	hideScrollbar = false,
 	emptyMessage = "No activity yet.",
 }: {
@@ -38,7 +38,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 	scrollRef?: RefObject<HTMLElement | null>;
 	hideScrollbar?: boolean;
 	emptyMessage?: string;
-	errorMessage?: string;
+	statusContent?: ReactNode;
 	onVisibleItemsChange?: (items: T[]) => void;
 } & ActivityListActions) {
 	"use no memo";
@@ -88,28 +88,16 @@ export function ScrollVirtualList<T extends { id: string }>({
 
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
-			<PullToRefresh
-				scrollRef={scrollElement}
-				ariaLabel={`Scrollable ${label.toLowerCase()}`}
-				refreshLabel={errorMessage ? "Retry loading messages" : "Refresh activity"}
-				refreshActionVisible={!!errorMessage}
-				onRefresh={onRefresh ?? (() => {})}
-				disabled={!onRefresh}
+			<ActivityScroller
+				scrollElement={scrollElement}
+				label={label}
+				onRefresh={onRefresh}
 				scrolling={virtualizer.isScrolling}
-				className={cn(
-					"scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-					hideScrollbar
-						? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-						: "scrollbar-subtle activity-scrollbar [scrollbar-gutter:stable]",
-				)}
+				hideScrollbar={hideScrollbar}
 			>
-				{errorMessage && (
-					<p role="alert" className="px-4 pb-4 text-sm text-destructive">
-						{errorMessage}
-					</p>
-				)}
-				{!errorMessage && !items.length && !hasMore && (
-					<p className="rounded-2xl border p-5 text-sm text-muted-foreground">{emptyMessage}</p>
+				{statusContent}
+				{!statusContent && !items.length && !hasMore && (
+					<p className="p-5 text-sm text-muted-foreground">{emptyMessage}</p>
 				)}
 				<ul
 					aria-label={label}
@@ -148,7 +136,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 					olderError={olderError}
 					onLoadMore={onLoadMore}
 				/>
-			</PullToRefresh>
+			</ActivityScroller>
 		</div>
 	);
 }
@@ -205,3 +193,55 @@ function ActivityFooter({
 		</div>
 	);
 }
+
+function ActivityScroller({
+	scrollElement,
+	label,
+	onRefresh,
+	scrolling,
+	hideScrollbar,
+	children,
+}: {
+	scrollElement: RefObject<HTMLElement | null>;
+	label: string;
+	onRefresh?: () => Promise<void>;
+	scrolling: boolean;
+	hideScrollbar: boolean;
+	children: ReactNode;
+}) {
+	const className = cn(
+		"scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+		hideScrollbar
+			? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+			: "scrollbar-subtle activity-scrollbar [scrollbar-gutter:stable]",
+	);
+
+	if (onRefresh)
+		return (
+			<PullToRefresh
+				scrollRef={scrollElement}
+				ariaLabel={`Scrollable ${label.toLowerCase()}`}
+				refreshLabel="Refresh activity"
+				onRefresh={onRefresh}
+				scrolling={scrolling}
+				className={className}
+			>
+				{children}
+			</PullToRefresh>
+		);
+
+	/* oxlint-disable jsx-a11y/no-noninteractive-tabindex -- The virtual scroll region supports keyboard scrolling and focus restoration. */
+	return (
+		<section
+			tabIndex={0}
+			ref={scrollElement}
+			aria-label={`Scrollable ${label.toLowerCase()}`}
+			style={{ overflowAnchor: "none" }}
+			className={className}
+		>
+			{children}
+		</section>
+	);
+}
+
+/* oxlint-enable jsx-a11y/no-noninteractive-tabindex */

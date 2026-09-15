@@ -140,3 +140,19 @@ it("refreshes on completed top-edge wheel overscroll, but not ordinary scrolling
 	expect(refresh).toHaveBeenCalledOnce();
 	expect(node).toHaveAttribute("data-state", "idle");
 });
+
+it("releases a wheel pull after the parent renders with a new refresh callback", async () => {
+	vi.useFakeTimers();
+	const first = vi.fn().mockResolvedValue(undefined);
+	const latest = vi.fn().mockResolvedValue(undefined);
+	const view = render(<Harness refresh={first} />);
+	const node = screen.getByRole("region");
+	node.scrollTo = vi.fn();
+	fireEvent.wheel(node, { deltaY: -150 });
+	expect(node).toHaveAttribute("data-state", "ready");
+	view.rerender(<Harness refresh={latest} />);
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(latest).toHaveBeenCalledOnce();
+	expect(first).not.toHaveBeenCalled();
+	expect(node).toHaveAttribute("data-state", "idle");
+});

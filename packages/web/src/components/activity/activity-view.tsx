@@ -19,7 +19,10 @@ export type ActivityViewProps = {
 	deniedChatIds?: string[];
 	onFeedVisibleChatsChange?: (ids: string[]) => void;
 	onLiveVisibleChatsChange?: (ids: string[]) => void;
-	live?: { data: ActivityData | undefined; isPending: boolean; isError: boolean } & ActivityListActions;
+	live?: { data: ActivityData | undefined; isPending: boolean; isError: boolean } & Omit<
+		ActivityListActions,
+		"onRefresh"
+	>;
 	isPending: boolean;
 	isError: boolean;
 	activeChatIds?: string[];
@@ -126,19 +129,16 @@ export function ActivityView(props: ActivityViewProps) {
 							forceMount
 							className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0"
 						>
-							{live.isPending && !live.data && <ActivityLoading />}
-							{(live.data || live.isError) && (
-								<LiveMessages
-									isError={live.isError}
-									entries={liveEntries}
-									onVisibleChatsChange={props.onLiveVisibleChatsChange}
-									hasMore={live.hasMore}
-									loadingMore={live.loadingMore}
-									olderError={live.olderError}
-									onLoadMore={live.onLoadMore}
-									onRefresh={live.onRefresh}
-								/>
-							)}
+							<LiveMessages
+								isError={live.isError}
+								isPending={live.isPending}
+								entries={liveEntries}
+								onVisibleChatsChange={props.onLiveVisibleChatsChange}
+								hasMore={live.hasMore}
+								loadingMore={live.loadingMore}
+								olderError={live.olderError}
+								onLoadMore={live.onLoadMore}
+							/>
 						</TabsContent>
 					</div>
 				</Tabs>

@@ -6,13 +6,14 @@ import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
 import { attachSelectedSession } from "./attachment-service";
+import { nativeTransport } from "./connector-delivery";
 import { type NativeRegistration, readRegistration, verifyRegistration } from "./registration";
 
 const Drained = z.object({ presentations: z.array(z.string()) });
 
 /**
- * A Codex turn boundary presents whatever the thread's connector has due. A dead connector is
- * replaced through the saved selection; a thread without a selected identity has nothing to deliver.
+ * Only fallback delivery uses Codex turn boundaries. Native push connectors own their recovery;
+ * a dead fallback connector is replaced through the saved selection.
  */
 export async function hookDelivery(context: SessionContext, explicitSocket: string | undefined, signal: AbortSignal) {
 	const serverUrl = getServerUrl();
@@ -20,12 +21,12 @@ export async function hookDelivery(context: SessionContext, explicitSocket: stri
 	const assignment = storage.getAssignment(context.key);
 
 	if (!assignment || assignment.cleared) return [];
-	let registration = await liveRegistration(storage, context, serverUrl);
+	let registration = await turnRegistration(storage, context, serverUrl);
 
 	if (!registration && (await reattach(context, explicitSocket, signal)))
-		registration = await liveRegistration(storage, context, serverUrl);
+		registration = await turnRegistration(storage, context, serverUrl);
 
-	if (!registration) return [];
+	if (!registration || nativeTransport(registration) !== "hooks") return [];
 
 	const response = await fetch("http://localhost/drain", {
 		unix: registration.socket,
@@ -69,7 +70,7 @@ export async function hookSessionEnd(context: SessionContext, signal: AbortSigna
 	return response.ok;
 }
 
-async function liveRegistration(
+async function turnRegistration(
 	storage: FileAgentStorage,
 	context: SessionContext,
 	serverUrl: string,
@@ -81,8 +82,16 @@ async function liveRegistration(
 	try {
 		const registration = readRegistration(attachment.connection.registration);
 
-		if (registration.generation !== attachment.connection.generation) return undefined;
-		await verifyRegistration(registration, context.key, serverUrl);
+		if (
+			registration.generation !== attachment.connection.generation ||
+			registration.contextKey !== context.key ||
+			registration.serverUrl !== serverUrl ||
+			registration.via !== "codex"
+		)
+			return undefined;
+
+		// The saved native route is enough to skip this hook, even while its supervisor reconnects.
+		if (nativeTransport(registration) === "hooks") await verifyRegistration(registration, context.key, serverUrl);
 
 		return registration;
 	} catch {

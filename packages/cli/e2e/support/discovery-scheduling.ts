@@ -39,7 +39,7 @@ async function until(predicate: () => Promise<boolean>, label: string, timeout =
 // oxlint-disable-next-line complexity/complexity -- Keep these independently gated effects and their cleanup in one scenario.
 export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 	const sql = harness.sql;
-	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 	const native = ["discovery-receiver", "discovery-sender"].map((id) => ({ id, host: fakeCodexServer(id) }));
 	const prefix = `e2e-disc-${harness.runId}-`;
 	let release = () => {};

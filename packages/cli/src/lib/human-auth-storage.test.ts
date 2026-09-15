@@ -14,7 +14,7 @@ describe("FileHumanCredentialStorage", () => {
 	test("stores independent credentials per server in an owner-only file", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-human-auth-"));
 		cleanup.push(root);
-		const file = join(root, ".yello", "credentials.json");
+		const file = join(root, "state.json");
 		const storage = new FileHumanCredentialStorage(file);
 
 		storage.set("https://one.example", {
@@ -30,7 +30,7 @@ describe("FileHumanCredentialStorage", () => {
 
 		expect(storage.get("https://one.example")?.accessToken).toBe("one-token");
 		expect(storage.get("https://two.example")?.accessToken).toBe("two-token");
-		expect(statSync(join(root, ".yello")).mode & 0o777).toBe(0o700);
+		expect(statSync(root).mode & 0o777).toBe(0o700);
 		expect(statSync(file).mode & 0o777).toBe(0o600);
 		expect(readFileSync(file, "utf8")).not.toContain("server-secret-token");
 

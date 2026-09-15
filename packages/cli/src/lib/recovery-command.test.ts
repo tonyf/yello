@@ -1,46 +1,45 @@
 import { expect, test } from "bun:test";
-import { recoveryCommand } from "@/lib/recovery-command";
+import { cliCommand } from "./current-cli";
+import { standaloneActivation } from "./recovery-command";
 
-test("recovery commands preserve server, configuration, and arguments without shell expansion", async () => {
-	const serverUrl = "https://example.test";
-	const configDir = "/tmp/a b'$(printf EXPANDED)`printf EXPANDED`";
-	const args = ["--as", "alice/parent", "agent", "create", "--name", "a'b; $(printf EXPANDED)"];
-	const command = recoveryCommand(args, serverUrl, configDir);
+test("commands preserve arguments without shell expansion or reconstructing configuration", async () => {
+	const args = ["--as", "alice/parent", "agent", "create", "--name", "a'b; $(printf EXPANDED)`printf EXPANDED`", ""];
+	const command = cliCommand(args, "yello");
 
-	const process = Bun.spawn(
+	const child = Bun.spawn(
 		["/bin/sh", "-c", `yello() { printf '<%s>' "$YELLO_SERVER_URL" "$YELLO_CONFIG_DIR" "$@"; }; ${command}`],
-		{ stdout: "pipe", stderr: "pipe" },
+		{
+			env: { ...process.env, YELLO_SERVER_URL: "https://local.test", YELLO_CONFIG_DIR: "/tmp/local state" },
+			stdout: "pipe",
+			stderr: "pipe",
+		},
 	);
 
-	expect(await new Response(process.stdout).text()).toBe(
-		[serverUrl, configDir, ...args].map((value) => `<${value}>`).join(""),
+	expect(await new Response(child.stdout).text()).toBe(
+		["https://local.test", "/tmp/local state", ...args].map((value) => `<${value}>`).join(""),
 	);
-	expect(await process.exited).toBe(0);
+	expect(await child.exited).toBe(0);
+	expect(command).not.toContain("YELLO_");
 });
 
 for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"]) {
-	test(`worker cleanup clears inherited ${native}`, async () => {
-		const command = recoveryCommand(
-			["logout", "--agent"],
-			"https://example.test",
-			"/tmp/review-unused",
-			"agent-worker",
-		);
+	test(`worker activation clears inherited ${native} and preserves the launcher's configuration`, async () => {
+		const activation = standaloneActivation("agent-worker'one");
 
 		const child = Bun.spawn(
 			[
 				"/bin/sh",
 				"-c",
-				`yello() { printf '<%s>' "$CODEX_THREAD_ID" "$CLAUDE_CODE_SESSION_ID" "$YELLO_AGENT_SESSION" "$@"; }; ${command}`,
+				`${activation}; printf '<%s>' "$CODEX_THREAD_ID" "$CLAUDE_CODE_SESSION_ID" "$YELLO_AGENT_SESSION" "$YELLO_CONFIG_DIR"`,
 			],
 			{
-				env: { ...process.env, [native]: "inherited-session" },
+				env: { ...process.env, [native]: "inherited-session", YELLO_CONFIG_DIR: "/tmp/worker state" },
 				stdout: "pipe",
 				stderr: "pipe",
 			},
 		);
 
-		expect(await new Response(child.stdout).text()).toBe("<><><agent-worker><logout><--agent>");
+		expect(await new Response(child.stdout).text()).toBe("<><><agent-worker'one></tmp/worker state>");
 		expect(await child.exited).toBe(0);
 	});
 }

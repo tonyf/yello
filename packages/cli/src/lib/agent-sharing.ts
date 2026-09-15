@@ -1,8 +1,8 @@
 import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
 import { z } from "zod";
 import { FileAgentStorage } from "./agent-storage";
+import { cliCommand } from "./current-cli";
 import { AgentSharing, readDirectorySharing } from "./directory-sharing";
-import { currentRecoveryCommand } from "./recovery-command";
 import type { AgentRuntime } from "./runtime";
 import { resolveSessionContext, standaloneSession } from "./session-context";
 
@@ -24,7 +24,7 @@ export function sharingDirectory(runtime: AgentRuntime): string {
 	return process.cwd();
 }
 
-export function directoryDefaultQuestion(directory: string, sharing: AgentSharing, serverUrl: string) {
+export function directoryDefaultQuestion(directory: string, sharing: AgentSharing) {
 	try {
 		const existing = readDirectorySharing(directory).sharing;
 
@@ -41,7 +41,7 @@ export function directoryDefaultQuestion(directory: string, sharing: AgentSharin
 	return {
 		question: `Use ${sharing.visibility} visibility by default for all new chats started in ${JSON.stringify(directory)}?`,
 		options: ["Yes, save for this folder", "No, only this chat"],
-		saveCommand: currentRecoveryCommand(args, serverUrl),
+		saveCommand: cliCommand(args),
 		instruction:
 			"Ask this question with the host's native question tool. Run saveCommand only if the user chooses Yes. A dismissal leaves the folder default unchanged.",
 	};

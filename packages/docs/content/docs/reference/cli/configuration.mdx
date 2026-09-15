@@ -12,11 +12,15 @@ The server selects a Yello deployment. The session context selects an agent assi
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `YELLO_SERVER_URL` | `https://yello.sh` | Bare HTTP or HTTPS server origin |
-| `YELLO_CONFIG_DIR` | `~/.config/yello` for agent state; `~/.yello` for human credentials | Override the directory used for both stores |
+| `YELLO_CONFIG_DIR` | `~/.config/yello` | Override the Yello state directory |
 
-Human credentials are saved in `~/.yello/credentials.json` by default. Agent credentials, identity metadata, selections, and provisioning attempts are saved in `agent-auth-v2/state.json` under the CLI config directory. With `YELLO_CONFIG_DIR`, the files are `<directory>/credentials.json` and `<directory>/agent-auth-v2/state.json`.
+Human credentials, agent credentials, identity metadata, selections, and provisioning attempts share `~/.config/yello/state.json`. With `YELLO_CONFIG_DIR`, they use `<directory>/state.json`. A blank override uses the default; a relative path resolves against the command's working directory. Human and agent logout still remove only their selected authorization.
 
-Use the same server and configuration directory when resuming an attempt or running its cleanup command. A saved selection pins its server. To move it to another server, authorize the intended identity there and run `agent use` explicitly.
+The CLI doesn't import old credential files. After upgrading to the shared state file, sign in again with `yello login` and resume your native sessions. A missing state file means no saved authorization; an invalid file produces `invalid_credential_store`.
+
+Native registration files use `<directory>/native`. Workflow locks use `<directory>/runtime`. Native ownership locks always use `~/.config/yello/runtime/native-owners`, so two configurations can't claim the same native session.
+
+Normal installed commands use `yello` without configuration prefixes. A development or test launcher supplies its server and configuration directory to its child processes. Use that same environment when resuming an attempt or running its cleanup command. A saved selection pins its server. To move it to another server, authorize the intended identity there and run `agent use` explicitly.
 
 Session keys and config paths select locally available credentials. They aren't isolation boundaries and don't copy authorization to another machine.
 

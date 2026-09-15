@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import type { CliResult, RunOptions, SpawnOptions } from "./types";
@@ -120,7 +119,7 @@ export class CliClient {
 		}
 	}
 
-	async deliveryEnvironment(chatId: string, prefix: string[] = [], env?: Record<string, string>) {
+	async deliveryEnvironment(chatId: string, prefix: string[] = [], env?: Record<string, string | undefined>) {
 		const key = JSON.stringify([chatId, prefix, env?.YELLO_AGENT_SESSION]);
 		const existing = this.writers.get(key);
 
@@ -174,6 +173,7 @@ export class CliClient {
 			command: [this.executable, ...args],
 			env: {
 				...basicProcessEnvironment(),
+				HOME: this.configDirectory,
 				// Exercise the machine-readable agent contract regardless of the host environment.
 				AI_AGENT: "yello-cli-e2e",
 				YELLO_SERVER_URL: this.serverUrl,
@@ -190,9 +190,5 @@ export class CliClient {
 		this.registerProcess(process);
 
 		return process;
-	}
-
-	checkpointPath(): string {
-		return join(this.configDirectory, "chat-offsets.json");
 	}
 }

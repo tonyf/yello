@@ -29,7 +29,7 @@
 	},
 	"type": "module",
 	"scripts": {
-		"dev": "NODE_EXTRA_CA_CERTS=\"${PORTLESS_STATE_DIR:-$HOME/.portless}/ca.pem\" YELLO_SERVER_URL=\"$(portless get api.yello.dev)\" bun run src/index.ts",
+		"dev": "bun run scripts/dev.ts",
 		"build": "bun build --compile --bytecode --sourcemap --production --format esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define YELLO_DISTRIBUTION='\"standalone\"' ./src/index.ts --outfile ./dist/yello && bun run scripts/sign-executable.ts ./dist/yello",
 		"build:executables": "bun run scripts/build-executables.ts --all",
 		"build:npm": "bun run scripts/build-npm.ts",

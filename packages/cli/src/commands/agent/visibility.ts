@@ -79,7 +79,7 @@ export const visibilityCommand = define({
 				if (values.organization !== undefined) update.organizationId = selected.organizationId;
 				const agent = await changeAgentSharing(runtime, update);
 
-				const directoryDefault = directoryDefaultQuestion(directory, AgentSharing.parse(agent), runtime.serverUrl);
+				const directoryDefault = directoryDefaultQuestion(directory, AgentSharing.parse(agent));
 
 				if (values.pretty) {
 					console.log(`${agent.handle} is ${agent.visibility}.`);

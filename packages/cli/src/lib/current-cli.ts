@@ -5,9 +5,7 @@ export function currentCliArguments(executable = process.execPath, entrypoint = 
 }
 
 export function currentCliCommand(executable = process.execPath, entrypoint = Bun.main) {
-	const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-
-	return currentCliArguments(executable, entrypoint).map(quote).join(" ");
+	return currentCliArguments(executable, entrypoint).map(shellWord).join(" ");
 }
 
 /** Bare commands are safe only when PATH selects this standalone installation. */
@@ -21,4 +19,13 @@ export function nativeCliCommand(executable = process.execPath, entrypoint = Bun
 	}
 
 	return currentCliCommand(executable, entrypoint);
+}
+
+/** Quote argument values once for commands copied into a shell. */
+export function shellWord(value: string): string {
+	return /^[a-zA-Z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
+}
+
+export function cliCommand(args: string[], command = nativeCliCommand()): string {
+	return [command, ...args.map(shellWord)].join(" ");
 }

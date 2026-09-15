@@ -210,7 +210,7 @@ async function fixture(
 
 	cleanup.push(() => server.stop(true));
 	const serverUrl = `http://localhost:${server.port}`;
-	const storage = new FileAgentStorage(join(configDir, "agent-auth-v2/state.json"));
+	const storage = new FileAgentStorage(join(configDir, "state.json"));
 	const issuer = `${serverUrl}/api/auth`;
 
 	const provider: ProviderConfig = {
@@ -246,7 +246,7 @@ async function fixture(
 	storage.setIdentity("alice/coordinator", "auth-coordinator", serverUrl, { name: "Coordinator", kind: "ephemeral" });
 
 	if (!options.missingHuman)
-		new FileHumanCredentialStorage(join(configDir, "credentials.json")).set(serverUrl, {
+		new FileHumanCredentialStorage(join(configDir, "state.json")).set(serverUrl, {
 			accessToken: "human-token",
 			tokenType: "Bearer",
 			expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -314,8 +314,8 @@ describe("recoverable swarm creation", () => {
 		expect(error.code).toBe("swarm_setup_incomplete");
 		const assignment = error.details.assignments[0];
 		expect(assignment.enrolled).toBe(false);
-		expect(assignment.recoveryCommand).toBe(
-			`YELLO_SERVER_URL=${f.serverUrl} YELLO_CONFIG_DIR=${f.configDir} yello --as alice/coordinator swarm add ${swarmId} --agents ${assignment.agent.handle}`,
+		expect(assignment.recoveryCommand).toEndWith(
+			`--as alice/coordinator swarm add ${swarmId} --agents ${assignment.agent.handle}`,
 		);
 
 		const binding = f.storage.getSession(
@@ -381,7 +381,7 @@ describe("recoverable swarm creation", () => {
 
 test("concurrent worker provisioning serializes host defaults and preserves human and coordinator", async () => {
 	const f = await fixture({ delayRegistration: true });
-	const human = new FileHumanCredentialStorage(join(f.configDir, "credentials.json"));
+	const human = new FileHumanCredentialStorage(join(f.configDir, "state.json"));
 	const originalHuman = human.get(f.serverUrl);
 	const originalCoordinator = f.storage.getSession("explicit:coordinator", f.serverUrl);
 
@@ -415,7 +415,7 @@ test("concurrent worker provisioning serializes host defaults and preserves huma
 test("failed provisioning exposes a session that resumes and returns the same assignment", async () => {
 	const f = await fixture();
 	f.controls.failWorkerSelf = true;
-	const human = new FileHumanCredentialStorage(join(f.configDir, "credentials.json"));
+	const human = new FileHumanCredentialStorage(join(f.configDir, "state.json"));
 	const originalHuman = human.get(f.serverUrl);
 	const failed = await f.run(["agent", "create", "--username", "recover-worker"]);
 	expect(failed.exitCode).not.toBe(0);
@@ -473,7 +473,7 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	expect(error.code).toBe("provisioning_cleanup_failed");
 	expect(error.details.attemptId).toBe(session);
 	expect(error.details.recoveryCommand).toContain(`agent create --resume ${session} --cancel`);
-	expect(error.details.recoveryCommand).toContain(`YELLO_SERVER_URL=${f.serverUrl}`);
+	expect(error.details.recoveryCommand).not.toContain("YELLO_SERVER_URL=");
 	expect(error.message).not.toContain("retry logout");
 	expect(await f.storage.getAgentConnection(details.agentId)).not.toBeNull();
 	f.controls.failRevoke = false;
@@ -488,15 +488,15 @@ test("cleanup preserves failed revocations and cancels only the assigned attempt
 	const resumed = await f.run(["agent", "create", "--resume", session]);
 	const cancelled = JSON.parse(resumed.stderr).error;
 	expect(cancelled.code).toBe("provisioning_cancelled");
-	expect(cancelled.details.recoveryCommand).toContain("yello agent create");
+	expect(cancelled.details.recoveryCommand).toEndWith("agent create");
 	expect(cancelled.details.recoveryCommand).not.toContain("--resume");
-	expect(cancelled.details.recoveryCommand).toContain(`YELLO_SERVER_URL=${f.serverUrl}`);
+	expect(cancelled.details.recoveryCommand).not.toContain("YELLO_SERVER_URL=");
 	expect(cancelled.details.cleanupCommand).toBeUndefined();
 	expect(cancelled.message).not.toContain("--session");
 	expect(cancelled.message).not.toContain("--resume");
 	expect(f.storage.getSession("explicit:coordinator", f.serverUrl)?.agentId).toBe("auth-coordinator");
 	expect(f.storage.getIdentity("alice/coordinator", f.serverUrl)?.agentId).toBe("auth-coordinator");
-	expect(new FileHumanCredentialStorage(join(f.configDir, "credentials.json")).get(f.serverUrl)?.accessToken).toBe(
+	expect(new FileHumanCredentialStorage(join(f.configDir, "state.json")).get(f.serverUrl)?.accessToken).toBe(
 		"human-token",
 	);
 });

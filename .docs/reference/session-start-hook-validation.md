@@ -68,6 +68,8 @@ Real Claude Code, driven through the Agent SDK with its installed executable and
 
 The Codex smoke initially resolved an older global Yello executable through its login shell. Generated setup and save commands now pin the hook's executable, server, and credential directory. The Claude smoke exercised those absolute source commands successfully. All native tests used synthetic Yello accounts and local services. Test connectors, host processes, hook entries, and temporary credentials were cleaned up afterward.
 
+The pinning described above records the September 10 behavior. The [shared-state and command cleanup](cli-state-and-command-cleanup-spec.md) supersedes those generated environment prefixes: launchers now own configuration, and normal installed output uses `yello`.
+
 ### Config directory
 
 The final config location is `.yello/config.json`. The directory-sharing and hook-command suites passed 29 tests with 230 assertions after this change. These cover reading without creating `.yello`, creating the folder on an explicit save, applying defaults during startup, preserving unrelated JSON fields, and rejecting a symbolic link or file at `.yello`.

@@ -6,6 +6,7 @@ import { CodexAdapter } from "@/lib/delivery/codex";
 import { classifyLifecycleFailure } from "@/lib/delivery/errors";
 import { currentCliArguments, assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { childEnvironment } from "@/lib/paths";
 import { acquireProcessLease } from "@/lib/process-lease";
 import { requestDelay, requestScope } from "@/lib/request";
 import type { NativeAttachment } from "./attachment";
@@ -188,7 +189,7 @@ class CodexSupervisor {
 				stdin: "ignore",
 				stdout: "pipe",
 				stderr: "ignore",
-				env: { ...process.env, YELLO_SERVER_URL: this.options.serverUrl },
+				env: { ...childEnvironment(), YELLO_SERVER_URL: this.options.serverUrl },
 			},
 		);
 

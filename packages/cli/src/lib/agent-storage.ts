@@ -1,20 +1,5 @@
-import { createHash } from "node:crypto";
-import {
-	chmodSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	rmdirSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
 import {
 	type AgentConnection,
-	type ApprovalInfo,
 	generateKeypair,
 	type HostIdentity,
 	type ProviderConfig,
@@ -32,95 +17,18 @@ import {
 	type PreferenceChange,
 	type PreferenceTarget,
 } from "./delivery/subscription";
-import type { AgentSharing, DirectorySharing } from "./directory-sharing";
 import { parseNativeAttachment, type NativeAttachment } from "./hooks/attachment";
+import { loginLeasePath, stateFile } from "./paths";
 import { acquireProcessLease } from "./process-lease";
 import { resolveSessionContext, type SessionAssignment } from "./session-context";
+import type { AgentState, IdentityRecord, ProvisioningAttempt, SessionBinding, StartupRecord } from "./state-schema";
+import { FileStateStorage } from "./state-storage";
 
-export type SessionBinding = {
-	assignmentRevision?: string;
-	agentId: string;
-	serverUrl: string;
-	handle?: string;
-	profileId?: string;
-	name?: string;
-	kind?: "persistent" | "ephemeral";
-	approvalExpiresAt?: string;
-	updatedAt: string;
-};
+export type { IdentityRecord, ProvisioningAttempt, SessionBinding, StartupRecord } from "./state-schema";
 
-export type IdentityRecord = Required<Pick<SessionBinding, "agentId" | "serverUrl" | "handle" | "updatedAt">> &
-	Pick<SessionBinding, "name" | "kind" | "profileId" | "assignmentRevision">;
-
-type SessionOptions = {
-	approvalExpiresAt?: string;
-};
+type SessionOptions = { approvalExpiresAt?: string };
 
 type PendingRegistrationBinding = SessionBinding;
-
-export type ProvisioningAttempt = {
-	sharing?: AgentSharing;
-	name: string;
-	username: string;
-	phase: "ready" | "registering" | "complete" | "cancelled";
-	agentId?: string;
-	approval?: { info: ApprovalInfo; expiresAt: string };
-	identities: IdentityRecord[];
-};
-
-export type StartupRecord = {
-	failure?: { code: string; status?: number };
-	directory?: DirectorySharing;
-	sharingQuestionOffered?: boolean;
-	version: 1;
-	contextKey: string;
-	serverUrl: string;
-	attemptId: string;
-	phase: "reserved" | "provisioned" | "selected";
-	expectedRevision: string | null;
-	identity?: IdentityRecord;
-	assignmentRevision?: string;
-};
-
-type AgentState = {
-	deliveryPreferences: Record<string, DeliveryPreference>;
-	nativeAttachments: Record<string, NativeAttachment>;
-	startups: Record<string, StartupRecord>;
-	version: 2;
-	assignments: Record<string, SessionAssignment>;
-	host: HostIdentity | null;
-	connections: Record<string, AgentConnection>;
-	providers: Record<string, ProviderConfig>;
-	sessions: Record<string, SessionBinding>;
-	registrations: Record<string, PendingRegistrationBinding>;
-	provisioning: Record<string, ProvisioningAttempt>;
-	updatedAt: string;
-};
-
-function emptyState(): AgentState {
-	return {
-		version: 2,
-		deliveryPreferences: {},
-		nativeAttachments: {},
-		assignments: {},
-		startups: {},
-		host: null,
-		connections: {},
-		providers: {},
-		sessions: {},
-		registrations: {},
-		provisioning: {},
-		updatedAt: new Date(0).toISOString(),
-	};
-}
-
-function configDir(): string {
-	return process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello");
-}
-
-function agentStateFile(): string {
-	return join(configDir(), "agent-auth-v2", "state.json");
-}
 
 export function resolveSessionKey(explicit?: string) {
 	const context = resolveSessionContext(explicit);
@@ -151,98 +59,23 @@ export function sessionBindingKey(sessionKey: string, serverUrl: string): string
 
 /** Hold one registration/approval workflow per server and harness session. */
 export function acquireLoginLease(sessionKey: string, serverUrl: string): () => void {
-	const root = join(configDir(), "agent-auth-v2");
-	mkdirSync(root, { recursive: true, mode: 0o700 });
-	const digest = createHash("sha256").update(`${serverUrl}\n${sessionKey}`).digest("hex");
-	const lease = join(root, `login-${digest}.lock`);
-
 	return acquireProcessLease(
-		lease,
+		loginLeasePath(sessionKey, serverUrl),
 		new CliError("A login is already in progress for this credential store.", "login_in_progress"),
 		15 * 60 * 1000,
 	);
 }
 
-function isFileSystemError(cause: unknown, code: string): boolean {
-	return cause instanceof Error && "code" in cause && cause.code === code;
-}
-
-function waitForFileLock(): void {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-}
-
-function credentialStoreBusy(message = "Agent credential store is busy; retry the command."): CliError {
-	return new CliError(message, "credential_store_busy");
-}
-
-function waitForCredentialLock(lock: string, deadline: number): void {
-	try {
-		if (Date.now() - statSync(lock).mtimeMs > 30_000) {
-			rmdirSync(lock);
-
-			return;
-		}
-	} catch (error) {
-		if (isFileSystemError(error, "ENOENT")) return;
-
-		if (Date.now() >= deadline) {
-			throw credentialStoreBusy("Agent credential store lock could not be inspected.");
-		}
-	}
-
-	if (Date.now() >= deadline) throw credentialStoreBusy();
-	waitForFileLock();
-}
-
-function acquireCredentialLock(lock: string): void {
-	const deadline = Date.now() + 2_000;
-
-	for (;;) {
-		try {
-			mkdirSync(lock, { mode: 0o700 });
-
-			return;
-		} catch (error) {
-			if (!isFileSystemError(error, "EEXIST")) throw error;
-			waitForCredentialLock(lock, deadline);
-		}
-	}
-}
-
-function ensurePrivateDirectory(directory: string): void {
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-
-	try {
-		chmodSync(directory, 0o700);
-	} catch {
-		// Some filesystems do not implement POSIX modes.
-	}
-}
-
-function writeStateFile(file: string, state: AgentState): void {
-	state.updatedAt = new Date().toISOString();
-	const temporary = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-	writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-	renameSync(temporary, file);
-
-	try {
-		chmodSync(file, 0o600);
-	} catch {
-		// Some filesystems do not implement POSIX modes.
-	}
-}
-
 export class FileAgentStorage implements Storage {
 	readonly file: string;
+	private readonly store: FileStateStorage;
 	/** Exact connection most recently written through this adapter instance. */
 	lastSetAgentId: string | null = null;
 	private provisioningTarget?: { key: string; serverUrl: string };
 
-	constructor(
-		file = agentStateFile(),
-		private readonly options: { readOnly?: boolean } = {},
-	) {
-		this.file = file;
+	constructor(file = stateFile(), options: { readOnly?: boolean } = {}) {
+		this.store = new FileStateStorage(file, options);
+		this.file = this.store.file;
 	}
 
 	async getHostIdentity(): Promise<HostIdentity | null> {
@@ -920,62 +753,12 @@ export class FileAgentStorage implements Storage {
 	}
 
 	private read(): AgentState {
-		if (!existsSync(this.file)) return emptyState();
-
-		try {
-			const file = lstatSync(this.file);
-
-			if (file.isSymbolicLink() || !file.isFile()) throw new Error("credential path is not a regular file");
-
-			if (process.getuid !== undefined && file.uid !== process.getuid()) {
-				throw new Error("credential file is owned by another user");
-			}
-
-			if (!this.options.readOnly) chmodSync(this.file, 0o600);
-			// SAFETY: This private store is serialized from AgentState by writeStateFile.
-			// The owner/file checks above and version gate below select that format.
-			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
-
-			if (parsed.version !== 2) throw new Error("unsupported version");
-
-			return normalizeState(parsed);
-		} catch (error) {
-			throw new CliError(`Agent credential store is invalid: ${this.file}`, "invalid_credential_store", undefined, {
-				cause: error instanceof Error ? error.message : String(error),
-			});
-		}
+		return this.store.read().agent;
 	}
 
 	private update(change: (state: AgentState) => AgentState): void {
-		if (this.options.readOnly)
-			throw new CliError("Credential inspection cannot modify the store.", "read_only_storage");
-		ensurePrivateDirectory(dirname(this.file));
-		const lock = `${this.file}.lock`;
-		acquireCredentialLock(lock);
-
-		try {
-			writeStateFile(this.file, change(this.read()));
-		} finally {
-			rmdirSync(lock);
-		}
+		this.store.update((state) => ({ ...state, agent: change(state.agent) }));
 	}
-}
-
-function normalizeState(parsed: Partial<AgentState>): AgentState {
-	return {
-		version: 2,
-		deliveryPreferences: parsed.deliveryPreferences ?? {},
-		nativeAttachments: parsed.nativeAttachments ?? {},
-		assignments: parsed.assignments ?? {},
-		startups: parsed.startups ?? {},
-		host: parsed.host ?? null,
-		connections: parsed.connections ?? {},
-		providers: parsed.providers ?? {},
-		sessions: parsed.sessions ?? {},
-		registrations: parsed.registrations ?? {},
-		provisioning: parsed.provisioning ?? {},
-		updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
-	};
 }
 
 function sameAssignment(a: SessionBinding | null | undefined, b: SessionBinding | null | undefined): boolean {

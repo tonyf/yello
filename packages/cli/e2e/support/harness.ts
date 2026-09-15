@@ -87,7 +87,7 @@ export class CliE2EHarness {
 		await this.s2?.process.stop("SIGTERM").catch(() => {});
 		await this.redis?.process?.stop("SIGTERM").catch(() => {});
 		await this.sql?.close();
-		await this.postgres?.process?.stop("SIGTERM").catch(() => {});
+		await this.postgres?.stop?.();
 		rmSync(this.temporaryRoot, { recursive: true, force: true });
 	}
 
@@ -166,17 +166,13 @@ export class CliE2EHarness {
 
 	private async initialize(): Promise<void> {
 		await this.buildCli();
-		this.postgres = await startPostgres({
-			repositoryRoot: this.repositoryRoot,
-			temporaryRoot: this.temporaryRoot,
-		});
+		this.postgres = await startPostgres();
 		await runMigrations({
 			repositoryRoot: this.repositoryRoot,
 			databaseUrl: this.postgres.databaseUrl,
 			dotenvPath: this.dotenvPath,
 		});
-		// Per-scenario default pools each reserve ten connections, exhausting the
-		// local database once a second server and nested fixtures run together.
+		// Setup and assertions are sequential; nested fixtures share this pool.
 		this.sql = new SQL({ url: this.postgres.databaseUrl, max: 1 });
 		this.redis = await startRedis(this.repositoryRoot);
 		this.s2 = await startS2Lite(this.runId);

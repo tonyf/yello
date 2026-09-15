@@ -71,6 +71,14 @@ yello hooks uninstall --via <claude|codex|pi|all>
 
 This command removes `yello@yello` through Codex or Claude Code, or runs `pi remove git:github.com/tonyf/yello-skill` for pi. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
 
+If you installed a pi fork or local package with `--marketplace`, pass the same source when uninstalling:
+
+```bash
+yello hooks uninstall --via pi --marketplace /absolute/path/to/package
+```
+
+The source override applies to pi. Codex and Claude Code remove their installed `yello@yello` plugin by name.
+
 The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts all three hosts and exits with code 1 if any fail. A missing host CLI or a host rejection is reported as a failure.
 
 Close existing Yello-enabled Codex sessions to stop their connectors, then restart the coding tool to unload the plugin from running sessions. For Claude Code, remove `plugin:yello@yello` from any launch alias while preserving other channels and options. If that was the only development channel, remove its `--dangerously-load-development-channels` flag too.

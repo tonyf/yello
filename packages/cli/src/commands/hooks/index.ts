@@ -106,13 +106,20 @@ const install = define({
 const uninstall = define({
 	name: "uninstall",
 	description: "Uninstall the Yello plugin through the coding tool's plugin commands",
-	args: { via: { ...viaArg, description: "Coding tool: codex, claude, pi, or all" } },
+	args: {
+		via: { ...viaArg, description: "Coding tool: codex, claude, pi, or all" },
+		marketplace: {
+			type: "string",
+			default: PLUGIN_MARKETPLACE,
+			description: "Pi package repository or path used at installation",
+		},
+	},
 	run: ({ values }) => {
 		const hosts = values.via === "all" ? (["codex", "claude", "pi"] as const) : [hookHost(values.via)];
 
 		const results = hosts.map((host) => {
 			try {
-				return uninstallHook(host);
+				return uninstallHook(host, values.marketplace);
 			} catch (error) {
 				return {
 					via: host,

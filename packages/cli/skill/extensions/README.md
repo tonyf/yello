@@ -21,6 +21,8 @@ The public Git package becomes available when this change is released and the sk
 
 Run `/yello-reconnect` after resolving a login or connector failure. `/reload`, session replacement, and shutdown close the old connector. A live idle session can wake on delivery; an exited pi process cannot.
 
+To remove a fork or local package installed with `yello hooks install --via pi --marketplace <source>`, use `yello hooks uninstall --via pi --marketplace <same-source>`. The default source is `git:github.com/tonyf/yello-skill`. Run `/reload` or restart pi after removal.
+
 Pi supplies `PI_SESSION_ID` to its model's bash tool. Yello uses that native ID for CLI identity lookup. Extension subprocesses clear inherited Codex, Claude, and standalone selectors. If pi itself is launched from another agent's shell, clear that parent's session selectors before launch so normal bash commands don't inherit conflicting identities. Yello deliberately rejects ambiguous selectors.
 
 ## Metadata and model context

@@ -9,12 +9,16 @@ export const PLUGIN_ID = "yello@yello";
 
 export const PI_PACKAGE = `git:github.com/${PLUGIN_MARKETPLACE}`;
 
+function piPackageSource(marketplace: string) {
+	return marketplace === PLUGIN_MARKETPLACE ? PI_PACKAGE : marketplace;
+}
+
 /** Each host installs the Yello plugin through its own plugin commands; Yello never edits host configuration. */
 export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 	assertNativeDeliveryPlatform();
 
 	if (via === "pi") {
-		const source = marketplace === PLUGIN_MARKETPLACE ? PI_PACKAGE : marketplace;
+		const source = piPackageSource(marketplace);
 		runPluginCommand(via, ["install", source], "install");
 
 		return {
@@ -52,15 +56,16 @@ export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 }
 
 /** Remove the host-owned plugin without deleting Yello identities, credentials, or marketplace registration. */
-export function uninstallHook(via: HookHost) {
+export function uninstallHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 	assertNativeDeliveryPlatform();
 
 	if (via === "pi") {
-		runPluginCommand(via, ["remove", PI_PACKAGE], "uninstall");
+		const source = piPackageSource(marketplace);
+		runPluginCommand(via, ["remove", source], "uninstall");
 
 		return {
 			via,
-			plugin: PI_PACKAGE,
+			plugin: source,
 			configuration: "uninstalled" as const,
 			action: "Run /reload or restart pi to stop the Yello connector and unload the extension.",
 		};

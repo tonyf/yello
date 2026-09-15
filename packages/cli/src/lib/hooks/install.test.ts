@@ -141,6 +141,27 @@ test("hooks install retains marketplace registration and host-specific installat
 	]);
 });
 
+test.each([
+	["tonyf/yello-skill", "git:github.com/tonyf/yello-skill"],
+	["/local/dev package", "/local/dev package"],
+	["git:github.com/example/yello-fork", "git:github.com/example/yello-fork"],
+])("pi installation and removal target the same package source: %s", async (marketplace, source) => {
+	const f = fixture(["pi"]);
+	const installed = await f.run(["install", "--via", "pi", "--marketplace", marketplace]);
+	expect(installed.exitCode, installed.stderr).toBe(0);
+	const removed = await f.run(["uninstall", "--via", "pi", "--marketplace", marketplace]);
+	expect(removed.exitCode, removed.stderr).toBe(0);
+	expect(JSON.parse(removed.stdout)).toMatchObject({
+		command: "hooks.uninstall",
+		data: { results: [{ via: "pi", plugin: source, configuration: "uninstalled" }] },
+	});
+	expect(f.calls()).toEqual([
+		{ host: "pi", args: ["install", source] },
+		{ host: "pi", args: ["remove", source] },
+	]);
+	expect(readFileSync(f.credentials, "utf8")).toBe("{}\n");
+});
+
 test("hooks install reports top-level failure while preserving successful hosts", async () => {
 	const f = fixture(undefined, "codex");
 	const result = await f.run(["install", "--via", "all"]);

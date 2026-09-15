@@ -131,4 +131,18 @@ test("pi startup without login returns actionable hidden context without provisi
 		content: expect.stringContaining("yello login"),
 	});
 	expect(f.api.state.registrations).toBe(0);
+
+	const whoami = Bun.spawn(
+		[process.execPath, "--no-env-file", resolve(import.meta.dir, "../../index.ts"), "agent", "whoami", "--no-pretty"],
+		{ env: f.env, stdout: "pipe", stderr: "pipe" },
+	);
+
+	const failure = JSON.parse(await new Response(whoami.stderr).text()).error;
+	expect(await whoami.exited).toBe(1);
+	expect(failure).toMatchObject({ code: "session_unassigned", details: { contextKey: "pi:pi-test" } });
+	expect(failure.message).toContain("yello agent status");
+	expect(failure.message).toContain("/yello-reconnect");
+	expect(failure.message).toContain("Keep the saved startup attempt");
+	expect(failure.message).not.toContain("yello agent use");
+	expect(f.api.state.registrations).toBe(0);
 });

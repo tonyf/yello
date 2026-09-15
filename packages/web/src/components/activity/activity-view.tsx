@@ -37,6 +37,8 @@ export type ActivityViewProps = {
 	onWindow: (window: ActivityWindow) => void;
 };
 
+const ACTIVITY_PAGE_SIZE = 25;
+
 export function ActivityView(props: ActivityViewProps) {
 	const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -106,6 +108,7 @@ function ActivityHeader({
 
 function useActivityModel(data: ActivityData | undefined) {
 	const [filters, setFilters] = useState<ActivityFilters>(EMPTY_ACTIVITY_FILTERS);
+	const [messageLimit, setMessageLimit] = useState(ACTIVITY_PAGE_SIZE);
 	const [selectedBucket, setSelectedBucket] = useState<ActivityBucket | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const previewTrigger = useRef<HTMLButtonElement | null>(null);
@@ -121,6 +124,8 @@ function useActivityModel(data: ActivityData | undefined) {
 			})
 		: filtered;
 
+	const visibleEntries = inInterval.slice(0, messageLimit);
+
 	const sources = activitySources(filtered);
 	const selectedSource = entries.find((entry) => entry.source.id === filters.source)?.source;
 
@@ -133,16 +138,21 @@ function useActivityModel(data: ActivityData | undefined) {
 
 	const updateFilters = (next: Partial<ActivityFilters>) => {
 		setFilters((current) => ({ ...current, ...next }));
+		setMessageLimit(ACTIVITY_PAGE_SIZE);
 	};
 
 	const resetFilters = () => {
 		setFilters(EMPTY_ACTIVITY_FILTERS);
 		setSelectedBucket(null);
+		setMessageLimit(ACTIVITY_PAGE_SIZE);
 	};
 
 	const selectBucket = (bucket: ActivityBucket | null) => {
 		setSelectedBucket(bucket);
+		setMessageLimit(ACTIVITY_PAGE_SIZE);
 	};
+
+	const loadMore = () => setMessageLimit((current) => Math.min(current + ACTIVITY_PAGE_SIZE, inInterval.length));
 
 	const selectMessage = (id: string, trigger: HTMLButtonElement) => {
 		previewTrigger.current = trigger;
@@ -156,6 +166,8 @@ function useActivityModel(data: ActivityData | undefined) {
 		participants,
 		filtered,
 		inInterval,
+		visibleEntries,
+		loadMore,
 		sources,
 		selectedSource,
 		hasFilters,
@@ -511,7 +523,8 @@ function ActivityStats({ model }: { model: ActivityModel }) {
 }
 
 function ActivityMessages({ model }: { model: ActivityModel }) {
-	const { inInterval, hasFilters, resetFilters, selectMessage } = model;
+	const { inInterval, visibleEntries, loadMore, hasFilters, resetFilters, selectMessage } = model;
+	const hasMore = visibleEntries.length < inInterval.length;
 
 	return (
 		<section
@@ -523,7 +536,10 @@ function ActivityMessages({ model }: { model: ActivityModel }) {
 					<h2 id="activity-feed-title" className="text-sm font-medium">
 						Latest messages
 					</h2>
-					<Badge variant="secondary">{inInterval.length.toLocaleString()}</Badge>
+					<Badge variant="secondary">
+						{visibleEntries.length.toLocaleString()}
+						{hasMore && ` / ${inInterval.length.toLocaleString()}`}
+					</Badge>
 				</div>
 				{hasFilters && (
 					<Button variant="ghost" size="sm" onClick={resetFilters}>
@@ -532,7 +548,16 @@ function ActivityMessages({ model }: { model: ActivityModel }) {
 				)}
 			</div>
 			{inInterval.length ? (
-				<ActivityFeed entries={inInterval} onSelect={selectMessage} />
+				<>
+					<ActivityFeed entries={visibleEntries} onSelect={selectMessage} />
+					{hasMore && (
+						<div className="flex justify-center p-3">
+							<Button variant="outline" size="sm" onClick={loadMore}>
+								Load more
+							</Button>
+						</div>
+					)}
+				</>
 			) : (
 				<PageEmpty
 					icon={hasFilters ? SearchIcon : ActivityIcon}

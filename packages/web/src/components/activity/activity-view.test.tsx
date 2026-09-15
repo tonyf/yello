@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ActivityData } from "@/lib/activity";
 import { ActivityView, type ActivityViewProps } from "./activity-view";
 
@@ -76,7 +76,72 @@ function renderView(overrides: Partial<ActivityViewProps> = {}) {
 
 const feed = () => screen.getByRole("list", { name: "Recent messages" });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("Activity interactions", () => {
+	it("keeps a rolling message limit through refreshes and expands it only when loading more", async () => {
+		// Give jsdom enough viewport height to inspect the whole page through the real virtualizer.
+		vi.spyOn(window, "innerHeight", "get").mockReturnValue(10_000);
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(112);
+		vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+		const user = userEvent.setup();
+
+		let snapshot = {
+			...data,
+			entries: Array.from({ length: 53 }, (_, index) => ({
+				...data.entries[1],
+				id: `entry-${index}`,
+				preview: `Entry ${index}`,
+				occurredAt: new Date(Date.parse(data.to) - (index + 1) * 60_000).toISOString(),
+			})),
+		};
+
+		const view = renderView({ data: snapshot });
+
+		const refresh = (index: number) => {
+			const occurredAt = new Date(Date.parse(data.to) + index * 1_000).toISOString();
+			snapshot = {
+				...snapshot,
+				to: occurredAt,
+				entries: [
+					{ ...data.entries[1], id: `new-${index}`, preview: `New arrival ${index}`, occurredAt },
+					...snapshot.entries,
+				],
+			};
+			view.rerender(<ActivityView {...view.props} data={snapshot} />);
+		};
+
+		expect(within(feed()).getAllByRole("button")).toHaveLength(25);
+		expect(within(feed()).getByText("Entry 24")).toBeInTheDocument();
+		expect(within(feed()).queryByText("Entry 25")).not.toBeInTheDocument();
+		refresh(1);
+		expect(within(feed()).getAllByRole("button")).toHaveLength(25);
+		expect(within(feed()).getAllByRole("button")[0]).toHaveTextContent("New arrival 1");
+		expect(within(feed()).queryByText("Entry 24")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Load more" }));
+		expect(within(feed()).getAllByRole("button")).toHaveLength(50);
+		expect(within(feed()).getByText("Entry 48")).toBeInTheDocument();
+		refresh(2);
+		expect(within(feed()).getAllByRole("button")).toHaveLength(50);
+		expect(within(feed()).getAllByRole("button")[0]).toHaveTextContent("New arrival 2");
+		expect(within(feed()).queryByText("Entry 48")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Load more" }));
+		expect(within(feed()).getAllByRole("button")).toHaveLength(55);
+		expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+		refresh(3);
+		expect(within(feed()).getAllByRole("button")).toHaveLength(55);
+		expect(within(feed()).queryByText("Entry 52")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+
+		await user.type(screen.getByRole("textbox", { name: "Search activity" }), "Entry");
+		expect(within(feed()).getAllByRole("button")).toHaveLength(25);
+		await user.click(screen.getByRole("button", { name: "Load more" }));
+		view.rerender(<ActivityView {...view.props} data={snapshot} window="24h" />);
+		expect(within(feed()).getAllByRole("button")).toHaveLength(25);
+	});
+
 	it("filters the feed, clears filters, and leaves sharing decisions visible", async () => {
 		const user = userEvent.setup();
 		renderView();

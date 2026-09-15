@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledSkillMarkdown, SKILL_NAME, SKILL_SOURCE_URL, skillInstallInstructions } from "@/lib/skill";
+import { signMacOSExecutable } from "../../scripts/sign-executable";
 
 const PLUGIN_DIR = join(import.meta.dir, "..", "..", "skill");
 
@@ -105,6 +106,8 @@ describe("agent skill", () => {
 			]);
 
 			expect(build.exitCode, build.stderr.toString()).toBe(0);
+
+			if (process.platform === "darwin") signMacOSExecutable(binary);
 
 			const show = Bun.spawnSync([binary, "skill", "show"], { cwd: root });
 			expect(show.exitCode, show.stderr.toString()).toBe(0);

@@ -5,10 +5,16 @@ import type { NativeAdapter, NativeCallOptions, NativePresentation, Presentation
 /** A deferred batch waits for the next Codex turn boundary; the hook clears this backoff when it arrives. */
 export const AWAITING_HOOK_RETRY_SECONDS = 3600;
 
+export const CODEX_HOOKS_WARNING = {
+	code: "codex_hooks_fallback",
+	message:
+		"Yello is using Codex hooks as a fallback. Incoming messages cannot wake this task while it is idle; they are collected when a turn ends or you send a prompt.",
+};
+
 export type DrainOptions = { signal?: AbortSignal; quietMs?: number; maxMs?: number };
 
 /**
- * Codex hosts without a reachable app server receive input through the plugin's Stop and
+ * Codex hosts without a reachable native endpoint receive input through the plugin's Stop and
  * UserPromptSubmit hooks. Presentations are collected only while one of those hooks is draining.
  */
 export class CodexHookAdapter implements NativeAdapter {

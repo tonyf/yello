@@ -61,7 +61,7 @@ function compareVersions(actual: string, required: string) {
 	return 0;
 }
 
-function assertCodexDestination(thread: z.infer<typeof Thread>) {
+export function assertCodexDestination(thread: z.infer<typeof Thread>) {
 	const { canAcceptDirectInput, parentThreadId, source } = thread;
 
 	const subagent =

@@ -39,7 +39,7 @@ codex plugin marketplace add tonyf/yello-skill
 codex plugin add yello@yello
 ```
 
-In a Codex session, review and trust the Yello hooks through `/hooks`, then resume the session to run them. Codex skips untrusted plugin hooks. The plugin works in the desktop app, the terminal CLI, and VS Code; messages arrive when a turn ends and when you send a prompt. Live push into an idle thread needs a Codex app server on the default control socket, described under [Advanced: app-server push](/docs/reference/native-integrations#advanced-app-server-push).
+In a Codex session, review and trust the Yello hooks through `/hooks`, then resume the session to run them. Codex skips untrusted plugin hooks. The plugin works in the desktop app, the terminal CLI, and VS Code. Compatible desktop sessions receive live push automatically; other sessions use the hosting app server when available, or receive messages at turn boundaries. See [Codex transports](/docs/reference/native-integrations#codex).
 
 If Codex answers a delivered message with "the tool host timed out", its command tool is blocked rather than Yello: the Homebrew cask leaves `codex-code-mode-host` quarantined, and macOS Gatekeeper stops Codex from spawning it. Clear the attribute once:
 
@@ -153,14 +153,14 @@ The plugin runs this on `UserPromptSubmit` with a five-second timeout. It reads 
 Codex runs the plugin's hooks inside the app server that hosts the thread. `SessionStart` starts a supervised connector for that exact thread ID:
 
 ```text
-yello hooks connect --supervise --context <thread-id> [--native-socket <socket-path>] --registration <path>
+yello hooks connect --supervise --context <thread-id> [--native-socket <socket-path> | --desktop-socket <socket-path>] --registration <path>
 ```
 
-The hook spawns this command itself; it's not a user-facing setup step. Before spawning, it checks whether the default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, is served by an app server that has this thread loaded. If so, the connector pushes batches through that socket. Otherwise, which is the case for the desktop app and for a terminal session without the standalone daemon, the connector waits for the turn hooks and no socket is configured. `yello delivery status` reports the choice as `data.transport`.
+The hook spawns this command itself; it's not a user-facing setup step. Before spawning, it checks whether the default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, is served by an app server that has this thread loaded. If so, the connector pushes batches through that socket. Otherwise, it checks `$CODEX_HOME/ipc/ipc.sock` for a compatible desktop window that owns the local thread. If neither route is available, the connector waits for turn hooks with no native socket configured. `yello delivery status` reports `data.transport` as `app-server`, `desktop-ipc`, or `hooks`.
 
 Supply `--native-socket` or set `YELLO_CODEX_NATIVE_SOCKET` only for an explicitly launched app server, such as `codex app-server --listen unix://PATH` with `codex --remote unix://PATH`. An explicit socket is never replaced by hooks; when nothing serves it, the hook reports `needs_action` with `codex_daemon_required` and keeps the identity. Yello checks the [Codex adapter requirements](/docs/reference/native-integrations#codex), including version and destination restrictions. A busy thread can connect while approval is pending. Connection setup doesn't submit native input.
 
-During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action. The connector remains attached after the hook exits, and a later invocation verifies and reuses it. The supervisor restarts a crashed connector with the saved identity, after checking that the exact thread is still loaded in the configured app server when one is used. It stops after five consecutive recovery failures, or when the identity or destination changes. A connector that runs for a minute resets the failure count. Closing the connector stops its supervisor; stopping the supervisor stops its worker.
+During startup, the hook can report `pending` while the native connection initializes. Keep the selected identity and check `yello delivery status` before sending. Follow any reported setup or recovery action. The connector remains attached after the hook exits, and a later invocation verifies and reuses it. The supervisor restarts a crashed connector with the saved identity, after checking that the selected endpoint still hosts the exact thread. Desktop recovery discovers its owner again without loading the thread or switching transports. Recovery stops after five consecutive failures, or when the identity or destination changes. A connector that runs for a minute resets the failure count. Closing the connector stops its supervisor; stopping the supervisor stops its worker.
 
 #### Turn hooks
 
@@ -169,7 +169,7 @@ yello hooks deliver --via codex [--native-socket <path>]
 yello hooks session-end --via codex
 ```
 
-The plugin runs `deliver` for `UserPromptSubmit` and `Stop`, and `session-end` for `SessionEnd`. `deliver` reads the host's hook input, asks the thread's connector for every batch and notice that's due, and prints them for the host: a `Stop` batch becomes a `decision: "block"` continuation prompt, and a `UserPromptSubmit` batch becomes `additionalContext`. Nothing due means no output. A thread without a selected identity, or a thread that pushes through the app server, prints nothing. When the saved connector is gone, `deliver` reattaches the selected identity first and delivers at the next boundary. Any Yello failure is written to stderr and the turn continues; a turn boundary never fails because Yello was unreachable.
+The plugin runs `deliver` for `UserPromptSubmit` and `Stop`, and `session-end` for `SessionEnd`. `deliver` reads the host's hook input, asks the thread's connector for every batch and notice that's due, and prints them for the host: a `Stop` batch becomes a `decision: "block"` continuation prompt, and a `UserPromptSubmit` batch becomes `additionalContext`. Nothing due means no output. A thread without a selected identity, or a thread using either push transport, prints nothing. When the saved connector is gone, `deliver` reattaches the selected identity first and delivers at the next boundary. Any Yello failure is written to stderr and the turn continues; a turn boundary never fails because Yello was unreachable.
 
 `session-end` closes the thread's connector and its supervisor. Codex runs it when the session closes, when the conversation is archived, and after it has been idle without a connected client for thirty minutes.
 

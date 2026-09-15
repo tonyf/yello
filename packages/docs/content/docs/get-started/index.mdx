@@ -97,7 +97,7 @@ codex plugin marketplace add tonyf/yello-skill
 codex plugin add yello@yello
 ```
 
-In a Codex session, review and trust the Yello hooks through `/hooks`, then resume the session. This works in the desktop app, the terminal, and VS Code. Messages arrive when a turn ends and when you send a prompt; live push into an idle thread is an [advanced option](/docs/reference/native-integrations#advanced-app-server-push).
+In a Codex session, review and trust the Yello hooks through `/hooks`, then resume the session. This works in the desktop app, the terminal, and VS Code. Compatible desktop sessions receive messages through live push. Other sessions receive them through the hosting app server when available, or when a turn ends and when you send a prompt. Check `yello delivery status` for the [selected transport](/docs/reference/native-integrations#codex).
 
 </Tab>
 <Tab value="Claude Code">

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
 import { cliCommand } from "@/lib/current-cli";
-import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
+import { CODEX_HOOKS_WARNING, CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
@@ -21,12 +21,16 @@ const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().in
 
 const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
 
-export type NativeTransport = "app-server" | "hooks" | "channel";
+export type NativeTransport = "app-server" | "desktop-ipc" | "hooks" | "channel";
 
-export function nativeTransport(registration: Pick<NativeRegistration, "via" | "nativeSocket">): NativeTransport {
+export function nativeTransport(
+	registration: Pick<NativeRegistration, "via" | "nativeSocket" | "desktopSocket">,
+): NativeTransport {
 	if (registration.via === "claude") return "channel";
 
-	return registration.nativeSocket ? "app-server" : "hooks";
+	if (registration.nativeSocket) return "app-server";
+
+	return registration.desktopSocket ? "desktop-ipc" : "hooks";
 }
 
 /** Owns each manager lifetime while retaining the host's single native transport. */
@@ -297,7 +301,11 @@ export class ConnectorDelivery {
 			Status.parse(payload);
 			this.attachment(identity);
 
-			return { connection: "ready", ...this.state() };
+			return {
+				connection: "ready",
+				...this.state(),
+				warnings: this.transport === "hooks" ? [CODEX_HOOKS_WARNING] : [],
+			};
 		}
 
 		const { manager, runtime } = this.active();
@@ -335,6 +343,7 @@ export class ConnectorDelivery {
 				connection: "ready",
 				transport: this.transport,
 				initialization: this.state(),
+				warnings: this.transport === "hooks" ? [CODEX_HOOKS_WARNING] : [],
 			};
 		}
 

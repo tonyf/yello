@@ -4,8 +4,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { ClaudeAdapter } from "@/lib/delivery/claude";
-import { CodexAdapter } from "@/lib/delivery/codex";
 import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
+import { codexPushAdapter, isCodexPushAdapter, type CodexPushAdapter } from "@/lib/delivery/codex-host";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { DeliveryStream } from "@/lib/delivery/stream";
@@ -30,8 +30,9 @@ export type ConnectorOptions =
 			serverUrl: string;
 			registration: string;
 			contextKey: string;
-			/** Without an app-server socket, Codex hooks collect input at turn boundaries. */
+			/** Without either native endpoint, Codex hooks collect input at turn boundaries. */
 			nativeSocket?: string;
+			desktopSocket?: string;
 			supervisorPid?: number;
 	  };
 
@@ -63,7 +64,7 @@ class NativeConnector {
 	private readonly stopped = new Promise<void>((resolve) => {
 		this.finish = resolve;
 	});
-	private readonly adapter: CodexAdapter | CodexHookAdapter | ClaudeAdapter;
+	private readonly adapter: CodexPushAdapter | CodexHookAdapter | ClaudeAdapter;
 	private readonly stream?: DeliveryStream;
 	private unwatchStream?: () => void;
 	private readonly registration: NativeRegistration;
@@ -99,6 +100,7 @@ class NativeConnector {
 			serverUrl: options.serverUrl,
 			socket: join(this.socketDirectory, "control.sock"),
 			nativeSocket: options.via === "codex" ? options.nativeSocket : undefined,
+			desktopSocket: options.via === "codex" ? options.desktopSocket : undefined,
 			...rotatedAuthority(),
 		};
 
@@ -106,9 +108,8 @@ class NativeConnector {
 		if (options.via === "claude") this.stream = new DeliveryStream(() => this.delivery.streamContext());
 		this.adapter =
 			options.via === "codex"
-				? options.nativeSocket
-					? CodexAdapter.forSocket(options.contextKey.slice(6), options.nativeSocket, this.stop, this.disconnected)
-					: new CodexHookAdapter()
+				? (codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected) ??
+					new CodexHookAdapter())
 				: new ClaudeAdapter(
 						{
 							read: (input) => this.delivery.nativeRequest("read", input),
@@ -125,7 +126,7 @@ class NativeConnector {
 			this.registration,
 			this.binding,
 			this.adapter,
-			() => !this.closed && (!(this.adapter instanceof CodexAdapter) || this.codex?.ready() === true),
+			() => !this.closed && (!isCodexPushAdapter(this.adapter) || this.codex?.ready() === true),
 			this.stream,
 		);
 	}
@@ -192,7 +193,7 @@ class NativeConnector {
 		return connectorHandler(this.registration, this.binding, {
 			closed: () => this.closed,
 			initialized: () =>
-				this.adapter instanceof CodexAdapter
+				isCodexPushAdapter(this.adapter)
 					? Promise.resolve(this.codex?.ready() === true && !this.closed)
 					: this.adapter.ready(),
 			refresh: this.refresh,
@@ -288,7 +289,7 @@ class NativeConnector {
 			process.once("SIGTERM", this.stop);
 			process.once("SIGINT", this.stop);
 
-			if (this.adapter instanceof CodexAdapter)
+			if (isCodexPushAdapter(this.adapter))
 				this.codex = await prepareCodexStartup(this.adapter, this.stop, () => this.delivery.connectionChanged());
 			this.server = Bun.serve({
 				unix: this.registration.socket,

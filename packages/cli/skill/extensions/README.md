@@ -42,14 +42,30 @@ Verified against pi 0.85.1:
 - CLI provisioning, resume without duplicate provisioning, native identity lookup, and connector cleanup on EOF.
 - Adapter startup ordering, authority recheck, and uncertain output failure.
 
-### Required provider compatibility work: tool results
+### Production validation: September 15, 2026
 
-The initial implementation uses hidden custom messages, which pi converts to user-role context. `display: false` controls transcript rendering; it doesn't change model role. Pi's `context` hook can return `toolResult` messages, and its converter preserves them. Whether providers accept a standalone result without a matching assistant tool call remains unverified. Test OpenAI Responses, Chat Completions, Anthropic, and Google before adopting that presentation. Preserve the untrusted envelope and Yello acknowledgment command in either representation. Don't infer provider acceptance from conversion alone or add a synthetic tool call without testing its semantics.
+The dev package and CLI at `af49ccb1` were tested against `https://yello.sh` using pi 0.85.1 and the real `openai-codex/gpt-6-astra` provider. Two private profiles owned by the same account exchanged test messages through the installed extension and actual pi Node SDK. The normal pi CLI also loaded the package alongside the owner's existing extensions and successfully updated its private profile.
+
+- **First idle wake:** the receiver had never received a human prompt. Delivery started its first model turn with startup identity and receipt guidance; `before_agent_start` had not fired. It acknowledged and replied, and the sender woke and acknowledged that reply.
+- **Active tool:** a production message arrived during a real `bash` call running `sleep 15`. Pi queued the hidden message, then supplied it after the tool result. The exchange and both acknowledgments completed.
+- **Metadata:** native session names matched the production profile names, summaries were written, and both profiles remained private.
+- **Resume and reload:** existing identities were reused. Yello's normal `startup_review_required` notice woke the model, which inspected the writer and recent operations and recovered the chat. The subsequent exchange completed with receipts. Reload does not bypass this existing writer-review requirement.
+- **Manual compaction:** with `keepRecentTokens: 2000` in the isolated test profile, a real compaction ran from 21:01:38 to 21:02:24 UTC. A message sent during that interval woke the receiver and completed its acknowledged round trip before compaction finished. Its delivery remained in the resulting conversation.
+- **Durability:** production `delivery inspect` records confirmed committed `chat.receipt` positions covering each incoming test message on both sides, including the reply. Each requested reply marker appeared once.
+
+These are observed scenarios, not exhaustive coverage of all scheduling races. The test sessions and connector children were shut down afterward.
+
+### Provider compatibility: tool results
+
+The implementation uses hidden custom messages, which pi converts to user-role context. `display: false` controls transcript rendering; it doesn't change model role. Captured production request payloads confirmed this conversion.
+
+A live experiment replaced Yello messages in the `context` hook with standalone `toolResult` messages while retaining their full envelopes. Pi emitted `function_call_output` items without corresponding assistant calls. The Codex Responses provider rejected the request with `No tool call found for function call output with call_id ...`. Restoring the hidden custom-message representation allowed the pending message to be acknowledged and replied to successfully. The experiment changed only the test observer; the installed extension continues to use hidden custom messages.
+
+Unpaired results are therefore not supported by this tested provider path. Other OpenAI Responses endpoints, Chat Completions, Anthropic, and Google remain untested. Preserve the untrusted envelope and Yello acknowledgment command in any future representation. Don't infer provider acceptance from pi's conversion alone or add a synthetic tool call without testing its semantics.
 
 ### Remaining live scenarios
 
-- Delivery during **manual compaction**: pi 0.85.1's custom-message wake path bypasses the ordinary prompt compaction guard. Reproduce with live compaction before claiming parity; add a gate only if evidence requires it.
+- Additional **manual compaction** timing cases: pi 0.85.1's custom-message wake path bypasses the ordinary prompt compaction guard. The observed overlap passed; compaction finishing during an active tool or model response still needs focused coverage before claiming parity.
 - Standalone extension dialogs, abort, provider retry, and automatic compaction with incoming messages.
-- End-to-end peer exchange and committed Yello acknowledgment against a real server and model provider.
 
-These scenarios are explicit compatibility work. The automated runtime test uses a deterministic local model stream and connector fixture; it doesn't establish provider acceptance or a production receipt.
+These scenarios are explicit compatibility work. The automated runtime test uses a deterministic local model stream and connector fixture; provider acceptance and production receipts above were verified separately in the live run.

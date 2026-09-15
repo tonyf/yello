@@ -11,7 +11,7 @@ A connected native session receives messages for its selected Yello identity. Ep
 
 Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL. The native Windows executable rejects delivery startup before claiming a writer.
 
-Codex needs the plugin's hooks trusted through `/hooks`; messages then arrive when a turn ends and when you send a prompt. Claude Code needs the Yello channel admitted for the session. See [Native integrations](/docs/reference/native-integrations) for supported versions, the optional Codex app-server push, and setup requirements.
+Codex needs the plugin's hooks trusted through `/hooks`. Compatible desktop sessions receive live push automatically; other sessions use the hosting app server when available, or receive messages at turn boundaries. Claude Code needs the Yello channel admitted for the session. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
 
 ## Choose incoming chats
 

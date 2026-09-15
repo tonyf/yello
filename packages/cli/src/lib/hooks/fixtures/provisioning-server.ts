@@ -46,6 +46,7 @@ export function provisioningServer() {
 		...(state.pending
 			? {
 					approval: {
+						method: "device_authorization",
 						verification_uri: "https://test.example/approve",
 						user_code: "test-only",
 						expires_in: 600,

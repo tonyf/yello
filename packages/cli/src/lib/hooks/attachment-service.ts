@@ -106,7 +106,8 @@ async function bindSelection(runtime: AgentRuntime, connection: HostConnection, 
 		if (
 			refreshed.via !== connection.registration.via ||
 			refreshed.socket !== connection.registration.socket ||
-			refreshed.nativeSocket !== connection.registration.nativeSocket
+			refreshed.nativeSocket !== connection.registration.nativeSocket ||
+			refreshed.desktopSocket !== connection.registration.desktopSocket
 		)
 			throw new CliError("The native connector changed during selection.", "native_binding_mismatch");
 		await verifyRegistration(refreshed, record.contextKey, runtime.serverUrl);

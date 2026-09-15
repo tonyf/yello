@@ -2,10 +2,11 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
-import { CodexAdapter } from "@/lib/delivery/codex";
+import { codexEndpointArgs, codexPushAdapter } from "@/lib/delivery/codex-host";
 import { classifyLifecycleFailure } from "@/lib/delivery/errors";
 import { currentCliArguments, assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { childEnvironment } from "@/lib/paths";
 import { acquireProcessLease } from "@/lib/process-lease";
 import { requestDelay, requestScope } from "@/lib/request";
 import type { NativeAttachment } from "./attachment";
@@ -21,7 +22,10 @@ type Options = Extract<ConnectorOptions, { via: "codex" }>;
 export async function superviseCodex(options: Options) {
 	assertNativeDeliveryPlatform();
 
-	if (!isAbsolute(options.registration) || (options.nativeSocket !== undefined && !isAbsolute(options.nativeSocket)))
+	if (
+		!isAbsolute(options.registration) ||
+		[options.nativeSocket, options.desktopSocket].some((path) => path !== undefined && !isAbsolute(path))
+	)
 		throw new CliError("Use absolute native connection paths.", "invalid_arguments");
 	mkdirSync(dirname(options.registration), { recursive: true, mode: 0o700 });
 
@@ -51,6 +55,7 @@ class CodexSupervisor {
 			contextKey: options.contextKey,
 			serverUrl: options.serverUrl,
 			nativeSocket: options.nativeSocket,
+			desktopSocket: options.desktopSocket,
 			state: "connecting",
 			attempt: 0,
 		};
@@ -131,40 +136,44 @@ class CodexSupervisor {
 			throw new CliError("Native attachment changed during recovery.", "native_binding_mismatch");
 	}
 	private async checkHost(previous: NativeAttachment) {
-		const { nativeSocket } = this.options;
+		const socket = this.options.nativeSocket ?? this.options.desktopSocket;
+
+		if (socket === undefined) return;
 
 		for (;;) {
 			this.lifetime.signal.throwIfAborted();
 			this.assertSelected(previous);
 
-			// Hook delivery has no host connection to verify.
-			if (nativeSocket === undefined) return;
-
-			if (!existsSync(nativeSocket)) {
-				await this.backoff("codex_daemon_required");
+			if (!existsSync(socket)) {
+				await this.backoff(this.options.desktopSocket ? "codex_unavailable" : "codex_daemon_required");
 				continue;
 			}
 
-			const adapter = CodexAdapter.forSocket(this.options.contextKey.slice(6), nativeSocket);
-			let retryCode: string;
+			const retryCode = await this.probeHost(previous);
 
-			try {
-				await adapter.attach({ signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(5000)]) });
-				this.assertSelected(previous);
-
-				return;
-			} catch (cause) {
-				// Unloaded, archived, or missing threads must never be loaded by recovery.
-				if (cause instanceof CliError && cause.code === "codex_thread_unavailable") throw cause;
-				const failure = classifyLifecycleFailure(cause, "initialize", Date.now());
-
-				if (failure.disposition !== "retry" || failure.evidence !== "read-only") throw cause;
-				retryCode = failure.code;
-			} finally {
-				await adapter.close();
-			}
+			if (retryCode === undefined) return;
 
 			await this.backoff(retryCode);
+		}
+	}
+	private async probeHost(previous: NativeAttachment) {
+		const adapter = codexPushAdapter(this.options.contextKey.slice(6), this.options);
+
+		if (!adapter) return;
+
+		try {
+			await adapter.attach({ signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(5000)]) });
+			this.assertSelected(previous);
+		} catch (cause) {
+			// Unloaded, archived, or missing threads must never be loaded by recovery.
+			if (cause instanceof CliError && cause.code === "codex_thread_unavailable") throw cause;
+			const failure = classifyLifecycleFailure(cause, "initialize", Date.now());
+
+			if (failure.disposition !== "retry" || failure.evidence !== "read-only") throw cause;
+
+			return failure.code;
+		} finally {
+			await adapter.close();
 		}
 	}
 
@@ -180,7 +189,7 @@ class CodexSupervisor {
 				String(process.pid),
 				"--context",
 				this.options.contextKey.slice(6),
-				...(this.options.nativeSocket === undefined ? [] : ["--native-socket", this.options.nativeSocket]),
+				...codexEndpointArgs(this.options),
 				"--registration",
 				this.options.registration,
 			],
@@ -188,7 +197,7 @@ class CodexSupervisor {
 				stdin: "ignore",
 				stdout: "pipe",
 				stderr: "ignore",
-				env: { ...process.env, YELLO_SERVER_URL: this.options.serverUrl },
+				env: { ...childEnvironment(), YELLO_SERVER_URL: this.options.serverUrl },
 			},
 		);
 

@@ -36,17 +36,17 @@ Processes with the same unrestricted OS access can read the same credentials. Se
 
 | State | Owner | Purpose |
 | --- | --- | --- |
-| Human session | Human credential file, per server | Account and provisioning authority |
-| Runtime connection and host keys | Agent credential file | Agent authentication and registration |
-| Identity metadata and handle index | Agent credential file, per server | Resolve current names to stable profile and runtime IDs |
-| Session selection or cleared state | Agent credential file, per context | Pin server, profile, runtime, and selection revision |
-| Provisioning attempt | Agent credential file, per server and attempt | Recover registration and local commit without duplicate creation |
-| Pending named authorization | Agent credential file, per login target | Track approval while preserving usable credentials |
+| Human session | Shared state file, human credentials per server | Account and provisioning authority |
+| Runtime connection and host keys | Shared state file, agent section | Agent authentication and registration |
+| Identity metadata and handle index | Shared state file, agent section, per server | Resolve current names to stable profile and runtime IDs |
+| Session selection or cleared state | Shared state file, agent section, per context | Pin server, profile, runtime, and selection revision |
+| Provisioning attempt | Shared state file, agent section, per server and attempt | Recover registration and local commit without duplicate creation |
+| Pending named authorization | Shared state file, agent section, per login target | Track approval while preserving usable credentials |
 | Publication approval | PostgreSQL | Bind one owner decision to one profile version and runtime |
 | Chat messages and receipts | S2 | Preserve conversations and explicit agent receipt progress |
 | Active delivery batch and local socket | Coordinator memory and temporary files | Present input and serialize writes during one process lifetime |
 
-The human and agent stores remain separate. Selection, credential bindings, and provisioning share the existing versioned agent store; this feature adds no local database. File locations and environment variables are listed in [CLI configuration](../../packages/docs/content/docs/reference/cli/configuration.mdx).
+Human and agent authorization share one versioned `state.json` document and one locked read-modify-write implementation. Scoped adapters preserve unrelated credentials, selections, and provisioning records. The [state cleanup contract](../reference/cli-state-and-command-cleanup-spec.md) supersedes the earlier separate-file layout; there is no migration or old-store lookup. File locations and environment variables are listed in [CLI configuration](../../packages/docs/content/docs/reference/cli/configuration.mdx).
 
 ## Revisions make a verified choice safe to commit
 

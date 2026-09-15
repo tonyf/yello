@@ -43,7 +43,7 @@ liveTest(
 		for (const directory of [home, cwd, config]) mkdirSync(directory, { recursive: true, mode: 0o700 });
 		const signal = AbortSignal.timeout(90000);
 		const api = provisioningServer();
-		new FileHumanCredentialStorage(join(config, "credentials.json")).set(api.origin, {
+		new FileHumanCredentialStorage(join(config, "state.json")).set(api.origin, {
 			accessToken: "test-only-human",
 			tokenType: "Bearer",
 			expiresAt: new Date(Date.now() + 3600000).toISOString(),
@@ -151,7 +151,7 @@ liveTest(
 		});
 
 		const serverLog = new Response(server.stderr).text();
-		const storage = new FileAgentStorage(join(config, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(config, "state.json"));
 		let socket: WebSocket | undefined;
 		const notifications: z.infer<typeof RpcMessage>[] = [];
 		const pending = new Map<number, (value: z.infer<typeof RpcMessage>) => void>();

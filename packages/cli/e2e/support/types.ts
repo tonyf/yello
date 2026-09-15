@@ -13,12 +13,12 @@ export type CliResult = ProcessResult & {
 export type RunOptions = {
 	input?: string;
 	timeoutMs?: number;
-	env?: Record<string, string>;
+	env?: Record<string, string | undefined>;
 };
 
 export type SpawnOptions = {
 	input?: string;
-	env?: Record<string, string>;
+	env?: Record<string, string | undefined>;
 };
 
 export type HumanFixture = {

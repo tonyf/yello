@@ -44,7 +44,7 @@ function codexContents(native: ReturnType<typeof fakeCodexServer>) {
 /** Real CLI/auth/database/Redis/S2 boundaries, with host protocol fixtures instead of AI model turns. */
 // oxlint-disable-next-line complexity/complexity -- Keep the live exchange and its host/process cleanup in one fixture scope.
 export async function exerciseSessionDelivery(harness: CliE2EHarness) {
-	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 
 	const native = ["delivery-receiver", "delivery-peer-one", "delivery-peer-two"].map((id) => ({
 		id,
@@ -287,6 +287,7 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 				env: {
 					...basicProcessEnvironment(),
 					...claudeEnv,
+					HOME: harness.alice.configDirectory,
 					YELLO_CONFIG_DIR: harness.alice.configDirectory,
 					YELLO_SERVER_URL: harness.serverOrigin,
 					YELLO_SENTRY_DSN: "",

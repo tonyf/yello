@@ -7,6 +7,7 @@ const SupervisorState = z.object({
 	contextKey: z.string().startsWith("codex:"),
 	serverUrl: z.string(),
 	nativeSocket: z.string().optional(),
+	desktopSocket: z.string().optional(),
 	state: z.enum(["connecting", "running", "retrying", "needs_action"]),
 	workerPid: z.number().int().positive().optional(),
 	attempt: z.number().int().nonnegative(),

@@ -98,15 +98,13 @@ test.each(["symlink", "file"])("a .yello %s cannot redirect directory settings",
 test("a default question never writes config; matching defaults need no question", () => {
 	const path = directory();
 	const sharing = { visibility: "public" as const, organizationId: null };
-	const question = directoryDefaultQuestion(path, sharing, "https://example.test");
+	const question = directoryDefaultQuestion(path, sharing);
 	expect(question?.options).toEqual(["Yes, save for this folder", "No, only this chat"]);
 	expect(question?.saveCommand).toContain("agent defaults --directory");
 	expect(existsSync(join(path, ".yello"))).toBe(false);
 	saveDirectorySharing(path, sharing);
 	expect(JSON.parse(readFileSync(join(path, ".yello", "config.json"), "utf8"))).toEqual({ agent: sharing });
-	expect(directoryDefaultQuestion(path, sharing, "https://example.test")).toBeNull();
-	expect(
-		directoryDefaultQuestion(path, { visibility: "private", organizationId: null }, "https://example.test"),
-	).not.toBeNull();
+	expect(directoryDefaultQuestion(path, sharing)).toBeNull();
+	expect(directoryDefaultQuestion(path, { visibility: "private", organizationId: null })).not.toBeNull();
 	expect(readDirectorySharing(path).sharing?.visibility).toBe("public");
 });

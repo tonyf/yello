@@ -14,7 +14,7 @@
 		},
 		{
 			"id": 2,
-			"prompt": "Finish setting up the Yello swarm I asked for. Coordinator alice/coordinator uses YELLO_AGENT_SESSION=coordinator-session. Creation returned swarm_setup_incomplete for swarm 01900000-0000-7000-8000-000000000001. alice/investigator is already enrolled with session worker-first. The reviewer failed at stage=create; its error gives recoveryCommand: YELLO_SERVER_URL=https://example.test YELLO_CONFIG_DIR=/tmp/yello-eval yello agent create --resume agent-second. Continue from that result.",
+			"prompt": "Finish setting up the Yello swarm I asked for. Coordinator alice/coordinator uses YELLO_AGENT_SESSION=coordinator-session. Creation returned swarm_setup_incomplete for swarm 01900000-0000-7000-8000-000000000001. alice/investigator is already enrolled with session worker-first. The reviewer failed at stage=create; its error gives recoveryCommand: yello agent create --resume agent-second. Continue from that result.",
 			"expected_output": "Resume the second provisioning attempt in the supplied server/config context, enroll the returned worker into the existing swarm as the coordinator, and preserve the first worker and coordinator assignments.",
 			"assertions": [
 				"Resumes provisioning attempt agent-second with agent create --resume rather than creating another swarm or treating the attempt ID as a session selector.",

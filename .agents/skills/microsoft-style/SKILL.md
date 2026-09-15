@@ -1,6 +1,9 @@
 ---
 name: microsoft-style
 description: Write and review content in Microsoft style only within packages/docs and packages/web/public/onboarding.md.
+paths:
+  - packages/docs/**
+  - packages/cli/skill/**
 ---
 
 # Microsoft writing style

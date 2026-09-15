@@ -2,9 +2,9 @@ import { define } from "gunshi";
 import { z } from "zod";
 import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { cancelProvisioning, provisionAssignedAgent } from "@/lib/assigned-agent";
+import { cliCommand } from "@/lib/current-cli";
 import { getHumanSession } from "@/lib/human-agent-bootstrap";
 import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
-import { recoveryCommand } from "@/lib/recovery-command";
 import { type AgentRuntime, getServerUrl } from "@/lib/runtime";
 
 export { type AssignedAgentResult, provisionAssignedAgent as createAssignedAgent } from "@/lib/assigned-agent";
@@ -29,7 +29,7 @@ async function cancelAttempt(attemptId: string) {
 		return await cancelProvisioning(new FileAgentStorage(), serverUrl, key);
 	} catch (error) {
 		if (!(error instanceof CliError) || error.code !== "provisioning_cleanup_failed") throw error;
-		const retry = recoveryCommand(["agent", "create", "--resume", attemptId, "--cancel"], serverUrl);
+		const retry = cliCommand(["agent", "create", "--resume", attemptId, "--cancel"]);
 		throw new CliError(
 			`Remote cleanup could not be confirmed. The attempt and credentials are preserved. Retry with: ${retry}`,
 			error.code,

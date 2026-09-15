@@ -17,6 +17,7 @@ export const NativeRegistration = z.object({
 	socket: z.string(),
 	token: z.string().min(32),
 	nativeSocket: z.string().optional(),
+	desktopSocket: z.string().optional(),
 });
 
 export type NativeRegistration = z.infer<typeof NativeRegistration>;

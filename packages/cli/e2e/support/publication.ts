@@ -7,7 +7,7 @@ import type { CliE2EHarness } from "./harness";
 import type { AgentProfile } from "./types";
 
 export async function exercisePublication(harness: CliE2EHarness, alice: AgentProfile) {
-	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 	const auth = new AgentAuthClient({ storage, urls: [harness.serverOrigin] });
 	const runtimeId = String(alice.agentAuthId);
 	const api = new YelloApi(harness.serverOrigin, auth, runtimeId);

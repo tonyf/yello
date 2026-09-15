@@ -12,7 +12,7 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 	const sql = harness.sql;
 	const first = fakeCodexServer("hook-one");
 	const second = fakeCodexServer("hook-two");
-	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 	const beforeS2 = [...harness.storageRequestLogs()];
 	const before = await sql`SELECT count(*)::int AS count FROM agent_auth`;
 	const beforeChats = await sql`SELECT count(*)::int AS count FROM chat`;

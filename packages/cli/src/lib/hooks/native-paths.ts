@@ -3,16 +3,16 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { CliError } from "@/lib/json-output";
-import { credentialConfigDirectory } from "@/lib/recovery-command";
+import { nativeDirectory } from "@/lib/paths";
 
 /** Claude Code starts one channel process per Claude process, so the host PID identifies the channel. */
 export function claudeRegistrationPath(hostPid: number) {
-	return join(credentialConfigDirectory(), "native", "claude", `${hostPid}.json`);
+	return join(nativeDirectory(), "claude", `${hostPid}.json`);
 }
 
 /** The SessionStart hook publishes its session here so a channel that starts later can bind itself. */
 export function claudeHostRecordPath(hostPid: number) {
-	return join(credentialConfigDirectory(), "native", "claude", "hosts", `${hostPid}.json`);
+	return join(nativeDirectory(), "claude", "hosts", `${hostPid}.json`);
 }
 
 const ClaudeHostRecord = z.object({ version: z.literal(1), contextKey: z.string().min(1), updatedAt: z.string() });
@@ -57,10 +57,15 @@ export function claudeHostPid(env: Record<string, string | undefined> = process.
 
 /** Codex thread IDs are unique, and one connector serves each thread. */
 export function codexRegistrationPath(threadId: string) {
-	return join(credentialConfigDirectory(), "native", "codex", `${threadId}.json`);
+	return join(nativeDirectory(), "codex", `${threadId}.json`);
 }
 
 /** The interactive Codex CLI attaches to a running app-server daemon at this control socket. */
 export function codexDaemonSocket(env: Record<string, string | undefined> = process.env) {
 	return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");
+}
+
+/** Desktop coordinates the tasks already owned by its windows through this private router. */
+export function codexDesktopSocket(env: Record<string, string | undefined> = process.env) {
+	return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "ipc", "ipc.sock");
 }

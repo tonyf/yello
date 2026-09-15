@@ -615,7 +615,7 @@ test("only an app server hosting the loaded thread selects the socket transport"
 	expect(await appServerHostsThread("one", native.path, signal)).toBe(true);
 	native.state.pages = undefined;
 
-	// The desktop app's threads are not loaded in the daemon; those fall back to hooks.
+	// Desktop threads not loaded in the daemon must try the next transport.
 	native.state.thread.status = { type: "notLoaded" };
 	expect(await appServerHostsThread("one", native.path, signal)).toBe(false);
 	native.state.thread.status = { type: "idle" };

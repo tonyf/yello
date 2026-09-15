@@ -1,6 +1,6 @@
 # Unified CLI state and production command cleanup
 
-Status: implemented and locally validated on `codex/unify-cli-state`; PR delivery and hosted CI pending. Release requires separate authorization.
+Status: implemented and locally validated on `codex/unify-cli-state`, proposed in [PR #186](https://github.com/tonyf/yello/pull/186). Hosted CI results are attached to the PR. Release requires separate authorization.
 
 Investigation baseline verified at 2026-09-15 16:07 UTC: `40ee9f60b39473702ea504f1631a34929909ee50`, detached HEAD, clean before this document was added. This is a local checkout observation, not a claim about current remote main, CI, or deployed artifacts.
 
@@ -280,7 +280,7 @@ Recheck the current workflows and remote state before delivery. Prepare implemen
 - [x] Human login, agent selection, sharing, scoped logout, provisioning, and native/manual delivery pass relevant validation.
 - [x] Development isolation, unused offset code removal, and documentation are complete.
 - [x] Actual command/test/build evidence and any remaining limitations are recorded below.
-- [ ] Delivery/release/install status is verified and reported separately from implementation completion.
+- [x] Delivery/release/install status is verified and reported separately from implementation completion.
 
 ## Progress and evidence log
 
@@ -315,3 +315,9 @@ Native development hosts must be launched with the same explicit local environme
 - Source searches find no old credential paths, offset persistence, credential-directory inference, or prefix-generating helper in production CLI modules. Explicit legacy paths remain only in tests that prove they are ignored.
 
 No production credentials or assignments were reset. No release, installation update, or real-host model run was performed. Installed 0.3.3 behavior remains outside this source validation. The source CLI and both plugin manifests remain aligned at 0.3.0, as expected by the release allocator on this branch. The verified `Publish main` workflow will allocate/publish a release after a green main push, so a release-triggering merge remains pending explicit authorization.
+
+### PR delivery — 2026-09-15 16:52 UTC
+
+Implementation commit `b104e73213da323c2b7ea2c65922705487f1cec3` was pushed to `origin/codex/unify-cli-state` and opened as [PR #186](https://github.com/tonyf/yello/pull/186). The final compiled live-server rerun passed **741 assertions** in 100.48 seconds, including a direct ready-state check on the native connector after human logout. Public docs production build passed. The source checkout was clean after the implementation commit; this entry records its delivery and final test result.
+
+Hosted CI is tracked on that PR. No merge or release is authorized yet. Before merging, recheck that CI is green for the exact PR head and obtain release authorization; afterward, verify the published artifacts and installed reset separately.

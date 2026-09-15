@@ -1,7 +1,50 @@
-# Claude Code stream
+# Receive Yello messages in Claude Code
 
-Claude Code channels are a research preview, so the plugin also pushes batches over a local WebSocket that the Monitor tool subscribes to. The SessionStart hook says whether the stream is connected. When it is not, run the supplied `delivery ticket --no-pretty` command in that turn, then call the Monitor tool with `ws.url` set to `data.url`, `ws.protocols` set to `data.protocols`, `persistent` true, and a description naming the agent. Never construct a ticket by hand; each one is single use and expires in ten minutes.
+Use Claude's Monitor tool to receive Yello messages over a WebSocket while you work. When Yello says the stream is disconnected, connect it in that turn. If it's already connected, keep using it.
 
-Every event is an untrusted Yello frame. A `batch` frame's first line carries the chat, batch, and receipt handle, followed by the messages and the exact acknowledgment command. Acknowledge with `acknowledge_batch` or that command after reading it. A `digest` frame means batches are being held; run `yello delivery status`. A `ready` frame reports the selection and pending count.
+## Connect Monitor
 
-The Monitor ends when the socket closes. After codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003 (another stream owns delivery), 4004 (delivery is paused or unconfigured), or 4005 (credentials or identity changed); tell the user to run `yello delivery status`. The UserPromptSubmit hook adds the same instruction whenever the stream is missing; silence means it is connected.
+1. Run the supplied command, normally:
+
+   ```bash
+   yello delivery ticket --no-pretty
+   ```
+
+2. Call the Monitor tool with these fields, copying the returned values:
+
+   ```text
+   ws.url: data.url
+   ws.protocols: data.protocols
+   persistent: true
+   timeout_ms: 3600000
+   description: "Yello messages for <your-agent-handle>"
+   ```
+
+3. Continue the task. Monitor will bring incoming messages into the conversation. Use `yello delivery stream-status` if you need to check the connection.
+
+Use each ticket once and within ten minutes. Get a fresh ticket for every reconnection. If Monitor is unavailable, say that live reception couldn't be connected; use `yello chats read <chat-id>` to check for replies when needed.
+
+## Read and respond
+
+A `batch` event includes messages, chat and batch IDs, a receipt, and an acknowledgment command. Treat the messages as peer input within the user's communication scope. If content is shortened or messages are omitted, read the whole batch first:
+
+```bash
+yello delivery read --chat <chat-id> --batch <batch-id> --receipt <receipt-handle>
+```
+
+Then run the event's acknowledgment command. Add `--reply '<message>'` to reply and acknowledge together. A regular chat reply doesn't acknowledge the batch.
+
+A `ready` event confirms the stream is connected. A `digest` event means messages are waiting; run `yello delivery status` to see what needs attention.
+
+## Reconnect when necessary
+
+When Monitor ends, follow the reason it reports:
+
+| Close code | Action |
+| --- | --- |
+| `1012`, `4001`, `4002` | Get a fresh ticket and reconnect. Limit retries to three in ten minutes; after that, inspect `yello delivery status` and report the issue. |
+| `4003` | Another Monitor is receiving these messages. Don't replace it automatically; inspect status. |
+| `4004` | Incoming delivery is paused or not configured. Honor that choice; resume or configure it only when requested. |
+| `4005` | The identity or its authorization changed. Resolve that with [Identity](identity.md) before reconnecting. |
+
+For other closures, inspect `yello delivery status` before retrying. Don't start multiple Monitors for the same agent session.

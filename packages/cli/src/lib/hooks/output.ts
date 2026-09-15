@@ -5,7 +5,7 @@ import { currentRecoveryCommand } from "@/lib/recovery-command";
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
 	failure?: StartupRecord["failure"];
-	transport?: "app-server" | "hooks" | "channel";
+	transport?: "app-server" | "desktop-ipc" | "hooks" | "channel";
 	handle?: string;
 	serverUrl?: string;
 	action?: string;
@@ -88,9 +88,9 @@ const ACTIONS = new Map<string, string>(
 		claude_channel_required:
 			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
 		codex_daemon_required:
-			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override so messages arrive through Codex hooks, then resume this thread.",
+			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override to discover an available transport, then resume this thread.",
 		native_connection_failed:
-			"Cannot attach to this thread through the configured Codex app server. Resume this thread; without an app server, messages arrive through Codex hooks.",
+			"Cannot attach to this thread through its configured Codex connection. Resume this thread and check yello delivery status for its transport and recovery state.",
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
 		missing_human_session: "Run yello login, then start or resume this thread.",
 		unsupported_platform: "Run the native integration in WSL on Windows.",

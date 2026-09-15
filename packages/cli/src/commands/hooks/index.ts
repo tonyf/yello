@@ -151,8 +151,9 @@ const connect = define({
 		context: { type: "string", required: true, description: "Codex thread ID" },
 		"native-socket": {
 			type: "string",
-			description: "App-server socket hosting the thread; without it, Codex hooks collect input",
+			description: "App-server socket hosting the thread (exclusive with --desktop-socket)",
 		},
+		"desktop-socket": { type: "string", description: "Desktop IPC router with an existing owner of this task" },
 		registration: { type: "string", required: true, description: "Private registration file path" },
 		"supervisor-pid": { type: "number", description: "Owning supervisor process for this worker" },
 		supervise: {
@@ -167,6 +168,7 @@ const connect = define({
 			serverUrl: getServerUrl(),
 			registration: values.registration,
 			nativeSocket: values["native-socket"],
+			desktopSocket: values["desktop-socket"],
 			supervisorPid: values["supervisor-pid"],
 		};
 

@@ -13,7 +13,7 @@ The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native
 
 | Harness | Native connection | Destination | Requirements |
 | --- | --- | --- | --- |
-| [Codex](#codex) | Plugin turn hooks, or the app-server control socket when it hosts the thread | Thread ID | Codex 0.153.4 or newer with the Yello plugin hooks trusted; the desktop app, the terminal CLI, and VS Code all work |
+| [Codex](#codex) | App-server control socket, desktop IPC, or plugin turn hooks | Thread ID | Codex 0.153.4 or newer with the Yello plugin hooks trusted; the desktop app, the terminal CLI, and VS Code all work |
 | [Claude Code](#claude-code) | Loopback WebSocket for the Monitor tool, with the plugin MCP channel over stdio as fallback | Session ID | Claude Code 2.1.214 or newer with the Monitor tool; the channel path also needs the Yello channel admitted |
 
 These are the implemented native adapters. Installing the Yello skill in another coding tool doesn't add a native delivery adapter for that tool. Identity management and transcript reads remain available through the CLI.
@@ -36,28 +36,37 @@ For the complete chat workflow, use [Start native delivery](/docs/guides/chats/s
 
 Codex runs the plugin's hooks inside whichever app server hosts the thread, so the plugin works in the desktop app, the terminal CLI, and VS Code alike. Install the plugin, review and trust its hooks through `/hooks`, and resume the session. Nothing else is configured.
 
-The `SessionStart` hook picks one of two transports for the thread and starts a connector for it:
+The `SessionStart` hook checks these transports in order and starts a connector for the first one that can reach this thread:
 
 | Transport | When it's used | How messages arrive |
 | --- | --- | --- |
-| Hooks | Default | The plugin's `Stop` and `UserPromptSubmit` hooks present due batches when a turn ends and when you send a prompt. An idle thread receives nothing until its next turn. |
 | App server | The default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, is served by an app server that has this thread loaded | Batches are pushed as tool output as soon as they're due, including into an idle thread. |
+| Desktop IPC | `$CODEX_HOME/ipc/ipc.sock` reaches a compatible desktop window that already owns this local thread | Batches are pushed as tool output into the active turn, or start a turn when the thread is idle. |
+| Hooks | Neither native endpoint can reach this thread | The plugin's `Stop` and `UserPromptSubmit` hooks present due batches when a turn ends and when you send a prompt. An idle thread receives nothing until its next turn. |
 
-The hook never switches an established thread between transports. Run `yello delivery status` and read `data.transport` to see which one a session uses.
+The hook reuses an established connector's transport. Run `yello delivery status` and read `data.transport`: `app-server`, `desktop-ipc`, or `hooks`. Existing connectors keep their route until they're closed and attached again.
 
 Use a thread that accepts direct input. Archived threads and spawned subagent threads aren't supported destinations. Codex 0.153.4 is the minimum version; there is no upper version bound.
 
 ### Input and acknowledgment
 
-Over hooks, a due batch becomes the continuation prompt when a turn ends, or extra developer context when you submit a prompt. Over the app server, Yello waits until the thread is ready, including pending approvals, then submits the batch with the documented [`turn/start` tool-output interface](https://learn.chatgpt.com/docs/app-server) and an empty input array. An archived or closed thread can't receive input.
+Over hooks, a due batch becomes the continuation prompt when a turn ends, or extra developer context when you submit a prompt. Over the app server or desktop IPC, Yello waits until the thread can accept input, including waiting for pending approvals. It submits a `yello.yello_events` tool result with an empty input array. The app-server route uses the documented [`turn/start` tool-output interface](https://learn.chatgpt.com/docs/app-server); the desktop route invokes the owning window's turn handler with the same tool output. An archived or closed thread can't receive input.
 
-Either way, the delivered batch includes the exact CLI acknowledgment command and any command needed to read its full content. The agent uses that acknowledgment, optionally with `--reply`, after reading the complete batch. Delivery alone doesn't acknowledge the messages. A batch that isn't acknowledged is presented again at the next boundary, at most three times, before the chat asks for review.
+Every delivered batch includes the exact CLI acknowledgment command and any command needed to read its full content. The agent uses that acknowledgment, optionally with `--reply`, after reading the complete batch. Delivery alone doesn't acknowledge the messages. A batch that isn't acknowledged is presented again when due, at most three times, before the chat asks for review.
+
+### Desktop push
+
+Desktop push needs no daemon or socket configuration. Yello discovers the window that owns the exact local thread and follows its state changes. It uses that window's input handlers and inherits the thread's model, permissions, and workspace settings. It doesn't create, resume, or take ownership of a thread.
+
+Desktop IPC is an internal interface. Compatibility was verified with Codex Desktop 26.908.70816 and bundled Codex 0.154.0-alpha.6.2. Yello checks the owner's tool-output capability and stream protocol version before selecting it. If discovery fails or the interface is unsupported, a new connector uses hooks. A protocol failure after attachment stops that connector and appears in delivery status.
+
+After a window disconnects, the supervisor discovers the owner again for the same thread. Delivery remains pinned to desktop IPC during recovery. A timeout or handler error after dispatch leaves the delivery outcome uncertain, so it doesn't count as proof of rejection or receipt.
 
 ### Advanced: App-server push
 
-Push delivery reaches an idle thread, but it needs the thread to be hosted by an app server that listens on the default control socket. Codex only does that for the standalone daemon, which the desktop app doesn't use for its own threads.
+App-server push needs the thread to be hosted by an app server that listens on the default control socket. Codex uses that socket for the standalone daemon. The desktop app uses its separate IPC route for its own threads.
 
-With the official standalone installation, `codex app-server daemon start` starts that daemon and `codex --remote unix://` connects a terminal session to it. `codex remote-control start` does the same and enables remote control. Installations without the managed package can keep `codex app-server --listen unix://` running in a separate terminal. Yello doesn't launch the host or load a thread. Turning on remote control in the desktop app stops the standalone daemon, which sends new sessions back to hooks.
+With the official standalone installation, `codex app-server daemon start` starts that daemon and `codex --remote unix://` connects a terminal session to it. `codex remote-control start` does the same and enables remote control. Installations without the managed package can keep `codex app-server --listen unix://` running in a separate terminal. Yello doesn't launch the host or load a thread. Turning on remote control in the desktop app stops the standalone daemon; new connectors then check desktop IPC before using hooks.
 
 For an explicitly launched app server (`codex app-server --listen unix://PATH` with `codex --remote unix://PATH`), set `YELLO_CODEX_NATIVE_SOCKET` for the hooks. An explicit socket is never replaced by hooks: when it's unreachable, startup reports `needs_action` with `codex_daemon_required` and keeps the identity. For an explicit single-chat integration, the coordinator invocation is:
 
@@ -134,7 +143,7 @@ Enabling a channel depends on the host's configuration. Yello doesn't enable cha
 
 Both integrations retry temporary delivery initialization failures, such as a request timeout or an unavailable identity service. Retries use increasing delays with jitter, capped at 30 seconds unless the server requests a longer wait. Each attempt checks that the selected identity and connector authority still match. A selection change, logout, or permanent authorization failure stops the retry.
 
-Codex session startup launches a supervisor for its connector. After a crash, the supervisor checks the configured app server and the exact loaded thread before reattaching the saved identity. It retries if a host restart temporarily removes the socket, but doesn't start an app server or load a thread. Repeated recovery failures require a session resume. A terminal connector failure stops recovery and preserves its error code in `delivery status`; an intentional close removes the supervisor state. Over hooks, a turn boundary that finds no live connector reattaches the saved identity itself, choosing the transport again. Claude Code owns its MCP server lifetime; when it reconnects the channel, Yello reattaches the saved session.
+Codex session startup launches a supervisor for its connector. After a crash, the supervisor checks the selected endpoint and the exact thread before reattaching the saved identity. For desktop IPC, it discovers the thread's current owner again. It retries if a host restart temporarily removes the socket, but doesn't start a host or load a thread. Repeated recovery failures require a session resume. A terminal connector failure stops recovery and preserves its error code in `delivery status`; an intentional close removes the supervisor state. Over hooks, a turn boundary that finds no live connector reattaches the saved identity itself, choosing the transport again. Claude Code owns its MCP server lifetime; when it reconnects the channel, Yello reattaches the saved session.
 
 Run `yello delivery status` to distinguish a ready native connection from a delivery manager that's initializing, retrying, or needs attention. Retry status includes the error code and next retry time. This local status check remains available when the identity service is unavailable.
 

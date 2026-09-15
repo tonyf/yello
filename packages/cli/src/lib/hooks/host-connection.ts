@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { CodexAdapter, CodexThreadNotListed } from "@/lib/delivery/codex";
+import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
+import { codexEndpointArgs, type CodexEndpoint } from "@/lib/delivery/codex-host";
 import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { requestDelay } from "@/lib/request";
@@ -13,6 +15,7 @@ import {
 	claudeHostRecordPath,
 	claudeRegistrationPath,
 	codexDaemonSocket,
+	codexDesktopSocket,
 	codexRegistrationPath,
 	writeClaudeHostRecord,
 } from "./native-paths";
@@ -112,6 +115,7 @@ function rotatedRegistration(path: string, registration: NativeRegistration, err
 		refreshed.connectorPid !== registration.connectorPid ||
 		refreshed.socket !== registration.socket ||
 		refreshed.nativeSocket !== registration.nativeSocket ||
+		refreshed.desktopSocket !== registration.desktopSocket ||
 		refreshed.serverUrl !== registration.serverUrl ||
 		refreshed.contextKey !== registration.contextKey
 	)
@@ -122,7 +126,8 @@ function rotatedRegistration(path: string, registration: NativeRegistration, err
 
 /**
  * Codex hooks run inside the app server hosting the thread. When the default control socket
- * reaches that server, delivery pushes through it; otherwise the plugin's turn hooks collect input.
+ * reaches that server, delivery pushes through it. Otherwise, try Desktop's existing owner,
+ * then let the plugin's turn hooks collect input when no native route is available.
  * An explicit socket is never replaced by hooks.
  */
 async function codexConnection(
@@ -159,7 +164,7 @@ async function codexConnection(
 		return { path, registration, owned: false };
 	}
 
-	const nativeSocket = await codexTransportSocket(context.key.slice(6), explicitSocket, signal);
+	const endpoint = await codexTransportEndpoint(context.key.slice(6), explicitSocket, signal);
 	const executable = currentCliArguments();
 
 	const child = spawn(
@@ -171,7 +176,7 @@ async function codexConnection(
 			"--supervise",
 			"--context",
 			context.key.slice(6),
-			...(nativeSocket === undefined ? [] : ["--native-socket", nativeSocket]),
+			...codexEndpointArgs(endpoint),
 			"--registration",
 			path,
 		],
@@ -198,18 +203,39 @@ async function codexConnection(
 	}
 }
 
-/** An explicit socket must be served; the default socket is used only when it hosts the thread. */
-async function codexTransportSocket(threadId: string, explicitSocket: string | undefined, signal: AbortSignal) {
+/** Explicit app-server sockets stay pinned. Automatic discovery tries each actual task owner before hooks. */
+export async function codexTransportEndpoint(
+	threadId: string,
+	explicitSocket: string | undefined,
+	signal: AbortSignal,
+): Promise<CodexEndpoint> {
 	if (explicitSocket !== undefined) {
 		if (!existsSync(explicitSocket))
 			throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
 
-		return explicitSocket;
+		return { nativeSocket: explicitSocket };
 	}
 
 	const socket = codexDaemonSocket();
 
-	return (await appServerHostsThread(threadId, socket, signal)) ? socket : undefined;
+	if (await appServerHostsThread(threadId, socket, signal)) return { nativeSocket: socket };
+	signal.throwIfAborted();
+	const desktopSocket = codexDesktopSocket();
+
+	if (!existsSync(desktopSocket)) return {};
+	const desktop = CodexDesktopAdapter.forSocket(threadId, desktopSocket);
+
+	try {
+		await desktop.attach({ signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+
+		return { desktopSocket };
+	} catch {
+		signal.throwIfAborted();
+
+		return {};
+	} finally {
+		await desktop.close();
+	}
 }
 
 async function waitForReplacement(
@@ -222,10 +248,7 @@ async function waitForReplacement(
 		signal.throwIfAborted();
 
 		if (failed())
-			throw new CliError(
-				"Cannot attach to this thread through the Codex app-server on its control socket.",
-				"native_connection_failed",
-			);
+			throw new CliError("Cannot attach to this thread through its Codex connection.", "native_connection_failed");
 
 		if (existsSync(path)) {
 			const candidate = readRegistration(path);

@@ -1,8 +1,13 @@
-import { type CodexAdapter, CodexThreadNotListed } from "@/lib/delivery/codex";
+import { CodexThreadNotListed } from "@/lib/delivery/codex";
+import type { CodexPushAdapter } from "@/lib/delivery/codex-host";
 import { requestDelay } from "@/lib/request";
 
 /** SessionStart precedes persistence of a new Codex thread. Only listing may remain pending. */
-export async function prepareCodexStartup(adapter: CodexAdapter, failed: () => void, changed: () => void = () => {}) {
+export async function prepareCodexStartup(
+	adapter: CodexPushAdapter,
+	failed: () => void,
+	changed: () => void = () => {},
+) {
 	const lifetime = new AbortController();
 	const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)]);
 	let ready = false;

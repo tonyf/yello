@@ -64,3 +64,8 @@ export function codexRegistrationPath(threadId: string) {
 export function codexDaemonSocket(env: Record<string, string | undefined> = process.env) {
 	return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");
 }
+
+/** Desktop coordinates the tasks already owned by its windows through this private router. */
+export function codexDesktopSocket(env: Record<string, string | undefined> = process.env) {
+	return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "ipc", "ipc.sock");
+}

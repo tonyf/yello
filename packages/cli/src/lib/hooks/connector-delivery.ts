@@ -21,12 +21,16 @@ const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().in
 
 const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
 
-export type NativeTransport = "app-server" | "hooks" | "channel";
+export type NativeTransport = "app-server" | "desktop-ipc" | "hooks" | "channel";
 
-export function nativeTransport(registration: Pick<NativeRegistration, "via" | "nativeSocket">): NativeTransport {
+export function nativeTransport(
+	registration: Pick<NativeRegistration, "via" | "nativeSocket" | "desktopSocket">,
+): NativeTransport {
 	if (registration.via === "claude") return "channel";
 
-	return registration.nativeSocket ? "app-server" : "hooks";
+	if (registration.nativeSocket) return "app-server";
+
+	return registration.desktopSocket ? "desktop-ipc" : "hooks";
 }
 
 /** Owns each manager lifetime while retaining the host's single native transport. */

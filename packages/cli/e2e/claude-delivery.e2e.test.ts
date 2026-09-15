@@ -82,7 +82,7 @@ liveTest(
 				},
 			);
 
-			expect(started.stdout).toContain("Yello: ready.");
+			expect(started.stdout).toContain("Yello session context.");
 			child = Bun.spawn(
 				[
 					executable,

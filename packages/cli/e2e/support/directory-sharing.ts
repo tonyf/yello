@@ -69,7 +69,7 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 		const output = (result.json as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput
 			.additionalContext;
 
-		expect(output).toContain("Yello: ready.");
+		expect(output).toContain("Yello session context.");
 		const record = storage.getStartup(`codex:${host.id}`);
 
 		if (!record?.identity) throw new Error("Sharing hook did not create an identity");
@@ -84,7 +84,8 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 		const org = await harness.aliceHuman.createOrganization("Hook sharing", `hook-sharing-${harness.runId}`);
 		const first = await start(0);
 		expect(first.profile).toMatchObject({ kind: "ephemeral", visibility: "private", organization_id: null });
-		expect(first.output).toContain("native question tool");
+		expect(first.output).not.toContain("native question tool");
+		expect(first.record.sharingQuestionOffered).toBeUndefined();
 		expect(readDirectorySharing(directory).sharing).toBeNull();
 		const inspected = await run<{ organizations: Array<{ id: string; name: string }> }>(["agent", "visibility"]);
 		expect(inspected.organizations).toContainEqual({ id: org.id, name: org.name });

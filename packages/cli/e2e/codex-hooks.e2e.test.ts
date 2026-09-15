@@ -286,8 +286,13 @@ liveTest(
 				.map((message) => JSON.stringify(message.params))
 				.join("\n");
 
-			expect(startup).toContain("Yello: ready.");
-			expect(startup).toContain("through Codex hooks");
+			expect(startup).toContain("Yello session context.");
+			expect(startup).toContain("Codex hooks as a fallback");
+			const modelContext = JSON.stringify(requests[0]);
+			expect(modelContext).toContain("Yello session context.");
+			expect(modelContext).not.toMatch(
+				/Codex hooks as a fallback|No folder sharing default|Its registered native connector is initializing/,
+			);
 			const key = `codex:${thread.id}`;
 			const attachment = storage.getNativeAttachment(key);
 

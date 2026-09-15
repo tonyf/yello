@@ -5,6 +5,24 @@ import { dirname, join, resolve } from "node:path";
 
 const wrapper = resolve(import.meta.dir, "../../../skill/scripts/yello");
 
+test("a missing CLI produces a Codex UI warning without model context", () => {
+	const root = mkdtempSync(join(tmpdir(), "yello-wrapper-missing-"));
+
+	try {
+		const result = Bun.spawnSync(["/bin/sh", wrapper, "hooks", "session-start", "--via", "codex"], {
+			env: { HOME: root, PATH: join(root, "empty") },
+		});
+
+		expect(result.exitCode).toBe(0);
+		const output = JSON.parse(result.stdout.toString());
+		expect(Object.keys(output)).toEqual(["systemMessage"]);
+		expect(output.systemMessage).toContain("CLI is not installed");
+		expect(output.systemMessage).toContain("yello login");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test.each([
 	["YELLO_HOME", "custom/current/yello"],
 	["YELLO_INSTALL_DIR", "custom/yello"],

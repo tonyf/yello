@@ -37,7 +37,7 @@ const start = define({
 			),
 		);
 
-		console.log(JSON.stringify(hookOutput(result)));
+		console.log(JSON.stringify(hookOutput(result, via)));
 	},
 });
 

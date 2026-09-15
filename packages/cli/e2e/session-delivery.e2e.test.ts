@@ -92,7 +92,7 @@ liveTest(
 				},
 			);
 
-			expect(started.stdout).toContain("Yello: ready.");
+			expect(started.stdout).toContain("Yello session context.");
 			await claude.connect(
 				new StdioClientTransport({
 					command: harness.executable,

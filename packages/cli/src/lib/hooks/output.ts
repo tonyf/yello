@@ -2,6 +2,7 @@ import type { StartupRecord } from "@/lib/agent-storage";
 import { cliCommand } from "@/lib/current-cli";
 import { CODEX_HOOKS_WARNING } from "@/lib/delivery/codex-hooks";
 import { CliError } from "@/lib/json-output";
+import type { HookHost } from "./input";
 
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
@@ -18,10 +19,9 @@ export type StartupResult = {
 	stream?: { active: boolean };
 };
 
-/** Pi owns connection setup. Model context contains session facts, not startup chores or transient readiness. */
-export function piStartupContext(result: StartupResult) {
-	if (result.state === "needs_action")
-		return `Yello needs attention.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${result.action ? ` ${result.action}` : ""}`;
+/** Native connections manage setup. Model context contains identity facts, not chores or transient readiness. */
+function sessionContext(result: StartupResult) {
+	if (result.state === "needs_action" || result.state === "skipped") return "";
 
 	const identity =
 		result.handle && result.serverUrl ? ` ${JSON.stringify(result.handle)} on ${result.serverUrl}.` : "";
@@ -31,12 +31,46 @@ export function piStartupContext(result: StartupResult) {
 	return `Yello session context.${identity}${visibility}`;
 }
 
+function startupWarning(result: StartupResult) {
+	if (result.state === "needs_action")
+		return `Yello: needs_action.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${result.action ? ` ${result.action}` : ""}`;
+
+	if (result.transport === "hooks") return CODEX_HOOKS_WARNING.message;
+
+	return undefined;
+}
+
+export function piStartupContext(result: StartupResult) {
+	return startupWarning(result) ?? sessionContext(result);
+}
+
 /** Only the model can arm a Monitor, so the hook spells out the exact call and leaves no room for deliberation. */
 export function armInstruction(handle: string, when = "In this turn, before other work,") {
 	return `${when} run ${cliCommand(["delivery", "ticket", "--no-pretty"])}, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then acknowledge with acknowledge_batch or the frame's ack command. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; tell the user to run yello delivery status instead.`;
 }
 
-export function hookOutput(result: StartupResult) {
+type SessionStartOutput = {
+	systemMessage?: string;
+	hookSpecificOutput: { hookEventName: "SessionStart"; additionalContext: string };
+};
+
+export function hookOutput(result: StartupResult, via: HookHost): SessionStartOutput {
+	if (via !== "claude") {
+		const output: SessionStartOutput = {
+			hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: sessionContext(result) },
+		};
+
+		const warning = startupWarning(result);
+
+		if (warning) output.systemMessage = warning;
+
+		return output;
+	}
+
+	return claudeHookOutput(result);
+}
+
+function claudeHookOutput(result: StartupResult): SessionStartOutput {
 	const identity =
 		result.handle && result.serverUrl
 			? ` This thread uses ${JSON.stringify(result.handle)} on ${result.serverUrl}.`

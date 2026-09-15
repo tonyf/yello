@@ -41,7 +41,7 @@ export async function exerciseRealCodexDelivery(threadId: string, socket: string
 		);
 
 		expect(result.exitCode, result.stderr).toBe(0);
-		expect(result.stdout).toContain("Yello: ready.");
+		expect(result.stdout).toContain("Yello session context.");
 	};
 
 	const acknowledge = async (content: string) => {

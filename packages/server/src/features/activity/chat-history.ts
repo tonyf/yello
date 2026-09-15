@@ -1,7 +1,13 @@
 import { getS2Basin } from "@server/infra/s2";
-import { DirectionalLayout, type PositionedRecord } from "@server/protocol/directional";
+import {
+	DirectionalLayout,
+	encodeConversationCursor,
+	positionNumber,
+	type PositionedRecord,
+} from "@server/protocol/directional";
 import type { ActivityEntry } from "@server/schemas/activity";
 import { DirectionalStore } from "../chat/directional-store";
+import type { ActivityPosition } from "./cursor";
 
 type Agent = { id: string; name: string; image: string | null };
 
@@ -9,34 +15,53 @@ export type ActivityChat = { id: string; storage: unknown; agentA: Agent; agentB
 
 export type ActivitySourceResult = { entries: ActivityEntry[]; limited: boolean; threadRoots?: ActivityEntry[] };
 
-// Read a bounded snapshot from the existing message store. Receipts and fences never become activity.
+// Seek by storage timestamp, then page backwards with the existing conversation cursor.
+// The sequence-number tie breaker preserves every message even when a burst shares one timestamp.
 export async function readChatActivity(
 	chat: ActivityChat,
-	from: string,
 	to: string,
+	before: ActivityPosition | undefined,
+	limit: number,
 	signal: AbortSignal,
 ): Promise<ActivitySourceResult> {
 	const store = new DirectionalStore(getS2Basin(), chat.id, DirectionalLayout.parse(chat.storage));
-	const entries: ActivityEntry[] = [];
-	let before: string | undefined;
+	const cursor = await store.cursor(null, undefined, signal);
+	await Promise.all(
+		cursor.directions.map(async (direction) => {
+			const prefix = `message:${direction.streamId}:${direction.generation}:`;
+			const sameStream = !!before?.key.startsWith(prefix);
+			const includeTies = !before || sameStream || prefix < before.key;
+			const timestamp = Date.parse(before?.at ?? to) + (includeTies ? 1 : 0);
 
-	for (let page = 0; page < 5; page++) {
-		signal.throwIfAborted();
-		const history = await store.historyBefore(200, null, before, signal);
+			const batch = await store.basin
+				.stream(direction.streamId)
+				.read(
+					{ start: { from: { timestamp }, clamp: true }, stop: { limits: { count: 1 }, waitSecs: 0 } },
+					{ signal },
+				);
 
-		for (const entry of history.data) {
-			if (entry.record?.type !== "chat.message" || entry.timestamp < from || entry.timestamp > to) continue;
+			const position = Math.min(
+				batch.records[0]?.seqNum ?? positionNumber(direction.tail),
+				positionNumber(direction.tail),
+			);
+
+			direction.position = String(
+				sameStream && before
+					? Math.min(position, positionNumber(before.key.slice(prefix.length).replace(/^0+(?=\d)/, "")))
+					: position,
+			);
+		}),
+	);
+	const history = await store.historyBefore(limit, null, encodeConversationCursor(cursor), signal);
+
+	return {
+		entries: history.data.flatMap((entry) => {
 			const activity = chatActivityEntry(chat, entry);
 
-			if (activity) entries.push(activity);
-		}
-
-		// Pages are merged in storage timestamp order; a strictly older boundary covers the whole window.
-		if (!history.hasMore || (history.data[0] && history.data[0].timestamp < from)) return { entries, limited: false };
-		before = history.cursor;
-	}
-
-	return { entries, limited: true };
+			return activity ? [activity] : [];
+		}),
+		limited: history.hasMore,
+	};
 }
 
 function chatActivityEntry(chat: ActivityChat, entry: PositionedRecord): ActivityEntry | null {
@@ -46,7 +71,7 @@ function chatActivityEntry(chat: ActivityChat, entry: PositionedRecord): Activit
 	const recipient = sender.id === chat.agentA.id ? chat.agentB : chat.agentA;
 
 	return {
-		id: `${entry.direction.streamId}:${entry.direction.generation}:${entry.position}`,
+		id: `${entry.direction.streamId}:${entry.direction.generation}:${entry.position.padStart(20, "0")}`,
 		occurredAt: entry.timestamp,
 		kind: "message",
 		source: { id: chat.id, kind: "chat", name: `${chat.agentA.name} ↔ ${chat.agentB.name}` },

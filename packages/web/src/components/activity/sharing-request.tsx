@@ -90,6 +90,8 @@ function RevealedValue({ request }: { request: SharingRequest }) {
 }
 
 function useSharingDecision(request: SharingRequest) {
+	const { data: session } = authClient.useSession();
+	const activityKey = ["activity", session?.user.id, "head"];
 	const approve = useApprovePermissionRequest(request.chatId);
 	const deny = useDenyPermissionRequest(request.chatId);
 	const qc = useQueryClient();
@@ -99,17 +101,16 @@ function useSharingDecision(request: SharingRequest) {
 			const result = await (status === "approved" ? approve : deny).mutateAsync(request.id);
 			// A decision grants permission; it does not prove that a message was delivered.
 			qc.setQueriesData<ActivityData>(
-				{ queryKey: ["activity"] },
+				{ queryKey: activityKey },
 				(previous) =>
 					previous && {
 						...previous,
 						attention: {
 							...previous.attention,
-							requests: previous.attention.requests.map((item) =>
-								item.id === request.id
-									? { ...item, status: result.status, decidedAt: result.decidedAt, grantId: result.grantId }
-									: item,
-							),
+							requests: [
+								...previous.attention.requests.filter((item) => item.id !== request.id),
+								{ ...request, status: result.status, decidedAt: result.decidedAt, grantId: result.grantId },
+							],
 						},
 					},
 			);
@@ -117,7 +118,7 @@ function useSharingDecision(request: SharingRequest) {
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not update sharing request");
 		} finally {
-			void qc.invalidateQueries({ queryKey: ["activity"] });
+			void qc.invalidateQueries({ queryKey: activityKey });
 		}
 	}
 

@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { z } from "zod";
 import { ActivityView } from "@/components/activity/activity-view";
 import { connectionCards } from "@/components/activity/friend-request";
 import { useActivity } from "@/lib/activity";
@@ -12,15 +11,17 @@ import { useConnections } from "@/lib/discovery-queries";
 import { useConnectionRequests, invalidateRelationshipQueries } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/activity")({
-	validateSearch: (search) => ({ window: z.enum(["1h", "24h", "7d"]).catch("24h").parse(search.window) }),
+	validateSearch: () => ({}),
+	beforeLoad: ({ location }) => {
+		if (location.searchStr) throw redirect({ to: "/dashboard/activity", search: {}, replace: true });
+	},
 	component: ActivityPage,
 });
 
 function ActivityPage() {
 	const { data: session } = authClient.useSession();
-	const { window } = Route.useSearch();
 	const viewerId = session?.user.id;
-	const query = useActivity(viewerId, window);
+	const query = useActivity(viewerId);
 	const accessLost = query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
 	const liveConnected = useActivityEvents(accessLost ? undefined : viewerId);
 	const contacts = useActivityContacts(viewerId, session?.session.activeOrganizationId);
@@ -34,8 +35,17 @@ function ActivityPage() {
 			friends={contacts.friends}
 			liveConnected={liveConnected}
 			activeChatIds={liveConnected ? recentChats(query.data) : []}
-			hasMore={contacts.hasNextPage}
-			onLoadMore={contacts.loadMore}
+			hasMore={query.hasMore || contacts.hasNextPage}
+			loadingMore={query.loadingMore || contacts.loadingMore}
+			olderError={!!query.olderError || contacts.olderError}
+			onLoadMore={() => {
+				query.loadOlder();
+				contacts.loadMore();
+			}}
+			onRefresh={async () => {
+				await Promise.all([query.refresh(), contacts.refresh()]);
+			}}
+			refreshVersion={query.refreshVersion}
 			data={accessLost || isPending ? undefined : query.data}
 			isPending={isPending}
 			isError={isError}
@@ -91,6 +101,11 @@ function useActivityContacts(viewerId: string | undefined, activeOrganizationId:
 		isPending: queries.some((query) => query.isPending),
 		isError: queries.some((query) => query.isError),
 		hasNextPage: connections.hasNextPage,
+		loadingMore: connections.isFetchingNextPage,
+		olderError: connections.isFetchNextPageError,
+		refresh: async () => {
+			await Promise.all([connections.refetch(), incoming.refetch(), outgoing.refetch()]);
+		},
 		loadMore: () => {
 			if (connections.hasNextPage && !connections.isFetchingNextPage) void connections.fetchNextPage();
 		},

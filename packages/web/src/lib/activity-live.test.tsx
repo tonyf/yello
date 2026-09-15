@@ -14,11 +14,17 @@ afterEach(() => {
 it("polls while visible, pauses while hidden, refreshes on return, and stops on leaving the page", async () => {
 	vi.useFakeTimers();
 	const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-	const fetch = vi.fn().mockImplementation(async () => Response.json({ entries: [] }));
+
+	const fetch = vi
+		.fn()
+		.mockImplementation(async () =>
+			Response.json({ entries: [], authorizedSources: [], ownedAgentIds: [], attention: { requests: [] } }),
+		);
+
 	vi.stubGlobal("fetch", fetch);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-	const hook = renderHook(() => useActivity("viewer", "24h"), {
+	const hook = renderHook(() => useActivity("viewer"), {
 		wrapper: ({ children }: { children: ReactNode }) => (
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>
 		),

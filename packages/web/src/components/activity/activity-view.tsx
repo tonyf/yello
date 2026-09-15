@@ -8,6 +8,7 @@ import { partialActivity, type ActivityData } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 import type { FriendRequest } from "./friend-request";
 import { LiveMessages } from "./live-messages";
+import type { ActivityListActions } from "./scroll-virtual-list";
 import { UnifiedFeed } from "./unified-feed";
 
 export type ActivityViewProps = {
@@ -16,10 +17,9 @@ export type ActivityViewProps = {
 	isError: boolean;
 	activeChatIds?: string[];
 	liveConnected?: boolean;
-	hasMore?: boolean;
-	onLoadMore?: () => void;
+	refreshVersion?: number;
 	friends: FriendRequest[];
-};
+} & ActivityListActions;
 
 export function ActivityView(props: ActivityViewProps) {
 	const { data } = props;
@@ -104,6 +104,10 @@ export function ActivityView(props: ActivityViewProps) {
 									friends={props.friends}
 									hasMore={props.hasMore}
 									onLoadMore={props.onLoadMore}
+									loadingMore={props.loadingMore}
+									olderError={props.olderError}
+									onRefresh={props.onRefresh}
+									refreshVersion={props.refreshVersion}
 								/>
 							)}
 						</TabsContent>
@@ -115,7 +119,16 @@ export function ActivityView(props: ActivityViewProps) {
 							className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0"
 						>
 							{props.isPending && !data && <ActivityLoading />}
-							{data && <LiveMessages entries={data.entries} />}
+							{data && (
+								<LiveMessages
+									entries={data.entries}
+									hasMore={props.hasMore}
+									loadingMore={props.loadingMore}
+									olderError={props.olderError}
+									onLoadMore={props.onLoadMore}
+									onRefresh={props.onRefresh}
+								/>
+							)}
 						</TabsContent>
 					</div>
 				</Tabs>

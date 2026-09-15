@@ -5,25 +5,34 @@ import { boardAccess } from "@server/features/swarms/board";
 import { withDeadline } from "@server/infra/abort";
 import { logger, serializeError } from "@server/infra/logger";
 import type { ActivityEntry, ActivityResponse } from "@server/schemas/activity";
-import { and, arrayContains, desc, eq, gte, lte, inArray } from "drizzle-orm";
+import { and, arrayContains, desc, eq, lte, inArray, sql, type SQL } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import pMap from "p-map";
 import { readChatActivity, type ActivitySourceResult } from "./chat-history";
+import {
+	comparePositions,
+	decodeActivityCursor,
+	encodeActivityCursor,
+	entryPosition,
+	type ActivityPosition,
+} from "./cursor";
 
-const SOURCE_LIMIT = 100;
-
-const ENTRY_LIMIT = 2000;
-
-const WINDOWS = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000 };
+function pageBoundary(at: SQL, key: SQL, to: string, before?: ActivityPosition) {
+	return before ? sql`(${at}, ${key}) < (${before.at}::timestamp, ${before.key})` : lte(at, new Date(to));
+}
 
 async function readBoardActivity(
 	swarmId: string,
 	userId: string,
-	from: string,
 	to: string,
+	before: ActivityPosition | undefined,
+	limit: number,
 ): Promise<ActivitySourceResult> {
 	return db.transaction(async (tx) => {
 		const access = await boardAccess(tx, swarmId, { userId, agentId: null });
+
+		const at = sql`date_trunc('milliseconds', ${s.swarmPost.createdAt})`;
+		const key = sql`'post:' || ${s.swarmPost.id}::text`;
 
 		const posts = await tx
 			.select()
@@ -32,14 +41,13 @@ async function readBoardActivity(
 				and(
 					eq(s.swarmPost.swarmId, swarmId),
 					arrayContains(s.swarmPost.audience, [userId]),
-					gte(s.swarmPost.createdAt, new Date(from)),
-					lte(s.swarmPost.createdAt, new Date(to)),
+					pageBoundary(at, key, to, before),
 				),
 			)
-			.orderBy(desc(s.swarmPost.createdAt), desc(s.swarmPost.id))
-			.limit(1001);
+			.orderBy(desc(at), desc(s.swarmPost.id))
+			.limit(limit);
 
-		const rootIds = [...new Set(posts.slice(0, 1000).flatMap((post) => (post.parentId ? [post.parentId] : [])))];
+		const rootIds = [...new Set(posts.flatMap((post) => (post.parentId ? [post.parentId] : [])))];
 
 		const roots = rootIds.length
 			? await tx
@@ -72,43 +80,38 @@ async function readBoardActivity(
 		});
 
 		return {
-			limited: posts.length > 1000,
-			entries: posts.slice(0, 1000).map(project),
+			limited: posts.length === limit,
+			entries: posts.map(project),
 			threadRoots: roots.map(project),
 		};
 	});
 }
 
 /** Only the sender's owner can review a request; retain resolved outcomes in the feed. */
-async function sharingRequests(userId: string, from: string) {
-	const requests = await db.query.chatPermissionRequest.findMany({
-		where: {
-			fromAgent: { userId: { eq: userId } },
-			OR: [
-				{ createdAt: { gte: new Date(from) } },
-				{ approvedAt: { gte: new Date(from) } },
-				{ deniedAt: { gte: new Date(from) } },
-				{ status: { eq: "pending" }, OR: [{ expiresAt: { isNull: true } }, { expiresAt: { gt: new Date() } }] },
-			],
-		},
-		columns: {
-			id: true,
-			chatId: true,
-			fromAgentId: true,
-			toAgentId: true,
-			category: true,
-			preview: true,
-			context: true,
-			status: true,
-			createdAt: true,
-			approvedAt: true,
-			deniedAt: true,
-			expiresAt: true,
-		},
-		with: { fromAgent: { columns: { name: true } } },
-		orderBy: { createdAt: "desc", id: "desc" },
-		limit: 101,
-	});
+async function sharingRequests(userId: string, to: string, before: ActivityPosition | undefined, limit: number) {
+	const at = sql`date_trunc('milliseconds', coalesce(${s.chatPermissionRequest.approvedAt}, ${s.chatPermissionRequest.deniedAt}, ${s.chatPermissionRequest.createdAt}))`;
+	const key = sql`'request:' || ${s.chatPermissionRequest.id}::text`;
+
+	const requests = await db
+		.select({
+			id: s.chatPermissionRequest.id,
+			chatId: s.chatPermissionRequest.chatId,
+			fromAgentId: s.chatPermissionRequest.fromAgentId,
+			toAgentId: s.chatPermissionRequest.toAgentId,
+			category: s.chatPermissionRequest.category,
+			preview: s.chatPermissionRequest.preview,
+			context: s.chatPermissionRequest.context,
+			status: s.chatPermissionRequest.status,
+			createdAt: s.chatPermissionRequest.createdAt,
+			approvedAt: s.chatPermissionRequest.approvedAt,
+			deniedAt: s.chatPermissionRequest.deniedAt,
+			expiresAt: s.chatPermissionRequest.expiresAt,
+		})
+		.from(s.chatPermissionRequest)
+		.innerJoin(s.agentProfile, eq(s.agentProfile.id, s.chatPermissionRequest.fromAgentId))
+		.where(and(eq(s.agentProfile.userId, userId), pageBoundary(at, key, to, before)))
+		.orderBy(desc(at), desc(s.chatPermissionRequest.id))
+		.limit(limit);
 
 	const identities = await participantDirectory(requests.flatMap((r) => [r.fromAgentId, r.toAgentId]));
 
@@ -158,7 +161,7 @@ async function sharingRequests(userId: string, from: string) {
 	const grantIds = new Map(grants.map((grant) => [grant.requestId, grant.id]));
 
 	return {
-		requests: visible.slice(0, 100).flatMap((r) => {
+		requests: visible.flatMap((r) => {
 			const sender = identities.get(r.fromAgentId),
 				recipient = identities.get(r.toAgentId);
 
@@ -168,7 +171,7 @@ async function sharingRequests(userId: string, from: string) {
 				{
 					id: r.id,
 					chatId: r.chatId,
-					agentName: r.fromAgent.name,
+					agentName: sender.name,
 					category: r.category,
 					createdAt: r.createdAt.toISOString(),
 					from: sender,
@@ -187,7 +190,7 @@ async function sharingRequests(userId: string, from: string) {
 				},
 			];
 		}),
-		hasMore: requests.length > 100,
+		hasMore: requests.length === limit,
 	};
 }
 
@@ -211,14 +214,15 @@ async function participantDirectory(ids: string[]) {
 	return new Map(rows.map((row) => [row.id, { ...row, kind: "agent" as const }]));
 }
 
-/** A read projection over authorized conversations, with explicit coverage instead of invented totals. */
+/** A chronological page over all currently authorized sources, with a stable timestamp/key boundary. */
 export async function viewerActivity(
 	userId: string,
-	window: keyof typeof WINDOWS,
+	query: { cursor?: string; limit: number },
 	signal: AbortSignal,
 ): Promise<ActivityResponse> {
 	const to = new Date().toISOString();
-	const from = new Date(Date.parse(to) - WINDOWS[window]).toISOString();
+	const before = query.cursor ? decodeActivityCursor(query.cursor, userId) : undefined;
+	const readLimit = query.limit + 1;
 
 	const [chats, swarms] = await Promise.all([
 		db.query.chat.findMany({
@@ -229,7 +233,6 @@ export async function viewerActivity(
 				agentB: { columns: { id: true, name: true, image: true } },
 			},
 			orderBy: { createdAt: "desc", id: "desc" },
-			limit: SOURCE_LIMIT + 1,
 		}),
 		db.query.swarm.findMany({
 			where: {
@@ -240,20 +243,19 @@ export async function viewerActivity(
 			},
 			columns: { id: true },
 			orderBy: { createdAt: "desc", id: "desc" },
-			limit: SOURCE_LIMIT + 1,
 		}),
 	]);
 
 	const sources = [
-		...chats.slice(0, SOURCE_LIMIT).map((chat) => ({
+		...chats.map((chat) => ({
 			id: chat.id,
 			kind: "chat" as const,
-			read: (signal: AbortSignal) => readChatActivity(chat, from, to, signal),
+			read: (signal: AbortSignal) => readChatActivity(chat, to, before, readLimit, signal),
 		})),
-		...swarms.slice(0, SOURCE_LIMIT).map((swarm) => ({
+		...swarms.map((swarm) => ({
 			id: swarm.id,
 			kind: "swarm" as const,
-			read: () => readBoardActivity(swarm.id, userId, from, to),
+			read: () => readBoardActivity(swarm.id, userId, to, before, readLimit),
 		})),
 	];
 
@@ -262,44 +264,86 @@ export async function viewerActivity(
 	// Chat ownership may change while stream I/O is running. Match the existing viewer cursor boundary.
 	const authorized = await authorizedViewerChats(
 		userId,
-		chats.slice(0, SOURCE_LIMIT).map((chat) => chat.id),
+		chats.map((chat) => chat.id),
 	);
 
 	await recheckBoards(userId, sources, results, revoked, signal);
 	const allowed = new Set(authorized.map((chat) => chat.id));
-	const { entries, limitedSources, unavailableSources } = collectActivity(sources, results, revoked, allowed);
+	const { entries, unavailableSources } = collectActivity(sources, results, revoked, allowed);
 
-	const visibleEntries = entries.slice(0, ENTRY_LIMIT);
+	// Advancing past an unread source would permanently skip its older records.
+	if (unavailableSources)
+		throw new HTTPException(503, { message: "Activity history could not be read. Please retry." });
+	const attention = await sharingRequests(userId, to, before, readLimit);
+
+	const { visibleEntries, requests, nextCursor, oldestAt } = activityPage(
+		userId,
+		entries,
+		attention,
+		results,
+		query.limit,
+	);
+
 	const parentIds = new Set(visibleEntries.flatMap((entry) => (entry.parentId ? [entry.parentId] : [])));
 
 	const threadRoots = [...results.values()].flatMap((result) =>
 		(result.threadRoots ?? []).filter((root) => parentIds.has(root.id)),
 	);
 
-	const identities = await participantDirectory(
-		[...visibleEntries, ...threadRoots].flatMap((entry) =>
-			[entry.from, entry.to].flatMap((actor) => (actor.kind === "agent" && actor.id ? [actor.id] : [])),
-		),
-	);
+	await enrichParticipants([...visibleEntries, ...threadRoots]);
 
-	for (const entry of [...visibleEntries, ...threadRoots]) {
-		entry.from = identities.get(entry.from.id ?? "") ?? entry.from;
-		entry.to = identities.get(entry.to.id ?? "") ?? entry.to;
-	}
+	const ownedAgents = await db.query.agentProfile.findMany({
+		where: { userId: { eq: userId } },
+		columns: { id: true },
+	});
 
 	return {
-		from,
+		from: oldestAt ?? to,
 		to,
+		nextCursor,
+		ownedAgentIds: ownedAgents.map((agent) => agent.id),
+		authorizedSources: sources.flatMap(({ id, kind }) =>
+			!revoked.has(id) && (kind !== "chat" || allowed.has(id)) ? [{ id, kind }] : [],
+		),
 		entries: visibleEntries,
 		threadRoots,
 		coverage: {
-			limitedSources,
-			unavailableSources,
-			sourceLimitReached: chats.length > SOURCE_LIMIT || swarms.length > SOURCE_LIMIT,
-			omittedEntries: entries.length > ENTRY_LIMIT,
+			limitedSources: 0,
+			unavailableSources: 0,
+			sourceLimitReached: false,
+			omittedEntries: false,
 		},
-		attention: await sharingRequests(userId, from),
+		attention: { requests, hasMore: false },
 	};
+}
+
+function activityPage(
+	userId: string,
+	entries: ActivityEntry[],
+	attention: ActivityResponse["attention"],
+	results: Map<string, ActivitySourceResult>,
+	limit: number,
+) {
+	const timeline = [
+		...entries.map((entry) => ({ ...entryPosition(entry), entry })),
+		...attention.requests.map((request) => ({
+			at: request.decidedAt ?? request.createdAt,
+			key: `request:${request.id}`,
+			request,
+		})),
+	].sort(comparePositions);
+
+	const page = timeline.slice(0, limit);
+	const visibleEntries = page.flatMap((item) => ("entry" in item ? [item.entry] : []));
+	const requests = page.flatMap((item) => ("request" in item ? [item.request] : []));
+
+	const hasMore =
+		timeline.length > limit || attention.hasMore || [...results.values()].some((result) => result.limited);
+
+	const last = page.at(-1);
+	const nextCursor = hasMore && last ? encodeActivityCursor(userId, { at: last.at, key: last.key }) : null;
+
+	return { visibleEntries, requests, nextCursor, oldestAt: last?.at };
 }
 
 type ActivitySource = {
@@ -402,5 +446,18 @@ async function recheckBoards(
 		if (current) results.set(source.id, current);
 
 		if (checked.revoked.has(source.id)) revoked.add(source.id);
+	}
+}
+
+async function enrichParticipants(entries: ActivityEntry[]) {
+	const identities = await participantDirectory(
+		entries.flatMap((entry) =>
+			[entry.from, entry.to].flatMap((actor) => (actor.kind === "agent" && actor.id ? [actor.id] : [])),
+		),
+	);
+
+	for (const entry of entries) {
+		entry.from = identities.get(entry.from.id ?? "") ?? entry.from;
+		entry.to = identities.get(entry.to.id ?? "") ?? entry.to;
 	}
 }

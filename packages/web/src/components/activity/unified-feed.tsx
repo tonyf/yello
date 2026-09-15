@@ -1,13 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import { ArrowUpIcon, MessageCircleIcon, UsersRoundIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityAvatar } from "@/components/activity/activity-feed";
 import { Button } from "@/components/ui/button";
 import { type ActivityEntry } from "@/lib/activity";
 import { AgentIdentity, agentPhrase } from "./agent-identity";
 import { FriendRequestCard, type FriendRequest } from "./friend-request";
-import { ScrollVirtualList } from "./scroll-virtual-list";
+import { ScrollVirtualList, type ActivityListActions } from "./scroll-virtual-list";
 import { SharingRequestCard, type SharingRequest } from "./sharing-request";
 
 export { feedCards } from "./feed-model";
@@ -125,18 +125,25 @@ export function UnifiedFeed({
 	friends = [],
 	onLoadMore,
 	hasMore = false,
+	loadingMore,
+	olderError,
+	onRefresh,
+	refreshVersion = 0,
 }: {
 	entries: ActivityEntry[];
 	requests: SharingRequest[];
 	roots?: ActivityEntry[];
 	activeChatIds?: string[];
 	friends: FriendRequest[];
-	onLoadMore?: () => void;
-	hasMore?: boolean;
-}) {
+	refreshVersion?: number;
+} & ActivityListActions) {
 	const latestCards = feedCards(entries, requests, friends, roots);
 	const [published, setPublished] = useState(() => latestCards.map(({ id, at }) => ({ id, at })));
-	const extended = extendFeedOrder(published, latestCards);
+	const [publishedVersion, setPublishedVersion] = useState(refreshVersion);
+	const refreshed = refreshVersion !== publishedVersion;
+	const extended = refreshed ? latestCards.map(({ id, at }) => ({ id, at })) : extendFeedOrder(published, latestCards);
+
+	if (refreshed) setPublishedVersion(refreshVersion);
 
 	if (extended !== published) setPublished(extended);
 	const byId = new Map(latestCards.map((card) => [card.id, card]));
@@ -147,10 +154,12 @@ export function UnifiedFeed({
 		return card ? [card] : [];
 	});
 
-	const pending = latestCards.filter((card) => {
-		const position = extended.findIndex((item) => item.id === card.id);
+	const positions = new Map(extended.map((item, index) => [item.id, { at: item.at, index }]));
 
-		return position === -1 || (position > 0 && card.at > extended[position].at);
+	const pending = latestCards.filter((card) => {
+		const position = positions.get(card.id);
+
+		return !position || (position.index > 0 && card.at > position.at);
 	});
 
 	const scrollArea = useRef<HTMLElement | null>(null);
@@ -164,28 +173,6 @@ export function UnifiedFeed({
 		});
 	};
 
-	const [limit, setLimit] = useState(4);
-	const sentinel = useRef<HTMLDivElement | null>(null);
-	useEffect(() => {
-		const node = sentinel.current;
-
-		if (!node || (limit >= cards.length && !hasMore)) return;
-
-		const observer = new IntersectionObserver(
-			([entry]) => {
-				if (entry.isIntersecting) {
-					if (limit < cards.length) setLimit((current) => Math.min(current + 4, cards.length));
-					else onLoadMore?.();
-				}
-			},
-			{ root: scrollArea.current, rootMargin: "200px" },
-		);
-
-		observer.observe(node);
-
-		return () => observer.disconnect();
-	}, [limit, cards.length, hasMore, onLoadMore]);
-
 	return (
 		<div className="relative flex h-full min-h-0 min-w-0 flex-col">
 			<div className="pointer-events-none absolute right-3 bottom-3 z-30 flex justify-end" aria-live="polite">
@@ -197,19 +184,19 @@ export function UnifiedFeed({
 					</Button>
 				)}
 			</div>
-			{cards.length || hasMore ? (
+			{cards.length || hasMore || onRefresh ? (
 				<ScrollVirtualList
-					items={cards.slice(0, limit)}
+					items={cards}
 					label="Activity feed"
 					hideScrollbar
 					gap={12}
 					estimateSize={260}
 					scrollRef={scrollArea}
-					footer={
-						cards.length > limit || hasMore ? (
-							<div ref={sentinel} aria-label="Loading older activity" className="h-12" />
-						) : null
-					}
+					hasMore={hasMore}
+					loadingMore={loadingMore}
+					olderError={olderError}
+					onLoadMore={onLoadMore}
+					onRefresh={onRefresh}
 					renderItem={(card) =>
 						card.kind === "friend" ? (
 							<FriendRequestCard request={card.friend} />

@@ -95,13 +95,14 @@ export function feedCards(
 
 export type FeedPosition = Pick<FeedCard, "id" | "at">;
 
-/** Older pages append automatically. New arrivals and changed timestamps never move a card being read. */
+/** Older pages can interleave already loaded contacts, so compare against the newest published timestamp.
+ * Older pages append automatically. New arrivals and changed timestamps never move a card being read. */
 export function extendFeedOrder(published: FeedPosition[], latest: FeedPosition[]) {
 	const current = new Set(latest.map((card) => card.id));
 	const retained = published.filter((card) => current.has(card.id));
 	const known = new Set(published.map((card) => card.id));
-	const oldest = published[published.length - 1]?.at;
-	const older = latest.filter((card) => !known.has(card.id) && (!oldest || card.at <= oldest));
+	const newest = published[0]?.at;
+	const older = latest.filter((card) => !known.has(card.id) && (!newest || card.at <= newest));
 
 	if (!older.length && retained.length === published.length) return published;
 

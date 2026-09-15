@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-export const ActivityQuery = z.object({ window: z.enum(["1h", "24h", "7d"]).default("24h") });
+export const ActivityQuery = z.object({
+	cursor: z.string().max(4096).optional(),
+	limit: z.coerce.number().int().min(1).max(100).default(50),
+});
 
 export const Participant = z.object({
 	id: z.string().nullable(),
@@ -26,6 +29,9 @@ export const ActivityEntry = z.object({
 export const ActivityResponse = z.object({
 	from: z.string(),
 	to: z.string(),
+	nextCursor: z.string().nullable(),
+	ownedAgentIds: z.array(z.string()),
+	authorizedSources: z.array(z.object({ id: z.string(), kind: z.enum(["chat", "swarm"]) })),
 	entries: z.array(ActivityEntry),
 	threadRoots: z.array(ActivityEntry).optional(),
 	coverage: z.object({

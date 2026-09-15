@@ -26,7 +26,7 @@ export function useActivityEvents(viewerId: string | undefined) {
 			lastRefresh = Date.now();
 
 			try {
-				await qc.invalidateQueries({ queryKey: ["activity", viewerId] }, { cancelRefetch: false });
+				await qc.invalidateQueries({ queryKey: ["activity", viewerId, "head"] }, { cancelRefetch: false });
 			} finally {
 				refreshing = false;
 
@@ -38,7 +38,7 @@ export function useActivityEvents(viewerId: string | undefined) {
 			dirty = true;
 
 			if (!stopped && !refreshing && timer === undefined && document.visibilityState !== "hidden") {
-				// Activity has a bounded, comparatively expensive history read and a 12/minute budget.
+				// Activity has a bounded, comparatively expensive history read so older pages do not need to be fetched again.
 				timer = setTimeout(() => void refresh(), Math.max(100, 10_000 - (Date.now() - lastRefresh)));
 			}
 		}

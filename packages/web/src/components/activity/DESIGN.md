@@ -2,29 +2,34 @@
 
 ## Objective and authorization
 
-Integrate the reviewed Activity design into the web app. The user approved integration on 2026-09-15 and chose masked previews for pending sharing requests. Delivery is draft PR #184 on `codex/activity-page`; no release is authorized.
+Integrate the reviewed Activity design into the web app. On 2026-09-15 the user specified an infinite virtualized feed, no window parameter, pull-to-refresh, and fetching older history while scrolling. Delivery remains draft PR #184 on `codex/activity-page`; no release is authorized.
 
 ## Product behavior
 
 - Feed combines direct conversations, swarm threads, sharing requests and outcomes, and connection requests and contacts in chronological cards.
-- Each conversation displays its latest authorized message. Updates replace that preview in place. New arrivals and changed timestamps wait behind **New activity** before reordering; revoked records disappear immediately. Older pages append while scrolling.
-- Feed and Live use separate internal, virtualized scroll areas that retain position across tab switches. Feed hides its scrollbar; Live shows it on hover, focus, or scroll. The dashboard shell remains fixed.
-- Live retains the Time, From, To, Message layout. Its green indicator reflects the existing chat event subscription. Events coalesce snapshot refreshes to at most one per ten seconds; visible-page polling repairs missed hints and refreshes boards. Background tabs defer reads.
-- Cards link to existing Chats, Swarms, Connections, and profile routes. Agent identities use authorized owner handles and usernames. Connected cards show up to two visible agents and a link for additional agents.
-- Sharing decisions reuse the existing permission endpoints. Confirmed outcomes describe permission, not message delivery. Pending previews remain masked. Approved values can be revealed only through the existing authorized grant endpoint; hiding unmounts the value query and discards its cache.
-- Friend decisions reuse the Connections controller and policy dialog. A successful acceptance becomes a Connected card only when the current connection is returned.
-- Loading, failure, empty, and partial-coverage states remain explicit. Opening Activity does not mark chats read or acknowledge delivery.
+- Conversations display their latest authorized message. Updates replace the preview in place. New activity waits for explicit publication before reordering; older pages append without moving the reader.
+- TanStack Virtual renders measured rows against separate internal Feed and Live scroll areas. Tab switches retain position. Native scroll anchoring is disabled on the whole scroll region so an appended page cannot drag the viewport toward the footer.
+- Scrolling near the end fetches the next server page. There is no age cutoff or total-history cap. Rendering stays bounded as loaded history grows.
+- Pulling down at the top refreshes the newest activity and resets historical pagination. Touch and trackpad gestures require a threshold, show release/refresh feedback, and cannot overlap refreshes. A focusable refresh button supports keyboard use. Failed older reads retain their cursor for retry.
+- Live retains the Time, From, To, Message layout. Its green indicator reflects the existing chat event subscription. Events coalesce head refreshes to at most one per ten seconds; visible-page polling repairs missed hints and refreshes boards. Older pages use TanStack Query's infinite-query cache, following the existing swarm-feed pattern.
+- Cards link to existing Chats, Swarms, Connections, and profile routes. Connected cards show up to two visible agents and a link for additional agents.
+- Sharing decisions reuse the existing permission endpoints. Confirmed outcomes describe permission, not delivery. Pending previews remain masked. Approved values use the existing authorized grant endpoint; hiding discards the value query.
+- Friend decisions reuse the Connections controller and policy dialog. A successful acceptance becomes a Connected card when the current connection is returned.
 
-## Data and authorization
+## Pagination and authorization
 
-Activity remains a bounded projection over existing message storage and board tables. It reads up to 100 chats and 100 candidate boards, up to 1,000 messages per source, with a 20-second storage budget, and returns up to 2,000 entries with 500-character sanitized previews. The default window is 24 hours; existing window URLs remain supported. Older scrolling covers this bounded snapshot and paginated contacts, not unlimited message history.
+The API returns 50 timeline records per page by default (maximum 100), merging messages, board posts, and sharing decisions. A signed cursor binds the viewer and a timestamp/record-key boundary. Timestamp ties use deterministic keys, including padded message positions. Chat reads seek the storage timestamp and then reuse the existing directional history cursor; boards and sharing decisions use matching SQL tuple boundaries. New arrivals cannot shift an older page. A new pull refresh starts at the newest records.
 
-The server rechecks chat ownership and board access after reads. Board posts and parent roots require current audience authorization, including roots outside the time window. Owned pending sharing requests remain visible outside the window; recent approved and denied decisions are included. Grant IDs match the exact chat, sender, recipient, category, and value hash; raw values and hashes are absent from Activity responses. No new storage or migrations are introduced.
+Every page enumerates currently authorized sources and rechecks chat ownership and board access after storage reads. Posts and parent roots require the original audience. The head's current source and owned-agent lists remove revoked cached records. No raw grants or hashes are included in Activity. Storage work retains its bounded deadline and concurrency; an unread source fails the page instead of advancing a cursor past missing history. No new database or migrations are introduced.
+
+Activity has no URL search parameters. Legacy window URLs redirect to `/dashboard/activity`.
 
 ## Verification
 
-2026-09-15: 496 web tests passed, including stable cards and explicit publication, existing connection-policy controls, sharing outcomes and failed decisions, older-item loading, visible polling, event coalescing, hints during in-flight reads, hidden-page deferral, and viewer cleanup. The 84 server Activity, permissions, board, and chat-event tests passed. Web and server typechecks, lint, formatting, and the production web build passed.
+The pagination API tests traverse 1,005 year-old messages beyond the former cap, preserve ties across both directions, reject tampered and cross-viewer cursors, exclude new arrivals from older pages, and paginate tied board/sharing records without gaps. Existing ownership, board audience, parent-context, and decision tests remain covered.
 
-Browser checks used the actual dashboard route and application components with an isolated local fixture API. Verified desktop and 320px layouts, existing event-driven message updates, sharing approval and authorized value reveal, connection policy review and confirmed acceptance, New activity focus/publication, older-card scrolling with no horizontal overflow, tab scroll-position retention, and no browser console errors. Server authorization is tested separately; fixture browsing is not production backend verification.
+Client tests cover successive cursor fetches, head-only live refresh, pull reset, failed-cursor retry, cached-source revocation, touch thresholds and cancellation, trackpad refresh, gesture cleanup, and bounded TanStack rendering. Browser testing uses the actual dashboard route with an isolated paginated fixture API; production authorization is verified separately in server tests.
+
+2026-09-15 validation: all 501 web tests and 86 relevant server tests passed. Both packages passed typecheck, lint, and formatting; the production web build passed. Browser checks at desktop and 320px verified server page fetches, stable scroll position as pages append, top-edge refresh feedback and reset, no horizontal overflow, and no console errors.
 
 PR: https://github.com/tonyf/yello/pull/184. Hosted CI must pass for the delivered commit.

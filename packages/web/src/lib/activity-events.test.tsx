@@ -59,7 +59,7 @@ it("coalesces hints, retains hints during reads, and scopes connections to the v
 	await act(async () => finish());
 	await act(() => vi.advanceTimersByTimeAsync(100));
 	expect(invalidate).toHaveBeenCalledTimes(2);
-	expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["activity", "one"] }, { cancelRefetch: false });
+	expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["activity", "one", "head"] }, { cancelRefetch: false });
 	hook.rerender({ viewer: "two" });
 	expect(first.close).toHaveBeenCalledOnce();
 	expect(hook.result.current).toBe(false);

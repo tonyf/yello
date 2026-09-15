@@ -3,11 +3,11 @@ import { ActivityDestination } from "@/components/activity/activity-feed";
 import { PageEmpty } from "@/components/page-empty";
 import { activityTime, type ActivityEntry } from "@/lib/activity";
 import { AgentIdentity, agentPhrase } from "./agent-identity";
-import { ScrollVirtualList } from "./scroll-virtual-list";
+import { ScrollVirtualList, type ActivityListActions } from "./scroll-virtual-list";
 
 // Same message-row structure and virtual list as the earlier Activity table,
 // with source links and full handles shared with the current feed.
-export function LiveMessages({ entries }: { entries: ActivityEntry[] }) {
+export function LiveMessages({ entries, ...actions }: { entries: ActivityEntry[] } & ActivityListActions) {
 	const messages = entries
 		.slice()
 		.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id));
@@ -17,7 +17,7 @@ export function LiveMessages({ entries }: { entries: ActivityEntry[] }) {
 			aria-label="Live message stream"
 			className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
 		>
-			{messages.length ? (
+			{messages.length || actions.hasMore || actions.onRefresh ? (
 				<>
 					<div className="scrollbar-subtle shrink-0 overflow-y-auto [scrollbar-gutter:stable]">
 						<div
@@ -31,8 +31,10 @@ export function LiveMessages({ entries }: { entries: ActivityEntry[] }) {
 						</div>
 					</div>
 					<ScrollVirtualList
+						{...actions}
 						items={messages}
 						label="Live messages"
+						emptyMessage="No messages yet."
 						estimateSize={112}
 						renderItem={(entry) => {
 							return (

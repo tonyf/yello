@@ -26,7 +26,7 @@ vi.mock("@server/infra/s2", () => ({
 		stream: (name: string) => ({
 			checkTail: async () => ({ tail: { seqNum: (storage.records.get(name) ?? []).length } }),
 			read: (
-				input: { start: { from: { seqNum: number } }; stop: { limits: { count: number } } },
+				input: { start: { from: { seqNum?: number; timestamp?: number } }; stop: { limits: { count: number } } },
 				options: { signal?: AbortSignal },
 			) => storage.read(name, input, options),
 		}),
@@ -59,7 +59,7 @@ let layout: DirectionalLayout;
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
-function request(window = "24h", identity: "human" | "agent" | "anonymous" = "human", userId = alice) {
+function request(query = "", identity: "human" | "agent" | "anonymous" = "human", userId = alice) {
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (ctx, next) => {
 			ctx.set("user", identity === "anonymous" ? null : { id: userId, name: "Owner", email: "owner@example.test" });
@@ -68,11 +68,11 @@ function request(window = "24h", identity: "human" | "agent" | "anonymous" = "hu
 			await next();
 		})
 		.route("/activity", activity)
-		.request(`/activity?window=${window}`);
+		.request(`/activity${query ? `?${query}` : ""}`);
 }
 
-async function snapshot(window = "24h", userId = alice) {
-	const response = await request(window, "human", userId);
+async function snapshot(query = "", userId = alice) {
+	const response = await request(query, "human", userId);
 	expect(response.status).toBe(200);
 	expect(response.headers.get("cache-control")).toBe("no-store");
 
@@ -141,12 +141,14 @@ beforeEach(async () => {
 	storage.read.mockReset().mockImplementation(async (name, input, options) => {
 		options?.signal?.throwIfAborted();
 
-		return {
-			records: (storage.records.get(name) ?? []).slice(
-				input.start.from.seqNum,
-				input.start.from.seqNum + input.stop.limits.count,
-			),
-		};
+		const records = storage.records.get(name) ?? [];
+
+		const start =
+			input.start.from.timestamp === undefined
+				? input.start.from.seqNum
+				: records.findIndex((record) => record.timestamp.getTime() >= input.start.from.timestamp);
+
+		return { records: start < 0 ? [] : records.slice(start, start + input.stop.limits.count) };
 	});
 	await db.delete(s.user);
 	await db.insert(s.user).values(
@@ -181,20 +183,23 @@ beforeEach(async () => {
 
 describe("human Activity projection", () => {
 	it.each(["agent", "anonymous"] as const)("rejects %s callers", async (identity) => {
-		expect((await request("24h", identity)).status).toBe(401);
+		expect((await request("", identity)).status).toBe(401);
 		expect(storage.read).not.toHaveBeenCalled();
 	});
-	it("validates the bounded period", async () => expect((await request("forever")).status).toBe(400));
+	it("rejects malformed cursors and invalid page sizes", async () => {
+		expect((await request("cursor=invalid")).status).toBe(400);
+		expect((await request("limit=101")).status).toBe(400);
+	});
 	it("reads both directions by storage time and excludes control records and other owners' chats", async () => {
 		const tied = minutesAgo(1);
 		append(layout.directions[0], "older", minutesAgo(90));
 		append(layout.directions[0], "outgoing", tied);
 		append(layout.directions[1], "incoming", tied);
 		append(layout.directions[0], "fence", tied, true);
-		const data = await snapshot("1h");
-		expect(data.entries.map((e) => e.preview).sort()).toEqual(["incoming", "outgoing"]);
-		expect(new Set(data.entries.map((e) => e.id)).size).toBe(2);
-		expect(data.entries.every((e) => e.occurredAt === tied.toISOString())).toBe(true);
+		const data = await snapshot();
+		expect(data.entries.map((e) => e.preview).sort()).toEqual(["incoming", "older", "outgoing"]);
+		expect(new Set(data.entries.map((e) => e.id)).size).toBe(3);
+		expect(data.entries.slice(0, 2).every((e) => e.occurredAt === tied.toISOString())).toBe(true);
 		expect(storage.read.mock.calls.every(([name]) => layout.directions.some((d) => d.streamId === name))).toBe(true);
 		expect(data.coverage).toEqual({
 			limitedSources: 0,
@@ -221,7 +226,7 @@ describe("human Activity projection", () => {
 			.set({ createdAt: minutesAgo(1500) })
 			.where(eq(s.swarmPost.id, root.id));
 		const reply = await post("Recent reply", [alice], root.id);
-		const data = await snapshot("1h");
+		const data = await snapshot("limit=1");
 		expect(data.entries.map((entry) => entry.id)).toEqual([reply.id]);
 		expect(data.entries[0].parentId).toBe(root.id);
 		expect(data.threadRoots?.map((entry) => entry.preview)).toEqual(["Original discussion"]);
@@ -230,18 +235,18 @@ describe("human Activity projection", () => {
 			.update(s.swarmPost)
 			.set({ audience: [bob] })
 			.where(eq(s.swarmPost.id, root.id));
-		expect((await snapshot("1h")).threadRoots).toEqual([]);
+		expect((await snapshot()).threadRoots).toEqual([]);
 	});
 	it("lets an owner read an ended board but does not admit an expired ephemeral member", async () => {
 		await db.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
 		await post("Owner's history", [bob]);
-		expect((await snapshot("24h", bob)).entries.map((e) => e.preview)).toEqual(["Owner's history"]);
+		expect((await snapshot("", bob)).entries.map((e) => e.preview)).toEqual(["Owner's history"]);
 		await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: a });
 		await db.update(s.agentProfile).set({ kind: "ephemeral" }).where(eq(s.agentProfile.id, a));
 		await post("No longer a participant");
 		expect((await snapshot()).entries).toEqual([]);
 	});
-	it("shows owned pending decisions outside the window and recent outcomes without protected values", async () => {
+	it("pages owned decisions from all history without protected values", async () => {
 		const base = { chatId, category: "email", preview: "redacted", createdAt: minutesAgo(12_000) };
 		await db.insert(s.chatPermissionRequest).values([
 			{ ...base, fromAgentId: a, toAgentId: b, valueHash: "pending" },
@@ -249,9 +254,13 @@ describe("human Activity projection", () => {
 			{ ...base, fromAgentId: a, toAgentId: b, valueHash: "expired", expiresAt: minutesAgo(1) },
 			{ ...base, fromAgentId: a, toAgentId: b, valueHash: "approved", approvedAt: minutesAgo(1) },
 		]);
-		const data = await snapshot("1h");
-		expect(data.attention.requests).toHaveLength(2);
-		expect(data.attention.requests.map((request) => request.status).sort()).toEqual(["approved", "pending"]);
+		const data = await snapshot();
+		expect(data.attention.requests).toHaveLength(3);
+		expect(data.attention.requests.map((request) => request.status).sort()).toEqual([
+			"approved",
+			"expired",
+			"pending",
+		]);
 		expect(JSON.stringify(data.attention)).not.toContain("valueHash");
 		expect(
 			data.attention.requests.every(
@@ -260,22 +269,20 @@ describe("human Activity projection", () => {
 		).toBe(true);
 		expect(data.attention.requests[0]).toMatchObject({ agentName: "Coordinator", chatId, category: "email" });
 	});
-	it("marks bounded history partial and truncates previews without resolving protected values", async () => {
+	it("returns a next cursor and truncates previews without resolving protected values", async () => {
 		for (let i = 0; i < 1001; i++) append(layout.directions[0], "[REDACTED] " + "x".repeat(600));
 		const data = await snapshot();
-		expect(data.entries).toHaveLength(1000);
-		expect(data.coverage.limitedSources).toBe(1);
+		expect(data.entries).toHaveLength(50);
+		expect(data.nextCursor).toEqual(expect.any(String));
 		expect(data.entries[0].preview).toHaveLength(500);
 		expect(data.entries[0].truncated).toBe(true);
 	});
-	it("keeps healthy boards visible when a stream is unavailable", async () => {
+	it("does not advance past an unread source", async () => {
 		await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: a });
 		await post("Healthy board");
 		append();
 		storage.read.mockRejectedValue(new Error("storage unavailable"));
-		const data = await snapshot();
-		expect(data.entries.map((e) => e.preview)).toEqual(["Healthy board"]);
-		expect(data.coverage.unavailableSources).toBe(1);
+		expect((await request()).status).toBe(503);
 	});
 	it("rechecks ownership after message storage reads", async () => {
 		append();
@@ -318,4 +325,67 @@ it("drops board activity if membership is revoked while another source is being 
 	} finally {
 		spy.mockRestore();
 	}
+});
+
+it("pages beyond the old history cap, preserving timestamp ties and excluding new arrivals from older pages", async () => {
+	const at = minutesAgo(365 * 24 * 60);
+
+	for (let index = 0; index < 1005; index++) append(layout.directions[index % 2], `historical-${index}`, at);
+	let page = await snapshot("limit=100");
+	const entries = [...page.entries];
+	const firstCursor = page.nextCursor!;
+	append(layout.directions[0], "Arrived while reading", new Date());
+	let pages = 1;
+
+	while (page.nextCursor && pages < 20) {
+		page = await snapshot(`limit=100&cursor=${encodeURIComponent(page.nextCursor)}`);
+		entries.push(...page.entries);
+		pages++;
+	}
+
+	expect(page.nextCursor).toBeNull();
+	expect(entries).toHaveLength(1005);
+	expect(new Set(entries.map((entry) => entry.id)).size).toBe(1005);
+	expect(entries.every((entry) => entry.preview.startsWith("historical-"))).toBe(true);
+	expect((await snapshot()).entries[0].preview).toBe("Arrived while reading");
+	expect((await request(`cursor=${encodeURIComponent(firstCursor)}`, "human", bob)).status).toBe(400);
+	expect((await request(`cursor=${encodeURIComponent(firstCursor)}x`)).status).toBe(400);
+});
+
+it("uses one chronological cursor for board posts and sharing outcomes with tied timestamps", async () => {
+	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: a });
+	const at = minutesAgo(30 * 24 * 60);
+	const postIds: string[] = [];
+
+	for (let index = 0; index < 4; index++) {
+		const row = await post(`Old post ${index}`);
+		postIds.push(row.id);
+		await db.update(s.swarmPost).set({ createdAt: at }).where(eq(s.swarmPost.id, row.id));
+	}
+
+	const requestIds = Array.from({ length: 4 }, () => crypto.randomUUID());
+	await db.insert(s.chatPermissionRequest).values(
+		requestIds.map((id) => ({
+			id,
+			chatId,
+			fromAgentId: a,
+			toAgentId: b,
+			category: "email",
+			preview: "masked",
+			valueHash: id,
+			createdAt: at,
+		})),
+	);
+	let page = await snapshot("limit=3");
+	const ids: string[] = [];
+
+	for (let index = 0; index < 5; index++) {
+		ids.push(...page.entries.map((entry) => entry.id), ...page.attention.requests.map((request) => request.id));
+
+		if (!page.nextCursor) break;
+		page = await snapshot(`limit=3&cursor=${encodeURIComponent(page.nextCursor)}`);
+	}
+
+	expect(page.nextCursor).toBeNull();
+	expect(ids.sort()).toEqual([...postIds, ...requestIds].sort());
 });

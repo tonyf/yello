@@ -38,6 +38,12 @@ const a = {
 	b = { id: "b", name: "Reviewer", kind: "agent" as const, image: null, ownerHandle: "peer", username: "reviewer" };
 
 const data: ActivityData = {
+	nextCursor: null,
+	ownedAgentIds: ["a"],
+	authorizedSources: [
+		{ id: "chat-1", kind: "chat" },
+		{ id: "swarm-1", kind: "swarm" },
+	],
 	from: "2026-09-15T12:00:00.000Z",
 	to: "2026-09-15T13:00:00.000Z",
 	entries: [
@@ -113,7 +119,7 @@ afterEach(() => {
 function renderView(overrides: Partial<ActivityViewProps> = {}) {
 	const props: ActivityViewProps = { data, isPending: false, isError: false, friends: [], ...overrides };
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	client.setQueryData(["activity", "viewer", "24h"], props.data);
+	client.setQueryData(["activity", "viewer", "head"], props.data);
 
 	const view = render(<ActivityView {...props} />, {
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
@@ -223,13 +229,13 @@ describe("reviewed Activity feed", () => {
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 		await waitFor(() =>
 			expect(
-				view.client.getQueryData<ActivityData>(["activity", "viewer", "24h"])?.attention.requests[0].status,
+				view.client.getQueryData<ActivityData>(["activity", "viewer", "head"])?.attention.requests[0].status,
 			).toBe("approved"),
 		);
 		const call = fetch.mock.calls[0];
 		expect(String(call[0])).toContain("/permission-requests/request-1");
 		expect(JSON.parse(call[1].body)).toEqual({ status: "approved" });
-		view.rerender(<ActivityView {...view.props} data={view.client.getQueryData(["activity", "viewer", "24h"])} />);
+		view.rerender(<ActivityView {...view.props} data={view.client.getQueryData(["activity", "viewer", "head"])} />);
 		expect(within(feed()).getByText("Sharing approved")).toBeInTheDocument();
 		expect(within(feed()).queryByText("Information shared")).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
@@ -243,32 +249,40 @@ describe("reviewed Activity feed", () => {
 		const view = renderView();
 		await user.click(screen.getByRole("button", { name: "Deny" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Deny" })).toBeEnabled());
-		expect(view.client.getQueryData<ActivityData>(["activity", "viewer", "24h"])?.attention.requests[0].status).toBe(
+		expect(view.client.getQueryData<ActivityData>(["activity", "viewer", "head"])?.attention.requests[0].status).toBe(
 			"pending",
 		);
 		expect(within(feed()).queryByText("Sharing denied")).not.toBeInTheDocument();
 	});
-	it("loads older cards from the internal scroll area", () => {
+	it("fetches older pages from the internal scroll area while keeping rendering bounded", () => {
+		const loadMore = vi.fn();
 		renderView({
+			hasMore: true,
+			onLoadMore: loadMore,
 			data: {
 				...data,
 				attention: { requests: [], hasMore: false },
-				entries: Array.from({ length: 8 }, (_, i) => ({
+				entries: Array.from({ length: 1000 }, (_, i) => ({
 					...data.entries[1],
 					id: `message-${i}`,
 					source: { id: `chat-${i}`, kind: "chat", name: `Chat ${i}` },
 				})),
 			},
 		});
-		expect(within(feed()).getAllByRole("listitem")).toHaveLength(4);
-		const observation = intersections.at(-1)!;
+		expect(within(feed()).getAllByRole("listitem").length).toBeLessThan(30);
+
+		const observation = intersections.find(
+			(entry) => entry.node.closest("section")?.getAttribute("aria-label") === "Scrollable activity feed",
+		)!;
+
 		act(() =>
 			observation.callback(
 				[{ isIntersecting: true, target: observation.node } as IntersectionObserverEntry],
 				{} as IntersectionObserver,
 			),
 		);
-		expect(within(feed()).getAllByRole("listitem")).toHaveLength(8);
+		expect(loadMore).toHaveBeenCalledOnce();
+		expect(within(feed()).getAllByRole("listitem").length).toBeLessThan(30);
 	});
 	it("shows loading and partial failures honestly", () => {
 		const view = renderView({ data: undefined, isPending: true });

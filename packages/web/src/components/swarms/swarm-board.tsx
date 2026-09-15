@@ -610,16 +610,22 @@ export function SwarmBoard({
 	viewerId,
 	isActive,
 	conversations,
+	selectedPostId,
+	onSelectedPostChange,
 }: {
 	swarmId: string;
 	viewerId: string;
 	isActive: boolean;
 	conversations?: ReactNode;
+	selectedPostId?: string | null;
+	onSelectedPostChange?: (postId: string | null) => void;
 }) {
 	const [draft, setDraft] = useState("");
 	const [threads, setThreads] = useState<Record<string, ThreadState>>({});
 	const [tab, setTab] = useState("board");
-	const [selectedPost, setSelectedPost] = useState<string | null>(null);
+	const [localPost, setLocalPost] = useState<string | null>(null);
+	const selectedPost = selectedPostId === undefined ? localPost : selectedPostId;
+	const setSelectedPost = onSelectedPostChange ?? setLocalPost;
 	const qc = useQueryClient();
 	const key = boardKey(swarmId, viewerId);
 	const board = useSwarmFeed(swarmId, viewerId, isActive, tab === "board" || tab === "brief");

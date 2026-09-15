@@ -16,6 +16,7 @@ export type FriendRequest = {
 	status: ConnectionRequest["status"];
 	createdAt: string;
 	acceptedAt?: string;
+	occurredAt?: string;
 	reason: string | null;
 	peer: Pick<Connection["peer"], "id" | "name" | "username" | "image">;
 	request?: ConnectionRequest;
@@ -55,6 +56,12 @@ export function connectionCards(connections: Connection[], requests: ConnectionR
 			direction: request.direction,
 			status: request.status,
 			createdAt: request.createdAt,
+			occurredAt:
+				request.acceptedAt ??
+				request.rejectedAt ??
+				request.sendDeniedAt ??
+				request.sendApprovedAt ??
+				request.createdAt,
 			reason: request.reason,
 			peer,
 			request,
@@ -128,10 +135,12 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 					{label}
 				</output>
 				<time
-					dateTime={request.acceptedAt ?? request.createdAt}
+					dateTime={request.occurredAt ?? request.acceptedAt ?? request.createdAt}
 					className="shrink-0 font-mono text-[10px] text-muted-foreground"
 				>
-					{formatDistanceToNowStrict(new Date(request.acceptedAt ?? request.createdAt), { addSuffix: true })}
+					{formatDistanceToNowStrict(new Date(request.occurredAt ?? request.acceptedAt ?? request.createdAt), {
+						addSuffix: true,
+					})}
 				</time>
 			</div>
 			<div className="space-y-3">

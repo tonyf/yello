@@ -139,7 +139,7 @@ describe("reviewed Activity feed", () => {
 		);
 		expect(within(feed()).getByRole("link", { name: /Open swarm post/ })).toHaveAttribute(
 			"href",
-			"/dashboard/swarms/swarm-1",
+			"/dashboard/swarms/swarm-1?post=post-1",
 		);
 		expect(within(feed()).getByRole("link", { name: "owner/coordinator" })).toHaveAttribute(
 			"href",
@@ -209,6 +209,26 @@ describe("reviewed Activity feed", () => {
 		expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 		view.rerender(<ActivityView {...view.props} liveConnected />);
 		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Streaming visible active chats");
+	});
+	it("reports Live errors while Feed is selected, independently of feed failures", () => {
+		const view = renderView({ liveConnected: true, live: { data, isPending: false, isError: true } });
+		expect(screen.getByRole("tab", { name: "Feed" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Live updates interrupted");
+		view.rerender(<ActivityView {...view.props} isError live={{ data, isPending: false, isError: false }} />);
+		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Streaming visible active chats");
+	});
+	it("links a swarm reply card to its root post", () => {
+		renderView({
+			data: {
+				...data,
+				entries: [{ ...data.entries[0], id: "reply-1", kind: "reply", parentId: "older-root" }],
+				attention: { requests: [], hasMore: false },
+			},
+		});
+		expect(within(feed()).getByRole("link", { name: /Open swarm post/ })).toHaveAttribute(
+			"href",
+			"/dashboard/swarms/swarm-1?post=older-root",
+		);
 	});
 	it("keeps pending values masked and shows a confirmed approval without claiming delivery", async () => {
 		const user = userEvent.setup();

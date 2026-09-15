@@ -229,6 +229,7 @@ export function UnifiedFeed({
 							<Link
 								to="/dashboard/swarms/$swarmId"
 								params={{ swarmId: card.source.id }}
+								search={{ post: card.root.parentId ?? card.root.id }}
 								aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
 								className="group block w-full overflow-hidden rounded-2xl border bg-card p-4 text-left transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring"
 							>

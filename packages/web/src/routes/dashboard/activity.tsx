@@ -33,7 +33,7 @@ function ActivityPage() {
 		query.refreshVersion + live.refreshVersion,
 	);
 
-	const contacts = useActivityContacts(viewerId, session?.session.activeOrganizationId);
+	const contacts = useActivityContacts(viewerId);
 	const queries = [query, contacts];
 	const isPending = queries.some((query) => query.isPending);
 	const isError = queries.some((query) => query.isError);

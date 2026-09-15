@@ -16,6 +16,9 @@ function setup() {
 			const url = new URL(String(input), "http://localhost");
 			const page = Number(url.searchParams.get("page"));
 			const direction = url.searchParams.get("direction");
+
+			if (direction) expect(url.searchParams.get("order")).toBe("activity");
+			else expect(url.searchParams.get("scope")).toBe("direct");
 			reads.push(`${direction ?? "connections"}:${page}`);
 
 			if (failed) return Response.json({ error: "Unavailable" }, { status: 400 });

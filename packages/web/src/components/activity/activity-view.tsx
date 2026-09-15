@@ -40,9 +40,9 @@ export function ActivityView(props: ActivityViewProps) {
 
 	const shown = view === "live" ? live : props;
 	const liveEntries = combineLiveEntries(live.data, props.chatUpdates, props.deniedChatIds);
-	const receiving = !!props.liveConnected && !shown.isError;
+	const receiving = !!props.liveConnected && !live.isError;
 
-	const liveStatus = describeLiveStatus(shown.isError, receiving);
+	const liveStatus = describeLiveStatus(live.isError, receiving);
 
 	return (
 		<TooltipProvider>
@@ -62,7 +62,7 @@ export function ActivityView(props: ActivityViewProps) {
 										aria-hidden="true"
 										className={cn(
 											"size-1.5 shrink-0 rounded-full",
-											liveIndicatorClass(receiving, shown.isError),
+											liveIndicatorClass(receiving, live.isError),
 										)}
 									/>
 									Live

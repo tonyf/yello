@@ -101,8 +101,13 @@ export const queryKeys = {
 	},
 	connections: {
 		lists: () => ["connections", "list"] as const,
-		list: (viewerId: string, query: string, pageSize = 24, activeOrganizationId?: string | null) =>
-			["connections", "list", { viewerId, query, pageSize, activeOrganizationId }] as const,
+		list: (
+			viewerId: string,
+			query: string,
+			pageSize = 24,
+			activeOrganizationId?: string | null,
+			scope: "all" | "direct" = "all",
+		) => ["connections", "list", { viewerId, query, pageSize, activeOrganizationId, scope }] as const,
 		eligibilities: () => ["connections", "eligibility"] as const,
 		eligibility: (viewerId: string, sourceAgentId: string, peerUserIds: readonly string[]) =>
 			["connections", "eligibility", { viewerId, sourceAgentId, peerUserIds }] as const,

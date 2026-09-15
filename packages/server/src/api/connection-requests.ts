@@ -17,7 +17,7 @@ import {
 	CreateConnectionRequestResponse,
 	DeleteConnectionRequestResponse,
 } from "@server/schemas/connection-requests";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { HTTPException } from "hono/http-exception";
@@ -46,7 +46,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", ConnectionRequestListQuery),
 		async (c) => {
 			const user = c.get("user");
-			const { direction, page, pageSize, scope, status } = c.req.valid("query");
+			const { direction, page, pageSize, scope, status, order } = c.req.valid("query");
 
 			const activeStatuses: ("pending" | "pending_send_approval")[] =
 				direction === "incoming" ? ["pending"] : ["pending_send_approval", "pending"];
@@ -85,10 +85,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					},
 				},
 				where,
-				orderBy: {
-					createdAt: "desc",
-					id: "desc",
-				},
+				// Match the generated status precedence, including when a proposal is released for sending.
+				orderBy:
+					order === "activity"
+						? (row) => [
+								desc(
+									sql`coalesce(${row.acceptedAt}, ${row.rejectedAt}, ${row.sendDeniedAt}, ${row.sendApprovedAt}, ${row.createdAt})`,
+								),
+								desc(row.id),
+							]
+						: { createdAt: "desc", id: "desc" },
 				offset: (page - 1) * pageSize,
 				limit: pageSize + 1,
 			});

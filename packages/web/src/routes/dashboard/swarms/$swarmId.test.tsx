@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
 	chatError: null as Error | null,
 	refetchSwarm: vi.fn(),
 	refetchChats: vi.fn(),
+	search: {} as { post?: string },
+	navigate: vi.fn(),
+	boardProps: vi.fn(),
 	worker: {
 		id: "member-worker",
 		swarmId: "00000000-0000-4000-8000-000000000010",
@@ -35,14 +38,18 @@ vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: object) => ({
 		options,
 		useParams: () => ({ swarmId: "00000000-0000-4000-8000-000000000010" }),
+		useSearch: () => mocks.search,
+		useNavigate: () => mocks.navigate,
 	}),
 	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
 }));
 
 vi.mock("@/components/swarms/swarm-board", () => ({
-	SwarmBoard: ({ conversations }: { conversations: import("react").ReactNode }) => (
-		<div>Shared board{conversations}</div>
-	),
+	SwarmBoard: (props: { conversations: import("react").ReactNode }) => {
+		mocks.boardProps(props);
+
+		return <div>Shared board{props.conversations}</div>;
+	},
 }));
 
 vi.mock("@/components/swarms/swarm-invitations", () => ({ InviteToSwarm: () => <div>Invite a contact's agent</div> }));
@@ -106,6 +113,16 @@ vi.mock("@/lib/presence", () => ({
 }));
 
 const SwarmDetailPage = Route.options.component as ComponentType;
+
+test("passes the post URL selection to the board and clears it when returning to the feed", () => {
+	mocks.search = { post: "50000000-0000-4000-8000-000000000001" };
+	render(<SwarmDetailPage />);
+	const props = mocks.boardProps.mock.calls.at(-1)![0];
+	expect(props.selectedPostId).toBe(mocks.search.post);
+	props.onSelectedPostChange(null);
+	expect(mocks.navigate).toHaveBeenCalledWith({ search: { post: undefined }, replace: true });
+	mocks.search = {};
+});
 
 async function openRemovalConfirmation() {
 	const view = render(<SwarmDetailPage />);

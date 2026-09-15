@@ -88,7 +88,12 @@ export function feedCards(
 		cards.push({ id: `request-${request.id}`, kind: "request", request, at: request.decidedAt ?? request.createdAt });
 
 	for (const friend of friends)
-		cards.push({ id: `friend-${friend.id}`, kind: "friend", friend, at: friend.acceptedAt ?? friend.createdAt });
+		cards.push({
+			id: `friend-${friend.id}`,
+			kind: "friend",
+			friend,
+			at: friend.occurredAt ?? friend.acceptedAt ?? friend.createdAt,
+		});
 
 	return cards.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }

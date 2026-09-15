@@ -7,12 +7,12 @@ import { queryKeys } from "./queries";
 function useRequestPages(direction: "incoming" | "outgoing", viewerId: string | undefined) {
 	return useInfiniteQuery({
 		// Keep relationship invalidation, but never share an InfiniteData cache with the flat request hook.
-		queryKey: [...queryKeys.connectionRequests.list(direction, viewerId, "all"), "pages"],
+		queryKey: [...queryKeys.connectionRequests.list(direction, viewerId, "all"), "pages", "activity"],
 		queryFn: ({ pageParam, signal }) =>
 			parseApiResponse(
 				api.connections.requests.$get(
 					{
-						query: { direction, scope: "all", page: String(pageParam), pageSize: "50" },
+						query: { direction, scope: "all", order: "activity", page: String(pageParam), pageSize: "50" },
 					},
 					{ init: { signal } },
 				),
@@ -26,11 +26,11 @@ function useRequestPages(direction: "incoming" | "outgoing", viewerId: string | 
 	});
 }
 
-export function useActivityContacts(viewerId: string | undefined, activeOrganizationId?: string | null) {
+export function useActivityContacts(viewerId: string | undefined) {
 	const connections = useConnections({
 		viewerId: viewerId ?? null,
 		query: "",
-		activeOrganizationId,
+		scope: "direct",
 		automaticRefresh: false,
 	});
 

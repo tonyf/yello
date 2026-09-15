@@ -113,6 +113,36 @@ function mount() {
 	);
 }
 
+test("loads a selected older root directly even when it is absent from the current feed page", async () => {
+	const baseFetch = globalThis.fetch;
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input).includes("/board?"))
+				return Response.json({ posts: [], brief: null, briefShared: true, canWrite: true, hasMore: true, page: 1 });
+
+			return baseFetch(input, init);
+		}),
+	);
+	const change = vi.fn();
+	render(
+		<QueryClientProvider client={qc}>
+			<SwarmBoard
+				swarmId={swarmId}
+				viewerId="alice"
+				isActive
+				selectedPostId={postId}
+				onSelectedPostChange={change}
+			/>
+		</QueryClientProvider>,
+	);
+	await screen.findByText("Release plan");
+	expect(calls.some((call) => call.path.includes(`/posts/${postId}`))).toBe(true);
+	expect(screen.queryByRole("button", { name: "Older posts" })).not.toBeInTheDocument();
+	await userEvent.click(screen.getByRole("button", { name: "Back to feed" }));
+	expect(change).toHaveBeenCalledWith(null);
+});
+
 test("retains a rejected draft and replies to the original post", async () => {
 	mount();
 	await screen.findByText("Release plan");

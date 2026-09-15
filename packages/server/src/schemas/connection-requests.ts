@@ -52,6 +52,7 @@ export const ConnectionRequestListQuery = z.object({
 	direction: z.enum(["incoming", "outgoing"]).default("incoming"),
 	status: ConnectionRequestStatus.optional(),
 	scope: z.enum(["active", "all"]).default("all"),
+	order: z.enum(["created", "activity"]).default("created"),
 	...PaginationQueryFields,
 });
 

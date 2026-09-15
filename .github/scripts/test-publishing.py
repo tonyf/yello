@@ -46,10 +46,16 @@ class PublishingTests(unittest.TestCase):
         wrapper.write_text("#!/bin/sh\nexit 0\n")
         wrapper.chmod(0o755)
         skill.write_text("---\nname: yello-agent\n---\nFirst\n")
+        reference = skill.parent / "references/identity.md"
+        reference.parent.mkdir()
+        reference.write_text("Identity reference\n")
         publish = lambda: run("bash", str(SCRIPTS / "publish-skill.sh"), str(plugin),
                               str(self.remote), "a" * 40)
         publish()
         first = run("git", "--git-dir", str(self.remote), "rev-parse", "main")
+        for prefix in ["", "plugin/skills/yello-agent/"]:
+            self.assertEqual("Identity reference", run("git", "--git-dir", str(self.remote),
+                             "show", f"main:{prefix}references/identity.md"))
         for host in [".claude-plugin", ".codex-plugin"]:
             self.assertEqual("yello", json.loads(run("git", "--git-dir", str(self.remote),
                              "show", f"main:plugin/{host}/plugin.json"))["name"])
@@ -64,10 +70,15 @@ class PublishingTests(unittest.TestCase):
         self.commit()
         skill.write_text("Updated skill\n")
         wrapper.unlink()
+        reference.unlink()
+        reference.parent.rmdir()
         publish()
         self.assertEqual("Updated skill", run("git", "--git-dir", str(self.remote), "show", "main:SKILL.md"))
         self.assertEqual("", run("git", "--git-dir", str(self.remote), "ls-tree", "main", "plugin/scripts/yello"))
         self.assertEqual("Keep this file", run("git", "--git-dir", str(self.remote), "show", "main:README.md"))
+        for prefix in ["", "plugin/skills/yello-agent/"]:
+            self.assertEqual("", run("git", "--git-dir", str(self.remote), "ls-tree", "main",
+                             f"{prefix}references"))
 
     def test_release_versions_retry_and_main_preservation(self):
         for name in ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",

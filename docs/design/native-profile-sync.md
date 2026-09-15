@@ -24,3 +24,7 @@ On 2026-09-15, a read-only connection using the modified `CodexDesktopAdapter` d
 Implementation is on `codex/sync-native-agent-profile`. Validation covers App Server and Desktop adapters, connector profile updates, startup selection, and desktop host recovery. The remaining release step is merge to main after explicit release authorization.
 
 On 2026-09-15, all 136 focused tests across those six files passed. CLI lint, format checks, typecheck, and the compiled build also passed.
+
+## Skill audit
+
+The user requested an audit against [OpenAI's skill and prompt guidance](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra) on 2026-09-15. The entrypoint now has a narrow description, routine session guidance, and task-specific links instead of loading every workflow. Identity, sharing, chats, Claude streaming, recovery, and swarms remain separate references. Explicit user choices bypass redundant questions; receipt, permission, and uncertain-write requirements remain intact. Both plugin/skill installation and `yello skill show --reference <name>` deliver the references.

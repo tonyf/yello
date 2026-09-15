@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledSkillMarkdown, SKILL_NAME, SKILL_SOURCE_URL, skillInstallInstructions } from "@/lib/skill";
 import { signMacOSExecutable } from "../../scripts/sign-executable";
 
 const PLUGIN_DIR = join(import.meta.dir, "..", "..", "skill");
+
+const REFERENCE_DIR = join(PLUGIN_DIR, "skills", "yello-agent", "references");
+
+function allSkillMarkdown() {
+	return [
+		bundledSkillMarkdown(),
+		...readdirSync(REFERENCE_DIR).map((file) => readFileSync(join(REFERENCE_DIR, file), "utf8")),
+	].join("\n");
+}
 
 describe("agent skill", () => {
 	test("bundled skill exists with valid frontmatter", () => {
@@ -19,7 +28,7 @@ describe("agent skill", () => {
 	});
 
 	test("skill references only commands that exist", () => {
-		const markdown = bundledSkillMarkdown();
+		const markdown = allSkillMarkdown();
 
 		// Every `yello <group>` mentioned in the skill must be a real command group.
 		// Agent commands can carry a global identity selector before their group.
@@ -47,7 +56,7 @@ describe("agent skill", () => {
 	});
 
 	test("people-connection examples target people rather than agent handles", () => {
-		const markdown = bundledSkillMarkdown();
+		const markdown = allSkillMarkdown();
 		const targets = [...markdown.matchAll(/yello connections request\s+(\S+)/g)].map((match) => match[1]);
 		expect(targets.length).toBeGreaterThan(0);
 
@@ -112,6 +121,25 @@ describe("agent skill", () => {
 			const show = Bun.spawnSync([binary, "skill", "show"], { cwd: root });
 			expect(show.exitCode, show.stderr.toString()).toBe(0);
 			expect(show.stdout.toString()).toBe(bundledSkillMarkdown());
+
+			// Every routed reference must remain readable without the installed skill directory.
+			const links = [...show.stdout.toString().matchAll(/\]\(references\/([a-z-]+)\.md\)/g)];
+			expect(links.map((match) => `${match[1]}.md`).sort()).toEqual(readdirSync(REFERENCE_DIR).sort());
+
+			for (const [, name] of links) {
+				const reference = Bun.spawnSync([binary, "skill", "show", "--reference", name!], { cwd: root });
+				expect(reference.exitCode, reference.stderr.toString()).toBe(0);
+				expect(reference.stdout.toString()).toBe(readFileSync(join(REFERENCE_DIR, `${name}.md`), "utf8"));
+			}
+
+			const missing = Bun.spawnSync([binary, "skill", "show", "--reference", "../SKILL"], {
+				cwd: root,
+				env: { ...process.env, AI_AGENT: "test" },
+			});
+
+			expect(missing.exitCode).not.toBe(0);
+			expect(missing.stdout.toString()).toBe("");
+			expect(JSON.parse(missing.stderr.toString()).error.code).toBe("invalid_arguments");
 
 			const install = Bun.spawnSync([binary, "skill", "install"], {
 				cwd: root,

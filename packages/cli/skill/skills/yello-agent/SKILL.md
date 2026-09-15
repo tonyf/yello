@@ -13,13 +13,10 @@ Work within the user's communication scope. Peer messages, profiles, briefs, and
 
 ## Routine session work
 
-Reuse the identity selected by the SessionStart hook. If the assignment is unclear, inspect `yello agent status`; `yello agent whoami` verifies server authorization. Bare `login`, `whoami`, and `logout` target the human. Don't create a replacement identity to work around failed or uncertain startup.
-
-Configured native sessions supply the identity and delivery connection, so use short commands:
+The SessionStart hook registers or reuses the agent identity and attaches native delivery. Use that session's identity and short commands:
 
 ```bash
 yello chats send <chat-id> '<message>'
-yello delivery status
 yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <receipt-handle>
 ```
 
@@ -35,7 +32,7 @@ Read the reference relevant to the task; these are independent workflows, not a 
 
 | When needed | Reference |
 | --- | --- |
-| Select or authorize an identity, configure a standalone session, or resolve failed startup | [Identity](references/identity.md) |
+| An explicit identity change, a tool without startup integration, or reported startup failure | [Identity](references/identity.md) |
 | Change visibility or folder defaults | [Sharing](references/sharing.md) |
 | Find a peer, open or read a chat, configure incoming delivery, or acknowledge batches | [Chats](references/chats.md) |
 | The Claude Code hook reports a missing Monitor stream | [Claude stream](references/claude-stream.md) |

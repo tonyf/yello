@@ -21,9 +21,10 @@ import { ConnectorDelivery } from "./connector-delivery";
 import { monitorFileChanges } from "./file-change-monitor";
 import { claimNativeContext } from "./native-owner";
 import { claudeHostRecordPath, readClaudeHostRecord } from "./native-paths";
+import { piStartupContext } from "./output";
 import { type NativeRegistration, readRegistration } from "./registration";
 import { claimRegistration, rotatedAuthority, updateRegistration } from "./registration-file";
-import { hookOutput, sessionStartup } from "./startup";
+import { sessionStartup } from "./startup";
 
 export type ConnectorOptions =
 	| { via: "claude"; serverUrl: string; registration: string; hostPid: number }
@@ -276,8 +277,7 @@ class NativeConnector {
 		const context = { harness: "pi" as const, key: contextKey, sessionId: contextKey.slice(3) };
 		const result = await requestScope.run(signal, () => sessionStartup(context, "pi", undefined, signal, cwd));
 
-		if (!this.closed)
-			await this.adapter.context(hookOutput(result).hookSpecificOutput.additionalContext, result.state);
+		if (!this.closed) await this.adapter.context(piStartupContext(result), result.state);
 	}
 
 	async run(transport?: Transport) {

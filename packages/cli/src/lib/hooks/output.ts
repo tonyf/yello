@@ -18,6 +18,19 @@ export type StartupResult = {
 	stream?: { active: boolean };
 };
 
+/** Pi owns connection setup. Model context contains session facts, not startup chores or transient readiness. */
+export function piStartupContext(result: StartupResult) {
+	if (result.state === "needs_action")
+		return `Yello needs attention.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${result.action ? ` ${result.action}` : ""}`;
+
+	const identity =
+		result.handle && result.serverUrl ? ` ${JSON.stringify(result.handle)} on ${result.serverUrl}.` : "";
+
+	const visibility = result.visibility ? ` Agent visibility: ${result.visibility}.` : "";
+
+	return `Yello session context.${identity}${visibility}`;
+}
+
 /** Only the model can arm a Monitor, so the hook spells out the exact call and leaves no room for deliberation. */
 export function armInstruction(handle: string, when = "In this turn, before other work,") {
 	return `${when} run ${cliCommand(["delivery", "ticket", "--no-pretty"])}, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then acknowledge with acknowledge_batch or the frame's ack command. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; tell the user to run yello delivery status instead.`;

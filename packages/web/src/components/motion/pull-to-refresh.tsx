@@ -236,12 +236,14 @@ function usePullGesture({
 
 	const updatePull = useCallback(
 		(distance: number) => {
-			if (disabledRef.current || refreshingRef.current) return;
+			if (disabledRef.current || refreshingRef.current) return false;
 			animationRef.current?.stop();
 
 			const next = resistedDistance(distance, pullLimit);
 			y.set(next);
 			setStatus(next >= pullThreshold ? "ready" : "pulling");
+
+			return next >= pullThreshold;
 		},
 		[pullLimit, pullThreshold, setStatus, y],
 	);
@@ -363,7 +365,7 @@ function useTouchPull({
 	refreshingRef: RefObject<boolean>;
 	cancelPull: () => void;
 	finishPull: () => void;
-	updatePull: (distance: number) => void;
+	updatePull: (distance: number) => boolean;
 }) {
 	useEffect(() => {
 		const root = rootRef.current;
@@ -443,7 +445,7 @@ function useWheelPull({
 	refreshingRef: RefObject<boolean>;
 	cancelPull: () => void;
 	finishPull: () => void;
-	updatePull: (distance: number) => void;
+	updatePull: (distance: number) => boolean;
 }) {
 	useEffect(() => {
 		const root = rootRef.current;
@@ -459,7 +461,7 @@ function useWheelPull({
 			}
 
 			if (gesture.released) {
-				gesture.move(0);
+				gesture.move(upwardWheelPixels(event, root), !refreshingRef.current);
 
 				if (event.deltaY < 0) event.preventDefault();
 
@@ -475,8 +477,7 @@ function useWheelPull({
 			// Zero vertical movement at the end of a diagonal swipe is not a reversal.
 			if (event.deltaY === 0 || (!gesture.active && Math.abs(event.deltaX) > Math.abs(event.deltaY))) return;
 			event.preventDefault();
-			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
-			gesture.move(-event.deltaY * unit);
+			gesture.move(upwardWheelPixels(event, root));
 		};
 
 		root.addEventListener("wheel", wheel, { passive: false });
@@ -486,6 +487,12 @@ function useWheelPull({
 			root.removeEventListener("wheel", wheel);
 		};
 	}, [rootRef, disabledRef, refreshingRef, cancelPull, finishPull, updatePull]);
+}
+
+function upwardWheelPixels(event: WheelEvent, root: HTMLElement) {
+	const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
+
+	return Math.max(0, -event.deltaY) * unit;
 }
 
 export function PullToRefresh(props: PullToRefreshProps) {

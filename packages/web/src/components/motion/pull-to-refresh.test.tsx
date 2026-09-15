@@ -179,3 +179,49 @@ it("releases during a decaying trackpad momentum tail without refreshing twice",
 	await act(() => vi.advanceTimersByTimeAsync(250));
 	expect(refresh).toHaveBeenCalledOnce();
 });
+
+it("keeps a gentle start responsive until the scroll actually crosses the refresh threshold", async () => {
+	vi.useFakeTimers();
+	const refresh = vi.fn().mockResolvedValue(undefined);
+	render(<Harness refresh={refresh} />);
+	const node = screen.getByRole("region");
+	node.scrollTo = vi.fn();
+
+	for (const deltaY of [-5, -4, -3, -2, -1, -1, -1, -20, -30, -40, -30]) {
+		fireEvent.wheel(node, { deltaY });
+		await act(() => vi.advanceTimersByTimeAsync(16));
+	}
+
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(refresh).toHaveBeenCalledOnce();
+	expect(node).toHaveAttribute("data-state", "idle");
+});
+
+it("accepts a fresh swipe before the previous momentum tail is completely quiet", async () => {
+	vi.useFakeTimers();
+	const refresh = vi.fn().mockResolvedValue(undefined);
+	render(<Harness refresh={refresh} />);
+	const node = screen.getByRole("region");
+	node.scrollTo = vi.fn();
+
+	for (const deltaY of [-35, -65, -80, -60, -35, -18, -8, -3]) {
+		fireEvent.wheel(node, { deltaY });
+		await act(() => vi.advanceTimersByTimeAsync(16));
+	}
+
+	for (let i = 0; i < 12; i++) {
+		fireEvent.wheel(node, { deltaY: -1 });
+		await act(() => vi.advanceTimersByTimeAsync(16));
+	}
+
+	expect(refresh).toHaveBeenCalledOnce();
+
+	for (const deltaY of [-2, -4, -8, -20, -45, -60, -50, -30]) {
+		fireEvent.wheel(node, { deltaY });
+		await act(() => vi.advanceTimersByTimeAsync(16));
+	}
+
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(refresh).toHaveBeenCalledTimes(2);
+	expect(node).toHaveAttribute("data-state", "idle");
+});

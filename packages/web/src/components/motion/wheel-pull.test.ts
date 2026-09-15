@@ -11,7 +11,7 @@ it.each(traces.map((trace, index) => ({ trace, index })))(
 		vi.useFakeTimers();
 		vi.setSystemTime(0);
 		const releasedAt: number[] = [];
-		const pull = vi.fn();
+		const pull = vi.fn((distance: number) => distance >= 120);
 		const cancel = vi.fn();
 		const gesture = new WheelPull({ pull, release: () => releasedAt.push(Date.now()), cancel });
 		let previous = 0;

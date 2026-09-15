@@ -45,6 +45,7 @@ jobs:
               - "packages/cli/**"
               - "packages/postgres/**"
               - "packages/redis/**"
+              - "packages/s3/**"
               - "packages/server/**"
 
   quality-build:

@@ -11,19 +11,25 @@ if [[ ! -d "$source_root" || "$source_root" == "$target_root" ]]; then
 	exit 0
 fi
 
-# Clone the database directory when the filesystem supports copy-on-write.
-# This keeps worktree creation fast even when the local database is large.
-if [[ -d "$source_root/.db" ]]; then
-	if cp -cR "$source_root/.db" "$target_root/" 2>/dev/null; then
-		:
-	elif cp -a --reflink=auto "$source_root/.db" "$target_root/" 2>/dev/null; then
-		:
-	else
-		cp -Rp "$source_root/.db" "$target_root/"
+# Copy the database and its local S3 objects together. Prefer copy-on-write
+# so worktree creation stays fast even when the local state is large.
+for local_state in .db .data/s3; do
+	state_source="$source_root/$local_state"
+	state_parent="$target_root/$(dirname "$local_state")"
+	if [[ -d "$state_source" ]]; then
+		mkdir -p "$state_parent"
+		if cp -cR "$state_source" "$state_parent/" 2>/dev/null; then
+			:
+		elif cp -a --reflink=auto "$state_source" "$state_parent/" 2>/dev/null; then
+			:
+		else
+			cp -Rp "$state_source" "$state_parent/"
+		fi
+	elif [[ -f "$state_source" ]]; then
+		mkdir -p "$state_parent"
+		cp -p "$state_source" "$target_root/$local_state"
 	fi
-elif [[ -f "$source_root/.db" ]]; then
-	cp -p "$source_root/.db" "$target_root/.db"
-fi
+done
 
 # Preserve package-local env files without walking generated dependency trees
 # or Delta's own worktrees.

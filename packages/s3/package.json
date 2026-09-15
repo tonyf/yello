@@ -1,0 +1,19 @@
+{
+	"name": "dev-s3",
+	"private": true,
+	"exports": {
+		"./config": "./config.ts",
+		"./server": "./server.ts"
+	},
+	"scripts": {
+		"dev": "bun run main.ts",
+		"test": "bun test",
+		"lint": "oxlint .",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@emulators/aws": "0.11.2",
+		"@emulators/core": "0.11.2",
+		"zod": "^4.5.2"
+	}
+}

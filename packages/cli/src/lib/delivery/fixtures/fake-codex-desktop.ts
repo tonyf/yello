@@ -189,6 +189,20 @@ export async function fakeCodexDesktop(threadId = "one", socketPath?: string) {
 		behaviors,
 		broadcast,
 		snapshot,
+		rename(title: string | null | undefined, baseRevision = state.revision) {
+			state.thread.title = title;
+			state.revision++;
+			broadcast("thread-stream-state-changed", {
+				conversationId: threadId,
+				hostId: "local",
+				change: {
+					type: "patches",
+					baseRevision,
+					revision: state.revision,
+					patches: [{ op: title === undefined ? "remove" : "replace", path: ["title"], value: title }],
+				},
+			});
+		},
 		patch(paths: Array<Array<string | number>>, baseRevision = state.revision) {
 			state.revision++;
 			broadcast("thread-stream-state-changed", {

@@ -43,6 +43,8 @@ export class CodexDesktopAdapter implements NativeAdapter {
 	private revision = -1;
 	private dirty = true;
 	private ended = false;
+	private name: string | undefined;
+	private readonly nameListeners = new Set<(name: string | undefined) => void>();
 
 	constructor(
 		private readonly threadId: string,
@@ -63,6 +65,24 @@ export class CodexDesktopAdapter implements NativeAdapter {
 			onEnded,
 			onDisconnected,
 		);
+	}
+	get threadName() {
+		return this.name;
+	}
+	onNameChange(changed: (name: string | undefined) => void) {
+		this.nameListeners.add(changed);
+
+		return () => {
+			this.nameListeners.delete(changed);
+		};
+	}
+	private updateName(name: string | null | undefined) {
+		const next = name?.trim() || undefined;
+
+		if (next === this.name) return;
+		this.name = next;
+
+		for (const changed of this.nameListeners) changed(next);
 	}
 	onReadinessChange(changed: () => void) {
 		this.listeners.add(changed);
@@ -257,6 +277,7 @@ export class CodexDesktopAdapter implements NativeAdapter {
 			this.stateAt = this.now();
 			this.dirty = false;
 			this.destination();
+			this.updateName(this.state.title);
 
 			for (const listener of this.snapshotListeners) listener();
 
@@ -268,15 +289,31 @@ export class CodexDesktopAdapter implements NativeAdapter {
 		if (change.revision <= this.revision) return;
 
 		const affectsReadiness = change.patches.some(
-			({ path }) => path.length === 0 || STATE_FIELDS.has(String(path[0])),
+			({ path }) =>
+				path.length === 0 || (STATE_FIELDS.has(String(path[0])) && !(path.length === 1 && path[0] === "title")),
 		);
 
 		if (change.baseRevision !== this.revision || affectsReadiness) {
 			this.dirty = true;
+			// Stop pending name writes until a snapshot revalidates the destination and title.
+			this.updateName(undefined);
 			this.changed();
 		}
 
 		this.revision = change.revision;
+
+		if (!this.dirty && this.state) this.applyNamePatches(change.patches);
+	}
+	private applyNamePatches(patches: Extract<z.infer<typeof DesktopChange>["change"], { type: "patches" }>["patches"]) {
+		let title = this.state?.title;
+
+		for (const patch of patches) {
+			if (patch.path.length !== 1 || patch.path[0] !== "title") continue;
+			title = patch.op === "remove" ? undefined : DesktopState.shape.title.unwrap().parse(patch.value);
+		}
+
+		if (this.state) this.state.title = title;
+		this.updateName(title);
 	}
 	async ready(maxAgeMs = READINESS_MAX_AGE_MS, options: NativeCallOptions = {}) {
 		await this.attach(options);
@@ -386,6 +423,7 @@ export class CodexDesktopAdapter implements NativeAdapter {
 		this.state = undefined;
 		this.revision = -1;
 		this.dirty = true;
+		this.updateName(undefined);
 
 		for (const listener of this.snapshotListeners) listener(error);
 	}
@@ -401,6 +439,7 @@ export class CodexDesktopAdapter implements NativeAdapter {
 		}
 
 		this.reset();
+		this.nameListeners.clear();
 	}
 }
 

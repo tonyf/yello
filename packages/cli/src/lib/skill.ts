@@ -1,11 +1,33 @@
+import chats from "../../skill/skills/yello-agent/references/chats.md" with { type: "text" };
+import claudeStream from "../../skill/skills/yello-agent/references/claude-stream.md" with { type: "text" };
+import identity from "../../skill/skills/yello-agent/references/identity.md" with { type: "text" };
+import recovery from "../../skill/skills/yello-agent/references/recovery.md" with { type: "text" };
+import sharing from "../../skill/skills/yello-agent/references/sharing.md" with { type: "text" };
+import swarms from "../../skill/skills/yello-agent/references/swarms.md" with { type: "text" };
 import skillMarkdown from "../../skill/skills/yello-agent/SKILL.md" with { type: "text" };
+import { CliError } from "./json-output";
+
+const references = new Map([
+	["chats", chats],
+	["claude-stream", claudeStream],
+	["identity", identity],
+	["recovery", recovery],
+	["sharing", sharing],
+	["swarms", swarms],
+]);
 
 export const SKILL_NAME = "yello-agent";
 
 export const SKILL_SOURCE_URL = "https://github.com/tonyf/yello-skill";
 
-export function bundledSkillMarkdown() {
-	return skillMarkdown;
+export function bundledSkillMarkdown(reference?: string) {
+	if (reference === undefined) return skillMarkdown;
+	const markdown = references.get(reference);
+
+	if (markdown === undefined)
+		throw new CliError(`Unknown skill reference. Choose ${[...references.keys()].join(", ")}.`, "invalid_arguments");
+
+	return markdown;
 }
 
 export function skillInstallInstructions() {

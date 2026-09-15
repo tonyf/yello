@@ -1,7 +1,7 @@
 import { CliError } from "./json-output";
 
 export type SessionContext =
-	| { key: string; harness: "codex" | "claude"; sessionId: string }
+	| { key: string; harness: "codex" | "claude" | "pi"; sessionId: string }
 	| { key: string; harness: "standalone"; source: "flag" | "environment" };
 
 let selectedStandaloneSession: string | undefined;
@@ -51,26 +51,32 @@ export function resolveSessionContext(
 	env: Record<string, string | undefined> = process.env,
 ): SessionContext {
 	if (explicit !== undefined) return explicitContext(explicit, "flag");
-	const { CODEX_THREAD_ID: codex, CLAUDE_CODE_SESSION_ID: claude, YELLO_AGENT_SESSION: alias } = env;
 
-	if ((alias && (codex || claude)) || (codex && claude))
+	const {
+		CODEX_THREAD_ID: codex,
+		CLAUDE_CODE_SESSION_ID: claude,
+		PI_SESSION_ID: pi,
+		YELLO_AGENT_SESSION: alias,
+	} = env;
+
+	if ([codex, claude, pi, alias].filter(Boolean).length > 1)
 		throw new CliError(
 			"Conflicting session variables are set. Clear the variables for other harnesses.",
 			"session_context_conflict",
 		);
-	const native = codex || claude;
+	const native = codex || claude || pi;
 
 	if (native) {
 		if (!/^[a-zA-Z0-9_-]{1,128}$/.test(native))
 			throw new CliError("A valid native session ID is required.", "invalid_session_context");
-		const harness = codex ? "codex" : "claude";
+		const harness = codex ? "codex" : claude ? "claude" : "pi";
 
 		return { key: `${harness}:${native}`, harness, sessionId: native };
 	}
 
 	if (alias) return explicitContext(alias, "environment");
 	throw new CliError(
-		"No agent context was detected. Use --session or run inside Codex or Claude Code.",
+		"No agent context was detected. Use --session or run inside Codex, Claude Code, or pi.",
 		"session_context_required",
 	);
 }

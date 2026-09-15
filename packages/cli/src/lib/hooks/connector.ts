@@ -7,6 +7,7 @@ import { ClaudeAdapter } from "@/lib/delivery/claude";
 import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import { codexPushAdapter, isCodexPushAdapter, type CodexPushAdapter } from "@/lib/delivery/codex-host";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
+import { PiAdapter } from "@/lib/delivery/pi";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { DeliveryStream } from "@/lib/delivery/stream";
 import { CliError } from "@/lib/json-output";
@@ -22,9 +23,11 @@ import { claimNativeContext } from "./native-owner";
 import { claudeHostRecordPath, readClaudeHostRecord } from "./native-paths";
 import { type NativeRegistration, readRegistration } from "./registration";
 import { claimRegistration, rotatedAuthority, updateRegistration } from "./registration-file";
+import { hookOutput, sessionStartup } from "./startup";
 
 export type ConnectorOptions =
 	| { via: "claude"; serverUrl: string; registration: string; hostPid: number }
+	| { via: "pi"; serverUrl: string; registration: string; hostPid: number; contextKey: string; cwd: string }
 	| {
 			via: "codex";
 			serverUrl: string;
@@ -64,7 +67,7 @@ class NativeConnector {
 	private readonly stopped = new Promise<void>((resolve) => {
 		this.finish = resolve;
 	});
-	private readonly adapter: CodexPushAdapter | CodexHookAdapter | ClaudeAdapter;
+	private readonly adapter: CodexPushAdapter | CodexHookAdapter | ClaudeAdapter | PiAdapter;
 	private readonly stream?: DeliveryStream;
 	private unwatchStream?: () => void;
 	private readonly registration: NativeRegistration;
@@ -95,8 +98,8 @@ class NativeConnector {
 			version: 2,
 			connectorPid: process.pid,
 			via: options.via,
-			contextKey: options.via === "codex" ? options.contextKey : null,
-			hostPid: options.via === "claude" ? options.hostPid : undefined,
+			contextKey: options.via === "claude" ? null : options.contextKey,
+			hostPid: options.via === "codex" ? undefined : options.hostPid,
 			serverUrl: options.serverUrl,
 			socket: join(this.socketDirectory, "control.sock"),
 			nativeSocket: options.via === "codex" ? options.nativeSocket : undefined,
@@ -110,14 +113,16 @@ class NativeConnector {
 			options.via === "codex"
 				? (codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected) ??
 					new CodexHookAdapter())
-				: new ClaudeAdapter(
-						{
-							read: (input) => this.delivery.nativeRequest("read", input),
-							acknowledge: (input) => this.delivery.nativeRequest("ack", input),
-							closed: this.stop,
-						},
-						this.stream,
-					);
+				: options.via === "pi"
+					? new PiAdapter(options.contextKey, this.stop)
+					: new ClaudeAdapter(
+							{
+								read: (input) => this.delivery.nativeRequest("read", input),
+								acknowledge: (input) => this.delivery.nativeRequest("ack", input),
+								closed: this.stop,
+							},
+							this.stream,
+						);
 		const storage = new FileAgentStorage();
 		this.stateFile = storage.file;
 		this.binding = new ConnectorBinding(storage, this.registration, options.registration);
@@ -263,6 +268,18 @@ class NativeConnector {
 		}
 	}
 
+	private async startPi() {
+		if (!(this.adapter instanceof PiAdapter) || this.options.via !== "pi") return;
+		this.adapter.attach();
+		const { contextKey, cwd } = this.options;
+		const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30000)]);
+		const context = { harness: "pi" as const, key: contextKey, sessionId: contextKey.slice(3) };
+		const result = await requestScope.run(signal, () => sessionStartup(context, "pi", undefined, signal, cwd));
+
+		if (!this.closed)
+			await this.adapter.context(hookOutput(result).hookSpecificOutput.additionalContext, result.state);
+	}
+
 	async run(transport?: Transport) {
 		try {
 			if (this.options.via === "codex" && this.options.supervisorPid !== undefined) {
@@ -275,7 +292,7 @@ class NativeConnector {
 				}, 1000);
 			}
 
-			if (this.options.via === "codex") this.releaseContext = claimNativeContext(this.options.contextKey);
+			if (this.options.via !== "claude") this.releaseContext = claimNativeContext(this.options.contextKey);
 			this.unwatch = monitorFileChanges([this.options.registration, this.stateFile], this.refresh);
 			this.unboundTimer = setTimeout(
 				() => {
@@ -303,6 +320,8 @@ class NativeConnector {
 				throw new CliError("Native connection closed before registration.", "native_connection_failed");
 			this.releaseRegistration = await claimRegistration(this.options.registration, this.registration);
 			this.registered = true;
+
+			await this.startPi();
 
 			if (this.adapter instanceof ClaudeAdapter) {
 				void this.trySelfBind();

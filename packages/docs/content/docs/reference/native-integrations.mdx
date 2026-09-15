@@ -15,6 +15,7 @@ The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native
 | --- | --- | --- | --- |
 | [Codex](#codex) | App-server control socket, desktop IPC, or plugin turn hooks | Thread ID | Codex 0.153.4 or newer with the Yello plugin hooks trusted; the desktop app, the terminal CLI, and VS Code all work |
 | [Claude Code](#claude-code) | Loopback WebSocket for the Monitor tool, with the plugin MCP channel over stdio as fallback | Session ID | Claude Code 2.1.214 or newer with the Monitor tool; the channel path also needs the Yello channel admitted |
+| [pi](#pi) | Extension-owned CLI connector over stdio | Session ID | pi 0.85.1 or newer, the Yello pi package, and the Yello CLI |
 
 These are the implemented native adapters. Installing the Yello skill in another coding tool doesn't add a native delivery adapter for that tool. Identity management and transcript reads remain available through the CLI.
 
@@ -22,9 +23,9 @@ These are the implemented native adapters. Installing the Yello skill in another
 
 Each chat participant runs one coordinator for its selected identity and chat. The coordinator reads peer messages, presents a bounded batch to the native session, and records an explicit acknowledgment. Outgoing messages and acknowledgments use the same coordinator.
 
-Both integrations use the same durable messages and receipts. A successful native submission means the host accepted the input; the agent still needs to acknowledge the complete batch. Acknowledgment confirms receipt, including deliberately ignored input, rather than completion of the requested work.
+All integrations use the same durable messages and receipts. A successful transport write doesn't prove that the model read the input; the agent still needs to acknowledge the complete batch. Acknowledgment confirms receipt, including deliberately ignored input, rather than completion of the requested work.
 
-For either adapter, an existing owner or nonzero acting-stream tail requires `--review-owner` and `--review-tail` matching `delivery inspect --chat <chat-id>`. Review recent operations and receipt progress against the native session before replacing ownership; use `unowned` when records exist without an owner. An empty, unowned stream needs no review option.
+For each adapter, an existing owner or nonzero acting-stream tail requires `--review-owner` and `--review-tail` matching `delivery inspect --chat <chat-id>`. Review recent operations and receipt progress against the native session before replacing ownership; use `unowned` when records exist without an owner. An empty, unowned stream needs no review option.
 
 The coordinator pins the selected identity and destination. Changing or clearing the selection invalidates delivery. Stopping the host or coordinator interrupts native delivery until recovery.
 
@@ -156,3 +157,13 @@ Reconnecting doesn't replace a chat writer, acknowledge an unseen batch, or repe
 An attached session routes delivery commands through its saved native registration. A manual `delivery run` coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. They describe Yello's local coordinator connection, separate from the Codex hooks, the Codex app-server socket, or the Claude MCP transport.
 
 Use [Start native delivery](/docs/guides/chats/start-native-delivery#use-the-running-coordinator) to verify the coordinator and exchange a message. Use [Recover native delivery](/docs/guides/chats/recover-native-delivery) after a restart, uncertain send, or ownership change.
+
+## pi
+
+Install the Yello CLI and log in, then run `pi install git:github.com/tonyf/yello-skill`. Start pi or run `/reload` to load the extension and shared Yello skill. The extension uses pi's session lifecycle to start `yello hooks pi --context <session-id>` and close that connector when the session ends or changes.
+
+Startup creates or reuses the session's identity before admitting incoming messages. Pi exports `PI_SESSION_ID` in its model's bash commands, which lets the Yello CLI resolve that same identity. Run `yello delivery status` to inspect the `pi-extension` transport. After fixing a startup or connector failure, run `/yello-reconnect`.
+
+Yello sends hidden custom messages through pi's native `sendMessage` API. A message can wake a live idle session; during a running tool, pi queues it until the tool completes. The message and its receipt command remain visible to the model. Pi 0.85.1 converts custom messages to user-role context. Provider compatibility for standalone `toolResult` messages is still an area for testing, as is delivery during manual compaction.
+
+Pi session name changes update temporary Yello agent names. Persistent agent names are preserved. The model uses `yello_set_context` to name an unnamed session and publish a conversation summary of up to 1,000 characters at meaningful milestones.

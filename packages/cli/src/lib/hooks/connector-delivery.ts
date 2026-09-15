@@ -5,6 +5,7 @@ import { CODEX_HOOKS_WARNING, CodexHookAdapter } from "@/lib/delivery/codex-hook
 import { isCodexPushAdapter } from "@/lib/delivery/codex-host";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
+import { PiAdapter } from "@/lib/delivery/pi";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
 import { SessionDeliveryManager } from "@/lib/delivery/session-manager";
 import type { DeliveryStream, StreamContext } from "@/lib/delivery/stream";
@@ -23,12 +24,14 @@ const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().in
 
 const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
 
-export type NativeTransport = "app-server" | "desktop-ipc" | "hooks" | "channel";
+export type NativeTransport = "app-server" | "desktop-ipc" | "hooks" | "channel" | "pi-extension";
 
 export function nativeTransport(
 	registration: Pick<NativeRegistration, "via" | "nativeSocket" | "desktopSocket">,
 ): NativeTransport {
 	if (registration.via === "claude") return "channel";
+
+	if (registration.via === "pi") return "pi-extension";
 
 	if (registration.nativeSocket) return "app-server";
 
@@ -202,7 +205,8 @@ export class ConnectorDelivery {
 			});
 
 			const profile =
-				isCodexPushAdapter(this.adapter) && runtime.agent.kind === "ephemeral"
+				(isCodexPushAdapter(this.adapter) || this.adapter instanceof PiAdapter) &&
+				runtime.agent.kind === "ephemeral"
 					? new ProfileNameSync(this.adapter, runtime, () => {
 							assertCurrent();
 							this.binding.assertCurrent();

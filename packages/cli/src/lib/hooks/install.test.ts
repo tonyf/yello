@@ -10,7 +10,7 @@ afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(hosts = ["codex", "claude"], failure = "") {
+function fixture(hosts = ["codex", "claude", "pi"], failure = "") {
 	const root = mkdtempSync(join(tmpdir(), "yello-plugin-command-"));
 	roots.push(root);
 	const bin = join(root, "bin");
@@ -74,17 +74,18 @@ const Success = z.object({
 });
 
 const removal = {
+	pi: ["remove", "git:github.com/tonyf/yello-skill"],
 	codex: ["plugin", "remove", "yello@yello", "--json"],
 	claude: ["plugin", "uninstall", "yello@yello", "--scope", "user", "--keep-data", "--yes", "--json"],
 };
 
-test.each(["codex", "claude", "all"] as const)(
+test.each(["codex", "claude", "pi", "all"] as const)(
 	"hooks uninstall removes only the selected host plugins: %s",
 	async (via) => {
 		const f = fixture();
 		const result = await f.run(["uninstall", "--via", via]);
 		expect(result.exitCode, result.stderr).toBe(0);
-		const hosts = via === "all" ? (["codex", "claude"] as const) : [via];
+		const hosts = via === "all" ? (["codex", "claude", "pi"] as const) : [via];
 		expect(Success.parse(JSON.parse(result.stdout))).toMatchObject({
 			command: "hooks.uninstall",
 			data: { results: hosts.map((host) => ({ via: host, configuration: "uninstalled" })) },
@@ -94,7 +95,7 @@ test.each(["codex", "claude", "all"] as const)(
 	},
 );
 
-test("hooks uninstall all attempts both hosts and reports a partial failure", async () => {
+test("hooks uninstall all attempts every host and reports a partial failure", async () => {
 	const f = fixture(undefined, "codex");
 	const result = await f.run(["uninstall", "--via", "all"]);
 	expect(result.exitCode).toBe(1);
@@ -105,8 +106,9 @@ test("hooks uninstall all attempts both hosts and reports a partial failure", as
 			error: { code: "plugin_uninstall_failed", message: expect.stringContaining("host refused removal") },
 		},
 		{ via: "claude", configuration: "uninstalled" },
+		{ via: "pi", configuration: "uninstalled" },
 	]);
-	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude"]);
+	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "pi"]);
 });
 
 test("hooks uninstall reports a missing host CLI without claiming removal", async () => {
@@ -135,6 +137,7 @@ test("hooks install retains marketplace registration and host-specific installat
 		{ host: "codex", args: ["plugin", "add", "yello@yello", "--json"] },
 		{ host: "claude", args: ["plugin", "marketplace", "add", "/local/marketplace"] },
 		{ host: "claude", args: ["plugin", "install", "yello@yello", "--scope", "user", "--yes", "--json"] },
+		{ host: "pi", args: ["install", "/local/marketplace"] },
 	]);
 });
 
@@ -150,8 +153,9 @@ test("hooks install reports top-level failure while preserving successful hosts"
 			results: [
 				{ via: "codex", configuration: "failed" },
 				{ via: "claude", configuration: "installed" },
+				{ via: "pi", configuration: "installed" },
 			],
 		},
 	});
-	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "claude"]);
+	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "claude", "pi"]);
 });

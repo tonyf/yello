@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
 import { cliCommand } from "@/lib/current-cli";
 import { CODEX_HOOKS_WARNING, CodexHookAdapter } from "@/lib/delivery/codex-hooks";
+import { isCodexPushAdapter } from "@/lib/delivery/codex-host";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
@@ -12,6 +13,7 @@ import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
 import type { NativeAttachment } from "./attachment";
 import type { ConnectorBody } from "./connector-binding";
 import type { ConnectorBinding } from "./connector-binding";
+import { ProfileNameSync } from "./profile-name-sync";
 import type { NativeRegistration } from "./registration";
 import { SessionLifecycle } from "./session-lifecycle";
 
@@ -37,7 +39,7 @@ export function nativeTransport(
 export class ConnectorDelivery {
 	private readonly lifecycle: SessionLifecycle<
 		NativeAttachment,
-		{ manager: SessionDeliveryManager; runtime: AgentRuntime }
+		{ manager: SessionDeliveryManager; runtime: AgentRuntime; profile?: ProfileNameSync }
 	>;
 	readonly transport: NativeTransport;
 	constructor(
@@ -61,10 +63,15 @@ export class ConnectorDelivery {
 				a.connection.registration === b.connection.registration,
 			validate: () => this.binding.assertCurrent(),
 			prepare: (target, assertCurrent) => this.prepare(target, assertCurrent),
-			start: ({ manager }) => manager.start(),
-			stop: async ({ manager, runtime }) => {
+			start: ({ manager, profile }) => {
+				manager.start();
+				profile?.start();
+			},
+			stop: async ({ manager, runtime, profile }) => {
 				try {
-					await manager.close();
+					const results = await Promise.allSettled([manager.close(), profile?.close()]);
+
+					for (const result of results) if (result.status === "rejected") throw result.reason;
 				} finally {
 					runtime.auth.destroy();
 				}
@@ -194,7 +201,15 @@ export class ConnectorDelivery {
 				},
 			});
 
-			return { manager, runtime };
+			const profile =
+				isCodexPushAdapter(this.adapter) && runtime.agent.kind === "ephemeral"
+					? new ProfileNameSync(this.adapter, runtime, () => {
+							assertCurrent();
+							this.binding.assertCurrent();
+						})
+					: undefined;
+
+			return { manager, runtime, profile };
 		} catch (error) {
 			runtime.auth.destroy();
 			throw error;
@@ -220,6 +235,7 @@ export class ConnectorDelivery {
 
 	state() {
 		const current = this.lifecycle.snapshot();
+		const profile = current.phase === "active" ? current.resource.profile?.status() : undefined;
 
 		if (current.phase === "retrying")
 			return {
@@ -245,6 +261,7 @@ export class ConnectorDelivery {
 					transport: this.transport,
 					phase: current.phase,
 					diagnostics: this.lifecycle.diagnostics(),
+					profile,
 				};
 	}
 	private active() {

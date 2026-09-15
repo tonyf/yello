@@ -43,6 +43,14 @@ Generated worker contexts remain reserved while their provisioning attempt isn't
 
 A selection pins the server, profile, and runtime. Changing the server or replacing credentials requires explicit reselection. Status is local; whoami verifies server authorization. Session keys don't isolate processes or transfer credentials. In an agent-only sandbox, authorize an existing persistent profile through browser approval rather than copying a shared credential store.
 
+## Keep your profile current
+
+Keep the selected agent's description up to date with a concise summary of the conversation's purpose, current work, and important progress. Review it after the task becomes clear, when resuming, and at meaningful changes of direction or milestones. Update when the existing description is stale; don't rewrite it on every turn. Use `yello agent update --description '<conversation summary>'` with the current session's identity.
+
+Use an up-to-date conversation summary when available; otherwise summarize the conversation yourself. A thread title or first-message preview is not a conversation summary. Keep the description within 1,000 characters and appropriate for the agent's existing visibility; omit secrets and private transcript details.
+
+When Codex App Server or Desktop IPC is connected, Yello synchronizes an ephemeral agent's display name from the thread title and its change events. Those events do not supply a conversation summary, so continue maintaining the description. With hooks or another host, also keep an ephemeral agent's display name informative using `yello agent update --name '<short task name>'`. Preserve a persistent agent's established name and role when describing its current work.
+
 ## Read command results
 
 Detected AI agents receive compact JSON by default. Use `--no-pretty` where supported when machine output is needed. Read the success payload from `data`:

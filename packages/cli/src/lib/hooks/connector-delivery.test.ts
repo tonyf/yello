@@ -10,7 +10,11 @@ import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import * as currentCli from "@/lib/current-cli";
 import { nativeDeliveryStatus } from "@/lib/delivery/client";
+import { CodexAdapter } from "@/lib/delivery/codex";
+import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
 import { DeliveryFailure } from "@/lib/delivery/errors";
+import { fakeCodexDesktop } from "@/lib/delivery/fixtures/fake-codex-desktop";
+import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import { deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { DeliveryStream } from "@/lib/delivery/stream";
@@ -48,11 +52,18 @@ async function fixture() {
 	const runtimeId = crypto.randomUUID();
 	const handle = "alice/test";
 	const requests: string[] = [];
+	const updates: Array<{ name?: string; description?: string | null }> = [];
 
 	const state = {
 		handle,
 		failSelf: false,
 		selfGate: Promise.resolve(),
+		updateGate: Promise.resolve(),
+		updateFailures: 0,
+		updateStatus: 503,
+		kind: "persistent" as "persistent" | "ephemeral",
+		name: "Test",
+		description: "Investigating authentication failures and validating the fix",
 		discovery: [] as Array<{ id: string; agentAId: string; agentBId: string; createdAt: string; participants: [] }>,
 	};
 
@@ -63,6 +74,16 @@ async function fixture() {
 			requests.push(path);
 
 			if (path === "/api/agents/self") {
+				if (request.method === "PATCH") {
+					const update = await request.json();
+					updates.push(update);
+					await state.updateGate;
+
+					if (state.updateFailures-- > 0)
+						return Response.json({ error: "profile_unavailable" }, { status: state.updateStatus });
+					Object.assign(state, update);
+				}
+
 				await state.selfGate;
 
 				if (state.failSelf) return Response.json({ error: "unavailable", message: "Try again" }, { status: 503 });
@@ -71,8 +92,9 @@ async function fixture() {
 					id: profileId,
 					agentAuthId: runtimeId,
 					handle: state.handle,
-					name: "Test",
-					kind: "persistent",
+					name: state.name,
+					kind: state.kind,
+					description: state.description,
 				});
 			}
 
@@ -126,7 +148,7 @@ async function fixture() {
 		providerName: "Yello",
 		mode: "delegated",
 		agentKeypair: await generateKeypair(),
-		capabilityGrants: ["profile:read", "chats:list", "chats:read"].map((capability) => ({
+		capabilityGrants: ["profile:read", "profile:update", "chats:list", "chats:read"].map((capability) => ({
 			capability,
 			status: "active",
 		})),
@@ -176,8 +198,201 @@ async function fixture() {
 	const delivery = new ConnectorDelivery(storage, registration, binding, adapter);
 	cleanup.push(() => delivery.close());
 
-	return { directory, delivery, record, state, requests, adapter, storage, registration, binding };
+	return { directory, delivery, record, state, requests, updates, adapter, storage, registration, binding };
 }
+
+async function codexProfileFixture(kind: "ephemeral" | "persistent" = "ephemeral") {
+	const f = await fixture();
+	f.state.kind = kind;
+	const native = fakeCodexServer(f.record.contextKey.slice(6));
+	const adapter = CodexAdapter.forSocket(native.state.thread.id, native.path);
+	const delivery = new ConnectorDelivery(f.storage, f.registration, f.binding, adapter);
+	cleanup.push(async () => {
+		await delivery.close();
+		await adapter.close();
+		native.close();
+	});
+
+	return { ...f, native, adapter, delivery };
+}
+
+async function desktopProfileFixture(kind: "ephemeral" | "persistent" = "ephemeral") {
+	const f = await fixture();
+	f.state.kind = kind;
+	const native = await fakeCodexDesktop(f.record.contextKey.slice(6));
+	const adapter = CodexDesktopAdapter.forSocket(native.state.thread.id, native.path);
+	const delivery = new ConnectorDelivery(f.storage, f.registration, f.binding, adapter);
+	cleanup.push(async () => {
+		await delivery.close();
+		await adapter.close();
+		await native.close();
+	});
+
+	return { ...f, native, adapter, delivery };
+}
+
+test.each(["ephemeral", "persistent"] as const)(
+	"desktop title events respect %s profile ownership and preserve descriptions",
+	async (kind) => {
+		const f = await desktopProfileFixture(kind);
+		f.native.state.thread.title = "Initial desktop task";
+		await f.adapter.attach();
+		f.delivery.bind(f.record);
+		await until(() =>
+			kind === "ephemeral" ? f.state.name === "Initial desktop task" : f.delivery.state().state === "running",
+		);
+		f.native.rename("Current desktop task");
+
+		if (kind === "ephemeral") await until(() => f.state.name === "Current desktop task");
+		else await f.adapter.ready(0);
+		expect(f.updates).toEqual(
+			kind === "ephemeral" ? [{ name: "Initial desktop task" }, { name: "Current desktop task" }] : [],
+		);
+		expect(f.state.description).toBe("Investigating authentication failures and validating the fix");
+		// Once promoted, the profile's own name takes precedence over subsequent desktop titles.
+		f.state.kind = "persistent";
+		f.state.name = "Release coordinator";
+		f.native.rename("Next task");
+		await f.adapter.ready(0);
+		await until(() => f.delivery.state().profile?.state !== "updating");
+		expect(f.state.name).toBe("Release coordinator");
+	},
+);
+
+test("desktop reset cancels a pending profile read and subsequent title events", async () => {
+	const f = await desktopProfileFixture();
+	f.native.state.thread.title = "Initial desktop task";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.state.name === "Initial desktop task");
+	await until(() => f.delivery.state().profile?.state === "idle");
+	const gate = Promise.withResolvers<void>();
+	f.state.selfGate = gate.promise;
+	const requests = f.requests.length;
+	f.native.rename("Obsolete title");
+	await until(() => f.requests.length > requests && f.delivery.state().profile?.state === "updating");
+	f.delivery.reset();
+	f.binding.clear();
+	gate.resolve();
+	await until(() => f.delivery.state().phase === "unbound");
+	f.native.rename("Unbound title");
+	await f.adapter.ready(0);
+	expect(f.updates).toEqual([{ name: "Initial desktop task" }]);
+});
+
+test("Codex initial title and name events update the ephemeral name without touching its summary", async () => {
+	const f = await codexProfileFixture();
+	f.native.state.thread.name = "Fix authentication";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.state.name === "Fix authentication");
+	f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName: "Verify authentication" });
+	await until(() => f.state.name === "Verify authentication");
+	expect(f.updates).toEqual([{ name: "Fix authentication" }, { name: "Verify authentication" }]);
+	expect(f.state.description).toBe("Investigating authentication failures and validating the fix");
+});
+
+test("persistent names stay owned by their profile and missing native names do not erase metadata", async () => {
+	for (const kind of ["persistent", "ephemeral"] as const) {
+		const f = await codexProfileFixture(kind);
+		f.native.state.thread.name = kind === "persistent" ? "Thread-specific work" : null;
+		await f.adapter.attach();
+		f.delivery.bind(f.record);
+		await until(() => f.delivery.state().state === "running");
+		f.native.notify("thread/name/updated", {
+			threadId: f.native.state.thread.id,
+			...(kind === "persistent" ? { threadName: "New task" } : {}),
+		});
+		// A later request drains prior notifications on the same transport.
+		await f.adapter.ready(0);
+		expect(f.updates).toEqual([]);
+		expect(f.state.name).toBe("Test");
+	}
+});
+
+test("name sync serializes writes and coalesces rapid changes to the latest title", async () => {
+	const f = await codexProfileFixture();
+	const gate = Promise.withResolvers<void>();
+	f.state.updateGate = gate.promise;
+	f.native.state.thread.name = "Initial work";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.updates.length === 1);
+
+	for (const threadName of ["Intermediate work", "Current work"])
+		f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName });
+	await until(() => f.adapter.threadName === "Current work");
+	expect(f.updates).toHaveLength(1);
+	gate.resolve();
+	await until(() => f.state.name === "Current work");
+	expect(f.updates).toEqual([{ name: "Initial work" }, { name: "Current work" }]);
+	// Repeated events do not rewrite the same name.
+	f.native.state.thread.name = "Current work";
+	f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName: "Current work" });
+	await f.adapter.ready(0);
+	expect(f.updates).toHaveLength(2);
+});
+
+test("transient profile failure retries while delivery stays active", async () => {
+	const f = await codexProfileFixture();
+	f.state.updateFailures = 1;
+	f.native.state.thread.name = "Recovered title";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.updates.length === 1);
+	expect(f.delivery.state().state).toBe("running");
+	await until(() => f.state.name === "Recovered title");
+	expect(f.updates).toEqual([{ name: "Recovered title" }, { name: "Recovered title" }]);
+});
+
+test("binding replacement stops profile retries and future events", async () => {
+	const f = await codexProfileFixture();
+	f.state.updateFailures = 100;
+	f.native.state.thread.name = "Old assignment";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.delivery.state().profile?.code === "profile_unavailable");
+	f.delivery.reset();
+	f.binding.clear();
+	await until(() => f.delivery.state().phase === "unbound");
+	f.native.state.thread.name = "Different assignment";
+	f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName: "Different assignment" });
+	await f.adapter.ready(0);
+	expect(f.updates).toEqual([{ name: "Old assignment" }]);
+});
+
+test("promoting an active ephemeral profile preserves its persistent name on subsequent title events", async () => {
+	const f = await codexProfileFixture();
+	f.native.state.thread.name = "Temporary task";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.state.name === "Temporary task");
+	await until(() => f.delivery.state().profile?.state === "idle");
+	f.state.kind = "persistent";
+	f.state.name = "Release coordinator";
+	const reads = f.requests.length;
+	f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName: "A different task" });
+	await until(() => f.requests.length > reads && f.delivery.state().profile?.state === "idle");
+	expect(f.updates).toEqual([{ name: "Temporary task" }]);
+	expect(f.state.name).toBe("Release coordinator");
+});
+
+test("a rejected profile update is inspectable and does not stop delivery or keep retrying the same title", async () => {
+	const f = await codexProfileFixture();
+	f.state.updateFailures = 1;
+	f.state.updateStatus = 403;
+	f.native.state.thread.name = "Rejected name";
+	await f.adapter.attach();
+	f.delivery.bind(f.record);
+	await until(() => f.delivery.state().profile?.state === "needs_action");
+	expect(f.delivery.state()).toMatchObject({ state: "running", profile: { code: "profile_unavailable" } });
+	f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName: "Rejected name" });
+	await f.adapter.ready(0);
+	expect(f.updates).toEqual([{ name: "Rejected name" }]);
+	f.native.notify("thread/name/updated", { threadId: f.native.state.thread.id, threadName: "Accepted name" });
+	await until(() => f.state.name === "Accepted name");
+	expect(f.updates).toEqual([{ name: "Rejected name" }, { name: "Accepted name" }]);
+});
 
 test("failed initialization retries in the same generation and duplicate binds stay coalesced", async () => {
 	const f = await fixture();

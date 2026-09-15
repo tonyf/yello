@@ -93,6 +93,27 @@ export class CodexAdapter implements NativeAdapter {
 	private readiness?: { at: number; ready: boolean };
 	private readinessRevision = 0;
 	private readonly readinessListeners = new Set<() => void>();
+	private name: string | undefined;
+	private nameRevision = 0;
+	private readonly nameListeners = new Set<(name: string | undefined) => void>();
+	get threadName() {
+		return this.name;
+	}
+	onNameChange(changed: (name: string | undefined) => void) {
+		this.nameListeners.add(changed);
+
+		return () => {
+			this.nameListeners.delete(changed);
+		};
+	}
+	private updateName(name: string | null | undefined) {
+		const next = name?.trim() || undefined;
+
+		if (next === this.name) return;
+		this.name = next;
+
+		for (const changed of this.nameListeners) changed(next);
+	}
 	onReadinessChange(changed: () => void) {
 		this.readinessListeners.add(changed);
 
@@ -130,6 +151,14 @@ export class CodexAdapter implements NativeAdapter {
 	}
 	private notify: Notify = (notification) => {
 		if (notification.params.threadId !== this.threadId) return;
+
+		if (notification.method === "thread/name/updated") {
+			this.nameRevision++;
+			this.updateName(notification.params.threadName);
+
+			return;
+		}
+
 		this.invalidateReadiness();
 
 		if (notification.method === "thread/archived" || notification.method === "thread/closed") {
@@ -191,6 +220,8 @@ export class CodexAdapter implements NativeAdapter {
 				);
 
 			// Spawned subagent threads are readable but never listed, so the destination check reads first.
+			const nameRevision = ++this.nameRevision;
+
 			const read = await rpc
 				.request("thread/read", { threadId: this.threadId, includeTurns: false }, options)
 				.catch((cause: unknown) => {
@@ -237,6 +268,8 @@ export class CodexAdapter implements NativeAdapter {
 
 			if (!found) throw new CodexThreadNotListed();
 
+			if (nameRevision === this.nameRevision) this.updateName(read.thread.name);
+
 			return rpc;
 		} catch (error) {
 			// A rejected discovery must never leave a closed connection reusable by attach().
@@ -250,11 +283,14 @@ export class CodexAdapter implements NativeAdapter {
 
 		if (this.readiness && this.now() - this.readiness.at < maxAgeMs) return this.readiness.ready;
 		const revision = this.readinessRevision;
+		const nameRevision = ++this.nameRevision;
 		const { thread } = await rpc.request("thread/read", { threadId: this.threadId, includeTurns: false }, options);
 
 		if (thread.id !== this.threadId)
 			throw new DeliveryFailure("Codex read a different thread.", "codex_protocol_error", "stop");
 		assertCodexDestination(thread);
+
+		if (nameRevision === this.nameRevision) this.updateName(thread.name);
 
 		const ready =
 			thread.status.type === "idle" ||
@@ -311,5 +347,6 @@ export class CodexAdapter implements NativeAdapter {
 		this.connection?.close();
 		this.connection = undefined;
 		this.readiness = undefined;
+		this.nameListeners.clear();
 	}
 }

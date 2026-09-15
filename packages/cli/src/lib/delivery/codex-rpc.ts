@@ -220,7 +220,7 @@ export class CodexRpc implements CodexConnection {
 			if (method !== undefined) {
 				if (id !== undefined) return;
 
-				if (["thread/archived", "thread/closed", "thread/status/changed"].includes(method))
+				if (["thread/archived", "thread/closed", "thread/status/changed", "thread/name/updated"].includes(method))
 					notify(Notification.parse({ method, params }));
 
 				return;

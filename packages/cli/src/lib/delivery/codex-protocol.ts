@@ -25,6 +25,7 @@ export const SUBAGENT_REFUSAL = "direct app-server input is not allowed for mult
 
 export const Thread = z.object({
 	id: z.string().min(1),
+	name: z.string().nullable().optional(),
 	status: z
 		.object({ type: z.string(), activeFlags: z.array(z.string()).optional() })
 		.refine(({ type, activeFlags }) => type !== "active" || activeFlags !== undefined, {
@@ -46,6 +47,10 @@ export const RpcMessage = z.object({
 });
 
 export const Notification = z.discriminatedUnion("method", [
+	z.object({
+		method: z.literal("thread/name/updated"),
+		params: z.object({ threadId: z.string(), threadName: z.string().optional() }),
+	}),
 	z.object({ method: z.literal("thread/archived"), params: z.object({ threadId: z.string() }) }),
 	z.object({ method: z.literal("thread/closed"), params: z.object({ threadId: z.string() }) }),
 	z.object({

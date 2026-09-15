@@ -34,15 +34,22 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(result.stderr).toBe("");
-		const output = result.json as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
-		expect(Object.keys(output)).toEqual(["hookSpecificOutput"]);
+
+		const output = result.json as {
+			systemMessage?: string;
+			hookSpecificOutput: { hookEventName: string; additionalContext: string };
+		};
+
+		expect(Object.keys(output).filter((key) => key !== "systemMessage")).toEqual(["hookSpecificOutput"]);
 		expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
 
-		return output.hookSpecificOutput.additionalContext;
+		return output;
 	};
 
 	try {
-		expect(await hook("hook-one", first.path, "startup")).toContain("Run yello login");
+		const missingLogin = await hook("hook-one", first.path, "startup");
+		expect(missingLogin.systemMessage).toContain("Run yello login");
+		expect(missingLogin.hookSpecificOutput.additionalContext).toBe("");
 		const login = harness.alice.spawn(["login", "--headless"]);
 
 		const event = (await login.readJsonLine(
@@ -58,25 +65,34 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 			hook("hook-one", first.path, "resume"),
 		]);
 
-		for (const output of initial) expect(output).toContain("Yello: ready.");
+		for (const output of initial) {
+			expect(output.hookSpecificOutput.additionalContext).toContain("Yello session context.");
+			expect(output.systemMessage).toBeUndefined();
+		}
+
 		const record = storage.getStartup("codex:hook-one");
 		const attachment = storage.getNativeAttachment("codex:hook-one");
 
 		if (!record?.identity || !attachment) throw new Error("Hook did not save its selected identity and connection");
 		expect(storage.getAssignment("codex:inherited-parent")).toBeNull();
-		expect(await hook("hook-one", first.path, "compact")).toContain(record.identity.handle);
+		const compacted = await hook("hook-one", first.path, "compact");
+		expect(compacted.hookSpecificOutput.additionalContext).toContain(record.identity.handle);
+		expect(compacted.hookSpecificOutput.additionalContext).not.toMatch(/delivery status|native question tool/);
+		expect(storage.getStartup(record.contextKey)?.sharingQuestionOffered).toBeUndefined();
 		expect(storage.getStartup("codex:hook-one")?.assignmentRevision).toBe(record.assignmentRevision);
 		expect(storage.getNativeAttachment("codex:hook-one")?.connection).toEqual(attachment.connection);
 		const registration = readRegistration(attachment.connection.registration);
 		expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("ready");
 		const [profile] = await sql`SELECT kind, visibility FROM agent_profile WHERE id=${record.identity.profileId}`;
 		expect(profile).toEqual({ kind: "ephemeral", visibility: "private" });
-		expect(await hook("hook-two", second.path, "startup")).toContain("Yello: ready.");
+		expect((await hook("hook-two", second.path, "startup")).hookSpecificOutput.additionalContext).toContain(
+			"Yello session context.",
+		);
 		const other = storage.getStartup("codex:hook-two");
 		expect(other?.identity?.agentId).not.toBe(record.identity.agentId);
 		expect((await sql`SELECT count(*)::int AS count FROM agent_auth`)[0].count - before[0].count).toBe(2);
 		storage.clearAssignment(record.contextKey, record.assignmentRevision ?? null);
-		expect(await hook("hook-one", first.path, "resume")).toContain("Yello: skipped.");
+		expect((await hook("hook-one", first.path, "resume")).hookSpecificOutput.additionalContext).toBe("");
 		expect((await sql`SELECT count(*)::int AS count FROM agent_auth`)[0].count - before[0].count).toBe(2);
 		expect(await sql`SELECT count(*)::int AS count FROM chat`).toEqual(beforeChats);
 		expect(

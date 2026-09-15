@@ -77,8 +77,8 @@ export async function exerciseDefaultState(harness: CliE2EHarness) {
 		const input = JSON.stringify({ hook_event_name: "SessionStart", session_id: threadId, cwd: home });
 		const hook = await run(hookArgs, {}, input);
 		const context = hook.hookSpecificOutput.additionalContext;
-		expect(context).toContain("Yello: ready.");
-		expect(context).toContain("run yello agent visibility --no-pretty");
+		expect(context).toContain("Yello session context.");
+		expect(context).not.toContain("run yello agent visibility --no-pretty");
 		expect(context).not.toContain("YELLO_CONFIG_DIR=");
 		expect(context).not.toContain("YELLO_SERVER_URL=");
 		expect(context).not.toContain(harness.executable);

@@ -53,11 +53,12 @@ export async function sessionStartup(
 				throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 			const profile = await verifyStartupIdentity(storage, record);
 
-			// Pi defers setup to explicit sharing/delivery work, so startup must not consume either question.
+			// Codex and pi defer setup to relevant user requests; only Claude offers questions during startup.
 			const askSharing =
-				via !== "pi" && Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
+				via === "claude" &&
+				Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
 
-			const askDelivery = via !== "pi" && result.askDelivery;
+			const askDelivery = via === "claude" && result.askDelivery;
 
 			const preference = storage.offerStartupQuestions(
 				{ contextKey: context.key, serverUrl, profileId: profile.id },
@@ -126,7 +127,7 @@ async function attachExistingSelection(
 
 	return (
 		(await attachSelectedSession(context, nativeSocket, signal, {
-			question: context.harness === "pi" ? "defer" : "offer",
+			question: context.harness === "claude" ? "offer" : "defer",
 		})) ?? {
 			state: "skipped",
 			action: "This session's explicit identity selection is preserved.",

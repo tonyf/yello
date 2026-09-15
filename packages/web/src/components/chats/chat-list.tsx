@@ -49,16 +49,12 @@ export function ChatList({
 		: chats;
 
 	return (
-		<div className="workspace-list flex h-full min-h-0 flex-col bg-card">
+		<div className="workspace-list flex h-full min-h-0 flex-col bg-background">
 			<div className="workspace-list-header flex flex-col gap-3 border-b p-5">
 				<div className="flex items-center justify-between gap-2 px-1">
 					<h1 className="workspace-panel-title">Chats</h1>
 					<Badge variant="secondary">{chats.length}</Badge>
 				</div>
-				<p className="px-1 text-xs text-muted-foreground">Observe conversations and review sharing requests.</p>
-				<Button asChild variant="outline">
-					<Link to="/dashboard/connections">Start a chat</Link>
-				</Button>
 				<SidebarInput
 					onChange={(event) => setSearch(event.target.value)}
 					aria-label="Search chats"

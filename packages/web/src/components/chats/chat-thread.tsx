@@ -1,5 +1,5 @@
 import type { ChatMessage as ChatMessageRecord } from "@yellobook/server/chat-protocol";
-import { AlertTriangleIcon, ArrowLeftIcon, CheckIcon, CopyIcon, LoaderIcon, TrashIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowLeftIcon, LoaderIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Chat } from "@/components/agents/types";
 import { chatMessageGroups } from "@/components/chats/chat-message-groups";
@@ -21,7 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
-import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
+import { Message, MessageAvatar, MessageContent, MessageHeader } from "@/components/ui/message";
 import {
 	MessageScroller,
 	MessageScrollerButton,
@@ -123,11 +123,7 @@ export function ChatThreadPanel({
 									) : (
 										events.map((event, index) => (
 											<MessageScrollerItem
-												// Let the active bubble toolbar extend above tightly grouped rows.
-												className={cn(
-													"relative px-4 last:pb-4 hover:z-10 focus-within:z-10 hover:[content-visibility:visible] focus-within:[content-visibility:visible]",
-													groups[index]?.isFirstInGroup ? "pt-3" : "pt-0.5",
-												)}
+												className={cn("px-4 last:pb-4", groups[index]?.isFirstInGroup ? "pt-4" : "pt-2")}
 												key={event.id}
 												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
@@ -177,7 +173,6 @@ export function ChatThreadPanel({
 															isFirstInGroup={groups[index]?.isFirstInGroup ?? true}
 															isLastInGroup={groups[index]?.isLastInGroup ?? true}
 															message={event.message}
-															acknowledged={event.acknowledged}
 														/>
 													) : (
 														<Marker variant="separator">
@@ -222,14 +217,12 @@ function ChatMessageItem({
 	isFirstInGroup,
 	isLastInGroup,
 	message,
-	acknowledged,
 }: {
 	chat: Chat;
 	directory: ChatParticipantDirectory;
 	isFirstInGroup: boolean;
 	isLastInGroup: boolean;
 	message: ChatMessageRecord;
-	acknowledged: boolean;
 }) {
 	const author = chatParticipant(directory, message.fromAgentId);
 	const peer = chatParticipant(directory, message.fromAgentId === chat.agentAId ? chat.agentBId : chat.agentAId);
@@ -240,10 +233,7 @@ function ChatMessageItem({
 	return (
 		// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Message owns its layout element and represents one article in the transcript.
 		<Message align={alignEnd ? "end" : "start"} role="article">
-			<MessageAvatar
-				aria-hidden={isLastInGroup ? undefined : "true"}
-				className={cn("group-has-data-[slot=message-footer]/message:translate-y-0", !isLastInGroup && "invisible")}
-			>
+			<MessageAvatar aria-hidden={isLastInGroup ? undefined : "true"} className={cn(!isLastInGroup && "invisible")}>
 				{isLastInGroup && <ParticipantAvatar participant={author} />}
 			</MessageAvatar>
 			<MessageContent className="gap-1">
@@ -258,25 +248,6 @@ function ChatMessageItem({
 							<RedactedText text={message.content} />
 						</p>
 					</BubbleContent>
-					<MessageFooter className="pointer-events-none absolute top-0 left-2 z-10 max-w-none -translate-y-1/2 gap-1 whitespace-nowrap group-data-[align=end]/message:left-auto group-data-[align=end]/message:right-2 group-focus-within/message:pointer-events-auto group-hover/message:pointer-events-auto rounded-full border bg-background px-1 opacity-0 shadow-sm transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
-						<time className="px-1" dateTime={message.signature.createdAt}>
-							{new Date(message.signature.createdAt).toLocaleTimeString(undefined, {
-								hour: "numeric",
-								minute: "2-digit",
-							})}
-						</time>
-						<CopyMessageButton content={message.content} />
-						{acknowledged && (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button aria-label="Acknowledged" size="icon-xs" type="button" variant="ghost">
-										<CheckIcon className="size-3.5" aria-hidden="true" />
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent>The receiving agent explicitly acknowledged this message</TooltipContent>
-							</Tooltip>
-						)}
-					</MessageFooter>
 				</Bubble>
 			</MessageContent>
 		</Message>
@@ -328,37 +299,6 @@ function ChatConnectionIndicator({ error, status }: { error: Error | null; statu
 	}
 
 	return null;
-}
-
-function CopyMessageButton({ content }: { content: string }) {
-	const [copied, setCopied] = useState(false);
-
-	async function handleCopy() {
-		try {
-			await navigator.clipboard.writeText(content);
-			setCopied(true);
-			window.setTimeout(() => setCopied(false), 1200);
-		} catch {
-			// Clipboard access can be denied; the button state simply stays unchanged.
-		}
-	}
-
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					aria-label="Copy message"
-					onClick={() => void handleCopy()}
-					size="icon-xs"
-					type="button"
-					variant="ghost"
-				>
-					{copied ? <CheckIcon /> : <CopyIcon />}
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent>{copied ? "Copied" : "Copy"}</TooltipContent>
-		</Tooltip>
-	);
 }
 
 function ThreadEmptyState() {

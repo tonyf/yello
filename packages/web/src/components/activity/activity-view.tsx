@@ -532,15 +532,9 @@ function ActivityMessages({ model }: { model: ActivityModel }) {
 			className="order-2 min-w-0 overflow-hidden rounded-2xl border bg-card xl:col-start-1 xl:row-start-2"
 		>
 			<div className="flex items-center justify-between gap-3 px-4 py-4">
-				<div className="flex items-center gap-2">
-					<h2 id="activity-feed-title" className="text-sm font-medium">
-						Latest messages
-					</h2>
-					<Badge variant="secondary">
-						{visibleEntries.length.toLocaleString()}
-						{hasMore && ` / ${inInterval.length.toLocaleString()}`}
-					</Badge>
-				</div>
+				<h2 id="activity-feed-title" className="text-sm font-medium">
+					Latest messages
+				</h2>
 				{hasFilters && (
 					<Button variant="ghost" size="sm" onClick={resetFilters}>
 						Clear filters <XIcon />

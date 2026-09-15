@@ -177,6 +177,11 @@ jobs:
           bun run --cwd packages/server db:migrate
           bun run --cwd packages/server test:owned-agents:postgres
 
+      - name: Check registration quota and rejected attempts
+        env:
+          AGENT_BIND_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_agent_bind_test
+        run: bun test packages/server/integration/agent-registration.test.ts
+
       - name: Check discovery pagination query plans
         env:
           CHAT_DISCOVERY_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_agent_bind_test

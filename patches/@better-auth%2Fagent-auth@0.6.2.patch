@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..96cd591400fa178f035382930ac713543cfdbecd 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..e927937e34f3ae24350906e0ac0873f2397b4bd6 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -21,3 +21,19 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..96cd591400fa178f035382930ac71354
          const list = activeGrantsByCapability.get(g.capability) ?? [];
          list.push(g);
          activeGrantsByCapability.set(g.capability, list);
+@@ -4105,11 +4106,14 @@ function register(opts, jtiCache, jwksCache) {
+         validateKeyAlgorithm(publicKey, opts.allowedKeyAlgorithms);
+       }
+       if (opts.maxAgentsPerUser > 0 && userId) {
++        // Expiry is effective before cleanup changes the stored status.
+         const activeCount = await ctx.context.adapter.count({
+           model: TABLE.agent,
+           where: [
+             { field: "userId", value: userId },
+-            { field: "status", value: "active" }
++            { field: "status", value: "active" },
++            { field: "expiresAt", value: null, connector: "OR" },
++            { field: "expiresAt", value: new Date(), operator: "gt", connector: "OR" }
+           ]
+         });
+         if (activeCount >= opts.maxAgentsPerUser) {

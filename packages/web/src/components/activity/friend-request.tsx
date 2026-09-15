@@ -26,13 +26,6 @@ function requestPeer(request: ConnectionRequest) {
 }
 
 export function connectionCards(connections: Connection[], requests: ConnectionRequest[]): FriendRequest[] {
-	const byPeer = new Map(
-		requests
-			.slice()
-			.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-			.map((request) => [requestPeer(request).id, request]),
-	);
-
 	const connected = new Set(
 		connections.flatMap((connection) => (connection.connectionId ? [connection.peer.id] : [])),
 	);
@@ -41,7 +34,7 @@ export function connectionCards(connections: Connection[], requests: ConnectionR
 		connection.connectionId
 			? [
 					{
-						id: byPeer.get(connection.peer.id)?.id ?? `person-${connection.peer.id}`,
+						id: `person-${connection.peer.id}`,
 						direction: "outgoing",
 						status: "accepted",
 						createdAt: connection.createdAt,
@@ -86,6 +79,15 @@ function requestPresentation(request: FriendRequest) {
 }
 
 function FriendDestination({ request, ...props }: ComponentProps<"a"> & { request: FriendRequest }) {
+	if (request.status === "rejected" || request.status === "send_denied")
+		return (
+			<Link
+				{...props}
+				to="/dashboard/connections"
+				search={{ modal: "requests", tab: request.direction, history: request.id }}
+			/>
+		);
+
 	return request.status === "accepted" ? (
 		<Link {...props} to="/dashboard/connections" search={{ person: request.peer.id }} />
 	) : (

@@ -284,6 +284,66 @@ describe("reviewed Activity feed", () => {
 		expect(loadMore).toHaveBeenCalledOnce();
 		expect(within(feed()).getAllByRole("listitem").length).toBeLessThan(30);
 	});
+	it("keeps the visible card at the same viewport offset when history is inserted above it", () => {
+		const entries = Array.from({ length: 20 }, (_, i) => ({
+			...data.entries[1],
+			id: `message-${i}`,
+			source: { id: `chat-${i}`, kind: "chat" as const, name: `Chat ${i}` },
+			occurredAt: new Date(Date.UTC(2026, 8, 15 - i)).toISOString(),
+			preview: `Card ${i}`,
+		}));
+
+		const snapshot = { ...data, entries, attention: { requests: [], hasMore: false } };
+		const view = renderView({ data: snapshot });
+		const scroller = screen.getByRole("region", { name: "Scrollable activity feed" });
+		act(() => {
+			scroller.scrollTop = 600;
+			scroller.dispatchEvent(new Event("scroll"));
+		});
+		const row = within(feed()).getByText("Card 5").closest("li")!;
+		const previousTop = Number(row.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroller.scrollTop;
+		const scrollTo = vi.mocked(scroller.scrollTo);
+		scrollTo.mockClear();
+
+		const inserted = {
+			...entries[1],
+			id: "interleaving",
+			source: { id: "extra-chat", kind: "chat" as const, name: "Older chat" },
+			occurredAt: "2026-09-13T12:00:00.000Z",
+			preview: "Inserted history",
+		};
+
+		view.rerender(<ActivityView {...view.props} data={{ ...snapshot, entries: [...entries, inserted] }} />);
+		const scroll = scrollTo.mock.calls.at(-1)![0] as ScrollToOptions;
+		expect(scroll.top).toBeGreaterThan(600);
+		const nextRow = within(feed()).getByText("Card 5").closest("li")!;
+		expect(Number(nextRow.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroll.top!).toBe(previousTop);
+	});
+	it.each(["rejected", "send_denied"] as const)(
+		"links %s requests directly to their past-request history",
+		(status) => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn().mockResolvedValue(Response.json({ error: "Profile unavailable" }, { status: 404 })),
+			);
+			renderView({
+				friends: [
+					{
+						id: "resolved-request",
+						direction: "outgoing",
+						status,
+						createdAt: "2026-09-15T13:00:00.000Z",
+						reason: null,
+						peer: { id: "friend", name: "Friend", username: "friend", image: null },
+					},
+				],
+			});
+			expect(within(feed()).getByRole("link", { name: "View friend request: Friend" })).toHaveAttribute(
+				"href",
+				"/dashboard/connections?modal=requests&tab=outgoing&history=resolved-request",
+			);
+		},
+	);
 	it("shows loading and partial failures honestly", () => {
 		const view = renderView({ data: undefined, isPending: true });
 		expect(

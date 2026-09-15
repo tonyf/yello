@@ -1439,6 +1439,15 @@ describe("connections route", () => {
 		expect(mocks.requestDialog).toHaveBeenLastCalledWith(expect.objectContaining({ open: true, tab: "outgoing" }));
 		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
+	test("passes a resolved request to history without treating it as a stale active selection", () => {
+		mocks.routePage = true;
+		mocks.routeSearch = { modal: "requests", tab: "outgoing", history: "resolved-request" };
+		render(<ConnectionsPage />);
+		expect(mocks.requestDialog).toHaveBeenLastCalledWith(
+			expect.objectContaining({ open: true, tab: "outgoing", selectedRequestId: "resolved-request" }),
+		);
+		expect(mocks.navigate).not.toHaveBeenCalled();
+	});
 
 	test("keeps successful pending requests usable when connections fail", async () => {
 		mocks.routePage = true;

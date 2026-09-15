@@ -1,6 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { encodeConversationCursor, newDirectionalLayout } from "@yellobook/server/directional-protocol";
+import {
+	decodeConversationCursor,
+	DirectionalStreamError,
+	encodeConversationCursor,
+	newDirectionalLayout,
+} from "@yellobook/server/directional-protocol";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useActivityChatUpdates } from "./activity-chat-updates";
@@ -61,6 +66,7 @@ function setup() {
 	);
 
 	vi.stubGlobal("fetch", fetch);
+	mocks.stream.mockReset();
 	mocks.stream.mockImplementation(async (seeds, signal, callbacks) => {
 		connections.push({ ids: seeds.map((s: { chatId: string }) => s.chatId), signal });
 		callbacks.connection(true);
@@ -158,6 +164,63 @@ it("keeps its subscription when a preview refresh returns the same chats in a di
 	expect(fetch).toHaveBeenCalledTimes(2);
 	expect(connections).toHaveLength(1);
 	expect(connections[0].signal.aborted).toBe(false);
+	hook.unmount();
+	client.clear();
+});
+
+it.each(["history_gap", "malformed_record"])(
+	"surfaces %s and automatically reconnects from a fresh snapshot",
+	async (code) => {
+		const { hook, client, fetch } = setup();
+		mocks.stream.mockRejectedValueOnce(new DirectionalStreamError(code));
+		await advance(351);
+		await advance(1);
+		expect(hook.result.current.isError).toBe(true);
+		expect(hook.result.current.connected).toBe(false);
+		expect(hook.result.current.entries).toHaveLength(1);
+		const oldCursor = mocks.stream.mock.calls.at(-1)![0][0].cursor;
+		fetch.mockImplementation(async (_input, init) =>
+			Response.json({
+				data: JSON.parse(String(init.body)).chatIds.map((id: string) => {
+					const fresh = preview(id, new Date().toISOString());
+					const cursor = decodeConversationCursor(fresh.cursor);
+					fresh.cursor = encodeConversationCursor({
+						...cursor,
+						directions: cursor.directions.map((d) => ({ ...d, position: "20", tail: "20" })),
+					});
+
+					return fresh;
+				}),
+			}),
+		);
+		await advance(14_000);
+		expect(connections).toHaveLength(0);
+		await advance(1_100);
+		expect(connections).toHaveLength(1);
+		expect(hook.result.current.connected).toBe(true);
+		expect(hook.result.current.isError).toBe(false);
+		const cursor = mocks.stream.mock.calls.at(-1)![0][0].cursor;
+		expect(cursor).not.toBe(oldCursor);
+		expect(decodeConversationCursor(cursor).directions.every((d) => d.position === "20")).toBe(true);
+		hook.unmount();
+		client.clear();
+	},
+);
+
+it("cancels terminal-error recovery when the page is hidden", async () => {
+	const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+	const { hook, client, fetch } = setup();
+	mocks.stream.mockRejectedValueOnce(new DirectionalStreamError("history_gap"));
+	await advance(351);
+	await advance(1);
+	expect(hook.result.current.isError).toBe(true);
+	act(() => {
+		visibility.mockReturnValue("hidden");
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await advance(35_000);
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(connections).toHaveLength(0);
 	hook.unmount();
 	client.clear();
 });

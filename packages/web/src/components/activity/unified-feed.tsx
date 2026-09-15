@@ -179,8 +179,10 @@ export function UnifiedFeed({
 	const pending = unpublishedCards(latestCards, extended);
 
 	const scrollArea = useRef<HTMLElement | null>(null);
+	const [publication, setPublication] = useState(0);
 
 	const applyActivity = () => {
+		setPublication((version) => version + 1);
 		setPublished(latestCards.map(({ id, at }) => ({ id, at })));
 		scrollArea.current?.focus({ preventScroll: true });
 		scrollArea.current?.scrollTo({
@@ -203,6 +205,8 @@ export function UnifiedFeed({
 			{cards.length || hasMore || onRefresh ? (
 				<ScrollVirtualList
 					items={cards}
+					preserveScrollPosition
+					scrollResetKey={`${refreshVersion}:${publication}`}
 					onVisibleItemsChange={visibleCards}
 					label="Activity feed"
 					hideScrollbar

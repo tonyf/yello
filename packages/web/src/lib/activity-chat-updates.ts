@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetSt
 import type { ActivityEntry } from "./activity";
 import { streamVisibleChats, type ChatSubscriptionSeed } from "./activity-chat-stream";
 import { api, ApiError, parseApiResponse } from "./api-client";
-import { retryableChatError } from "./chat-stream";
+import { pause, retryableChatError } from "./chat-stream";
 
 export async function loadChatPreviews(chatIds: string[], signal?: AbortSignal) {
 	return parseApiResponse(api.activity.chats.$post({ json: { chatIds } }, { init: { signal } }));
@@ -50,7 +50,14 @@ function activeChats(snapshots: Preview[], received: ActivityEntry[], now: numbe
 	});
 }
 
-type StreamState = { viewerId?: string; key: string; entries: ActivityEntry[]; connected: boolean; denied: string[] };
+type StreamState = {
+	viewerId?: string;
+	key: string;
+	entries: ActivityEntry[];
+	connected: boolean;
+	denied: string[];
+	isError: boolean;
+};
 
 const emptyStream = (viewerId?: string, key = ""): StreamState => ({
 	viewerId,
@@ -58,6 +65,7 @@ const emptyStream = (viewerId?: string, key = ""): StreamState => ({
 	entries: [],
 	connected: false,
 	denied: [],
+	isError: false,
 });
 
 function useVisibleChatStream(
@@ -99,7 +107,7 @@ function useVisibleChatStream(
 	useEffect(() => {
 		if (!viewerId || key === "[]") return;
 
-		const selected = seedsRef.current.map((chat) => ({
+		let selected = seedsRef.current.map((chat) => ({
 			...chat,
 			cursor: resume.current.cursors.get(chat.chatId) ?? chat.cursor,
 		}));
@@ -114,6 +122,7 @@ function useVisibleChatStream(
 					key,
 					connected,
 					denied: [],
+					isError: connected ? false : previous.isError,
 				}));
 		};
 
@@ -124,33 +133,72 @@ function useVisibleChatStream(
 					key,
 					connected: true,
 					denied: [],
+					isError: false,
 					entries: mergeMessages(previous.viewerId === viewerId ? previous.entries : [], [entry]),
 				}));
 		};
 
-		void streamVisibleChats(selected, signal, {
-			connection,
-			message,
-			progress: (id, cursor) => {
-				if (!signal.aborted) resume.current.cursors.set(id, cursor);
-			},
-		}).catch((error) => {
-			if (signal.aborted) return;
-			const accessChanged = error instanceof ApiError && [401, 403].includes(error.status);
-
+		const failed = (accessChanged: boolean) => {
 			setState((previous) => ({
-				...(previous.viewerId === viewerId ? previous : emptyStream(viewerId, key)),
+				...(previous.viewerId === viewerId ? previous : emptyStream(viewerId)),
+				key,
 				connected: false,
+				isError: true,
 				denied: accessChanged ? selected.map((chat) => chat.chatId) : [],
 			}));
 
 			if (accessChanged) void qc.invalidateQueries({ queryKey: ["activity-chat-previews", viewerId] });
-		});
+
+			return accessChanged;
+		};
+
+		const refreshSeeds = async () => {
+			selected = await resetChatSeeds(selected, signal);
+
+			if (signal.aborted) return;
+
+			for (const chat of selected) resume.current.cursors.set(chat.chatId, chat.cursor);
+			setState((previous) => ({
+				...previous,
+				entries: mergeMessages(
+					previous.entries,
+					selected.map((chat) => chat.entry),
+				),
+			}));
+		};
+
+		const progress = (id: string, cursor: string) => {
+			if (!signal.aborted) resume.current.cursors.set(id, cursor);
+		};
+
+		const run = async () => {
+			let failures = 0;
+
+			while (!signal.aborted) {
+				try {
+					if (failures) {
+						// A terminal cursor/protocol failure cannot resume the same cursor forever.
+						await refreshSeeds();
+					}
+
+					await streamVisibleChats(selected, signal, { connection, message, progress });
+
+					return;
+				} catch (error) {
+					if (signal.aborted || failed(error instanceof ApiError && [401, 403].includes(error.status))) return;
+					await pause(Math.min(30_000, 15_000 * ++failures), signal);
+				}
+			}
+		};
+
+		void run();
 
 		return () => controller.abort();
 	}, [viewerId, key, qc, setState, refreshVersion]);
 
-	return { ...state, connected: state.viewerId === viewerId && state.key === key && key !== "[]" && state.connected };
+	const current = state.viewerId === viewerId && state.key === key && key !== "[]";
+
+	return { ...state, connected: current && state.connected, isError: current && state.isError };
 }
 
 /** Wait for scrolling to settle; coalesce subscription and preview reads to at most one change per two seconds. */
@@ -223,7 +271,7 @@ export function useActivityChatUpdates(
 		denied: [...blocked],
 		connected: stream.connected,
 		activeChatIds: active.map((chat) => chat.chatId),
-		isError: query.isError,
+		isError: query.isError || stream.isError,
 	};
 }
 
@@ -235,4 +283,21 @@ export function mergeMessages(previous: ActivityEntry[], next: ActivityEntry[]) 
 
 function cursorLayout(cursor: string) {
 	return JSON.stringify(decodeConversationCursor(cursor).directions.map((d) => d.streamId));
+}
+
+async function resetChatSeeds(selected: ChatSubscriptionSeed[], signal: AbortSignal): Promise<ChatSubscriptionSeed[]> {
+	const { data } = await loadChatPreviews(
+		selected.map((chat) => chat.chatId),
+		signal,
+	);
+
+	return selected.map((chat) => {
+		const fresh = data.find((preview) => preview.chatId === chat.chatId);
+
+		if (!fresh) throw new ApiError("Chat access changed", 403);
+
+		if (!fresh.available || !fresh.cursor || !fresh.entry) throw new ApiError("Chat snapshot unavailable", 503);
+
+		return { chatId: chat.chatId, cursor: fresh.cursor, entry: fresh.entry };
+	});
 }

@@ -2,13 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { ActivityView } from "@/components/activity/activity-view";
-import { connectionCards } from "@/components/activity/friend-request";
 import { useActivity } from "@/lib/activity";
 import { useActivityChatUpdates } from "@/lib/activity-chat-updates";
+import { useActivityContacts } from "@/lib/activity-contacts";
 import { ApiError } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
-import { useConnections } from "@/lib/discovery-queries";
-import { useConnectionRequests } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/activity")({
 	validateSearch: () => ({}),
@@ -84,40 +82,6 @@ function ActivityPage() {
 			isError={isError}
 		/>
 	);
-}
-
-function useActivityContacts(viewerId: string | undefined, activeOrganizationId: string | null | undefined) {
-	const connections = useConnections({
-		viewerId: viewerId ?? null,
-		query: "",
-		activeOrganizationId,
-		automaticRefresh: false,
-	});
-
-	const incoming = useConnectionRequests("incoming", viewerId, "all", false);
-	const outgoing = useConnectionRequests("outgoing", viewerId, "all", false);
-
-	const friends = connectionCards(
-		connections.isError ? [] : (connections.data?.pages.flatMap((page) => page.data) ?? []),
-		[...(incoming.isError ? [] : (incoming.data ?? [])), ...(outgoing.isError ? [] : (outgoing.data ?? []))],
-	);
-
-	const queries = [connections, incoming, outgoing];
-
-	return {
-		friends,
-		isPending: queries.some((query) => query.isPending),
-		isError: queries.some((query) => query.isError),
-		hasNextPage: connections.hasNextPage,
-		loadingMore: connections.isFetchingNextPage,
-		olderError: connections.isFetchNextPageError,
-		refresh: async () => {
-			await Promise.all([connections.refetch(), incoming.refetch(), outgoing.refetch()]);
-		},
-		loadMore: () => {
-			if (connections.hasNextPage && !connections.isFetchingNextPage) void connections.fetchNextPage();
-		},
-	};
 }
 
 function useFeedVisibility() {

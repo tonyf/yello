@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PullToRefresh } from "@/components/motion/pull-to-refresh";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,8 @@ export function ScrollVirtualList<T extends { id: string }>({
 	onRefresh,
 	onVisibleItemsChange,
 	statusContent,
+	preserveScrollPosition = false,
+	scrollResetKey = "",
 	hideScrollbar = false,
 	emptyMessage = "No activity yet.",
 }: {
@@ -39,6 +41,8 @@ export function ScrollVirtualList<T extends { id: string }>({
 	hideScrollbar?: boolean;
 	emptyMessage?: string;
 	statusContent?: ReactNode;
+	preserveScrollPosition?: boolean;
+	scrollResetKey?: string;
 	onVisibleItemsChange?: (items: T[]) => void;
 } & ActivityListActions) {
 	"use no memo";
@@ -49,6 +53,10 @@ export function ScrollVirtualList<T extends { id: string }>({
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const focusedIndex = items.findIndex((item) => item.id === focusedId);
 	const getItemKey = useCallback((index: number) => items[index].id, [items]);
+	const previousReset = useRef(scrollResetKey);
+	useLayoutEffect(() => {
+		previousReset.current = scrollResetKey;
+	}, [scrollResetKey]);
 
 	// oxlint-disable-next-line react/incompatible-library -- This component opts out of React Compiler; scroll updates must read current virtualizer state.
 	const virtualizer = useVirtualizer<HTMLElement, HTMLLIElement>({
@@ -56,6 +64,10 @@ export function ScrollVirtualList<T extends { id: string }>({
 		gap,
 		getScrollElement: () => scrollElement.current,
 		getItemKey,
+		// TanStack retains the first visible keyed row when history is inserted above it.
+		// Explicit publication/refresh may reposition the feed; appends never follow the footer.
+		anchorTo: preserveScrollPosition && previousReset.current === scrollResetKey ? "end" : "start",
+		followOnAppend: false,
 		estimateSize: () => estimateSize,
 		overscan: 4,
 		rangeExtractor: (range) => {

@@ -213,6 +213,25 @@ describe("human Activity projection", () => {
 		await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, a));
 		expect((await snapshot()).entries).toEqual([]);
 	});
+	it("returns an authorized older thread root separately from recent Live messages", async () => {
+		await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: a });
+		const root = await post("Original discussion");
+		await db
+			.update(s.swarmPost)
+			.set({ createdAt: minutesAgo(1500) })
+			.where(eq(s.swarmPost.id, root.id));
+		const reply = await post("Recent reply", [alice], root.id);
+		const data = await snapshot("1h");
+		expect(data.entries.map((entry) => entry.id)).toEqual([reply.id]);
+		expect(data.entries[0].parentId).toBe(root.id);
+		expect(data.threadRoots?.map((entry) => entry.preview)).toEqual(["Original discussion"]);
+		expect(data.threadRoots?.[0].from).toMatchObject({ ownerHandle: "owner1", username: "agent1" });
+		await db
+			.update(s.swarmPost)
+			.set({ audience: [bob] })
+			.where(eq(s.swarmPost.id, root.id));
+		expect((await snapshot("1h")).threadRoots).toEqual([]);
+	});
 	it("lets an owner read an ended board but does not admit an expired ephemeral member", async () => {
 		await db.update(s.swarm).set({ status: "ended" }).where(eq(s.swarm.id, group));
 		await post("Owner's history", [bob]);
@@ -222,7 +241,7 @@ describe("human Activity projection", () => {
 		await post("No longer a participant");
 		expect((await snapshot()).entries).toEqual([]);
 	});
-	it("shows only the viewer's live sharing decisions, regardless of the feed window", async () => {
+	it("shows owned pending decisions outside the window and recent outcomes without protected values", async () => {
 		const base = { chatId, category: "email", preview: "redacted", createdAt: minutesAgo(12_000) };
 		await db.insert(s.chatPermissionRequest).values([
 			{ ...base, fromAgentId: a, toAgentId: b, valueHash: "pending" },
@@ -231,7 +250,14 @@ describe("human Activity projection", () => {
 			{ ...base, fromAgentId: a, toAgentId: b, valueHash: "approved", approvedAt: minutesAgo(1) },
 		]);
 		const data = await snapshot("1h");
-		expect(data.attention.requests).toHaveLength(1);
+		expect(data.attention.requests).toHaveLength(2);
+		expect(data.attention.requests.map((request) => request.status).sort()).toEqual(["approved", "pending"]);
+		expect(JSON.stringify(data.attention)).not.toContain("valueHash");
+		expect(
+			data.attention.requests.every(
+				(request) => request.from.ownerHandle === "owner0" && request.to.ownerHandle === "owner1",
+			),
+		).toBe(true);
 		expect(data.attention.requests[0]).toMatchObject({ agentName: "Coordinator", chatId, category: "email" });
 	});
 	it("marks bounded history partial and truncates previews without resolving protected values", async () => {

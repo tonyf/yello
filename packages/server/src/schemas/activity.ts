@@ -2,11 +2,13 @@ import { z } from "zod";
 
 export const ActivityQuery = z.object({ window: z.enum(["1h", "24h", "7d"]).default("24h") });
 
-const Participant = z.object({
+export const Participant = z.object({
 	id: z.string().nullable(),
 	name: z.string(),
 	image: z.string().nullable(),
 	kind: z.enum(["agent", "person", "swarm"]),
+	ownerHandle: z.string().nullable().optional(),
+	username: z.string().nullable().optional(),
 });
 
 export const ActivityEntry = z.object({
@@ -18,12 +20,14 @@ export const ActivityEntry = z.object({
 	to: Participant,
 	preview: z.string(),
 	truncated: z.boolean(),
+	parentId: z.string().nullable().optional(),
 });
 
 export const ActivityResponse = z.object({
 	from: z.string(),
 	to: z.string(),
 	entries: z.array(ActivityEntry),
+	threadRoots: z.array(ActivityEntry).optional(),
 	coverage: z.object({
 		limitedSources: z.number(),
 		unavailableSources: z.number(),
@@ -36,6 +40,13 @@ export const ActivityResponse = z.object({
 				id: z.string(),
 				chatId: z.string(),
 				agentName: z.string(),
+				from: Participant,
+				to: Participant,
+				preview: z.string(),
+				context: z.string().nullable(),
+				status: z.enum(["pending", "approved", "denied", "expired"]),
+				decidedAt: z.string().nullable(),
+				grantId: z.string().nullable(),
 				category: z.string(),
 				createdAt: z.string(),
 			}),

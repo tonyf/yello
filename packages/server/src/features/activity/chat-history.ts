@@ -7,7 +7,7 @@ type Agent = { id: string; name: string; image: string | null };
 
 export type ActivityChat = { id: string; storage: unknown; agentA: Agent; agentB: Agent };
 
-export type ActivitySourceResult = { entries: ActivityEntry[]; limited: boolean };
+export type ActivitySourceResult = { entries: ActivityEntry[]; limited: boolean; threadRoots?: ActivityEntry[] };
 
 // Read a bounded snapshot from the existing message store. Receipts and fences never become activity.
 export async function readChatActivity(

@@ -10,7 +10,7 @@ export const activity = new Hono<{ Variables: AuthenticatedAuthType }>().use("*"
 	rateLimit({ name: "viewer-activity", limit: 12, windowSeconds: 60 }),
 	describeRoute({
 		description:
-			"Recent messages and board posts visible to a human owner, plus pending sharing decisions. Coverage identifies unavailable or bounded history; this is not an audit log.",
+			"Recent messages and board posts visible to a human owner, plus owned sharing requests and recent decisions. Coverage identifies unavailable or bounded history; this is not an audit log.",
 		security: [{ bearerAuth: [] }],
 		responses: {
 			200: {

@@ -1,9 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import * as attachmentService from "./attachment-service";
+import { type SupervisorState, writeSupervisor } from "./codex-supervisor-state";
 import { hookDelivery, hookSessionEnd } from "./deliver";
 import { parseHookInput } from "./input";
 import type { NativeRegistration } from "./registration";
@@ -118,7 +120,7 @@ async function fixture(endpoint: { nativeSocket?: string; desktopSocket?: string
 		connection: { registration: path, generation: registration.generation },
 	});
 
-	return { context, requests, server };
+	return { context, requests, server, registration, path };
 }
 
 async function turnHook(event: "Stop" | "UserPromptSubmit") {
@@ -174,5 +176,88 @@ for (const event of ["Stop", "UserPromptSubmit"] as const) {
 				: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Yello test message" } },
 		);
 		expect(f.requests).toEqual(["/status", "/drain"]);
+	});
+}
+
+function supervisorFor(registration: NativeRegistration): SupervisorState {
+	return {
+		version: 1,
+		pid: process.pid,
+		contextKey: registration.contextKey!,
+		serverUrl: registration.serverUrl,
+		nativeSocket: registration.nativeSocket,
+		desktopSocket: registration.desktopSocket,
+		state: "connecting",
+		attempt: 1,
+	};
+}
+
+for (const endpoint of [{ nativeSocket: "/missing/app-server.sock" }, { desktopSocket: "/missing/ipc.sock" }]) {
+	for (const window of ["missing", "rotated"] as const) {
+		test(`native hook skips recovery with ${Object.keys(endpoint)[0]} registration ${window}`, async () => {
+			const f = await fixture(endpoint);
+			writeSupervisor(f.path, supervisorFor(f.registration));
+
+			if (window === "missing") rmSync(f.path);
+			else {
+				f.registration.generation = crypto.randomUUID();
+				writeFileSync(f.path, JSON.stringify(f.registration));
+			}
+
+			const reattach = spyOn(attachmentService, "attachSelectedSession").mockRejectedValue(
+				new Error("Turn hook attempted reattachment while the native supervisor owns recovery"),
+			);
+
+			cleanup.push(() => {
+				reattach.mockRestore();
+			});
+
+			expect(await hookDelivery(f.context, undefined, AbortSignal.timeout(2000))).toEqual([]);
+			expect(reattach).not.toHaveBeenCalled();
+			expect(f.requests).toEqual([]);
+		});
+	}
+}
+
+test("a live fallback supervisor still allows hook delivery", async () => {
+	const f = await fixture({});
+	writeSupervisor(f.path, { ...supervisorFor(f.registration), state: "running" });
+
+	expect(await hookDelivery(f.context, undefined, AbortSignal.timeout(2000))).toEqual(["Yello test message"]);
+	expect(f.requests).toEqual(["/status", "/drain"]);
+});
+
+for (const mismatch of ["task", "server", "explicit socket", "exited supervisor", "fallback"] as const) {
+	test(`a supervisor with ${mismatch} does not suppress missing-registration recovery`, async () => {
+		const f = await fixture({ nativeSocket: "/missing/app-server.sock" });
+		const supervisor = supervisorFor(f.registration);
+
+		if (mismatch === "task") supervisor.contextKey = "codex:another-task";
+
+		if (mismatch === "server") supervisor.serverUrl = "https://other.example";
+
+		if (mismatch === "fallback") delete supervisor.nativeSocket;
+
+		if (mismatch === "exited supervisor") {
+			const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" });
+			await child.exited;
+			supervisor.pid = child.pid;
+		}
+
+		writeSupervisor(f.path, supervisor);
+		rmSync(f.path);
+		const reattach = spyOn(attachmentService, "attachSelectedSession").mockResolvedValue(undefined);
+		cleanup.push(() => {
+			reattach.mockRestore();
+		});
+
+		expect(
+			await hookDelivery(
+				f.context,
+				mismatch === "explicit socket" ? "/different/app-server.sock" : undefined,
+				AbortSignal.timeout(2000),
+			),
+		).toEqual([]);
+		expect(reattach).toHaveBeenCalledTimes(1);
 	});
 }

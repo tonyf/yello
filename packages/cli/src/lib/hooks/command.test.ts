@@ -872,6 +872,20 @@ test("Codex recovery waits for a temporarily absent socket and reuses the loaded
 	}
 
 	expect(readSupervisor(path)).toMatchObject({ state: "retrying", pid: supervisor?.pid });
+	expect(existsSync(path)).toBe(false);
+	const apiRequests = f.api.requests.length;
+
+	for (const event of ["UserPromptSubmit", "Stop"]) {
+		const hook = await f.run({
+			args: ["hooks", "deliver", "--via", "codex", "--native-socket", f.native.path],
+			input: JSON.stringify({ hook_event_name: event, session_id: "one", cwd: f.directory }),
+		});
+
+		expect(hook).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+	}
+
+	expect(f.api.requests.length).toBe(apiRequests);
+	expect(existsSync(path)).toBe(false);
 	renameSync(parked, f.native.path);
 
 	while (f.storage.getNativeAttachment("codex:one")?.connection.generation === attachment.connection.generation) {

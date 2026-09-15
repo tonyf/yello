@@ -6,6 +6,7 @@ import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
 import { attachSelectedSession } from "./attachment-service";
+import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
 import { nativeTransport } from "./connector-delivery";
 import { type NativeRegistration, readRegistration, verifyRegistration } from "./registration";
 
@@ -21,6 +22,20 @@ export async function hookDelivery(context: SessionContext, explicitSocket: stri
 	const assignment = storage.getAssignment(context.key);
 
 	if (!assignment || assignment.cleared) return [];
+	const attachment = storage.getNativeAttachment(context.key);
+	const supervisor = attachment ? readSupervisor(attachment.connection.registration) : undefined;
+
+	// Worker registrations disappear and rotate during restart; the supervisor retains the native route.
+	if (
+		supervisor &&
+		supervisor.contextKey === context.key &&
+		supervisor.serverUrl === serverUrl &&
+		(explicitSocket === undefined || supervisor.nativeSocket === explicitSocket) &&
+		(supervisor.nativeSocket || supervisor.desktopSocket) &&
+		supervisorIsLive(supervisor)
+	)
+		return [];
+
 	let registration = await turnRegistration(storage, context, serverUrl);
 
 	if (!registration && (await reattach(context, explicitSocket, signal)))

@@ -1,6 +1,5 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { SQL } from "bun";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { closeRegistration, readRegistration, verifyRegistration } from "../../src/lib/hooks/registration";
@@ -10,7 +9,7 @@ import type { CliE2EHarness } from "./harness";
 import { exerciseSessionDelivery } from "./session-delivery";
 
 export async function exerciseSessionHooks(harness: CliE2EHarness) {
-	const sql = new SQL(harness.databaseUrl);
+	const sql = harness.sql;
 	const first = fakeCodexServer("hook-one");
 	const second = fakeCodexServer("hook-two");
 	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
@@ -86,9 +85,9 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 
 		for (const native of [first, second])
 			expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
-		await exerciseDirectorySharing(harness);
-		await exerciseSessionDelivery(harness);
-		await exerciseDiscoveryScheduling(harness);
+		await harness.step("directory sharing", () => exerciseDirectorySharing(harness));
+		await harness.step("session delivery", () => exerciseSessionDelivery(harness));
+		await harness.step("discovery scheduling", () => exerciseDiscoveryScheduling(harness));
 	} finally {
 		for (const key of ["codex:hook-one", "codex:hook-two"]) {
 			const reference = storage.getNativeAttachment(key)?.connection;
@@ -103,6 +102,5 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		first.close();
 		second.close();
 		await harness.alice.run(["logout"]);
-		await sql.close();
 	}
 }

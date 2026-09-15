@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { SQL } from "bun";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
 import { readDirectorySharing } from "../../src/lib/directory-sharing";
@@ -14,7 +13,7 @@ type SharingResult = {
 };
 
 export async function exerciseDirectorySharing(harness: CliE2EHarness) {
-	const sql = new SQL(harness.databaseUrl);
+	const sql = harness.sql;
 	const folder = join(harness.temporaryRoot, "sharing-defaults");
 	mkdirSync(folder);
 	const directory = realpathSync(folder);
@@ -156,7 +155,5 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 
 			native.close();
 		}
-
-		await sql.close();
 	}
 }

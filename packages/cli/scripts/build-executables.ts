@@ -1,6 +1,7 @@
 import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
+import { signMacOSExecutable } from "./sign-executable";
 
 type ReleaseTarget = {
 	name: string;
@@ -145,8 +146,7 @@ for (const target of selected) {
 	if (target.name.startsWith("darwin-")) {
 		// Ensure the final compiled Mach-O has a valid signature before distribution.
 		// Ad-hoc signing needs no Developer ID and must precede archiving and checksums.
-		await run(["codesign", "--force", "--sign", "-", executablePath], stage);
-		await run(["codesign", "--verify", "--strict", "--verbose=2", executablePath], stage);
+		signMacOSExecutable(executablePath);
 	}
 
 	await copyFile(join(repositoryRoot, "packages", "cli", "LICENSE"), join(stage, "LICENSE"));

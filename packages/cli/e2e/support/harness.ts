@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { SQL } from "bun";
 import type { ChatSigningPublicJwk } from "./chat-verification";
 import { CliClient, type CliStreamingProcess } from "./cli";
 import { HumanClient } from "./human-client";
@@ -28,6 +29,8 @@ export class CliE2EHarness {
 	bobHuman!: HumanClient;
 	serverOrigin!: string;
 	chatSigningPublicJwk!: ChatSigningPublicJwk;
+	/** Sequential fixture setup and assertions share one pool across nested scenarios. */
+	sql!: SQL;
 
 	private postgres?: PostgresInstance;
 	private redis?: RedisInstance;
@@ -64,6 +67,7 @@ export class CliE2EHarness {
 		} catch (error) {
 			throw new Error(
 				`E2E step failed: ${name}\n${error instanceof Error ? error.message : String(error)}\n${this.diagnostics()}`,
+				{ cause: error },
 			);
 		}
 	}
@@ -82,7 +86,8 @@ export class CliE2EHarness {
 		this.storageGate?.close();
 		await this.s2?.process.stop("SIGTERM").catch(() => {});
 		await this.redis?.process?.stop("SIGTERM").catch(() => {});
-		await this.postgres?.process?.stop("SIGTERM").catch(() => {});
+		await this.sql?.close();
+		await this.postgres?.stop?.();
 		rmSync(this.temporaryRoot, { recursive: true, force: true });
 	}
 
@@ -148,24 +153,27 @@ export class CliE2EHarness {
 	}
 
 	diagnostics(): string {
-		const processes = [this.server?.process, this.s2?.process, this.redis?.process, this.postgres?.process].filter(
-			(process): process is ManagedProcess => process !== undefined,
-		);
+		const processes = [
+			this.server?.process,
+			...this.peerServers.map((peer) => peer.process),
+			this.s2?.process,
+			this.redis?.process,
+			this.postgres?.process,
+		].filter((process): process is ManagedProcess => process !== undefined);
 
 		return processes.length ? processes.map((process) => process.logs()).join("\n\n") : "No infrastructure logs.";
 	}
 
 	private async initialize(): Promise<void> {
 		await this.buildCli();
-		this.postgres = await startPostgres({
-			repositoryRoot: this.repositoryRoot,
-			temporaryRoot: this.temporaryRoot,
-		});
+		this.postgres = await startPostgres();
 		await runMigrations({
 			repositoryRoot: this.repositoryRoot,
 			databaseUrl: this.postgres.databaseUrl,
 			dotenvPath: this.dotenvPath,
 		});
+		// Setup and assertions are sequential; nested fixtures share this pool.
+		this.sql = new SQL({ url: this.postgres.databaseUrl, max: 1 });
 		this.redis = await startRedis(this.repositoryRoot);
 		this.s2 = await startS2Lite(this.runId);
 		this.storageGate = new StorageGate(this.s2.origin);

@@ -91,6 +91,8 @@ bun run build
 
 `build:executables` builds all standalone targets; `build:npm` builds the package. The [internal documentation](../../.docs/index.md) describes identity storage and directional delivery contracts.
 
+Run the complete CLI integration workflow from the repository root with `bun run test:cli:e2e`. It requires Docker, Redis, and the S2 CLI, and starts a disposable `postgres:17` container bound to loopback. Teardown removes the container and its data. To use an existing disposable PostgreSQL instance, set `YELLO_E2E_DATABASE_URL`; its database name must contain `yello_cli_e2e`. The suite resets that database. Set `YELLO_E2E_REDIS_URL` to use an existing Redis instance.
+
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE).

@@ -49,7 +49,7 @@ export const RpcMessage = z.object({
 export const Notification = z.discriminatedUnion("method", [
 	z.object({
 		method: z.literal("thread/name/updated"),
-		params: z.object({ threadId: z.string(), threadName: z.string().optional() }),
+		params: z.object({ threadId: z.string(), threadName: z.string().nullable().optional() }),
 	}),
 	z.object({ method: z.literal("thread/archived"), params: z.object({ threadId: z.string() }) }),
 	z.object({ method: z.literal("thread/closed"), params: z.object({ threadId: z.string() }) }),

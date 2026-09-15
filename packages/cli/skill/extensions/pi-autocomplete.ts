@@ -21,7 +21,7 @@ export function createYelloAutocomplete(
 	const ownItems = new WeakSet<AutocompleteItem>();
 
 	return {
-		triggerCharacters: ["@"],
+		triggerCharacters: [...new Set([...(current.triggerCharacters ?? []), "@"])],
 		async getSuggestions(lines, line, col, options) {
 			const before = (lines[line] ?? "").slice(0, col);
 			// Leave email addresses, quoted paths, dot paths, and other file syntax to pi.
@@ -67,7 +67,7 @@ export function createYelloAutocomplete(
 			const text = lines[line] ?? "";
 			const before = text.slice(0, col - prefix.length);
 			const after = text.slice(col);
-			const suffix = item.value.endsWith("/") || /^\s/.test(after) ? "" : " ";
+			const suffix = item.value.endsWith("/") || /^[\s\p{P}]/u.test(after) ? "" : " ";
 			const next = [...lines];
 			next[line] = before + item.value + suffix + after;
 

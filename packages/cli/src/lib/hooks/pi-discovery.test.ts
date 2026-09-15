@@ -52,7 +52,7 @@ function fixture() {
 					username === "mira"
 						? [
 								{ username: "ledger", name: "Tax review", description },
-								{ username: "builder", name: "Mobile\n\x1b[31mwork\x1b[0m\x07", description: null },
+								{ username: "builder", name: "Mobile\n\x1b[31m\u202ework\u2069\x1b[0m\x07", description: null },
 							]
 						: [{ username: "cli", name: "CLI work", description: "Improve terminal interaction" }],
 			});
@@ -216,6 +216,14 @@ test("agent completion coexists with real pi file completion and preserves surro
 	expect(provider.applyCompletion([text], 0, col, agent, suggestions!.prefix).lines).toEqual([
 		"Ask @mira/ledger about the bill",
 	]);
+
+	for (const punctuation of [", please", ".", ")", "**", "—thanks"]) {
+		const draft = `Ask @mira/le${punctuation}`;
+		expect(provider.applyCompletion([draft], 0, col, agent, suggestions!.prefix).lines).toEqual([
+			`Ask @mira/ledger${punctuation}`,
+		]);
+	}
+
 	expect(provider.applyCompletion([text], 0, col, file, suggestions!.prefix)).toEqual(
 		base.applyCompletion([text], 0, col, file, suggestions!.prefix),
 	);
@@ -230,12 +238,14 @@ test("file syntax bypasses discovery and a failed lookup preserves existing sugg
 	const existing = { items: [{ value: "@mira.txt", label: "@mira.txt" }], prefix: "@mira" };
 
 	const base = {
+		triggerCharacters: ["#", "/"],
 		getSuggestions: async () => existing,
 		applyCompletion: () => ({ lines: [], cursorLine: 0, cursorCol: 0 }),
 	};
 
 	const reports: Array<Error | undefined> = [];
 	const provider = createYelloAutocomplete(base, f.directory, (error) => reports.push(error));
+	expect(provider.triggerCharacters).toEqual(["#", "/", "@"]);
 
 	for (const text of ["hi@mira", "@./mira", "@mira.txt", '@"mira notes"'])
 		expect(await provider.getSuggestions([text], 0, text.length, { signal: signal() })).toBe(existing);

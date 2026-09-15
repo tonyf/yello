@@ -42,6 +42,7 @@ export function displayText(value: string) {
 	// Profile text is remote content, never terminal control sequences or additional UI rows.
 	return (
 		stripTerminalSequences(value)
+			.replace(/\p{Bidi_Control}/gu, "")
 			// oxlint-disable-next-line no-control-regex -- Strip remote control bytes before rendering terminal UI.
 			.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
 			.replace(/\s+/g, " ")

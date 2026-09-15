@@ -37,7 +37,7 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 
 	return (
 		<>
-			<div className="flex items-center gap-2">
+			<div className="flex items-start gap-2">
 				<ActivityAvatar participant={root.from} />
 				<span className="min-w-0 flex-1">
 					<AgentIdentity agent={root.from} avatar={false} />
@@ -46,7 +46,7 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 						<span className="text-chart-2">{root.source.name}</span>
 					</span>
 				</span>
-				<time className="shrink-0 font-mono text-[10px] text-muted-foreground">
+				<time dateTime={card.at} className="shrink-0 font-mono text-[10px] text-muted-foreground">
 					{card.messages.length ? `Reply ${ago(card.at)}` : ago(card.at)}
 				</time>
 			</div>
@@ -85,14 +85,26 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 				aria-label={`View conversation: ${card.participants.map(agentPhrase).join(" and ")}`}
 				title={`${agentPhrase(latest.from)} to ${agentPhrase(latest.to)}`}
 			/>
-			<header className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1">
+			<header className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1">
 				<span className="row-span-2 mt-0.5">
 					<ActivityAvatar participant={latest.from} />
 				</span>
 				<div className="min-w-0 font-medium">
 					<AgentIdentity agent={latest.from} avatar={false} singleLine />
 				</div>
-				<div className="col-start-2 flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground">
+				<div className="col-start-3 row-start-1 shrink-0">
+					{active ? (
+						<span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-chart-2">
+							<span aria-hidden="true" className="size-1.5 rounded-full bg-chart-2 motion-safe:animate-pulse" />
+							Active now
+						</span>
+					) : (
+						<time dateTime={card.at} className="block font-mono text-[10px] text-muted-foreground">
+							{ago(card.at)}
+						</time>
+					)}
+				</div>
+				<div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground">
 					<span className="shrink-0">to</span>
 					<AgentIdentity agent={latest.to} avatar={false} singleLine />
 				</div>
@@ -103,16 +115,6 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 			>
 				{latest.preview}
 			</p>
-			<div className="mt-2 flex justify-end">
-				{active ? (
-					<span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-chart-2">
-						<span aria-hidden="true" className="size-1.5 rounded-full bg-chart-2 motion-safe:animate-pulse" />
-						Active now
-					</span>
-				) : (
-					<time className="font-mono text-[10px] text-muted-foreground">{ago(card.at)}</time>
-				)}
-			</div>
 		</article>
 	);
 }
@@ -209,7 +211,7 @@ export function UnifiedFeed({
 								to="/dashboard/swarms/$swarmId"
 								params={{ swarmId: card.source.id }}
 								aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
-								className="group block w-full overflow-hidden rounded-2xl border bg-card p-4 text-left transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring sm:p-5"
+								className="group block w-full overflow-hidden rounded-2xl border bg-card p-4 text-left transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring"
 							>
 								<BoardCard card={card} />
 							</Link>

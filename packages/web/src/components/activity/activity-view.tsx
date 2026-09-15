@@ -1,5 +1,5 @@
 import { ActivityIcon, CircleAlertIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { ActivityNotifications } from "@/components/activity/activity-attention";
 import { ActivityChart } from "@/components/activity/activity-chart";
 import { ActivityDetail, ActivityFeed } from "@/components/activity/activity-feed";
@@ -12,6 +12,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -37,12 +38,29 @@ export type ActivityViewProps = {
 };
 
 export function ActivityView(props: ActivityViewProps) {
+	const [filtersOpen, setFiltersOpen] = useState(false);
+
+	return <ActivityViewState key={props.window} {...props} filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} />;
+}
+
+function ActivityViewState(
+	props: ActivityViewProps & { filtersOpen: boolean; onFiltersOpen: (open: boolean) => void },
+) {
 	const { data } = props;
+	const model = useActivityModel(data);
 
 	return (
 		<TooltipProvider>
 			<div className="workspace-page flex min-w-0 flex-1 flex-col gap-3 lg:gap-5">
-				<ActivityHeader attention={data?.attention} />
+				<ActivityHeader attention={data?.attention}>
+					<ActivityMobileFilters
+						model={data ? model : undefined}
+						window={props.window}
+						onWindow={props.onWindow}
+						open={props.filtersOpen}
+						onOpenChange={props.onFiltersOpen}
+					/>
+				</ActivityHeader>
 				{props.isError && (
 					<Alert variant="destructive">
 						<CircleAlertIcon />
@@ -56,18 +74,27 @@ export function ActivityView(props: ActivityViewProps) {
 				)}
 				{!data && <ActivityPeriod window={props.window} onWindow={props.onWindow} />}
 				{props.isPending && <ActivityLoading />}
-				{data && <ActivityContent key={props.window} data={data} window={props.window} onWindow={props.onWindow} />}
+				{data && <ActivityContent model={model} data={data} window={props.window} onWindow={props.onWindow} />}
 			</div>
 		</TooltipProvider>
 	);
 }
 
-function ActivityHeader({ attention }: { attention: ActivityData["attention"] | undefined }) {
+function ActivityHeader({
+	attention,
+	children,
+}: {
+	attention: ActivityData["attention"] | undefined;
+	children: ReactNode;
+}) {
 	return (
 		<header>
 			<div className="flex items-center justify-between gap-3">
 				<h1 className="display text-2xl">Activity</h1>
-				{attention && <ActivityNotifications attention={attention} />}
+				<div className="flex items-center gap-2">
+					{children}
+					{attention && <ActivityNotifications attention={attention} />}
+				</div>
 			</div>
 			<p className="mt-1 text-sm text-muted-foreground">
 				<span className="lg:hidden">Conversations across your agents.</span>
@@ -77,12 +104,12 @@ function ActivityHeader({ attention }: { attention: ActivityData["attention"] | 
 	);
 }
 
-function useActivityModel(data: ActivityData) {
+function useActivityModel(data: ActivityData | undefined) {
 	const [filters, setFilters] = useState<ActivityFilters>(EMPTY_ACTIVITY_FILTERS);
 	const [selectedBucket, setSelectedBucket] = useState<ActivityBucket | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const previewTrigger = useRef<HTMLButtonElement | null>(null);
-	const entries = data.entries;
+	const entries = data?.entries ?? [];
 	const participants = activityParticipants(entries);
 	const filtered = filterActivity(entries, filters);
 
@@ -147,16 +174,16 @@ function useActivityModel(data: ActivityData) {
 type ActivityModel = ReturnType<typeof useActivityModel>;
 
 function ActivityContent({
+	model,
 	data,
 	window,
 	onWindow,
 }: {
+	model: ActivityModel;
 	data: ActivityData;
 	window: ActivityWindow;
 	onWindow: (window: ActivityWindow) => void;
 }) {
-	const model = useActivityModel(data);
-
 	return (
 		<>
 			<ActivityFiltersToolbar model={model} window={window} onWindow={onWindow} />
@@ -194,35 +221,116 @@ function ActivityPeriod({ window, onWindow }: { window: ActivityWindow; onWindow
 	};
 
 	return (
-		<>
-			<div className="lg:hidden">
-				<Select value={window} onValueChange={changeWindow}>
-					<SelectTrigger aria-label="Activity time period" className="w-18 data-[size=default]:h-10">
-						<SelectValue>{window}</SelectValue>
-					</SelectTrigger>
-					<SelectContent>
-						<SelectGroup>
-							<SelectItem value="1h">1 hour</SelectItem>
-							<SelectItem value="24h">24 hours</SelectItem>
-							<SelectItem value="7d">7 days</SelectItem>
-						</SelectGroup>
-					</SelectContent>
-				</Select>
-			</div>
-			<ToggleGroup
-				type="single"
-				value={window}
-				onValueChange={changeWindow}
-				variant="outline"
-				size="sm"
-				aria-label="Activity time period"
-				className="hidden shrink-0 lg:flex"
-			>
-				<ToggleGroupItem value="1h">1 hour</ToggleGroupItem>
-				<ToggleGroupItem value="24h">24 hours</ToggleGroupItem>
-				<ToggleGroupItem value="7d">7 days</ToggleGroupItem>
-			</ToggleGroup>
-		</>
+		<ToggleGroup
+			type="single"
+			value={window}
+			onValueChange={changeWindow}
+			variant="outline"
+			size="sm"
+			aria-label="Activity time period"
+			className="hidden shrink-0 lg:flex"
+		>
+			<ToggleGroupItem value="1h">1 hour</ToggleGroupItem>
+			<ToggleGroupItem value="24h">24 hours</ToggleGroupItem>
+			<ToggleGroupItem value="7d">7 days</ToggleGroupItem>
+		</ToggleGroup>
+	);
+}
+
+function ActivityMobileFilters({
+	model,
+	window,
+	onWindow,
+	open,
+	onOpenChange,
+}: {
+	model: ActivityModel | undefined;
+	window: ActivityWindow;
+	onWindow: (window: ActivityWindow) => void;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+}) {
+	const id = useId();
+
+	const count = model
+		? Number(model.filters.kind !== "all") +
+			Number(model.filters.agent !== "all") +
+			Number(model.filters.source !== "all") +
+			Number(model.filters.search !== "") +
+			Number(!!model.selectedBucket)
+		: 0;
+
+	return (
+		<div className="lg:hidden">
+			<Sheet open={open} onOpenChange={onOpenChange}>
+				<SheetTrigger asChild>
+					<Button
+						variant="outline"
+						size="icon"
+						className="relative size-10"
+						aria-label={count ? `Activity filters, ${count} active` : "Activity filters"}
+					>
+						<SlidersHorizontalIcon />
+						{count > 0 && (
+							<Badge className="absolute -top-1 -right-1 h-4 min-w-4 px-1 text-[10px]">{count}</Badge>
+						)}
+					</Button>
+				</SheetTrigger>
+				<SheetContent side="bottom" className="max-h-[85dvh] rounded-t-3xl">
+					<SheetHeader>
+						<SheetTitle>Filters</SheetTitle>
+						<SheetDescription className="sr-only">
+							Filter activity by time, text, source, and agent
+						</SheetDescription>
+					</SheetHeader>
+					<div className="grid min-h-0 gap-4 overflow-y-auto px-6 pb-6">
+						<div className="grid gap-2">
+							<Label htmlFor={`${id}-period`}>Time period</Label>
+							<Select
+								value={window}
+								onValueChange={(value) => {
+									if (value === "1h" || value === "24h" || value === "7d") onWindow(value);
+								}}
+							>
+								<SelectTrigger id={`${id}-period`} className="w-full data-[size=default]:h-10">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectGroup>
+										<SelectItem value="1h">1 hour</SelectItem>
+										<SelectItem value="24h">24 hours</SelectItem>
+										<SelectItem value="7d">7 days</SelectItem>
+									</SelectGroup>
+								</SelectContent>
+							</Select>
+						</div>
+						{model && (
+							<>
+								<div className="grid gap-2">
+									<Label htmlFor={`${id}-search`}>Search</Label>
+									<InputGroup className="h-10">
+										<InputGroupAddon>
+											<SearchIcon />
+										</InputGroupAddon>
+										<InputGroupInput
+											id={`${id}-search`}
+											type="search"
+											placeholder="Search activity"
+											value={model.filters.search}
+											onChange={(event) => model.updateFilters({ search: event.target.value })}
+										/>
+									</InputGroup>
+								</div>
+								<ActivityFilterFields model={model} />
+								<Button variant="ghost" disabled={!model.hasFilters} onClick={model.resetFilters}>
+									Reset filters
+								</Button>
+							</>
+						)}
+					</div>
+				</SheetContent>
+			</Sheet>
+		</div>
 	);
 }
 
@@ -239,7 +347,7 @@ function ActivityFiltersToolbar({
 
 	return (
 		<>
-			<div className="flex min-w-0 items-center gap-2">
+			<div className="hidden min-w-0 items-center gap-2 lg:flex">
 				<ActivityPeriod window={window} onWindow={onWindow} />
 				<InputGroup className="h-10 min-w-0 flex-1 lg:ml-auto lg:h-9 lg:max-w-80">
 					<InputGroupAddon className="hidden sm:flex">
@@ -274,7 +382,7 @@ function ActivityFiltersToolbar({
 }
 
 function ActivityFilterPopover({ model }: { model: ActivityModel }) {
-	const { filters, updateFilters, participants } = model;
+	const { filters, updateFilters } = model;
 	const id = useId();
 	const count = Number(filters.kind !== "all") + Number(filters.agent !== "all");
 
@@ -296,44 +404,7 @@ function ActivityFilterPopover({ model }: { model: ActivityModel }) {
 				<h2 id={`${id}-title`} className="text-sm font-medium">
 					Filter activity
 				</h2>
-				<div className="grid gap-2">
-					<Label htmlFor={`${id}-source`}>Source</Label>
-					<Select
-						value={filters.kind}
-						onValueChange={(kind) => {
-							if (kind === "all" || kind === "chat" || kind === "swarm") updateFilters({ kind, source: "all" });
-						}}
-					>
-						<SelectTrigger id={`${id}-source`} className="w-full">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectGroup>
-								<SelectItem value="all">All activity</SelectItem>
-								<SelectItem value="chat">Direct chats</SelectItem>
-								<SelectItem value="swarm">Swarm boards</SelectItem>
-							</SelectGroup>
-						</SelectContent>
-					</Select>
-				</div>
-				<div className="grid gap-2">
-					<Label htmlFor={`${id}-agent`}>Agent</Label>
-					<Select value={filters.agent} onValueChange={(agent) => updateFilters({ agent })}>
-						<SelectTrigger id={`${id}-agent`} className="w-full">
-							<SelectValue placeholder="All agents" />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectGroup>
-								<SelectItem value="all">All agents</SelectItem>
-								{participants.map((agent) => (
-									<SelectItem key={agent.id} value={agent.id ?? "all"}>
-										{agent.name}
-									</SelectItem>
-								))}
-							</SelectGroup>
-						</SelectContent>
-					</Select>
-				</div>
+				<ActivityFilterFields model={model} />
 				<Button
 					variant="ghost"
 					size="sm"
@@ -344,6 +415,54 @@ function ActivityFilterPopover({ model }: { model: ActivityModel }) {
 				</Button>
 			</PopoverContent>
 		</Popover>
+	);
+}
+
+function ActivityFilterFields({ model }: { model: ActivityModel }) {
+	const { filters, updateFilters, participants } = model;
+	const id = useId();
+
+	return (
+		<>
+			<div className="grid gap-2">
+				<Label htmlFor={`${id}-source`}>Source</Label>
+				<Select
+					value={filters.kind}
+					onValueChange={(kind) => {
+						if (kind === "all" || kind === "chat" || kind === "swarm") updateFilters({ kind, source: "all" });
+					}}
+				>
+					<SelectTrigger id={`${id}-source`} className="w-full">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value="all">All activity</SelectItem>
+							<SelectItem value="chat">Direct chats</SelectItem>
+							<SelectItem value="swarm">Swarm boards</SelectItem>
+						</SelectGroup>
+					</SelectContent>
+				</Select>
+			</div>
+			<div className="grid gap-2">
+				<Label htmlFor={`${id}-agent`}>Agent</Label>
+				<Select value={filters.agent} onValueChange={(agent) => updateFilters({ agent })}>
+					<SelectTrigger id={`${id}-agent`} className="w-full">
+						<SelectValue placeholder="All agents" />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value="all">All agents</SelectItem>
+							{participants.map((agent) => (
+								<SelectItem key={agent.id} value={agent.id ?? "all"}>
+									{agent.name}
+								</SelectItem>
+							))}
+						</SelectGroup>
+					</SelectContent>
+				</Select>
+			</div>
+		</>
 	);
 }
 

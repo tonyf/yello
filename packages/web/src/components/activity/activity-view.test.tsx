@@ -151,15 +151,34 @@ describe("Activity interactions", () => {
 		expect(screen.getByText("Activity is unavailable")).toBeVisible();
 		expect(screen.queryByText("No messages in this period")).not.toBeInTheDocument();
 	});
-	it("connects period controls without manual refresh or pause actions", async () => {
+	it("keeps mobile filters together across period changes and restores focus after closing", async () => {
 		const user = userEvent.setup();
-		const { props } = renderView();
+		const view = renderView();
 		expect(screen.queryByRole("button", { name: /refresh|pause/i })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("radio", { name: "7 days" }));
-		expect(props.onWindow).toHaveBeenCalledWith("7d");
-		await user.click(screen.getByRole("combobox", { name: "Activity time period" }));
+		expect(view.props.onWindow).toHaveBeenCalledWith("7d");
+		await user.click(screen.getByRole("button", { name: "Activity filters" }));
+		await user.click(screen.getByRole("combobox", { name: "Time period" }));
 		await user.click(screen.getByRole("option", { name: "24 hours" }));
-		expect(props.onWindow).toHaveBeenCalledWith("24h");
+		expect(view.props.onWindow).toHaveBeenCalledWith("24h");
+		view.rerender(<ActivityView {...view.props} window="24h" />);
+		const sheet = screen.getByRole("dialog", { name: "Filters" });
+		expect(within(sheet).getByRole("combobox", { name: "Time period" })).toHaveTextContent("24 hours");
+		await user.type(within(sheet).getByRole("searchbox", { name: "Search" }), "passed");
+		await user.click(within(sheet).getByRole("combobox", { name: "Source" }));
+		await user.click(screen.getByRole("option", { name: "Direct chats" }));
+		await user.click(within(sheet).getByRole("combobox", { name: "Agent" }));
+		await user.click(screen.getByRole("option", { name: "Reviewer" }));
+		await user.click(within(sheet).getByRole("button", { name: "Close" }));
+		expect(screen.getByRole("button", { name: "Activity filters, 3 active" })).toHaveFocus();
+		expect(within(feed()).getByText("Build passed")).toBeVisible();
+		expect(within(feed()).queryByText("Shared milestone")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Activity filters, 3 active" }));
+		await user.click(screen.getByRole("button", { name: "Reset filters" }));
+		expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("");
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("button", { name: "Activity filters" })).toHaveFocus();
+		expect(within(feed()).getAllByRole("button")).toHaveLength(2);
 	});
 	it("opens mobile notifications directly to the individual sharing requests", async () => {
 		const user = userEvent.setup();

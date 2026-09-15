@@ -52,12 +52,11 @@ it("requires a top-edge pull, cancels short gestures, and refreshes once per com
 	expect(node).toHaveAttribute("data-state", "idle");
 });
 
-it("leaves wheel scrolling alone and reports refresh failures through the keyboard action", async () => {
+it("reports refresh failures through the keyboard action", async () => {
 	const refresh = vi.fn().mockRejectedValue(new Error("offline"));
 	render(<Harness refresh={refresh} />);
 	const node = screen.getByRole("region");
-	fireEvent.wheel(node, { deltaY: -200, cancelable: true });
-	expect(refresh).not.toHaveBeenCalled();
+
 	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh content" })));
 	expect(refresh).toHaveBeenCalledOnce();
 	expect(screen.getByRole("alert")).toHaveTextContent("Could not refresh");
@@ -92,8 +91,8 @@ it("cancels ready pulls on touch cancellation, reversal, horizontal movement, an
 	expect(refresh).not.toHaveBeenCalled();
 });
 
-it("preserves ordinary card clicks and refreshes once after a pointer drag without opening the card", async () => {
-	const refresh = vi.fn().mockResolvedValue(undefined);
+it("ignores mouse drags and preserves card clicks", () => {
+	const refresh = vi.fn();
 	const click = vi.fn();
 	render(
 		<PullToRefresh onRefresh={refresh}>
@@ -104,30 +103,40 @@ it("preserves ordinary card clicks and refreshes once after a pointer drag witho
 	);
 	const node = screen.getByRole("region");
 	const link = screen.getByRole("link");
-	node.scrollTo = vi.fn();
 
-	const pointer = (target: HTMLElement, type: string, y: number) => {
+	for (const [type, y] of [
+		["pointerdown", 100],
+		["pointermove", 300],
+		["pointerup", 300],
+	] as const) {
 		const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 100, clientY: y, button: 0 });
 		Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "mouse" } });
-		fireEvent(target, event);
-	};
+		fireEvent(link, event);
+	}
 
-	pointer(link, "pointerdown", 100);
-	pointer(link, "pointerup", 100);
-	fireEvent.click(link);
-	expect(click).toHaveBeenCalledOnce();
+	expect(node).toHaveAttribute("data-state", "idle");
 	expect(refresh).not.toHaveBeenCalled();
-	pointer(link, "pointerdown", 100);
-	pointer(node, "pointermove", 250);
-	expect(node).toHaveAttribute("data-state", "ready");
-	await act(async () => pointer(node, "pointerup", 250));
 	fireEvent.click(link);
-	expect(refresh).toHaveBeenCalledOnce();
 	expect(click).toHaveBeenCalledOnce();
-	// A new tap during spring settling must not refresh again.
-	pointer(link, "pointerdown", 100);
-	pointer(link, "pointerup", 100);
-	fireEvent.click(link);
+});
+
+it("refreshes on completed top-edge wheel overscroll, but not ordinary scrolling or short pulls", async () => {
+	vi.useFakeTimers();
+	const refresh = vi.fn().mockResolvedValue(undefined);
+	render(<Harness refresh={refresh} />);
+	const node = screen.getByRole("region");
+	node.scrollTo = vi.fn();
+	node.scrollTop = 100;
+	fireEvent.wheel(node, { deltaY: -200 });
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(refresh).not.toHaveBeenCalled();
+	node.scrollTop = 0;
+	fireEvent.wheel(node, { deltaY: -30 });
+	await act(() => vi.advanceTimersByTimeAsync(200));
+	expect(refresh).not.toHaveBeenCalled();
+	fireEvent.wheel(node, { deltaY: -150 });
+	expect(node).toHaveAttribute("data-state", "ready");
+	await act(() => vi.advanceTimersByTimeAsync(200));
 	expect(refresh).toHaveBeenCalledOnce();
-	expect(click).toHaveBeenCalledTimes(2);
+	expect(node).toHaveAttribute("data-state", "idle");
 });

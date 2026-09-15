@@ -26,6 +26,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 	onLoadMore,
 	onRefresh,
 	onVisibleItemsChange,
+	errorMessage,
 	hideScrollbar = false,
 	emptyMessage = "No activity yet.",
 }: {
@@ -37,6 +38,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 	scrollRef?: RefObject<HTMLElement | null>;
 	hideScrollbar?: boolean;
 	emptyMessage?: string;
+	errorMessage?: string;
 	onVisibleItemsChange?: (items: T[]) => void;
 } & ActivityListActions) {
 	"use no memo";
@@ -89,7 +91,8 @@ export function ScrollVirtualList<T extends { id: string }>({
 			<PullToRefresh
 				scrollRef={scrollElement}
 				ariaLabel={`Scrollable ${label.toLowerCase()}`}
-				refreshLabel="Refresh activity"
+				refreshLabel={errorMessage ? "Retry loading messages" : "Refresh activity"}
+				refreshActionVisible={!!errorMessage}
 				onRefresh={onRefresh ?? (() => {})}
 				disabled={!onRefresh}
 				scrolling={virtualizer.isScrolling}
@@ -100,7 +103,12 @@ export function ScrollVirtualList<T extends { id: string }>({
 						: "scrollbar-subtle activity-scrollbar [scrollbar-gutter:stable]",
 				)}
 			>
-				{!items.length && !hasMore && (
+				{errorMessage && (
+					<p role="alert" className="px-4 pb-4 text-sm text-destructive">
+						{errorMessage}
+					</p>
+				)}
+				{!errorMessage && !items.length && !hasMore && (
 					<p className="rounded-2xl border p-5 text-sm text-muted-foreground">{emptyMessage}</p>
 				)}
 				<ul

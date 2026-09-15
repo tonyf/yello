@@ -13,7 +13,6 @@ import {
 import {
 	type ReactNode,
 	type RefObject,
-	type PointerEvent as ReactPointerEvent,
 	type MouseEvent as ReactMouseEvent,
 	useCallback,
 	useEffect,
@@ -23,7 +22,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { EASE_IN_OUT, EASE_OUT, SPRING_PANEL, SPRING_SWAP } from "@/lib/ease";
-import { capturePointer, releasePointer, TOUCH_GESTURE_CONTENT_CLASS } from "@/lib/touch";
+import { TOUCH_GESTURE_CONTENT_CLASS } from "@/lib/touch";
 import { cn } from "@/lib/utils";
 
 export type PullToRefreshStatus = "idle" | "pulling" | "ready" | "refreshing";
@@ -36,6 +35,7 @@ export interface PullToRefreshProps {
 	scrollRef?: RefObject<HTMLElement | null>;
 	scrolling?: boolean;
 	refreshLabel?: string;
+	refreshActionVisible?: boolean;
 	/** Keeps the indicator active while an externally managed refresh runs. */
 	refreshing?: boolean;
 	disabled?: boolean;
@@ -58,14 +58,12 @@ type Gesture = {
 	active: boolean;
 	startX: number;
 	startY: number;
-	pointerId: number | null;
 };
 
 const EMPTY_GESTURE: Gesture = {
 	active: false,
 	startX: 0,
 	startY: 0,
-	pointerId: null,
 };
 
 const CHARACTER_LOOP = { duration: 0.9, ease: EASE_IN_OUT, repeat: Number.POSITIVE_INFINITY } as const;
@@ -274,16 +272,13 @@ function usePullGesture({
 	}, [onRefresh, restingDistance, rootRef, setStatus, settle]);
 
 	const cancelPull = useCallback(() => {
-		const pointerId = gestureRef.current.pointerId;
-
-		if (pointerId !== null && rootRef.current) releasePointer(rootRef.current, pointerId);
 		gestureRef.current = { ...EMPTY_GESTURE };
 
 		if (!refreshingRef.current) {
 			setStatus("idle");
 			settle(0);
 		}
-	}, [rootRef, setStatus, settle]);
+	}, [setStatus, settle]);
 
 	const finishPull = useCallback(() => {
 		const shouldRefresh =
@@ -317,55 +312,11 @@ function usePullGesture({
 
 	useTouchPull({ rootRef, gestureRef, suppressClick, disabledRef, refreshingRef, cancelPull, finishPull, updatePull });
 
+	useWheelPull({ rootRef, disabledRef, refreshingRef, cancelPull, finishPull, updatePull });
+
 	useEffect(() => {
 		return () => animationRef.current?.stop();
 	}, []);
-
-	const startPointerPull = (event: ReactPointerEvent<HTMLElement>) => {
-		// Everything but touch: a finger is driven by the native listeners above,
-		// which can `preventDefault` the page scroll a passive React handler
-		// cannot. A pen fires no touch events at all, so this is its only route.
-		if (
-			event.pointerType === "touch" ||
-			(event.target instanceof Element &&
-				!!event.target.closest("button, input, textarea, select, [contenteditable=true]")) ||
-			event.button !== 0 ||
-			event.currentTarget.scrollTop > 0 ||
-			disabled ||
-			isRefreshing
-		) {
-			return;
-		}
-
-		suppressClick.current = false;
-		gestureRef.current = {
-			active: true,
-			startX: event.clientX,
-			startY: event.clientY,
-			pointerId: event.pointerId,
-		};
-	};
-
-	const movePointerPull = (event: ReactPointerEvent<HTMLElement>) => {
-		const gesture = gestureRef.current;
-
-		if (!gesture.active || gesture.pointerId !== event.pointerId) return;
-
-		const deltaX = event.clientX - gesture.startX;
-		const deltaY = event.clientY - gesture.startY;
-
-		if (event.currentTarget.scrollTop > 0 || deltaY < 0 || Math.abs(deltaX) > Math.max(6, deltaY)) {
-			cancelPull();
-
-			return;
-		}
-
-		if (deltaY < 6) return;
-		capturePointer(event.currentTarget, event.pointerId);
-		suppressClick.current = true;
-		event.preventDefault();
-		updatePull(deltaY);
-	};
 
 	const blockDragClick = (event: ReactMouseEvent<HTMLElement>) => {
 		if (suppressClick.current) {
@@ -390,8 +341,6 @@ function usePullGesture({
 		runRefresh,
 		finishPull,
 		cancelPull,
-		startPointerPull,
-		movePointerPull,
 	};
 }
 
@@ -430,7 +379,6 @@ function useTouchPull({
 				active: true,
 				startX: touch.clientX,
 				startY: touch.clientY,
-				pointerId: null,
 			};
 		};
 
@@ -480,12 +428,75 @@ function useTouchPull({
 	}, [cancelPull, finishPull, rootRef, updatePull, gestureRef, suppressClick, disabledRef, refreshingRef]);
 }
 
+function useWheelPull({
+	rootRef,
+	disabledRef,
+	refreshingRef,
+	cancelPull,
+	finishPull,
+	updatePull,
+}: {
+	rootRef: RefObject<HTMLElement | null>;
+	disabledRef: RefObject<boolean>;
+	refreshingRef: RefObject<boolean>;
+	cancelPull: () => void;
+	finishPull: () => void;
+	updatePull: (distance: number) => void;
+}) {
+	useEffect(() => {
+		const root = rootRef.current;
+
+		if (!root) return;
+		let distance = 0;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const reset = () => {
+			clearTimeout(timer);
+			distance = 0;
+			cancelPull();
+		};
+
+		const wheel = (event: WheelEvent) => {
+			if (
+				disabledRef.current ||
+				refreshingRef.current ||
+				event.ctrlKey ||
+				root.scrollTop > 0 ||
+				event.deltaY >= 0 ||
+				Math.abs(event.deltaX) > Math.abs(event.deltaY)
+			) {
+				if (distance) reset();
+
+				return;
+			}
+
+			event.preventDefault();
+			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
+			distance += -event.deltaY * unit;
+			updatePull(distance);
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				distance = 0;
+				finishPull();
+			}, 180);
+		};
+
+		root.addEventListener("wheel", wheel, { passive: false });
+
+		return () => {
+			clearTimeout(timer);
+			root.removeEventListener("wheel", wheel);
+		};
+	}, [rootRef, disabledRef, refreshingRef, cancelPull, finishPull, updatePull]);
+}
+
 export function PullToRefresh(props: PullToRefreshProps) {
 	const {
 		children,
 		scrollRef,
 		scrolling,
 		refreshLabel = "Refresh content",
+		refreshActionVisible = false,
 		disabled = false,
 		pullingLabel = "Pull to refresh",
 		releaseLabel = "Release to refresh",
@@ -509,10 +520,6 @@ export function PullToRefresh(props: PullToRefreshProps) {
 		indicatorScale,
 		isRefreshing,
 		runRefresh,
-		finishPull,
-		cancelPull,
-		startPointerPull,
-		movePointerPull,
 	} = usePullGesture(props);
 
 	const label = status === "refreshing" ? refreshingLabel : status === "ready" ? releaseLabel : pullingLabel;
@@ -536,14 +543,6 @@ export function PullToRefresh(props: PullToRefreshProps) {
 			onDragStart={(event) => {
 				if (gestureRef.current.active) event.preventDefault();
 			}}
-			onPointerDown={startPointerPull}
-			onPointerMove={movePointerPull}
-			onPointerUp={(event) => {
-				if (gestureRef.current.pointerId === event.pointerId) finishPull();
-			}}
-			onPointerCancel={(event) => {
-				if (gestureRef.current.pointerId === event.pointerId) cancelPull();
-			}}
 			className={cn(
 				"relative w-full overflow-y-auto overscroll-contain bg-background",
 				// No `touch-none` here — this element is the scroller, and the pull
@@ -554,7 +553,7 @@ export function PullToRefresh(props: PullToRefreshProps) {
 				// only the pull itself suppresses selection, and only while it runs,
 				// so dragging the page down cannot highlight it on the way.
 				TOUCH_GESTURE_CONTENT_CLASS,
-				status === "pulling" || status === "ready" ? "cursor-grabbing select-none" : "cursor-grab",
+				(status === "pulling" || status === "ready") && "select-none",
 				(disabled || isRefreshing) && "cursor-default",
 				className,
 			)}
@@ -563,7 +562,7 @@ export function PullToRefresh(props: PullToRefreshProps) {
 				<Button
 					variant="secondary"
 					size="sm"
-					className="sr-only focus:not-sr-only"
+					className={refreshActionVisible ? "m-3" : "sr-only focus:not-sr-only"}
 					disabled={isRefreshing}
 					onClick={() => void runRefresh()}
 				>

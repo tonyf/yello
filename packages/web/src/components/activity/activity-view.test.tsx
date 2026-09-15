@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityData } from "@/lib/activity";
@@ -300,4 +300,16 @@ describe("reviewed Activity feed", () => {
 		expect(screen.getByText("Activity is unavailable")).toBeInTheDocument();
 		expect(screen.getByText("Partial activity")).toBeInTheDocument();
 	});
+});
+
+it("keeps the Live table and a working retry action when its initial read fails", async () => {
+	const retry = vi.fn().mockResolvedValue(undefined);
+	renderView({ view: "live", live: { data: undefined, isPending: false, isError: true, onRefresh: retry } });
+	const table = screen.getByRole("region", { name: "Live message stream" });
+	expect(within(table).getByText("Time")).toBeInTheDocument();
+	expect(within(table).getByText("From")).toBeInTheDocument();
+	expect(within(table).getByRole("alert")).toHaveTextContent("Live messages are unavailable.");
+	expect(screen.queryByText("Activity is unavailable")).not.toBeInTheDocument();
+	await act(async () => fireEvent.click(within(table).getByRole("button", { name: "Retry loading messages" })));
+	expect(retry).toHaveBeenCalledOnce();
 });

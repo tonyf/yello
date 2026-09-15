@@ -11,8 +11,13 @@ import { ScrollVirtualList, type ActivityListActions } from "./scroll-virtual-li
 export function LiveMessages({
 	entries,
 	onVisibleChatsChange,
+	isError,
 	...actions
-}: { entries: ActivityEntry[]; onVisibleChatsChange?: (ids: string[]) => void } & ActivityListActions) {
+}: {
+	entries: ActivityEntry[];
+	isError?: boolean;
+	onVisibleChatsChange?: (ids: string[]) => void;
+} & ActivityListActions) {
 	const visibleMessages = useCallback(
 		(items: ActivityEntry[]) => onVisibleChatsChange?.([...new Set(items.map((entry) => entry.source.id))]),
 		[onVisibleChatsChange],
@@ -28,7 +33,7 @@ export function LiveMessages({
 			aria-label="Live message stream"
 			className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
 		>
-			{messages.length || actions.hasMore || actions.onRefresh ? (
+			{isError || messages.length || actions.hasMore || actions.onRefresh ? (
 				<>
 					<div className="scrollbar-subtle shrink-0 overflow-y-auto [scrollbar-gutter:stable]">
 						<div
@@ -43,6 +48,13 @@ export function LiveMessages({
 					</div>
 					<ScrollVirtualList
 						{...actions}
+						errorMessage={
+							isError
+								? messages.length
+									? "Live messages could not be refreshed. Showing the latest available messages."
+									: "Live messages are unavailable."
+								: undefined
+						}
 						items={messages}
 						onVisibleItemsChange={visibleMessages}
 						label="Live messages"

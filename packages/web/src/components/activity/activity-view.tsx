@@ -59,11 +59,7 @@ export function ActivityView(props: ActivityViewProps) {
 										aria-hidden="true"
 										className={cn(
 											"size-1.5 shrink-0 rounded-full",
-											receiving
-												? "bg-chart-2 motion-safe:animate-pulse"
-												: shown.isError
-													? "bg-chart-1"
-													: "bg-muted-foreground",
+											liveIndicatorClass(receiving, shown.isError),
 										)}
 									/>
 									Live
@@ -71,7 +67,7 @@ export function ActivityView(props: ActivityViewProps) {
 							</TabsList>
 						</div>
 					</header>
-					{shown.isError && (
+					{view === "feed" && shown.isError && (
 						<Alert variant="destructive" className="shrink-0">
 							<CircleAlertIcon />
 							<AlertTitle>Activity is unavailable</AlertTitle>
@@ -131,8 +127,9 @@ export function ActivityView(props: ActivityViewProps) {
 							className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0"
 						>
 							{live.isPending && !live.data && <ActivityLoading />}
-							{live.data && (
+							{(live.data || live.isError) && (
 								<LiveMessages
+									isError={live.isError}
 									entries={liveEntries}
 									onVisibleChatsChange={props.onLiveVisibleChatsChange}
 									hasMore={live.hasMore}
@@ -167,7 +164,13 @@ function combineLiveEntries(data: ActivityData | undefined, updates: ActivityEnt
 }
 
 function describeLiveStatus(failed: boolean, receiving: boolean) {
-	if (failed) return "Live updates interrupted; retrying";
+	if (failed) return "Live updates interrupted";
 
 	return receiving ? "Streaming visible active chats" : "Waiting for active chats";
+}
+
+function liveIndicatorClass(receiving: boolean, failed: boolean) {
+	if (receiving) return "bg-chart-2 motion-safe:animate-pulse";
+
+	return failed ? "bg-chart-1" : "bg-muted-foreground";
 }

@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const storage = vi.hoisted(() => ({ records: new Map<string, ReadRecord[]>(), read: vi.fn() }));
+const storage = vi.hoisted(() => ({ records: new Map<string, ReadRecord[]>(), read: vi.fn(), readSession: vi.fn() }));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
@@ -24,6 +24,7 @@ vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 vi.mock("@server/infra/s2", () => ({
 	getS2Basin: () => ({
 		stream: (name: string) => ({
+			readSession: (input: unknown, options: unknown) => storage.readSession(name, input, options),
 			checkTail: async () => ({ tail: { seqNum: (storage.records.get(name) ?? []).length } }),
 			read: (
 				input: { start: { from: { seqNum?: number; timestamp?: number } }; stop: { limits: { count: number } } },
@@ -59,7 +60,7 @@ let layout: DirectionalLayout;
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
-function request(query = "", identity: "human" | "agent" | "anonymous" = "human", userId = alice) {
+function request(query = "", identity: "human" | "agent" | "anonymous" = "human", userId = alice, init?: RequestInit) {
 	return new Hono<{ Variables: AuthType }>()
 		.use("*", async (ctx, next) => {
 			ctx.set("user", identity === "anonymous" ? null : { id: userId, name: "Owner", email: "owner@example.test" });
@@ -68,7 +69,7 @@ function request(query = "", identity: "human" | "agent" | "anonymous" = "human"
 			await next();
 		})
 		.route("/activity", activity)
-		.request(`/activity${query ? `?${query}` : ""}`);
+		.request(`/activity${query.startsWith("/") ? query : query ? `?${query}` : ""}`, init);
 }
 
 async function snapshot(query = "", userId = alice) {
@@ -138,6 +139,7 @@ afterAll(() => client.close());
 
 beforeEach(async () => {
 	storage.records.clear();
+	storage.readSession.mockReset();
 	storage.read.mockReset().mockImplementation(async (name, input, options) => {
 		options?.signal?.throwIfAborted();
 
@@ -388,4 +390,70 @@ it("uses one chronological cursor for board posts and sharing outcomes with tied
 
 	expect(page.nextCursor).toBeNull();
 	expect(ids.sort()).toEqual([...postIds, ...requestIds].sort());
+});
+
+function chatBatch(path: string, body: unknown, userId = alice) {
+	return request(path, "human", userId, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+it("reads only requested authorized chat previews, with latest content and a gap-free resume cursor", async () => {
+	append(layout.directions[0], "First", minutesAgo(2));
+	append(layout.directions[1], "Latest", minutesAgo(1));
+	await post("Board should not be fetched");
+	const response = await chatBatch("/chats", { chatIds: [chatId, hiddenChat, chatId] });
+	expect(response.status).toBe(200);
+	const body = await response.json();
+	expect(body.data).toHaveLength(1);
+	expect(body.data[0].entry.preview).toBe("Latest");
+	expect(body.data[0].entry.from.ownerHandle).toBe("owner1");
+	expect(body.data[0].available).toBe(true);
+	expect(body.data[0].cursor).toBeTruthy();
+	expect((await chatBatch("/chats", { chatIds: Array(101).fill(chatId) })).status).toBe(400);
+});
+
+it("keeps chat history independent of swarm posts and sharing requests", async () => {
+	append();
+	await post("Board stays in Feed");
+	const response = await request("/chats/history");
+	expect(response.status).toBe(200);
+	const body = ActivityResponse.parse(await response.json());
+	expect(body.entries).toHaveLength(1);
+	expect(body.entries[0].kind).toBe("message");
+	expect(body.authorizedSources).toEqual([{ id: chatId, kind: "chat" }]);
+	expect(body.attention.requests).toEqual([]);
+});
+
+it("multiplexes both S2 directions and resumes after the snapshot without replaying it", async () => {
+	append(layout.directions[0], "Before snapshot");
+	const snapshot = await (await chatBatch("/chats", { chatIds: [chatId] })).json();
+	append(layout.directions[1], "After snapshot");
+	storage.readSession.mockImplementation(async (name, input) => {
+		const records = (storage.records.get(name) ?? []).slice(input.start.from.seqNum);
+
+		return (async function* () {
+			yield* records;
+		})();
+	});
+	const response = await chatBatch("/chats/stream", { chats: [{ chatId, cursor: snapshot.data[0].cursor }] });
+	expect(response.status).toBe(200);
+	const text = await response.text();
+	expect(text).toContain("event: ready");
+	expect(text).toContain("After snapshot");
+	expect(text).not.toContain("Before snapshot");
+	expect(storage.readSession).toHaveBeenCalledTimes(2);
+
+	for (const call of storage.readSession.mock.calls) expect(call[2].signal.aborted).toBe(true);
+});
+
+it("rejects unauthorized subscriptions before opening S2 sessions", async () => {
+	append();
+	const snapshot = await (await chatBatch("/chats", { chatIds: [chatId] })).json();
+	expect(
+		(await chatBatch("/chats/stream", { chats: [{ chatId, cursor: snapshot.data[0].cursor }] }, outsider)).status,
+	).toBe(403);
+	expect(storage.readSession).not.toHaveBeenCalled();
 });

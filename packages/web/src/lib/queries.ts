@@ -696,6 +696,7 @@ export function useConnectionRequests(
 	direction: "incoming" | "outgoing" = "incoming",
 	viewerId?: string,
 	scope: "active" | "all" = "all",
+	automaticRefresh = true,
 ) {
 	return useQuery<ConnectionRequest[]>({
 		queryKey: queryKeys.connectionRequests.list(direction, viewerId, scope),
@@ -715,6 +716,9 @@ export function useConnectionRequests(
 			}
 		},
 		enabled: !!viewerId,
+		refetchOnWindowFocus: automaticRefresh,
+		refetchOnReconnect: automaticRefresh,
+		staleTime: automaticRefresh ? 0 : Infinity,
 	});
 }
 

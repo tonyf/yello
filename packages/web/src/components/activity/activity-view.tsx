@@ -4,7 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { partialActivity, type ActivityData } from "@/lib/activity";
+import { partialActivity, type ActivityData, type ActivityEntry } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 import type { FriendRequest } from "./friend-request";
 import { LiveMessages } from "./live-messages";
@@ -13,6 +13,13 @@ import { UnifiedFeed } from "./unified-feed";
 
 export type ActivityViewProps = {
 	data: ActivityData | undefined;
+	view?: string;
+	onViewChange?: (view: string) => void;
+	chatUpdates?: ActivityEntry[];
+	deniedChatIds?: string[];
+	onFeedVisibleChatsChange?: (ids: string[]) => void;
+	onLiveVisibleChatsChange?: (ids: string[]) => void;
+	live?: { data: ActivityData | undefined; isPending: boolean; isError: boolean } & ActivityListActions;
 	isPending: boolean;
 	isError: boolean;
 	activeChatIds?: string[];
@@ -23,14 +30,16 @@ export type ActivityViewProps = {
 
 export function ActivityView(props: ActivityViewProps) {
 	const { data } = props;
-	const [view, setView] = useState("feed");
-	const receiving = !!props.liveConnected && !props.isError;
+	const [localView, setLocalView] = useState("feed");
+	const view = props.view ?? localView;
+	const setView = props.onViewChange ?? setLocalView;
+	const live = props.live ?? props;
 
-	const liveStatus = props.isError
-		? "Live updates interrupted; retrying"
-		: receiving
-			? "Connected to chat updates; boards refresh periodically"
-			: "Connecting to live updates";
+	const shown = view === "live" ? live : props;
+	const liveEntries = combineLiveEntries(live.data, props.chatUpdates, props.deniedChatIds);
+	const receiving = !!props.liveConnected && !shown.isError;
+
+	const liveStatus = describeLiveStatus(shown.isError, receiving);
 
 	return (
 		<TooltipProvider>
@@ -52,7 +61,7 @@ export function ActivityView(props: ActivityViewProps) {
 											"size-1.5 shrink-0 rounded-full",
 											receiving
 												? "bg-chart-2 motion-safe:animate-pulse"
-												: props.isError
+												: shown.isError
 													? "bg-chart-1"
 													: "bg-muted-foreground",
 										)}
@@ -62,14 +71,14 @@ export function ActivityView(props: ActivityViewProps) {
 							</TabsList>
 						</div>
 					</header>
-					{props.isError && (
+					{shown.isError && (
 						<Alert variant="destructive" className="shrink-0">
 							<CircleAlertIcon />
 							<AlertTitle>Activity is unavailable</AlertTitle>
 							<AlertDescription>
-								{data
-									? "Showing the latest available activity. Updates will retry automatically."
-									: "Updates will retry automatically."}
+								{shown.data
+									? "Showing the latest available activity. Pull to refresh to retry."
+									: "Pull to refresh to retry."}
 							</AlertDescription>
 						</Alert>
 					)}
@@ -98,6 +107,9 @@ export function ActivityView(props: ActivityViewProps) {
 							{data && (
 								<UnifiedFeed
 									entries={data.entries}
+									chatUpdates={props.chatUpdates}
+									deniedChatIds={props.deniedChatIds}
+									onVisibleChatsChange={props.onFeedVisibleChatsChange}
 									roots={data.threadRoots}
 									requests={data.attention.requests}
 									activeChatIds={props.activeChatIds}
@@ -118,15 +130,16 @@ export function ActivityView(props: ActivityViewProps) {
 							forceMount
 							className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0"
 						>
-							{props.isPending && !data && <ActivityLoading />}
-							{data && (
+							{live.isPending && !live.data && <ActivityLoading />}
+							{live.data && (
 								<LiveMessages
-									entries={data.entries}
-									hasMore={props.hasMore}
-									loadingMore={props.loadingMore}
-									olderError={props.olderError}
-									onLoadMore={props.onLoadMore}
-									onRefresh={props.onRefresh}
+									entries={liveEntries}
+									onVisibleChatsChange={props.onLiveVisibleChatsChange}
+									hasMore={live.hasMore}
+									loadingMore={live.loadingMore}
+									olderError={live.olderError}
+									onLoadMore={live.onLoadMore}
+									onRefresh={live.onRefresh}
 								/>
 							)}
 						</TabsContent>
@@ -145,4 +158,16 @@ function ActivityLoading() {
 			<Skeleton className="h-32" />
 		</div>
 	);
+}
+
+function combineLiveEntries(data: ActivityData | undefined, updates: ActivityEntry[] = [], denied: string[] = []) {
+	return [...new Map([...(data?.entries ?? []), ...updates].map((entry) => [entry.id, entry])).values()].filter(
+		(entry) => !denied.includes(entry.source.id),
+	);
+}
+
+function describeLiveStatus(failed: boolean, receiving: boolean) {
+	if (failed) return "Live updates interrupted; retrying";
+
+	return receiving ? "Streaming visible active chats" : "Waiting for active chats";
 }

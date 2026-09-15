@@ -25,6 +25,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 	olderError,
 	onLoadMore,
 	onRefresh,
+	onVisibleItemsChange,
 	hideScrollbar = false,
 	emptyMessage = "No activity yet.",
 }: {
@@ -36,6 +37,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 	scrollRef?: RefObject<HTMLElement | null>;
 	hideScrollbar?: boolean;
 	emptyMessage?: string;
+	onVisibleItemsChange?: (items: T[]) => void;
 } & ActivityListActions) {
 	"use no memo";
 	const localScrollElement = useRef<HTMLElement>(null);
@@ -68,7 +70,20 @@ export function ScrollVirtualList<T extends { id: string }>({
 		},
 	});
 
-	/* oxlint-disable jsx-a11y/no-noninteractive-tabindex -- A named scroll region needs keyboard focus for native arrow/Page Up/Page Down scrolling. */
+	const visibleRows = virtualizer
+		.getVirtualItems()
+		.filter(
+			(row) =>
+				row.end > (virtualizer.scrollOffset ?? 0) &&
+				row.start < (virtualizer.scrollOffset ?? 0) + (virtualizer.scrollRect?.height ?? 0),
+		);
+
+	const visibleKey = JSON.stringify(visibleRows.map((row) => items[row.index].id));
+	useEffect(() => {
+		const ids = new Set<string>(JSON.parse(visibleKey));
+		onVisibleItemsChange?.(items.filter((item) => ids.has(item.id)));
+	}, [visibleKey, items, onVisibleItemsChange]);
+
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			<PullToRefresh
@@ -129,7 +144,6 @@ export function ScrollVirtualList<T extends { id: string }>({
 		</div>
 	);
 }
-/* oxlint-enable jsx-a11y/no-noninteractive-tabindex */
 
 function useLoadOlder(
 	scrollElement: RefObject<HTMLElement | null>,

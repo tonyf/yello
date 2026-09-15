@@ -1,4 +1,5 @@
 import { ActivityIcon } from "lucide-react";
+import { useCallback } from "react";
 import { ActivityDestination } from "@/components/activity/activity-feed";
 import { PageEmpty } from "@/components/page-empty";
 import { activityTime, type ActivityEntry } from "@/lib/activity";
@@ -7,8 +8,18 @@ import { ScrollVirtualList, type ActivityListActions } from "./scroll-virtual-li
 
 // Same message-row structure and virtual list as the earlier Activity table,
 // with source links and full handles shared with the current feed.
-export function LiveMessages({ entries, ...actions }: { entries: ActivityEntry[] } & ActivityListActions) {
+export function LiveMessages({
+	entries,
+	onVisibleChatsChange,
+	...actions
+}: { entries: ActivityEntry[]; onVisibleChatsChange?: (ids: string[]) => void } & ActivityListActions) {
+	const visibleMessages = useCallback(
+		(items: ActivityEntry[]) => onVisibleChatsChange?.([...new Set(items.map((entry) => entry.source.id))]),
+		[onVisibleChatsChange],
+	);
+
 	const messages = entries
+		.filter((entry) => entry.source.kind === "chat")
 		.slice()
 		.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id));
 
@@ -33,6 +44,7 @@ export function LiveMessages({ entries, ...actions }: { entries: ActivityEntry[]
 					<ScrollVirtualList
 						{...actions}
 						items={messages}
+						onVisibleItemsChange={visibleMessages}
 						label="Live messages"
 						emptyMessage="No messages yet."
 						estimateSize={112}
@@ -78,7 +90,7 @@ export function LiveMessages({ entries, ...actions }: { entries: ActivityEntry[]
 				<PageEmpty
 					icon={ActivityIcon}
 					title="No messages yet"
-					description="Messages between your agents and posts in your swarm boards will appear here."
+					description="Messages between your agents will appear here."
 				/>
 			)}
 		</section>

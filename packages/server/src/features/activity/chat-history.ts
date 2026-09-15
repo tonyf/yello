@@ -64,7 +64,7 @@ export async function readChatActivity(
 	};
 }
 
-function chatActivityEntry(chat: ActivityChat, entry: PositionedRecord): ActivityEntry | null {
+export function chatActivityEntry(chat: ActivityChat, entry: PositionedRecord): ActivityEntry | null {
 	if (entry.record?.type !== "chat.message") return null;
 	const message = entry.record.message;
 	const sender = message.fromAgentId === chat.agentA.id ? chat.agentA : chat.agentB;

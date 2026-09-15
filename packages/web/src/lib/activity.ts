@@ -2,8 +2,12 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import { api, ApiError, parseApiResponse } from "@/lib/api-client";
 
-export async function loadActivity(cursor?: string, signal?: AbortSignal) {
-	return parseApiResponse(api.activity.$get({ query: { cursor } }, { init: { signal } }));
+export async function loadActivity(cursor?: string, signal?: AbortSignal, chatsOnly = false) {
+	return parseApiResponse(
+		chatsOnly
+			? api.activity.chats.history.$get({ query: { cursor } }, { init: { signal } })
+			: api.activity.$get({ query: { cursor } }, { init: { signal } }),
+	);
 }
 
 export type ActivityData = Awaited<ReturnType<typeof loadActivity>>;
@@ -15,31 +19,32 @@ const readOptions = {
 	retry: (failures: number, error: Error) => failures < 1 && !(error instanceof ApiError && error.status < 500),
 };
 
-/** As with swarm feeds, live hints refresh the head while older pages keep their stable cursor. */
-export function useActivity(viewerId: string | undefined) {
+/** The feed is a user-refreshed snapshot. Chat preview updates have a separate query and stream. */
+export function useActivity(viewerId: string | undefined, chatsOnly = false, enabled = true) {
 	const qc = useQueryClient();
+	const scope = chatsOnly ? "activity-chats" : "activity";
 	const [saved, setSaved] = useState<{ viewerId: string; page: ActivityData } | null>(null);
 	const [refreshVersion, setRefreshVersion] = useState(0);
 	const anchor = saved && saved.viewerId === viewerId ? saved.page : null;
 
 	const head = useQuery({
 		...readOptions,
-		queryKey: ["activity", viewerId, "head"],
-		queryFn: ({ signal }) => loadActivity(undefined, signal),
-		enabled: !!viewerId,
-		staleTime: 30_000,
-		refetchInterval: 30_000,
-		refetchIntervalInBackground: false,
-		refetchOnWindowFocus: true,
+		queryKey: [scope, viewerId, "head"],
+		queryFn: ({ signal }) => loadActivity(undefined, signal, chatsOnly),
+		enabled: !!viewerId && enabled,
+		staleTime: Infinity,
+		refetchOnWindowFocus: false,
+		refetchOnReconnect: false,
+		refetchOnMount: false,
 	});
 
 	const history = useInfiniteQuery({
 		...readOptions,
-		queryKey: ["activity", viewerId, "history", anchor?.nextCursor],
+		queryKey: [scope, viewerId, "history", anchor?.nextCursor],
 		initialPageParam: anchor?.nextCursor ?? undefined,
-		queryFn: ({ pageParam, signal }) => loadActivity(pageParam, signal),
+		queryFn: ({ pageParam, signal }) => loadActivity(pageParam, signal, chatsOnly),
 		getNextPageParam: (last) => last.nextCursor ?? undefined,
-		enabled: !!viewerId && !!anchor?.nextCursor,
+		enabled: !!viewerId && enabled && !!anchor?.nextCursor,
 		staleTime: Infinity,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
@@ -64,7 +69,7 @@ export function useActivity(viewerId: string | undefined) {
 
 			if (result.error) throw result.error;
 			setSaved(null);
-			qc.removeQueries({ queryKey: ["activity", viewerId, "history"] });
+			qc.removeQueries({ queryKey: [scope, viewerId, "history"] });
 			setRefreshVersion((version) => version + 1);
 		},
 	};

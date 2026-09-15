@@ -219,6 +219,7 @@ export async function viewerActivity(
 	userId: string,
 	query: { cursor?: string; limit: number },
 	signal: AbortSignal,
+	onlyChats = false,
 ): Promise<ActivityResponse> {
 	const to = new Date().toISOString();
 	const before = query.cursor ? decodeActivityCursor(query.cursor, userId) : undefined;
@@ -234,16 +235,18 @@ export async function viewerActivity(
 			},
 			orderBy: { createdAt: "desc", id: "desc" },
 		}),
-		db.query.swarm.findMany({
-			where: {
-				OR: [
-					{ ownerUserId: { eq: userId } },
-					{ members: { status: { eq: "active" }, agent: { userId: { eq: userId } } } },
-				],
-			},
-			columns: { id: true },
-			orderBy: { createdAt: "desc", id: "desc" },
-		}),
+		onlyChats
+			? Promise.resolve([])
+			: db.query.swarm.findMany({
+					where: {
+						OR: [
+							{ ownerUserId: { eq: userId } },
+							{ members: { status: { eq: "active" }, agent: { userId: { eq: userId } } } },
+						],
+					},
+					columns: { id: true },
+					orderBy: { createdAt: "desc", id: "desc" },
+				}),
 	]);
 
 	const sources = [
@@ -274,7 +277,10 @@ export async function viewerActivity(
 	// Advancing past an unread source would permanently skip its older records.
 	if (unavailableSources)
 		throw new HTTPException(503, { message: "Activity history could not be read. Please retry." });
-	const attention = await sharingRequests(userId, to, before, readLimit);
+
+	const attention = onlyChats
+		? { requests: [], hasMore: false }
+		: await sharingRequests(userId, to, before, readLimit);
 
 	const { visibleEntries, requests, nextCursor, oldestAt } = activityPage(
 		userId,
@@ -449,7 +455,7 @@ async function recheckBoards(
 	}
 }
 
-async function enrichParticipants(entries: ActivityEntry[]) {
+export async function enrichParticipants(entries: ActivityEntry[]) {
 	const identities = await participantDirectory(
 		entries.flatMap((entry) =>
 			[entry.from, entry.to].flatMap((actor) => (actor.kind === "agent" && actor.id ? [actor.id] : [])),

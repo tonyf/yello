@@ -64,3 +64,23 @@ export const ActivityResponse = z.object({
 export type ActivityEntry = z.infer<typeof ActivityEntry>;
 
 export type ActivityResponse = z.infer<typeof ActivityResponse>;
+
+export const ActivityChatBatch = z.object({ chatIds: z.array(z.uuid()).min(1).max(100) });
+
+export const ActivityChatSnapshot = z.object({
+	data: z.array(
+		z.object({
+			chatId: z.uuid(),
+			available: z.boolean(),
+			entry: ActivityEntry.nullable(),
+			cursor: z.string().nullable(),
+		}),
+	),
+});
+
+export const ActivityChatSubscription = z.object({
+	chats: z
+		.array(z.object({ chatId: z.uuid(), cursor: z.string().max(4096) }))
+		.min(1)
+		.max(100),
+});

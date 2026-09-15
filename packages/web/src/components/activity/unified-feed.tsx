@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import { ArrowUpIcon, MessageCircleIcon, UsersRoundIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityAvatar } from "@/components/activity/activity-feed";
 import { Button } from "@/components/ui/button";
 import { type ActivityEntry } from "@/lib/activity";
@@ -99,8 +99,8 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 							Active now
 						</span>
 					) : (
-						<time dateTime={card.at} className="block font-mono text-[10px] text-muted-foreground">
-							{ago(card.at)}
+						<time dateTime={latest.occurredAt} className="block font-mono text-[10px] text-muted-foreground">
+							{ago(latest.occurredAt)}
 						</time>
 					)}
 				</div>
@@ -131,6 +131,9 @@ export function UnifiedFeed({
 	olderError,
 	onRefresh,
 	refreshVersion = 0,
+	chatUpdates = [],
+	deniedChatIds = [],
+	onVisibleChatsChange,
 }: {
 	entries: ActivityEntry[];
 	requests: SharingRequest[];
@@ -138,8 +141,25 @@ export function UnifiedFeed({
 	activeChatIds?: string[];
 	friends: FriendRequest[];
 	refreshVersion?: number;
+	chatUpdates?: ActivityEntry[];
+	deniedChatIds?: string[];
+	onVisibleChatsChange?: (ids: string[]) => void;
 } & ActivityListActions) {
-	const latestCards = feedCards(entries, requests, friends, roots);
+	const latestCards = feedCards(
+		entries.filter((entry) => !deniedChatIds.includes(entry.source.id)),
+		requests,
+		friends,
+		roots,
+	);
+
+	const previews = new Map(chatUpdates.map((entry) => [entry.source.id, entry]));
+
+	const visibleCards = useCallback(
+		(cards: Card[]) =>
+			onVisibleChatsChange?.(cards.flatMap((card) => (card.kind === "chat" ? [card.source.id] : []))),
+		[onVisibleChatsChange],
+	);
+
 	const [published, setPublished] = useState(() => latestCards.map(({ id, at }) => ({ id, at })));
 	const [publishedVersion, setPublishedVersion] = useState(refreshVersion);
 	const refreshed = refreshVersion !== publishedVersion;
@@ -153,16 +173,10 @@ export function UnifiedFeed({
 	const cards = extended.flatMap(({ id }) => {
 		const card = byId.get(id);
 
-		return card ? [card] : [];
+		return previewCard(card, previews);
 	});
 
-	const positions = new Map(extended.map((item, index) => [item.id, { at: item.at, index }]));
-
-	const pending = latestCards.filter((card) => {
-		const position = positions.get(card.id);
-
-		return !position || (position.index > 0 && card.at > position.at);
-	});
+	const pending = unpublishedCards(latestCards, extended);
 
 	const scrollArea = useRef<HTMLElement | null>(null);
 
@@ -189,6 +203,7 @@ export function UnifiedFeed({
 			{cards.length || hasMore || onRefresh ? (
 				<ScrollVirtualList
 					items={cards}
+					onVisibleItemsChange={visibleCards}
 					label="Activity feed"
 					hideScrollbar
 					gap={12}
@@ -223,4 +238,23 @@ export function UnifiedFeed({
 			)}
 		</div>
 	);
+}
+
+function previewCard(card: Card | undefined, previews: Map<string, ActivityEntry>): Card[] {
+	if (!card) return [];
+
+	if (card.kind !== "chat") return [card];
+	const preview = previews.get(card.source.id);
+
+	return preview && preview.occurredAt >= card.latest.occurredAt ? [{ ...card, latest: preview }] : [card];
+}
+
+function unpublishedCards(latestCards: Card[], extended: { id: string; at: string }[]) {
+	const positions = new Map(extended.map((item, index) => [item.id, { at: item.at, index }]));
+
+	return latestCards.filter((card) => {
+		const position = positions.get(card.id);
+
+		return !position || (position.index > 0 && card.at > position.at);
+	});
 }

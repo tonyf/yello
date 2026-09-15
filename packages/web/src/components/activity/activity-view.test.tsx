@@ -199,16 +199,16 @@ describe("reviewed Activity feed", () => {
 	it("switches to the per-message stream and reports the real connection state", async () => {
 		const user = userEvent.setup();
 		const view = renderView();
-		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Connecting to live updates");
+		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Waiting for active chats");
 		await user.click(screen.getByRole("tab", { name: "Live" }));
 		expect(screen.queryByRole("list", { name: "Activity feed" })).not.toBeInTheDocument();
-		expect(within(screen.getByRole("list", { name: "Live messages" })).getAllByRole("link")).toHaveLength(2);
+		expect(within(screen.getByRole("list", { name: "Live messages" })).getAllByRole("link")).toHaveLength(1);
+		expect(
+			within(screen.getByRole("list", { name: "Live messages" })).queryByText("Shared milestone"),
+		).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 		view.rerender(<ActivityView {...view.props} liveConnected />);
-		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute(
-			"title",
-			"Connected to chat updates; boards refresh periodically",
-		);
+		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Streaming visible active chats");
 	});
 	it("keeps pending values masked and shows a confirmed approval without claiming delivery", async () => {
 		const user = userEvent.setup();

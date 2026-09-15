@@ -11,7 +11,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it("polls while visible, pauses while hidden, refreshes on return, and stops on leaving the page", async () => {
+it("keeps the feed snapshot unchanged through timers and visibility changes until explicit refresh", async () => {
 	vi.useFakeTimers();
 	const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 
@@ -39,24 +39,28 @@ it("polls while visible, pauses while hidden, refreshes on return, and stops on 
 	await advance(1);
 	expect(fetch).toHaveBeenCalledTimes(1);
 	await advance(30_000);
-	expect(fetch).toHaveBeenCalledTimes(2);
+	expect(fetch).toHaveBeenCalledTimes(1);
 
 	act(() => {
 		visibility.mockReturnValue("hidden");
 		document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
 	});
 	await advance(90_000);
-	expect(fetch).toHaveBeenCalledTimes(2);
+	expect(fetch).toHaveBeenCalledTimes(1);
 
 	act(() => {
 		visibility.mockReturnValue("visible");
 		document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
 	});
 	await advance(1);
-	expect(fetch).toHaveBeenCalledTimes(3);
+	expect(fetch).toHaveBeenCalledTimes(1);
 
+	await act(async () => {
+		await hook.result.current.refresh();
+	});
+	expect(fetch).toHaveBeenCalledTimes(2);
 	hook.unmount();
 	await advance(60_000);
-	expect(fetch).toHaveBeenCalledTimes(3);
+	expect(fetch).toHaveBeenCalledTimes(2);
 	client.clear();
 });

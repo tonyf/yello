@@ -9,11 +9,13 @@ export function useConnections({
 	query,
 	activeOrganizationId,
 	pageSize = 24,
+	automaticRefresh = true,
 }: {
 	viewerId: string | null;
 	query: string;
 	activeOrganizationId?: string | null;
 	pageSize?: number;
+	automaticRefresh?: boolean;
 }) {
 	const normalizedQuery = query.trim().toLowerCase();
 
@@ -50,6 +52,9 @@ export function useConnections({
 				: undefined;
 		},
 		enabled: !!viewerId,
+		refetchOnWindowFocus: automaticRefresh,
+		refetchOnReconnect: automaticRefresh,
+		staleTime: automaticRefresh ? 0 : Infinity,
 	});
 }
 

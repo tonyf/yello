@@ -1,14 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useCallback, useState } from "react";
 import { ActivityView } from "@/components/activity/activity-view";
 import { connectionCards } from "@/components/activity/friend-request";
 import { useActivity } from "@/lib/activity";
-import { useActivityEvents } from "@/lib/activity-events";
+import { useActivityChatUpdates } from "@/lib/activity-chat-updates";
 import { ApiError } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { useConnections } from "@/lib/discovery-queries";
-import { useConnectionRequests, invalidateRelationshipQueries } from "@/lib/queries";
+import { useConnectionRequests } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/activity")({
 	validateSearch: () => ({}),
@@ -19,11 +19,22 @@ export const Route = createFileRoute("/dashboard/activity")({
 });
 
 function ActivityPage() {
+	const qc = useQueryClient();
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id;
+	const { view, setView, visibleChatIds, setVisibleChatIds, feedVisible, liveVisible } = useFeedVisibility();
+
 	const query = useActivity(viewerId);
+	const live = useActivity(viewerId, true, view === "live");
 	const accessLost = query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
-	const liveConnected = useActivityEvents(accessLost ? undefined : viewerId);
+
+	const updates = useActivityChatUpdates(
+		accessLost ? undefined : viewerId,
+		visibleChatIds,
+		!accessLost,
+		query.refreshVersion + live.refreshVersion,
+	);
+
 	const contacts = useActivityContacts(viewerId, session?.session.activeOrganizationId);
 	const queries = [query, contacts];
 	const isPending = queries.some((query) => query.isPending);
@@ -33,8 +44,32 @@ function ActivityPage() {
 		<ActivityView
 			key={viewerId ?? "signed-out"}
 			friends={contacts.friends}
-			liveConnected={liveConnected}
-			activeChatIds={liveConnected ? recentChats(query.data) : []}
+			view={view}
+			onViewChange={(next) => {
+				setVisibleChatIds([]);
+				setView(next);
+			}}
+			liveConnected={updates.connected}
+			activeChatIds={updates.activeChatIds}
+			chatUpdates={updates.entries}
+			deniedChatIds={updates.denied}
+			onFeedVisibleChatsChange={feedVisible}
+			onLiveVisibleChatsChange={liveVisible}
+			live={{
+				data: live.data,
+				isPending: live.isPending,
+				isError: live.isError,
+				hasMore: live.hasMore,
+				loadingMore: live.loadingMore,
+				olderError: !!live.olderError,
+				onLoadMore: live.loadOlder,
+				onRefresh: async () => {
+					await Promise.all([
+						live.refresh(),
+						qc.invalidateQueries({ queryKey: ["activity-chat-previews", viewerId] }),
+					]);
+				},
+			}}
 			hasMore={query.hasMore || contacts.hasNextPage}
 			loadingMore={query.loadingMore || contacts.loadingMore}
 			olderError={!!query.olderError || contacts.olderError}
@@ -43,7 +78,11 @@ function ActivityPage() {
 				contacts.loadMore();
 			}}
 			onRefresh={async () => {
-				await Promise.all([query.refresh(), contacts.refresh()]);
+				await Promise.all([
+					query.refresh(),
+					contacts.refresh(),
+					qc.invalidateQueries({ queryKey: ["activity-chat-previews", viewerId] }),
+				]);
 			}}
 			refreshVersion={query.refreshVersion}
 			data={accessLost || isPending ? undefined : query.data}
@@ -53,41 +92,16 @@ function ActivityPage() {
 	);
 }
 
-function recentChats(data: ReturnType<typeof useActivity>["data"]) {
-	if (!data) return [];
-	const cutoff = Date.parse(data.to) - 60_000;
-
-	return [
-		...new Set(
-			data.entries.flatMap((entry) =>
-				entry.source.kind === "chat" && Date.parse(entry.occurredAt) >= cutoff ? [entry.source.id] : [],
-			),
-		),
-	];
-}
-
 function useActivityContacts(viewerId: string | undefined, activeOrganizationId: string | null | undefined) {
-	const qc = useQueryClient();
-
 	const connections = useConnections({
 		viewerId: viewerId ?? null,
 		query: "",
 		activeOrganizationId,
+		automaticRefresh: false,
 	});
 
-	const incoming = useConnectionRequests("incoming", viewerId);
-	const outgoing = useConnectionRequests("outgoing", viewerId);
-	useEffect(() => {
-		if (!viewerId) return;
-
-		const refresh = () => {
-			if (document.visibilityState !== "hidden") invalidateRelationshipQueries(qc);
-		};
-
-		const timer = setInterval(refresh, 30_000);
-
-		return () => clearInterval(timer);
-	}, [viewerId, qc]);
+	const incoming = useConnectionRequests("incoming", viewerId, "all", false);
+	const outgoing = useConnectionRequests("outgoing", viewerId, "all", false);
 
 	const friends = connectionCards(
 		connections.isError ? [] : (connections.data?.pages.flatMap((page) => page.data) ?? []),
@@ -110,4 +124,31 @@ function useActivityContacts(viewerId: string | undefined, activeOrganizationId:
 			if (connections.hasNextPage && !connections.isFetchingNextPage) void connections.fetchNextPage();
 		},
 	};
+}
+
+function useFeedVisibility() {
+	const [view, setView] = useState("feed");
+	const [visibleChatIds, setVisibleChatIds] = useState<string[]>([]);
+
+	const updateVisible = useCallback(
+		(ids: string[]) =>
+			setVisibleChatIds((previous) => (JSON.stringify(previous) === JSON.stringify(ids) ? previous : ids)),
+		[],
+	);
+
+	const feedVisible = useCallback(
+		(ids: string[]) => {
+			if (view === "feed") updateVisible(ids);
+		},
+		[view, updateVisible],
+	);
+
+	const liveVisible = useCallback(
+		(ids: string[]) => {
+			if (view === "live") updateVisible(ids);
+		},
+		[view, updateVisible],
+	);
+
+	return { view, setView, visibleChatIds, setVisibleChatIds, feedVisible, liveVisible };
 }

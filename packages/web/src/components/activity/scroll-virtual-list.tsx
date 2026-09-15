@@ -1,9 +1,8 @@
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDownIcon, RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { PullToRefresh } from "@/components/motion/pull-to-refresh";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { usePullToRefresh } from "./use-pull-to-refresh";
 
 export type ActivityListActions = {
 	hasMore?: boolean;
@@ -41,7 +40,6 @@ export function ScrollVirtualList<T extends { id: string }>({
 	"use no memo";
 	const localScrollElement = useRef<HTMLElement>(null);
 	const scrollElement = scrollRef ?? localScrollElement;
-	const pull = usePullToRefresh(scrollElement, onRefresh);
 	const sentinel = useRef<HTMLDivElement>(null);
 	useLoadOlder(scrollElement, sentinel, items.length, { hasMore, loadingMore, olderError, onLoadMore });
 	const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -73,12 +71,13 @@ export function ScrollVirtualList<T extends { id: string }>({
 	/* oxlint-disable jsx-a11y/no-noninteractive-tabindex -- A named scroll region needs keyboard focus for native arrow/Page Up/Page Down scrolling. */
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
-			<section
-				ref={scrollElement}
-				style={{ overflowAnchor: "none" }}
-				aria-label={`Scrollable ${label.toLowerCase()}`}
-				tabIndex={0}
-				data-scrolling={virtualizer.isScrolling || undefined}
+			<PullToRefresh
+				scrollRef={scrollElement}
+				ariaLabel={`Scrollable ${label.toLowerCase()}`}
+				refreshLabel="Refresh activity"
+				onRefresh={onRefresh ?? (() => {})}
+				disabled={!onRefresh}
+				scrolling={virtualizer.isScrolling}
 				className={cn(
 					"scroll-fade-y min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
 					hideScrollbar
@@ -86,7 +85,6 @@ export function ScrollVirtualList<T extends { id: string }>({
 						: "scrollbar-subtle activity-scrollbar [scrollbar-gutter:stable]",
 				)}
 			>
-				{onRefresh && <RefreshControl pull={pull} />}
 				{!items.length && !hasMore && (
 					<p className="rounded-2xl border p-5 text-sm text-muted-foreground">{emptyMessage}</p>
 				)}
@@ -96,7 +94,6 @@ export function ScrollVirtualList<T extends { id: string }>({
 					style={{
 						height: virtualizer.getTotalSize(),
 						overflowAnchor: "none",
-						transform: pull.distance ? `translateY(${pull.distance}px)` : undefined,
 					}}
 				>
 					{virtualizer.getVirtualItems().map((row) => {
@@ -121,11 +118,6 @@ export function ScrollVirtualList<T extends { id: string }>({
 						);
 					})}
 				</ul>
-				{pull.failed && (
-					<p role="alert" className="p-3 text-center text-sm text-destructive">
-						Could not refresh. Pull again to retry.
-					</p>
-				)}
 				<ActivityFooter
 					sentinel={sentinel}
 					hasMore={hasMore}
@@ -133,7 +125,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 					olderError={olderError}
 					onLoadMore={onLoadMore}
 				/>
-			</section>
+			</PullToRefresh>
 		</div>
 	);
 }
@@ -161,29 +153,6 @@ function useLoadOlder(
 
 		return () => observer.disconnect();
 	}, [count, hasMore, loadingMore, olderError, onLoadMore, scrollElement, sentinel]);
-}
-
-function RefreshControl({ pull }: { pull: ReturnType<typeof usePullToRefresh> }) {
-	return (
-		<Button
-			variant="secondary"
-			size="sm"
-			onClick={() => void pull.refresh()}
-			disabled={pull.refreshing}
-			className={cn(
-				"z-40 mx-auto gap-2 shadow-sm",
-				pull.distance > 0 || pull.refreshing ? "absolute inset-x-0 top-2 w-fit" : "sr-only focus:not-sr-only",
-			)}
-			aria-label="Refresh activity"
-		>
-			{pull.refreshing ? (
-				<RefreshCwIcon className="size-4 motion-safe:animate-spin" />
-			) : (
-				<ArrowDownIcon className="size-4" />
-			)}
-			<output>{pull.refreshing ? "Refreshing…" : pull.ready ? "Release to refresh" : "Pull to refresh"}</output>
-		</Button>
-	);
 }
 
 function ActivityFooter({

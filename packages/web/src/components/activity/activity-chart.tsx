@@ -20,7 +20,6 @@ export function ActivityChart({
 }) {
 	const [focused, setFocused] = useState(0);
 	const maximum = Math.max(1, ...buckets.map((bucket) => bucket.chat + bucket.swarm));
-	const interval = { "1h": "5-minute", "24h": "30-minute", "7d": "6-hour" }[window];
 
 	return (
 		<section
@@ -28,10 +27,7 @@ export function ActivityChart({
 			className="order-0 min-w-0 rounded-2xl border bg-card px-3 pt-4 pb-3 lg:px-5"
 		>
 			<div className="mb-4 flex flex-wrap items-center justify-between gap-2 lg:mb-5">
-				<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-					<h2 className="text-sm font-medium">Message activity</h2>
-					<span className="text-xs text-muted-foreground">{interval} intervals</span>
-				</div>
+				<h2 className="text-sm font-medium">Message activity</h2>
 				<div className="flex items-center gap-4 text-xs text-muted-foreground">
 					<span className="flex items-center gap-1.5">
 						<span className="size-2 rounded-xs bg-chart-1" />
@@ -122,18 +118,16 @@ export function ActivityChart({
 					</div>
 				</div>
 			</div>
-			<div className="mt-3 hidden min-h-7 items-center justify-between gap-2 text-xs text-muted-foreground lg:flex">
-				<span>
-					{selected
-						? `${activityTime(selected.from, true)} – ${activityTime(selected.to)}`
-						: "Select an interval to focus the feed. Use arrow keys to explore."}
-				</span>
-				{selected && (
+			{selected && (
+				<div className="mt-3 hidden min-h-7 items-center justify-between gap-2 text-xs text-muted-foreground lg:flex">
+					<span>
+						{activityTime(selected.from, true)} – {activityTime(selected.to)}
+					</span>
 					<Button size="sm" variant="ghost" onClick={() => onSelect(null)}>
 						Clear interval
 					</Button>
-				)}
-			</div>
+				</div>
+			)}
 			<ActivityIntervalSelect buckets={buckets} selected={selected} onSelect={onSelect} />
 		</section>
 	);

@@ -1,14 +1,6 @@
-import {
-	ActivityIcon,
-	CircleAlertIcon,
-	PauseIcon,
-	PlayIcon,
-	RefreshCwIcon,
-	SearchIcon,
-	SlidersHorizontalIcon,
-	XIcon,
-} from "lucide-react";
-import { useId, useState } from "react";
+import { ActivityIcon, CircleAlertIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { ActivityNotifications } from "@/components/activity/activity-attention";
 import { ActivityChart } from "@/components/activity/activity-chart";
 import { ActivityDetail, ActivityFeed } from "@/components/activity/activity-feed";
 import { ActivitySidebar } from "@/components/activity/activity-sidebar";
@@ -40,12 +32,8 @@ export type ActivityViewProps = {
 	data: ActivityData | undefined;
 	isPending: boolean;
 	isError: boolean;
-	isFetching: boolean;
 	window: ActivityWindow;
 	onWindow: (window: ActivityWindow) => void;
-	autoRefresh: boolean;
-	onAutoRefresh: () => void;
-	onRefresh: () => void;
 };
 
 export function ActivityView(props: ActivityViewProps) {
@@ -54,15 +42,15 @@ export function ActivityView(props: ActivityViewProps) {
 	return (
 		<TooltipProvider>
 			<div className="workspace-page flex min-w-0 flex-1 flex-col gap-3 lg:gap-5">
-				<ActivityHeader {...props} />
+				<ActivityHeader attention={data?.attention} />
 				{props.isError && (
 					<Alert variant="destructive">
 						<CircleAlertIcon />
-						<AlertTitle>Activity could not refresh</AlertTitle>
+						<AlertTitle>Activity is unavailable</AlertTitle>
 						<AlertDescription>
 							{data
-								? "Showing the last successful snapshot. Try refreshing again."
-								: "Try refreshing to load your activity."}
+								? "Showing the latest available activity. Updates will retry automatically."
+								: "Updates will retry automatically."}
 						</AlertDescription>
 					</Alert>
 				)}
@@ -74,45 +62,18 @@ export function ActivityView(props: ActivityViewProps) {
 	);
 }
 
-function ActivityHeader(props: ActivityViewProps) {
-	const { autoRefresh, isFetching } = props;
-
+function ActivityHeader({ attention }: { attention: ActivityData["attention"] | undefined }) {
 	return (
-		<>
-			<header>
-				<div className="flex items-center justify-between gap-3">
-					<h1 className="display text-2xl">Activity</h1>
-					<div className="flex shrink-0 items-center gap-2">
-						<Button
-							variant="outline"
-							size="sm"
-							className="size-10 p-0 lg:h-8 lg:w-auto lg:px-3"
-							onClick={props.onAutoRefresh}
-							aria-pressed={autoRefresh}
-							title={autoRefresh ? "Pause automatic updates" : "Resume automatic updates"}
-						>
-							{autoRefresh ? <PauseIcon /> : <PlayIcon />}
-							<span className="sr-only lg:not-sr-only">{autoRefresh ? "Auto refresh" : "Paused"}</span>
-						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							className="size-10 p-0 lg:h-8 lg:w-auto lg:px-3"
-							onClick={props.onRefresh}
-							disabled={isFetching}
-							title="Refresh activity"
-						>
-							<RefreshCwIcon />
-							<span className="sr-only lg:not-sr-only">{isFetching ? "Refreshing" : "Refresh"}</span>
-						</Button>
-					</div>
-				</div>
-				<p className="mt-1 text-sm text-muted-foreground">
-					<span className="lg:hidden">Conversations across your agents.</span>
-					<span className="hidden lg:inline">Follow your agents’ conversations and shared swarm boards.</span>
-				</p>
-			</header>
-		</>
+		<header>
+			<div className="flex items-center justify-between gap-3">
+				<h1 className="display text-2xl">Activity</h1>
+				{attention && <ActivityNotifications attention={attention} />}
+			</div>
+			<p className="mt-1 text-sm text-muted-foreground">
+				<span className="lg:hidden">Conversations across your agents.</span>
+				<span className="hidden lg:inline">Follow your agents’ conversations and shared swarm boards.</span>
+			</p>
+		</header>
 	);
 }
 
@@ -120,7 +81,7 @@ function useActivityModel(data: ActivityData) {
 	const [filters, setFilters] = useState<ActivityFilters>(EMPTY_ACTIVITY_FILTERS);
 	const [selectedBucket, setSelectedBucket] = useState<ActivityBucket | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
-	const [visibleCount, setVisibleCount] = useState(25);
+	const previewTrigger = useRef<HTMLButtonElement | null>(null);
 	const entries = data.entries;
 	const participants = activityParticipants(entries);
 	const filtered = filterActivity(entries, filters);
@@ -145,19 +106,23 @@ function useActivityModel(data: ActivityData) {
 
 	const updateFilters = (next: Partial<ActivityFilters>) => {
 		setFilters((current) => ({ ...current, ...next }));
-		setVisibleCount(25);
 	};
 
 	const resetFilters = () => {
 		setFilters(EMPTY_ACTIVITY_FILTERS);
 		setSelectedBucket(null);
-		setVisibleCount(25);
 	};
 
 	const selectBucket = (bucket: ActivityBucket | null) => {
 		setSelectedBucket(bucket);
-		setVisibleCount(25);
 	};
+
+	const selectMessage = (id: string, trigger: HTMLButtonElement) => {
+		previewTrigger.current = trigger;
+		setSelectedId(id);
+	};
+
+	const restoreMessageFocus = () => previewTrigger.current?.focus();
 
 	return {
 		entries,
@@ -174,8 +139,8 @@ function useActivityModel(data: ActivityData) {
 		selectBucket,
 		selectedId,
 		setSelectedId,
-		visibleCount,
-		setVisibleCount,
+		selectMessage,
+		restoreMessageFocus,
 	};
 }
 
@@ -217,6 +182,7 @@ function ActivityContent({
 			<ActivityDetail
 				entry={model.entries.find((entry) => entry.id === model.selectedId) ?? null}
 				onClose={() => model.setSelectedId(null)}
+				onReturnFocus={model.restoreMessageFocus}
 			/>
 		</>
 	);
@@ -426,7 +392,7 @@ function ActivityStats({ model }: { model: ActivityModel }) {
 }
 
 function ActivityMessages({ model }: { model: ActivityModel }) {
-	const { inInterval, hasFilters, resetFilters, visibleCount, setVisibleCount, setSelectedId } = model;
+	const { inInterval, hasFilters, resetFilters, selectMessage } = model;
 
 	return (
 		<section
@@ -447,20 +413,7 @@ function ActivityMessages({ model }: { model: ActivityModel }) {
 				)}
 			</div>
 			{inInterval.length ? (
-				<>
-					<ActivityFeed entries={inInterval.slice(0, visibleCount)} onSelect={setSelectedId} />
-					<div className="flex min-h-14 items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
-						<span>
-							Showing {Math.min(visibleCount, inInterval.length).toLocaleString()} of{" "}
-							{inInterval.length.toLocaleString()} · Newest first
-						</span>
-						{visibleCount < inInterval.length && (
-							<Button variant="outline" size="sm" onClick={() => setVisibleCount((count) => count + 25)}>
-								Show more
-							</Button>
-						)}
-					</div>
-				</>
+				<ActivityFeed entries={inInterval} onSelect={selectMessage} />
 			) : (
 				<PageEmpty
 					icon={hasFilters ? SearchIcon : ActivityIcon}

@@ -11,16 +11,16 @@ export type ActivityData = Awaited<ReturnType<typeof loadActivity>>;
 
 export type ActivityEntry = ActivityData["entries"][number];
 
-export function useActivity(viewerId: string | undefined, window: ActivityWindow, autoRefresh: boolean) {
+export function useActivity(viewerId: string | undefined, window: ActivityWindow) {
 	return useQuery({
 		queryKey: ["activity", viewerId, window],
 		queryFn: ({ signal }) => loadActivity(window, signal),
 		enabled: !!viewerId,
 		staleTime: 30_000,
 		gcTime: 0,
-		refetchInterval: autoRefresh ? 30_000 : false,
+		refetchInterval: 30_000,
 		refetchIntervalInBackground: false,
-		refetchOnWindowFocus: autoRefresh,
+		refetchOnWindowFocus: true,
 		retry: (failures, error) => failures < 1 && !(error instanceof ApiError && error.status < 500),
 	});
 }

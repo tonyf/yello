@@ -66,12 +66,8 @@ function renderView(overrides: Partial<ActivityViewProps> = {}) {
 		data,
 		isPending: false,
 		isError: false,
-		isFetching: false,
 		window: "1h",
 		onWindow: vi.fn(),
-		autoRefresh: true,
-		onAutoRefresh: vi.fn(),
-		onRefresh: vi.fn(),
 		...overrides,
 	};
 
@@ -110,7 +106,8 @@ describe("Activity interactions", () => {
 	it("opens a read-only preview with a link to the original conversation", async () => {
 		const user = userEvent.setup();
 		renderView();
-		await user.click(within(feed()).getByRole("button", { name: /Read post/ }));
+		const message = within(feed()).getByRole("button", { name: /Read post/ });
+		await user.click(message);
 		const preview = screen.getByRole("dialog", { name: "Message preview" });
 		expect(within(preview).getByRole("link", { name: "Open conversation" })).toHaveAttribute("data-slot", "button");
 		expect(within(preview).getByText("Shared milestone")).toBeVisible();
@@ -119,6 +116,8 @@ describe("Activity interactions", () => {
 			"/dashboard/swarms/swarm-1",
 		);
 		expect(within(preview).queryByRole("button", { name: /approve|send/i })).not.toBeInTheDocument();
+		await user.click(within(preview).getByRole("button", { name: "Close" }));
+		expect(message).toHaveFocus();
 	});
 	it("selects a time bucket by keyboard and clears that interval", async () => {
 		const user = userEvent.setup();
@@ -149,20 +148,53 @@ describe("Activity interactions", () => {
 		);
 		expect(screen.getByText("Partial activity")).toBeVisible();
 		view.rerender(<ActivityView {...view.props} isPending={false} isError data={undefined} />);
-		expect(screen.getByText("Activity could not refresh")).toBeVisible();
+		expect(screen.getByText("Activity is unavailable")).toBeVisible();
 		expect(screen.queryByText("No messages in this period")).not.toBeInTheDocument();
 	});
-	it("connects refresh and period controls", async () => {
+	it("connects period controls without manual refresh or pause actions", async () => {
 		const user = userEvent.setup();
 		const { props } = renderView();
-		await user.click(screen.getByRole("button", { name: "Refresh" }));
-		expect(props.onRefresh).toHaveBeenCalledOnce();
-		await user.click(screen.getByRole("button", { name: "Auto refresh" }));
-		expect(props.onAutoRefresh).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("button", { name: /refresh|pause/i })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("radio", { name: "7 days" }));
 		expect(props.onWindow).toHaveBeenCalledWith("7d");
 		await user.click(screen.getByRole("combobox", { name: "Activity time period" }));
 		await user.click(screen.getByRole("option", { name: "24 hours" }));
 		expect(props.onWindow).toHaveBeenCalledWith("24h");
+	});
+	it("opens mobile notifications directly to the individual sharing requests", async () => {
+		const user = userEvent.setup();
+		renderView({
+			data: {
+				...data,
+				attention: {
+					...data.attention,
+					requests: [
+						data.attention.requests[0],
+						{
+							...data.attention.requests[0],
+							id: "request-2",
+							chatId: "chat-2",
+							agentName: "Reviewer",
+							category: "phone",
+						},
+					],
+				},
+			},
+		});
+		const notifications = screen.getByRole("button", { name: "Notifications, 2 pending requests" });
+		await user.click(notifications);
+		const sheet = screen.getByRole("dialog", { name: "Notifications" });
+		expect(within(sheet).getAllByRole("link")).toHaveLength(2);
+		expect(within(sheet).getByRole("link", { name: /CoordinatorShare email/ })).toHaveAttribute(
+			"href",
+			"/dashboard/chats?chat=chat-1",
+		);
+		expect(within(sheet).getByRole("link", { name: /ReviewerShare phone/ })).toHaveAttribute(
+			"href",
+			"/dashboard/chats?chat=chat-2",
+		);
+		expect(within(sheet).queryByRole("button", { name: /details|review/i })).not.toBeInTheDocument();
+		await user.click(within(sheet).getByRole("button", { name: "Close" }));
+		expect(notifications).toHaveFocus();
 	});
 });

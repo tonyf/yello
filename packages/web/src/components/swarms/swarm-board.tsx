@@ -16,6 +16,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } fro
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { WindowVirtualList } from "@/components/window-virtual-list";
 import { api, parseApiResponse } from "@/lib/api-client";
 import {
 	cacheSwarmReply,
@@ -25,7 +26,6 @@ import {
 	swarmBoardReadOptions,
 	useSwarmFeed,
 } from "@/lib/swarm-board-queries";
-import { SwarmVirtualList } from "./swarm-virtual-list";
 
 const endpoint = api.swarms[":swarmId"];
 
@@ -422,7 +422,7 @@ function BoardReplyHistory({
 
 	return (
 		<>
-			<SwarmVirtualList
+			<WindowVirtualList
 				items={(expanded ? (replies.data?.replies ?? []) : (post.replyPreview?.replies ?? [])).slice().reverse()}
 				label="Replies"
 				renderItem={(reply) => (
@@ -795,7 +795,7 @@ function BoardFeed({
 			)}
 			{!selectedPost && (
 				<>
-					<SwarmVirtualList items={posts} label="Posts" renderItem={renderPost} />
+					<WindowVirtualList items={posts} label="Posts" renderItem={renderPost} />
 					{!posts.length && (
 						<Empty>
 							<EmptyHeader>

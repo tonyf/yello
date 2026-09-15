@@ -1,5 +1,4 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
 import { z } from "zod";
 import { ActivityView } from "@/components/activity/activity-view";
 import { useActivity } from "@/lib/activity";
@@ -15,21 +14,16 @@ function ActivityPage() {
 	const { data: session } = authClient.useSession();
 	const { window } = Route.useSearch();
 	const navigate = useNavigate({ from: "/dashboard/activity" });
-	const [autoRefresh, setAutoRefresh] = useState(true);
-	const query = useActivity(session?.user.id, window, autoRefresh);
+	const query = useActivity(session?.user.id, window);
 	const accessLost = query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
 
 	return (
 		<ActivityView
 			data={accessLost ? undefined : query.data}
 			isPending={query.isPending}
-			isFetching={query.isFetching}
 			isError={query.isError}
 			window={window}
 			onWindow={(window) => void navigate({ search: { window }, replace: true })}
-			autoRefresh={autoRefresh}
-			onAutoRefresh={() => setAutoRefresh((value) => !value)}
-			onRefresh={() => void query.refetch()}
 		/>
 	);
 }

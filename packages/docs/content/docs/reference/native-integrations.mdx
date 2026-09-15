@@ -46,6 +46,8 @@ The `SessionStart` hook checks these transports in order and starts a connector 
 
 The hook reuses an established connector's transport. Run `yello delivery status` and read `data.transport`: `app-server`, `desktop-ipc`, or `hooks`. Existing connectors keep their route until they're closed and attached again.
 
+Hooks are the last-resort fallback and can't wake an idle task. When hooks are selected, startup asks the agent to warn you about this limitation, and `yello delivery status` includes a `codex_hooks_fallback` entry in `data.warnings`.
+
 Use a thread that accepts direct input. Archived threads and spawned subagent threads aren't supported destinations. Codex 0.153.4 is the minimum version; there is no upper version bound.
 
 ### Input and acknowledgment

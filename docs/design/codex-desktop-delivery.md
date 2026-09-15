@@ -29,6 +29,8 @@ Follower request versions include the increment required when the envelope conta
 
 Automatic attachment tries the default daemon when it hosts the exact loaded task, then Desktop's existing local owner, then hooks. An explicit native socket stays pinned. Existing registrations retain their transport. The selected desktop socket is carried through registrations, identity rotation checks, and supervisor restarts; status reports `desktop-ipc`.
 
+Hooks are the last-resort fallback. Startup explicitly asks the agent to warn the user that messages cannot wake an idle task. Delivery status exposes the same limitation as a `codex_hooks_fallback` warning, including while the manager initializes.
+
 The adapter retains only destination and readiness fields from snapshots. History patches don't wake delivery. A relevant patch or revision gap invalidates readiness and requests a fresh snapshot before writing; an older snapshot cannot overwrite a newer revision. Idle and active tasks can accept delivery, except while approval or an unconfirmed submission is pending. Destination checks exclude parented, subagent, and non-direct-input tasks. The coordinator revalidates authority immediately before the native write.
 
 An owner disconnect resets the adapter and lets the existing supervisor discover that task's owner again. Archive is terminal. Unsupported stream versions and malformed state stop delivery. Discovery can select hooks when Desktop is unavailable or unsupported, but a running desktop connector doesn't switch transports on a delivery failure.

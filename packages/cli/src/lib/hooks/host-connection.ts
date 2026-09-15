@@ -36,7 +36,7 @@ export async function connectionFor(
 	return codexConnection(context, serverUrl, nativeSocket === undefined ? undefined : resolve(nativeSocket), signal);
 }
 
-/** Only the app server hosting this thread can accept its input; any other answer means hooks. */
+/** Only the app server hosting this thread can accept its input; otherwise, try the next transport. */
 export async function appServerHostsThread(threadId: string, socketPath: string, signal: AbortSignal) {
 	if (!existsSync(socketPath)) return false;
 	const adapter = CodexAdapter.forSocket(threadId, socketPath);

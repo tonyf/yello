@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
 import { nativeCliCommand } from "@/lib/current-cli";
-import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
+import { CODEX_HOOKS_WARNING, CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
@@ -301,7 +301,11 @@ export class ConnectorDelivery {
 			Status.parse(payload);
 			this.attachment(identity);
 
-			return { connection: "ready", ...this.state() };
+			return {
+				connection: "ready",
+				...this.state(),
+				warnings: this.transport === "hooks" ? [CODEX_HOOKS_WARNING] : [],
+			};
 		}
 
 		const { manager, runtime } = this.active();
@@ -339,6 +343,7 @@ export class ConnectorDelivery {
 				connection: "ready",
 				transport: this.transport,
 				initialization: this.state(),
+				warnings: this.transport === "hooks" ? [CODEX_HOOKS_WARNING] : [],
 			};
 		}
 

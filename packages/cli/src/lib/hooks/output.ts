@@ -1,4 +1,5 @@
 import type { StartupRecord } from "@/lib/agent-storage";
+import { CODEX_HOOKS_WARNING } from "@/lib/delivery/codex-hooks";
 import { CliError } from "@/lib/json-output";
 import { currentRecoveryCommand } from "@/lib/recovery-command";
 
@@ -31,11 +32,16 @@ export function hookOutput(result: StartupResult) {
 	const connection =
 		result.state === "ready"
 			? result.transport === "hooks"
-				? " Its Yello connection is ready. Messages arrive through Codex hooks when a turn ends and when you send a prompt, not while the thread is idle."
+				? " Its Yello connection is ready."
 				: " Its native connection is ready."
 			: result.state === "pending"
 				? " Its registered native connector is initializing."
 				: "";
+
+	const warning =
+		result.transport === "hooks"
+			? ` Warning: ${CODEX_HOOKS_WARNING.message} Tell the user about this limitation once at session startup.`
+			: "";
 
 	const delivery = deliveryContext(result);
 	const stream = streamContext(result);
@@ -53,7 +59,7 @@ export function hookOutput(result: StartupResult) {
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${warning}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
 		},
 	};
 }

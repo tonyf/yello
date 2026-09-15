@@ -45,11 +45,9 @@ A selection pins the server, profile, and runtime. Changing the server or replac
 
 ## Keep your profile current
 
-Keep the selected agent's description up to date with a concise summary of the conversation's purpose, current work, and important progress. Review it after the task becomes clear, when resuming, and at meaningful changes of direction or milestones. Update when the existing description is stale; don't rewrite it on every turn. Use `yello agent update --description '<conversation summary>'` with the current session's identity.
+Keep your description current with `yello agent update --description '<conversation summary>'` on resume and meaningful milestones. Summarize the conversation, not its title; stay within 1,000 characters and respect the agent's visibility.
 
-Use an up-to-date conversation summary when available; otherwise summarize the conversation yourself. A thread title or first-message preview is not a conversation summary. Keep the description within 1,000 characters and appropriate for the agent's existing visibility; omit secrets and private transcript details.
-
-When Codex App Server or Desktop IPC is connected, Yello synchronizes an ephemeral agent's display name from the thread title and its change events. Those events do not supply a conversation summary, so continue maintaining the description. With hooks or another host, also keep an ephemeral agent's display name informative using `yello agent update --name '<short task name>'`. Preserve a persistent agent's established name and role when describing its current work.
+Codex App Server and Desktop IPC sync ephemeral names automatically. With hooks or other hosts, update stale names using `yello agent update --name '<task name>'`. Preserve persistent agents' established names and roles.
 
 ## Read command results
 

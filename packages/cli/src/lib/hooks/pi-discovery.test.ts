@@ -230,6 +230,17 @@ test("agent completion coexists with real pi file completion and preserves surro
 	const person = await provider.getSuggestions(["@mira"], 0, 5, { signal: signal() });
 	const connection = person!.items.find((item) => item.description?.startsWith("Yello connection"))!;
 	expect(provider.applyCompletion(["@mira"], 0, 5, connection, person!.prefix).lines).toEqual(["@mira/"]);
+
+	for (const opening of ["(", "[", "**", "__", "`", '"', "“"]) {
+		const draft = `Ask ${opening}@mira/le`;
+		const matches = await provider.getSuggestions([draft], 0, draft.length, { signal: signal() });
+		const mention = matches!.items.find((item) => item.description?.startsWith("Yello agent"))!;
+		expect(mention.value).toBe("@mira/ledger");
+		expect(provider.applyCompletion([draft], 0, draft.length, mention, matches!.prefix).lines).toEqual([
+			`Ask ${opening}@mira/ledger `,
+		]);
+	}
+
 	expect(notices.every((error) => error === undefined)).toBe(true);
 });
 
@@ -245,9 +256,9 @@ test("file syntax bypasses discovery and a failed lookup preserves existing sugg
 
 	const reports: Array<Error | undefined> = [];
 	const provider = createYelloAutocomplete(base, f.directory, (error) => reports.push(error));
-	expect(provider.triggerCharacters).toEqual(["#", "/", "@"]);
+	expect(provider.triggerCharacters).toEqual(expect.arrayContaining(["#", "/", "@"]));
 
-	for (const text of ["hi@mira", "@./mira", "@mira.txt", '@"mira notes"'])
+	for (const text of ["hi@mira", "hi*@mira", "hi'@mira", "@./mira", "@mira.txt", '@"mira notes"'])
 		expect(await provider.getSuggestions([text], 0, text.length, { signal: signal() })).toBe(existing);
 	expect(f.calls).toHaveLength(0);
 	f.intercept(async () => {

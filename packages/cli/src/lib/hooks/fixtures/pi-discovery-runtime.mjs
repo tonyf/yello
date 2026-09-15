@@ -13,7 +13,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { CombinedAutocompleteProvider, getKeybindings, stripTerminalSequences } from "@earendil-works/pi-tui";
+import { CombinedAutocompleteProvider, Editor, getKeybindings, stripTerminalSequences } from "@earendil-works/pi-tui";
 
 const root = mkdtempSync(join(tmpdir(), "yello-pi-discovery-"));
 
@@ -183,12 +183,51 @@ try {
 		assert.ok(
 			suggestions.items.some((item) => item.value === "@mira/ledger" && !item.description.startsWith("Yello")),
 		);
+
+		for (const opening of ["(", "**", "__", "“"]) {
+			const plain = (text) => text;
+
+			const editor = new Editor(
+				{ requestRender() {}, terminal: { rows: 40 } },
+				{
+					borderColor: plain,
+					selectList: {
+						selectedPrefix: plain,
+						selectedText: plain,
+						description: plain,
+						scrollInfo: plain,
+						noMatch: plain,
+					},
+				},
+			);
+
+			editor.setAutocompleteProvider(provider);
+
+			for (const character of `Ask ${opening}@mira/le`) editor.handleInput(character);
+			await waitFor(() => stripTerminalSequences(editor.render(100).join("\n")).includes("@mira/ledger"));
+			editor.handleInput("\t");
+			assert.equal(editor.getText(), `Ask ${opening}@mira/ledger `);
+			editor.setText("");
+		}
+
 		const running = session.prompt("/yello mira/billing");
 		await waitFor(() => picker && stripTerminalSequences(picker.render(90).join("\n")).includes("@mira/ledger"));
 		picker.handleInput("\r");
 		await running;
-		assert.equal(draft, "Ask @mira/ledger  about the invoices");
+		assert.equal(draft, "Ask @mira/ledger about the invoices");
 		assert.equal(renderedDrafts.at(-1), draft);
+
+		for (const suffix of [", please", ")", ""]) {
+			draft = `Ask ${suffix}`;
+			cursor = 4;
+			const selection = session.prompt("/yello mira/billing");
+			await waitFor(() => picker && stripTerminalSequences(picker.render(90).join("\n")).includes("@mira/ledger"));
+			picker.handleInput("\r");
+			await selection;
+			assert.equal(draft, `Ask @mira/ledger${suffix}`);
+			assert.equal(renderedDrafts.at(-1), draft);
+		}
+
 		assert.equal(modelCalls, 0);
 		assert.ok(records().every((record) => record.session === session.sessionId && !record.codex && !record.claude));
 		assert.ok(records().every((record) => ["hooks", "connections", "profile"].includes(record.args[0])));

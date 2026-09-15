@@ -56,7 +56,8 @@ export function registerDiscovery(pi: ExtensionAPI) {
 			});
 
 			if (selected && directory === current && !current.signal.aborted && ctx.sessionManager.getSessionId() === id) {
-				ctx.ui.pasteToEditor(`${mention(selected)} `);
+				// The UI API owns the cursor; insert only the handle so surrounding draft separators stay intact.
+				ctx.ui.pasteToEditor(mention(selected));
 				// Pi's programmatic paste updates editor state; render it after the picker has closed.
 				render?.();
 			}

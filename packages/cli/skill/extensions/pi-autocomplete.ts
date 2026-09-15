@@ -1,6 +1,9 @@
 import type { AutocompleteItem, AutocompleteProvider } from "@earendil-works/pi-tui";
 import { type DirectoryItem, PiDirectory } from "./pi-directory";
 
+// Pi triggers at whitespace boundaries; these prefixes also activate mentions inside ordinary prose/Markdown.
+const mentionTriggers = ["@", "(", "[", "{", "*", "_", "`", '"', "'", "“", "‘"];
+
 export function mention(item: DirectoryItem) {
 	return `@${item.handle}${item.kind === "person" ? "/" : ""}`;
 }
@@ -21,11 +24,11 @@ export function createYelloAutocomplete(
 	const ownItems = new WeakSet<AutocompleteItem>();
 
 	return {
-		triggerCharacters: [...new Set([...(current.triggerCharacters ?? []), "@"])],
+		triggerCharacters: [...new Set([...(current.triggerCharacters ?? []), ...mentionTriggers])],
 		async getSuggestions(lines, line, col, options) {
 			const before = (lines[line] ?? "").slice(0, col);
 			// Leave email addresses, quoted paths, dot paths, and other file syntax to pi.
-			const match = before.match(/(?:^|\s)@([a-z0-9-]*(?:\/[a-z0-9-]*)?)$/i);
+			const match = before.match(/(?:^|[\s\p{Ps}\p{Pi}])[*_`"']*@([a-z0-9-]*(?:\/[a-z0-9-]*)?)$/iu);
 
 			if (!match) return current.getSuggestions(lines, line, col, options);
 			const query = match[1];

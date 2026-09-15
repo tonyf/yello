@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { EASE_IN_OUT, EASE_OUT, SPRING_PANEL, SPRING_SWAP } from "@/lib/ease";
 import { TOUCH_GESTURE_CONTENT_CLASS } from "@/lib/touch";
 import { cn } from "@/lib/utils";
+import { WheelPull } from "./wheel-pull";
 
 export type PullToRefreshStatus = "idle" | "pulling" | "ready" | "refreshing";
 
@@ -448,44 +449,40 @@ function useWheelPull({
 		const root = rootRef.current;
 
 		if (!root) return;
-		let distance = 0;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-
-		const reset = () => {
-			clearTimeout(timer);
-			distance = 0;
-			cancelPull();
-		};
+		const gesture = new WheelPull({ pull: updatePull, release: finishPull, cancel: cancelPull });
 
 		const wheel = (event: WheelEvent) => {
-			if (
-				disabledRef.current ||
-				refreshingRef.current ||
-				event.ctrlKey ||
-				root.scrollTop > 0 ||
-				event.deltaY >= 0 ||
-				Math.abs(event.deltaX) > Math.abs(event.deltaY)
-			) {
-				if (distance) reset();
+			if (event.ctrlKey || root.scrollTop > 0 || disabledRef.current) {
+				gesture.cancel();
 
 				return;
 			}
 
+			if (gesture.released) {
+				gesture.move(0);
+
+				if (event.deltaY < 0) event.preventDefault();
+
+				return;
+			}
+
+			if (refreshingRef.current || event.deltaY > 0) {
+				gesture.cancel();
+
+				return;
+			}
+
+			// Zero vertical movement at the end of a diagonal swipe is not a reversal.
+			if (event.deltaY === 0 || (!gesture.active && Math.abs(event.deltaX) > Math.abs(event.deltaY))) return;
 			event.preventDefault();
 			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1;
-			distance += -event.deltaY * unit;
-			updatePull(distance);
-			clearTimeout(timer);
-			timer = setTimeout(() => {
-				distance = 0;
-				finishPull();
-			}, 180);
+			gesture.move(-event.deltaY * unit);
 		};
 
 		root.addEventListener("wheel", wheel, { passive: false });
 
 		return () => {
-			clearTimeout(timer);
+			gesture.dispose();
 			root.removeEventListener("wheel", wheel);
 		};
 	}, [rootRef, disabledRef, refreshingRef, cancelPull, finishPull, updatePull]);

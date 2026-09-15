@@ -156,3 +156,26 @@ it("releases a wheel pull after the parent renders with a new refresh callback",
 	expect(first).not.toHaveBeenCalled();
 	expect(node).toHaveAttribute("data-state", "idle");
 });
+
+it("releases during a decaying trackpad momentum tail without refreshing twice", async () => {
+	vi.useFakeTimers();
+	const refresh = vi.fn().mockResolvedValue(undefined);
+	render(<Harness refresh={refresh} />);
+	const node = screen.getByRole("region");
+	node.scrollTo = vi.fn();
+
+	for (const deltaY of [-35, -65, -80, -60, -35, -18, -8, -3]) {
+		fireEvent.wheel(node, { deltaY });
+		await act(() => vi.advanceTimersByTimeAsync(16));
+	}
+
+	for (let i = 0; i < 40; i++) {
+		fireEvent.wheel(node, { deltaY: -1 });
+		await act(() => vi.advanceTimersByTimeAsync(16));
+	}
+
+	expect(refresh).toHaveBeenCalledOnce();
+	expect(node).toHaveAttribute("data-state", "idle");
+	await act(() => vi.advanceTimersByTimeAsync(250));
+	expect(refresh).toHaveBeenCalledOnce();
+});

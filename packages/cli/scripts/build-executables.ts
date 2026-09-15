@@ -50,6 +50,10 @@ const selected = requestedNames.map((name) => {
 	return target;
 });
 
+if (selected.some((target) => target.name.startsWith("darwin-")) && process.platform !== "darwin") {
+	throw new Error("macOS release archives must be built on macOS so their signatures can be created and verified");
+}
+
 async function run(command: string[], cwd: string): Promise<void> {
 	const proc = Bun.spawn(command, { cwd, stdout: "inherit", stderr: "inherit" });
 	const exitCode = await proc.exited;
@@ -137,6 +141,14 @@ for (const target of selected) {
 	}
 
 	if (!target.windows) await chmod(executablePath, 0o755);
+
+	if (target.name.startsWith("darwin-")) {
+		// Ensure the final compiled Mach-O has a valid signature before distribution.
+		// Ad-hoc signing needs no Developer ID and must precede archiving and checksums.
+		await run(["codesign", "--force", "--sign", "-", executablePath], stage);
+		await run(["codesign", "--verify", "--strict", "--verbose=2", executablePath], stage);
+	}
+
 	await copyFile(join(repositoryRoot, "packages", "cli", "LICENSE"), join(stage, "LICENSE"));
 
 	const extension = target.windows ? "zip" : "tar.gz";

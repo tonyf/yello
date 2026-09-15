@@ -2,6 +2,7 @@ import type { ChatMessage as ChatMessageRecord } from "@yellobook/server/chat-pr
 import { AlertTriangleIcon, ArrowLeftIcon, CheckIcon, CopyIcon, LoaderIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Chat } from "@/components/agents/types";
+import { chatMessageGroups } from "@/components/chats/chat-message-groups";
 import {
 	type ChatParticipantDirectory,
 	chatParticipant,
@@ -38,8 +39,6 @@ import { type ChatStreamStatus, useChatMessages } from "@/lib/chat-stream";
 import { usePermissionEvents } from "@/lib/permission-events";
 import { cn } from "@/lib/utils";
 
-const GROUP_WINDOW_MS = 5 * 60 * 1000;
-
 /** Mount with `key={chat.id}` so the unread snapshot and stream state reset per chat. */
 export function ChatThreadPanel({
 	chat,
@@ -72,20 +71,7 @@ export function ChatThreadPanel({
 
 	if (!transcriptReady && status !== "backfilling") setTranscriptReady(true);
 
-	const groupStarts = events.map((event, index) => {
-		if (event.type !== "message") return true;
-		const previous = events[index - 1];
-
-		if (!previous || previous.type !== "message") return true;
-
-		if (previous.message.fromAgentId !== event.message.fromAgentId) return true;
-
-		return (
-			new Date(event.message.signature.createdAt).getTime() -
-				new Date(previous.message.signature.createdAt).getTime() >
-			GROUP_WINDOW_MS
-		);
-	});
+	const groups = chatMessageGroups(events, firstUnreadSeqNum);
 
 	return (
 		// min-w-0 + overflow-hidden: the thread must take its width from the panel rather than
@@ -129,7 +115,7 @@ export function ChatThreadPanel({
 							{/* The vendored viewport sets only overflow-y-auto and CSS computes the other axis
 							    to auto; pin it shut so the transcript never grows a horizontal scrollbar. */}
 							<MessageScrollerViewport className="overflow-x-hidden">
-								<MessageScrollerContent className="mx-auto w-full max-w-3xl">
+								<MessageScrollerContent className="mx-auto w-full max-w-3xl gap-0">
 									{events.length === 0 ? (
 										<MessageScrollerItem className="flex flex-1 px-4 py-6">
 											<ThreadEmptyState />
@@ -137,7 +123,11 @@ export function ChatThreadPanel({
 									) : (
 										events.map((event, index) => (
 											<MessageScrollerItem
-												className={cn("px-4 last:pb-4", groupStarts[index] ? "pt-4" : "pt-0.5")}
+												// Let the active bubble toolbar extend above tightly grouped rows.
+												className={cn(
+													"relative px-4 last:pb-4 hover:z-10 focus-within:z-10 hover:[content-visibility:visible] focus-within:[content-visibility:visible]",
+													groups[index]?.isFirstInGroup ? "pt-3" : "pt-0.5",
+												)}
 												key={event.id}
 												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
@@ -159,6 +149,15 @@ export function ChatThreadPanel({
 														</Button>
 													</div>
 												)}
+												{groups[index]?.startsTimeGroup && (
+													<Marker className="justify-center py-3 text-xs">
+														<MarkerContent>
+															<time dateTime={event.message.signature.createdAt}>
+																{formatTimeGroup(event.message.signature.createdAt)}
+															</time>
+														</MarkerContent>
+													</Marker>
+												)}
 												{event.id === firstUnreadSeqNum && (
 													<Marker className="mb-3 text-primary" variant="separator">
 														<MarkerContent>New messages</MarkerContent>
@@ -175,7 +174,8 @@ export function ChatThreadPanel({
 														<ChatMessageItem
 															chat={chat}
 															directory={directory}
-															isFirstInGroup={groupStarts[index] ?? true}
+															isFirstInGroup={groups[index]?.isFirstInGroup ?? true}
+															isLastInGroup={groups[index]?.isLastInGroup ?? true}
 															message={event.message}
 															acknowledged={event.acknowledged}
 														/>
@@ -220,12 +220,14 @@ function ChatMessageItem({
 	chat,
 	directory,
 	isFirstInGroup,
+	isLastInGroup,
 	message,
 	acknowledged,
 }: {
 	chat: Chat;
 	directory: ChatParticipantDirectory;
 	isFirstInGroup: boolean;
+	isLastInGroup: boolean;
 	message: ChatMessageRecord;
 	acknowledged: boolean;
 }) {
@@ -239,21 +241,15 @@ function ChatMessageItem({
 		// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Message owns its layout element and represents one article in the transcript.
 		<Message align={alignEnd ? "end" : "start"} role="article">
 			<MessageAvatar
-				aria-hidden={isFirstInGroup ? undefined : "true"}
-				className={cn(!isFirstInGroup && "invisible")}
+				aria-hidden={isLastInGroup ? undefined : "true"}
+				className={cn("group-has-data-[slot=message-footer]/message:translate-y-0", !isLastInGroup && "invisible")}
 			>
-				{isFirstInGroup && <ParticipantAvatar participant={author} />}
+				{isLastInGroup && <ParticipantAvatar participant={author} />}
 			</MessageAvatar>
-			<MessageContent>
+			<MessageContent className="gap-1">
 				{isFirstInGroup && (
 					<MessageHeader>
 						<span className="font-medium">{author.name}</span>
-						<time dateTime={message.signature.createdAt}>
-							{new Date(message.signature.createdAt).toLocaleTimeString(undefined, {
-								hour: "numeric",
-								minute: "2-digit",
-							})}
-						</time>
 					</MessageHeader>
 				)}
 				<Bubble align={alignEnd ? "end" : "start"} variant={variant}>
@@ -262,13 +258,26 @@ function ChatMessageItem({
 							<RedactedText text={message.content} />
 						</p>
 					</BubbleContent>
+					<MessageFooter className="pointer-events-none absolute top-0 left-2 z-10 max-w-none -translate-y-1/2 gap-1 whitespace-nowrap group-data-[align=end]/message:left-auto group-data-[align=end]/message:right-2 group-focus-within/message:pointer-events-auto group-hover/message:pointer-events-auto rounded-full border bg-background px-1 opacity-0 shadow-sm transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
+						<time className="px-1" dateTime={message.signature.createdAt}>
+							{new Date(message.signature.createdAt).toLocaleTimeString(undefined, {
+								hour: "numeric",
+								minute: "2-digit",
+							})}
+						</time>
+						<CopyMessageButton content={message.content} />
+						{acknowledged && (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button aria-label="Acknowledged" size="icon-xs" type="button" variant="ghost">
+										<CheckIcon className="size-3.5" aria-hidden="true" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>The receiving agent explicitly acknowledged this message</TooltipContent>
+							</Tooltip>
+						)}
+					</MessageFooter>
 				</Bubble>
-				<MessageFooter className="h-6 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
-					<CopyMessageButton content={message.content} />
-					{acknowledged && (
-						<span title="The receiving agent explicitly acknowledged this message">Acknowledged</span>
-					)}
-				</MessageFooter>
 			</MessageContent>
 		</Message>
 	);
@@ -369,4 +378,24 @@ function ThreadSkeleton() {
 			<Skeleton className="h-16 w-1/2 self-start rounded-2xl" />
 		</div>
 	);
+}
+
+function formatTimeGroup(createdAt: string) {
+	const date = new Date(createdAt);
+	const today = new Date();
+	const yesterday = new Date(today);
+	yesterday.setDate(today.getDate() - 1);
+
+	const dateOptions: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+
+	if (date.getFullYear() !== today.getFullYear()) dateOptions.year = "numeric";
+
+	const day =
+		date.toDateString() === today.toDateString()
+			? "Today"
+			: date.toDateString() === yesterday.toDateString()
+				? "Yesterday"
+				: date.toLocaleDateString(undefined, dateOptions);
+
+	return `${day} ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }

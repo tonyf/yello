@@ -22,6 +22,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { DELIVERY_INSTRUCTIONS } from "../../delivery/envelope.ts";
 
 const root = mkdtempSync(join(tmpdir(), "yello-pi-runtime-"));
 
@@ -37,6 +38,10 @@ const queue = join(root, "incoming.jsonl");
 
 const log = join(root, "connector.jsonl");
 
+const startup = join(root, "startup.json");
+
+writeFileSync(startup, JSON.stringify({ state: "pending", content: "Yello session context. alice/pi-fixture." }));
+
 writeFileSync(queue, "");
 
 const wrapper = join(root, "yello-fixture");
@@ -50,7 +55,7 @@ record({args: process.argv.slice(2), env: {PI_SESSION_ID:process.env.PI_SESSION_
 if (process.argv[2] === "agent") { console.log(JSON.stringify({ok:true,data:{description:process.argv[5]}})); process.exit(0); }
 const contextKey = "pi:" + process.argv[5];
 let offset = fs.readFileSync(${JSON.stringify(queue)}, "utf8").length;
-console.log(JSON.stringify({type:"context",contextKey,content:"Yello: ready. This thread uses alice/pi-fixture.",state:"ready"}));
+console.log(JSON.stringify({type:"context",contextKey,...JSON.parse(fs.readFileSync(${JSON.stringify(startup)}, "utf8"))}));
 readline.createInterface({input:process.stdin}).on("line", line => record(JSON.parse(line))).on("close", () => process.exit(0));
 setInterval(() => { const text = fs.readFileSync(${JSON.stringify(queue)}, "utf8"); const added = text.slice(offset); offset = text.length; for (const line of added.trim().split("\\n")) if (line) console.log(JSON.stringify({type:"delivery",contextKey,content:line})); }, 20);
 `,
@@ -179,7 +184,16 @@ try {
 		};
 	};
 
-	await session.bindExtensions({ onError: (error) => errors.push(error) });
+	const warnings = [];
+	await session.sendCustomMessage({
+		customType: "yello-context",
+		content: "Legacy startup: run yello delivery status and begin sharing setup.",
+		display: false,
+	});
+	await session.bindExtensions({
+		onError: (error) => errors.push(error),
+		uiContext: { notify: (message) => warnings.push(message) },
+	});
 
 	const waitFor = async (ready) => {
 		const deadline = Date.now() + 5000;
@@ -191,12 +205,13 @@ try {
 		);
 	};
 
-	const incoming = (text) => appendFileSync(queue, `${text}\n`);
+	const incoming = (text) => appendFileSync(queue, `${DELIVERY_INSTRUCTIONS} ${text}\n`);
 	incoming("first peer message before any human prompt");
 	await waitFor(() => requests.length === 1 && !session.isStreaming);
 	const first = requests[0];
 	assert.ok(JSON.stringify(first).includes("alice/pi-fixture"));
-	assert.ok(JSON.stringify(first).includes("acknowledgment is receipt"));
+	assert.ok(!JSON.stringify(first).includes("Legacy startup"));
+	assert.ok(JSON.stringify(first).includes("ACK means receipt, not completion"));
 	assert.ok(
 		first.some(
 			(message) => message.role === "user" && JSON.stringify(message.content).includes("first peer message"),
@@ -205,16 +220,20 @@ try {
 	assert.ok(
 		session.messages.filter((message) => message.role === "custom").every((message) => message.display === false),
 	);
+	// Ordinary prompts must remain the last user input, without an appended Yello instruction.
+	await session.prompt("whats up!");
+	assert.deepEqual(requests.at(-1).at(-1).content, [{ type: "text", text: "whats up!" }]);
+	assert.ok(!JSON.stringify(requests.at(-1)).includes("Follow the yello-agent skill"));
 	callTool = true;
 	const running = session.prompt("run the fixture tool");
 	await waitFor(() => toolStarted);
 	incoming("peer message during an active tool");
 	await waitFor(() => session.agent.hasQueuedMessages());
-	assert.equal(requests.length, 2);
+	assert.equal(requests.length, 3);
 	releaseTool();
 	await running;
-	assert.equal(requests.length, 3);
-	const afterTool = requests[2];
+	assert.equal(requests.length, 4);
+	const afterTool = requests[3];
 	assert.ok(afterTool.some((message) => message.role === "toolResult" && message.toolCallId === "fixture-call"));
 	assert.ok(JSON.stringify(afterTool).includes("peer message during an active tool"));
 	const metadata = session.agent.state.tools.find((tool) => tool.name === "yello_set_context");
@@ -251,6 +270,19 @@ try {
 
 	assert.equal(reloaded.length, 2);
 	const pid = reloaded[1].pid;
+	process.kill(pid, "SIGTERM");
+	await waitFor(() => warnings.length === 1);
+	assert.ok(warnings[0].includes("/yello-reconnect"));
+	await session.prompt("hello again");
+	assert.ok(!JSON.stringify(requests.at(-1)).includes("connector stopped"));
+	assert.deepEqual(requests.at(-1).at(-1).content, [{ type: "text", text: "hello again" }]);
+	writeFileSync(startup, JSON.stringify({ state: "needs_action", content: "Yello login required for fixture." }));
+	await session.reload();
+	assert.equal(warnings.length, 2);
+	assert.equal(warnings[1], "Yello login required for fixture.");
+	await session.prompt("continue the task");
+	assert.ok(!JSON.stringify(requests.at(-1)).includes("Yello login required"));
+	assert.ok(!JSON.stringify(requests.at(-1)).includes("alice/pi-fixture"));
 	await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 	assert.throws(() => process.kill(pid, 0));
 	const count = requests.length;

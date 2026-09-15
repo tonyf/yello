@@ -85,11 +85,16 @@ function fixture(login = true) {
 test("pi connector provisions once, supports native CLI lookup, and removes its registration on EOF", async () => {
 	const f = fixture();
 	const first = f.start();
-	expect(await first.context).toMatchObject({
+	const startup = await first.context;
+	expect(startup.content).not.toMatch(/pending|Run |question|initializing/);
+	expect(startup.content).toContain("private");
+	expect(startup).toMatchObject({
 		type: "context",
 		state: "pending",
 		content: expect.stringContaining("alice/"),
 	});
+	expect(f.storage.getStartup("pi:pi-test")).not.toBeNull();
+	expect(f.storage.getStartup("pi:pi-test")?.sharingQuestionOffered).toBeUndefined();
 	const attachment = f.storage.getNativeAttachment("pi:pi-test");
 	expect(attachment).not.toBeNull();
 
@@ -122,7 +127,22 @@ test("pi connector provisions once, supports native CLI lookup, and removes its 
 	expect(f.api.state.registrations).toBe(1);
 });
 
-test("pi startup without login returns actionable hidden context without provisioning", async () => {
+test("pi startup and resume leave persistent delivery selection available for an explicit request", async () => {
+	const f = fixture();
+	f.api.state.profileKind = "persistent";
+	const first = f.start();
+	await first.context;
+	const target = { contextKey: "pi:pi-test", serverUrl: f.api.origin, profileId: "profile-hook" };
+	const preference = f.storage.getDeliveryPreference(target);
+	expect(preference).toMatchObject({ selection: { mode: "unconfigured" }, questionOffered: false });
+	first.child.stdin.end();
+	await first.exited;
+	const resumed = f.start();
+	await resumed.context;
+	expect(f.storage.getDeliveryPreference(target)).toEqual(preference);
+});
+
+test("pi startup without login returns an actionable UI warning without provisioning", async () => {
 	const f = fixture(false);
 	const connection = f.start();
 	expect(await connection.context).toMatchObject({

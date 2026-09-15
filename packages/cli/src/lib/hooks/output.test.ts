@@ -1,7 +1,27 @@
 import { expect, test } from "bun:test";
 import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
-import { hookOutput, startupFailure } from "./output";
+import { hookOutput, piStartupContext, startupFailure } from "./output";
+
+test("pi startup supplies identity facts without transient connection state or setup chores", () => {
+	const context = piStartupContext({
+		state: "pending",
+		handle: "alice/helper",
+		serverUrl: "https://yello.sh",
+		visibility: "private",
+		askSharing: true,
+		askDelivery: true,
+		directory: "/tmp/project",
+		delivery: {
+			selection: { mode: "unconfigured" },
+			paused: false,
+			revision: "r",
+			assignmentRevision: "a",
+		},
+	});
+
+	expect(context).toBe('Yello session context. "alice/helper" on https://yello.sh. Agent visibility: private.');
+});
 
 test("untrusted error codes and messages cannot become hook instructions", () => {
 	const signal = new AbortController().signal;

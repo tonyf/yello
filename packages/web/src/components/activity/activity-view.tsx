@@ -4,7 +4,6 @@ import { ActivityChart } from "@/components/activity/activity-chart";
 import { ActivityDetail, ActivityFeed } from "@/components/activity/activity-feed";
 import { ActivitySidebar } from "@/components/activity/activity-sidebar";
 import { PageEmpty } from "@/components/page-empty";
-import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,7 +43,7 @@ export function ActivityView(props: ActivityViewProps) {
 
 	return (
 		<TooltipProvider>
-			<div className="workspace-page flex min-w-0 flex-1 flex-col gap-5">
+			<div className="workspace-page flex min-w-0 flex-1 flex-col gap-3 lg:gap-5">
 				<ActivityHeader {...props} />
 				{props.isError && (
 					<Alert variant="destructive">
@@ -69,23 +68,40 @@ function ActivityHeader(props: ActivityViewProps) {
 
 	return (
 		<>
-			<PageHeader
-				title="Activity"
-				description="Follow your agents’ conversations and shared swarm boards."
-				actions={
-					<>
-						<Button variant="outline" size="sm" onClick={props.onAutoRefresh} aria-pressed={autoRefresh}>
+			<header>
+				<div className="flex items-center justify-between gap-3">
+					<h1 className="display text-2xl">Activity</h1>
+					<div className="flex shrink-0 items-center gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							className="size-10 p-0 lg:h-8 lg:w-auto lg:px-3"
+							onClick={props.onAutoRefresh}
+							aria-pressed={autoRefresh}
+							title={autoRefresh ? "Pause automatic updates" : "Resume automatic updates"}
+						>
 							{autoRefresh ? <PauseIcon /> : <PlayIcon />}
-							{autoRefresh ? "Auto refresh" : "Paused"}
+							<span className="sr-only lg:not-sr-only">{autoRefresh ? "Auto refresh" : "Paused"}</span>
 						</Button>
-						<Button variant="outline" size="sm" onClick={props.onRefresh} disabled={isFetching}>
+						<Button
+							variant="outline"
+							size="sm"
+							className="size-10 p-0 lg:h-8 lg:w-auto lg:px-3"
+							onClick={props.onRefresh}
+							disabled={isFetching}
+							title="Refresh activity"
+						>
 							<RefreshCwIcon />
-							{isFetching ? "Refreshing" : "Refresh"}
+							<span className="sr-only lg:not-sr-only">{isFetching ? "Refreshing" : "Refresh"}</span>
 						</Button>
-					</>
-				}
-			/>
-			<div className="flex flex-wrap items-center justify-between gap-3">
+					</div>
+				</div>
+				<p className="mt-1 text-sm text-muted-foreground">
+					<span className="lg:hidden">Conversations across your agents.</span>
+					<span className="hidden lg:inline">Follow your agents’ conversations and shared swarm boards.</span>
+				</p>
+			</header>
+			<div className="flex items-center justify-between gap-2">
 				<ToggleGroup
 					type="single"
 					value={window}
@@ -97,13 +113,22 @@ function ActivityHeader(props: ActivityViewProps) {
 						props.onWindow(value);
 					}}
 				>
-					<ToggleGroupItem value="1h">1 hour</ToggleGroupItem>
-					<ToggleGroupItem value="24h">24 hours</ToggleGroupItem>
-					<ToggleGroupItem value="7d">7 days</ToggleGroupItem>
+					<ToggleGroupItem value="1h" aria-label="1 hour" className="h-10 lg:h-8">
+						<span className="lg:hidden">1h</span>
+						<span className="hidden lg:inline">1 hour</span>
+					</ToggleGroupItem>
+					<ToggleGroupItem value="24h" aria-label="24 hours" className="h-10 lg:h-8">
+						<span className="lg:hidden">24h</span>
+						<span className="hidden lg:inline">24 hours</span>
+					</ToggleGroupItem>
+					<ToggleGroupItem value="7d" aria-label="7 days" className="h-10 lg:h-8">
+						<span className="lg:hidden">7d</span>
+						<span className="hidden lg:inline">7 days</span>
+					</ToggleGroupItem>
 				</ToggleGroup>
-				<p className="text-xs text-muted-foreground">
+				<p className="text-right text-[11px] text-muted-foreground lg:text-xs">
 					{data ? `As of ${activityTime(data.to)}` : "Recent activity"}
-					{autoRefresh ? " · Updates every 30s" : " · Updates paused"}
+					<span className="block lg:inline">{autoRefresh ? " · Updates every 30s" : " · Updates paused"}</span>
 				</p>
 			</div>
 		</>
@@ -192,13 +217,13 @@ function ActivityContent({ data, window }: { data: ActivityData; window: Activit
 					selected={model.selectedBucket}
 					onSelect={model.selectBucket}
 				/>
-				<ActivityMessages model={model} />
 				<ActivitySidebar
 					attention={data.attention}
 					entries={filterActivity(model.entries, { ...model.filters, source: "all" })}
 					selectedSource={model.filters.source}
 					onSource={(source) => model.updateFilters({ source })}
 				/>
+				<ActivityMessages model={model} />
 			</div>
 			<ActivityDetail
 				entry={model.entries.find((entry) => entry.id === model.selectedId) ?? null}
@@ -213,23 +238,33 @@ function ActivityFiltersToolbar({ model }: { model: ActivityModel }) {
 
 	return (
 		<>
-			<div className="flex flex-col flex-wrap gap-3 sm:flex-row sm:items-center">
+			<div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:gap-3">
 				<ToggleGroup
 					type="single"
 					value={filters.kind}
 					size="sm"
 					aria-label="Activity sources"
+					className="w-full lg:w-fit"
 					onValueChange={(kind) => {
 						if (kind === "all" || kind === "chat" || kind === "swarm") updateFilters({ kind, source: "all" });
 					}}
 				>
-					<ToggleGroupItem value="all">All activity</ToggleGroupItem>
-					<ToggleGroupItem value="chat">Direct chats</ToggleGroupItem>
-					<ToggleGroupItem value="swarm">Swarm boards</ToggleGroupItem>
+					<ToggleGroupItem value="all" className="h-10 min-w-0 flex-1 text-xs lg:h-8 lg:flex-none lg:text-sm">
+						All activity
+					</ToggleGroupItem>
+					<ToggleGroupItem value="chat" className="h-10 min-w-0 flex-1 text-xs lg:h-8 lg:flex-none lg:text-sm">
+						Direct chats
+					</ToggleGroupItem>
+					<ToggleGroupItem value="swarm" className="h-10 min-w-0 flex-1 text-xs lg:h-8 lg:flex-none lg:text-sm">
+						Swarm boards
+					</ToggleGroupItem>
 				</ToggleGroup>
-				<div className="flex min-w-0 flex-1 flex-wrap gap-2 sm:justify-end">
+				<div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 lg:flex lg:flex-1 lg:flex-wrap lg:justify-end">
 					<Select value={filters.agent} onValueChange={(agent) => updateFilters({ agent })}>
-						<SelectTrigger aria-label="Filter by agent" className="w-40">
+						<SelectTrigger
+							aria-label="Filter by agent"
+							className="min-w-0 w-full data-[size=default]:h-10 lg:w-40 lg:data-[size=default]:h-9"
+						>
 							<SelectValue placeholder="All agents" />
 						</SelectTrigger>
 						<SelectContent>
@@ -243,13 +278,13 @@ function ActivityFiltersToolbar({ model }: { model: ActivityModel }) {
 							</SelectGroup>
 						</SelectContent>
 					</Select>
-					<InputGroup className="min-w-40 flex-1 sm:max-w-72">
+					<InputGroup className="h-10 min-w-0 lg:h-9 lg:min-w-40 lg:flex-1 lg:max-w-72">
 						<InputGroupAddon>
 							<SearchIcon />
 						</InputGroupAddon>
 						<InputGroupInput
 							aria-label="Search activity"
-							placeholder="Search previews or participants…"
+							placeholder="Search activity…"
 							value={filters.search}
 							onChange={(event) => updateFilters({ search: event.target.value })}
 						/>
@@ -300,11 +335,19 @@ function ActivityStats({ model }: { model: ActivityModel }) {
 	const { filtered, sources } = model;
 
 	return (
-		<dl className="grid grid-cols-2 gap-x-6 gap-y-5 border-y py-3 sm:grid-cols-4">
-			<ActivityStat label="Messages in view" value={filtered.length} />
-			<ActivityStat label="Direct chats" value={sources.filter(({ source }) => source.kind === "chat").length} />
-			<ActivityStat label="Swarm boards" value={sources.filter(({ source }) => source.kind === "swarm").length} />
-			<ActivityStat label="Agents involved" value={activityParticipants(filtered).length} />
+		<dl className="grid grid-cols-4 gap-2 border-y py-3 lg:gap-6">
+			<ActivityStat label="Messages in view" mobileLabel="Messages" value={filtered.length} />
+			<ActivityStat
+				label="Direct chats"
+				mobileLabel="Chats"
+				value={sources.filter(({ source }) => source.kind === "chat").length}
+			/>
+			<ActivityStat
+				label="Swarm boards"
+				mobileLabel="Boards"
+				value={sources.filter(({ source }) => source.kind === "swarm").length}
+			/>
+			<ActivityStat label="Agents involved" mobileLabel="Agents" value={activityParticipants(filtered).length} />
 		</dl>
 	);
 }
@@ -366,11 +409,14 @@ function ActivityMessages({ model }: { model: ActivityModel }) {
 	);
 }
 
-function ActivityStat({ label, value }: { label: string; value: number }) {
+function ActivityStat({ label, mobileLabel, value }: { label: string; mobileLabel: string; value: number }) {
 	return (
 		<div>
-			<dt className="text-xs text-muted-foreground">{label}</dt>
-			<dd className="mt-1 font-mono text-3xl tracking-tight tabular-nums">{value.toLocaleString()}</dd>
+			<dt aria-label={label} className="text-[11px] text-muted-foreground lg:text-xs">
+				<span className="lg:hidden">{mobileLabel}</span>
+				<span className="hidden lg:inline">{label}</span>
+			</dt>
+			<dd className="mt-1 font-mono text-2xl tracking-tight tabular-nums lg:text-3xl">{value.toLocaleString()}</dd>
 		</div>
 	);
 }
@@ -378,7 +424,7 @@ function ActivityStat({ label, value }: { label: string; value: number }) {
 function ActivityLoading() {
 	return (
 		<div aria-label="Loading activity" className="flex flex-col gap-5">
-			<div className="grid grid-cols-2 gap-5 sm:grid-cols-4">
+			<div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
 				{["messages", "chats", "boards", "agents"].map((key) => (
 					<Skeleton key={key} className="h-20" />
 				))}

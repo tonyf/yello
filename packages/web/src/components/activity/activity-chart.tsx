@@ -25,10 +25,10 @@ export function ActivityChart({
 	return (
 		<section
 			aria-label="Message activity over time"
-			className="order-0 min-w-0 rounded-2xl border bg-card px-5 pt-4 pb-3"
+			className="order-0 min-w-0 rounded-2xl border bg-card px-3 pt-4 pb-3 lg:px-5"
 		>
-			<div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-				<div className="flex items-baseline gap-3">
+			<div className="mb-4 flex flex-wrap items-center justify-between gap-2 lg:mb-5">
+				<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
 					<h2 className="text-sm font-medium">Message activity</h2>
 					<span className="text-xs text-muted-foreground">{interval} intervals</span>
 				</div>
@@ -43,7 +43,7 @@ export function ActivityChart({
 					</span>
 				</div>
 			</div>
-			<div className="flex gap-3">
+			<div className="flex gap-2 lg:gap-3">
 				<div
 					aria-hidden="true"
 					className="flex h-24 w-7 shrink-0 flex-col justify-between text-right font-mono text-[10px] text-muted-foreground"
@@ -59,7 +59,7 @@ export function ActivityChart({
 					>
 						<div className="absolute inset-x-0 top-1/2 border-t border-dashed border-border/60" />
 					</div>
-					<div className="relative flex h-24 items-end gap-1">
+					<div className="relative flex h-24 items-end gap-0.5 lg:gap-1">
 						{buckets.map((bucket, index) => {
 							const active = selected?.from === bucket.from;
 							const label = `${activityTime(bucket.from, window === "7d")} – ${activityTime(bucket.to)}: ${bucket.chat} direct messages, ${bucket.swarm} swarm posts`;
@@ -122,7 +122,7 @@ export function ActivityChart({
 					</div>
 				</div>
 			</div>
-			<div className="mt-3 flex min-h-7 items-center justify-between gap-2 text-xs text-muted-foreground">
+			<div className="mt-3 hidden min-h-7 items-center justify-between gap-2 text-xs text-muted-foreground lg:flex">
 				<span>
 					{selected
 						? `${activityTime(selected.from, true)} – ${activityTime(selected.to)}`
@@ -149,12 +149,12 @@ function ActivityIntervalSelect({
 	onSelect: (bucket: ActivityBucket | null) => void;
 }) {
 	return (
-		<div className="mt-2 sm:hidden">
+		<div className="mt-2 lg:hidden">
 			<Select
 				value={selected ? String(selected.from) : "all"}
 				onValueChange={(value) => onSelect(buckets.find((bucket) => String(bucket.from) === value) ?? null)}
 			>
-				<SelectTrigger aria-label="Filter time interval" className="w-full">
+				<SelectTrigger aria-label="Filter time interval" className="w-full data-[size=default]:h-10">
 					<SelectValue placeholder="All intervals" />
 				</SelectTrigger>
 				<SelectContent>

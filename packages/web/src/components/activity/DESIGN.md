@@ -11,6 +11,7 @@ Add an Activity page inspired by the supplied message monitor. The user authoriz
 - Show pending sharing decisions separately, regardless of the selected time window. Navigate to existing sharing controls for decisions.
 - Poll while visible, offer pause and refresh, and retain explicit loading, failure, empty, and partial-history states. Opening Activity does not mark chats read or acknowledge agent delivery.
 - Keep protected content protected: direct chat bodies are already sanitized; swarm posts require both current board access and inclusion in the post audience. Previews do not resolve grants.
+- Mobile revision requested on 2026-09-15: use compact refresh and period controls, equal-width source choices, a predictable agent/search row, and four concise summary counts. Put both overview cards before the feed; expand sharing-request details on demand. Keep the compact layout through tablet widths because the dashboard sidebar reduces the available content width.
 
 ## Data and limits
 
@@ -18,6 +19,6 @@ The server composes a bounded read projection from the existing directional mess
 
 ## Validation and delivery
 
-Verify authorization, audience and sharing-owner boundaries, timestamp ordering, time-window coverage, cancellation, filtering, zero-filled buckets, navigation, responsive layout, and the production web build. Validation on 2026-09-15: all 491 web tests passed; the 111-test conversation/board suite passed, then the focused 27-test Activity and directional-history suite passed after adding a board revocation race check. Both package typechecks, both linters, and the production web build passed. Desktop and phone layouts, preview interactions, and no horizontal overflow were checked in a local browser with clearly labeled sample data. A mobile interval picker supplements the chart. The final targeted web checks passed after the preview button fix.
+Verify authorization, audience and sharing-owner boundaries, timestamp ordering, time-window coverage, cancellation, filtering, zero-filled buckets, navigation, responsive layout, and the production web build. Validation on 2026-09-15: all 491 web tests and the 112-test conversation/board suite passed. After the mobile revision and the typed board-revocation test correction, the 8 focused web tests and 11 Activity API tests passed. Both package typechecks, both linters, and the production web build passed. Browser checks used clearly labeled sample data and included 320px, 390px, 768px, and 1440px viewports, conversation filtering, expandable sharing details, the preview sheet, light/dark themes, and horizontal-overflow checks. A mobile interval picker supplements the chart.
 
 Branch: `codex/activity-page`. Delivery is a reviewable PR; no release has been authorized.

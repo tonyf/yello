@@ -275,10 +275,16 @@ it("drops board activity if membership is revoked while another source is being 
 	await post("Revoked before delivery");
 	const authorize = viewerCursors.authorizedViewerChats;
 
-	const spy = vi.spyOn(viewerCursors, "authorizedViewerChats").mockImplementationOnce(async (userId, ids) => {
-		await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, a));
+	const spy = vi.spyOn(viewerCursors, "authorizedViewerChats").mockImplementationOnce((userId, ids) => {
+		const query = authorize(userId, ids);
+		const execute = query.execute.bind(query);
+		vi.spyOn(query, "execute").mockImplementationOnce(async () => {
+			await db.update(s.swarmMember).set({ status: "removed" }).where(eq(s.swarmMember.agentProfileId, a));
 
-		return authorize(userId, ids);
+			return execute();
+		});
+
+		return query;
 	});
 
 	try {

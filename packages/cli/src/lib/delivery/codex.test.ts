@@ -17,6 +17,103 @@ const presentation: NativePresentation = {
 	ack: "yello delivery ack",
 };
 
+test("thread names refresh on attach and reconnect, and only matching events notify name subscribers", async () => {
+	const server = fakeCodexServer();
+	const disconnected = Promise.withResolvers<void>();
+	const adapter = CodexAdapter.forSocket("one", server.path, undefined, () => disconnected.resolve());
+	const names: Array<string | undefined> = [];
+	const stop = adapter.onNameChange((name) => names.push(name));
+	let readinessChanges = 0;
+	adapter.onReadinessChange(() => readinessChanges++);
+
+	try {
+		server.state.thread.name = "Initial task";
+		await adapter.attach();
+		expect(adapter.threadName).toBe("Initial task");
+		server.notify("thread/name/updated", { threadId: "other", threadName: "Wrong task" });
+		server.notify("thread/name/updated", { threadId: "one", threadName: "Renamed task" });
+		server.state.thread.name = "Renamed task";
+		await adapter.ready(0);
+		expect(names).toEqual(["Initial task", "Renamed task"]);
+		expect(readinessChanges).toBe(0);
+		server.disconnect();
+		await disconnected.promise;
+		server.state.thread.name = "Changed while disconnected";
+		await adapter.attach();
+		expect(adapter.threadName).toBe("Changed while disconnected");
+		stop();
+		server.state.thread.name = "After unsubscribe";
+		await adapter.ready(0);
+		expect(names).toEqual(["Initial task", "Renamed task", "Changed while disconnected"]);
+	} finally {
+		await adapter.close();
+		server.close();
+	}
+});
+
+test("clearing a thread name preserves the native connection and subsequent delivery", async () => {
+	const server = fakeCodexServer();
+	const disconnected: unknown[] = [];
+	const adapter = CodexAdapter.forSocket("one", server.path, undefined, (error) => disconnected.push(error));
+	const names: Array<string | undefined> = [];
+	adapter.onNameChange((name) => names.push(name));
+	let readinessChanges = 0;
+	adapter.onReadinessChange(() => readinessChanges++);
+
+	try {
+		server.state.thread.name = "Named task";
+		await adapter.attach();
+		const initialized = server.requests.filter(({ method }) => method === "initialize").length;
+		server.notify("thread/name/updated", { threadId: "one", threadName: null });
+		server.state.thread.name = null;
+		// A request on the same connection completes after the preceding notification is handled.
+		await adapter.ready(0);
+		expect(names).toEqual(["Named task", undefined]);
+		expect(disconnected).toEqual([]);
+		expect(readinessChanges).toBe(0);
+		expect(await adapter.submit(presentation)).toMatchObject({ kind: "success" });
+		server.notify("thread/name/updated", { threadId: "one", threadName: "Named again" });
+		server.state.thread.name = "Named again";
+		await adapter.ready(0);
+		expect(adapter.threadName).toBe("Named again");
+		expect(server.requests.filter(({ method }) => method === "initialize")).toHaveLength(initialized);
+	} finally {
+		await adapter.close();
+		server.close();
+	}
+});
+
+test.each(["Latest name", null])("a delayed thread snapshot cannot overwrite a newer name event: %s", async (name) => {
+	const server = fakeCodexServer();
+	const adapter = CodexAdapter.forSocket("one", server.path);
+	server.behaviors.set("thread/read", [{ kind: "block" }]);
+	const processed = Promise.withResolvers<void>();
+	adapter.onReadinessChange(() => processed.resolve());
+
+	try {
+		const attaching = adapter.attach();
+		const deadline = Date.now() + 2000;
+
+		while (!server.requests.some(({ method }) => method === "thread/read")) {
+			if (Date.now() > deadline) throw new Error("Thread read was not sent");
+			await Bun.sleep(5);
+		}
+
+		const read = server.requests.find(({ method }) => method === "thread/read");
+
+		if (read?.id === undefined) throw new Error("Missing read request ID");
+		server.notify("thread/name/updated", { threadId: "one", threadName: name });
+		server.notify("thread/status/changed", { threadId: "one", status: server.state.thread.status });
+		await processed.promise;
+		server.respond(read.id, { thread: { ...server.state.thread, name: "Older snapshot" } });
+		await attaching;
+		expect(adapter.threadName).toBe(name ?? undefined);
+	} finally {
+		await adapter.close();
+		server.close();
+	}
+});
+
 test("matching readiness notifications invalidate the cache and subscriptions can detach", async () => {
 	const server = fakeCodexServer();
 	const adapter = CodexAdapter.forSocket("one", server.path);

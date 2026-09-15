@@ -139,6 +139,9 @@ export function fakeCodexServer(threadId = "one") {
 		requests,
 		state,
 		behaviors,
+		respond(id: number | string, result: unknown) {
+			for (const socket of sockets) socket.send(JSON.stringify({ id, result }));
+		},
 		disconnect() {
 			for (const socket of sockets) socket.close();
 		},

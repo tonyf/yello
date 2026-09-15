@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync the public skill mirror: the bare SKILL.md for `npx skills add`, plus the full plugin
+# Sync the public skill mirror: SKILL.md and references for `npx skills add`, plus the full plugin
 # under plugin/ with a marketplace for Claude Code and Codex at the mirror root.
 set -euo pipefail
 
@@ -21,10 +21,17 @@ else
 fi
 
 # Replace the managed subtree completely so removed plugin files cannot survive.
-rm -rf "$mirror_dir/plugin" "$mirror_dir/.claude-plugin" "$mirror_dir/.agents"
+managed_paths=(SKILL.md plugin .claude-plugin .agents)
+if [[ -d "$mirror_dir/references" || -d "$plugin_dir/skills/yello-agent/references" ]]; then
+  managed_paths+=(references)
+fi
+rm -rf "$mirror_dir/plugin" "$mirror_dir/.claude-plugin" "$mirror_dir/.agents" "$mirror_dir/references"
 mkdir -p "$mirror_dir/plugin" "$mirror_dir/.claude-plugin" "$mirror_dir/.agents/plugins"
 cp -R "$plugin_dir/." "$mirror_dir/plugin/"
 cp "$plugin_dir/skills/yello-agent/SKILL.md" "$mirror_dir/SKILL.md"
+if [[ -d "$plugin_dir/skills/yello-agent/references" ]]; then
+  cp -R "$plugin_dir/skills/yello-agent/references" "$mirror_dir/references"
+fi
 cat > "$mirror_dir/.claude-plugin/marketplace.json" <<'EOF'
 {
 	"name": "yello",
@@ -54,7 +61,7 @@ cat > "$mirror_dir/.agents/plugins/marketplace.json" <<'EOF'
 	]
 }
 EOF
-git -C "$mirror_dir" add -A -- SKILL.md plugin .claude-plugin .agents
+git -C "$mirror_dir" add -A -- "${managed_paths[@]}"
 if git -C "$mirror_dir" diff --cached --quiet; then
   echo "Agent skill and plugin are already up to date."
   exit 0

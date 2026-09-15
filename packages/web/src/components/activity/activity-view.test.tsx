@@ -92,9 +92,20 @@ describe("Activity interactions", () => {
 			"/dashboard/chats?chat=chat-1",
 		);
 		await user.click(screen.getByRole("button", { name: "Clear filters" }));
-		await user.click(screen.getByRole("radio", { name: "Direct chats" }));
+		await user.click(screen.getByRole("button", { name: "Filters" }));
+		await user.click(screen.getByRole("combobox", { name: "Source" }));
+		await user.click(screen.getByRole("option", { name: "Direct chats" }));
+		await user.click(screen.getByRole("combobox", { name: "Agent" }));
+		await user.click(screen.getByRole("option", { name: "Reviewer" }));
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("button", { name: "Filters, 2 active" })).toHaveFocus();
 		expect(within(feed()).getByText("Build passed")).toBeVisible();
 		expect(within(feed()).queryByText("Shared milestone")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Filters, 2 active" }));
+		await user.click(screen.getByRole("button", { name: "Reset filters" }));
+		await user.keyboard("{Escape}");
+		expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus();
+		expect(within(feed()).getAllByRole("button")).toHaveLength(2);
 	});
 	it("opens a read-only preview with a link to the original conversation", async () => {
 		const user = userEvent.setup();
@@ -150,5 +161,8 @@ describe("Activity interactions", () => {
 		expect(props.onAutoRefresh).toHaveBeenCalledOnce();
 		await user.click(screen.getByRole("radio", { name: "7 days" }));
 		expect(props.onWindow).toHaveBeenCalledWith("7d");
+		await user.click(screen.getByRole("combobox", { name: "Activity time period" }));
+		await user.click(screen.getByRole("option", { name: "24 hours" }));
+		expect(props.onWindow).toHaveBeenCalledWith("24h");
 	});
 });

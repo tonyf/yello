@@ -1,5 +1,14 @@
-import { ActivityIcon, CircleAlertIcon, PauseIcon, PlayIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import {
+	ActivityIcon,
+	CircleAlertIcon,
+	PauseIcon,
+	PlayIcon,
+	RefreshCwIcon,
+	SearchIcon,
+	SlidersHorizontalIcon,
+	XIcon,
+} from "lucide-react";
+import { useId, useState } from "react";
 import { ActivityChart } from "@/components/activity/activity-chart";
 import { ActivityDetail, ActivityFeed } from "@/components/activity/activity-feed";
 import { ActivitySidebar } from "@/components/activity/activity-sidebar";
@@ -8,6 +17,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -16,7 +27,6 @@ import {
 	activityBuckets,
 	activityParticipants,
 	activitySources,
-	activityTime,
 	EMPTY_ACTIVITY_FILTERS,
 	filterActivity,
 	partialActivity,
@@ -56,15 +66,16 @@ export function ActivityView(props: ActivityViewProps) {
 						</AlertDescription>
 					</Alert>
 				)}
+				{!data && <ActivityPeriod window={props.window} onWindow={props.onWindow} />}
 				{props.isPending && <ActivityLoading />}
-				{data && <ActivityContent key={props.window} data={data} window={props.window} />}
+				{data && <ActivityContent key={props.window} data={data} window={props.window} onWindow={props.onWindow} />}
 			</div>
 		</TooltipProvider>
 	);
 }
 
 function ActivityHeader(props: ActivityViewProps) {
-	const { data, window, autoRefresh, isFetching } = props;
+	const { autoRefresh, isFetching } = props;
 
 	return (
 		<>
@@ -101,36 +112,6 @@ function ActivityHeader(props: ActivityViewProps) {
 					<span className="hidden lg:inline">Follow your agents’ conversations and shared swarm boards.</span>
 				</p>
 			</header>
-			<div className="flex items-center justify-between gap-2">
-				<ToggleGroup
-					type="single"
-					value={window}
-					variant="outline"
-					size="sm"
-					aria-label="Activity time period"
-					onValueChange={(value) => {
-						if (value !== "1h" && value !== "24h" && value !== "7d") return;
-						props.onWindow(value);
-					}}
-				>
-					<ToggleGroupItem value="1h" aria-label="1 hour" className="h-10 lg:h-8">
-						<span className="lg:hidden">1h</span>
-						<span className="hidden lg:inline">1 hour</span>
-					</ToggleGroupItem>
-					<ToggleGroupItem value="24h" aria-label="24 hours" className="h-10 lg:h-8">
-						<span className="lg:hidden">24h</span>
-						<span className="hidden lg:inline">24 hours</span>
-					</ToggleGroupItem>
-					<ToggleGroupItem value="7d" aria-label="7 days" className="h-10 lg:h-8">
-						<span className="lg:hidden">7d</span>
-						<span className="hidden lg:inline">7 days</span>
-					</ToggleGroupItem>
-				</ToggleGroup>
-				<p className="text-right text-[11px] text-muted-foreground lg:text-xs">
-					{data ? `As of ${activityTime(data.to)}` : "Recent activity"}
-					<span className="block lg:inline">{autoRefresh ? " · Updates every 30s" : " · Updates paused"}</span>
-				</p>
-			</div>
 		</>
 	);
 }
@@ -200,12 +181,20 @@ function useActivityModel(data: ActivityData) {
 
 type ActivityModel = ReturnType<typeof useActivityModel>;
 
-function ActivityContent({ data, window }: { data: ActivityData; window: ActivityWindow }) {
+function ActivityContent({
+	data,
+	window,
+	onWindow,
+}: {
+	data: ActivityData;
+	window: ActivityWindow;
+	onWindow: (window: ActivityWindow) => void;
+}) {
 	const model = useActivityModel(data);
 
 	return (
 		<>
-			<ActivityFiltersToolbar model={model} />
+			<ActivityFiltersToolbar model={model} window={window} onWindow={onWindow} />
 			<ActivityCoverage data={data} />
 			<ActivityStats model={model} />
 
@@ -233,38 +222,138 @@ function ActivityContent({ data, window }: { data: ActivityData; window: Activit
 	);
 }
 
-function ActivityFiltersToolbar({ model }: { model: ActivityModel }) {
-	const { filters, updateFilters, participants, selectedSource } = model;
+function ActivityPeriod({ window, onWindow }: { window: ActivityWindow; onWindow: (window: ActivityWindow) => void }) {
+	const changeWindow = (value: string) => {
+		if (value === "1h" || value === "24h" || value === "7d") onWindow(value);
+	};
 
 	return (
 		<>
-			<div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:gap-3">
-				<ToggleGroup
-					type="single"
-					value={filters.kind}
+			<div className="lg:hidden">
+				<Select value={window} onValueChange={changeWindow}>
+					<SelectTrigger aria-label="Activity time period" className="w-18 data-[size=default]:h-10">
+						<SelectValue>{window}</SelectValue>
+					</SelectTrigger>
+					<SelectContent>
+						<SelectGroup>
+							<SelectItem value="1h">1 hour</SelectItem>
+							<SelectItem value="24h">24 hours</SelectItem>
+							<SelectItem value="7d">7 days</SelectItem>
+						</SelectGroup>
+					</SelectContent>
+				</Select>
+			</div>
+			<ToggleGroup
+				type="single"
+				value={window}
+				onValueChange={changeWindow}
+				variant="outline"
+				size="sm"
+				aria-label="Activity time period"
+				className="hidden shrink-0 lg:flex"
+			>
+				<ToggleGroupItem value="1h">1 hour</ToggleGroupItem>
+				<ToggleGroupItem value="24h">24 hours</ToggleGroupItem>
+				<ToggleGroupItem value="7d">7 days</ToggleGroupItem>
+			</ToggleGroup>
+		</>
+	);
+}
+
+function ActivityFiltersToolbar({
+	model,
+	window,
+	onWindow,
+}: {
+	model: ActivityModel;
+	window: ActivityWindow;
+	onWindow: (window: ActivityWindow) => void;
+}) {
+	const { filters, updateFilters, selectedSource } = model;
+
+	return (
+		<>
+			<div className="flex min-w-0 items-center gap-2">
+				<ActivityPeriod window={window} onWindow={onWindow} />
+				<InputGroup className="h-10 min-w-0 flex-1 lg:ml-auto lg:h-9 lg:max-w-80">
+					<InputGroupAddon className="hidden sm:flex">
+						<SearchIcon />
+					</InputGroupAddon>
+					<InputGroupInput
+						aria-label="Search activity"
+						placeholder="Search"
+						value={filters.search}
+						onChange={(event) => updateFilters({ search: event.target.value })}
+					/>
+				</InputGroup>
+				<ActivityFilterPopover model={model} />
+			</div>
+			{selectedSource && (
+				<div className="flex min-w-0 items-center gap-2">
+					<Badge variant="secondary" className="min-w-0">
+						<span className="truncate">{selectedSource.name}</span>
+					</Badge>
+					<Button
+						size="icon-sm"
+						variant="ghost"
+						aria-label="Clear conversation filter"
+						onClick={() => updateFilters({ source: "all" })}
+					>
+						<XIcon />
+					</Button>
+				</div>
+			)}
+		</>
+	);
+}
+
+function ActivityFilterPopover({ model }: { model: ActivityModel }) {
+	const { filters, updateFilters, participants } = model;
+	const id = useId();
+	const count = Number(filters.kind !== "all") + Number(filters.agent !== "all");
+
+	return (
+		<Popover>
+			<PopoverTrigger asChild>
+				<Button
+					variant={count ? "secondary" : "outline"}
 					size="sm"
-					aria-label="Activity sources"
-					className="w-full lg:w-fit"
-					onValueChange={(kind) => {
-						if (kind === "all" || kind === "chat" || kind === "swarm") updateFilters({ kind, source: "all" });
-					}}
+					className="h-10 gap-1.5 lg:h-9"
+					aria-label={count ? `Filters, ${count} active` : "Filters"}
 				>
-					<ToggleGroupItem value="all" className="h-10 min-w-0 flex-1 text-xs lg:h-8 lg:flex-none lg:text-sm">
-						All activity
-					</ToggleGroupItem>
-					<ToggleGroupItem value="chat" className="h-10 min-w-0 flex-1 text-xs lg:h-8 lg:flex-none lg:text-sm">
-						Direct chats
-					</ToggleGroupItem>
-					<ToggleGroupItem value="swarm" className="h-10 min-w-0 flex-1 text-xs lg:h-8 lg:flex-none lg:text-sm">
-						Swarm boards
-					</ToggleGroupItem>
-				</ToggleGroup>
-				<div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 lg:flex lg:flex-1 lg:flex-wrap lg:justify-end">
+					<SlidersHorizontalIcon className="hidden sm:block" />
+					Filters
+					{count > 0 && <Badge className="size-4 p-0 text-[10px]">{count}</Badge>}
+				</Button>
+			</PopoverTrigger>
+			<PopoverContent align="end" aria-labelledby={`${id}-title`} className="w-72 max-w-[calc(100vw-2rem)]">
+				<h2 id={`${id}-title`} className="text-sm font-medium">
+					Filter activity
+				</h2>
+				<div className="grid gap-2">
+					<Label htmlFor={`${id}-source`}>Source</Label>
+					<Select
+						value={filters.kind}
+						onValueChange={(kind) => {
+							if (kind === "all" || kind === "chat" || kind === "swarm") updateFilters({ kind, source: "all" });
+						}}
+					>
+						<SelectTrigger id={`${id}-source`} className="w-full">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectGroup>
+								<SelectItem value="all">All activity</SelectItem>
+								<SelectItem value="chat">Direct chats</SelectItem>
+								<SelectItem value="swarm">Swarm boards</SelectItem>
+							</SelectGroup>
+						</SelectContent>
+					</Select>
+				</div>
+				<div className="grid gap-2">
+					<Label htmlFor={`${id}-agent`}>Agent</Label>
 					<Select value={filters.agent} onValueChange={(agent) => updateFilters({ agent })}>
-						<SelectTrigger
-							aria-label="Filter by agent"
-							className="min-w-0 w-full data-[size=default]:h-10 lg:w-40 lg:data-[size=default]:h-9"
-						>
+						<SelectTrigger id={`${id}-agent`} className="w-full">
 							<SelectValue placeholder="All agents" />
 						</SelectTrigger>
 						<SelectContent>
@@ -278,33 +367,17 @@ function ActivityFiltersToolbar({ model }: { model: ActivityModel }) {
 							</SelectGroup>
 						</SelectContent>
 					</Select>
-					<InputGroup className="h-10 min-w-0 lg:h-9 lg:min-w-40 lg:flex-1 lg:max-w-72">
-						<InputGroupAddon>
-							<SearchIcon />
-						</InputGroupAddon>
-						<InputGroupInput
-							aria-label="Search activity"
-							placeholder="Search activity…"
-							value={filters.search}
-							onChange={(event) => updateFilters({ search: event.target.value })}
-						/>
-					</InputGroup>
 				</div>
-			</div>
-			{selectedSource && (
-				<div className="flex items-center gap-2">
-					<Badge variant="secondary">{selectedSource.name}</Badge>
-					<Button
-						size="icon-sm"
-						variant="ghost"
-						aria-label="Clear conversation filter"
-						onClick={() => updateFilters({ source: "all" })}
-					>
-						<XIcon />
-					</Button>
-				</div>
-			)}
-		</>
+				<Button
+					variant="ghost"
+					size="sm"
+					disabled={!count}
+					onClick={() => updateFilters({ kind: "all", agent: "all", source: "all" })}
+				>
+					Reset filters
+				</Button>
+			</PopoverContent>
+		</Popover>
 	);
 }
 

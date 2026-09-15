@@ -1,6 +1,5 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { SQL } from "bun";
 import { z } from "zod";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
@@ -39,7 +38,7 @@ async function until(predicate: () => Promise<boolean>, label: string, timeout =
 /** Compiled commands, real SQL/storage, and Redis delivery between separate server processes. */
 // oxlint-disable-next-line complexity/complexity -- Keep these independently gated effects and their cleanup in one scenario.
 export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
-	const sql = new SQL(harness.databaseUrl);
+	const sql = harness.sql;
 	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
 	const native = ["discovery-receiver", "discovery-sender"].map((id) => ({ id, host: fakeCodexServer(id) }));
 	const prefix = `e2e-disc-${harness.runId}-`;
@@ -188,6 +187,5 @@ export async function exerciseDiscoveryScheduling(harness: CliE2EHarness) {
 		}
 
 		await sql`DELETE FROM agent_profile WHERE username LIKE ${`${prefix}%`}`;
-		await sql.close();
 	}
 }

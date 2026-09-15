@@ -192,3 +192,8 @@ jobs:
           YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e
           YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
         run: bun run test:cli:e2e
+
+      - name: Run CLI live-server E2E with local PGlite
+        env:
+          YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
+        run: bun run test:cli:e2e

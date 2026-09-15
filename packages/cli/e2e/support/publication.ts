@@ -1,7 +1,6 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
 import { AgentAuthClient } from "@auth/agent";
-import { SQL } from "bun";
 import { FileAgentStorage } from "../../src/lib/agent-storage";
 import { YelloApi } from "../../src/lib/api";
 import type { CliE2EHarness } from "./harness";
@@ -12,7 +11,7 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 	const auth = new AgentAuthClient({ storage, urls: [harness.serverOrigin] });
 	const runtimeId = String(alice.agentAuthId);
 	const api = new YelloApi(harness.serverOrigin, auth, runtimeId);
-	const sql = new SQL(harness.databaseUrl);
+	const sql = harness.sql;
 
 	try {
 		const [grant] =
@@ -68,6 +67,5 @@ export async function exercisePublication(harness: CliE2EHarness, alice: AgentPr
 		expect((await api.self()).visibility).toBe("public");
 	} finally {
 		auth.destroy();
-		await sql.close();
 	}
 }

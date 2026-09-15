@@ -155,6 +155,7 @@ for (const endpoint of [{ nativeSocket: "/missing/app-server.sock" }, { desktopS
 	for (const event of ["Stop", "UserPromptSubmit"] as const) {
 		test(`${event} is silent and makes no connector requests with ${Object.keys(endpoint)[0]}`, async () => {
 			const f = await fixture(endpoint);
+			writeSupervisor(f.path, supervisorFor(f.registration));
 			expect(await turnHook(event)).toEqual({ stdout: "", stderr: "", code: 0 });
 			expect(f.requests).toEqual([]);
 			// Losing the connector must not make a native task try recovery from a turn hook.
@@ -226,6 +227,33 @@ test("a live fallback supervisor still allows hook delivery", async () => {
 	expect(await hookDelivery(f.context, undefined, AbortSignal.timeout(2000))).toEqual(["Yello test message"]);
 	expect(f.requests).toEqual(["/status", "/drain"]);
 });
+
+for (const endpoint of [{ nativeSocket: "/missing/app-server.sock" }, { desktopSocket: "/missing/ipc.sock" }]) {
+	for (const health of ["absent", "exited"] as const) {
+		test(`native ${Object.keys(endpoint)[0]} registration is verified with supervisor ${health}`, async () => {
+			const f = await fixture(endpoint);
+
+			if (health === "exited") {
+				const child = Bun.spawn([process.execPath, "-e", ""], { stdout: "ignore", stderr: "ignore" });
+				await child.exited;
+				writeSupervisor(f.path, { ...supervisorFor(f.registration), pid: child.pid });
+			}
+
+			const reattach = spyOn(attachmentService, "attachSelectedSession").mockResolvedValue(undefined);
+			cleanup.push(() => {
+				reattach.mockRestore();
+			});
+			expect(await hookDelivery(f.context, undefined, AbortSignal.timeout(2000))).toEqual([]);
+			expect(f.requests).toEqual(["/status"]);
+			expect(reattach).not.toHaveBeenCalled();
+
+			// A stale registration must not hide the loss of both supervisor and connector.
+			f.server.stop(true);
+			expect(await hookDelivery(f.context, undefined, AbortSignal.timeout(2000))).toEqual([]);
+			expect(reattach).toHaveBeenCalledTimes(1);
+		});
+	}
+}
 
 for (const mismatch of ["task", "server", "explicit socket", "exited supervisor", "fallback"] as const) {
 	test(`a supervisor with ${mismatch} does not suppress missing-registration recovery`, async () => {

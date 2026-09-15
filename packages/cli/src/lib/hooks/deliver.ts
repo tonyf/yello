@@ -13,8 +13,8 @@ import { type NativeRegistration, readRegistration, verifyRegistration } from ".
 const Drained = z.object({ presentations: z.array(z.string()) });
 
 /**
- * Only fallback delivery uses Codex turn boundaries. Native push connectors own their recovery;
- * a dead fallback connector is replaced through the saved selection.
+ * Only fallback delivery drains at Codex turn boundaries. Live native supervisors own recovery;
+ * without one, verify the saved connector and replace it if it is no longer reachable.
  */
 export async function hookDelivery(context: SessionContext, explicitSocket: string | undefined, signal: AbortSignal) {
 	const serverUrl = getServerUrl();
@@ -36,10 +36,10 @@ export async function hookDelivery(context: SessionContext, explicitSocket: stri
 	)
 		return [];
 
-	let registration = await turnRegistration(storage, context, serverUrl);
+	let registration = await liveRegistration(storage, context, serverUrl);
 
 	if (!registration && (await reattach(context, explicitSocket, signal)))
-		registration = await turnRegistration(storage, context, serverUrl);
+		registration = await liveRegistration(storage, context, serverUrl);
 
 	if (!registration || nativeTransport(registration) !== "hooks") return [];
 
@@ -85,7 +85,7 @@ export async function hookSessionEnd(context: SessionContext, signal: AbortSigna
 	return response.ok;
 }
 
-async function turnRegistration(
+async function liveRegistration(
 	storage: FileAgentStorage,
 	context: SessionContext,
 	serverUrl: string,
@@ -105,8 +105,7 @@ async function turnRegistration(
 		)
 			return undefined;
 
-		// The saved native route is enough to skip this hook, even while its supervisor reconnects.
-		if (nativeTransport(registration) === "hooks") await verifyRegistration(registration, context.key, serverUrl);
+		await verifyRegistration(registration, context.key, serverUrl);
 
 		return registration;
 	} catch {

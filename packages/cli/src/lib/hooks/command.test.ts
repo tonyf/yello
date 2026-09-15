@@ -817,6 +817,72 @@ test("a killed Codex supervisor does not leave its worker running", async () => 
 	expect(supervisorIsLive(supervisor)).toBe(false);
 });
 
+test.each(["app-server", "desktop-ipc"])(
+	"a turn hook recovers %s after both supervisor and worker are killed",
+	async (transport) => {
+		const f = fixture();
+		const codexHome = join(f.directory, "codex");
+		const env = { CODEX_HOME: codexHome };
+		const endpoint = transport === "app-server" ? ["--native-socket", f.native.path] : [];
+
+		if (transport === "desktop-ipc") {
+			mkdirSync(join(codexHome, "ipc"), { recursive: true });
+			const desktop = await fakeCodexDesktop("one", join(codexHome, "ipc", "ipc.sock"));
+			cleanup.push(() => desktop.close());
+		}
+
+		expect(
+			state((await f.run({ args: ["hooks", "session-start", "--via", "codex", ...endpoint], env })).stdout),
+		).toContain("Yello: ready.");
+		const attachment = f.storage.getNativeAttachment("codex:one");
+
+		if (!attachment) throw new Error("missing attachment");
+		const path = attachment.connection.registration;
+		const registration = readRegistration(path);
+		const supervisor = readSupervisor(path);
+
+		if (!supervisor || !registration.connectorPid) throw new Error("missing supervisor or worker");
+		// Freeze the worker so it cannot clean up its registration when its supervisor dies.
+		process.kill(registration.connectorPid, "SIGSTOP");
+		process.kill(supervisor.pid, "SIGKILL");
+		process.kill(registration.connectorPid, "SIGKILL");
+		const deadline = Date.now() + 5000;
+
+		while (supervisorIsLive(supervisor) || supervisorIsLive({ ...supervisor, pid: registration.connectorPid })) {
+			if (Date.now() > deadline) throw new Error("Supervisor or worker did not exit");
+			await Bun.sleep(10);
+		}
+
+		expect(readRegistration(path).generation).toBe(registration.generation);
+
+		const recovered = await f.run({
+			args: ["hooks", "deliver", "--via", "codex", ...endpoint],
+			input: JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "one", cwd: f.directory }),
+			env,
+		});
+
+		expect(recovered).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+		const replacement = readRegistration(path);
+		expect(replacement.generation).not.toBe(registration.generation);
+		expect(replacement.nativeSocket).toBe(registration.nativeSocket);
+		expect(replacement.desktopSocket).toBe(registration.desktopSocket);
+		// Reattachment refreshes the cached profile timestamp while preserving the selected identity.
+		expect(f.storage.getNativeAttachment("codex:one")?.identity).toMatchObject({
+			...attachment.identity,
+			updatedAt: expect.any(String),
+		});
+		expect(f.storage.getAssignment("codex:one")?.revision).toBe(attachment.assignmentRevision);
+		const replacementSupervisor = readSupervisor(path);
+
+		if (!replacementSupervisor) throw new Error("missing replacement supervisor");
+		expect(replacementSupervisor.pid).not.toBe(supervisor.pid);
+		expect(supervisorIsLive(replacementSupervisor)).toBe(true);
+		expect(f.api.state.registrations).toBe(1);
+		expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
+	},
+	20000,
+);
+
 test("delivery status remains local while Codex reattachment waits for the server", async () => {
 	const f = fixture();
 	expect(state((await f.run()).stdout)).toContain("Yello: ready.");

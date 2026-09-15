@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
-import { currentRecoveryCommand } from "@/lib/recovery-command";
 import { hookOutput, startupFailure } from "./output";
 
 test("untrusted error codes and messages cannot become hook instructions", () => {
@@ -62,12 +62,19 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	expect(hookOutput(base).hookSpecificOutput.additionalContext).not.toContain("Yello stream");
 });
 
-test("sharing authorization commands retain the resolved executable and environment", () => {
-	const serverUrl = "https://sharing.example.test";
-	const output = hookOutput({ state: "ready", askSharing: true, directory: "/tmp/project", serverUrl });
+test("sharing uses agent authorization and commands leave environment ownership to the launcher", () => {
+	const output = hookOutput({
+		state: "ready",
+		askSharing: true,
+		directory: "/tmp/project",
+		serverUrl: "https://sharing.example.test",
+	});
+
 	const text = output.hookSpecificOutput.additionalContext;
-	expect(text).toContain(currentRecoveryCommand(["whoami", "--no-pretty"], serverUrl));
-	expect(text).toContain(currentRecoveryCommand(["login"], serverUrl));
-	expect(text).not.toContain("with yello whoami");
-	expect(text).not.toContain("offer yello login");
+	expect(text).toContain(cliCommand(["agent", "visibility", "--no-pretty"]));
+	expect(text).not.toContain("whoami");
+	expect(text).not.toContain("login");
+	expect(text).not.toContain("YELLO_SERVER_URL=");
+	expect(text).not.toContain("YELLO_CONFIG_DIR=");
+	expect(text).not.toContain("same executable and environment");
 });

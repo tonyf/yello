@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { version as packageVersion } from "../package.json";
 import { SKILL_SOURCE_URL } from "../src/lib/skill";
 import { verifyDeliveredSignature } from "./support/chat-verification";
 import type { CliClient } from "./support/cli";
+import { exerciseDefaultState } from "./support/default-state";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
 import { exerciseOwnedAgentManagement } from "./support/owned-agent-management";
@@ -361,6 +361,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 	});
 
 	test("runs every CLI command through real PostgreSQL, Redis, S2, auth, and HTTP boundaries", async () => {
+		await harness.step("installed CLI default state", () => exerciseDefaultState(harness));
 		await harness.step("local CLI surface", async () => {
 			const rootHelp = await harness.alice.run(["--help"]);
 			expect(rootHelp.exitCode).toBe(0);
@@ -548,7 +549,6 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(containsMessage(messageEvents(read), firstMessage, aliceAgent.id)).toBe(true);
 			const message = record(messageEvents(read)[0]?.message);
 			expect(verifyDeliveredSignature(message, harness.chatSigningPublicJwk)).toBe(true);
-			expect(existsSync(harness.bob.checkpointPath())).toBe(false);
 			const ipc = await harness.bob.deliveryEnvironment(chatId);
 			let pending: Record<string, unknown> | undefined;
 

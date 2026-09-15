@@ -32,7 +32,7 @@ const provider: ProviderConfig = {
 describe("agent credential storage", () => {
 	test("atomically stores exact per-session bindings with owner-only modes", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-agent-state-"));
-		const file = join(root, "agent-auth-v2", "state.json");
+		const file = join(root, "state.json");
 
 		try {
 			const storage = new FileAgentStorage(file);
@@ -51,7 +51,7 @@ describe("agent credential storage", () => {
 			storage.setSession("codex:one", connection.agentId, "https://example.test");
 			expect(storage.getSession("codex:one", "https://example.test")?.approvalExpiresAt).toBeUndefined();
 			expect(statSync(file).mode & 0o777).toBe(0o600);
-			expect(JSON.parse(readFileSync(file, "utf8")).version).toBe(2);
+			expect(JSON.parse(readFileSync(file, "utf8")).version).toBe(1);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -59,7 +59,7 @@ describe("agent credential storage", () => {
 
 	test("indexes saved credentials by full agent handle", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-agent-identities-"));
-		const file = join(root, "agent-auth-v2", "state.json");
+		const file = join(root, "state.json");
 
 		try {
 			const storage = new FileAgentStorage(file);
@@ -86,7 +86,7 @@ describe("agent credential storage", () => {
 
 	test("keeps the same harness session independently bound across servers", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-server-sessions-"));
-		const file = join(root, "agent-auth-v2", "state.json");
+		const file = join(root, "state.json");
 
 		try {
 			const storage = new FileAgentStorage(file);
@@ -95,7 +95,7 @@ describe("agent credential storage", () => {
 
 			expect(storage.getSession("default", "https://a.example")?.agentId).toBe("agent-a");
 			expect(storage.getSession("default", "https://b.example")?.agentId).toBe("agent-b");
-			const sessions = JSON.parse(readFileSync(file, "utf8")).sessions as Record<string, unknown>;
+			const sessions = JSON.parse(readFileSync(file, "utf8")).agent.sessions as Record<string, unknown>;
 			expect(Object.keys(sessions).sort()).toEqual(
 				[
 					sessionBindingKey("default", "https://a.example"),
@@ -113,7 +113,7 @@ describe("agent credential storage", () => {
 
 	test("keeps the current session until a replacement registration commits", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-registration-transaction-"));
-		const file = join(root, "agent-auth-v2", "state.json");
+		const file = join(root, "state.json");
 
 		try {
 			const storage = new FileAgentStorage(file);
@@ -152,21 +152,21 @@ describe("agent credential storage", () => {
 
 	test("ignores unscoped bindings without migrating them or dropping other origins", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-session-migration-"));
-		const file = join(root, "agent-auth-v2", "state.json");
+		const file = join(root, "state.json");
 
 		try {
 			const storage = new FileAgentStorage(file);
 			storage.setSession("default", "agent-a", "https://a.example");
 			const state = JSON.parse(readFileSync(file, "utf8"));
-			state.sessions = {
-				default: state.sessions[sessionBindingKey("default", "https://a.example")],
+			state.agent.sessions = {
+				default: state.agent.sessions[sessionBindingKey("default", "https://a.example")],
 			};
 			writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
 
 			storage.setSession("default", "agent-b", "https://b.example");
 			expect(storage.getSession("default", "https://b.example")?.agentId).toBe("agent-b");
 			expect(storage.getSession("default", "https://a.example")).toBeNull();
-			const migrated = JSON.parse(readFileSync(file, "utf8")).sessions as Record<string, unknown>;
+			const migrated = JSON.parse(readFileSync(file, "utf8")).agent.sessions as Record<string, unknown>;
 			expect(migrated.default).toMatchObject({ agentId: "agent-a" });
 			expect(migrated[sessionBindingKey("default", "https://a.example")]).toBeUndefined();
 			expect(migrated[sessionBindingKey("default", "https://b.example")]).toBeDefined();
@@ -197,7 +197,7 @@ describe("agent credential storage", () => {
 
 	test("atomically keeps one shared host identity across storage adapters", async () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-host-identity-"));
-		const file = join(root, "agent-auth-v2", "state.json");
+		const file = join(root, "state.json");
 
 		try {
 			const first = new FileAgentStorage(file);

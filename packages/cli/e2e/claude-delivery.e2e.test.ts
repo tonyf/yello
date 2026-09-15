@@ -25,7 +25,7 @@ liveTest(
 		const claudeConfig = join(harness.temporaryRoot, "claude-config");
 		const peerId = `claude-delivery-peer-${harness.runId}`;
 		const peer = fakeCodexServer(peerId);
-		const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 		const peerEnv = { CODEX_THREAD_ID: peerId, CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
 		const receiverEnv = { CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: sessionId, YELLO_AGENT_SESSION: "" };
 		let child: ReturnType<typeof Bun.spawn> | undefined;

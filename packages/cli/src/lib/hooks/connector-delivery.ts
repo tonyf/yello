@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
-import { nativeCliCommand } from "@/lib/current-cli";
+import { cliCommand } from "@/lib/current-cli";
 import { CODEX_HOOKS_WARNING, CodexHookAdapter } from "@/lib/delivery/codex-hooks";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
@@ -172,7 +172,7 @@ export class ConnectorDelivery {
 				api: runtime.api,
 				adapter: this.adapter,
 				connectionReady: this.connectionReady,
-				commandPrefix: `${nativeCliCommand()} delivery`,
+				commandPrefix: cliCommand(["delivery"]),
 				preference: () => {
 					const preference = this.storage.getDeliveryPreference(target);
 

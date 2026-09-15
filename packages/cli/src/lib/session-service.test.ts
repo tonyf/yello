@@ -5,6 +5,7 @@ import { generateKeypair } from "@auth/agent";
 import { FileAgentStorage } from "./agent-storage";
 import * as runtimeModule from "./runtime";
 import { selectSession, sessionStatus } from "./session-service";
+import { emptyState } from "./state-schema";
 
 const originalConfig = process.env.YELLO_CONFIG_DIR;
 
@@ -22,7 +23,7 @@ for (const replacement of ["runtime-B", "runtime-A"]) {
 		const root = mkdtempSync("/tmp/yello-selection-race-");
 		roots.push(root);
 		process.env.YELLO_CONFIG_DIR = root;
-		const storage = new FileAgentStorage(join(root, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(root, "state.json"));
 		const serverUrl = "https://example.test";
 
 		for (const agentId of ["runtime-A", "runtime-B"])
@@ -68,22 +69,18 @@ for (const configuredOrigin of ["https://example.test", "https://other.test"])
 		roots.push(root);
 		process.env.YELLO_CONFIG_DIR = root;
 		const serverUrl = "https://example.test";
-		const file = join(root, "agent-auth-v2", "state.json");
-		mkdirSync(join(root, "agent-auth-v2"));
+		const file = join(root, "state.json");
 
-		const original = JSON.stringify({
-			version: 2,
-			sessions: {
-				"explicit:unused": {
-					agentId: "runtime",
-					serverUrl,
-					handle: "alice/worker",
-					kind: "ephemeral",
-					profileId: "profile",
-				},
-			},
-			connections: {},
-		});
+		const saved = emptyState();
+		saved.agent.sessions["explicit:unused"] = {
+			agentId: "runtime",
+			serverUrl,
+			handle: "alice/worker",
+			kind: "ephemeral",
+			profileId: "profile",
+			updatedAt: "now",
+		};
+		const original = JSON.stringify(saved);
 
 		writeFileSync(file, original);
 		chmodSync(file, 0o640);

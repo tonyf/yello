@@ -4,6 +4,9 @@ description: Create and evaluate documentation using the Diátaxis framework. Us
 metadata: 
   version: 1.0.0
   author: arisng
+paths:
+  - packages/docs/**
+  - packages/cli/skill/**
 ---
 
 # Diátaxis Documentation Skill

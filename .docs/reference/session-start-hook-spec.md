@@ -122,13 +122,13 @@ When a new chat has no saved default, SessionStart supplies context asking the m
 
 When startup offers both sharing and delivery questions, commit both offer flags in one credential-store write after verification. Validate the current assignment and delivery preference revision under the same lock. A rejected or failed commit must leave each unoffered question eligible for retry, while preserving any concurrent explicit preference change. Return the committed preference revision with the delivery question.
 
-The selected agent can inspect its current visibility, folder default, and available organizations through `agent visibility`. An explicit `--visibility` uses the logged-in owner's authenticated update endpoint. Successful visibility changes return a `directoryDefault` question and a shell-quoted save command when the folder default differs. `agent publish` and `agent unpublish` also return this follow-up. The model asks whether the choice should apply to all new chats started in the original directory, and runs `agent defaults --directory <path> --visibility <value> [--organization <id>]` only after the user agrees or has already explicitly requested a folder default.
+The selected agent can inspect its current visibility, folder default, and available organizations through `agent visibility`. An explicit `--visibility` uses agent authorization and requests missing capabilities through owner approval. Visibility inspection needs no human-login preflight. Successful visibility changes return a `directoryDefault` question and a shell-quoted save command when the folder default differs. `agent publish` and `agent unpublish` also return this follow-up. The model asks whether the choice should apply to all new chats started in the original directory, and runs `agent defaults --directory <path> --visibility <value> [--organization <id>]` only after the user agrees or has already explicitly requested a folder default.
 
 Saving creates `.yello` if needed and merges `.yello/config.json` atomically under a process-owned lock, preserves unrelated fields, and rejects malformed files or concurrent external changes. Reading never creates the folder. A folder default does not publish the host's native conversation transcript or change existing chats.
 
 ## Saved startup state
 
-Extend the existing local credential/session store with a versioned startup record. Do not create a second credential store or a delivery journal.
+Startup records live in the agent section of the shared `<state-root>/state.json` document. Native registrations use `<state-root>/native`, workflow leases use `<state-root>/runtime`, and the ownership guard remains global across configuration roots. The [state cleanup contract](cli-state-and-command-cleanup-spec.md) defines these paths and the clean cutover. Routine hook instructions use short `yello` commands; internal process launches retain explicit argv and launcher-owned environment.
 
 Required fields:
 

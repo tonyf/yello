@@ -28,7 +28,7 @@ liveTest(
 		mkdirSync(config, { recursive: true, mode: 0o700 });
 		mkdirSync(cwd);
 		const api = provisioningServer();
-		new FileHumanCredentialStorage(join(config, "credentials.json")).set(api.origin, {
+		new FileHumanCredentialStorage(join(config, "state.json")).set(api.origin, {
 			accessToken: "test-only-human",
 			tokenType: "Bearer",
 			expiresAt: new Date(Date.now() + 3600000).toISOString(),
@@ -39,7 +39,7 @@ liveTest(
 			`#!/bin/sh\nexec ${process.execPath} --no-env-file ${resolve(import.meta.dir, "../src/index.ts")} "$@"\n`,
 			{ mode: 0o755 },
 		);
-		const storage = new FileAgentStorage(join(config, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(config, "state.json"));
 
 		const env = {
 			...process.env,

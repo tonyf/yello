@@ -18,7 +18,7 @@ function fixture(hosts = ["codex", "claude"], failure = "") {
 	mkdirSync(bin);
 	const config = join(root, "yello");
 	mkdirSync(config);
-	const credentials = join(config, "credentials.json");
+	const credentials = join(config, "state.json");
 	writeFileSync(credentials, "{}\n");
 
 	for (const host of hosts)

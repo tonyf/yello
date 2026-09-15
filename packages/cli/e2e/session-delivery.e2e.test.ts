@@ -40,7 +40,7 @@ liveTest(
 		const peerId = `transition-peer-${harness.runId}`;
 		const peer = fakeCodexServer(peerId);
 		const claude = new Client({ name: "yello-transition-e2e", version: "1" });
-		const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+		const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 		const contexts = ["before", "after"].map((name) => `transition-${name}-${harness.runId}`);
 		const notifications: string[] = [];
 		claude.setNotificationHandler(
@@ -100,6 +100,7 @@ liveTest(
 					env: {
 						...basicProcessEnvironment(),
 						...env(contexts[0] ?? ""),
+						HOME: harness.alice.configDirectory,
 						YELLO_CONFIG_DIR: harness.alice.configDirectory,
 						YELLO_SERVER_URL: harness.serverOrigin,
 						YELLO_SENTRY_DSN: "",

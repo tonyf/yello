@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { emptyState } from "../state-schema";
 import { initialPreference, matchesPeer, normalizeSelection, preferenceKey } from "./subscription";
 
 const directories: string[] = [];
@@ -17,24 +18,25 @@ function fixture() {
 	const file = join(directory, "state.json");
 	const target = { contextKey: "codex:first", serverUrl: "https://example.test", profileId: crypto.randomUUID() };
 	const revision = crypto.randomUUID();
-	writeFileSync(
-		file,
-		JSON.stringify({
-			version: 2,
-			assignments: {
-				[target.contextKey]: {
-					contextKey: target.contextKey,
-					serverUrl: target.serverUrl,
-					identityId: target.profileId,
-					runtimeId: crypto.randomUUID(),
-					handle: "alice/reviewer",
-					revision,
-				},
-			},
-			startups: { untouched: { sharingQuestionOffered: true } },
-		}),
-		{ mode: 0o600 },
-	);
+	const saved = emptyState();
+	saved.agent.assignments[target.contextKey] = {
+		contextKey: target.contextKey,
+		serverUrl: target.serverUrl,
+		identityId: target.profileId,
+		runtimeId: crypto.randomUUID(),
+		handle: "alice/reviewer",
+		revision,
+	};
+	saved.agent.startups.untouched = {
+		version: 1,
+		contextKey: "untouched",
+		serverUrl: target.serverUrl,
+		attemptId: "fixture",
+		phase: "reserved",
+		expectedRevision: null,
+		sharingQuestionOffered: true,
+	};
+	writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
 
 	return { storage: new FileAgentStorage(file), target, revision, file };
 }
@@ -65,8 +67,8 @@ test("selection persists on resume; paused peer filters are normalized and survi
 	);
 	expect(f.storage.updateDeliveryPreference(f.target, f.revision, changed.revision, changed)).toEqual(changed);
 	const saved = JSON.parse(readFileSync(f.file, "utf8"));
-	expect(saved.startups.untouched.sharingQuestionOffered).toBe(true);
-	expect(Object.keys(saved.deliveryPreferences[preferenceKey(f.target)]).sort()).toEqual([
+	expect(saved.agent.startups.untouched.sharingQuestionOffered).toBe(true);
+	expect(Object.keys(saved.agent.deliveryPreferences[preferenceKey(f.target)]).sort()).toEqual([
 		"contextKey",
 		"paused",
 		"profileId",
@@ -91,10 +93,10 @@ test("stale questions, assignments, and corrupt versions cannot overwrite a save
 	);
 	expect(f.storage.getDeliveryPreference(f.target)).toEqual(current);
 	const saved = JSON.parse(readFileSync(f.file, "utf8"));
-	saved.deliveryPreferences[preferenceKey(f.target)].version = 99;
+	saved.agent.deliveryPreferences[preferenceKey(f.target)].version = 99;
 	writeFileSync(f.file, JSON.stringify(saved));
 	expect(() => f.storage.initializeDeliveryPreference(f.target, "ephemeral", f.revision)).toThrow(
-		"selection is invalid",
+		"state store is invalid",
 	);
 });
 

@@ -17,7 +17,7 @@ export async function exerciseDirectorySharing(harness: CliE2EHarness) {
 	const folder = join(harness.temporaryRoot, "sharing-defaults");
 	mkdirSync(folder);
 	const directory = realpathSync(folder);
-	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "agent-auth-v2", "state.json"));
+	const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 	const hosts = ["sharing-first", "sharing-public", "sharing-org"].map((id) => ({ id, native: fakeCodexServer(id) }));
 	const context = { CODEX_THREAD_ID: "sharing-first", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
 

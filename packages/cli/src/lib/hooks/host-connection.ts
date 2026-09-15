@@ -6,6 +6,7 @@ import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
 import { codexEndpointArgs, type CodexEndpoint } from "@/lib/delivery/codex-host";
 import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
+import { childEnvironment } from "@/lib/paths";
 import { requestDelay } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
 import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
@@ -180,7 +181,7 @@ async function codexConnection(
 			"--registration",
 			path,
 		],
-		{ detached: true, stdio: "ignore", env: { ...process.env, YELLO_SERVER_URL: serverUrl } },
+		{ detached: true, stdio: "ignore", env: { ...childEnvironment(), YELLO_SERVER_URL: serverUrl } },
 	);
 
 	let failed = false;

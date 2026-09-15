@@ -1,0 +1,148 @@
+import { afterEach, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { FileAgentStorage } from "@/lib/agent-storage";
+import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
+import { provisioningServer } from "./fixtures/provisioning-server";
+import { readRegistration, registrationRequest } from "./registration";
+
+const cleanup: Array<() => void | Promise<void>> = [];
+
+afterEach(async () => {
+	while (cleanup.length) await cleanup.pop()?.();
+});
+
+function fixture(login = true) {
+	const directory = mkdtempSync(join(tmpdir(), "yello-pi-command-"));
+	const api = provisioningServer();
+	const storage = new FileAgentStorage(join(directory, "state.json"));
+
+	if (login)
+		new FileHumanCredentialStorage(storage.file).set(api.origin, {
+			accessToken: "test-only-human",
+			tokenType: "Bearer",
+			expiresAt: new Date(Date.now() + 60000).toISOString(),
+		});
+	cleanup.push(() => {
+		api.close();
+		rmSync(directory, { recursive: true, force: true });
+	});
+
+	const env = {
+		...process.env,
+		YELLO_SENTRY_DSN: "",
+		YELLO_CONFIG_DIR: directory,
+		YELLO_SERVER_URL: api.origin,
+		CODEX_THREAD_ID: "",
+		CLAUDE_CODE_SESSION_ID: "",
+		YELLO_AGENT_SESSION: "",
+		PI_SESSION_ID: "pi-test",
+	};
+
+	const start = () => {
+		const child = spawn(
+			process.execPath,
+			["--no-env-file", resolve(import.meta.dir, "../../index.ts"), "hooks", "pi", "--context", "pi-test"],
+			{
+				cwd: directory,
+				env,
+				stdio: "pipe",
+			},
+		);
+
+		const reader = createInterface({ input: child.stdout });
+
+		const context = new Promise<{ type: string; state: string; content: string }>((resolve, reject) => {
+			reader.once("line", (line) => {
+				try {
+					resolve(JSON.parse(line));
+				} catch (error) {
+					reject(error);
+				}
+			});
+			child.once("error", reject);
+		});
+
+		const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+		const stderr: string[] = [];
+		child.stderr.on("data", (data) => stderr.push(data.toString()));
+		cleanup.push(async () => {
+			child.kill("SIGTERM");
+			await exited;
+			reader.close();
+		});
+		child.stdin.write('{"type":"session_info","name":"Pi fixture"}\n');
+
+		return { child, context, exited, stderr };
+	};
+
+	return { directory, storage, api, env, start };
+}
+
+test("pi connector provisions once, supports native CLI lookup, and removes its registration on EOF", async () => {
+	const f = fixture();
+	const first = f.start();
+	expect(await first.context).toMatchObject({
+		type: "context",
+		state: "pending",
+		content: expect.stringContaining("alice/"),
+	});
+	const attachment = f.storage.getNativeAttachment("pi:pi-test");
+	expect(attachment).not.toBeNull();
+
+	if (!attachment) throw new Error("Pi attachment missing");
+	const path = attachment.connection.registration;
+	expect(readRegistration(path)).toMatchObject({ via: "pi", contextKey: "pi:pi-test" });
+	expect(await registrationRequest(readRegistration(path), "status", "pi:pi-test")).toMatchObject({ state: "ready" });
+
+	const status = Bun.spawn(
+		[process.execPath, "--no-env-file", resolve(import.meta.dir, "../../index.ts"), "agent", "status", "--no-pretty"],
+		{ env: f.env, stdout: "pipe", stderr: "pipe" },
+	);
+
+	const output = await new Response(status.stdout).text();
+	expect(await status.exited, await new Response(status.stderr).text()).toBe(0);
+	expect(output).toContain("alice/");
+	const nameDeadline = Date.now() + 3000;
+
+	while (f.api.state.profileName !== "Pi fixture" && Date.now() < nameDeadline) await Bun.sleep(10);
+	expect(f.api.state.profileName).toBe("Pi fixture");
+	f.api.state.profileKind = "persistent";
+	first.child.stdin.write('{"type":"session_info","name":"Preserve the persistent role"}\n');
+	await Bun.sleep(100);
+	expect(f.api.state.profileUpdates).toEqual([{ name: "Pi fixture" }]);
+	first.child.stdin.end();
+	await first.exited;
+	expect(existsSync(path)).toBe(false);
+	const resumed = f.start();
+	expect(await resumed.context).toMatchObject({ type: "context", content: expect.stringContaining("alice/") });
+	expect(f.api.state.registrations).toBe(1);
+});
+
+test("pi startup without login returns actionable hidden context without provisioning", async () => {
+	const f = fixture(false);
+	const connection = f.start();
+	expect(await connection.context).toMatchObject({
+		type: "context",
+		state: "needs_action",
+		content: expect.stringContaining("yello login"),
+	});
+	expect(f.api.state.registrations).toBe(0);
+
+	const whoami = Bun.spawn(
+		[process.execPath, "--no-env-file", resolve(import.meta.dir, "../../index.ts"), "agent", "whoami", "--no-pretty"],
+		{ env: f.env, stdout: "pipe", stderr: "pipe" },
+	);
+
+	const failure = JSON.parse(await new Response(whoami.stderr).text()).error;
+	expect(await whoami.exited).toBe(1);
+	expect(failure).toMatchObject({ code: "session_unassigned", details: { contextKey: "pi:pi-test" } });
+	expect(failure.message).toContain("yello agent status");
+	expect(failure.message).toContain("/yello-reconnect");
+	expect(failure.message).toContain("Keep the saved startup attempt");
+	expect(failure.message).not.toContain("yello agent use");
+	expect(f.api.state.registrations).toBe(0);
+});

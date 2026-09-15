@@ -5,7 +5,16 @@ test("native contexts are namespaced and reject conflicting selectors", () => {
 	expect(resolveSessionContext(undefined, { CODEX_THREAD_ID: "same" }).key).toBe("codex:same");
 	expect(resolveSessionContext(undefined, { CLAUDE_CODE_SESSION_ID: "same" }).key).toBe("claude:same");
 
+	expect(resolveSessionContext(undefined, { PI_SESSION_ID: "same" })).toEqual({
+		key: "pi:same",
+		harness: "pi",
+		sessionId: "same",
+	});
+
 	for (const env of [
+		{ PI_SESSION_ID: "one", CODEX_THREAD_ID: "two" },
+		{ PI_SESSION_ID: "one", CLAUDE_CODE_SESSION_ID: "two" },
+		{ PI_SESSION_ID: "one", YELLO_AGENT_SESSION: "two" },
 		{ CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "two" },
 		{ CODEX_THREAD_ID: "one", YELLO_AGENT_SESSION: "alias" },
 		{ CLAUDE_CODE_SESSION_ID: "one", YELLO_AGENT_SESSION: "alias" },

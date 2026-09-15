@@ -5,10 +5,12 @@ import { CliError } from "./json-output";
 
 export function unassignedSessionError(storage: FileAgentStorage, contextKey: string) {
 	const startup = inspectStartupStatus(storage, contextKey);
-	const native = contextKey.startsWith("codex:") || contextKey.startsWith("claude:");
+	const pi = contextKey.startsWith("pi:");
+	const native = pi || contextKey.startsWith("codex:") || contextKey.startsWith("claude:");
+	const retry = pi ? "run /yello-reconnect in pi" : "resume this session so its startup hook can complete";
 
 	const action = native
-		? "Run yello agent status to inspect startup, then resume this session so its startup hook can complete. Keep the saved startup attempt; do not create a replacement identity."
+		? `Run yello agent status to inspect startup, then ${retry}. Keep the saved startup attempt; do not create a replacement identity.`
 		: "Run yello agent use <owner/agent>, or use the worker environment returned by yello agent create.";
 
 	return new CliError(`This session has no selected Yello agent. ${action}`, "session_unassigned", undefined, {

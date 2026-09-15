@@ -1,7 +1,7 @@
 import { shellWord } from "./current-cli";
 
 export function standaloneEnvironment(session: string) {
-	return { CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: session };
+	return { CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", PI_SESSION_ID: "", YELLO_AGENT_SESSION: session };
 }
 
 export function standaloneActivation(session: string) {

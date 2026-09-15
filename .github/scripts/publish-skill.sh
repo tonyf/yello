@@ -21,7 +21,7 @@ else
 fi
 
 # Replace the managed subtree completely so removed plugin files cannot survive.
-managed_paths=(SKILL.md plugin .claude-plugin .agents)
+managed_paths=(SKILL.md plugin .claude-plugin .agents package.json)
 if [[ -d "$mirror_dir/references" || -d "$plugin_dir/skills/yello-agent/references" ]]; then
   managed_paths+=(references)
 fi
@@ -61,6 +61,16 @@ cat > "$mirror_dir/.agents/plugins/marketplace.json" <<'EOF'
 	]
 }
 EOF
+# Pi discovers the extension and shared skill through its standard package manifest.
+python3 - "$plugin_dir/package.json" "$mirror_dir/package.json" <<'PYMANIFEST'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+manifest["pi"] = {kind: ["./plugin/" + path.removeprefix("./") for path in paths]
+                  for kind, paths in manifest["pi"].items()}
+with open(sys.argv[2], "w") as output:
+    json.dump(manifest, output, indent=2)
+    output.write("\n")
+PYMANIFEST
 git -C "$mirror_dir" add -A -- "${managed_paths[@]}"
 if git -C "$mirror_dir" diff --cached --quiet; then
   echo "Agent skill and plugin are already up to date."

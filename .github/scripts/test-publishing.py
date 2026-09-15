@@ -41,6 +41,10 @@ class PublishingTests(unittest.TestCase):
             manifest = plugin / host / "plugin.json"
             manifest.parent.mkdir(parents=True)
             manifest.write_text('{"name":"yello","version":"0.2.0"}\n')
+        (plugin / "package.json").write_text(json.dumps({"name":"yello-pi", "pi": {"extensions":["./extensions/yello.ts"], "skills":["./skills/yello-agent"]}}))
+        extension = plugin / "extensions/yello.ts"
+        extension.parent.mkdir()
+        extension.write_text("export default function yello() {}\n")
         wrapper = plugin / "scripts/yello"
         wrapper.parent.mkdir()
         wrapper.write_text("#!/bin/sh\nexit 0\n")
@@ -53,6 +57,10 @@ class PublishingTests(unittest.TestCase):
                               str(self.remote), "a" * 40)
         publish()
         first = run("git", "--git-dir", str(self.remote), "rev-parse", "main")
+        pi = json.loads(run("git", "--git-dir", str(self.remote), "show", "main:package.json"))["pi"]
+        self.assertEqual(pi, {"extensions":["./plugin/extensions/yello.ts"], "skills":["./plugin/skills/yello-agent"]})
+        for resource in pi["extensions"]:
+            self.assertIn("export default", run("git", "--git-dir", str(self.remote), "show", f"main:{resource.removeprefix('./')}"))
         for prefix in ["", "plugin/skills/yello-agent/"]:
             self.assertEqual("Identity reference", run("git", "--git-dir", str(self.remote),
                              "show", f"main:{prefix}references/identity.md"))
@@ -91,6 +99,7 @@ class PublishingTests(unittest.TestCase):
         skill_path = self.work / "packages/cli/skill/skills/yello-agent/SKILL.md"
         skill_path.parent.mkdir(parents=True)
         skill_path.write_text("Release skill\n")
+        (self.work / "packages/cli/skill/package.json").write_text(json.dumps({"pi": {"extensions": ["./extensions/yello.ts"], "skills": ["./skills/yello-agent"]}}))
         mirror = self.root / "skill.git"
         run("git", "init", "--bare", "--initial-branch=main", str(mirror))
         source = self.commit()

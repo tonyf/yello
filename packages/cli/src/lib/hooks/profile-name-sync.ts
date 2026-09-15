@@ -1,9 +1,13 @@
 import { isTransientError } from "@/lib/api";
-import type { CodexPushAdapter } from "@/lib/delivery/codex-host";
 import { CliError } from "@/lib/json-output";
 import { requestDelay, requestScope } from "@/lib/request";
 import type { AgentRuntime } from "@/lib/runtime";
 import { recoveryBackoff } from "./recovery-backoff";
+
+export interface NativeProfileSource {
+	readonly threadName: string | undefined;
+	onNameChange(changed: (name: string | undefined) => void): () => void;
+}
 
 /** A session-created profile follows its native title. Descriptions are owned by summary updates. */
 export class ProfileNameSync {
@@ -15,7 +19,7 @@ export class ProfileNameSync {
 	private pending?: Promise<void>;
 	private code?: string;
 	constructor(
-		private readonly source: Pick<CodexPushAdapter, "threadName" | "onNameChange">,
+		private readonly source: NativeProfileSource,
 		private readonly runtime: Pick<AgentRuntime, "agent" | "api" | "assertCurrent">,
 		private readonly assertCurrent: () => void,
 		private readonly retryDelay = recoveryBackoff,

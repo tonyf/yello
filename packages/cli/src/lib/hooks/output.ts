@@ -6,7 +6,7 @@ import { CliError } from "@/lib/json-output";
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
 	failure?: StartupRecord["failure"];
-	transport?: "app-server" | "desktop-ipc" | "hooks" | "channel";
+	transport?: "app-server" | "desktop-ipc" | "hooks" | "channel" | "pi-extension";
 	handle?: string;
 	serverUrl?: string;
 	action?: string;
@@ -91,6 +91,7 @@ const ACTIONS = new Map<string, string>(
 		billing_unavailable:
 			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
+		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
 		claude_channel_required:
 			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
 		codex_daemon_required:

@@ -1,0 +1,271 @@
+// Exercise the installed pi SDK under Node, with a local connector and deterministic model stream.
+import assert from "node:assert/strict";
+import {
+	appendFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	ModelRuntime,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+const root = mkdtempSync(join(tmpdir(), "yello-pi-runtime-"));
+
+const agentDir = join(root, "agent");
+
+const packageDir = join(root, "package");
+
+cpSync(fileURLToPath(new URL("../../../../skill", import.meta.url)), packageDir, { recursive: true });
+
+mkdirSync(agentDir);
+
+const queue = join(root, "incoming.jsonl");
+
+const log = join(root, "connector.jsonl");
+
+writeFileSync(queue, "");
+
+const wrapper = join(root, "yello-fixture");
+
+writeFileSync(
+	wrapper,
+	`#!${process.execPath}
+const fs = require("node:fs"), readline = require("node:readline");
+const record = (data) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(data) + "\\n");
+record({args: process.argv.slice(2), env: {PI_SESSION_ID:process.env.PI_SESSION_ID,CODEX_THREAD_ID:process.env.CODEX_THREAD_ID,CLAUDE_CODE_SESSION_ID:process.env.CLAUDE_CODE_SESSION_ID}, pid:process.pid});
+if (process.argv[2] === "agent") { console.log(JSON.stringify({ok:true,data:{description:process.argv[5]}})); process.exit(0); }
+const contextKey = "pi:" + process.argv[5];
+let offset = fs.readFileSync(${JSON.stringify(queue)}, "utf8").length;
+console.log(JSON.stringify({type:"context",contextKey,content:"Yello: ready. This thread uses alice/pi-fixture.",state:"ready"}));
+readline.createInterface({input:process.stdin}).on("line", line => record(JSON.parse(line))).on("close", () => process.exit(0));
+setInterval(() => { const text = fs.readFileSync(${JSON.stringify(queue)}, "utf8"); const added = text.slice(offset); offset = text.length; for (const line of added.trim().split("\\n")) if (line) console.log(JSON.stringify({type:"delivery",contextKey,content:line})); }, 20);
+`,
+	{ mode: 0o755 },
+);
+
+process.env.YELLO_BIN = wrapper;
+
+process.env.CODEX_THREAD_ID = "inherited-codex";
+
+process.env.CLAUDE_CODE_SESSION_ID = "inherited-claude";
+
+process.env.YELLO_AGENT_SESSION = "inherited-alias";
+
+const settingsManager = SettingsManager.create(root, agentDir);
+
+const modelRuntime = await ModelRuntime.create({
+	authPath: join(agentDir, "auth.json"),
+	modelsPath: join(agentDir, "models.json"),
+	refreshOnCreate: false,
+});
+
+const model = {
+	id: "fixture",
+	name: "Fixture",
+	api: "openai-completions",
+	provider: "yello-fixture",
+	baseUrl: "http://127.0.0.1:1",
+	reasoning: false,
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 100000,
+	maxTokens: 1000,
+};
+
+modelRuntime.registerProvider(model.provider, {
+	api: model.api,
+	apiKey: "local-test-only",
+	baseUrl: model.baseUrl,
+	models: [model],
+});
+
+const resourceLoader = new DefaultResourceLoader({
+	cwd: root,
+	agentDir,
+	settingsManager,
+	noContextFiles: true,
+	additionalExtensionPaths: [packageDir],
+});
+
+let session;
+
+try {
+	await resourceLoader.reload();
+	assert.deepEqual(resourceLoader.getExtensions().errors, []);
+	assert.equal(resourceLoader.getExtensions().extensions.length, 1);
+	assert.ok(resourceLoader.getSkills().skills.some((skill) => skill.name === "yello-agent"));
+	let releaseTool;
+	let toolStarted = false;
+
+	const toolGate = new Promise((resolve) => {
+		releaseTool = resolve;
+	});
+
+	({ session } = await createAgentSession({
+		cwd: root,
+		agentDir,
+		settingsManager,
+		modelRuntime,
+		model,
+		resourceLoader,
+		sessionManager: SessionManager.inMemory(root),
+		customTools: [
+			{
+				name: "hold",
+				label: "Hold",
+				description: "Fixture gate",
+				parameters: Type.Object({}),
+				execute: async () => {
+					toolStarted = true;
+					await toolGate;
+
+					return { content: [{ type: "text", text: "tool complete" }], details: {} };
+				},
+			},
+		],
+	}));
+	const requests = [];
+	const errors = [];
+
+	const usage = {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+
+	let callTool = false;
+	session.agent.streamFunction = async (_model, context) => {
+		requests.push(structuredClone(context.messages));
+
+		const content = callTool
+			? [{ type: "toolCall", id: "fixture-call", name: "hold", arguments: {} }]
+			: [{ type: "text", text: "received" }];
+
+		const message = {
+			role: "assistant",
+			content,
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage,
+			stopReason: callTool ? "toolUse" : "stop",
+			timestamp: Date.now(),
+		};
+
+		callTool = false;
+
+		return {
+			async *[Symbol.asyncIterator]() {
+				yield { type: "done", reason: message.stopReason, message };
+			},
+			result: async () => message,
+		};
+	};
+
+	await session.bindExtensions({ onError: (error) => errors.push(error) });
+
+	const waitFor = async (ready) => {
+		const deadline = Date.now() + 5000;
+
+		while (!ready() && Date.now() < deadline) await delay(10);
+		assert.ok(
+			ready(),
+			`Condition timed out. Extension errors: ${JSON.stringify(errors)}, requests: ${requests.length}, last message: ${JSON.stringify(session.messages.at(-1))}`,
+		);
+	};
+
+	const incoming = (text) => appendFileSync(queue, `${text}\n`);
+	incoming("first peer message before any human prompt");
+	await waitFor(() => requests.length === 1 && !session.isStreaming);
+	const first = requests[0];
+	assert.ok(JSON.stringify(first).includes("alice/pi-fixture"));
+	assert.ok(JSON.stringify(first).includes("acknowledgment is receipt"));
+	assert.ok(
+		first.some(
+			(message) => message.role === "user" && JSON.stringify(message.content).includes("first peer message"),
+		),
+	);
+	assert.ok(
+		session.messages.filter((message) => message.role === "custom").every((message) => message.display === false),
+	);
+	callTool = true;
+	const running = session.prompt("run the fixture tool");
+	await waitFor(() => toolStarted);
+	incoming("peer message during an active tool");
+	await waitFor(() => session.agent.hasQueuedMessages());
+	assert.equal(requests.length, 2);
+	releaseTool();
+	await running;
+	assert.equal(requests.length, 3);
+	const afterTool = requests[2];
+	assert.ok(afterTool.some((message) => message.role === "toolResult" && message.toolCallId === "fixture-call"));
+	assert.ok(JSON.stringify(afterTool).includes("peer message during an active tool"));
+	const metadata = session.agent.state.tools.find((tool) => tool.name === "yello_set_context");
+	assert.ok(metadata);
+	await metadata.execute("metadata-call", {
+		name: "Pi native runtime test",
+		description: "Verified first idle wake and delivery after a running tool.",
+	});
+	await waitFor(() => readFileSync(log, "utf8").includes("Pi native runtime test"));
+	assert.equal(session.sessionManager.getSessionName(), "Pi native runtime test");
+	const records = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+	const launches = records.filter((record) => record.env);
+	assert.equal(launches.length, 2);
+	assert.ok(
+		launches.every(
+			(record) =>
+				record.env.PI_SESSION_ID === session.sessionId &&
+				!record.env.CODEX_THREAD_ID &&
+				!record.env.CLAUDE_CODE_SESSION_ID,
+		),
+	);
+	assert.ok(launches[1].args.includes("Verified first idle wake and delivery after a running tool."));
+	const originalPid = launches[0].pid;
+	await session.reload();
+	assert.throws(() => process.kill(originalPid, 0));
+	incoming("peer message after reload");
+	await waitFor(() => requests.length === 4 && !session.isStreaming);
+
+	const reloaded = readFileSync(log, "utf8")
+		.trim()
+		.split("\n")
+		.map(JSON.parse)
+		.filter((record) => record.args?.[0] === "hooks");
+
+	assert.equal(reloaded.length, 2);
+	const pid = reloaded[1].pid;
+	await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+	assert.throws(() => process.kill(pid, 0));
+	const count = requests.length;
+	incoming("message after shutdown");
+	await delay(60);
+	assert.equal(requests.length, count);
+	assert.deepEqual(errors, []);
+	console.log(
+		"Pi Node runtime: package discovery, hidden first wake, active tool ordering, metadata, reload, and shutdown passed.",
+	);
+} finally {
+	if (session) {
+		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		session.dispose();
+	}
+
+	if (existsSync(root)) rmSync(root, { recursive: true, force: true });
+}

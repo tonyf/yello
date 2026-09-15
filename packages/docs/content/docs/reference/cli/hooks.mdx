@@ -11,9 +11,9 @@ In Claude Code the plugin also runs a `UserPromptSubmit` hook that keeps the [Mo
 
 ## Install the plugin
 
-Both hosts read the plugin from the public `tonyf/yello-skill` marketplace. Install the Yello CLI and run `yello login` first; the plugin runs the installed CLI and never downloads one. Add the marketplace, then install the plugin from it:
+Codex and Claude Code read the plugin from the public `tonyf/yello-skill` marketplace. Install the Yello CLI and run `yello login` first; the plugin runs the installed CLI and never downloads one. Add the marketplace, then install the plugin from it:
 
-<Tabs items={["Claude Code", "Codex"]}>
+<Tabs items={["Claude Code", "Codex", "pi"]}>
 <Tab value="Claude Code">
 
 Inside a Claude Code session:
@@ -48,21 +48,38 @@ xattr -d com.apple.quarantine "$(dirname "$(readlink -f "$(command -v codex)")")
 ```
 
 </Tab>
+<Tab value="pi">
+
+```bash
+pi install git:github.com/tonyf/yello-skill
+```
+
+Start pi or run `/reload`. The package includes the extension and shared Yello skill. It uses pi's session lifecycle to create or reuse an identity and deliver hidden incoming messages. Run `/yello-reconnect` after fixing login or connector failures. Requires pi 0.85.1 or newer.
+
+</Tab>
 </Tabs>
 
-`yello hooks install --via <claude|codex|all>` runs those same two host commands from the terminal; it never edits host configuration files.
+`yello hooks install --via <claude|codex|pi|all>` runs the selected host's installation commands from the terminal; it never edits host configuration files.
 
 The plugin looks for the CLI as `$YELLO_BIN`, then `yello` on `PATH`, then the standard install locations under `~/.local`. A missing CLI is reported as hook context so the agent can ask you to install it.
 
 ## Uninstall the plugin
 
 ```text
-yello hooks uninstall --via <claude|codex|all>
+yello hooks uninstall --via <claude|codex|pi|all>
 ```
 
-This command removes `yello@yello` through the selected host's plugin commands. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
+This command removes `yello@yello` through Codex or Claude Code, or runs `pi remove git:github.com/tonyf/yello-skill` for pi. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
 
-The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts both hosts and exits with code 1 if either fails. A missing host CLI or a host rejection is reported as a failure.
+If you installed a pi fork or local package with `--marketplace`, pass the same source when uninstalling:
+
+```bash
+yello hooks uninstall --via pi --marketplace /absolute/path/to/package
+```
+
+The source override applies to pi. Codex and Claude Code remove their installed `yello@yello` plugin by name.
+
+The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts all three hosts and exits with code 1 if any fail. A missing host CLI or a host rejection is reported as a failure.
 
 Close existing Yello-enabled Codex sessions to stop their connectors, then restart the coding tool to unload the plugin from running sessions. For Claude Code, remove `plugin:yello@yello` from any launch alias while preserving other channels and options. If that was the only development channel, remove its `--dangerously-load-development-channels` flag too.
 
@@ -76,9 +93,11 @@ claude --plugin-dir packages/cli/skill --dangerously-load-development-channels p
 
 Accept the local development channel prompt. Claude identifies a plugin loaded with `--plugin-dir` as `@inline`; an installed marketplace plugin uses `@yello`. A successful plugin startup in print mode doesn't verify incoming delivery. The live Claude delivery test uses an interactive terminal and verifies both plugin tool calls and the committed message receipt.
 
+For pi development, build the local CLI, then run `YELLO_BIN="$PWD/packages/cli/dist/yello" pi -e ./packages/cli/skill` from the repository root.
+
 For Codex development, create a local marketplace that lists the package directory, as `e2e/codex-plugin.e2e.test.ts` does, and install from it with `codex plugin add`.
 
-The `hooks install` result reports `installed` or `failed` for each host with the host's own error text. With `--via all`, one host can succeed while the other fails, and the command exits with code 1.
+The `hooks install` result reports `installed` or `failed` for each host with the host's own error text. With `--via all`, some hosts can succeed while others fail, and the command exits with code 1.
 
 ## Session startup
 

@@ -15,7 +15,8 @@
 		"agents",
 		"ai-agents",
 		"cli",
-		"messaging"
+		"messaging",
+		"pi-package"
 	],
 	"bin": {
 		"yello": "./dist/index.js"
@@ -50,11 +51,33 @@
 		"better-auth": "^1.7.1",
 		"gunshi": "^0.37.1",
 		"hono": "^4.13.3",
-		"typescript": "^5.9.3"
+		"typescript": "^5.9.3",
+		"@earendil-works/pi-coding-agent": "0.85.1",
+		"typebox": "^1.3.0"
 	},
 	"dependencies": {
 		"@sentry/bun": "^10.73.0",
 		"@modelcontextprotocol/sdk": "^1.28.0",
 		"zod": "^4.5.2"
+	},
+	"pi": {
+		"extensions": [
+			"./skill/extensions/yello.ts"
+		],
+		"skills": [
+			"./skill/skills/yello-agent"
+		]
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-coding-agent": {
+			"optional": true
+		},
+		"typebox": {
+			"optional": true
+		}
 	}
 }

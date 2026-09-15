@@ -18,6 +18,7 @@ import {
 	codexDaemonSocket,
 	codexDesktopSocket,
 	codexRegistrationPath,
+	piRegistrationPath,
 	writeClaudeHostRecord,
 } from "./native-paths";
 import { type NativeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
@@ -34,7 +35,24 @@ export async function connectionFor(
 ): Promise<HostConnection> {
 	if (via === "claude") return claudeConnection(context, serverUrl, signal);
 
+	if (via === "pi") return piConnection(context, serverUrl);
+
 	return codexConnection(context, serverUrl, nativeSocket === undefined ? undefined : resolve(nativeSocket), signal);
+}
+
+/** Pi starts and stops its connector through extension lifecycle events. CLI commands only attach to it. */
+async function piConnection(context: SessionContext, serverUrl: string): Promise<HostConnection> {
+	const path = piRegistrationPath(context.key.slice(3));
+
+	if (!existsSync(path))
+		throw new CliError("Load the Yello pi extension, then run /yello-reconnect.", "pi_extension_required");
+	const registration = readRegistration(path);
+
+	if (registration.via !== "pi")
+		throw new CliError("The native registration does not belong to pi.", "native_binding_mismatch");
+	await verifyRegistration(registration, context.key, serverUrl);
+
+	return { path, registration, owned: false };
 }
 
 /** Only the app server hosting this thread can accept its input; otherwise, try the next transport. */

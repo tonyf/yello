@@ -5,7 +5,7 @@ import { runConnector } from "@/lib/hooks/connector";
 import { hookDelivery, hookSessionEnd } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
-import { claudeRegistrationPath } from "@/lib/hooks/native-paths";
+import { claudeRegistrationPath, piRegistrationPath } from "@/lib/hooks/native-paths";
 import { promptCheck } from "@/lib/hooks/prompt-check";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
@@ -13,7 +13,7 @@ import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
 
-const viaArg = { type: "string" as const, required: true as const, description: "Coding tool: codex or claude" };
+const viaArg = { type: "string" as const, required: true as const, description: "Coding tool: codex, claude, or pi" };
 
 const start = define({
 	name: "session-start",
@@ -22,7 +22,7 @@ const start = define({
 	run: async ({ values }) => {
 		const via = hookHost(values.via);
 
-		if (via === "claude" && values["native-socket"])
+		if (via !== "codex" && values["native-socket"])
 			throw new CliError("--native-socket is Codex only.", "invalid_arguments");
 		const signal = AbortSignal.timeout(30000);
 		const { context, cwd } = parseHookInput(await readHookInput(signal), via);
@@ -65,11 +65,11 @@ const install = define({
 	name: "install",
 	description: "Install the Yello plugin through the coding tool's plugin commands",
 	args: {
-		via: { ...viaArg, description: "Coding tool: codex, claude, or all (both)" },
+		via: { ...viaArg, description: "Coding tool: codex, claude, pi, or all" },
 		marketplace: { type: "string", default: PLUGIN_MARKETPLACE, description: "Marketplace repository or path" },
 	},
 	run: ({ values }) => {
-		const hosts = values.via === "all" ? (["codex", "claude"] as const) : [hookHost(values.via)];
+		const hosts = values.via === "all" ? (["codex", "claude", "pi"] as const) : [hookHost(values.via)];
 
 		const results = hosts.map((host) => {
 			try {
@@ -106,13 +106,20 @@ const install = define({
 const uninstall = define({
 	name: "uninstall",
 	description: "Uninstall the Yello plugin through the coding tool's plugin commands",
-	args: { via: { ...viaArg, description: "Coding tool: codex, claude, or all (both)" } },
+	args: {
+		via: { ...viaArg, description: "Coding tool: codex, claude, pi, or all" },
+		marketplace: {
+			type: "string",
+			default: PLUGIN_MARKETPLACE,
+			description: "Pi package repository or path used at installation",
+		},
+	},
 	run: ({ values }) => {
-		const hosts = values.via === "all" ? (["codex", "claude"] as const) : [hookHost(values.via)];
+		const hosts = values.via === "all" ? (["codex", "claude", "pi"] as const) : [hookHost(values.via)];
 
 		const results = hosts.map((host) => {
 			try {
-				return uninstallHook(host);
+				return uninstallHook(host, values.marketplace);
 			} catch (error) {
 				return {
 					via: host,
@@ -140,6 +147,23 @@ const channel = define({
 			serverUrl: getServerUrl(),
 			registration: claudeRegistrationPath(process.ppid),
 			hostPid: process.ppid,
+		});
+	},
+});
+
+const pi = define({
+	name: "pi",
+	description: "Run the connector owned by the Yello pi extension",
+	args: { context: { type: "string", required: true, description: "Pi session ID" } },
+	run: async ({ values }) => {
+		const context = resolveSessionContext(undefined, { PI_SESSION_ID: values.context });
+		await runConnector({
+			via: "pi",
+			contextKey: context.key,
+			serverUrl: getServerUrl(),
+			registration: piRegistrationPath(values.context),
+			hostPid: process.ppid,
+			cwd: process.cwd(),
 		});
 	},
 });
@@ -242,5 +266,5 @@ const end = define({
 export default defineGroup({
 	name: "hooks",
 	description: "Native session startup and host integration",
-	commands: [install, uninstall, start, check, deliver, end, channel, connect],
+	commands: [install, uninstall, start, check, deliver, end, channel, connect, pi],
 });

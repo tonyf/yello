@@ -4,6 +4,9 @@ description: Plan, structure, and review documentation using Diátaxis only with
 metadata: 
   version: 1.0.0
   author: arisng
+paths:
+  - packages/docs/**
+  - packages/cli/skill/**
 ---
 
 # Diátaxis documentation

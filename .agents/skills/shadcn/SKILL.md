@@ -3,6 +3,7 @@ name: shadcn
 description: Add, compose, customize, and troubleshoot shadcn/ui components. Use for component, registry, or preset work.
 user-invocable: false
 allowed-tools: Bash(npx shadcn@latest *), Bash(pnpm dlx shadcn@latest *), Bash(bunx --bun shadcn@latest *)
+paths: packages/web/**
 ---
 
 # shadcn/ui

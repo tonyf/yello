@@ -84,6 +84,14 @@
         "redis-memory-server": "^0.16.1",
       },
     },
+    "packages/s3": {
+      "name": "dev-s3",
+      "dependencies": {
+        "@emulators/aws": "0.11.2",
+        "@emulators/core": "0.11.2",
+        "zod": "^4.5.2",
+      },
+    },
     "packages/server": {
       "name": "@yellobook/server",
       "dependencies": {
@@ -123,6 +131,7 @@
         "@types/react": "^19.2.18",
         "atmn": "^1.1.20",
         "auth": "1.7.1",
+        "dev-s3": "workspace:*",
         "pg": "^8.23.0",
         "redis-memory-server": "^0.16.1",
         "vitest": "3",
@@ -414,6 +423,10 @@
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.2.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-ELEBe8PsLvvJ6QMr0zLt8ffvOHW/dc1m3CEzNMg7aJUv3bMaoDtw2TXyDAwkYBuroxxuHEwhRTLJSe5sya547g=="],
+
+    "@emulators/aws": ["@emulators/aws@0.11.2", "", { "dependencies": { "@emulators/core": "0.11.2" } }, "sha512-NDGGSrvldMJ0MkriFAFJ/vKNohH2qMe9jqJvDJjRUQTzeE6YPtTimPx5pTXEjy+eM1C6bNuhQ91O7g+IUQTAYg=="],
+
+    "@emulators/core": ["@emulators/core@0.11.2", "", { "dependencies": { "jose": "^6.2.2" } }, "sha512-A4zbSpSu8IyHK+NW8kSd5Ya0ti7w97GIumdIL3rIEfgHxxGUAJrpgEckKlK4b/QKRy/qxVedU+lCtkA5zJyPlQ=="],
 
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.25.12", "", { "os": "aix", "cpu": "ppc64" }, "sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA=="],
 
@@ -1694,6 +1707,8 @@
     "dev-postgres": ["dev-postgres@workspace:packages/postgres"],
 
     "dev-redis": ["dev-redis@workspace:packages/redis"],
+
+    "dev-s3": ["dev-s3@workspace:packages/s3"],
 
     "devlop": ["devlop@1.1.0", "", { "dependencies": { "dequal": "^2.0.0" } }, "sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA=="],
 

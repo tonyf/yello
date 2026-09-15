@@ -40,7 +40,7 @@
 		}
 	},
 	"scripts": {
-		"dev": "bun run --hot src/server.ts --port $PORT",
+		"dev": "bun run scripts/dev.ts --port $PORT",
 		"start": "bun run src/server.ts --port $PORT",
 		"cron:agent-lifecycle": "bun run scripts/expire-overdue-agents.ts",
 		"cron:agent-billing": "bun run scripts/reconcile-agent-billing.ts",
@@ -51,6 +51,7 @@
 		"format": "oxfmt .",
 		"lint": "oxlint .",
 		"test": "vitest run",
+		"test:s3": "bun run scripts/test-s3.ts",
 		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
 		"test:owned-agents:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/agents/owned-agent-management.postgres.test.ts src/features/billing.postgres.test.ts src/features/organization-seats.postgres.test.ts",
 		"test:chat-discovery:postgres": "CHAT_DISCOVERY_REQUIRE_DATABASE=1 vitest run src/features/chat-discovery/list.postgres.test.ts",
@@ -97,6 +98,7 @@
 		"@types/react": "^19.2.18",
 		"atmn": "^1.1.20",
 		"auth": "1.7.1",
+		"dev-s3": "workspace:*",
 		"pg": "^8.23.0",
 		"redis-memory-server": "^0.16.1",
 		"vitest": "3"

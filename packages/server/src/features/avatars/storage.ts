@@ -21,8 +21,11 @@ export async function deleteAvatar(key: string) {
 }
 
 export function avatarResponse(key: string) {
-	return new Response(Bun.s3.file(key), {
-		headers: { "Cache-Control": "public, max-age=31536000, immutable" },
+	return new Response(Bun.s3.file(key).stream(), {
+		headers: {
+			"Content-Type": "image/webp",
+			"Cache-Control": "public, max-age=31536000, immutable",
+		},
 	});
 }
 

@@ -2,6 +2,7 @@
 	"apps": {
 		"packages/postgres": { "name": "postgres.yello.dev" },
 		"packages/redis": { "name": "redis.yello.dev" },
+		"packages/s3": { "name": "s3.yello.dev" },
 		"packages/server": { "name": "api.yello.dev" },
 		"packages/web": { "name": "web.yello.dev" },
 		"packages/docs": { "name": "docs.yello.dev" },

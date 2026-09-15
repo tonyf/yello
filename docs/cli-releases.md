@@ -129,7 +129,12 @@ Run the publishing script tests locally with `python3 .github/scripts/test-publi
 
 ## Signing status
 
-The initial binaries are intentionally unsigned and both installers warn users. Before calling the
+macOS release binaries are ad-hoc signed after compilation, before archives and checksums are
+created. This requires macOS and its `codesign` tool, but no Developer ID or signing certificate.
+The builder verifies the signature, and release CI verifies it again on the extracted archive.
+Both macOS targets must therefore be packaged on macOS, including local `--all` builds.
+
+Ad-hoc signing provides executable integrity, not a verified publisher identity or notarization.
+The installers still warn that releases are unsigned by a trusted publisher. Before calling the
 channel stable or adding Homebrew and WinGet manifests, add Developer ID signing and notarization
-for both macOS targets and Authenticode signing for both Windows targets. Sign executables before
-creating archives and checksums.
+for both macOS targets and Authenticode signing for both Windows targets.

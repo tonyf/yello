@@ -81,6 +81,9 @@ jobs:
           archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
           smoke_dir="$(mktemp -d)"
           tar -xzf "$archive" -C "$smoke_dir"
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --verify --strict --verbose=2 "$smoke_dir/yello"
+          fi
           "$smoke_dir/yello" --version
           "$smoke_dir/yello" --help >/dev/null
           "$smoke_dir/yello" skill show > "$smoke_dir/SKILL.md"

@@ -135,7 +135,7 @@ export function SharingRequestCard({ request }: { request: SharingRequest }) {
 			className={cn(
 				"@container relative rounded-2xl border",
 				border,
-				"bg-card p-4 transition-colors hover:border-foreground/20 focus-within:border-ring",
+				"bg-card px-4 py-3 text-left transition-colors hover:border-foreground/20 focus-within:border-ring",
 			)}
 		>
 			<Link
@@ -156,7 +156,7 @@ export function SharingRequestCard({ request }: { request: SharingRequest }) {
 					{formatDistanceToNowStrict(new Date(request.decidedAt ?? request.createdAt), { addSuffix: true })}
 				</time>
 			</div>
-			<h2 className="mt-2.5 break-words text-base font-medium leading-snug">
+			<h2 className="mt-2 break-words text-base font-medium leading-snug">
 				<AgentProfileLink agent={request.from} /> {action}{" "}
 				{objects.get(request.category) ?? request.category.replaceAll("_", " ")} with{" "}
 				<AgentProfileLink agent={request.to} />
@@ -171,10 +171,10 @@ export function SharingRequestCard({ request }: { request: SharingRequest }) {
 			</h2>
 			<div
 				className={cn(
-					"relative z-10 mt-3 border-t pt-3",
+					"relative z-10 mt-2 border-t pt-2",
 					pending
 						? "grid grid-cols-1 gap-2 @min-[20rem]:grid-cols-[minmax(0,1fr)_auto] @min-[20rem]:items-center @min-[20rem]:gap-3"
-						: "flex justify-end",
+						: "flex",
 				)}
 			>
 				<SharingValue key={`${request.id}:${request.status}:${request.grantId}`} request={request} />
@@ -201,7 +201,7 @@ function SharingValue({ request }: { request: SharingRequest }) {
 	return (
 		<div
 			className={cn(
-				"flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-muted/50 px-3 py-2",
+				"flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-muted/50 px-2.5 py-1",
 				request.status === "pending" ? "w-full @min-[20rem]:w-fit" : "w-fit",
 			)}
 		>
@@ -211,7 +211,7 @@ function SharingValue({ request }: { request: SharingRequest }) {
 			{approved && request.grantId && (
 				<Button
 					variant="ghost"
-					size="icon"
+					size="icon-sm"
 					className="shrink-0"
 					aria-label={visible ? "Hide shared value" : "Show shared value"}
 					aria-pressed={visible}

@@ -9,7 +9,7 @@ import { CliError } from "@/lib/json-output";
 import { childEnvironment } from "@/lib/paths";
 import { requestDelay } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
-import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
+import { readSupervisor, supervisorIsLive, supervisorLeaseOwner } from "./codex-supervisor-state";
 import type { HookHost } from "./input";
 import {
 	claudeHostPid,
@@ -162,7 +162,7 @@ async function codexConnection(
 	signal: AbortSignal,
 ) {
 	const path = codexRegistrationPath(context.key.slice(6));
-	await retireLegacySupervisor(path, context.key, serverUrl, signal);
+	await retireLegacySupervisor(path, context, serverUrl, explicitSocket, signal);
 	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
 
 	if (existsSync(path)) {
@@ -230,29 +230,40 @@ async function codexConnection(
 	}
 }
 
-/** An old supervisor can retain the lease even after its hook-only worker has crashed. */
-async function retireLegacySupervisor(path: string, contextKey: string, serverUrl: string, signal: AbortSignal) {
+/** Wait for recovery, then close through the authenticated worker; a recorded PID is never a shutdown authority. */
+async function retireLegacySupervisor(
+	path: string,
+	context: SessionContext,
+	serverUrl: string,
+	explicitSocket: string | undefined,
+	signal: AbortSignal,
+) {
 	const supervisor = readSupervisor(path);
 
 	if (
 		!supervisor ||
-		supervisor.contextKey !== contextKey ||
+		supervisor.contextKey !== context.key ||
 		supervisor.serverUrl !== serverUrl ||
 		supervisor.nativeSocket ||
-		supervisor.desktopSocket ||
-		!supervisorIsLive(supervisor)
+		supervisor.desktopSocket
 	)
 		return;
 
-	signal.throwIfAborted();
+	const owner = supervisorLeaseOwner(path, supervisor);
 
-	try {
-		process.kill(supervisor.pid, "SIGTERM");
-	} catch (error) {
-		if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
+	if (!owner) return;
+
+	while (supervisorLeaseOwner(path, supervisor) === owner) {
+		signal.throwIfAborted();
+
+		if (existsSync(path)) {
+			const connection = await savedConnection(path, context, serverUrl, explicitSocket, signal);
+
+			if (connection) return;
+		}
+
+		await requestDelay(25, signal);
 	}
-
-	while (supervisorIsLive(supervisor)) await requestDelay(25, signal);
 }
 
 /** Explicit app-server sockets stay pinned. Automatic discovery requires an actual task owner. */
@@ -262,7 +273,11 @@ export async function codexTransportEndpoint(
 	signal: AbortSignal,
 ): Promise<CodexEndpoint> {
 	if (explicitSocket !== undefined) {
-		if (!existsSync(explicitSocket))
+		signal.throwIfAborted();
+		const unavailable = await socketIsUnavailable(explicitSocket);
+		signal.throwIfAborted();
+
+		if (unavailable)
 			throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
 
 		return { nativeSocket: explicitSocket };
@@ -376,6 +391,8 @@ async function retireLegacyConnection(path: string, registration: NativeRegistra
 	const ownsSupervisor =
 		supervisor?.contextKey === registration.contextKey && supervisor?.serverUrl === registration.serverUrl;
 
+	const owner = ownsSupervisor ? supervisorLeaseOwner(path, supervisor) : undefined;
+
 	try {
 		await closeRegistration(registration);
 	} catch (error) {
@@ -383,6 +400,9 @@ async function retireLegacyConnection(path: string, registration: NativeRegistra
 		if (!(await socketIsUnavailable(registration.socket))) throw error;
 	}
 
-	while (!(await socketIsUnavailable(registration.socket)) || (ownsSupervisor && supervisorIsLive(supervisor)))
+	while (
+		!(await socketIsUnavailable(registration.socket)) ||
+		(owner !== undefined && supervisor !== undefined && supervisorLeaseOwner(path, supervisor) === owner)
+	)
 		await requestDelay(25, signal);
 }

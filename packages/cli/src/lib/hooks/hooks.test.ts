@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import type { NativeAttachment } from "./attachment";
-import { supervisorIsLive, writeSupervisor } from "./codex-supervisor-state";
+import { supervisorIsLive, supervisorPath, writeSupervisor } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { appServerHostsThread, connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
@@ -667,6 +667,9 @@ test("legacy retirement waits for the supervisor when shutdown drops the control
 	};
 
 	writeSupervisor(path, supervisor);
+	const lease = `${supervisorPath(path)}.lock`;
+	mkdirSync(lease, { mode: 0o700 });
+	writeFileSync(join(lease, `owner-${supervisor.pid}-${crypto.randomUUID()}`), "", { mode: 0o600 });
 
 	const registration = {
 		version: 2 as const,
@@ -749,3 +752,89 @@ test.each(["server", "thread", "native"])(
 		expect(supervisorIsLive(supervisor)).toBe(true);
 	},
 );
+
+test.each(["needs_action", "retrying"] as const)(
+	"retained %s supervisor metadata never signals an unrelated live PID",
+	async (state) => {
+		const directory = fixture();
+		environment({ YELLO_CONFIG_DIR: directory });
+		const path = codexRegistrationPath("one");
+		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+
+		const child = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text();"], {
+			stdin: "pipe",
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+
+		cleanup.push(async () => {
+			child.kill();
+			await child.exited;
+		});
+
+		const supervisor = {
+			version: 1 as const,
+			pid: child.pid,
+			contextKey: "codex:one",
+			serverUrl: "https://test.example",
+			state,
+			attempt: 5,
+		};
+
+		writeSupervisor(path, supervisor);
+		await expect(
+			connectionFor(
+				{ harness: "codex", key: "codex:one", sessionId: "one" },
+				"codex",
+				supervisor.serverUrl,
+				join(directory, "missing.sock"),
+				AbortSignal.timeout(3000),
+			),
+		).rejects.toMatchObject({ code: "codex_daemon_required" });
+		expect(supervisorIsLive(supervisor)).toBe(true);
+	},
+);
+
+test("an orphaned legacy lease never makes a reused PID a shutdown authority", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory });
+	const path = codexRegistrationPath("one");
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+
+	const child = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text();"], {
+		stdin: "pipe",
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+
+	cleanup.push(async () => {
+		child.kill();
+		await child.exited;
+	});
+
+	const supervisor = {
+		version: 1 as const,
+		pid: child.pid,
+		contextKey: "codex:one",
+		serverUrl: "https://test.example",
+		state: "retrying" as const,
+		attempt: 1,
+	};
+
+	writeSupervisor(path, supervisor);
+	const lease = `${supervisorPath(path)}.lock`;
+	mkdirSync(lease, { mode: 0o700 });
+	writeFileSync(join(lease, `owner-${child.pid}-${crypto.randomUUID()}`), "", { mode: 0o600 });
+	const signal = AbortSignal.timeout(100);
+	await expect(
+		connectionFor(
+			{ harness: "codex", key: "codex:one", sessionId: "one" },
+			"codex",
+			supervisor.serverUrl,
+			join(directory, "missing.sock"),
+			signal,
+		),
+	).rejects.toThrow("The operation was aborted");
+	expect(signal.aborted).toBe(true);
+	expect(supervisorIsLive(supervisor)).toBe(true);
+});

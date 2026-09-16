@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
 import { fakeCodexDesktop } from "@/lib/delivery/fixtures/fake-codex-desktop";
@@ -47,8 +47,8 @@ test("automatic selection prefers the hosting daemon, then the desktop owner, ot
 	expect(desktop.requests.some((request) => request.method?.startsWith("thread-follower-"))).toBe(false);
 });
 
-test("explicit socket selection never switches routes and a missing socket remains an error", async () => {
-	const { desktop } = await fixture();
+test("explicit socket selection never switches routes and rejects missing or stale sockets", async () => {
+	const { directory, desktop } = await fixture();
 	const signal = AbortSignal.timeout(5000);
 	const daemon = fakeCodexServer();
 	cleanup.push(() => daemon.close());
@@ -56,6 +56,13 @@ test("explicit socket selection never switches routes and a missing socket remai
 	await expect(codexTransportEndpoint("one", "/tmp/yello-missing-explicit.sock", signal)).rejects.toMatchObject({
 		code: "codex_daemon_required",
 	});
+	const live = join(directory, "live.sock");
+	const stale = join(directory, "stale.sock");
+	const server = Bun.serve({ unix: live, fetch: () => new Response() });
+	renameSync(live, stale);
+	server.stop(true);
+	expect(existsSync(stale)).toBe(true);
+	await expect(codexTransportEndpoint("one", stale, signal)).rejects.toMatchObject({ code: "codex_daemon_required" });
 	expect(desktop.requests).toHaveLength(0);
 });
 

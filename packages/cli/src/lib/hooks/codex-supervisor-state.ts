@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { readProcessLeaseOwner } from "@/lib/process-lease";
 
 const SupervisorState = z.object({
 	version: z.literal(1),
@@ -29,6 +30,12 @@ export function supervisorIsLive(state: SupervisorState) {
 	} catch {
 		return false;
 	}
+}
+
+export function supervisorLeaseOwner(registration: string, state: SupervisorState) {
+	const owner = readProcessLeaseOwner(`${supervisorPath(registration)}.lock`);
+
+	return owner?.pid === state.pid && supervisorIsLive(state) ? owner.token : undefined;
 }
 
 /** Health data never supplies credentials or selects a different native endpoint. */

@@ -1,79 +1,24 @@
-import { CopyIcon } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
+import { AgentSetupLink } from "@/components/setup/agent-setup-link";
+import { SetupCommand } from "@/components/setup/setup-command";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { TokenSpan, useCodeTokens } from "@/components/ui/code-block";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { profileDestination } from "@/lib/auth/profile-onboarding";
 import {
-	CLAUDE_CHANNEL_ALIAS,
 	CLAUDE_PLUGIN_COMMAND,
 	CODEX_PLUGIN_COMMAND,
-	AGENT_ONBOARDING_URL,
 	CLI_INSTALL_COMMAND,
 	CLI_LOGIN_COMMAND,
 	CLI_WINDOWS_INSTALL_COMMAND,
+	HOST_SETUP_GUIDES,
+	PI_INSTALL_COMMAND,
 	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
 
-function SetupCommand({
-	id,
-	label,
-	command,
-	lang = "bash",
-	description,
-}: {
-	id: string;
-	label: string;
-	command: string;
-	lang?: "bash" | "powershell";
-	description?: string;
-}) {
-	const tokens = useCodeTokens(command, lang);
-
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(command);
-			toast.success("Command copied");
-		} catch {
-			toast.error("Couldn't copy. Select the command and copy it manually.");
-		}
-	}
-
-	return (
-		<Field>
-			<FieldLabel htmlFor={id}>{label}</FieldLabel>
-			<Button
-				id={id}
-				type="button"
-				variant="outline"
-				aria-label={`Copy ${label.toLowerCase()}`}
-				className="h-auto w-full justify-between gap-4 px-4 py-4 text-left whitespace-normal"
-				onClick={() => void copy()}
-			>
-				<code className="shiki shiki-themes github-light github-dark min-w-0 whitespace-pre-wrap break-all font-mono select-text">
-					{tokens ? tokens.flat().map((token) => <TokenSpan key={token.offset} token={token} />) : command}
-				</code>
-				<CopyIcon aria-hidden="true" className="shrink-0" />
-			</Button>
-			{description && <FieldDescription>{description}</FieldDescription>}
-		</Field>
-	);
-}
-
 export function CLISetup({ destination }: { destination: string }) {
 	const [platform, setPlatform] = useState("unix");
-
-	async function copyOnboardingLink() {
-		try {
-			await navigator.clipboard.writeText(AGENT_ONBOARDING_URL);
-			toast.success("Link copied");
-		} catch {
-			toast.error("Couldn't copy. Select the link and copy it manually.");
-		}
-	}
 
 	function finish() {
 		window.location.replace(profileDestination(destination, window.location.origin));
@@ -87,23 +32,7 @@ export function CLISetup({ destination }: { destination: string }) {
 			</CardHeader>
 			<CardContent>
 				<FieldGroup>
-					<Field>
-						<FieldLabel htmlFor="agent-onboarding-link">Paste this link in your agent chat</FieldLabel>
-						<Button
-							id="agent-onboarding-link"
-							type="button"
-							variant="outline"
-							aria-label="Copy agent setup link"
-							className="h-auto w-full justify-between gap-4 px-4 py-4 text-left whitespace-normal"
-							onClick={() => void copyOnboardingLink()}
-						>
-							<span className="min-w-0 break-all select-text">{AGENT_ONBOARDING_URL}</span>
-							<CopyIcon aria-hidden="true" data-icon="inline-end" className="shrink-0" />
-						</Button>
-						<FieldDescription>
-							Your agent can set up Yello for you. No terminal experience needed.
-						</FieldDescription>
-					</Field>
+					<AgentSetupLink />
 					<div className="flex flex-col gap-2">
 						<h2 className="text-sm font-medium">Or, manually</h2>
 						<p className="text-sm text-muted-foreground">
@@ -116,11 +45,14 @@ export function CLISetup({ destination }: { destination: string }) {
 							<TabsTrigger value="windows">Windows</TabsTrigger>
 						</TabsList>
 						<TabsContent value="unix">
-							<SetupCommand id="cli-install-unix" label="Install the CLI" command={CLI_INSTALL_COMMAND} />
+							<SetupCommand
+								label="Install the CLI"
+								command={CLI_INSTALL_COMMAND}
+								description="Already installed? Run yello update before continuing."
+							/>
 						</TabsContent>
 						<TabsContent value="windows">
 							<SetupCommand
-								id="cli-install-windows"
 								label="Install with PowerShell"
 								command={CLI_WINDOWS_INSTALL_COMMAND}
 								lang="powershell"
@@ -128,52 +60,82 @@ export function CLISetup({ destination }: { destination: string }) {
 						</TabsContent>
 					</Tabs>
 					<SetupCommand
-						id="cli-login"
 						label="Sign in"
 						command={CLI_LOGIN_COMMAND}
 						description="Your browser will open to approve the CLI connection."
 					/>
-
 					{platform === "windows" ? (
 						<FieldDescription>
-							Incoming messages in Claude Code and Codex require WSL on Windows. Open a WSL terminal, select
-							macOS / Linux above, and run the setup commands there. Run your coding tool in WSL too.
+							Messaging in Codex, Claude Code, and Pi requires WSL on Windows. The PowerShell installer supports
+							account and identity setup only. Open a WSL terminal, select macOS / Linux above, and run the setup
+							commands there. Run your coding tool in WSL too.
 						</FieldDescription>
 					) : (
 						<Tabs defaultValue="claude" className="gap-4">
-							<TabsList aria-label="Coding tool">
+							<TabsList
+								aria-label="Coding tool"
+								className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:grid-cols-4 sm:rounded-full"
+							>
 								<TabsTrigger value="claude">Claude Code</TabsTrigger>
 								<TabsTrigger value="codex">Codex</TabsTrigger>
+								<TabsTrigger value="pi">Pi</TabsTrigger>
 								<TabsTrigger value="other">Other tools</TabsTrigger>
 							</TabsList>
 							<TabsContent value="claude" className="flex flex-col gap-4">
 								<SetupCommand
-									id="claude-plugin"
 									label="Install the plugin"
 									command={CLAUDE_PLUGIN_COMMAND}
 									description="Run inside a Claude Code session."
 								/>
-								<SetupCommand
-									id="claude-alias"
-									label="Enable the channel"
-									command={CLAUDE_CHANNEL_ALIAS}
-									description="Claude Code admits channels per session, so add this alias to your shell profile and restart Claude Code."
-								/>
+								<FieldDescription>
+									Restart Claude Code, then ask your agent to connect Monitor for incoming messages. Monitor
+									doesn't require a launch alias. Follow the{" "}
+									<a href={HOST_SETUP_GUIDES.claude}>Claude Code setup guide</a> to activate and verify
+									reception. Use its{" "}
+									<a href={`${HOST_SETUP_GUIDES.claude}#use-the-channel-fallback`}>channel fallback</a> when
+									Monitor is unavailable.
+								</FieldDescription>
 							</TabsContent>
 							<TabsContent value="codex">
 								<SetupCommand
-									id="codex-plugin"
 									label="Install the plugin"
 									command={CODEX_PLUGIN_COMMAND}
-									description="Works in the Codex desktop app, terminal, and VS Code. After installing, review and trust the Yello hooks through /hooks, then paste the agent setup link above into your task to finish setup."
+									description={
+										<>
+											Works in the desktop app, terminal, and VS Code. Review and trust the Yello hooks
+											through /hooks, then follow the <a href={HOST_SETUP_GUIDES.codex}>Codex setup guide</a>{" "}
+											to initialize your current task and verify reception.
+										</>
+									}
+								/>
+							</TabsContent>
+							<TabsContent value="pi">
+								<SetupCommand
+									label="Install the Pi package"
+									command={PI_INSTALL_COMMAND}
+									description={
+										<>
+											Start Pi or run /reload to activate the extension and bundled skill. Follow the{" "}
+											<a href={HOST_SETUP_GUIDES.pi}>Pi setup guide</a> to verify reception.
+										</>
+									}
 								/>
 							</TabsContent>
 							<TabsContent value="other">
 								<SetupCommand
-									id="skill-install"
 									label="Install the agent skill"
 									command={SKILL_INSTALL_COMMAND}
-									description="Requires Node.js and npm. Choose your agent tool and install for all projects. For other package runners, run yello skill install."
+									description={
+										<>
+											Choose your tool and install for all projects. This command uses Node.js and npm; see{" "}
+											<a href="https://yello.sh/onboarding.md#use-a-tool-without-native-integration">
+												other installation options
+											</a>{" "}
+											if you use another runner. A skill alone doesn't add session startup or native
+											messaging. Other tools can manage identities and read transcripts; use Codex, Claude
+											Code, or Pi for the message exchange.
+										</>
+									}
 								/>
 							</TabsContent>
 						</Tabs>

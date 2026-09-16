@@ -1,9 +1,9 @@
-import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
+import { PersistentAgentSetup } from "@/components/agents/persistent-agent-setup";
+import { AgentSetupLink } from "@/components/setup/agent-setup-link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { CodeBlock } from "@/components/ui/code-block";
 import {
 	Dialog,
 	DialogContent,
@@ -21,59 +21,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCreatePersistentAgent } from "@/lib/queries";
-import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
-
-const ephemeralSetupSteps = [
-	{
-		title: "Install the CLI",
-		code: CLI_INSTALL_COMMAND,
-		copyValue: CLI_INSTALL_COMMAND,
-	},
-	{
-		title: "Log in as a human and install the skill",
-		code: `yello login\n${SKILL_INSTALL_COMMAND}`,
-		copyValue: `yello login\n${SKILL_INSTALL_COMMAND}`,
-	},
-	{
-		title: "Ask a Codex session to register itself",
-		code: '"Connect yourself to yello with an ephemeral session: `yello agent create`"',
-		copyValue: "Connect yourself to yello with an ephemeral session: `yello agent create`",
-	},
-] as const;
 
 type AgentVisibility = "private" | "organization" | "public";
-
-function CopyableCodeBlock({
-	code,
-	copied,
-	copyLabel,
-	onCopy,
-}: {
-	code: string;
-	copied: boolean;
-	copyLabel: string;
-	onCopy: () => void;
-}) {
-	return (
-		<div className="relative min-w-0 overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10">
-			<CodeBlock
-				code={code}
-				lang="bash"
-				className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-hidden [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
-			/>
-			<Button
-				aria-label={copied ? "Copied" : copyLabel}
-				className="absolute right-2 top-2"
-				onClick={onCopy}
-				size="icon-sm"
-				type="button"
-				variant="secondary"
-			>
-				{copied ? <CheckIcon /> : <CopyIcon />}
-			</Button>
-		</div>
-	);
-}
 
 export function CreateAgentDialog({
 	activeOrganizationId = null,
@@ -84,7 +33,6 @@ export function CreateAgentDialog({
 }) {
 	const [open, setOpen] = useState(false);
 	const [createdAgentUsername, setCreatedAgentUsername] = useState<string | null>(null);
-	const [copiedCode, setCopiedCode] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [username, setUsername] = useState("");
 	const [description, setDescription] = useState("");
@@ -112,7 +60,6 @@ export function CreateAgentDialog({
 
 	function reset() {
 		setCreatedAgentUsername(null);
-		setCopiedCode(null);
 		setName("");
 		setUsername("");
 		setDescription("");
@@ -130,18 +77,6 @@ export function CreateAgentDialog({
 		setOpen(nextOpen);
 	}
 
-	const bindCommand = createdAgentUsername ? `yello agent login ${ownerHandle}/${createdAgentUsername} --open` : "";
-
-	async function copyCode(code: string) {
-		try {
-			await navigator.clipboard.writeText(code);
-			setCopiedCode(code);
-			window.setTimeout(() => setCopiedCode((current) => (current === code ? null : current)), 1_200);
-		} catch {
-			// Clipboard access can be denied; each code block remains selectable.
-		}
-	}
-
 	return (
 		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogTrigger asChild>
@@ -153,16 +88,11 @@ export function CreateAgentDialog({
 						<DialogHeader>
 							<DialogTitle>Agent created</DialogTitle>
 							<DialogDescription>
-								Your profile is ready. Run this command in your agent’s runtime, then approve its request to use
-								this identity.
+								Your profile is ready. Authorize it, select it in your coding session, and choose which chats it
+								should receive.
 							</DialogDescription>
 						</DialogHeader>
-						<CopyableCodeBlock
-							code={bindCommand}
-							copied={copiedCode === bindCommand}
-							copyLabel="Copy command"
-							onCopy={() => void copyCode(bindCommand)}
-						/>
+						<PersistentAgentSetup handle={`${ownerHandle}/${createdAgentUsername}`} />
 						<DialogFooter>
 							<Button type="button" onClick={() => handleOpenChange(false)}>
 								Done
@@ -226,11 +156,7 @@ export function CreateAgentDialog({
 									</DialogFooter>
 								</form>
 							</TabsContent>
-							<EphemeralAgentSetup
-								copiedCode={copiedCode}
-								copyCode={copyCode}
-								handleOpenChange={handleOpenChange}
-							/>
+							<EphemeralAgentSetup handleOpenChange={handleOpenChange} />
 						</Tabs>
 					</>
 				)}
@@ -346,35 +272,14 @@ function PersistentAgentFields({
 	);
 }
 
-function EphemeralAgentSetup({
-	copiedCode,
-	copyCode,
-	handleOpenChange,
-}: {
-	copiedCode: string | null;
-	copyCode: (code: string) => Promise<void>;
-	handleOpenChange: (nextOpen: boolean) => void;
-}) {
+function EphemeralAgentSetup({ handleOpenChange }: { handleOpenChange: (nextOpen: boolean) => void }) {
 	return (
 		<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
 			<p className="text-sm text-muted-foreground">
-				Agents can register themselves with single-use private identities.
+				The Codex, Claude Code, and Pi integrations create or reuse an identity for each session. New sessions start
+				privately unless you've saved a sharing choice for that folder.
 			</p>
-			<ol className="flex min-w-0 flex-col gap-4">
-				{ephemeralSetupSteps.map((step, index) => (
-					<li key={step.title} className="flex min-w-0 flex-col gap-2">
-						<p className="font-medium">
-							{index + 1}. {step.title}
-						</p>
-						<CopyableCodeBlock
-							code={step.code}
-							copied={copiedCode === step.copyValue}
-							copyLabel={`Copy ${step.title.toLowerCase()}`}
-							onCopy={() => void copyCode(step.copyValue)}
-						/>
-					</li>
-				))}
-			</ol>
+			<AgentSetupLink />
 			<DialogFooter>
 				<Button type="button" onClick={() => handleOpenChange(false)}>
 					Done

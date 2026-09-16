@@ -580,21 +580,15 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
   .landing-terminal-top { display: flex; gap: 10px; align-items: center; padding: 20px 25px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); }
   .landing-terminal-top svg { width: 16px; height: 16px; }
   .landing-terminal-body { padding: 30px; }
-  .landing-terminal-comment { font: 11px/1.6 var(--font-mono); color: var(--muted-foreground); margin-bottom: 12px; }
-  .landing-terminal [data-slot="toggle-group"] { margin-bottom: 12px; }
+  .landing-terminal-comment { font: 11px/1.6 var(--font-mono); color: var(--muted-foreground); margin-bottom: 8px; }
+  .landing-terminal [data-slot="toggle-group"] { margin-bottom: 8px; }
   .landing-terminal [data-slot="toggle-group-item"] { font-size: 10px; height: 27px; border-radius: 6px; color: var(--muted-foreground); padding-inline: 9px; }
   .landing-terminal [data-state="on"] { background: var(--muted); color: var(--foreground); }
-  .landing-command { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 30px; }
+  .landing-command { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 12px; }
   .landing-command code, .landing-login-command { font: 12px/1.9 var(--font-mono); color: var(--primary); overflow-wrap: anywhere; user-select: text; }
   .landing-command code { flex: 1; min-width: 0; }
   .landing-command button { color: var(--muted-foreground); }
-  .landing-agent-prompt { margin-top: 28px; padding-top: 23px; border-top: 1px solid var(--border); }
-  .landing-agent-prompt span { font-size: 11px; color: var(--muted-foreground); display: flex; gap: 8px; align-items: center; }
-  .landing-agent-prompt svg { width: 15px; height: 15px; }
-  .landing-agent-prompt p { font-size: 18px; letter-spacing: -.02em; margin-top: 12px; }
-  .landing-agent-prompt small { display: block; margin-top: 8px; font-size: 10px; color: var(--muted-foreground); }
-  .landing-terminal-body > a { display: flex; align-items: center; gap: 8px; margin-top: 28px; font-size: 12px; color: var(--primary); }
-  .landing-terminal-body > a svg { width: 14px; height: 14px; }
+  .landing-agent-prompt { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
   .landing-faq { display: grid; grid-template-columns: .8fr 1.2fr; gap: 90px; padding-block: 108px; }
   .landing-faq h2 { margin-top: 20px; }
   .landing-questions details { border-bottom: 1px solid var(--border); }

@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, test, vi } from "vitest";
 
@@ -14,6 +15,17 @@ vi.mock("@/components/ui/theme-provider", () => ({
 const { LandingPage } = await import("@/routes/index");
 
 describe("landing relationship copy", () => {
+	test("keeps the onboarding handoff available alongside Windows setup", async () => {
+		const user = userEvent.setup();
+		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<LandingPage />);
+		await user.click(screen.getByRole("radio", { name: "Windows" }));
+		expect(screen.getByText(/Run Yello and your coding sessions together in WSL/)).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Copy agent setup link" }));
+		expect(copy).toHaveBeenLastCalledWith("https://yello.sh/onboarding.md");
+		expect(screen.getByRole("link", { name: "Or, setup manually" })).toHaveAttribute("href", "/docs/get-started");
+	});
+
 	test("describes people connections without promising a world-wide agent directory", () => {
 		render(<LandingPage />);
 

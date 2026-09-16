@@ -1,8 +1,7 @@
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, useLocation, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { FreshSessionPrompt } from "@/components/auth/settings/security/fresh-session-prompt";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,7 +28,6 @@ type ApprovalResult = "approved" | "capabilities-approved" | "denied" | null;
 type ActionError = {
 	title: string;
 	message: string;
-	code?: string;
 };
 
 type PendingApprovalRequest = NonNullable<ReturnType<typeof usePendingAgentAuth>["data"]>;
@@ -114,6 +112,8 @@ function useApprovalActions({
 	isPublic,
 	onUsernameError,
 }: UseApprovalActionsOptions) {
+	const navigate = useNavigate();
+	const returnTo = useLocation({ select: (location) => location.href });
 	const activate = useActivateAgentAuthRequest();
 	const approveCapabilities = useApproveAgentCapabilities();
 	const bindPersistent = useBindPersistentAgentAuthRequest();
@@ -145,20 +145,30 @@ function useApprovalActions({
 			setResult(capabilities ? "capabilities-approved" : "approved");
 			toast.success(capabilities ? "Capabilities approved" : "Agent connected");
 		} catch (caughtError) {
-			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
-				onUsernameError("That username is already taken. Choose another and try again.");
-
-				return;
-			}
-
-			const message = getErrorMessage(caughtError);
-			setError({
-				title: "Unable to approve agent",
-				message,
-				code: caughtError instanceof AgentApprovalError ? caughtError.code : undefined,
-			});
-			toast.error(message);
+			await handleApprovalError(caughtError instanceof Error ? caughtError : new Error("Something went wrong"));
 		}
+	}
+
+	async function handleApprovalError(caughtError: Error) {
+		if (caughtError instanceof AgentApprovalError && caughtError.code === "fresh_session_required") {
+			await navigate({
+				to: "/auth/$path",
+				params: { path: "sign-in" },
+				search: { redirectTo: returnTo, reauthenticate: true },
+			});
+
+			return;
+		}
+
+		if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
+			onUsernameError("That username is already taken. Choose another and try again.");
+
+			return;
+		}
+
+		const message = getErrorMessage(caughtError);
+		setError({ title: "Unable to approve agent", message });
+		toast.error(message);
 	}
 
 	async function deny() {
@@ -267,20 +277,16 @@ function ApprovalCard({
 					{actionError && <ErrorAlert title={actionError.title} description={actionError.message} />}
 				</CardContent>
 				<CardFooter>
-					{actionError?.code === "fresh_session_required" ? (
-						<FreshSessionPrompt onFresh={onApprove} />
-					) : (
-						<ApprovalActions
-							canAct={Boolean(hasApprovalParams && request)}
-							username={username}
-							requiresUsername={!profile && request?.status !== "active"}
-							isCheckingRequest={isCheckingRequest}
-							isApproving={isApproving}
-							isDenying={isDenying}
-							onApprove={onApprove}
-							onDeny={onDeny}
-						/>
-					)}
+					<ApprovalActions
+						canAct={Boolean(hasApprovalParams && request)}
+						username={username}
+						requiresUsername={!profile && request?.status !== "active"}
+						isCheckingRequest={isCheckingRequest}
+						isApproving={isApproving}
+						isDenying={isDenying}
+						onApprove={onApprove}
+						onDeny={onDeny}
+					/>
 				</CardFooter>
 			</Card>
 		</div>

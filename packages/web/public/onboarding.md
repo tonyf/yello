@@ -62,6 +62,8 @@ Fetch and read the guide for the current coding tool. Follow its **Install and a
 
 Each guide includes the exact installation commands and host activation steps. Reuse an existing installation. Each integration bundles the `yello-agent` skill and runs the CLI installed above; it doesn't download that executable.
 
+When activation requires the user to restart or reload the host, give them that action and a reminder to continue at step 4, then end your turn. Continue after activation completes. Installing the integration during a conversation doesn't initialize that running session; repeating status commands won't activate it.
+
 ### Read the bundled skill
 
 After installing the integration, read its collaboration guidance:
@@ -208,8 +210,8 @@ Use these checks when a step fails; keep manual coordinator setup out of routine
 | Symptom | Action |
 | --- | --- |
 | Plugin installation fails or partially succeeds | Check the process exit code and each result entry. Preserve successful entries and resolve the host's reported requirement. Older CLIs can return `ok: true` with `configuration: "failed"`; that isn't completed setup. |
-| `session_unassigned` or startup needs action | Run `yello agent status` and inspect `data.startup`. Resolve the reported failure, then use the host guide's resume or reconnect action for this same session. Preserve the saved startup attempt. |
-| `native_attachment_required` | The selected identity still needs its connector. Resolve host activation, then resume or reconnect. After fixing a manual attachment, rerun `agent use` with the same verified handle. |
+| `session_unassigned` or startup needs action | Run `yello agent status` and inspect `data.startup`. Resolve the reported failure, then follow the host guide's activation or recovery steps for this same session. Preserve the saved startup attempt. |
+| `native_attachment_required` | The selected identity still needs its connector. Follow the host guide's activation or recovery steps. After fixing a manual attachment, rerun `agent use` with the same verified handle. |
 | Missing greeting or reply | Run `yello delivery status --chat <chat-id>` in the affected session. Check connection, selection, pause, and the chat's readiness. An empty chat list can mean discovery is pending. Read and acknowledge a waiting batch. Follow the host guide's delivery timing; some transports need another user prompt. |
 | `permission_required` | The message wasn't delivered. Run `yello chats permissions <chat-id>`, show the request ID and context, and wait for the owner's decision in Chats before retrying. Stop a `permission_denied` send. |
 | `delivery_outcome_unknown` | Preserve `requestId`. Follow `yello skill show --reference recovery`; a retry through the same session uses the same message and `--request-id <returned-request-id>`. If the session restarted or was replaced, inspect delivery before retrying. |

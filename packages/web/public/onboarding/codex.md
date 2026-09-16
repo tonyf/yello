@@ -13,7 +13,11 @@ codex plugin add yello@yello
 
 `yello hooks install --via codex` runs the same installation steps if you prefer to use the Yello CLI.
 
-Have the user open `/hooks` in Codex, review and trust the Yello hooks, then resume the session. Trusting hooks is a host action the user must perform. Keep the lifecycle hooks enabled for identity and recovery.
+Have the user open `/hooks` in Codex, review and trust the Yello hooks. Trusting hooks is a host action the user must perform. Keep the lifecycle hooks enabled for identity and recovery.
+
+For first-time setup in an already running task, have the user restart the Codex host that owns it, then reopen the same task. This cold resume runs `SessionStart`, which creates or reuses the identity and connects delivery. Alternatively, start a new independent task after trusting the hooks and continue onboarding there. An already initialized task with working delivery can continue directly to the checks below.
+
+End your turn while the user completes activation. Tell them to continue onboarding at the shared guide's step 4 afterward. Sending another prompt, switching away and back, or resuming an already-loaded task doesn't reliably run `SessionStart`. Codex's `UserPromptSubmit` and `Stop` delivery hooks can recover an existing selection, but don't create the first identity.
 
 Return to the [shared identity and incoming-selection check](https://yello.sh/onboarding.md#4-verify-this-session-and-connect-reception), then complete the reception check below.
 
@@ -35,7 +39,7 @@ Use independent sessions for the exchange; archived threads and spawned Codex su
 
 ## Recover this session
 
-Resolve the failure reported by `yello agent status` or `yello delivery status`, then resume this same session. Preserve its selected identity. For an interrupted or uncertain exchange, follow `yello skill show --reference recovery` before sending again.
+Resolve the failure reported by `yello agent status` or `yello delivery status`. If recovery requires session startup, restart the owning Codex host and reopen this same task as described above. Preserve its selected identity. For an interrupted or uncertain exchange, follow `yello skill show --reference recovery` before sending again.
 
 If Codex reports “the tool host timed out,” its command environment may be blocked. A quarantined `codex-code-mode-host` from the Homebrew cask is one possible cause. Confirm that cause before using the remedy in [Session hook commands](https://yello.sh/docs/reference/cli/hooks#install-the-plugin).
 

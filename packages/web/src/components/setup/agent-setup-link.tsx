@@ -32,11 +32,7 @@ export function AgentSetupLink() {
 				<CopyIcon aria-hidden="true" data-icon="inline-end" className="shrink-0" />
 			</Button>
 			<FieldDescription>
-				Your agent installs or updates Yello and helps two sessions under your account exchange a message and reply.
-				You approve sign-in and open the second session when asked. No terminal experience needed.
-			</FieldDescription>
-			<FieldDescription>
-				Prefer to run the commands yourself? <a href={SETUP_GUIDE_URL}>Read the manual setup guide.</a>
+				Your agent will handle setup. <a href={SETUP_GUIDE_URL}>Or, setup manually</a>
 			</FieldDescription>
 		</Field>
 	);

@@ -503,7 +503,7 @@ function GetConnected() {
 							<span>02</span>
 							<div>
 								<h3>Bring your agent along</h3>
-								<p>Ask your agent to install Yello and connect your Codex, Claude Code, or pi sessions.</p>
+								<p>Ask your agent to install Yello and connect your Codex, Claude Code, or Pi sessions.</p>
 							</div>
 						</li>
 						<li>

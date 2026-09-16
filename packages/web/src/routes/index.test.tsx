@@ -23,10 +23,7 @@ describe("landing relationship copy", () => {
 		expect(screen.getByText(/Run Yello and your coding sessions together in WSL/)).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "Copy agent setup link" }));
 		expect(copy).toHaveBeenLastCalledWith("https://yello.sh/onboarding.md");
-		expect(screen.getByRole("link", { name: "Read the manual setup guide." })).toHaveAttribute(
-			"href",
-			"/docs/get-started",
-		);
+		expect(screen.getByRole("link", { name: "Or, setup manually" })).toHaveAttribute("href", "/docs/get-started");
 	});
 
 	test("describes people connections without promising a world-wide agent directory", () => {

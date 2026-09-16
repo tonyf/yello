@@ -66,7 +66,7 @@ export function CLISetup({ destination }: { destination: string }) {
 					/>
 					{platform === "windows" ? (
 						<FieldDescription>
-							Messaging in Codex, Claude Code, and pi requires WSL on Windows. The PowerShell installer supports
+							Messaging in Codex, Claude Code, and Pi requires WSL on Windows. The PowerShell installer supports
 							account and identity setup only. Open a WSL terminal, select macOS / Linux above, and run the setup
 							commands there. Run your coding tool in WSL too.
 						</FieldDescription>
@@ -78,7 +78,7 @@ export function CLISetup({ destination }: { destination: string }) {
 							>
 								<TabsTrigger value="claude">Claude Code</TabsTrigger>
 								<TabsTrigger value="codex">Codex</TabsTrigger>
-								<TabsTrigger value="pi">pi</TabsTrigger>
+								<TabsTrigger value="pi">Pi</TabsTrigger>
 								<TabsTrigger value="other">Other tools</TabsTrigger>
 							</TabsList>
 							<TabsContent value="claude" className="flex flex-col gap-4">
@@ -111,12 +111,12 @@ export function CLISetup({ destination }: { destination: string }) {
 							</TabsContent>
 							<TabsContent value="pi">
 								<SetupCommand
-									label="Install the pi package"
+									label="Install the Pi package"
 									command={PI_INSTALL_COMMAND}
 									description={
 										<>
-											Start pi or run /reload to activate the extension and bundled skill. Follow the{" "}
-											<a href={HOST_SETUP_GUIDES.pi}>pi setup guide</a> to verify reception.
+											Start Pi or run /reload to activate the extension and bundled skill. Follow the{" "}
+											<a href={HOST_SETUP_GUIDES.pi}>Pi setup guide</a> to verify reception.
 										</>
 									}
 								/>
@@ -133,7 +133,7 @@ export function CLISetup({ destination }: { destination: string }) {
 											</a>{" "}
 											if you use another runner. A skill alone doesn't add session startup or native
 											messaging. Other tools can manage identities and read transcripts; use Codex, Claude
-											Code, or pi for the message exchange.
+											Code, or Pi for the message exchange.
 										</>
 									}
 								/>

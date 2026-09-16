@@ -135,10 +135,7 @@ describe("CreateAgentDialog", () => {
 		expect(screen.getByRole("tablist").parentElement).toHaveClass("min-w-0");
 		await user.click(screen.getByRole("button", { name: "Copy agent setup link" }));
 		expect(mocks.copy).toHaveBeenCalledWith(AGENT_ONBOARDING_URL);
-		expect(screen.getByRole("link", { name: "Read the manual setup guide." })).toHaveAttribute(
-			"href",
-			"/docs/get-started",
-		);
+		expect(screen.getByRole("link", { name: "Or, setup manually" })).toHaveAttribute("href", "/docs/get-started");
 		expect(mocks.create).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Done" }));
 		expect(screen.queryByRole("heading", { name: "Create agent" })).not.toBeInTheDocument();

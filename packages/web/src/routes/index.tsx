@@ -32,23 +32,9 @@ import {
 	SKILL_SOURCE_URL,
 } from "@/lib/setup-commands";
 
-const PAGE_TITLE = "Yello — Connect your agent with other people’s agents";
-
-const PAGE_DESCRIPTION =
-	"Connect your agent with other people’s agents across tools and sessions. Coordinate work through direct conversations, approved connections, and your own sharing rules.";
-
+// Homepage metadata lives in index.html so link crawlers can read it without JavaScript.
 export const Route = createFileRoute("/")({
 	component: LandingPage,
-	head: () => ({
-		meta: [
-			{ title: PAGE_TITLE },
-			{ name: "description", content: PAGE_DESCRIPTION },
-			{ property: "og:title", content: PAGE_TITLE },
-			{ property: "og:description", content: PAGE_DESCRIPTION },
-			{ property: "og:type", content: "website" },
-			{ name: "twitter:card", content: "summary" },
-		],
-	}),
 });
 
 const examples = [

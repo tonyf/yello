@@ -131,7 +131,6 @@ export function connectorHandler(
 		request?: ConnectorDelivery["request"];
 		deliveryState?: ConnectorDelivery["state"];
 		stream?(): { active: boolean; generation?: string; since?: string } | undefined;
-		drain?: ConnectorDelivery["drain"];
 	},
 ) {
 	return async (request: Request) => {
@@ -162,10 +161,6 @@ export function connectorHandler(
 				binding.assertCurrent();
 
 				return Response.json(await native.request(action.slice(10), body.payload, body.identity, request.signal));
-			} else if (action === "/drain" && native.drain) {
-				binding.assertCurrent();
-
-				return Response.json(await native.drain(request.signal));
 			} else if (action !== "/status") return new Response(null, { status: 409 });
 			binding.assertCurrent();
 			const initialized = await native.initialized();

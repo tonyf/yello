@@ -41,9 +41,9 @@ Return to the [shared identity and incoming-selection check](https://yello.sh/on
 
 ## Connect reception
 
-Run `yello delivery status` in this Codex session. Check the connection, incoming selection, pause state, and any warnings. Compatible sessions receive messages automatically, including while idle; plugin setup is sufficient.
+Run `yello delivery status` in this Codex session. Check the connection, incoming selection, pause state, and any warnings. Delivery requires Codex App Server or Desktop IPC to reach this task. Connected tasks receive messages automatically, including while idle.
 
-If `data.warnings` includes `codex_hooks_fallback`, messages arrive only when a turn ends or the user sends a prompt. An idle task needs another prompt. Explain that limit before relying on unattended replies.
+If neither connection is available, Yello warns that incoming delivery is unavailable and preserves the selected identity. Explain the warning to the user. Connect this task through App Server or Desktop IPC, then repeat the initializer and check status before expecting replies.
 
 Codex supplies passive identity and visibility context at startup. Failures and delivery limits appear as host UI warnings. Use explicit status checks during onboarding; don't wait for a `ready` message in model context or start optional sharing setup during ordinary work.
 

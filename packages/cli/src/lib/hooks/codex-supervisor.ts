@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
-import { codexEndpointArgs, codexPushAdapter } from "@/lib/delivery/codex-host";
+import { codexEndpointArgs, codexPushAdapter, requireCodexEndpoint } from "@/lib/delivery/codex-host";
 import { classifyLifecycleFailure } from "@/lib/delivery/errors";
 import { currentCliArguments, assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
@@ -21,6 +21,7 @@ type Options = Extract<ConnectorOptions, { via: "codex" }>;
 /** Supervises only a worker it launches; never starts the host or loads a thread. */
 export async function superviseCodex(options: Options) {
 	assertNativeDeliveryPlatform();
+	requireCodexEndpoint(options);
 
 	if (
 		!isAbsolute(options.registration) ||

@@ -28,7 +28,7 @@ test.each(["ready", "pending"] as const)("Codex %s startup is passive even when 
 	});
 });
 
-test("Codex failures and fallback limits appear in the UI rather than model instructions", () => {
+test("Codex failures and unavailable delivery appear in the UI rather than model instructions", () => {
 	const failed = startupFailure(
 		new CliError("remote secret", "missing_human_session"),
 		new AbortController().signal,
@@ -40,13 +40,14 @@ test("Codex failures and fallback limits appear in the UI rather than model inst
 	expect(failure.systemMessage).not.toContain("remote secret");
 	expect(failure.hookSpecificOutput.additionalContext).toBe("");
 
-	const fallback = hookOutput(
-		{ state: "ready", transport: "hooks", handle: "alice/helper", serverUrl: "https://yello.sh" },
+	const unavailable = hookOutput(
+		startupFailure(new CliError("", "codex_delivery_unavailable"), new AbortController().signal, null),
 		"codex",
 	);
 
-	expect(fallback.systemMessage).toContain("cannot wake this task while it is idle");
-	expect(fallback.hookSpecificOutput.additionalContext).not.toMatch(/Warning|Tell the user|fallback/);
+	expect(unavailable.systemMessage).toContain("Yello incoming delivery is unavailable");
+	expect(unavailable.systemMessage).toContain("App Server nor Desktop IPC");
+	expect(unavailable.hookSpecificOutput.additionalContext).toBe("");
 });
 
 test("Codex preserves a cleared identity without prompting the model to select another", () => {

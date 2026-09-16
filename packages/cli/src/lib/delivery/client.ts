@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { readSupervisor, supervisorIsLive } from "@/lib/hooks/codex-supervisor-state";
+import { codexTransportEndpoint } from "@/lib/hooks/host-connection";
 import { readRegistration } from "@/lib/hooks/registration";
 import { inspectStartupStatus } from "@/lib/hooks/startup-status";
 import { resolveAgentTarget } from "@/lib/identity";
@@ -36,9 +38,11 @@ export async function nativeDeliveryStatus(payload: { chat?: string; offset: num
 		assertCurrent: () => storage.assertSelectionCurrent(target, serverUrl, binding, context),
 	};
 
-	const data = await localDeliveryRequest("status", payload, runtime).catch((error) => {
-		if (!(error instanceof CliError) || !["codex_delivery_unavailable", "codex_daemon_required"].includes(error.code))
-			throw error;
+	const data = await localDeliveryRequest("status", payload, runtime).catch(async (cause) => {
+		if (!(cause instanceof CliError)) throw cause;
+		const error = await deliveryStatusError(cause);
+
+		if (!["codex_delivery_unavailable", "codex_daemon_required"].includes(error.code)) throw error;
 
 		return {
 			state: "needs_action",
@@ -51,6 +55,29 @@ export async function nativeDeliveryStatus(payload: { chat?: string; offset: num
 	runtime.assertCurrent();
 
 	return { data, meta: { serverUrl, agentId: runtime.agent.id, handle: runtime.agent.handle } };
+}
+
+/** Explicit identity selection need not have an automatic-startup record. Probe without attaching. */
+async function deliveryStatusError(error: CliError) {
+	if (error.code !== "native_attachment_required") return error;
+	const context = nativeContext();
+
+	if (context.harness !== "codex") return error;
+	const socket = process.env.YELLO_CODEX_NATIVE_SOCKET;
+
+	try {
+		await codexTransportEndpoint(
+			context.key.slice(6),
+			socket === undefined ? undefined : resolve(socket),
+			AbortSignal.timeout(10000),
+		);
+	} catch (cause) {
+		if (!(cause instanceof CliError)) throw cause;
+
+		return cause;
+	}
+
+	return error;
 }
 
 export async function localDeliveryRequest<T>(action: string, payload: T, runtime?: LocalRuntime) {

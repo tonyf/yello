@@ -39,9 +39,9 @@ export function skillInstallInstructions() {
   Codex:        codex plugin marketplace add tonyf/yello-skill
                 codex plugin add yello@yello
 
-Codex: trust the Yello hooks through /hooks, then resume the session. Messages arrive
-when a turn ends and when you send a prompt. Live push through a Codex app server is
-an advanced option: https://yello.sh/docs/reference/native-integrations#codex
+Codex: trust the Yello lifecycle hooks through /hooks, then resume the session.
+Incoming messages require Codex App Server or Desktop IPC. Yello warns when neither
+can reach the task: https://yello.sh/docs/reference/native-integrations#codex
 
 Or install only the skill with any available package runner:
 

@@ -706,3 +706,46 @@ test("legacy retirement waits for the supervisor when shutdown drops the control
 	).rejects.toMatchObject({ code: "codex_delivery_unavailable" });
 	expect(supervisorIsLive(supervisor)).toBe(false);
 });
+
+test.each(["server", "thread", "native"])(
+	"legacy retirement leaves a supervisor with a different %s untouched",
+	async (difference) => {
+		const directory = fixture();
+		environment({ YELLO_CONFIG_DIR: directory });
+		const path = codexRegistrationPath("one");
+		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+
+		const child = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text();"], {
+			stdin: "pipe",
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+
+		cleanup.push(async () => {
+			child.kill();
+			await child.exited;
+		});
+
+		const supervisor = {
+			version: 1 as const,
+			pid: child.pid,
+			contextKey: difference === "thread" ? "codex:other" : "codex:one",
+			serverUrl: difference === "server" ? "https://other.example" : "https://test.example",
+			...(difference === "native" ? { nativeSocket: join(directory, "native.sock") } : {}),
+			state: "retrying" as const,
+			attempt: 1,
+		};
+
+		writeSupervisor(path, supervisor);
+		await expect(
+			connectionFor(
+				{ harness: "codex", key: "codex:one", sessionId: "one" },
+				"codex",
+				"https://test.example",
+				join(directory, "missing.sock"),
+				AbortSignal.timeout(3000),
+			),
+		).rejects.toMatchObject({ code: "codex_daemon_required" });
+		expect(supervisorIsLive(supervisor)).toBe(true);
+	},
+);

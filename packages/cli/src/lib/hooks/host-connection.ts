@@ -162,6 +162,7 @@ async function codexConnection(
 	signal: AbortSignal,
 ) {
 	const path = codexRegistrationPath(context.key.slice(6));
+	await retireLegacySupervisor(path, context.key, serverUrl, signal);
 	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
 
 	if (existsSync(path)) {
@@ -227,6 +228,31 @@ async function codexConnection(
 		child.kill();
 		throw error;
 	}
+}
+
+/** An old supervisor can retain the lease even after its hook-only worker has crashed. */
+async function retireLegacySupervisor(path: string, contextKey: string, serverUrl: string, signal: AbortSignal) {
+	const supervisor = readSupervisor(path);
+
+	if (
+		!supervisor ||
+		supervisor.contextKey !== contextKey ||
+		supervisor.serverUrl !== serverUrl ||
+		supervisor.nativeSocket ||
+		supervisor.desktopSocket ||
+		!supervisorIsLive(supervisor)
+	)
+		return;
+
+	signal.throwIfAborted();
+
+	try {
+		process.kill(supervisor.pid, "SIGTERM");
+	} catch (error) {
+		if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
+	}
+
+	while (supervisorIsLive(supervisor)) await requestDelay(25, signal);
 }
 
 /** Explicit app-server sockets stay pinned. Automatic discovery requires an actual task owner. */

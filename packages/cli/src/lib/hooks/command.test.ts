@@ -1155,6 +1155,63 @@ test("unavailable Codex delivery warns, preserves identity, and later attaches t
 	expect(JSON.parse(ready.stdout).data).toMatchObject({ connection: "ready", transport: "app-server", warnings: [] });
 });
 
+test.each([false, true])(
+	"manually selected Codex identities report unavailable delivery with explicit socket: %s",
+	async (explicit) => {
+		const f = fixture();
+		await f.expectReady(await f.run());
+		const handle = f.storage.getAssignment("codex:one")!.handle;
+
+		const env = {
+			CODEX_THREAD_ID: "manual",
+			CLAUDE_CODE_SESSION_ID: "",
+			YELLO_AGENT_SESSION: "",
+			...(explicit ? { YELLO_CODEX_NATIVE_SOCKET: join(f.directory, "missing.sock") } : {}),
+		};
+
+		const selected = await f.run({ args: ["agent", "use", handle, "--no-pretty"], env });
+		expect(selected.exitCode, selected.stderr).toBe(0);
+		const assignment = f.storage.getAssignment("codex:manual");
+		expect(assignment?.handle).toBe(handle);
+		expect(f.storage.getStartup("codex:manual")).toBeNull();
+
+		const start = await f.run({
+			args: ["hooks", "session-start", "--via", "codex"],
+			env,
+			input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "manual", cwd: f.directory }),
+		});
+
+		expect(warning(start.stdout)).toContain(
+			explicit ? "codex_daemon_required" : "Yello incoming delivery is unavailable",
+		);
+		const before = readFileSync(join(f.directory, "state.json"), "utf8");
+		const status = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+		expect(status.exitCode, status.stderr).toBe(0);
+		const code = explicit ? "codex_daemon_required" : "codex_delivery_unavailable";
+		expect(JSON.parse(status.stdout).data).toMatchObject({
+			state: "needs_action",
+			connection: "disconnected",
+			code,
+			warnings: [{ code }],
+		});
+		expect(readFileSync(join(f.directory, "state.json"), "utf8")).toBe(before);
+		expect(f.storage.getAssignment("codex:manual")).toEqual(assignment);
+		expect(f.storage.getNativeAttachment("codex:manual")).toBeNull();
+		expect(f.api.state.registrations).toBe(1);
+
+		const native = fakeCodexServer("manual");
+		cleanup.push(() => native.close());
+
+		const reachable = await f.run({
+			args: ["delivery", "status", "--no-pretty"],
+			env: { ...env, YELLO_CODEX_NATIVE_SOCKET: native.path },
+		});
+
+		expect(JSON.parse(reachable.stderr).error.code).toBe("native_attachment_required");
+		expect(f.storage.getNativeAttachment("codex:manual")).toBeNull();
+	},
+);
+
 test.each(["unavailable", "app-server", "desktop-ipc"] as const)(
 	"startup retires a legacy connector and selects %s without replacing the identity",
 	async (transport) => {
@@ -1209,4 +1266,59 @@ test.each(["unavailable", "app-server", "desktop-ipc"] as const)(
 		}
 	},
 	15000,
+);
+
+test.each([true, false])(
+	"native upgrade retires a recovering legacy supervisor with stale registration: %s",
+	async (staleRegistration) => {
+		const f = fixture();
+		await f.expectReady(await f.run());
+		const assignment = f.storage.getAssignment("codex:one");
+		const path = f.storage.getNativeAttachment("codex:one")!.connection.registration;
+		const registration = readRegistration(path);
+		const oldSupervisor = readSupervisor(path)!;
+		process.kill(oldSupervisor.pid, "SIGTERM");
+		const stopped = Date.now() + 5000;
+
+		while (supervisorIsLive(oldSupervisor) && Date.now() < stopped) await Bun.sleep(10);
+		expect(supervisorIsLive(oldSupervisor)).toBe(false);
+		const script = join(f.directory, "legacy-supervisor.ts");
+		writeFileSync(
+			script,
+			`
+import { acquireProcessLease } from ${JSON.stringify(resolve(import.meta.dir, "../process-lease.ts"))};
+import { writeSupervisor, supervisorPath } from ${JSON.stringify(resolve(import.meta.dir, "codex-supervisor-state.ts"))};
+const path = ${JSON.stringify(path)};
+const release = acquireProcessLease(supervisorPath(path) + ".lock", new Error("busy"));
+process.once("SIGTERM", async () => { await Bun.sleep(150); release(); process.exit(0); });
+writeSupervisor(path, { version: 1, pid: process.pid, contextKey: "codex:one", serverUrl: ${JSON.stringify(f.api.origin)}, state: "retrying", attempt: 1 });
+await Bun.stdin.text();
+`,
+		);
+		const child = Bun.spawn([process.execPath, script], { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+		cleanup.push(async () => {
+			child.kill();
+			await child.exited;
+		});
+		const deadline = Date.now() + 3000;
+
+		while (readSupervisor(path)?.pid !== child.pid && Date.now() < deadline) await Bun.sleep(10);
+		const supervisor = readSupervisor(path);
+		expect(supervisor?.pid).toBe(child.pid);
+
+		if (!supervisor) throw new Error("Legacy supervisor did not start");
+
+		if (staleRegistration) {
+			delete registration.nativeSocket;
+			writeFileSync(path, JSON.stringify(registration), { mode: 0o600 });
+		}
+
+		const restarted = await f.run();
+		await f.expectReady(restarted);
+		expect(supervisorIsLive(supervisor)).toBe(false);
+		expect(readRegistration(path).nativeSocket).toBe(f.native.path);
+		expect(readRegistration(path).generation).not.toBe(registration.generation);
+		expect(f.storage.getAssignment("codex:one")).toEqual(assignment);
+		expect(f.api.state.registrations).toBe(1);
+	},
 );

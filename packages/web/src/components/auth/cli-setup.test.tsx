@@ -5,9 +5,10 @@ import {
 	CLI_INSTALL_COMMAND,
 	CLI_LOGIN_COMMAND,
 	CLI_WINDOWS_INSTALL_COMMAND,
-	CLAUDE_CHANNEL_ALIAS,
 	CLAUDE_PLUGIN_COMMAND,
 	CODEX_PLUGIN_COMMAND,
+	HOST_SETUP_GUIDES,
+	PI_INSTALL_COMMAND,
 	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
 import { CLISetup } from "./cli-setup";
@@ -66,11 +67,22 @@ test("copies the selected platform installer and login command", async () => {
 	await user.click(screen.getByRole("tab", { name: "macOS / Linux" }));
 	await user.click(screen.getByRole("button", { name: "Copy install the plugin" }));
 	expect(copy).toHaveBeenLastCalledWith(CLAUDE_PLUGIN_COMMAND);
-	await user.click(screen.getByRole("button", { name: "Copy enable the channel" }));
-	expect(copy).toHaveBeenLastCalledWith(CLAUDE_CHANNEL_ALIAS);
+	expect(screen.getByRole("link", { name: "Claude Code setup guide" })).toHaveAttribute(
+		"href",
+		HOST_SETUP_GUIDES.claude,
+	);
+	expect(screen.getByRole("link", { name: "channel fallback" })).toHaveAttribute(
+		"href",
+		`${HOST_SETUP_GUIDES.claude}#use-the-channel-fallback`,
+	);
 	await user.click(screen.getByRole("tab", { name: "Codex" }));
 	await user.click(screen.getByRole("button", { name: "Copy install the plugin" }));
 	expect(copy).toHaveBeenLastCalledWith(CODEX_PLUGIN_COMMAND);
+	expect(screen.getByRole("link", { name: "Codex setup guide" })).toHaveAttribute("href", HOST_SETUP_GUIDES.codex);
+	await user.click(screen.getByRole("tab", { name: "pi" }));
+	await user.click(screen.getByRole("button", { name: "Copy install the pi package" }));
+	expect(copy).toHaveBeenLastCalledWith(PI_INSTALL_COMMAND);
+	expect(screen.getByRole("link", { name: "pi setup guide" })).toHaveAttribute("href", HOST_SETUP_GUIDES.pi);
 	await user.click(screen.getByRole("tab", { name: "Other tools" }));
 	await user.click(screen.getByRole("button", { name: "Copy install the agent skill" }));
 	expect(copy).toHaveBeenLastCalledWith(SKILL_INSTALL_COMMAND);
@@ -128,11 +140,11 @@ test("Windows directs native setup to WSL and hides Unix plugin commands", async
 	render(<CLISetup destination="/dashboard" />);
 	await user.click(screen.getByRole("tab", { name: "Codex" }));
 	await user.click(screen.getByRole("tab", { name: "Windows" }));
-	expect(screen.getByText(/Incoming messages in Claude Code and Codex require WSL/)).toBeVisible();
+	expect(screen.getByText(/Messaging in Codex, Claude Code, and pi requires WSL/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Copy install the plugin" })).not.toBeInTheDocument();
-	expect(screen.queryByRole("button", { name: "Copy enable the channel" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("tab", { name: "pi" })).not.toBeInTheDocument();
 	await user.click(screen.getByRole("tab", { name: "macOS / Linux" }));
-	expect(screen.getByRole("button", { name: "Copy enable the channel" })).toBeVisible();
+	expect(screen.getByRole("link", { name: "Claude Code setup guide" })).toBeVisible();
 	await user.click(screen.getByRole("tab", { name: "Windows" }));
-	expect(screen.queryByRole("button", { name: "Copy enable the channel" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("tab", { name: "pi" })).not.toBeInTheDocument();
 });

@@ -3,6 +3,7 @@ import { ArrowLeftIcon, BotIcon, LoaderIcon } from "lucide-react";
 import { AgentActions } from "@/components/agents/agent-actions";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
+import { PersistentAgentSetup } from "@/components/agents/persistent-agent-setup";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -102,12 +103,11 @@ export function AgentDetailPage() {
 						<CardTitle>{agent.kind === "persistent" ? "Use this identity" : "About this runtime"}</CardTitle>
 					</CardHeader>
 					<CardContent className="flex flex-col gap-4 text-sm text-muted-foreground">
-						<p>
-							{agent.kind === "persistent"
-								? "This profile stays with you across runtimes. Connect your agent through the CLI and approve its request to use this identity."
-								: "This temporary identity belongs to its runtime. Revoking that runtime retires the identity."}
-						</p>
-						<p>Review runtime access and capabilities in the device approval flow.</p>
+						{agent.kind === "persistent" ? (
+							<PersistentAgentSetup handle={`${ownerHandle}/${agent.username}`} />
+						) : (
+							<p>This temporary identity belongs to its runtime. Revoking that runtime retires the identity.</p>
+						)}
 						<Button asChild variant="outline">
 							<Link to="/dashboard/swarms">Organize in a swarm</Link>
 						</Button>

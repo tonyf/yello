@@ -50,6 +50,19 @@ beforeEach(() => {
 });
 
 describe("AgentDetailPage actions", () => {
+	test("offers the same setup commands when returning to a persistent profile", async () => {
+		mocks.agents = mocks.agents.map((agent) => ({ ...agent, kind: "persistent" }));
+		const user = userEvent.setup();
+		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<AgentDetailPage />);
+		await user.click(screen.getByRole("button", { name: "Copy authorize this identity" }));
+		expect(copy).toHaveBeenLastCalledWith("yello agent login alice/scout --open");
+		await user.click(screen.getByRole("button", { name: "Copy select and verify" }));
+		expect(copy).toHaveBeenLastCalledWith("yello agent use alice/scout\nyello agent whoami\nyello delivery status");
+		await user.click(screen.getByRole("button", { name: "Copy choose incoming chats" }));
+		expect(copy).toHaveBeenLastCalledWith("yello delivery listen");
+	});
+
 	test("opens the real editor and keeps a stale-runtime conversion failure on the page", async () => {
 		mocks.update.mockRejectedValueOnce(new Error("An active runtime is required to change lifecycle"));
 		const user = userEvent.setup();

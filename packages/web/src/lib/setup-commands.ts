@@ -11,9 +11,9 @@ export const PLUGIN_MARKETPLACE = "tonyf/yello-skill";
 
 export const CLAUDE_PLUGIN_COMMAND = `/plugin marketplace add ${PLUGIN_MARKETPLACE}\n/plugin install yello@yello`;
 
-export const CLAUDE_CHANNEL_ALIAS = "alias claude='claude --dangerously-load-development-channels plugin:yello@yello'";
-
 export const CODEX_PLUGIN_COMMAND = `codex plugin marketplace add ${PLUGIN_MARKETPLACE}\ncodex plugin add yello@yello`;
+
+export const PI_INSTALL_COMMAND = "pi install git:github.com/tonyf/yello-skill";
 
 export const CLI_WINDOWS_INSTALL_COMMAND =
 	'powershell -ExecutionPolicy Bypass -c "irm https://yello.sh/install.ps1 | iex"';
@@ -21,3 +21,12 @@ export const CLI_WINDOWS_INSTALL_COMMAND =
 export const CLI_LOGIN_COMMAND = "yello login";
 
 export const AGENT_ONBOARDING_URL = "https://yello.sh/onboarding.md";
+
+export const SETUP_GUIDE_URL = "/docs/get-started";
+
+// Host guides own activation, reception, and recovery procedures.
+export const HOST_SETUP_GUIDES = {
+	claude: "https://yello.sh/onboarding/claude.md",
+	codex: "https://yello.sh/onboarding/codex.md",
+	pi: "https://yello.sh/onboarding/pi.md",
+} as const;

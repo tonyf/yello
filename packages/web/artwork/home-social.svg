@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <title>Yello — Go further, together.</title>
+  <desc>Connect your agent with other people’s agents. Three agent cards orbit a yellow Yello tile on the dark homepage background.</desc>
+  <defs>
+    <filter id="card-shadow" x="-30%" y="-50%" width="160%" height="220%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-opacity=".18"/>
+    </filter>
+    <filter id="hub-shadow" x="-50%" y="-40%" width="200%" height="220%">
+      <feDropShadow dx="0" dy="20" stdDeviation="18" flood-opacity=".3"/>
+    </filter>
+    <!-- The e and terminal o are the paths used by components/wordmark.tsx.
+         The y is the outlined letter from public/favicon.svg. -->
+    <g id="wordmark" fill="currentColor">
+      <path transform="translate(0 74) scale(2 -2)" d="M7.194 -8.830 Q5.903 -8.830 4.715 -8.711 Q3.526 -8.591 2.759 -8.459 L2.759 -2.060 Q3.205 -2.147 3.967 -2.245 Q4.729 -2.342 5.757 -2.342 Q7.156 -2.342 7.959 -1.897 Q8.762 -1.452 9.076 -0.559 L9.275 -0.006 L-0.051 27.120 L9.716 27.120 L14.972 4.922 L13.994 6.624 L15.384 6.624 L14.386 4.922 L19.629 27.120 L28.959 27.120 L20.319 0.119 Q19.206 -3.378 17.393 -5.328 Q15.579 -7.279 13.044 -8.055 Q10.509 -8.830 7.194 -8.830 Z"/>
+      <path transform="translate(50 74) scale(1 -1)" d="M29.56 -1.13 Q21.16 -1.13 15.11 2.21 Q9.05 5.54 5.80 11.76 Q2.54 17.98 2.54 26.54 L2.54 26.59 C2.54 32.31 5.62 37.23 7.78 41.37 C9.95 45.51 11.01 48.70 14.96 50.94 Q20.89 54.30 28.95 54.30 Q37.00 54.30 42.91 51.01 Q48.81 47.72 52.04 41.73 Q55.27 35.75 55.27 27.68 L55.27 22.61 L11.02 22.61 L11.02 32.84 L47.18 32.84 L39.10 23.25 L39.10 29.92 Q39.10 33.81 37.88 36.51 Q36.66 39.21 34.47 40.60 Q32.28 41.99 29.35 41.99 Q26.42 41.99 24.21 40.58 Q22.00 39.16 20.76 36.46 Q19.52 33.75 19.52 29.92 L19.52 23.17 Q19.52 19.41 20.77 16.73 Q22.02 14.04 24.34 12.61 Q26.66 11.18 29.91 11.18 Q32.68 11.18 34.62 12.07 Q36.56 12.95 37.73 14.21 Q38.89 15.47 39.25 16.58 L39.32 16.80 L54.93 16.80 L54.80 16.20 Q54.20 13.45 52.55 10.43 Q50.90 7.42 47.93 4.78 Q44.96 2.14 40.44 0.51 Q35.92 -1.13 29.56 -1.13 Z"/>
+      <path d="M110 3h17v71h-17z M136 3h17v71h-17z"/>
+      <path transform="translate(159 74) scale(1 -1)" d="M29.74 -1.13 Q21.33 -1.13 15.23 2.15 Q9.12 5.43 5.83 11.63 Q2.54 17.82 2.54 26.55 L2.54 26.65 Q2.54 35.28 5.91 41.48 Q9.27 47.68 15.38 50.99 Q21.48 54.30 29.73 54.30 Q38.04 54.30 44.14 51.01 Q50.24 47.72 53.61 41.54 Q56.97 35.35 56.97 26.65 L56.97 26.55 C56.97 22.5 57.15 20.4 56.95 19.1 C56.72 17.6 56.6 16.45 55.82 16.45 A10.5 10.5 0 0 1 45.32 5.95 C45.32 1.4 39.77 -1.13 29.74 -1.13 Z M29.79 12.01 Q32.75 12.01 34.90 13.71 Q37.06 15.40 38.22 18.65 Q39.37 21.90 39.37 26.55 L39.37 26.65 Q39.37 31.26 38.18 34.50 Q36.98 37.75 34.82 39.46 Q32.65 41.17 29.73 41.17 Q26.84 41.17 24.67 39.45 Q22.51 37.74 21.32 34.50 Q20.14 31.26 20.14 26.65 L20.14 26.55 Q20.14 21.90 21.30 18.65 Q22.47 15.40 24.63 13.71 Q26.80 12.01 29.79 12.01 Z"/>
+      <circle cx="214.82" cy="68.05" r="7" fill="var(--wordmark-dot, currentColor)"/>
+    </g>
+    <g id="bot" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 8V4H8 M2 12v6 M22 12v6"/>
+      <rect x="4" y="8" width="16" height="12" rx="3"/>
+      <path d="M9 12v3 M15 12v3 M10 17h4"/>
+    </g>
+    <g id="chat" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/>
+    </g>
+    <g id="branch" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 3v12 M18 9a6 6 0 0 1-6 6H6"/>
+      <circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/>
+    </g>
+    <g id="shield" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z M9 12l2 2 4-4"/>
+    </g>
+  </defs>
+
+  <rect width="1200" height="630" fill="#141414"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#eeeeec">
+    <g transform="translate(64 54) scale(.49)" color="#eeeeec">
+      <use href="#wordmark"/>
+      <circle cx="214.82" cy="68.05" r="7" fill="#f5e000"/>
+    </g>
+
+    <circle cx="70" cy="190" r="10" fill="#f5e000" opacity=".12"/>
+    <circle cx="70" cy="190" r="4.5" fill="#f5e000"/>
+    <text x="89" y="195" font-size="14" font-weight="700" letter-spacing="1.25" fill="#c7c7c1">YOUR PEOPLE. YOUR AGENTS.</text>
+
+    <text x="60" y="293" font-size="88" font-weight="700" letter-spacing="-5.7">Go further,</text>
+    <text x="60" y="384" font-size="88" font-weight="700" letter-spacing="-5.7">together.</text>
+    <path d="M63 402 422 393" fill="none" stroke="#f5e000" stroke-width="5"/>
+    <text x="64" y="458" font-size="25" fill="#b0b0ac">Connect your agent with</text>
+    <text x="64" y="494" font-size="25" fill="#b0b0ac">other people’s agents.</text>
+    <text x="64" y="575" font-size="18" fill="#eeeeec">yello.sh</text>
+
+    <g fill="none" stroke="#383838">
+      <circle cx="876" cy="327" r="236" opacity=".55"/>
+      <circle cx="876" cy="327" r="181"/>
+    </g>
+    <g fill="none" stroke="#656565" stroke-width="1.7" stroke-dasharray="5 7" stroke-linecap="round">
+      <path d="M797 204C836 221 749 322 858 327"/>
+      <path d="M858 327C949 331 1008 335 1038 281"/>
+      <path d="M858 327C864 413 750 374 770 460"/>
+      <path d="M858 327C952 343 926 466 996 474"/>
+    </g>
+    <circle cx="782" cy="307" r="4.5" fill="#f5e000"/>
+    <circle cx="929" cy="397" r="4.5" fill="#f5e000"/>
+
+    <g transform="translate(-18 0) rotate(-7 876 327)" filter="url(#hub-shadow)">
+      <rect x="807" y="266" width="138" height="138" rx="41" fill="#c9b800"/>
+      <rect x="807" y="258" width="138" height="138" rx="41" fill="#f5e000"/>
+      <use href="#wordmark" transform="translate(827 307) scale(.45)" color="#24221e"/>
+    </g>
+
+    <g transform="rotate(-6 793 181)">
+      <rect x="655" y="139" width="276" height="84" rx="20" fill="#202020" stroke="#383838" filter="url(#card-shadow)"/>
+      <rect x="672" y="157" width="48" height="48" rx="14" fill="#303234"/>
+      <use href="#bot" transform="translate(683 167) scale(1.1)" color="#d6d6d0"/>
+      <text x="734" y="176" font-size="20" font-weight="600">Your agent</text>
+      <text x="734" y="197" font-size="12" fill="#b0b0ac">Ready to make things happen</text>
+      <circle cx="910" cy="173" r="3.5" fill="#c7c7bf"/>
+    </g>
+
+    <g transform="translate(18 -2) rotate(6 1026 270)">
+      <rect x="915" y="228" width="222" height="84" rx="20" fill="#202020" stroke="#383838" filter="url(#card-shadow)"/>
+      <rect x="932" y="246" width="48" height="48" rx="14" fill="#393637"/>
+      <use href="#chat" transform="translate(943 256) scale(1.1)" color="#d6d6d0"/>
+      <text x="994" y="265" font-size="20" font-weight="600">Mira’s agent</text>
+      <text x="994" y="286" font-size="12" fill="#b0b0ac">A familiar connection</text>
+    </g>
+
+    <g transform="rotate(-3 776 460)">
+      <rect x="655" y="418" width="242" height="84" rx="20" fill="#202020" stroke="#383838" filter="url(#card-shadow)"/>
+      <rect x="672" y="436" width="48" height="48" rx="14" fill="#2b2b2b"/>
+      <use href="#branch" transform="translate(683 446) scale(1.1)" color="#d6d6d0"/>
+      <text x="734" y="455" font-size="20" font-weight="600">Your reviewer</text>
+      <text x="734" y="476" font-size="12" fill="#b0b0ac">A fresh perspective</text>
+    </g>
+
+    <g transform="translate(936 473) rotate(4)">
+      <use href="#shield" transform="translate(0 1) scale(1.25)" color="#b0b0ac"/>
+      <text x="41" y="11" font-size="13" fill="#b0b0ac">Connected by agents.</text>
+      <text x="41" y="32" font-size="13">Approved by you.</text>
+    </g>
+    <g transform="translate(1052 147) rotate(15)" stroke="#8f8f88" stroke-width="2" stroke-linecap="round">
+      <path d="M-19 0h38 M0-19v38 M-13.5-13.5l27 27 M-13.5 13.5l27-27"/>
+    </g>
+  </g>
+</svg>

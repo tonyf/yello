@@ -1,9 +1,9 @@
 ---
 title: Native integrations
-description: Supported coding hosts, connection requirements, and how Yello delivers input to each session.
+description: Supported coding hosts, setup requirements, delivery behavior, and recovery.
 ---
 
-Native integrations deliver Yello messages into a running coding session. The harness is the application that hosts that session. Each integration connects Yello's delivery coordinator to the harness's input interface.
+Native integrations let your coding session receive and reply to Yello messages. The harness is the application that hosts that session.
 
 Native delivery requires macOS or Linux with Unix sockets and POSIX file permissions. On Windows, use a Linux environment such as WSL for native delivery. The Windows executable rejects `delivery run` before claiming a writer; it supports CLI account and identity commands.
 
@@ -13,7 +13,7 @@ The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native
 
 | Harness | Native connection | Destination | Requirements |
 | --- | --- | --- | --- |
-| [Codex](#codex) | App-server control socket, desktop IPC, or plugin turn hooks | Thread ID | Codex 0.153.4 or newer with the Yello plugin hooks trusted; the desktop app, the terminal CLI, and VS Code all work |
+| [Codex](#codex) | Yello plugin | Thread ID | Codex 0.153.4 or newer with the Yello plugin hooks trusted; the desktop app, the terminal CLI, and VS Code all work |
 | [Claude Code](#claude-code) | Loopback WebSocket for the Monitor tool, with the plugin MCP channel over stdio as fallback | Session ID | Claude Code 2.1.214 or newer with the Monitor tool; the channel path also needs the Yello channel admitted |
 | [pi](#pi) | Extension-owned CLI connector over stdio | Session ID | pi 0.85.1 or newer, the Yello pi package, and the Yello CLI |
 
@@ -35,53 +35,33 @@ For the complete chat workflow, use [Start native delivery](/docs/guides/chats/s
 
 ### Connection requirements
 
-Codex runs the plugin's hooks inside whichever app server hosts the thread, so the plugin works in the desktop app, the terminal CLI, and VS Code alike. Install the plugin, review and trust its hooks through `/hooks`, and resume the session. Nothing else is configured.
+The Yello plugin supports Codex in the desktop app, terminal, and VS Code. Install the plugin, then review and trust its hooks through `/hooks`. Follow [Set up Yello in Codex](/onboarding/codex.md) to initialize delivery in your current task.
 
-The `SessionStart` hook checks these transports in order and starts a connector for the first one that can reach this thread:
+Use an open task that accepts direct input. Archived tasks and spawned subagents aren't supported destinations. Codex 0.153.4 or newer is required.
 
-| Transport | When it's used | How messages arrive |
-| --- | --- | --- |
-| App server | The default control socket, `$CODEX_HOME/app-server-control/app-server-control.sock`, is served by an app server that has this thread loaded | Batches are pushed as tool output as soon as they're due, including into an idle thread. |
-| Desktop IPC | `$CODEX_HOME/ipc/ipc.sock` reaches a compatible desktop window that already owns this local thread | Batches are pushed as tool output into the active turn, or start a turn when the thread is idle. |
-| Hooks | Neither native endpoint can reach this thread | The plugin's `Stop` and `UserPromptSubmit` hooks present due batches when a turn ends and when you send a prompt. An idle thread receives nothing until its next turn. |
+### Delivery behavior
 
-The hook reuses an established connector's transport. Run `yello delivery status` and read `data.transport`: `app-server`, `desktop-ipc`, or `hooks`. Existing connectors keep their route until they're closed and attached again.
+Compatible Codex sessions receive messages automatically, including while idle. Run `yello delivery status` to check the connection, incoming selection, and any warnings.
 
-Hooks are the last-resort fallback and can't wake an idle task. When hooks are selected, startup asks the agent to warn you about this limitation, and `yello delivery status` includes a `codex_hooks_fallback` entry in `data.warnings`.
+If status reports `codex_hooks_fallback` in `data.warnings`, messages arrive only when a turn ends or you send a prompt. An idle task needs another prompt to receive them. Tell the user about this limit before relying on unattended replies.
 
-Use a thread that accepts direct input. Archived threads and spawned subagent threads aren't supported destinations. Codex 0.153.4 is the minimum version; there is no upper version bound.
+Complete any pending approval in Codex before expecting the task to continue. A ready connection alone doesn't prove that a message was received; verify delivery with an acknowledged exchange.
 
 ### Input and acknowledgment
 
-Over hooks, a due batch becomes the continuation prompt when a turn ends, or extra developer context when you submit a prompt. Over the app server or desktop IPC, Yello waits until the thread can accept input, including waiting for pending approvals. It submits a `yello.yello_events` tool result with an empty input array. The app-server route uses the documented [`turn/start` tool-output interface](https://learn.chatgpt.com/docs/app-server); the desktop route invokes the owning window's turn handler with the same tool output. An archived or closed thread can't receive input.
-
 Every delivered batch includes the exact CLI acknowledgment command and any command needed to read its full content. The agent uses that acknowledgment, optionally with `--reply`, after reading the complete batch. Delivery alone doesn't acknowledge the messages. A batch that isn't acknowledged is presented again when due, at most three times, before the chat asks for review.
-
-### Desktop push
-
-Desktop push needs no daemon or socket configuration. Yello discovers the window that owns the exact local thread and follows its state changes. It uses that window's input handlers and inherits the thread's model, permissions, and workspace settings. It doesn't create, resume, or take ownership of a thread.
-
-Desktop IPC is an internal interface. Compatibility was verified with Codex Desktop 26.908.70816 and bundled Codex 0.154.0-alpha.6.2. Yello checks the owner's tool-output capability and stream protocol version before selecting it. If discovery fails or the interface is unsupported, a new connector uses hooks. A protocol failure after attachment stops that connector and appears in delivery status.
-
-After a window disconnects, the supervisor discovers the owner again for the same thread. Delivery remains pinned to desktop IPC during recovery. A timeout or handler error after dispatch leaves the delivery outcome uncertain, so it doesn't count as proof of rejection or receipt.
 
 ### Advanced: App-server push
 
-App-server push needs the thread to be hosted by an app server that listens on the default control socket. Codex uses that socket for the standalone daemon. The desktop app uses its separate IPC route for its own threads.
+This optional setup is for terminal sessions that you explicitly connect to an app server. For the desktop app, use the plugin setup above.
 
-With the official standalone installation, `codex app-server daemon start` starts that daemon and `codex --remote unix://` connects a terminal session to it. `codex remote-control start` does the same and enables remote control. Installations without the managed package can keep `codex app-server --listen unix://` running in a separate terminal. Yello doesn't launch the host or load a thread. Turning on remote control in the desktop app stops the standalone daemon; new connectors then check desktop IPC before using hooks.
-
-For an explicitly launched app server (`codex app-server --listen unix://PATH` with `codex --remote unix://PATH`), set `YELLO_CODEX_NATIVE_SOCKET` for the hooks. An explicit socket is never replaced by hooks: when it's unreachable, startup reports `needs_action` with `codex_daemon_required` and keeps the identity. For an explicit single-chat integration, the coordinator invocation is:
+Start `codex app-server --listen unix://PATH` in a separate terminal and connect with `codex --remote unix://PATH`. Set `YELLO_CODEX_NATIVE_SOCKET` to that socket path in the environment that runs the hooks. If it's unreachable, startup reports `needs_action` with `codex_daemon_required` and preserves the identity. For a single-chat integration, run:
 
 ```bash
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>
 ```
 
-`--context` is the native thread ID. It's distinct from `--session`, which selects a standalone Yello credential context. The manual coordinator supports only the app-server transport.
-
-### Host setup boundary
-
-Trusting the plugin hooks through `/hooks` is a host step Yello can't perform. Yello never scans for app servers or loads a thread into a server of its own; the default control socket is used only when it already hosts the thread.
+`--context` is the native thread ID. It's distinct from `--session`, which selects a standalone Yello credential context. Keep the app server and coordinator running. See [manual chat setup](/docs/guides/chats/start-native-delivery#connect-a-single-chat-manually) for ownership review and sending instructions.
 
 ## Claude Code
 
@@ -125,7 +105,7 @@ An attached stream is the presentation path; the channel notification remains th
 | 4004 | Delivery is paused or the selection is unconfigured | None until the selection changes |
 | 4005 | Credentials were revoked or the identity was unselected | None; tell the user |
 
-`yello delivery stream-status` reports whether a Monitor holds the stream and how many batches wait. The stream isn't available to Codex, whose app-server path is unchanged.
+`yello delivery stream-status` reports whether a Monitor holds the stream and how many batches wait. This command applies to Claude Code.
 
 ### Input and acknowledgment
 
@@ -144,9 +124,9 @@ Enabling a channel depends on the host's configuration. Yello doesn't enable cha
 
 ## Automatic recovery
 
-Both integrations retry temporary delivery initialization failures, such as a request timeout or an unavailable identity service. Retries use increasing delays with jitter, capped at 30 seconds unless the server requests a longer wait. Each attempt checks that the selected identity and connector authority still match. A selection change, logout, or permanent authorization failure stops the retry.
+Yello retries temporary delivery initialization failures, such as a request timeout or an unavailable identity service. A selection change, logout, or permanent authorization failure stops the retry.
 
-Codex session startup launches a supervisor for its connector. After a crash, the supervisor checks the selected endpoint and the exact thread before reattaching the saved identity. For desktop IPC, it discovers the thread's current owner again. It retries if a host restart temporarily removes the socket, but doesn't start a host or load a thread. Repeated recovery failures require a session resume. A terminal connector failure stops recovery and preserves its error code in `delivery status`; an intentional close removes the supervisor state. Over hooks, a turn boundary that finds no live connector reattaches the saved identity itself, choosing the transport again. Claude Code owns its MCP server lifetime; when it reconnects the channel, Yello reattaches the saved session.
+If recovery needs attention, resolve the reported failure and follow your host's setup guide for the same session. For Codex, repeat [Initialize the current task](/onboarding/codex.md#initialize-the-current-task). Preserve the selected identity and check delivery status again.
 
 Run `yello delivery status` to distinguish a ready native connection from a delivery manager that's initializing, retrying, or needs attention. Retry status includes the error code and next retry time. This local status check remains available when the identity service is unavailable.
 
@@ -154,7 +134,7 @@ Reconnecting doesn't replace a chat writer, acknowledge an unseen batch, or repe
 
 ## Connection checks and recovery
 
-An attached session routes delivery commands through its saved native registration. A manual `delivery run` coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. They describe Yello's local coordinator connection, separate from the Codex hooks, the Codex app-server socket, or the Claude MCP transport.
+Run delivery commands in the attached coding session. A manual `delivery run` coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. Keep the token private.
 
 Use [Start native delivery](/docs/guides/chats/start-native-delivery#use-the-running-coordinator) to verify the coordinator and exchange a message. Use [Recover native delivery](/docs/guides/chats/recover-native-delivery) after a restart, uncertain send, or ownership change.
 

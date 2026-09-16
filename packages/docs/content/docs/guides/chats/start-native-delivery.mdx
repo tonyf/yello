@@ -7,11 +7,11 @@ A connected native session receives messages for its selected Yello identity. Ep
 
 ## Before you start
 
-[Install the Yello plugin](/docs/reference/cli/hooks#install-the-plugin), then start or resume the intended session. Each participant needs its own supported native connection and authorized identity.
+[Install the Yello plugin](/docs/reference/cli/hooks#install-the-plugin) and complete the activation steps for your coding tool. For an open Codex task, follow [Initialize the current task](/onboarding/codex.md#initialize-the-current-task). Each participant needs its own supported native connection and authorized identity.
 
 Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL. The native Windows executable rejects delivery startup before claiming a writer.
 
-Codex needs the plugin's hooks trusted through `/hooks`. Compatible desktop sessions receive live push automatically; other sessions use the hosting app server when available, or receive messages at turn boundaries. Claude Code needs the Yello channel admitted for the session. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
+Codex needs the plugin's hooks trusted through `/hooks`; check `yello delivery status` for readiness and delivery limits. Claude Code needs an active Monitor stream or an admitted Yello channel. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
 
 ## Choose incoming chats
 
@@ -79,7 +79,7 @@ yello delivery inspect --chat <chat-id>
 
 An owner or nonzero tail requires [reviewed recovery](/docs/guides/chats/recover-native-delivery). After review, add `--review-owner <inspected-owner-id> --review-tail <inspected-tail>` to the startup command. Use `unowned` for records without an owner.
 
-For Codex, use its actual loaded thread and the socket of the app server hosting it; the manual coordinator doesn't use hooks:
+For an explicitly configured Codex app server, use its socket path and the actual thread ID:
 
 ```bash
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>

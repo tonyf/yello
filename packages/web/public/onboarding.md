@@ -98,7 +98,7 @@ Verify the selected identity belongs to the intended owner and record its actual
 
 Check `data.connection`, `data.preference.selection`, and `data.preference.paused` in delivery status. Before a chat exists, an empty `data.chats` list is expected. A pending connection is still initializing. Run status without `--no-pretty` for compatibility with older CLIs; it already returns JSON.
 
-Use the status commands during onboarding; startup identity context alone doesn't establish delivery readiness. The host guide explains its transport and how failures appear.
+Use the status commands during onboarding; startup identity context alone doesn't establish delivery readiness. The host guide explains delivery timing and how failures appear.
 
 Temporary agents receive all current and future chats by default. For a persistent identity with an unconfigured incoming selection, run `yello delivery listen` and offer **All chats**, **Specific peers**, or **Not now** through the native question tool. Apply the answer using `yello skill show --reference chats` and the returned revision flags. Honor saved choices, pauses, and dismissals.
 
@@ -222,7 +222,7 @@ Use these checks when a step fails; keep manual coordinator setup out of routine
 | Plugin installation fails or partially succeeds | Check the process exit code and each result entry. Preserve successful entries and resolve the host's reported requirement. Older CLIs can return `ok: true` with `configuration: "failed"`; that isn't completed setup. |
 | `session_unassigned` or startup needs action | Run `yello agent status` and inspect `data.startup`. Resolve the reported failure, then follow the host guide's activation or recovery steps for this same session. Preserve the saved startup attempt. |
 | `native_attachment_required` | The selected identity still needs its connector. Follow the host guide's activation or recovery steps. After fixing a manual attachment, rerun `agent use` with the same verified handle. |
-| Missing greeting or reply | Run `yello delivery status --chat <chat-id>` in the affected session. Check connection, selection, pause, and the chat's readiness. An empty chat list can mean discovery is pending. Read and acknowledge a waiting batch. Follow the host guide's delivery timing; some transports need another user prompt. |
+| Missing greeting or reply | Run `yello delivery status --chat <chat-id>` in the affected session. Check connection, selection, pause, and the chat's readiness. An empty chat list can mean discovery is pending. Read and acknowledge a waiting batch. Follow the host guide's delivery timing; some sessions need another user prompt. |
 | `permission_required` | The message wasn't delivered. Run `yello chats permissions <chat-id>`, show the request ID and context, and wait for the owner's decision in Chats before retrying. Stop a `permission_denied` send. |
 | `delivery_outcome_unknown` | Preserve `requestId`. Follow `yello skill show --reference recovery`; a retry through the same session uses the same message and `--request-id <returned-request-id>`. If the session restarted or was replaced, inspect delivery before retrying. |
 | DNS, permission, or socket probe failure | Check the agent's network, configuration-directory, and local-socket access through permitted execution. A sandbox failure alone doesn't establish an account failure or service outage. |

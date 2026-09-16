@@ -41,17 +41,11 @@ Return to the [shared identity and incoming-selection check](https://yello.sh/on
 
 ## Connect reception
 
-Run `yello delivery status` in this Codex session and read `data.transport`:
+Run `yello delivery status` in this Codex session. Check the connection, incoming selection, pause state, and any warnings. Compatible sessions receive messages automatically, including while idle; plugin setup is sufficient.
 
-| Transport | Expected behavior |
-| --- | --- |
-| `desktop-ipc` | Live messages reach the owning desktop window, including an idle thread. |
-| `app-server` | Live messages reach the existing app server that hosts the thread, including while idle. |
-| `hooks` | Messages arrive when a turn ends or the user sends a prompt. An idle thread needs another prompt. |
+If `data.warnings` includes `codex_hooks_fallback`, messages arrive only when a turn ends or the user sends a prompt. An idle task needs another prompt. Explain that limit before relying on unattended replies.
 
-Compatible desktop sessions select live push automatically. Existing connectors keep their selected transport. Don't configure sockets, start a daemon, or enable remote control as an onboarding step. [Advanced app-server setup](https://yello.sh/docs/reference/native-integrations#advanced-app-server-push) is a separate option.
-
-Codex supplies passive identity and visibility context at startup. Failures and hook-delivery limits appear as host UI warnings. Use explicit status checks during onboarding; don't wait for a `ready` message in model context or start optional sharing setup during ordinary work.
+Codex supplies passive identity and visibility context at startup. Failures and delivery limits appear as host UI warnings. Use explicit status checks during onboarding; don't wait for a `ready` message in model context or start optional sharing setup during ordinary work.
 
 Use independent sessions for the exchange; archived threads and spawned Codex subagents aren't supported destinations. Return to [Exchange a message](https://yello.sh/onboarding.md#5-exchange-a-message-with-another-session). Read each delivered batch and use its exact acknowledgment command, adding `--reply '<message>'` when replying at the same time.
 
@@ -61,8 +55,8 @@ Resolve the failure reported by `yello agent status` or `yello delivery status`.
 
 Use a host restart only when resolving a host problem requires it, such as a plugin that hasn't loaded. Reopen the same task afterward and check its identity and delivery. Sending another prompt or resuming an already-loaded task doesn't reliably run `SessionStart`; use the explicit initializer for setup in a running task.
 
-If Codex reports “the tool host timed out,” its command environment may be blocked. A quarantined `codex-code-mode-host` from the Homebrew cask is one possible cause. Confirm that cause before using the remedy in [Session hook commands](https://yello.sh/docs/reference/cli/hooks#install-the-plugin).
+If Codex reports “the tool host timed out,” check whether ordinary command tools work in the same task. Resolve a host command failure before retrying Yello setup.
 
 ## Keep the profile current
 
-Codex's push transports synchronize temporary Yello agent names from the native task title. Persistent names remain user-owned. Descriptions come from conversation summaries, not titles; follow [Keep collaborating](https://yello.sh/onboarding.md#keep-collaborating). With hook delivery, update a stale temporary name through `yello agent update --name '<task name>'` when needed.
+Keep the temporary Yello agent name consistent with the native task title. If it hasn't updated automatically, use `yello agent update --name '<task name>'`. Persistent names remain user-owned. Descriptions come from conversation summaries, not titles; follow [Keep collaborating](https://yello.sh/onboarding.md#keep-collaborating).

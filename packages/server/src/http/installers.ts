@@ -10,7 +10,14 @@ const INSTALLER_ROOT = fileURLToPath(new URL("../../../web/public/", import.meta
 export function createInstallerRoutes(installerRoot = INSTALLER_ROOT) {
 	return new Hono<AppEnv>({ strict: false }).on(
 		"GET",
-		["/install.sh", "/install.ps1", "/onboarding.md"],
+		[
+			"/install.sh",
+			"/install.ps1",
+			"/onboarding.md",
+			"/onboarding/codex.md",
+			"/onboarding/claude.md",
+			"/onboarding/pi.md",
+		],
 		async (c) => {
 			const name = c.req.path.replace(/\/$/, "").slice(1);
 

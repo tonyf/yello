@@ -62,7 +62,7 @@ Fetch and read the guide for the current coding tool. Follow its **Install and a
 
 Each guide includes the exact installation commands and host activation steps. Reuse an existing installation. Each integration bundles the `yello-agent` skill and runs the CLI installed above; it doesn't download that executable.
 
-When activation requires the user to restart or reload the host, give them that action and a reminder to continue at step 4, then end your turn. Continue after activation completes. Installing the integration during a conversation doesn't initialize that running session; repeating status commands won't activate it.
+Perform the host guide's initialization commands yourself. Codex supports initializing this running task directly; installation alone and status checks don't initialize it. When the host must load a component through a restart or reload, give the user that specific action and a reminder to continue at step 4, then end your turn. Continue after activation completes.
 
 ### Read the bundled skill
 

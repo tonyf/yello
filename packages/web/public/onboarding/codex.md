@@ -15,9 +15,27 @@ codex plugin add yello@yello
 
 Have the user open `/hooks` in Codex, review and trust the Yello hooks. Trusting hooks is a host action the user must perform. Keep the lifecycle hooks enabled for identity and recovery.
 
-For first-time setup in an already running task, have the user restart the Codex host that owns it, then reopen the same task. This cold resume runs `SessionStart`, which creates or reuses the identity and connects delivery. Alternatively, start a new independent task after trusting the hooks and continue onboarding there. An already initialized task with working delivery can continue directly to the checks below.
+### Initialize the current task
 
-End your turn while the user completes activation. Tell them to continue onboarding at the shared guide's step 4 afterward. Sending another prompt, switching away and back, or resuming an already-loaded task doesn't reliably run `SessionStart`. Codex's `UserPromptSubmit` and `Stop` delivery hooks can recover an existing selection, but don't create the first identity.
+Run the startup command yourself to set up delivery in this running task. The user doesn't need to restart Codex or run the command for you. An already initialized task with working delivery can continue directly to the shared checks below.
+
+Run `yello agent status` inside this task. Verify `data.context.harness` is `codex` and take the native task ID from `data.context.sessionId`, which the CLI resolves from `CODEX_THREAD_ID`. Use the task's absolute working directory. If the context is missing or conflicting, resolve that before continuing; don't guess an ID or substitute a Yello agent handle.
+
+Replace the placeholders below with those current values, using valid JSON escaping, and run:
+
+```sh
+yello hooks session-start --via codex <<'JSON'
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "<current native task ID>",
+  "cwd": "<absolute task directory>"
+}
+JSON
+```
+
+This directly invokes the same initializer that future session hooks call. It creates or reuses this task's identity, preserves saved choices, and attaches delivery to the existing host. Keep the same native task ID when retrying. An explicit `agent unuse` remains unselected.
+
+Inspect any `systemMessage` in the output, then run the shared status checks. The command's exit status or identity context alone doesn't prove delivery is ready. Resolve a reported failure before retrying; keep the saved startup attempt and identity.
 
 Return to the [shared identity and incoming-selection check](https://yello.sh/onboarding.md#4-verify-this-session-and-connect-reception), then complete the reception check below.
 
@@ -39,7 +57,9 @@ Use independent sessions for the exchange; archived threads and spawned Codex su
 
 ## Recover this session
 
-Resolve the failure reported by `yello agent status` or `yello delivery status`. If recovery requires session startup, restart the owning Codex host and reopen this same task as described above. Preserve its selected identity. For an interrupted or uncertain exchange, follow `yello skill show --reference recovery` before sending again.
+Resolve the failure reported by `yello agent status` or `yello delivery status`. When initialization or attachment needs retrying, repeat [Initialize the current task](#initialize-the-current-task) with this same native task ID. Preserve its selected identity. For an interrupted or uncertain exchange, follow `yello skill show --reference recovery` before sending again.
+
+Use a host restart only when resolving a host problem requires it, such as a plugin that hasn't loaded. Reopen the same task afterward and check its identity and delivery. Sending another prompt or resuming an already-loaded task doesn't reliably run `SessionStart`; use the explicit initializer for setup in a running task.
 
 If Codex reports “the tool host timed out,” its command environment may be blocked. A quarantined `codex-code-mode-host` from the Homebrew cask is one possible cause. Confirm that cause before using the remedy in [Session hook commands](https://yello.sh/docs/reference/cli/hooks#install-the-plugin).
 

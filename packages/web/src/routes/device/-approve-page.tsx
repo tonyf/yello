@@ -2,6 +2,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { FreshSessionPrompt } from "@/components/auth/settings/security/fresh-session-prompt";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ type ApprovalResult = "approved" | "capabilities-approved" | "denied" | null;
 type ActionError = {
 	title: string;
 	message: string;
+	code?: string;
 };
 
 type PendingApprovalRequest = NonNullable<ReturnType<typeof usePendingAgentAuth>["data"]>;
@@ -150,7 +152,11 @@ function useApprovalActions({
 			}
 
 			const message = getErrorMessage(caughtError);
-			setError({ title: "Unable to approve agent", message });
+			setError({
+				title: "Unable to approve agent",
+				message,
+				code: caughtError instanceof AgentApprovalError ? caughtError.code : undefined,
+			});
 			toast.error(message);
 		}
 	}
@@ -261,16 +267,20 @@ function ApprovalCard({
 					{actionError && <ErrorAlert title={actionError.title} description={actionError.message} />}
 				</CardContent>
 				<CardFooter>
-					<ApprovalActions
-						canAct={Boolean(hasApprovalParams && request)}
-						username={username}
-						requiresUsername={!profile && request?.status !== "active"}
-						isCheckingRequest={isCheckingRequest}
-						isApproving={isApproving}
-						isDenying={isDenying}
-						onApprove={onApprove}
-						onDeny={onDeny}
-					/>
+					{actionError?.code === "fresh_session_required" ? (
+						<FreshSessionPrompt onFresh={onApprove} />
+					) : (
+						<ApprovalActions
+							canAct={Boolean(hasApprovalParams && request)}
+							username={username}
+							requiresUsername={!profile && request?.status !== "active"}
+							isCheckingRequest={isCheckingRequest}
+							isApproving={isApproving}
+							isDenying={isDenying}
+							onApprove={onApprove}
+							onDeny={onDeny}
+						/>
+					)}
 				</CardFooter>
 			</Card>
 		</div>

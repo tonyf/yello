@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..e927937e34f3ae24350906e0ac0873f2397b4bd6 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..97ea086ac451c2be39df2eba4ded0f00c34ce5b1 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -12,7 +12,28 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..e927937e34f3ae24350906e0ac0873f2
    const STATUS_PRIORITY = { active: 0, pending: 1, denied: 2, revoked: 3 };
    const best = /* @__PURE__ */ new Map();
    for (const g of withoutConsumed) {
-@@ -2044,7 +2045,7 @@ function approveCapability(opts, challengeCache = null) {
+@@ -1924,14 +1925,12 @@ function approveCapability(opts, challengeCache = null) {
+         const age = (Date.now() - sessionCreated) / 1e3;
+         if (age > freshWindow) {
+           const description = "A fresh authentication session is required for this operation. Please re-authenticate and try again.";
+-          return ctx.json(
+-            {
+-              error: "fresh_session_required",
+-              message: description,
+-              max_age: freshWindow,
+-              session_age: Math.floor(age)
+-            },
+-            { status: 403 }
++          throw agentError(
++            "FORBIDDEN",
++            AGENT_AUTH_ERROR_CODES.FRESH_SESSION_REQUIRED,
++            description,
++            void 0,
++            { max_age: freshWindow, session_age: Math.floor(age) }
+           );
+         }
+       }
+@@ -2044,7 +2043,7 @@ function approveCapability(opts, challengeCache = null) {
        }
        const activeGrantsByCapability = /* @__PURE__ */ new Map();
        for (const g of allGrants) {
@@ -21,7 +42,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..e927937e34f3ae24350906e0ac0873f2
          const list = activeGrantsByCapability.get(g.capability) ?? [];
          list.push(g);
          activeGrantsByCapability.set(g.capability, list);
-@@ -4105,11 +4106,14 @@ function register(opts, jtiCache, jwksCache) {
+@@ -4105,11 +4104,14 @@ function register(opts, jtiCache, jwksCache) {
          validateKeyAlgorithm(publicKey, opts.allowedKeyAlgorithms);
        }
        if (opts.maxAgentsPerUser > 0 && userId) {

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
 		approveCapabilities: vi.fn(),
 		bindPersistent: vi.fn(),
 		deny: vi.fn(),
+		reauthenticate: vi.fn(),
 		pendingArgs: vi.fn(),
 		search: {
 			agent_id: "agent-1",
@@ -50,6 +51,31 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("sonner", () => ({ toast: mocks.toast }));
 
+vi.mock("@better-auth-ui/react", () => ({
+	useAuth: () => ({
+		authClient: {},
+		basePaths: { auth: "/auth" },
+		emailAndPassword: { enabled: true },
+		plugins: [],
+		localization: {
+			auth: { password: "Password" },
+			settings: {
+				freshSessionTitle: "Confirm your identity",
+				freshSessionDescription: "Enter your password to continue.",
+				freshSessionSubmit: "Confirm password",
+			},
+		},
+	}),
+	useSession: () => ({ data: mocks.session }),
+	useSignInEmail: (_client: unknown, options: { onSuccess: (data: unknown) => Promise<void> }) => ({
+		mutate: async (credentials: { email: string; password: string }) => {
+			mocks.reauthenticate(credentials);
+			await options.onSuccess({ user: mocks.session.user });
+		},
+		isPending: false,
+	}),
+}));
+
 vi.mock("@/lib/auth-client", () => ({
 	authClient: { getSession: vi.fn() },
 }));
@@ -78,6 +104,7 @@ describe("DeviceApprovePage", () => {
 		mocks.pendingData.status = "pending_approval";
 		mocks.bindPersistent.mockReset();
 		mocks.deny.mockReset();
+		mocks.reauthenticate.mockReset();
 		mocks.pendingArgs.mockClear();
 		mocks.toast.success.mockReset();
 		mocks.toast.error.mockReset();
@@ -86,6 +113,7 @@ describe("DeviceApprovePage", () => {
 		mocks.pendingData.bindingMessage = null;
 		mocks.pending.error = null;
 		mocks.search.profile = undefined;
+		mocks.pendingData.capabilities = ["chats:list", "connections:list"];
 	});
 
 	test("renders the pending agent and its requested capabilities", () => {
@@ -182,6 +210,54 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByLabelText("Agent username")).toHaveAttribute("aria-invalid", "true");
 		expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
 	});
+
+	test.each(["persistent", "ephemeral", "capabilities"])(
+		"retries %s approval after confirming the existing user's password",
+		async (kind) => {
+			const user = userEvent.setup();
+
+			if (kind === "persistent") mocks.search.profile = "friends";
+
+			if (kind === "capabilities") mocks.pendingData.status = "active";
+
+			const approve =
+				kind === "persistent"
+					? mocks.bindPersistent
+					: kind === "capabilities"
+						? mocks.approveCapabilities
+						: mocks.activate;
+
+			approve.mockRejectedValueOnce(
+				new AgentApprovalError("Sign in again to approve this agent.", "fresh_session_required"),
+			);
+			approve.mockResolvedValueOnce({ id: "profile-1" });
+			render(<DeviceApprovePage />);
+
+			if (kind === "ephemeral") {
+				await user.clear(screen.getByLabelText("Agent username"));
+				await user.type(screen.getByLabelText("Agent username"), "chosen-name");
+				await user.click(screen.getByRole("switch", { name: "Public profile" }));
+			}
+
+			await user.click(screen.getByRole("button", { name: "Approve" }));
+			await user.type(await screen.findByLabelText("Password"), "test-password");
+			expect(screen.queryByText("Agent Connected")).not.toBeInTheDocument();
+			expect(approve).toHaveBeenCalledTimes(1);
+			await user.click(screen.getByRole("button", { name: "Confirm password" }));
+			await screen.findByText(kind === "capabilities" ? "Capabilities approved" : "Agent Connected");
+			expect(mocks.reauthenticate).toHaveBeenCalledWith({ email: "alice@example.com", password: "test-password" });
+			expect(approve).toHaveBeenCalledTimes(2);
+			expect(approve.mock.calls[1]).toEqual(approve.mock.calls[0]);
+
+			if (kind === "ephemeral")
+				expect(approve).toHaveBeenLastCalledWith({
+					agentId: "agent-1",
+					userCode: "ABCD-1234",
+					username: "chosen-name",
+					isPublic: true,
+				});
+		},
+	);
 
 	test("shows the pending lookup error for a stale approval link", () => {
 		mocks.pending.data = undefined;

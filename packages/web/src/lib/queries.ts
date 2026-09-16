@@ -328,7 +328,14 @@ export function useApproveAgentCapabilities() {
 				capabilities: body.capabilities,
 			});
 
-			if (error) throw new AgentApprovalError(error.message ?? "Failed to approve capabilities", error.code);
+			if (error) {
+				const details = z.object({ error: z.string().optional() }).safeParse(error).data;
+
+				throw new AgentApprovalError(
+					error.message ?? "Failed to approve capabilities",
+					details?.error ?? error.code,
+				);
+			}
 
 			return data;
 		},

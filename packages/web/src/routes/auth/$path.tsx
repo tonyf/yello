@@ -6,15 +6,17 @@ import { authClient } from "@/lib/auth-client";
 
 type AuthSearch = {
 	redirectTo?: string;
+	reauthenticate?: boolean;
 };
 
 export const Route = createFileRoute("/auth/$path")({
 	validateSearch: (search): AuthSearch => ({
 		...search,
 		redirectTo: z.string().optional().catch(undefined).parse(search.redirectTo),
+		reauthenticate: z.boolean().optional().catch(undefined).parse(search.reauthenticate),
 	}),
 	beforeLoad: async ({ params, search }) => {
-		if (params.path !== "sign-in") return;
+		if (params.path !== "sign-in" || search.reauthenticate) return;
 
 		const session = await authClient.getSession();
 

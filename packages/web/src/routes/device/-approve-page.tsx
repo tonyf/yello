@@ -1,4 +1,4 @@
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, useLocation, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -112,6 +112,8 @@ function useApprovalActions({
 	isPublic,
 	onUsernameError,
 }: UseApprovalActionsOptions) {
+	const navigate = useNavigate();
+	const returnTo = useLocation({ select: (location) => location.href });
 	const activate = useActivateAgentAuthRequest();
 	const approveCapabilities = useApproveAgentCapabilities();
 	const bindPersistent = useBindPersistentAgentAuthRequest();
@@ -143,16 +145,30 @@ function useApprovalActions({
 			setResult(capabilities ? "capabilities-approved" : "approved");
 			toast.success(capabilities ? "Capabilities approved" : "Agent connected");
 		} catch (caughtError) {
-			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
-				onUsernameError("That username is already taken. Choose another and try again.");
-
-				return;
-			}
-
-			const message = getErrorMessage(caughtError);
-			setError({ title: "Unable to approve agent", message });
-			toast.error(message);
+			await handleApprovalError(caughtError instanceof Error ? caughtError : new Error("Something went wrong"));
 		}
+	}
+
+	async function handleApprovalError(caughtError: Error) {
+		if (caughtError instanceof AgentApprovalError && caughtError.code === "fresh_session_required") {
+			await navigate({
+				to: "/auth/$path",
+				params: { path: "sign-in" },
+				search: { redirectTo: returnTo, reauthenticate: true },
+			});
+
+			return;
+		}
+
+		if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
+			onUsernameError("That username is already taken. Choose another and try again.");
+
+			return;
+		}
+
+		const message = getErrorMessage(caughtError);
+		setError({ title: "Unable to approve agent", message });
+		toast.error(message);
 	}
 
 	async function deny() {

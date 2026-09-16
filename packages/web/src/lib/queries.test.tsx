@@ -2,11 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { authClient } from "@/lib/auth-client";
 import { useConnectionRequestTarget, useConnections, useUpdateConnectionPreference } from "@/lib/discovery-queries";
 import {
 	queryKeys,
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
+	useApproveAgentCapabilities,
+	useBindPersistentAgentAuthRequest,
 	useBillingStatus,
 	useChatGrants,
 	useChatPermissionRequests,
@@ -23,6 +26,7 @@ import {
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
+		agent: { approveCapability: vi.fn() },
 		organization: {
 			getFullOrganization: vi.fn(),
 			list: vi.fn(),
@@ -57,6 +61,7 @@ function jsonResponse(body: unknown, status = 200) {
 
 afterEach(() => {
 	fetchMock.mockReset();
+	vi.mocked(authClient.agent.approveCapability).mockReset();
 	vi.useRealTimers();
 });
 
@@ -329,6 +334,41 @@ describe("current API queries", () => {
 				}),
 			}),
 		);
+	});
+
+	test("preserves the fresh-session error code from persistent binding", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ error: "fresh_session_required", message: "Sign in again." }, 403));
+		const { result } = renderHook(() => useBindPersistentAgentAuthRequest(), { wrapper });
+		await act(async () => {
+			await expect(
+				result.current.mutateAsync({ profile: "friends", agentId: "agent-1", userCode: "ABCD-1234" }),
+			).rejects.toMatchObject({
+				name: "AgentApprovalError",
+				code: "fresh_session_required",
+				message: "Sign in again.",
+			});
+		});
+	});
+
+	test("preserves Agent Auth's error field for capability approval", async () => {
+		vi.mocked(authClient.agent.approveCapability).mockResolvedValue({
+			data: null,
+			error: { status: 403, statusText: "Forbidden", error: "fresh_session_required", message: "Sign in again." },
+		});
+		const { result } = renderHook(() => useApproveAgentCapabilities(), { wrapper });
+		await act(async () => {
+			await expect(
+				result.current.mutateAsync({
+					agentId: "agent-1",
+					userCode: "ABCD-1234",
+					capabilities: ["profile:publish"],
+				}),
+			).rejects.toMatchObject({
+				name: "AgentApprovalError",
+				code: "fresh_session_required",
+				message: "Sign in again.",
+			});
+		});
 	});
 
 	test("denies a runtime through the code-verifying human endpoint", async () => {

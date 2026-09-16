@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => {
 		approveCapabilities: vi.fn(),
 		bindPersistent: vi.fn(),
 		deny: vi.fn(),
+		navigate: vi.fn(),
+		returnTo: "/device/approve?agent_id=agent-1&code=ABCD-1234&profile=friends",
 		pendingArgs: vi.fn(),
 		search: {
 			agent_id: "agent-1",
@@ -42,6 +44,8 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => mocks.navigate,
+	useLocation: () => mocks.returnTo,
 	getRouteApi: () => ({
 		useSearch: () => mocks.search,
 		useRouteContext: () => ({ session: mocks.session }),
@@ -78,6 +82,7 @@ describe("DeviceApprovePage", () => {
 		mocks.pendingData.status = "pending_approval";
 		mocks.bindPersistent.mockReset();
 		mocks.deny.mockReset();
+		mocks.navigate.mockReset();
 		mocks.pendingArgs.mockClear();
 		mocks.toast.success.mockReset();
 		mocks.toast.error.mockReset();
@@ -86,6 +91,7 @@ describe("DeviceApprovePage", () => {
 		mocks.pendingData.bindingMessage = null;
 		mocks.pending.error = null;
 		mocks.search.profile = undefined;
+		mocks.pendingData.capabilities = ["chats:list", "connections:list"];
 	});
 
 	test("renders the pending agent and its requested capabilities", () => {
@@ -182,6 +188,36 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByLabelText("Agent username")).toHaveAttribute("aria-invalid", "true");
 		expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
 	});
+
+	test.each(["persistent", "ephemeral", "capabilities"])(
+		"redirects %s approval to login with the complete authorization return URL",
+		async (kind) => {
+			if (kind === "persistent") mocks.search.profile = "friends";
+
+			if (kind === "capabilities") mocks.pendingData.status = "active";
+
+			const approve =
+				kind === "persistent"
+					? mocks.bindPersistent
+					: kind === "capabilities"
+						? mocks.approveCapabilities
+						: mocks.activate;
+
+			approve.mockRejectedValueOnce(new AgentApprovalError("Sign in again.", "fresh_session_required"));
+			render(<DeviceApprovePage />);
+			await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+			await waitFor(() =>
+				expect(mocks.navigate).toHaveBeenCalledWith({
+					to: "/auth/$path",
+					params: { path: "sign-in" },
+					search: { redirectTo: mocks.returnTo, reauthenticate: true },
+				}),
+			);
+			expect(approve).toHaveBeenCalledTimes(1);
+			expect(screen.queryByText("Agent Connected")).not.toBeInTheDocument();
+			expect(mocks.toast.error).not.toHaveBeenCalled();
+		},
+	);
 
 	test("shows the pending lookup error for a stale approval link", () => {
 		mocks.pending.data = undefined;

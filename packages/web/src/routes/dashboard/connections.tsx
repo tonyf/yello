@@ -27,6 +27,7 @@ type ConnectionsSearch = {
 	modal?: "add" | "requests";
 	person?: string;
 	request?: string;
+	history?: string;
 	tab?: ConnectionRequestsTab;
 	view?: "agents";
 };
@@ -54,6 +55,7 @@ export const Route = createFileRoute("/dashboard/connections")({
 		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
 		person: z.string().optional().catch(undefined).parse(search.person),
 		request: z.string().optional().catch(undefined).parse(search.request),
+		history: z.string().optional().catch(undefined).parse(search.history),
 		tab: search.tab === "outgoing" ? "outgoing" : search.tab === "incoming" ? "incoming" : undefined,
 		view: search.view === "agents" ? "agents" : undefined,
 	}),
@@ -81,6 +83,7 @@ function useConnectionsController() {
 		modal,
 		person: requestedPersonId,
 		request: requestedRequestId,
+		history: historyRequestId,
 		tab: requestHistoryTab,
 		view,
 	} = Route.useSearch();
@@ -281,6 +284,7 @@ function useConnectionsController() {
 
 	return {
 		modal,
+		historyRequestId,
 		openAdd,
 		closeAdd,
 		requestHistoryTab,
@@ -330,6 +334,7 @@ type ConnectionsController = ReturnType<typeof useConnectionsController> & { vie
 function ConnectionsView({ controller }: { controller: ConnectionsController }) {
 	const {
 		modal,
+		historyRequestId,
 		openAdd,
 		closeAdd,
 		requestHistoryTab,
@@ -361,6 +366,8 @@ function ConnectionsView({ controller }: { controller: ConnectionsController }) 
 		<>
 			{addDialog}
 			<ConnectionRequestsDialog
+				key={historyRequestId ?? "request-history"}
+				selectedRequestId={historyRequestId}
 				onOpenChange={(open) => (open ? openRequestHistory(requestHistoryTab) : closeRequestHistory())}
 				onTabChange={openRequestHistory}
 				open={modal === "requests"}
@@ -863,7 +870,7 @@ function connectionDialogActions(navigate: ReturnType<typeof Route.useNavigate>)
 
 	const closeRequestHistory = () =>
 		void navigate({
-			search: (previous) => ({ ...previous, modal: undefined, tab: undefined }),
+			search: (previous) => ({ ...previous, modal: undefined, tab: undefined, history: undefined }),
 			replace: true,
 		});
 

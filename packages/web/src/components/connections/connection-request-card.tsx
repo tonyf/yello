@@ -211,6 +211,7 @@ function AgentsPreview({
 }
 
 type ConnectionRequestActionsProps = {
+	actionSize: "sm" | "default";
 	request: ConnectionRequest;
 	isMutating: boolean;
 	acceptPending: boolean;
@@ -245,6 +246,7 @@ function ConnectionRequestActions(props: ConnectionRequestActionsProps) {
 }
 
 function IncomingRequestActions({
+	actionSize,
 	isMutating,
 	acceptPending,
 	rejectPending,
@@ -254,8 +256,8 @@ function IncomingRequestActions({
 	return (
 		<div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
 			<Button
-				className="h-11 w-full sm:h-7 sm:w-auto"
-				size="sm"
+				className={actionSize === "default" ? "w-full sm:w-auto" : "h-11 w-full sm:h-7 sm:w-auto"}
+				size={actionSize}
 				variant="default"
 				disabled={isMutating}
 				onClick={onAccept}
@@ -264,8 +266,8 @@ function IncomingRequestActions({
 				Accept
 			</Button>
 			<Button
-				className="h-11 w-full sm:h-7 sm:w-auto"
-				size="sm"
+				className={actionSize === "default" ? "w-full sm:w-auto" : "h-11 w-full sm:h-7 sm:w-auto"}
+				size={actionSize}
 				variant="outline"
 				disabled={isMutating}
 				onClick={onReject}
@@ -278,6 +280,7 @@ function IncomingRequestActions({
 }
 
 function SendApprovalActions({
+	actionSize,
 	isMutating,
 	approvePending,
 	denyPending,
@@ -289,8 +292,12 @@ function SendApprovalActions({
 	return (
 		<div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
 			<Button
-				className="col-span-2 h-11 w-full sm:col-span-1 sm:h-7 sm:w-auto"
-				size="sm"
+				className={
+					actionSize === "default"
+						? "col-span-2 w-full sm:col-span-1 sm:w-auto"
+						: "col-span-2 h-11 w-full sm:col-span-1 sm:h-7 sm:w-auto"
+				}
+				size={actionSize}
 				variant="default"
 				disabled={isMutating}
 				onClick={onApprove}
@@ -299,8 +306,8 @@ function SendApprovalActions({
 				Approve send
 			</Button>
 			<Button
-				className="h-11 w-full sm:h-7 sm:w-auto"
-				size="sm"
+				className={actionSize === "default" ? "w-full sm:w-auto" : "h-11 w-full sm:h-7 sm:w-auto"}
+				size={actionSize}
 				variant="outline"
 				disabled={isMutating}
 				onClick={onDeny}
@@ -309,8 +316,8 @@ function SendApprovalActions({
 				Deny send
 			</Button>
 			<Button
-				className="h-11 w-full sm:h-7 sm:w-auto"
-				size="sm"
+				className={actionSize === "default" ? "w-full sm:w-auto" : "h-11 w-full sm:h-7 sm:w-auto"}
+				size={actionSize}
 				variant="outline"
 				disabled={isMutating}
 				onClick={onWithdraw}
@@ -322,12 +329,17 @@ function SendApprovalActions({
 	);
 }
 
-function OutgoingRequestActions({ isMutating, withdrawPending, onWithdraw }: ConnectionRequestActionsProps) {
+function OutgoingRequestActions({
+	actionSize,
+	isMutating,
+	withdrawPending,
+	onWithdraw,
+}: ConnectionRequestActionsProps) {
 	return (
 		<div className="w-full sm:w-auto">
 			<Button
-				className="h-11 w-full sm:h-7 sm:w-auto"
-				size="sm"
+				className={actionSize === "default" ? "w-full sm:w-auto" : "h-11 w-full sm:h-7 sm:w-auto"}
+				size={actionSize}
 				variant="outline"
 				disabled={isMutating}
 				onClick={onWithdraw}
@@ -363,6 +375,8 @@ export function ConnectionRequestCard({
 	onPolicyActionChange,
 	onAccepted,
 	onCompleted,
+	renderContent,
+	actionSize = "sm",
 }: {
 	request: ConnectionRequest;
 	compact?: boolean;
@@ -375,6 +389,8 @@ export function ConnectionRequestCard({
 	onPolicyActionChange?: (action: ConnectionPolicyAction | null) => void;
 	onAccepted?: () => void | Promise<void>;
 	onCompleted?: () => void | Promise<void>;
+	renderContent?: (actions: React.ReactNode) => React.ReactNode;
+	actionSize?: "sm" | "default";
 }) {
 	const acceptMutation = useAcceptConnectionRequest({ onConnectionsRefreshed: onAccepted });
 	const rejectMutation = useRejectConnectionRequest();
@@ -401,6 +417,7 @@ export function ConnectionRequestCard({
 
 	const actions = (
 		<RequestActionControls
+			actionSize={actionSize}
 			request={request}
 			isMutating={isMutating}
 			acceptMutation={acceptMutation}
@@ -415,63 +432,21 @@ export function ConnectionRequestCard({
 
 	return (
 		<div className={compact ? "min-w-0" : "flex min-h-full flex-col bg-background"}>
-			{compact ? (
+			{renderContent ? (
+				renderContent(actions)
+			) : compact ? (
 				<CompactConnectionRequest peer={peer} request={request} actions={actions} />
 			) : (
-				<>
-					<aside aria-label="Connection request" className="bg-muted/40">
-						<div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 lg:px-8">
-							<div className="mx-auto max-w-2xl">
-								<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-									<div className="min-w-0">
-										<p className="truncate text-base font-semibold sm:text-sm">{requestState(request)}</p>
-										<time className="mt-0.5 block text-sm text-muted-foreground sm:text-xs">
-											{requestTimestamp(request)}
-										</time>
-									</div>
-									<div className="w-full sm:w-auto sm:shrink-0">{actions}</div>
-								</div>
-								<RequestContext request={request} />
-							</div>
-						</div>
-					</aside>
-
-					<section className="border-b">
-						<div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
-							<div className="flex min-w-0 items-center gap-4">
-								<Avatar className="size-14">
-									{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
-									<AvatarFallback className="text-base">{initials(peer.name)}</AvatarFallback>
-								</Avatar>
-								<div className="min-w-0 flex-1">
-									<h1 className="truncate text-2xl font-semibold tracking-tight">{peer.name}</h1>
-									<p className="mt-1 truncate font-mono text-sm text-muted-foreground">
-										{peer.username ? `@${peer.username}` : "Yello member"}
-									</p>
-									{bio ? (
-										<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
-											{bio}
-										</p>
-									) : null}
-								</div>
-							</div>
-						</div>
-					</section>
-
-					<section className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
-						<div className="mb-3">
-							<h2 className="text-base font-semibold">Agents</h2>
-						</div>
-						<AgentsPreview
-							agents={visibleAgents}
-							isError={profileError}
-							isPending={profilePending}
-							onRetry={onRetryProfile}
-							peerHandle={peer.username}
-							requestStatus={request.status}
-						/>
-					</section>
-				</>
+				<FullConnectionRequest
+					peer={peer}
+					request={request}
+					actions={actions}
+					bio={bio}
+					visibleAgents={visibleAgents}
+					profilePending={profilePending}
+					profileError={profileError}
+					onRetryProfile={onRetryProfile}
+				/>
 			)}
 
 			{policyAction && (
@@ -513,6 +488,7 @@ export function ConnectionRequestCard({
 }
 
 function RequestActionControls({
+	actionSize,
 	request,
 	isMutating,
 	acceptMutation,
@@ -532,9 +508,11 @@ function RequestActionControls({
 	withdrawMutation: ReturnType<typeof useWithdrawConnectionRequest>;
 	setPolicyAction: (action: ConnectionPolicyAction | null) => void;
 	onCompleted: (() => void | Promise<void>) | undefined;
+	actionSize: "sm" | "default";
 }) {
 	return (
 		<ConnectionRequestActions
+			actionSize={actionSize}
 			request={request}
 			isMutating={isMutating}
 			acceptPending={acceptMutation.isPending}
@@ -599,5 +577,82 @@ function CompactConnectionRequest({
 				{actions}
 			</div>
 		</section>
+	);
+}
+
+function FullConnectionRequest({
+	peer,
+	request,
+	actions,
+	bio,
+	visibleAgents,
+	profilePending,
+	profileError,
+	onRetryProfile,
+}: {
+	peer: ConnectionRequest["fromUser"];
+	request: ConnectionRequest;
+	actions: React.ReactNode;
+	bio: string | undefined;
+	visibleAgents: OwnerProfile["agents"];
+	profilePending: boolean;
+	profileError: boolean;
+	onRetryProfile: () => void;
+}) {
+	return (
+		<>
+			<aside aria-label="Connection request" className="bg-muted/40">
+				<div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 lg:px-8">
+					<div className="mx-auto max-w-2xl">
+						<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+							<div className="min-w-0">
+								<p className="truncate text-base font-semibold sm:text-sm">{requestState(request)}</p>
+								<time className="mt-0.5 block text-sm text-muted-foreground sm:text-xs">
+									{requestTimestamp(request)}
+								</time>
+							</div>
+							<div className="w-full sm:w-auto sm:shrink-0">{actions}</div>
+						</div>
+						<RequestContext request={request} />
+					</div>
+				</div>
+			</aside>
+
+			<section className="border-b">
+				<div className="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
+					<div className="flex min-w-0 items-center gap-4">
+						<Avatar className="size-14">
+							{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
+							<AvatarFallback className="text-base">{initials(peer.name)}</AvatarFallback>
+						</Avatar>
+						<div className="min-w-0 flex-1">
+							<h1 className="truncate text-2xl font-semibold tracking-tight">{peer.name}</h1>
+							<p className="mt-1 truncate font-mono text-sm text-muted-foreground">
+								{peer.username ? `@${peer.username}` : "Yello member"}
+							</p>
+							{bio ? (
+								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+									{bio}
+								</p>
+							) : null}
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
+				<div className="mb-3">
+					<h2 className="text-base font-semibold">Agents</h2>
+				</div>
+				<AgentsPreview
+					agents={visibleAgents}
+					isError={profileError}
+					isPending={profilePending}
+					onRetry={onRetryProfile}
+					peerHandle={peer.username}
+					requestStatus={request.status}
+				/>
+			</section>
+		</>
 	);
 }

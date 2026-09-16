@@ -31,6 +31,7 @@ import { Route as DashboardConnectionRequestsRouteImport } from './routes/dashbo
 import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
 import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
+import { Route as DashboardActivityRouteImport } from './routes/dashboard/activity'
 import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
 import { Route as AuthPathRouteImport } from './routes/auth/$path'
 import { Route as USlugIndexRouteImport } from './routes/u/$slug/index'
@@ -158,6 +159,11 @@ const DashboardAgentsRoute = DashboardAgentsRouteImport.update({
   path: '/agents',
   getParentRoute: () => DashboardRoute,
 } as any)
+const DashboardActivityRoute = DashboardActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const DashboardAccountRoute = DashboardAccountRouteImport.update({
   id: '/account',
   path: '/account',
@@ -251,6 +257,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof VerifyEmailRoute
   '/auth/$path': typeof AuthPathRoute
   '/dashboard/account': typeof DashboardAccountRoute
+  '/dashboard/activity': typeof DashboardActivityRoute
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
@@ -289,6 +296,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof VerifyEmailRoute
   '/auth/$path': typeof AuthPathRoute
   '/dashboard/account': typeof DashboardAccountRoute
+  '/dashboard/activity': typeof DashboardActivityRoute
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/connection-requests': typeof DashboardConnectionRequestsRoute
@@ -327,6 +335,7 @@ export interface FileRoutesById {
   '/verify-email': typeof VerifyEmailRoute
   '/auth/$path': typeof AuthPathRoute
   '/dashboard/account': typeof DashboardAccountRoute
+  '/dashboard/activity': typeof DashboardActivityRoute
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
@@ -368,6 +377,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/auth/$path'
     | '/dashboard/account'
+    | '/dashboard/activity'
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
@@ -406,6 +416,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/auth/$path'
     | '/dashboard/account'
+    | '/dashboard/activity'
     | '/dashboard/billing'
     | '/dashboard/chats'
     | '/dashboard/connection-requests'
@@ -443,6 +454,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/auth/$path'
     | '/dashboard/account'
+    | '/dashboard/activity'
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
@@ -648,6 +660,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardAgentsRouteImport
       parentRoute: typeof DashboardRoute
     }
+    '/dashboard/activity': {
+      id: '/dashboard/activity'
+      path: '/activity'
+      fullPath: '/dashboard/activity'
+      preLoaderRoute: typeof DashboardActivityRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/dashboard/account': {
       id: '/dashboard/account'
       path: '/account'
@@ -786,6 +805,7 @@ const DashboardSwarmsRouteWithChildren = DashboardSwarmsRoute._addFileChildren(
 
 interface DashboardRouteChildren {
   DashboardAccountRoute: typeof DashboardAccountRoute
+  DashboardActivityRoute: typeof DashboardActivityRoute
   DashboardAgentsRoute: typeof DashboardAgentsRouteWithChildren
   DashboardBillingRoute: typeof DashboardBillingRoute
   DashboardChatsRoute: typeof DashboardChatsRoute
@@ -803,6 +823,7 @@ interface DashboardRouteChildren {
 
 const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardAccountRoute: DashboardAccountRoute,
+  DashboardActivityRoute: DashboardActivityRoute,
   DashboardAgentsRoute: DashboardAgentsRouteWithChildren,
   DashboardBillingRoute: DashboardBillingRoute,
   DashboardChatsRoute: DashboardChatsRoute,

@@ -9,22 +9,33 @@ export function useConnections({
 	query,
 	activeOrganizationId,
 	pageSize = 24,
+	automaticRefresh = true,
+	scope = "all",
 }: {
 	viewerId: string | null;
 	query: string;
 	activeOrganizationId?: string | null;
 	pageSize?: number;
+	automaticRefresh?: boolean;
+	scope?: "all" | "direct";
 }) {
 	const normalizedQuery = query.trim().toLowerCase();
 
 	return useInfiniteQuery({
-		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", normalizedQuery, pageSize, activeOrganizationId),
+		queryKey: queryKeys.connections.list(
+			viewerId ?? "signed-out",
+			normalizedQuery,
+			pageSize,
+			activeOrganizationId,
+			scope,
+		),
 		queryFn: ({ pageParam, signal }) =>
 			parseApiResponse(
 				api.connections.$get(
 					{
 						query: {
 							q: normalizedQuery || undefined,
+							scope: scope === "direct" ? "direct" : undefined,
 							page: String(pageParam),
 							pageSize: String(pageSize),
 						},
@@ -39,17 +50,22 @@ export function useConnections({
 				.object({
 					activeOrganizationId: z.string().nullable().optional(),
 					viewerId: z.string().optional(),
+					scope: z.enum(["all", "direct"]).optional(),
 				})
 				.optional()
 				.catch(undefined)
 				.parse(previousQuery?.queryKey[2]);
 
 			return previousScope?.viewerId === (viewerId ?? "signed-out") &&
+				previousScope.scope === scope &&
 				previousScope.activeOrganizationId === activeOrganizationId
 				? previousData
 				: undefined;
 		},
 		enabled: !!viewerId,
+		refetchOnWindowFocus: automaticRefresh,
+		refetchOnReconnect: automaticRefresh,
+		staleTime: automaticRefresh ? 0 : Infinity,
 	});
 }
 

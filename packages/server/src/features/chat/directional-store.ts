@@ -213,7 +213,9 @@ export class DirectionalStore {
 
 		return { nextPosition: String(ack.end.seqNum), records };
 	}
-	async cursor(fromAgentId: string | null, encoded?: string): Promise<ConversationCursor> {
+	async cursor(fromAgentId: string | null, encoded?: string, signal?: AbortSignal): Promise<ConversationCursor> {
+		signal?.throwIfAborted();
+
 		if (fromAgentId) this.direction(fromAgentId);
 
 		if (encoded) {
@@ -252,12 +254,12 @@ export class DirectionalStore {
 			chatId: this.chatId,
 			fromAgentId,
 			directions: await Promise.all(
-				this.layout.directions.map(async (d) => ({ ...d, position: "0", tail: await this.tail(d) })),
+				this.layout.directions.map(async (d) => ({ ...d, position: "0", tail: await this.tail(d, signal) })),
 			),
 		};
 	}
-	async historyBefore(limit: number, fromAgentId: string | null, encoded?: string) {
-		const cursor = await this.cursor(fromAgentId, encoded);
+	async historyBefore(limit: number, fromAgentId: string | null, encoded?: string, signal?: AbortSignal) {
+		const cursor = await this.cursor(fromAgentId, encoded, signal);
 
 		if (!encoded) for (const d of cursor.directions) d.position = d.tail;
 
@@ -270,7 +272,7 @@ export class DirectionalStore {
 				}
 
 				// Reuse the read index to skip receipt-only prefixes and trailing control records.
-				const activity = await this.activity(d.agentId);
+				const activity = await this.activity(d.agentId, signal);
 
 				if (BigInt(d.position) > BigInt(activity.tail)) throw new DirectionalError("cursor_beyond_tail");
 				let end = Math.min(positionNumber(d.position), positionNumber(activity.latestMessagePosition));
@@ -280,7 +282,7 @@ export class DirectionalStore {
 					const start = Math.max(0, end - limit);
 					const chunk: PositionedRecord[] = [];
 
-					for await (const entry of this.scan(d, String(start), String(end)))
+					for await (const entry of this.scan(d, String(start), String(end), signal))
 						if (entry.record?.type === "chat.message") chunk.push(entry);
 					messages.unshift(...chunk);
 					end = start;

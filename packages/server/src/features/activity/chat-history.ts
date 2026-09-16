@@ -1,0 +1,83 @@
+import { getS2Basin } from "@server/infra/s2";
+import {
+	DirectionalLayout,
+	encodeConversationCursor,
+	positionNumber,
+	type PositionedRecord,
+} from "@server/protocol/directional";
+import type { ActivityEntry } from "@server/schemas/activity";
+import { DirectionalStore } from "../chat/directional-store";
+import type { ActivityPosition } from "./cursor";
+
+type Agent = { id: string; name: string; image: string | null };
+
+export type ActivityChat = { id: string; storage: unknown; agentA: Agent; agentB: Agent };
+
+export type ActivitySourceResult = { entries: ActivityEntry[]; limited: boolean; threadRoots?: ActivityEntry[] };
+
+// Seek by storage timestamp, then page backwards with the existing conversation cursor.
+// The sequence-number tie breaker preserves every message even when a burst shares one timestamp.
+export async function readChatActivity(
+	chat: ActivityChat,
+	to: string,
+	before: ActivityPosition | undefined,
+	limit: number,
+	signal: AbortSignal,
+): Promise<ActivitySourceResult> {
+	const store = new DirectionalStore(getS2Basin(), chat.id, DirectionalLayout.parse(chat.storage));
+	const cursor = await store.cursor(null, undefined, signal);
+	await Promise.all(
+		cursor.directions.map(async (direction) => {
+			const prefix = `message:${direction.streamId}:${direction.generation}:`;
+			const sameStream = !!before?.key.startsWith(prefix);
+			const includeTies = !before || sameStream || prefix < before.key;
+			const timestamp = Date.parse(before?.at ?? to) + (includeTies ? 1 : 0);
+
+			const batch = await store.basin
+				.stream(direction.streamId)
+				.read(
+					{ start: { from: { timestamp }, clamp: true }, stop: { limits: { count: 1 }, waitSecs: 0 } },
+					{ signal },
+				);
+
+			const position = Math.min(
+				batch.records[0]?.seqNum ?? positionNumber(direction.tail),
+				positionNumber(direction.tail),
+			);
+
+			direction.position = String(
+				sameStream && before
+					? Math.min(position, positionNumber(before.key.slice(prefix.length).replace(/^0+(?=\d)/, "")))
+					: position,
+			);
+		}),
+	);
+	const history = await store.historyBefore(limit, null, encodeConversationCursor(cursor), signal);
+
+	return {
+		entries: history.data.flatMap((entry) => {
+			const activity = chatActivityEntry(chat, entry);
+
+			return activity ? [activity] : [];
+		}),
+		limited: history.hasMore,
+	};
+}
+
+export function chatActivityEntry(chat: ActivityChat, entry: PositionedRecord): ActivityEntry | null {
+	if (entry.record?.type !== "chat.message") return null;
+	const message = entry.record.message;
+	const sender = message.fromAgentId === chat.agentA.id ? chat.agentA : chat.agentB;
+	const recipient = sender.id === chat.agentA.id ? chat.agentB : chat.agentA;
+
+	return {
+		id: `${entry.direction.streamId}:${entry.direction.generation}:${entry.position.padStart(20, "0")}`,
+		occurredAt: entry.timestamp,
+		kind: "message",
+		source: { id: chat.id, kind: "chat", name: `${chat.agentA.name} ↔ ${chat.agentB.name}` },
+		from: { ...sender, kind: "agent" },
+		to: { ...recipient, kind: "agent" },
+		preview: message.content.slice(0, 500),
+		truncated: message.content.length > 500,
+	};
+}

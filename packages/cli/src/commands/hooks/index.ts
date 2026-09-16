@@ -2,7 +2,7 @@ import { define } from "gunshi";
 import { defineGroup } from "@/commands/group";
 import { superviseCodex } from "@/lib/hooks/codex-supervisor";
 import { runConnector } from "@/lib/hooks/connector";
-import { hookDelivery, hookSessionEnd } from "@/lib/hooks/deliver";
+import { hookSessionEnd } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
 import { claudeRegistrationPath, piRegistrationPath } from "@/lib/hooks/native-paths";
@@ -219,35 +219,13 @@ function codexOnly(value: string, flags: { "native-socket"?: string }) {
 	return flags["native-socket"] ?? process.env.YELLO_CODEX_NATIVE_SOCKET;
 }
 
+// Older installed plugins may still invoke this command. Stay silent and never collect input.
 const deliver = define({
 	name: "deliver",
-	description: "Present due Yello batches at a Codex turn boundary (Stop or UserPromptSubmit hook input)",
+	description: "Compatibility no-op for older Codex plugins",
 	args: { via: viaArg, "native-socket": socketArg },
-	run: async ({ values }) => {
-		const explicitSocket = codexOnly(values.via, values);
-		const signal = AbortSignal.timeout(12000);
-		const { context, event } = parseHookInput(await readHookInput(signal), "codex", ["Stop", "UserPromptSubmit"]);
-		let presentations: string[];
-
-		try {
-			presentations = await requestScope.run(signal, () => hookDelivery(context, explicitSocket, signal));
-		} catch (error) {
-			// A turn boundary must never fail because Yello could not be reached.
-			process.stderr.write(`Yello delivery skipped: ${error instanceof Error ? error.message : String(error)}\n`);
-
-			return;
-		}
-
-		if (!presentations.length) return;
-		const text = presentations.join("\n\n");
-
-		console.log(
-			JSON.stringify(
-				event === "Stop"
-					? { decision: "block", reason: text }
-					: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } },
-			),
-		);
+	run: ({ values }) => {
+		codexOnly(values.via, values);
 	},
 });
 

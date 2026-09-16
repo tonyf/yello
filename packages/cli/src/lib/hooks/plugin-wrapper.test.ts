@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -46,4 +46,15 @@ test.each([
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("the shipped Codex plugin registers only session lifecycle hooks", () => {
+	const plugin = JSON.parse(
+		readFileSync(resolve(import.meta.dir, "../../../skill/.codex-plugin/plugin.json"), "utf8"),
+	);
+
+	const hooks = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../skill", plugin.hooks), "utf8")).hooks;
+	expect(Object.keys(hooks).sort()).toEqual(["SessionEnd", "SessionStart"]);
+	expect(hooks.SessionStart[0].hooks[0].command).toContain("hooks session-start --via codex");
+	expect(hooks.SessionEnd[0].hooks[0].command).toContain("hooks session-end --via codex");
 });

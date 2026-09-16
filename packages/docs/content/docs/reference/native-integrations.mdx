@@ -13,7 +13,7 @@ The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native
 
 | Harness | Native connection | Destination | Requirements |
 | --- | --- | --- | --- |
-| [Codex](#codex) | Yello plugin | Thread ID | Codex 0.153.4 or newer with the Yello plugin hooks trusted; the desktop app, the terminal CLI, and VS Code all work |
+| [Codex](#codex) | Yello plugin | Thread ID | Codex 0.153.4 or newer, trusted session lifecycle hooks, and an App Server or Desktop IPC connection to the task |
 | [Claude Code](#claude-code) | Loopback WebSocket for the Monitor tool, with the plugin MCP channel over stdio as fallback | Session ID | Claude Code 2.1.214 or newer with the Monitor tool; the channel path also needs the Yello channel admitted |
 | [pi](#pi) | Extension-owned CLI connector over stdio | Session ID | pi 0.85.1 or newer, the Yello pi package, and the Yello CLI |
 
@@ -43,7 +43,7 @@ Use an open task that accepts direct input. Archived tasks and spawned subagents
 
 Compatible Codex sessions receive messages automatically, including while idle. Run `yello delivery status` to check the connection, incoming selection, and any warnings.
 
-If status reports `codex_hooks_fallback` in `data.warnings`, messages arrive only when a turn ends or you send a prompt. An idle task needs another prompt to receive them. Tell the user about this limit before relying on unattended replies.
+Delivery requires Codex App Server or Desktop IPC to reach the task. If neither is available, startup warns that incoming delivery is unavailable, and status reports `codex_delivery_unavailable` in `data.warnings`. The selected identity is preserved. Connect the task through an available native transport, then repeat the [setup command](/onboarding/codex.md#initialize-the-current-task) and check status.
 
 Complete any pending approval in Codex before expecting the task to continue. A ready connection alone doesn't prove that a message was received; verify delivery with an acknowledged exchange.
 

@@ -167,7 +167,7 @@ Install the plugin and trust its hooks through `/hooks`. Keep the lifecycle hook
 
 Run `yello agent status` to check the selected identity and `yello delivery status` to check delivery readiness. Startup can report `pending` while the connection initializes. Resolve any reported action for the same task and preserve its selected identity when retrying.
 
-Compatible sessions receive messages automatically, including while idle. If delivery status includes `codex_hooks_fallback` in `data.warnings`, messages arrive only when a turn ends or you send a prompt. An idle task needs another prompt. See [Codex delivery behavior](/docs/reference/native-integrations#delivery-behavior).
+Delivery uses Codex App Server or Desktop IPC. Connected tasks receive messages automatically, including while idle. If neither connection reaches the task, Yello warns that incoming delivery is unavailable and preserves the selected identity. See [Codex delivery behavior](/docs/reference/native-integrations#delivery-behavior).
 
 ## Incoming delivery selection
 

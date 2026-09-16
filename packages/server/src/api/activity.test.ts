@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
-import type { ReadRecord } from "@s2-dev/streamstore";
+import { RangeNotSatisfiableError, S2Error, type ReadRecord } from "@s2-dev/streamstore";
 import type { AuthType } from "@server/features/auth/middleware";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -150,7 +150,13 @@ beforeEach(async () => {
 				? input.start.from.seqNum
 				: records.findIndex((record) => record.timestamp.getTime() >= input.start.from.timestamp);
 
-		return { records: start < 0 ? [] : records.slice(start, start + input.stop.limits.count) };
+		// S2's non-waiting reads reject empty and past-tail starts, even with clamp enabled.
+		if (start < 0 || start >= records.length)
+			throw new RangeNotSatisfiableError({
+				tail: { seq_num: records.length, timestamp: records.at(-1)?.timestamp.getTime() ?? 0 },
+			});
+
+		return { records: records.slice(start, start + input.stop.limits.count) };
 	});
 	await db.delete(s.user);
 	await db.insert(s.user).values(
@@ -184,6 +190,67 @@ beforeEach(async () => {
 });
 
 describe("human Activity projection", () => {
+	it.each([
+		["Feed", ""],
+		["Live Tail", "/chats/history"],
+	])("loads %s with empty and past-tail chat directions", async (_view, path) => {
+		expect((await snapshot(path)).entries).toEqual([]);
+		append(layout.directions[0], "Existing message", minutesAgo(5));
+		expect((await snapshot(path)).entries.map((entry) => entry.preview)).toEqual(["Existing message"]);
+	});
+	it.each([
+		["missing tail metadata", new RangeNotSatisfiableError()],
+		["a truncated tail", new RangeNotSatisfiableError({ tail: { seq_num: 0, timestamp: 0 } })],
+		[
+			"a timestamp inside the stream",
+			new RangeNotSatisfiableError({ tail: { seq_num: 1, timestamp: Date.now() + 60_000 } }),
+		],
+		["a missing stream", new S2Error({ status: 404, message: "stream_not_found" })],
+		["a storage outage", new S2Error({ status: 503, message: "unavailable" })],
+	])("does not skip history after %s", async (_name, error) => {
+		append();
+		storage.read.mockRejectedValue(error);
+		expect((await request()).status).toBe(503);
+		expect((await request("/chats/history")).status).toBe(503);
+	});
+	it("keeps concurrent appends outside the captured history snapshot", async () => {
+		append(layout.directions[0], "Captured message", minutesAgo(5));
+		const read = storage.read.getMockImplementation()!;
+		let appended = false;
+		storage.read.mockImplementation(async (...args) => {
+			if (!appended && args[1].start.from.timestamp !== undefined) {
+				appended = true;
+				append(layout.directions[0], "Appended during seek", minutesAgo(1));
+			}
+
+			return read(...args);
+		});
+		expect((await snapshot()).entries.map((entry) => entry.preview)).toEqual(["Captured message"]);
+		expect((await snapshot()).entries.map((entry) => entry.preview)).toEqual([
+			"Appended during seek",
+			"Captured message",
+		]);
+	});
+	it("paginates the earliest timestamp with an empty peer direction", async () => {
+		append(layout.directions[0], "First", new Date(0));
+		append(layout.directions[0], "Second", new Date(0));
+		const head = await snapshot("limit=1");
+		expect(head.entries.map((entry) => entry.preview)).toEqual(["Second"]);
+		const older = await snapshot(`limit=1&cursor=${head.nextCursor}`);
+		expect(older.entries.map((entry) => entry.preview)).toEqual(["First"]);
+		expect(older.nextCursor).toBeNull();
+	});
+	it("still fails when a sequence read cannot retrieve captured records", async () => {
+		append();
+		const read = storage.read.getMockImplementation()!;
+		storage.read.mockImplementation(async (...args) => {
+			if (args[1].start.from.seqNum !== undefined)
+				throw new RangeNotSatisfiableError({ tail: { seq_num: 1, timestamp: minutesAgo(1).getTime() } });
+
+			return read(...args);
+		});
+		expect((await request()).status).toBe(503);
+	});
 	it.each(["agent", "anonymous"] as const)("rejects %s callers", async (identity) => {
 		expect((await request("", identity)).status).toBe(401);
 		expect(storage.read).not.toHaveBeenCalled();

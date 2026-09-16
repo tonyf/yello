@@ -4,8 +4,12 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { ClaudeAdapter } from "@/lib/delivery/claude";
-import { CodexHookAdapter } from "@/lib/delivery/codex-hooks";
-import { codexPushAdapter, isCodexPushAdapter, type CodexPushAdapter } from "@/lib/delivery/codex-host";
+import {
+	codexPushAdapter,
+	isCodexPushAdapter,
+	requireCodexEndpoint,
+	type CodexPushAdapter,
+} from "@/lib/delivery/codex-host";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
 import { PiAdapter } from "@/lib/delivery/pi";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
@@ -34,7 +38,7 @@ export type ConnectorOptions =
 			serverUrl: string;
 			registration: string;
 			contextKey: string;
-			/** Without either native endpoint, Codex hooks collect input at turn boundaries. */
+			/** Codex delivery requires one native endpoint. */
 			nativeSocket?: string;
 			desktopSocket?: string;
 			supervisorPid?: number;
@@ -56,6 +60,8 @@ function privateDirectory(path: string) {
 export async function runConnector(options: ConnectorOptions, transport?: Transport) {
 	assertNativeDeliveryPlatform();
 
+	if (options.via === "codex") requireCodexEndpoint(options);
+
 	return new NativeConnector(options).run(transport);
 }
 
@@ -68,7 +74,7 @@ class NativeConnector {
 	private readonly stopped = new Promise<void>((resolve) => {
 		this.finish = resolve;
 	});
-	private readonly adapter: CodexPushAdapter | CodexHookAdapter | ClaudeAdapter | PiAdapter;
+	private readonly adapter: CodexPushAdapter | ClaudeAdapter | PiAdapter;
 	private readonly stream?: DeliveryStream;
 	private unwatchStream?: () => void;
 	private readonly registration: NativeRegistration;
@@ -112,8 +118,7 @@ class NativeConnector {
 		if (options.via === "claude") this.stream = new DeliveryStream(() => this.delivery.streamContext());
 		this.adapter =
 			options.via === "codex"
-				? (codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected) ??
-					new CodexHookAdapter())
+				? codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected)
 				: options.via === "pi"
 					? new PiAdapter(options.contextKey, this.stop)
 					: new ClaudeAdapter(
@@ -208,7 +213,6 @@ class NativeConnector {
 			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
 			stream: () => (this.stream?.listening ? this.stream.status() : undefined),
-			drain: (signal) => this.delivery.drain(signal),
 		});
 	}
 	/** Claude Code reconnects a plugin server without rerunning hooks; the hook's host record fills that gap. */

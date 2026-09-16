@@ -19,7 +19,7 @@ import { fakeCodexDesktop } from "@/lib/delivery/fixtures/fake-codex-desktop";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import { readDirectorySharing, saveDirectorySharing } from "@/lib/directory-sharing";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
-import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
+import { readSupervisor, supervisorIsLive, writeSupervisor } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { provisioningServer } from "./fixtures/provisioning-server";
 import { claudeRegistrationPath, claudeHostRecordPath, writeClaudeHostRecord } from "./native-paths";
@@ -550,7 +550,11 @@ test("delivery distinguishes a selected identity without a connector from an ide
 		startup: { phase: "selected", failure: { code: "codex_daemon_required" } },
 	});
 	const delivery = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
-	expect(JSON.parse(delivery.stderr).error.code).toBe("native_attachment_required");
+	expect(JSON.parse(delivery.stdout).data).toMatchObject({
+		state: "needs_action",
+		connection: "disconnected",
+		warnings: [{ code: "codex_daemon_required" }],
+	});
 	const handle = f.storage.getAssignment(`codex:${sessionId}`)!.handle;
 
 	const unassigned = await f.run({
@@ -909,7 +913,7 @@ test("a killed Codex supervisor does not leave its worker running", async () => 
 });
 
 test.each(["app-server", "desktop-ipc"])(
-	"a turn hook recovers %s after both supervisor and worker are killed",
+	"session initialization recovers %s after both supervisor and worker are killed",
 	async (transport) => {
 		const f = fixture();
 		const codexHome = join(f.directory, "codex");
@@ -945,12 +949,11 @@ test.each(["app-server", "desktop-ipc"])(
 		expect(readRegistration(path).generation).toBe(registration.generation);
 
 		const recovered = await f.run({
-			args: ["hooks", "deliver", "--via", "codex", ...endpoint],
-			input: JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "one", cwd: f.directory }),
+			args: ["hooks", "session-start", "--via", "codex", ...endpoint],
 			env,
 		});
 
-		expect(recovered).toEqual({ exitCode: 0, stdout: "", stderr: "" });
+		await f.expectReady(recovered);
 		const replacement = readRegistration(path);
 		expect(replacement.generation).not.toBe(registration.generation);
 		expect(replacement.nativeSocket).toBe(registration.nativeSocket);
@@ -1119,3 +1122,232 @@ test("terminal Codex protocol failures remain visible after the worker exits", a
 	expect(JSON.parse(status.stdout).data).toMatchObject({ state: "needs_action", code: "codex_protocol_error" });
 	expect(f.storage.getNativeAttachment("codex:one")).toEqual(attachment);
 }, 15000);
+
+test("unavailable Codex delivery warns, preserves identity, and later attaches to a native host", async () => {
+	const f = fixture();
+	const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+	const args = ["hooks", "session-start", "--via", "codex"];
+	const start = await f.run({ args, env });
+	expect(start.exitCode).toBe(0);
+	expect(warning(start.stdout)).toContain("Yello incoming delivery is unavailable");
+	expect(warning(start.stdout)).toContain("App Server nor Desktop IPC");
+	const assignment = f.storage.getAssignment("codex:one");
+	expect(assignment?.handle).toBeTruthy();
+	expect(f.storage.getNativeAttachment("codex:one")).toBeNull();
+	expect(existsSync(join(f.directory, "native", "codex", "one.json"))).toBe(false);
+	const status = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+	expect(status.exitCode).toBe(0);
+	expect(JSON.parse(status.stdout).data).toMatchObject({
+		state: "needs_action",
+		connection: "disconnected",
+		code: "codex_delivery_unavailable",
+		warnings: [
+			{ code: "codex_delivery_unavailable", message: expect.stringContaining("incoming delivery is unavailable") },
+		],
+	});
+	expect(warning((await f.run({ args, env })).stdout)).toContain("incoming delivery is unavailable");
+	expect(f.storage.getAssignment("codex:one")).toEqual(assignment);
+	expect(f.api.state.registrations).toBe(1);
+	await f.expectReady(await f.run());
+	expect(f.storage.getAssignment("codex:one")).toEqual(assignment);
+	expect(f.storage.getStartup("codex:one")?.failure).toBeUndefined();
+	const ready = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+	expect(JSON.parse(ready.stdout).data).toMatchObject({ connection: "ready", transport: "app-server", warnings: [] });
+});
+
+test.each(["automatic", "missing", "stale"])(
+	"manually selected Codex identities report unavailable delivery with %s socket",
+	async (socketState) => {
+		const f = fixture();
+		await f.expectReady(await f.run());
+		const handle = f.storage.getAssignment("codex:one")!.handle;
+		const explicit = socketState !== "automatic";
+		const socket = join(f.directory, "missing.sock");
+
+		if (socketState === "stale") {
+			const listening = join(f.directory, "listening.sock");
+			const server = Bun.serve({ unix: listening, fetch: () => new Response() });
+			renameSync(listening, socket);
+			server.stop(true);
+			expect(existsSync(socket)).toBe(true);
+		}
+
+		const env = {
+			CODEX_THREAD_ID: "manual",
+			CLAUDE_CODE_SESSION_ID: "",
+			YELLO_AGENT_SESSION: "",
+			...(explicit ? { YELLO_CODEX_NATIVE_SOCKET: socket } : {}),
+		};
+
+		const selected = await f.run({ args: ["agent", "use", handle, "--no-pretty"], env });
+		expect(selected.exitCode, selected.stderr).toBe(0);
+		const assignment = f.storage.getAssignment("codex:manual");
+		expect(assignment?.handle).toBe(handle);
+		expect(f.storage.getStartup("codex:manual")).toBeNull();
+
+		const start = await f.run({
+			args: ["hooks", "session-start", "--via", "codex"],
+			env,
+			input: JSON.stringify({ hook_event_name: "SessionStart", session_id: "manual", cwd: f.directory }),
+		});
+
+		expect(warning(start.stdout)).toContain(
+			explicit ? "codex_daemon_required" : "Yello incoming delivery is unavailable",
+		);
+		const before = readFileSync(join(f.directory, "state.json"), "utf8");
+		const status = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+		expect(status.exitCode, status.stderr).toBe(0);
+		const code = explicit ? "codex_daemon_required" : "codex_delivery_unavailable";
+		expect(JSON.parse(status.stdout).data).toMatchObject({
+			state: "needs_action",
+			connection: "disconnected",
+			code,
+			warnings: [{ code }],
+		});
+		expect(readFileSync(join(f.directory, "state.json"), "utf8")).toBe(before);
+		expect(f.storage.getAssignment("codex:manual")).toEqual(assignment);
+		expect(f.storage.getNativeAttachment("codex:manual")).toBeNull();
+		expect(f.api.state.registrations).toBe(1);
+
+		const native = fakeCodexServer("manual");
+		cleanup.push(() => native.close());
+
+		const reachable = await f.run({
+			args: ["delivery", "status", "--no-pretty"],
+			env: { ...env, YELLO_CODEX_NATIVE_SOCKET: native.path },
+		});
+
+		expect(JSON.parse(reachable.stderr).error.code).toBe("native_attachment_required");
+		expect(f.storage.getNativeAttachment("codex:manual")).toBeNull();
+	},
+);
+
+test.each(["unavailable", "app-server", "desktop-ipc"] as const)(
+	"startup retires a legacy connector and selects %s without replacing the identity",
+	async (transport) => {
+		const f = fixture();
+		await f.expectReady(await f.run());
+		const assignment = f.storage.getAssignment("codex:one");
+		const attachment = f.storage.getNativeAttachment("codex:one")!;
+		const path = attachment.connection.registration;
+		const registration = readRegistration(path);
+		const supervisor = readSupervisor(path)!;
+		// Older hook connectors and supervisors have no native endpoint.
+		delete registration.nativeSocket;
+		delete supervisor.nativeSocket;
+		writeFileSync(path, JSON.stringify(registration), { mode: 0o600 });
+		writeSupervisor(path, supervisor);
+		const env = { CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
+		const oldStatus = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+		expect(JSON.parse(oldStatus.stdout).data).toMatchObject({
+			connection: "disconnected",
+			warnings: [{ code: "codex_delivery_unavailable" }],
+		});
+		const args = ["hooks", "session-start", "--via", "codex"];
+
+		if (transport === "app-server") args.push("--native-socket", f.native.path);
+
+		if (transport === "desktop-ipc") {
+			const ipc = join(f.directory, "codex", "ipc");
+			mkdirSync(ipc, { recursive: true });
+			const desktop = await fakeCodexDesktop("one", join(ipc, "ipc.sock"));
+			cleanup.push(() => desktop.close());
+		}
+
+		const restarted = await f.run({ args, env });
+		expect(restarted.exitCode).toBe(0);
+		expect(supervisorIsLive(supervisor)).toBe(false);
+		expect(f.storage.getAssignment("codex:one")).toEqual(assignment);
+		expect(f.api.state.registrations).toBe(1);
+
+		if (transport === "unavailable") {
+			expect(warning(restarted.stdout)).toContain("incoming delivery is unavailable");
+			expect(existsSync(path)).toBe(false);
+			const unavailable = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+			expect(JSON.parse(unavailable.stdout).data).toMatchObject({
+				connection: "disconnected",
+				code: "codex_delivery_unavailable",
+			});
+		} else {
+			await f.expectReady(restarted);
+			expect(readRegistration(path).generation).not.toBe(registration.generation);
+			const status = await f.run({ args: ["delivery", "status", "--no-pretty"], env });
+			expect(JSON.parse(status.stdout).data).toMatchObject({ connection: "ready", transport, warnings: [] });
+		}
+	},
+	15000,
+);
+
+test.each([
+	{ staleRegistration: true, exits: false },
+	{ staleRegistration: false, exits: false },
+	{ staleRegistration: true, exits: true },
+	{ staleRegistration: false, exits: true },
+])("native upgrade retires a recovering legacy supervisor: %j", async ({ staleRegistration, exits }) => {
+	const f = fixture();
+	await f.expectReady(await f.run());
+	const assignment = f.storage.getAssignment("codex:one");
+	const path = f.storage.getNativeAttachment("codex:one")!.connection.registration;
+	const registration = readRegistration(path);
+	const oldSupervisor = readSupervisor(path)!;
+	process.kill(oldSupervisor.pid, "SIGTERM");
+	const stopped = Date.now() + 5000;
+
+	while (supervisorIsLive(oldSupervisor) && Date.now() < stopped) await Bun.sleep(10);
+	expect(supervisorIsLive(oldSupervisor)).toBe(false);
+	const script = join(f.directory, "legacy-supervisor.ts");
+	writeFileSync(
+		script,
+		`
+import { acquireProcessLease } from ${JSON.stringify(resolve(import.meta.dir, "../process-lease.ts"))};
+import { writeSupervisor, supervisorPath } from ${JSON.stringify(resolve(import.meta.dir, "codex-supervisor-state.ts"))};
+import { writeFileSync } from "node:fs";
+const path = ${JSON.stringify(path)};
+const release = acquireProcessLease(supervisorPath(path) + ".lock", new Error("busy"));
+writeSupervisor(path, { version: 1, pid: process.pid, contextKey: "codex:one", serverUrl: ${JSON.stringify(f.api.origin)}, state: "retrying", attempt: 1 });
+await Bun.stdin.text();
+await Bun.sleep(150);
+if (${JSON.stringify(exits)}) { release(); process.exit(0); }
+const registration = { ...${JSON.stringify(registration)}, nativeSocket: undefined, generation: crypto.randomUUID(), socket: ${JSON.stringify(join(f.directory, "recovered.sock"))} };
+const closed = Promise.withResolvers();
+const server = Bun.serve({ unix: registration.socket, async fetch(request) {
+  const body = await request.json();
+  if (request.headers.get("authorization") !== "Bearer " + registration.token || body.generation !== registration.generation) return new Response(null, { status: 403 });
+  if (new URL(request.url).pathname === "/close") closed.resolve();
+  return Response.json({ ...registration, state: "ready" });
+} });
+writeFileSync(path, JSON.stringify(registration), { mode: 0o600 });
+await closed.promise;
+server.stop(true);
+await Bun.sleep(150);
+release();
+`,
+	);
+	const child = Bun.spawn([process.execPath, script], { stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+	cleanup.push(async () => {
+		child.kill();
+		await child.exited;
+	});
+	const deadline = Date.now() + 3000;
+
+	while (readSupervisor(path)?.pid !== child.pid && Date.now() < deadline) await Bun.sleep(10);
+	const supervisor = readSupervisor(path);
+	expect(supervisor?.pid).toBe(child.pid);
+
+	if (!supervisor) throw new Error("Legacy supervisor did not start");
+
+	if (staleRegistration) {
+		delete registration.nativeSocket;
+		writeFileSync(path, JSON.stringify(registration), { mode: 0o600 });
+	}
+
+	child.stdin.end();
+
+	const restarted = await f.run();
+	await f.expectReady(restarted);
+	expect(supervisorIsLive(supervisor)).toBe(false);
+	expect(readRegistration(path).nativeSocket).toBe(f.native.path);
+	expect(readRegistration(path).generation).not.toBe(registration.generation);
+	expect(f.storage.getAssignment("codex:one")).toEqual(assignment);
+	expect(f.api.state.registrations).toBe(1);
+});

@@ -200,7 +200,10 @@ liveTest(
 			// Codex skips plugin hooks until reviewed; this is the same write the TUI's /hooks review makes.
 			const hooks = HooksList.parse(await rpc("hooks/list", { cwd })).data.flatMap((entry) => entry.hooks);
 			const yello = hooks.filter((hook) => hook.key.startsWith("yello@yello:"));
-			expect(yello).toHaveLength(1);
+			expect(yello.map((hook) => hook.key).sort()).toEqual([
+				"yello@yello:hooks/codex.json:session_end:0:0",
+				"yello@yello:hooks/codex.json:session_start:0:0",
+			]);
 			await rpc("config/batchWrite", {
 				edits: [
 					{
@@ -239,13 +242,20 @@ liveTest(
 				.map((message) => JSON.stringify(message.params))
 				.join("\n");
 
-			expect(context).toContain("Yello: ");
-			expect(context).toContain("all current and future chats");
+			expect(context).toContain("Yello session context.");
+			expect(context).not.toContain("Yello delivery");
 			const key = `codex:${thread.id}`;
 			expect(storage.getStartup(key)?.phase).toBe("selected");
 			const attachment = storage.getNativeAttachment(key);
 
 			if (!attachment) throw new Error("The hook did not save a native attachment.");
+			expect(
+				storage.getDeliveryPreference({
+					contextKey: key,
+					serverUrl: api.origin,
+					profileId: attachment.identity.profileId,
+				})?.selection,
+			).toEqual({ mode: "all" });
 			registration = readRegistration(attachment.connection.registration);
 			expect(registration.nativeSocket).toBe(socketPath);
 			await until(() => existsSync(attachment.connection.registration), signal);

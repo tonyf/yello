@@ -1,3 +1,4 @@
+import { RangeNotSatisfiableError } from "@s2-dev/streamstore";
 import { getS2Basin } from "@server/infra/s2";
 import {
 	DirectionalLayout,
@@ -33,17 +34,31 @@ export async function readChatActivity(
 			const includeTies = !before || sameStream || prefix < before.key;
 			const timestamp = Date.parse(before?.at ?? to) + (includeTies ? 1 : 0);
 
-			const batch = await store.basin
-				.stream(direction.streamId)
-				.read(
-					{ start: { from: { timestamp }, clamp: true }, stop: { limits: { count: 1 }, waitSecs: 0 } },
-					{ signal },
-				);
+			const tail = positionNumber(direction.tail);
+			let position = tail;
 
-			const position = Math.min(
-				batch.records[0]?.seqNum ?? positionNumber(direction.tail),
-				positionNumber(direction.tail),
-			);
+			try {
+				const batch = await store.basin
+					.stream(direction.streamId)
+					.read(
+						{ start: { from: { timestamp }, clamp: true }, stop: { limits: { count: 1 }, waitSecs: 0 } },
+						{ signal },
+					);
+
+				position = Math.min(batch.records[0]?.seqNum ?? tail, tail);
+			} catch (error) {
+				// With wait=0, S2 returns 416 for empty/past-tail seeks even with clamp enabled.
+				// Only accept a tail confirming the timestamp boundary; retain our captured snapshot.
+				if (
+					!(
+						error instanceof RangeNotSatisfiableError &&
+						error.tail &&
+						error.tail.seq_num >= tail &&
+						(error.tail.seq_num === 0 || error.tail.timestamp < timestamp)
+					)
+				)
+					throw error;
+			}
 
 			direction.position = String(
 				sameStream && before

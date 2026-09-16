@@ -1,13 +1,13 @@
 import type { StartupRecord } from "@/lib/agent-storage";
 import { cliCommand } from "@/lib/current-cli";
-import { CODEX_HOOKS_WARNING } from "@/lib/delivery/codex-hooks";
+import { CODEX_DELIVERY_UNAVAILABLE } from "@/lib/delivery/codex-host";
 import { CliError } from "@/lib/json-output";
 import type { HookHost } from "./input";
 
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
 	failure?: StartupRecord["failure"];
-	transport?: "app-server" | "desktop-ipc" | "hooks" | "channel" | "pi-extension";
+	transport?: "app-server" | "desktop-ipc" | "channel" | "pi-extension";
 	handle?: string;
 	serverUrl?: string;
 	action?: string;
@@ -34,8 +34,6 @@ function sessionContext(result: StartupResult) {
 function startupWarning(result: StartupResult) {
 	if (result.state === "needs_action")
 		return `Yello: needs_action.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${result.action ? ` ${result.action}` : ""}`;
-
-	if (result.transport === "hooks") return CODEX_HOOKS_WARNING.message;
 
 	return undefined;
 }
@@ -78,17 +76,10 @@ function claudeHookOutput(result: StartupResult): SessionStartOutput {
 
 	const connection =
 		result.state === "ready"
-			? result.transport === "hooks"
-				? " Its Yello connection is ready."
-				: " Its native connection is ready."
+			? " Its native connection is ready."
 			: result.state === "pending"
 				? " Its registered native connector is initializing."
 				: "";
-
-	const warning =
-		result.transport === "hooks"
-			? ` Warning: ${CODEX_HOOKS_WARNING.message} Tell the user about this limitation once at session startup.`
-			: "";
 
 	const delivery = deliveryContext(result);
 	const stream = streamContext(result);
@@ -106,7 +97,7 @@ function claudeHookOutput(result: StartupResult): SessionStartOutput {
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${warning}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
 		},
 	};
 }
@@ -141,6 +132,7 @@ const ACTIONS = new Map<string, string>(
 		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
 		claude_channel_required:
 			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
+		codex_delivery_unavailable: CODEX_DELIVERY_UNAVAILABLE.message,
 		codex_daemon_required:
 			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override to discover an available transport, then resume this thread.",
 		native_connection_failed:

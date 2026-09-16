@@ -31,6 +31,7 @@ function page(id: string, nextCursor: string | null): ActivityData {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	vi.useRealTimers();
 });
 
 it("fetches successive cursors, refreshes only the head for live reads, and resets history on pull refresh", async () => {
@@ -120,4 +121,65 @@ it("retains the failed page cursor for retry", async () => {
 it("removes cached history when the newest authorization snapshot revokes its source", () => {
 	const head = { ...page("head", null), authorizedSources: [] };
 	expect(combineActivityPages(head, page("anchor", "cursor"), [page("older", null)])?.entries).toEqual([]);
+});
+
+it("recovers expired Live history through a fresh head, retrying head failures without replaying the bad cursor", async () => {
+	vi.useFakeTimers();
+	let headReads = 0;
+	let failRecovery = true;
+	const cursors: (string | null)[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: string | URL) => {
+			const url = new URL(String(input), "http://localhost");
+			expect(url.pathname).toBe("/api/activity/chats/history");
+			const cursor = url.searchParams.get("cursor");
+			cursors.push(cursor);
+
+			if (cursor === "first-cursor") return Response.json(page("old-page", "expired-cursor"));
+
+			if (cursor === "expired-cursor")
+				return Response.json({ code: "invalid_activity_cursor", error: "Expired" }, { status: 400 });
+
+			if (cursor === "fresh-cursor") return Response.json(page("fresh-history", null));
+			headReads++;
+
+			if (headReads === 1) return Response.json(page("original", "first-cursor"));
+
+			return failRecovery
+				? Response.json({ error: "Offline" }, { status: 503 })
+				: Response.json(page("fresh-head", "fresh-cursor"));
+		}),
+	);
+	const client = new QueryClient();
+
+	const hook = renderHook(() => useActivity("viewer", true), {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
+
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	act(() => hook.result.current.loadOlder());
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	expect(hook.result.current.data?.entries).toHaveLength(2);
+	act(() => hook.result.current.loadOlder());
+	await act(() => vi.advanceTimersByTimeAsync(2_000));
+	expect(hook.result.current.isError).toBe(true);
+	expect(hook.result.current.data?.entries).toHaveLength(2);
+	failRecovery = false;
+	await act(() => vi.advanceTimersByTimeAsync(15_000));
+	expect(hook.result.current.isError).toBe(false);
+	expect(hook.result.current.olderError).toBeNull();
+	expect(hook.result.current.data?.entries.map((entry) => entry.id)).toEqual(["fresh-head"]);
+	expect(hook.result.current.refreshVersion).toBe(1);
+	act(() => hook.result.current.loadOlder());
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	expect(hook.result.current.data?.entries.map((entry) => entry.id).sort()).toEqual(["fresh-head", "fresh-history"]);
+	expect(cursors.filter((cursor) => cursor === "expired-cursor")).toHaveLength(1);
+	const reads = cursors.length;
+	await act(() => vi.advanceTimersByTimeAsync(60_000));
+	expect(cursors).toHaveLength(reads);
+	hook.unmount();
+	client.clear();
 });

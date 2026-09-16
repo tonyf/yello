@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, parseApiResponse } from "@/lib/api-client";
 
 export async function loadActivity(cursor?: string, signal?: AbortSignal, chatsOnly = false) {
@@ -27,6 +27,9 @@ export function useActivity(viewerId: string | undefined, chatsOnly = false, ena
 	const [refreshVersion, setRefreshVersion] = useState(0);
 	const anchor = saved && saved.viewerId === viewerId ? saved.page : null;
 
+	const history = useActivityHistory(anchor, scope, viewerId, chatsOnly, enabled);
+	const invalidCursor = isInvalidCursor(history.error);
+
 	const head = useQuery({
 		...readOptions,
 		queryKey: [scope, viewerId, "head"],
@@ -34,11 +37,65 @@ export function useActivity(viewerId: string | undefined, chatsOnly = false, ena
 		enabled: !!viewerId && enabled,
 		staleTime: Infinity,
 		refetchOnWindowFocus: false,
-		...liveReadRecovery(chatsOnly),
+		...liveReadRecovery(chatsOnly && !invalidCursor),
 		refetchOnMount: false,
 	});
 
-	const history = useInfiniteQuery({
+	const refetchHead = head.refetch;
+
+	const restartHistory = useCallback(
+		async (isCurrent: () => boolean = () => true) => {
+			const result = await refetchHead();
+
+			if (!result.error && isCurrent()) {
+				setSaved(null);
+				qc.removeQueries({ queryKey: [scope, viewerId, "history"] });
+				setRefreshVersion((version) => version + 1);
+			}
+
+			return result;
+		},
+		[refetchHead, qc, scope, viewerId],
+	);
+
+	useLiveCursorRecovery(chatsOnly && enabled && !!viewerId && invalidCursor, restartHistory);
+
+	return {
+		...head,
+		data: combineActivityPages(head.data, anchor, history.data?.pages),
+		hasMore: anchor ? !history.data || history.hasNextPage : !!head.data?.nextCursor,
+		loadingMore: history.isFetching || (invalidCursor && head.isFetching),
+		olderError: anchor ? history.error : null,
+		refreshVersion,
+		loadOlder: () => {
+			if (!viewerId || history.isFetching || (invalidCursor && head.isFetching)) return;
+
+			if (invalidCursor) {
+				void restartHistory();
+
+				return;
+			}
+
+			if (anchor) {
+				if (!history.data || history.hasNextPage) void history.fetchNextPage();
+			} else if (head.data?.nextCursor) setSaved({ viewerId, page: head.data });
+		},
+		refresh: async () => {
+			const result = await restartHistory();
+
+			if (result.error) throw result.error;
+		},
+	};
+}
+
+function useActivityHistory(
+	anchor: ActivityData | null,
+	scope: string,
+	viewerId: string | undefined,
+	chatsOnly: boolean,
+	enabled: boolean,
+) {
+	return useInfiniteQuery({
 		...readOptions,
 		queryKey: [scope, viewerId, "history", anchor?.nextCursor],
 		initialPageParam: anchor?.nextCursor ?? undefined,
@@ -49,30 +106,34 @@ export function useActivity(viewerId: string | undefined, chatsOnly = false, ena
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 	});
+}
 
-	return {
-		...head,
-		data: combineActivityPages(head.data, anchor, history.data?.pages),
-		hasMore: anchor ? !history.data || history.hasNextPage : !!head.data?.nextCursor,
-		loadingMore: !!anchor && history.isFetching,
-		olderError: anchor ? history.error : null,
-		refreshVersion,
-		loadOlder: () => {
-			if (!viewerId || history.isFetching) return;
+function isInvalidCursor(error: Error | null) {
+	return error instanceof ApiError && error.code === "invalid_activity_cursor";
+}
 
-			if (anchor) {
-				if (!history.data || history.hasNextPage) void history.fetchNextPage();
-			} else if (head.data?.nextCursor) setSaved({ viewerId, page: head.data });
-		},
-		refresh: async () => {
-			const result = await head.refetch();
+function useLiveCursorRecovery(
+	enabled: boolean,
+	restartHistory: (isCurrent: () => boolean) => Promise<{ error: Error | null }>,
+) {
+	useEffect(() => {
+		if (!enabled) return;
+		let stopped = false;
+		let retry: ReturnType<typeof setTimeout> | undefined;
 
-			if (result.error) throw result.error;
-			setSaved(null);
-			qc.removeQueries({ queryKey: [scope, viewerId, "history"] });
-			setRefreshVersion((version) => version + 1);
-		},
-	};
+		const recover = async () => {
+			const result = await restartHistory(() => !stopped);
+
+			if (!stopped && result.error && retryLiveRead(result.error)) retry = setTimeout(recover, 15_000);
+		};
+
+		void recover();
+
+		return () => {
+			stopped = true;
+			clearTimeout(retry);
+		};
+	}, [enabled, restartHistory]);
 }
 
 export function combineActivityPages(

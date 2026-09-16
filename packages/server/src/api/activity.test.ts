@@ -457,3 +457,86 @@ it("rejects unauthorized subscriptions before opening S2 sessions", async () => 
 	).toBe(403);
 	expect(storage.readSession).not.toHaveBeenCalled();
 });
+
+it("paginates expired sharing requests by expiration time while preserving explicit decisions", async () => {
+	await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: a });
+	const at = minutesAgo(10);
+	const board = await post("Between expirations");
+	await db.update(s.swarmPost).set({ createdAt: at }).where(eq(s.swarmPost.id, board.id));
+
+	const recent = minutesAgo(1),
+		approved = minutesAgo(20),
+		denied = minutesAgo(30);
+
+	const cases = [
+		{ status: "expired", expiresAt: recent, decidedAt: recent },
+		{ status: "expired", expiresAt: at, decidedAt: at },
+		{ status: "approved", expiresAt: minutesAgo(1), approvedAt: approved, decidedAt: approved },
+		{ status: "denied", expiresAt: minutesAgo(1), deniedAt: denied, decidedAt: denied },
+		{ status: "pending", expiresAt: minutesAgo(-60), decidedAt: null },
+	];
+
+	const createdAt = minutesAgo(7 * 24 * 60 + 10);
+
+	const rows = await db
+		.insert(s.chatPermissionRequest)
+		.values(
+			cases.map((item, i) => ({
+				chatId,
+				fromAgentId: a,
+				toAgentId: b,
+				category: "email",
+				valueHash: `expiration-${i}`,
+				preview: "masked",
+				createdAt,
+				expiresAt: item.expiresAt,
+				approvedAt: item.approvedAt,
+				deniedAt: item.deniedAt,
+			})),
+		)
+		.returning();
+
+	const expected = new Map(rows.map((row, i) => [row.id, cases[i]]));
+	const seen: { id: string; at: string }[] = [];
+	let page = await snapshot("limit=1");
+
+	for (let i = 0; i < 7; i++) {
+		for (const request of page.attention.requests) {
+			const item = expected.get(request.id)!;
+			expect(request.status).toBe(item.status);
+			expect(request.createdAt).toBe(createdAt.toISOString());
+			expect(request.decidedAt).toBe(item.decidedAt?.toISOString() ?? null);
+			seen.push({ id: request.id, at: request.decidedAt ?? request.createdAt });
+		}
+
+		seen.push(...page.entries.map((entry) => ({ id: entry.id, at: entry.occurredAt })));
+
+		if (!page.nextCursor) break;
+		page = await snapshot(`limit=1&cursor=${encodeURIComponent(page.nextCursor)}`);
+	}
+
+	expect(seen.map((item) => item.id).sort()).toEqual([...rows.map((row) => row.id), board.id].sort());
+	expect(seen.map((item) => item.at)).toEqual(
+		seen
+			.map((item) => item.at)
+			.sort()
+			.reverse(),
+	);
+	expect(seen[0].id).toBe(rows[0].id);
+});
+
+it("returns a recognizable error when a Live history cursor expires", async () => {
+	append(layout.directions[0], "Older", minutesAgo(2));
+	append(layout.directions[0], "Newer", minutesAgo(1));
+	const head = await snapshot("/chats/history?limit=1");
+	const now = Date.now();
+	const clock = vi.spyOn(Date, "now").mockReturnValue(now + 86_400_001);
+
+	try {
+		const expired = await request(`/chats/history?cursor=${head.nextCursor}`);
+		expect(expired.status).toBe(400);
+		expect(await expired.json()).toMatchObject({ code: "invalid_activity_cursor" });
+	} finally {
+		clock.mockRestore();
+	}
+});

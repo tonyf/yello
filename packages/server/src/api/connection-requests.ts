@@ -1,6 +1,7 @@
 import { db } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
+import { decodeActivityCursor, encodeActivityCursor, type ActivityPosition } from "@server/features/activity/cursor";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { rateLimit } from "@server/infra/rate-limit";
@@ -22,6 +23,31 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { z } from "zod";
+
+function activityAt(row: typeof schema.connectionRequest) {
+	return sql`date_trunc('milliseconds', coalesce(${row.acceptedAt}, ${row.rejectedAt}, ${row.sendDeniedAt}, ${row.sendApprovedAt}, ${row.createdAt}))`;
+}
+
+function requestListWhere(
+	userId: string,
+	{ direction, scope, status }: Pick<z.infer<typeof ConnectionRequestListQuery>, "direction" | "scope" | "status">,
+	before: ActivityPosition | undefined,
+) {
+	const activeStatuses: ("pending" | "pending_send_approval")[] =
+		direction === "incoming" ? ["pending"] : ["pending_send_approval", "pending"];
+
+	const statusFilter = status ? { eq: status } : scope === "active" ? { in: activeStatuses } : undefined;
+
+	const where: NonNullable<Parameters<typeof db.query.connectionRequest.findMany>[0]>["where"] =
+		direction === "incoming" ? { toUserId: { eq: userId } } : { fromUserId: { eq: userId } };
+
+	if (statusFilter) where.status = statusFilter;
+
+	if (before)
+		where.RAW = (row) => sql`(${activityAt(row)}, ${row.id}::text) < (${before.at}::timestamp, ${before.key})`;
+
+	return where;
+}
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -46,17 +72,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", ConnectionRequestListQuery),
 		async (c) => {
 			const user = c.get("user");
-			const { direction, page, pageSize, scope, status, order } = c.req.valid("query");
-
-			const activeStatuses: ("pending" | "pending_send_approval")[] =
-				direction === "incoming" ? ["pending"] : ["pending_send_approval", "pending"];
-
-			const statusFilter = status ? { eq: status } : scope === "active" ? { in: activeStatuses } : undefined;
-
-			const where: NonNullable<Parameters<typeof db.query.connectionRequest.findMany>[0]>["where"] =
-				direction === "incoming" ? { toUserId: { eq: user.id } } : { fromUserId: { eq: user.id } };
-
-			if (statusFilter) where.status = statusFilter;
+			const { direction, page, pageSize, scope, status, order, cursor } = c.req.valid("query");
+			const cursorScope = `connection-requests:${direction}:${scope}:${status ?? "all"}`;
+			const before = cursor ? decodeActivityCursor(cursor, user.id, cursorScope) : undefined;
+			const where = requestListWhere(user.id, { direction, scope, status }, before);
 
 			const rows = await db.query.connectionRequest.findMany({
 				with: {
@@ -88,16 +107,39 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				// Match the generated status precedence, including when a proposal is released for sending.
 				orderBy:
 					order === "activity"
-						? (row) => [
-								desc(
-									sql`coalesce(${row.acceptedAt}, ${row.rejectedAt}, ${row.sendDeniedAt}, ${row.sendApprovedAt}, ${row.createdAt})`,
-								),
-								desc(row.id),
-							]
+						? (row) => [desc(activityAt(row)), desc(row.id)]
 						: { createdAt: "desc", id: "desc" },
-				offset: (page - 1) * pageSize,
+				offset: order === "created" ? (page - 1) * pageSize : undefined,
 				limit: pageSize + 1,
 			});
+
+			const last = rows[pageSize - 1];
+
+			const nextCursor =
+				order === "activity" && rows.length > pageSize && last
+					? encodeActivityCursor(
+							user.id,
+							{
+								at: (
+									last.acceptedAt ??
+									last.rejectedAt ??
+									last.sendDeniedAt ??
+									last.sendApprovedAt ??
+									last.createdAt
+								).toISOString(),
+								key: last.id,
+							},
+							cursorScope,
+						)
+					: null;
+
+			const pagination: z.infer<typeof ConnectionRequestListResponse>["pagination"] = {
+				page,
+				pageSize,
+				hasMore: rows.length > pageSize,
+			};
+
+			if (order === "activity") pagination.nextCursor = nextCursor;
 
 			return c.json({
 				data: rows.slice(0, pageSize).map((row) => {
@@ -109,11 +151,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 					return { ...incomingRequest, direction };
 				}),
-				pagination: {
-					page,
-					pageSize,
-					hasMore: rows.length > pageSize,
-				},
+				pagination,
 			});
 		},
 	)

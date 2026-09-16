@@ -16,27 +16,27 @@ export type ActivityPosition = z.infer<typeof Position>;
 
 const developmentKey = randomBytes(32);
 
-function sign(payload: string) {
+function sign(payload: string, scope: string) {
 	return createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? developmentKey)
-		.update(`yello:activity:v1:${payload}`)
+		.update(`yello:${scope}:v1:${payload}`)
 		.digest();
 }
 
-export function encodeActivityCursor(userId: string, before: ActivityPosition) {
+export function encodeActivityCursor(userId: string, before: ActivityPosition, scope = "activity") {
 	const payload = Buffer.from(JSON.stringify({ v: 1, userId, before, expiresAt: Date.now() + 86_400_000 })).toString(
 		"base64url",
 	);
 
-	return `${payload}.${sign(payload).toString("base64url")}`;
+	return `${payload}.${sign(payload, scope).toString("base64url")}`;
 }
 
-export function decodeActivityCursor(value: string, userId: string): ActivityPosition {
+export function decodeActivityCursor(value: string, userId: string, scope = "activity"): ActivityPosition {
 	try {
 		const [payload, signature, extra] = value.split(".");
 
 		if (!payload || !signature || extra || value.length > 4096) throw new Error("invalid_cursor");
 		const actual = Buffer.from(signature, "base64url");
-		const expected = sign(payload);
+		const expected = sign(payload, scope);
 
 		if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error("invalid_cursor");
 		const cursor = Cursor.parse(JSON.parse(Buffer.from(payload, "base64url").toString()));
@@ -45,7 +45,12 @@ export function decodeActivityCursor(value: string, userId: string): ActivityPos
 
 		return cursor.before;
 	} catch {
-		throw new HTTPException(400, { message: "Invalid activity cursor. Refresh Activity to start again." });
+		throw new HTTPException(400, {
+			res: Response.json(
+				{ code: "invalid_activity_cursor", error: "Invalid activity cursor. Refresh Activity to start again." },
+				{ status: 400 },
+			),
+		});
 	}
 }
 

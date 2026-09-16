@@ -392,3 +392,47 @@ it("shows a clean Live connection error inside the table without pull-to-refresh
 	expect(within(table).queryByRole("button")).not.toBeInTheDocument();
 	expect(screen.queryByText("Activity is unavailable")).not.toBeInTheDocument();
 });
+
+it("pauses automatic history reads when another message page adds no grouped cards", async () => {
+	const user = userEvent.setup();
+	const loadMore = vi.fn();
+	const snapshot = { ...data, entries: [data.entries[1]], attention: { requests: [], hasMore: false } };
+	const view = renderView({ data: snapshot, hasMore: true, onLoadMore: loadMore });
+
+	const feedObservers = () =>
+		intersections.filter(
+			(entry) => entry.node.closest("section")?.getAttribute("aria-label") === "Scrollable activity feed",
+		);
+
+	const intersect = () => {
+		const observed = feedObservers().at(-1)!;
+		act(() =>
+			observed.callback(
+				[{ isIntersecting: true, target: observed.node } as IntersectionObserverEntry],
+				{} as IntersectionObserver,
+			),
+		);
+	};
+
+	intersect();
+	expect(loadMore).toHaveBeenCalledTimes(1);
+	view.rerender(<ActivityView {...view.props} loadingMore />);
+	const older = { ...snapshot.entries[0], id: "older", occurredAt: "2026-09-01T00:00:00.000Z" };
+	const more = { ...snapshot, entries: [...snapshot.entries, older] };
+	const observerCount = feedObservers().length;
+	view.rerender(<ActivityView {...view.props} data={more} onLoadMore={() => loadMore()} />);
+	expect(within(feed()).getAllByRole("listitem")).toHaveLength(1);
+	expect(feedObservers()).toHaveLength(observerCount);
+	expect(loadMore).toHaveBeenCalledTimes(1);
+	await user.click(screen.getByRole("button", { name: "Load older activity" }));
+	expect(loadMore).toHaveBeenCalledTimes(2);
+	view.rerender(<ActivityView {...view.props} data={more} loadingMore />);
+	const otherChat = { ...older, id: "other", source: { ...older.source, id: "other-chat" } };
+	view.rerender(<ActivityView {...view.props} data={{ ...more, entries: [...more.entries, otherChat] }} />);
+	intersect();
+	expect(loadMore).toHaveBeenCalledTimes(3);
+	expect(within(feed()).getAllByRole("listitem")).toHaveLength(2);
+	view.rerender(<ActivityView {...view.props} refreshVersion={1} />);
+	intersect();
+	expect(loadMore).toHaveBeenCalledTimes(4);
+});

@@ -7,18 +7,19 @@ import { queryKeys } from "./queries";
 function useRequestPages(direction: "incoming" | "outgoing", viewerId: string | undefined) {
 	return useInfiniteQuery({
 		// Keep relationship invalidation, but never share an InfiniteData cache with the flat request hook.
-		queryKey: [...queryKeys.connectionRequests.list(direction, viewerId, "all"), "pages", "activity"],
+		queryKey: [...queryKeys.connectionRequests.list(direction, viewerId, "all"), "pages", "activity", "cursor"],
 		queryFn: ({ pageParam, signal }) =>
 			parseApiResponse(
 				api.connections.requests.$get(
 					{
-						query: { direction, scope: "all", order: "activity", page: String(pageParam), pageSize: "50" },
+						query: { direction, scope: "all", order: "activity", cursor: pageParam, pageSize: "50" },
 					},
 					{ init: { signal } },
 				),
 			),
-		initialPageParam: 1,
-		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
+		// SAFETY: The first page has no cursor; subsequent pages use the API's opaque string.
+		initialPageParam: undefined as string | undefined,
+		getNextPageParam: (page) => page.pagination.nextCursor ?? undefined,
 		enabled: !!viewerId,
 		staleTime: Infinity,
 		refetchOnWindowFocus: false,

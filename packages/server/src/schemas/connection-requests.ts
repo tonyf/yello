@@ -48,13 +48,18 @@ const ProposedByAgent = z.object({
  * List
  */
 
-export const ConnectionRequestListQuery = z.object({
-	direction: z.enum(["incoming", "outgoing"]).default("incoming"),
-	status: ConnectionRequestStatus.optional(),
-	scope: z.enum(["active", "all"]).default("all"),
-	order: z.enum(["created", "activity"]).default("created"),
-	...PaginationQueryFields,
-});
+export const ConnectionRequestListQuery = z
+	.object({
+		direction: z.enum(["incoming", "outgoing"]).default("incoming"),
+		status: ConnectionRequestStatus.optional(),
+		scope: z.enum(["active", "all"]).default("all"),
+		order: z.enum(["created", "activity"]).default("created"),
+		cursor: z.string().max(4096).optional(),
+		...PaginationQueryFields,
+	})
+	.refine(({ order, cursor, page }) => (order === "activity" ? page === 1 : !cursor), {
+		message: "Activity order uses cursors; created order uses page numbers.",
+	});
 
 const ConnectionRequestRow = z.object({
 	id: z.uuid(),
@@ -86,7 +91,7 @@ const OutgoingConnectionRequestRow = ConnectionRequestRow.extend({
 
 export const ConnectionRequestListResponse = z.object({
 	data: z.array(z.discriminatedUnion("direction", [IncomingConnectionRequestRow, OutgoingConnectionRequestRow])),
-	pagination: PageInfo,
+	pagination: PageInfo.extend({ nextCursor: z.string().nullable().optional() }),
 });
 
 /*

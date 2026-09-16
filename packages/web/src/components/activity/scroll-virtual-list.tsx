@@ -49,7 +49,14 @@ export function ScrollVirtualList<T extends { id: string }>({
 	const localScrollElement = useRef<HTMLElement>(null);
 	const scrollElement = scrollRef ?? localScrollElement;
 	const sentinel = useRef<HTMLDivElement>(null);
-	useLoadOlder(scrollElement, sentinel, items.length, { hasMore, loadingMore, olderError, onLoadMore });
+
+	const automaticLoadingPaused = useLoadOlder(scrollElement, sentinel, items.length, scrollResetKey, {
+		hasMore,
+		loadingMore,
+		olderError,
+		onLoadMore,
+	});
+
 	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const focusedIndex = items.findIndex((item) => item.id === focusedId);
 	const getItemKey = useCallback((index: number) => items[index].id, [items]);
@@ -142,6 +149,7 @@ export function ScrollVirtualList<T extends { id: string }>({
 					})}
 				</ul>
 				<ActivityFooter
+					automaticLoadingPaused={automaticLoadingPaused}
 					sentinel={sentinel}
 					hasMore={hasMore}
 					loadingMore={loadingMore}
@@ -157,16 +165,25 @@ function useLoadOlder(
 	scrollElement: RefObject<HTMLElement | null>,
 	sentinel: RefObject<HTMLDivElement | null>,
 	count: number,
+	resetKey: string,
 	{ hasMore, loadingMore, olderError, onLoadMore }: ActivityListActions,
 ) {
+	const [attempt, setAttempt] = useState<{ count: number; resetKey: string } | null>(null);
+	// A page must add visible rows before the sentinel can request another automatically.
+	const paused = attempt?.count === count && attempt.resetKey === resetKey;
 	useEffect(() => {
 		const node = sentinel.current;
 
-		if (!node || !hasMore || loadingMore || olderError || !onLoadMore) return;
+		if (!node || !hasMore || loadingMore || olderError || !onLoadMore || paused) return;
+		let requested = false;
 
 		const observer = new IntersectionObserver(
 			([entry]) => {
-				if (entry.isIntersecting && !node.closest("[inert]")) onLoadMore();
+				if (entry.isIntersecting && !node.closest("[inert]") && !requested) {
+					requested = true;
+					setAttempt({ count, resetKey });
+					onLoadMore();
+				}
 			},
 			{ root: scrollElement.current, rootMargin: "200px" },
 		);
@@ -174,7 +191,9 @@ function useLoadOlder(
 		observer.observe(node);
 
 		return () => observer.disconnect();
-	}, [count, hasMore, loadingMore, olderError, onLoadMore, scrollElement, sentinel]);
+	}, [count, resetKey, paused, hasMore, loadingMore, olderError, onLoadMore, scrollElement, sentinel]);
+
+	return paused;
 }
 
 function ActivityFooter({
@@ -183,7 +202,8 @@ function ActivityFooter({
 	loadingMore,
 	olderError,
 	onLoadMore,
-}: ActivityListActions & { sentinel: RefObject<HTMLDivElement | null> }) {
+	automaticLoadingPaused,
+}: ActivityListActions & { sentinel: RefObject<HTMLDivElement | null>; automaticLoadingPaused: boolean }) {
 	if (olderError)
 		return (
 			<div className="p-3 text-center">
@@ -201,7 +221,13 @@ function ActivityFooter({
 			aria-label="Loading older activity"
 			className="flex h-12 items-center justify-center text-xs text-muted-foreground"
 		>
-			{loadingMore ? "Loading older activity…" : null}
+			{loadingMore ? (
+				"Loading older activity…"
+			) : automaticLoadingPaused ? (
+				<Button variant="outline" onClick={onLoadMore}>
+					Load older activity
+				</Button>
+			) : null}
 		</div>
 	);
 }

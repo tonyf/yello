@@ -50,7 +50,9 @@ export function connectionCards(connections: Connection[], requests: ConnectionR
 	for (const request of requests) {
 		const peer = requestPeer(request);
 
-		if (request.status === "accepted" || connected.has(peer.id)) continue;
+		const resolved = request.status === "rejected" || request.status === "send_denied";
+
+		if (request.status === "accepted" || (connected.has(peer.id) && !resolved)) continue;
 		cards.push({
 			id: request.id,
 			direction: request.direction,

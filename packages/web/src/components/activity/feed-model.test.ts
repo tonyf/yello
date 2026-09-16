@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { Connection, ConnectionRequest } from "@/lib/api-types";
 import { extendFeedOrder } from "./feed-model";
 import { feedCards } from "./feed-model";
 import { connectionCards } from "./friend-request";
@@ -60,3 +61,22 @@ it.each(["rejected", "send_denied", "pending"] as const)(
 		expect(feedCards([], [], friends)[0].at).toBe(at);
 	},
 );
+
+it("retains declined and unsent history after a later direct connection", () => {
+	const person = { id: "peer", name: "Peer", username: "peer", image: null };
+	const connection = { connectionId: "connection", createdAt: "2026-09-15T00:00:00.000Z", peer: person } as Connection;
+	const statuses = ["rejected", "send_denied", "accepted", "pending", "pending_send_approval"] as const;
+
+	const requests = statuses.map((status) => ({
+		id: status,
+		direction: "incoming",
+		fromUser: person,
+		toUser: person,
+		status,
+		createdAt: "2024-01-01T00:00:00.000Z",
+		reason: null,
+	})) as ConnectionRequest[];
+
+	const cards = connectionCards([connection], requests);
+	expect(cards.map((card) => card.id)).toEqual(["person-peer", "rejected", "send_denied"]);
+});

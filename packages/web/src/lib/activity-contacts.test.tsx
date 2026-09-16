@@ -14,8 +14,11 @@ function setup() {
 		"fetch",
 		vi.fn(async (input: string | URL) => {
 			const url = new URL(String(input), "http://localhost");
-			const page = Number(url.searchParams.get("page"));
 			const direction = url.searchParams.get("direction");
+			const cursor = url.searchParams.get("cursor");
+			const page = direction ? Number(cursor?.split(":")[1] ?? 1) : Number(url.searchParams.get("page"));
+
+			if (direction) expect(url.searchParams.has("page")).toBe(false);
 
 			if (direction) expect(url.searchParams.get("order")).toBe("activity");
 			else expect(url.searchParams.get("scope")).toBe("direct");
@@ -41,7 +44,12 @@ function setup() {
 
 			return Response.json({
 				data,
-				pagination: { page, pageSize: direction ? 50 : 24, hasMore: !!direction && page < 3 },
+				pagination: {
+					page,
+					pageSize: direction ? 50 : 24,
+					hasMore: !!direction && page < 3,
+					nextCursor: direction && page < 3 ? `${direction}:${page + 1}` : null,
+				},
 			});
 		}),
 	);

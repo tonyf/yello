@@ -89,7 +89,9 @@ async function readBoardActivity(
 
 /** Only the sender's owner can review a request; retain resolved outcomes in the feed. */
 async function sharingRequests(userId: string, to: string, before: ActivityPosition | undefined, limit: number) {
-	const at = sql`date_trunc('milliseconds', coalesce(${s.chatPermissionRequest.approvedAt}, ${s.chatPermissionRequest.deniedAt}, ${s.chatPermissionRequest.createdAt}))`;
+	const observedAt = new Date(to);
+	const expiredAt = sql`case when ${s.chatPermissionRequest.expiresAt} <= ${to}::timestamp then ${s.chatPermissionRequest.expiresAt} end`;
+	const at = sql`date_trunc('milliseconds', coalesce(${s.chatPermissionRequest.approvedAt}, ${s.chatPermissionRequest.deniedAt}, ${expiredAt}, ${s.chatPermissionRequest.createdAt}))`;
 	const key = sql`'request:' || ${s.chatPermissionRequest.id}::text`;
 
 	const requests = await db
@@ -166,6 +168,7 @@ async function sharingRequests(userId: string, to: string, before: ActivityPosit
 				recipient = identities.get(r.toAgentId);
 
 			if (!sender || !recipient) return [];
+			const expiredAt = r.expiresAt && r.expiresAt <= observedAt ? r.expiresAt : null;
 
 			return [
 				{
@@ -182,11 +185,11 @@ async function sharingRequests(userId: string, to: string, before: ActivityPosit
 						? ("approved" as const)
 						: r.deniedAt
 							? ("denied" as const)
-							: r.expiresAt && r.expiresAt <= new Date()
+							: expiredAt
 								? ("expired" as const)
 								: ("pending" as const),
 					grantId: r.status === "approved" ? (grantIds.get(r.id) ?? null) : null,
-					decidedAt: (r.approvedAt ?? r.deniedAt)?.toISOString() ?? null,
+					decidedAt: (r.approvedAt ?? r.deniedAt ?? expiredAt)?.toISOString() ?? null,
 				},
 			];
 		}),

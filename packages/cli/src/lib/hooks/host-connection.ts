@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { CodexAdapter, CodexThreadNotListed } from "@/lib/delivery/codex";
 import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
-import { codexEndpointArgs, type CodexEndpoint } from "@/lib/delivery/codex-host";
+import { CODEX_DELIVERY_UNAVAILABLE, codexEndpointArgs, type CodexEndpoint } from "@/lib/delivery/codex-host";
 import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { childEnvironment } from "@/lib/paths";
@@ -21,7 +21,13 @@ import {
 	piRegistrationPath,
 	writeClaudeHostRecord,
 } from "./native-paths";
-import { type NativeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
+import {
+	type NativeRegistration,
+	closeRegistration,
+	readRegistration,
+	registrationRequest,
+	verifyRegistration,
+} from "./registration";
 import { socketIsUnavailable } from "./registration-file";
 
 export type HostConnection = { path: string; registration: NativeRegistration; owned: boolean };
@@ -146,8 +152,8 @@ function rotatedRegistration(path: string, registration: NativeRegistration, err
 /**
  * Codex hooks run inside the app server hosting the thread. When the default control socket
  * reaches that server, delivery pushes through it. Otherwise, try Desktop's existing owner,
- * then let the plugin's turn hooks collect input when no native route is available.
- * An explicit socket is never replaced by hooks.
+ * then report unavailable delivery when no native route is available.
+ * An explicit socket is never replaced by another route.
  */
 async function codexConnection(
 	context: SessionContext,
@@ -159,7 +165,7 @@ async function codexConnection(
 	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
 
 	if (existsSync(path)) {
-		const existing = await savedConnection(path, context, serverUrl, explicitSocket);
+		const existing = await savedConnection(path, context, serverUrl, explicitSocket, signal);
 
 		if (existing) return existing;
 	}
@@ -171,6 +177,7 @@ async function codexConnection(
 			state &&
 			state.contextKey === context.key &&
 			state.serverUrl === serverUrl &&
+			(state.nativeSocket || state.desktopSocket) &&
 			(explicitSocket === undefined || state.nativeSocket === explicitSocket) &&
 			supervisorIsLive(state)
 		);
@@ -222,7 +229,7 @@ async function codexConnection(
 	}
 }
 
-/** Explicit app-server sockets stay pinned. Automatic discovery tries each actual task owner before hooks. */
+/** Explicit app-server sockets stay pinned. Automatic discovery requires an actual task owner. */
 export async function codexTransportEndpoint(
 	threadId: string,
 	explicitSocket: string | undefined,
@@ -241,7 +248,8 @@ export async function codexTransportEndpoint(
 	signal.throwIfAborted();
 	const desktopSocket = codexDesktopSocket();
 
-	if (!existsSync(desktopSocket)) return {};
+	if (!existsSync(desktopSocket))
+		throw new CliError(CODEX_DELIVERY_UNAVAILABLE.message, CODEX_DELIVERY_UNAVAILABLE.code);
 	const desktop = CodexDesktopAdapter.forSocket(threadId, desktopSocket);
 
 	try {
@@ -251,7 +259,7 @@ export async function codexTransportEndpoint(
 	} catch {
 		signal.throwIfAborted();
 
-		return {};
+		throw new CliError(CODEX_DELIVERY_UNAVAILABLE.message, CODEX_DELIVERY_UNAVAILABLE.code);
 	} finally {
 		await desktop.close();
 	}
@@ -292,6 +300,7 @@ async function savedConnection(
 	context: SessionContext,
 	serverUrl: string,
 	explicitSocket: string | undefined,
+	signal: AbortSignal,
 ) {
 	let registration: NativeRegistration | undefined;
 
@@ -300,7 +309,9 @@ async function savedConnection(
 
 		if (
 			registration.via !== "codex" ||
-			(explicitSocket !== undefined && registration.nativeSocket !== explicitSocket)
+			(explicitSocket !== undefined &&
+				(registration.nativeSocket || registration.desktopSocket) &&
+				registration.nativeSocket !== explicitSocket)
 		)
 			throw new CliError("The native registration does not match the configured host.", "native_binding_mismatch");
 
@@ -310,6 +321,13 @@ async function savedConnection(
 			if (!(error instanceof CliError) || error.code !== "native_binding_rejected") throw error;
 			registration = rotatedRegistration(path, registration, error);
 			await verifyRegistration(registration, context.key, serverUrl);
+		}
+
+		// Retire an older CLI's hook connector before rediscovering a native route.
+		if (!registration.nativeSocket && !registration.desktopSocket) {
+			await retireLegacyConnection(path, registration, signal);
+
+			return undefined;
 		}
 
 		return { path, registration, owned: false };
@@ -322,4 +340,16 @@ async function savedConnection(
 
 		return undefined;
 	}
+}
+
+async function retireLegacyConnection(path: string, registration: NativeRegistration, signal: AbortSignal) {
+	const supervisor = readSupervisor(path);
+
+	const ownsSupervisor =
+		supervisor?.contextKey === registration.contextKey && supervisor?.serverUrl === registration.serverUrl;
+
+	await closeRegistration(registration);
+
+	while (!(await socketIsUnavailable(registration.socket)) || (ownsSupervisor && supervisorIsLive(supervisor)))
+		await requestDelay(25, signal);
 }

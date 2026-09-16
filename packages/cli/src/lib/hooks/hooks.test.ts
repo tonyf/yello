@@ -624,50 +624,17 @@ test("only an app server hosting the loaded thread selects the socket transport"
 	expect(native.requests.some(({ method }) => method === "turn/start")).toBe(false);
 });
 
-test("a Codex connector without a socket registers the hook transport and drains nothing while unbound", async () => {
+test("a Codex connector without a native endpoint refuses to register", async () => {
 	const directory = fixture();
 	environment({ YELLO_CONFIG_DIR: directory });
-	const storage = new FileAgentStorage();
-	const record = await selected(storage, startup("codex:hooked"));
-	const path = codexRegistrationPath("hooked");
-
-	const running = runConnector({
-		via: "codex",
-		contextKey: record.contextKey,
-		serverUrl: record.serverUrl,
-		registration: path,
-	});
-
-	const registration = await waitFile(path);
-	cleanup.push(async () => {
-		if (existsSync(path)) await closeRegistration(readRegistration(path)).catch(() => {});
-		await running;
-	});
-	expect(registration.nativeSocket).toBeUndefined();
-	expect((await verifyRegistration(registration, record.contextKey, record.serverUrl)).state).toBe("unbound");
-
-	const drain = async () =>
-		fetch("http://localhost/drain", {
-			unix: registration.socket,
-			method: "POST",
-			headers: { authorization: `Bearer ${registration.token}`, "content-type": "application/json" },
-			body: JSON.stringify({
-				generation: registration.generation,
-				contextKey: record.contextKey,
-				serverUrl: record.serverUrl,
-			}),
-		});
-
-	const unbound = await drain();
-	expect(unbound.status).toBe(200);
-	expect(await unbound.json()).toMatchObject({ presentations: [], transport: "hooks", state: "pending" });
-	const attachment = attach(storage, record, path, registration.generation);
-	// Hook delivery is ready as soon as the thread is bound; no host connection is awaited.
-	expect((await registrationRequest(registration, "bind", record.contextKey, attachment)).state).toBe("ready");
-	const status = await verifyRegistration(registration, record.contextKey, record.serverUrl);
-	expect(status.state).toBe("ready");
-	expect(await (await drain()).json()).toMatchObject({ presentations: [], transport: "hooks" });
-	await closeRegistration(registration).catch(() => {});
-	await running;
+	const path = codexRegistrationPath("unavailable");
+	await expect(
+		runConnector({
+			via: "codex",
+			contextKey: "codex:unavailable",
+			serverUrl: "https://test.example",
+			registration: path,
+		}),
+	).rejects.toMatchObject({ code: "codex_delivery_unavailable" });
 	expect(existsSync(path)).toBe(false);
 });

@@ -1,13 +1,16 @@
+import { existsSync } from "node:fs";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { readSupervisor, supervisorIsLive } from "@/lib/hooks/codex-supervisor-state";
 import { readRegistration } from "@/lib/hooks/registration";
+import { inspectStartupStatus } from "@/lib/hooks/startup-status";
 import { resolveAgentTarget } from "@/lib/identity";
 import { CliError } from "@/lib/json-output";
 import { getServerUrl } from "@/lib/runtime";
 import type { AgentRuntime } from "@/lib/runtime";
 import { assignedAgent, unassignedSessionError } from "@/lib/session-auth";
 import { resolveSessionContext, standaloneSession } from "@/lib/session-context";
+import { CODEX_DELIVERY_UNAVAILABLE, requireCodexEndpoint } from "./codex-host";
 import { deliveryIdentity } from "./identity";
 
 type LocalRuntime = Pick<AgentRuntime, "serverUrl" | "authAgentId" | "assertCurrent"> & {
@@ -33,7 +36,18 @@ export async function nativeDeliveryStatus(payload: { chat?: string; offset: num
 		assertCurrent: () => storage.assertSelectionCurrent(target, serverUrl, binding, context),
 	};
 
-	const data = await localDeliveryRequest("status", payload, runtime);
+	const data = await localDeliveryRequest("status", payload, runtime).catch((error) => {
+		if (!(error instanceof CliError) || !["codex_delivery_unavailable", "codex_daemon_required"].includes(error.code))
+			throw error;
+
+		return {
+			state: "needs_action",
+			connection: "disconnected",
+			code: error.code,
+			warnings: [{ code: error.code, message: error.message }],
+		};
+	});
+
 	runtime.assertCurrent();
 
 	return { data, meta: { serverUrl, agentId: runtime.agent.id, handle: runtime.agent.handle } };
@@ -123,6 +137,21 @@ function nativeBinding(runtime?: LocalRuntime) {
 	)
 		throw new CliError("Use this native session's selected identity for delivery.", "native_binding_mismatch");
 
+	// A successful explicit attachment can supersede an earlier startup failure.
+	const failure =
+		!attachment || !existsSync(attachment.connection.registration)
+			? inspectStartupStatus(storage, context.key)?.failure
+			: undefined;
+
+	if (context.harness === "codex" && failure?.code === CODEX_DELIVERY_UNAVAILABLE.code)
+		throw new CliError(CODEX_DELIVERY_UNAVAILABLE.message, failure.code);
+
+	if (context.harness === "codex" && failure?.code === "codex_daemon_required")
+		throw new CliError(
+			"Yello incoming delivery is unavailable: the configured Codex App Server socket is unreachable. Start that server, then initialize Yello again.",
+			failure.code,
+		);
+
 	if (!attachment)
 		throw new CliError("Resume this native session to attach its selected identity.", "native_attachment_required");
 
@@ -145,6 +174,7 @@ function supervisorHealth(runtime?: LocalRuntime) {
 
 	if (!supervisor || supervisor.contextKey !== context.key || supervisor.serverUrl !== attachment.serverUrl)
 		return undefined;
+	requireCodexEndpoint(supervisor);
 	const live = supervisorIsLive(supervisor);
 
 	if (live && supervisor.state === "running") return undefined;
@@ -169,6 +199,8 @@ function nativeEndpoint(action: string, runtime?: LocalRuntime) {
 		registration.generation !== attachment.connection.generation
 	)
 		throw new CliError("Native registration changed. Resume this session.", "native_binding_mismatch");
+
+	if (context.harness === "codex") requireCodexEndpoint(registration);
 	const socket = registration.socket;
 	const token = registration.token;
 	const path = `delivery/${action}`;

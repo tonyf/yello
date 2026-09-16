@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { generateKeypair } from "@auth/agent";
@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { fakeCodexServer } from "@/lib/delivery/fixtures/fake-codex-server";
 import type { NativeAttachment } from "./attachment";
+import { supervisorIsLive, writeSupervisor } from "./codex-supervisor-state";
 import { runConnector } from "./connector";
 import { appServerHostsThread, connectionFor } from "./host-connection";
 import { inspectStartup } from "./identity";
@@ -637,4 +638,71 @@ test("a Codex connector without a native endpoint refuses to register", async ()
 		}),
 	).rejects.toMatchObject({ code: "codex_delivery_unavailable" });
 	expect(existsSync(path)).toBe(false);
+});
+
+test("legacy retirement waits for the supervisor when shutdown drops the control response", async () => {
+	const directory = fixture();
+	environment({ YELLO_CONFIG_DIR: directory, CODEX_HOME: join(directory, "codex") });
+	const path = codexRegistrationPath("legacy");
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+
+	const supervisorProcess = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text(); await Bun.sleep(300);"], {
+		stdin: "pipe",
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+
+	cleanup.push(async () => {
+		supervisorProcess.kill();
+		await supervisorProcess.exited;
+	});
+
+	const supervisor = {
+		version: 1 as const,
+		pid: supervisorProcess.pid,
+		contextKey: "codex:legacy",
+		serverUrl: "https://test.example",
+		state: "running" as const,
+		attempt: 0,
+	};
+
+	writeSupervisor(path, supervisor);
+
+	const registration = {
+		version: 2 as const,
+		via: "codex" as const,
+		contextKey: supervisor.contextKey,
+		serverUrl: supervisor.serverUrl,
+		generation: crypto.randomUUID(),
+		token: crypto.randomUUID(),
+		socket: join(directory, "control.sock"),
+	};
+
+	writeFileSync(path, JSON.stringify(registration), { mode: 0o600 });
+
+	const server = Bun.serve({
+		unix: registration.socket,
+		fetch(request) {
+			if (new URL(request.url).pathname === "/close") {
+				server.stop(true);
+				supervisorProcess.stdin.end();
+			}
+
+			return Response.json({ ...registration, state: "ready" });
+		},
+	});
+
+	cleanup.push(() => {
+		server.stop(true);
+	});
+	await expect(
+		connectionFor(
+			{ harness: "codex", key: supervisor.contextKey, sessionId: "legacy" },
+			"codex",
+			supervisor.serverUrl,
+			undefined,
+			AbortSignal.timeout(5000),
+		),
+	).rejects.toMatchObject({ code: "codex_delivery_unavailable" });
+	expect(supervisorIsLive(supervisor)).toBe(false);
 });

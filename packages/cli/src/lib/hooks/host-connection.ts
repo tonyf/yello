@@ -332,6 +332,8 @@ async function savedConnection(
 
 		return { path, registration, owned: false };
 	} catch (error) {
+		signal.throwIfAborted();
+
 		const unavailable = registration
 			? await socketIsUnavailable(registration.socket)
 			: registrationUnavailable(error);
@@ -348,7 +350,12 @@ async function retireLegacyConnection(path: string, registration: NativeRegistra
 	const ownsSupervisor =
 		supervisor?.contextKey === registration.contextKey && supervisor?.serverUrl === registration.serverUrl;
 
-	await closeRegistration(registration);
+	try {
+		await closeRegistration(registration);
+	} catch (error) {
+		// Shutdown may close the control socket before the HTTP response arrives.
+		if (!(await socketIsUnavailable(registration.socket))) throw error;
+	}
 
 	while (!(await socketIsUnavailable(registration.socket)) || (ownsSupervisor && supervisorIsLive(supervisor)))
 		await requestDelay(25, signal);

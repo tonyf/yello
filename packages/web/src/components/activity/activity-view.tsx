@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { partialActivity, type ActivityData, type ActivityEntry } from "@/lib/activity";
 import { cn } from "@/lib/utils";
+import { ActivityHighlights } from "./activity-highlights";
 import type { FriendRequest } from "./friend-request";
 import { LiveMessages } from "./live-messages";
 import type { ActivityListActions } from "./scroll-virtual-list";
@@ -49,7 +50,7 @@ export function ActivityView(props: ActivityViewProps) {
 			<div
 				data-activity-view={view}
 				className="workspace-page mx-auto flex w-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
-				style={{ maxWidth: "54rem" }}
+				style={{ maxWidth: "96rem" }}
 			>
 				<Tabs value={view} onValueChange={setView} className="min-h-0 min-w-0 flex-1 gap-4 lg:gap-5">
 					<header className="shrink-0">
@@ -81,26 +82,28 @@ export function ActivityView(props: ActivityViewProps) {
 							</AlertDescription>
 						</Alert>
 					)}
-					{data && partialActivity(data) && (
+					{shown.data && partialActivity(shown.data) && (
 						<Alert className="shrink-0">
 							<CircleAlertIcon />
 							<AlertTitle>Partial activity</AlertTitle>
 							<AlertDescription>
 								Showing the messages available here.{" "}
-								{data.coverage.unavailableSources > 0
-									? `${data.coverage.unavailableSources} conversations could not be read. `
+								{shown.data.coverage.unavailableSources > 0
+									? `${shown.data.coverage.unavailableSources} conversations could not be read. `
 									: ""}
 								Open a conversation for its full history.
 							</AlertDescription>
 						</Alert>
 					)}
+					{/* Keep panels measurable for virtualization; opacity also hides composited, clamped text. */}
 					<div className="relative flex min-h-0 flex-1 flex-col">
 						<TabsContent
 							value="feed"
 							aria-hidden={view !== "feed"}
 							inert={view !== "feed"}
 							forceMount
-							className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0"
+							style={{ opacity: view === "feed" ? 1 : 0 }}
+							className="grid min-h-0 min-w-0 grid-cols-1 gap-6 data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0 xl:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]"
 						>
 							{props.isPending && !data && <ActivityLoading />}
 							{data && (
@@ -121,12 +124,16 @@ export function ActivityView(props: ActivityViewProps) {
 									refreshVersion={props.refreshVersion}
 								/>
 							)}
+							{data && (
+								<ActivityHighlights data={data} friends={props.friends} deniedChatIds={props.deniedChatIds} />
+							)}
 						</TabsContent>
 						<TabsContent
 							value="live"
 							aria-hidden={view !== "live"}
 							inert={view !== "live"}
 							forceMount
+							style={{ opacity: view === "live" ? 1 : 0 }}
 							className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:pointer-events-none data-[state=inactive]:invisible data-[state=inactive]:absolute data-[state=inactive]:inset-0"
 						>
 							<LiveMessages

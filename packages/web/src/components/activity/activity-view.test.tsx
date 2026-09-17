@@ -201,6 +201,8 @@ describe("reviewed Activity feed", () => {
 		const view = renderView();
 		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Waiting for active chats");
 		await user.click(screen.getByRole("tab", { name: "Live" }));
+		const hiddenFeed = view.container.querySelector('[role="tabpanel"][data-state="inactive"]');
+		expect(hiddenFeed).toHaveStyle({ opacity: "0" });
 		expect(screen.queryByRole("list", { name: "Activity feed" })).not.toBeInTheDocument();
 		expect(within(screen.getByRole("list", { name: "Live messages" })).getAllByRole("link")).toHaveLength(1);
 		expect(
@@ -209,6 +211,9 @@ describe("reviewed Activity feed", () => {
 		expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 		view.rerender(<ActivityView {...view.props} liveConnected />);
 		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Streaming visible active chats");
+		await user.click(screen.getByRole("tab", { name: "Feed" }));
+		expect(view.container.querySelector('[role="tabpanel"][data-state="inactive"]')).toHaveStyle({ opacity: "0" });
+		expect(feed()).toBeInTheDocument();
 	});
 	it("reports Live errors while Feed is selected, independently of feed failures", () => {
 		const view = renderView({ liveConnected: true, live: { data, isPending: false, isError: true } });

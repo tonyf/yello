@@ -34,9 +34,6 @@ function ActivityPage() {
 	);
 
 	const contacts = useActivityContacts(viewerId);
-	const queries = [query, contacts];
-	const isPending = queries.some((query) => query.isPending);
-	const isError = queries.some((query) => query.isError);
 
 	return (
 		<ActivityView
@@ -77,9 +74,9 @@ function ActivityPage() {
 				]);
 			}}
 			refreshVersion={query.refreshVersion}
-			data={accessLost || isPending ? undefined : query.data}
-			isPending={isPending}
-			isError={isError}
+			data={accessLost ? undefined : query.data}
+			isPending={query.isPending}
+			isError={query.isError || contacts.isError}
 		/>
 	);
 }

@@ -37,7 +37,7 @@ export function LiveMessages({
 			<div className="scrollbar-subtle shrink-0 overflow-y-auto [scrollbar-gutter:stable]">
 				<div
 					aria-hidden="true"
-					className="grid grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b bg-muted/35 px-4 py-2 text-xs text-muted-foreground sm:grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.75fr)]"
+					className="grid grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b bg-muted/35 px-4 py-2 text-xs text-muted-foreground sm:grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.75fr)] lg:grid-cols-[5rem_minmax(11rem,1fr)_minmax(11rem,1fr)_minmax(0,2.5fr)]"
 				>
 					<span>Time</span>
 					<span>From</span>
@@ -59,7 +59,7 @@ export function LiveMessages({
 					return (
 						<ActivityDestination
 							entry={entry}
-							className="grid w-full grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b px-4 py-3 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.75fr)]"
+							className="grid w-full grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b px-4 py-3 text-left text-sm transition-colors hover:bg-muted/50 focus-visible:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.75fr)] lg:grid-cols-[5rem_minmax(11rem,1fr)_minmax(11rem,1fr)_minmax(0,2.5fr)]"
 							aria-label={`Open ${entry.kind} from ${agentPhrase(entry.from)} to ${agentPhrase(entry.to)} at ${activityTime(entry.occurredAt, true)}`}
 						>
 							<time

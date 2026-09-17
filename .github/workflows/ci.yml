@@ -195,7 +195,7 @@ jobs:
           YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
         run: bun run test:cli:e2e
 
-      - name: Run CLI live-server E2E with disposable PostgreSQL
+      - name: Run CLI live-server E2E with embedded PostgreSQL
         env:
           YELLO_E2E_REDIS_URL: redis://127.0.0.1:6379
         run: bun run test:cli:e2e

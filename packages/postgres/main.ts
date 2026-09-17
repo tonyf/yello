@@ -3,7 +3,9 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 
 const port = Number(process.env.PORT ?? 5432);
+
 const host = process.env.HOST ?? "127.0.0.1";
+
 const maxConnections = Number(process.env.PGLITE_MAX_CONNECTIONS ?? 20);
 
 if (!Number.isInteger(maxConnections) || maxConnections < 1) {
@@ -11,9 +13,11 @@ if (!Number.isInteger(maxConnections) || maxConnections < 1) {
 }
 
 const databaseName = process.env.POSTGRES_DB ?? "yello";
+
 const dataDir = process.env.PGLITE_DATA_DIR ?? join(import.meta.dir, "..", "..", ".db");
 
 const bootstrap = await PGlite.create(dataDir);
+
 try {
 	const { rows } = await bootstrap.query<{ exists: boolean }>(
 		"SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1) AS exists",

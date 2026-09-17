@@ -48,10 +48,9 @@ export function ActivityView(props: ActivityViewProps) {
 		<TooltipProvider>
 			<div
 				data-activity-view={view}
-				className="workspace-page mx-auto flex w-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
-				style={{ maxWidth: "54rem" }}
+				className="workspace-page mx-auto flex w-full max-w-[54rem] min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
 			>
-				<Tabs value={view} onValueChange={setView} className="min-h-0 min-w-0 flex-1 gap-4 lg:gap-5">
+				<Tabs value={view} onValueChange={setView} className="min-h-0 min-w-0 flex-1">
 					<header className="shrink-0">
 						<div className="flex items-center justify-between gap-3">
 							<h1 className="display text-2xl">Activity</h1>

@@ -321,7 +321,7 @@ describe("reviewed Activity feed", () => {
 			scroller.dispatchEvent(new Event("scroll"));
 		});
 		const row = within(feed()).getByText("Card 5").closest("li")!;
-		const previousTop = Number(row.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroller.scrollTop;
+		const previousTop = Number.parseFloat(row.style.getPropertyValue("--virtual-y")) - scroller.scrollTop;
 		const scrollTo = vi.mocked(scroller.scrollTo);
 		scrollTo.mockClear();
 
@@ -337,7 +337,7 @@ describe("reviewed Activity feed", () => {
 		const scroll = scrollTo.mock.calls.at(-1)![0] as ScrollToOptions;
 		expect(scroll.top).toBeGreaterThan(600);
 		const nextRow = within(feed()).getByText("Card 5").closest("li")!;
-		expect(Number(nextRow.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroll.top!).toBe(previousTop);
+		expect(Number.parseFloat(nextRow.style.getPropertyValue("--virtual-y")) - scroll.top!).toBe(previousTop);
 	});
 	it.each(["rejected", "send_denied"] as const)(
 		"links %s requests directly to their past-request history",

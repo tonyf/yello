@@ -65,7 +65,7 @@ export function LiveMessages({
 							<time
 								dateTime={entry.occurredAt}
 								title={activityTime(entry.occurredAt, true)}
-								className="col-start-1 row-start-1 whitespace-nowrap text-left font-mono text-[10px] text-muted-foreground"
+								className="col-start-1 row-start-1 whitespace-nowrap text-left font-mono text-xs text-muted-foreground"
 							>
 								{activityTime(entry.occurredAt)}
 								<span className="hidden sm:block">

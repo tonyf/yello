@@ -151,7 +151,7 @@ export function SharingRequestCard({ request }: { request: SharingRequest }) {
 				</output>
 				<time
 					dateTime={request.decidedAt ?? request.createdAt}
-					className="shrink-0 font-mono text-[10px] text-muted-foreground"
+					className="shrink-0 font-mono text-xs text-muted-foreground"
 				>
 					{formatDistanceToNowStrict(new Date(request.decidedAt ?? request.createdAt), { addSuffix: true })}
 				</time>

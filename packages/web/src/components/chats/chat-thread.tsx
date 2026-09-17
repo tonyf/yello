@@ -115,7 +115,7 @@ export function ChatThreadPanel({
 							{/* The vendored viewport sets only overflow-y-auto and CSS computes the other axis
 							    to auto; pin it shut so the transcript never grows a horizontal scrollbar. */}
 							<MessageScrollerViewport className="overflow-x-hidden">
-								<MessageScrollerContent className="mx-auto w-full max-w-3xl gap-0">
+								<MessageScrollerContent className="mx-auto w-full max-w-3xl">
 									{events.length === 0 ? (
 										<MessageScrollerItem className="flex flex-1">
 											<ThreadEmptyState />
@@ -123,7 +123,6 @@ export function ChatThreadPanel({
 									) : (
 										events.map((event, index) => (
 											<MessageScrollerItem
-												className={cn("px-4 last:pb-4", groups[index]?.isFirstInGroup ? "pt-4" : "pt-2")}
 												key={event.id}
 												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
@@ -146,7 +145,7 @@ export function ChatThreadPanel({
 													</div>
 												)}
 												{groups[index]?.startsTimeGroup && (
-													<Marker className="justify-center py-3 text-xs">
+													<Marker className="justify-center">
 														<MarkerContent>
 															<time dateTime={event.message.signature.createdAt}>
 																{formatTimeGroup(event.message.signature.createdAt)}
@@ -236,7 +235,7 @@ function ChatMessageItem({
 			<MessageAvatar aria-hidden={isLastInGroup ? undefined : "true"} className={cn(!isLastInGroup && "invisible")}>
 				{isLastInGroup && <ParticipantAvatar participant={author} />}
 			</MessageAvatar>
-			<MessageContent className="gap-1">
+			<MessageContent>
 				{isFirstInGroup && (
 					<MessageHeader>
 						<span className="font-medium">{author.name}</span>

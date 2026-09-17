@@ -11,6 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
 	type ColumnDef,
 	type ColumnFiltersState,
@@ -257,7 +258,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 ];
 
 function DraggableRow({ row }: { row: Row<z.infer<typeof schema>> }) {
-	const { setNodeRef, isDragging } = useSortable({
+	const { transform, setNodeRef, isDragging } = useSortable({
 		id: row.original.id,
 	});
 
@@ -266,7 +267,11 @@ function DraggableRow({ row }: { row: Row<z.infer<typeof schema>> }) {
 			data-state={row.getIsSelected() && "selected"}
 			data-dragging={isDragging}
 			ref={setNodeRef}
-			className="relative z-0 data-[dragging=true]:z-10"
+			style={
+				// SAFETY: CSS custom properties are not in React.CSSProperties; --drag-transform carries the dnd-kit sortable transform, consumed below. The settle transition is intentionally dropped: transition is motion-owned and has no layout-allowed arbitrary form.
+				{ "--drag-transform": CSS.Translate.toString(transform) } as React.CSSProperties
+			}
+			className="relative z-0 [transform:var(--drag-transform)] data-[dragging=true]:z-10"
 		>
 			{row.getVisibleCells().map((cell) => (
 				<TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>

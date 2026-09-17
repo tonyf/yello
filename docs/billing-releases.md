@@ -68,7 +68,8 @@ For the outbound-rules release:
    date, and cancellation schedule. For active subscribers, verify
    `autumn.check({ customerId, featureId: "outbound_rules" }).allowed` is true.
    A scheduled subscription's entitlement must not activate before that subscription.
-5. Enable outbound-rule authoring only after catalog and subscriber verification.
+5. Verify outbound-rule authoring for a paid sender with the TypeSafe API key
+   configured. Authoring uses those requirements directly, with no rollout switch.
 
 Do not move subscribers to the latest pricing version to grant this feature, and
 do not issue permanent standalone flags: the feature must expire with the paid

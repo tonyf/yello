@@ -216,7 +216,7 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json(
 					{
 						error: "outbound_rule_authoring_unavailable",
-						message: "Outbound rule authoring is not enabled on this server.",
+						message: "Outbound rule authoring is unavailable because the validation provider is not configured.",
 					},
 					503,
 				);

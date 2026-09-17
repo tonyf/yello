@@ -85,11 +85,11 @@ See [the embedded server notes](../../packages/postgres/README.md).
 The branch was rebased onto `574bc00c` on September 17, including removal of the
 Docker dev configuration and the state-file watcher fix. Hosted CI and final PR state are recorded in the PR.
 
-Authoring defaults off. Configure `TYPESAFE_API_KEY`, run the synthetic suite,
-review false allowances/blocks and latency, then explicitly enable
-`OUTBOUND_RULES_ENABLED`. The provisional probability/confidence thresholds
-(0.90/0.80) are not calibrated guarantees. Existing saved rules continue to fail
-closed even if the authoring flag is turned off.
+Authoring is available when `TYPESAFE_API_KEY` is configured and the sender has
+paid feature access. There is no separate rollout switch. Run the synthetic suite
+and review false allowances/blocks and latency before production rollout. The
+provisional probability/confidence thresholds (0.90/0.80) are not calibrated
+guarantees. Existing saved rules fail closed if provider configuration is lost.
 
 Merging this CLI/skill change to main automatically enters `Publish main` and
 allocates a release after successful CI. The final merge/release decision must
@@ -215,3 +215,17 @@ internal links. Prose checks report zero errors and 24 existing warnings. The
 sharing guide and CLI reference were inspected in the local production preview,
 and all former section bookmarks were checked in generated HTML. This update is
 scoped to documentation; merge and release still need authorization.
+
+## Authoring configuration simplification, September 17, 2026
+
+At the user's request, the separate authoring rollout switch is removed. A
+configured TypeSafe API key and the sender's paid entitlement now determine
+availability. Missing credentials still block enabled-rule authoring and sends;
+owners can disable or remove rules without provider access. The API error and
+operating, design, and billing instructions describe these requirements.
+
+The new API regression failed against the previous gate and passed after its
+removal. All 65 focused API, provider, and billing tests passed, including rule
+enforcement, credential loss, cleanup, paid-access denial, and downgrade recovery.
+Server type checks, lint, formatting, and diff checks passed. Hosted validation
+is recorded on PR #205. No production configuration or release was changed.

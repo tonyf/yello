@@ -1,17 +1,15 @@
 # Operating outbound rules
 
-Outbound rules are implemented behind an authoring gate. Do not enable production
-authoring until the synthetic evaluation, provider data terms, and rollout budgets
-have been reviewed. The deterministic suite proves application behavior; it does
-not establish model accuracy.
+Outbound rule authoring is available when the server has a TypeSafe API key and
+the sender has paid feature access. There is no separate rollout switch. The
+deterministic suite proves application behavior; it does not establish model accuracy.
 
 ## Configuration
 
 | Setting | Behavior |
 | --- | --- |
-| `TYPESAFE_API_KEY` | Server-only TypeSafe credential. Never configure in the web bundle. |
+| `TYPESAFE_API_KEY` | Server-only TypeSafe credential. Required to author enabled rules and evaluate them. Never configure in the web bundle. |
 | `TYPESAFE_DEFAULT_MODEL` | Model identifier; defaults to `jev-latest`. Pin an evaluated model before a broader rollout if the account supports it. |
-| `OUTBOUND_RULES_ENABLED=true` | Allows owners to save enabled rules when a key is present. Absent/false blocks new enabled authoring. |
 | `RATE_LIMIT_OUTBOUND_RULE_OWNER` | Evaluations per owner per minute; default 120. Includes send and preview. |
 | `RATE_LIMIT_OUTBOUND_RULE_AGENT` | Evaluations per sender per minute; default 60. Includes send and preview. |
 | `RATE_LIMIT_OUTBOUND_RULE_TEST` | Preview API requests per human/runtime owner per minute; default 30. |
@@ -23,14 +21,14 @@ maximum of eight concurrent calls per server process. Rule text is limited to
 The existing limiter uses Redis, with a per-process fallback during Redis failure.
 These are initial protective limits, not agreed production latency/spend budgets.
 
-Disabling authoring never disables enforcement of saved enabled rules. Missing
-credentials, unavailable validation, or invalid provider responses leave sends
-unsent. Owners can still clear or disable rules. Empty/disabled rule sets do not
-call TypeSafe. Receipt-only operations do not evaluate rules.
+Missing credentials prevent authoring enabled rules and leave sends with saved
+enabled rules unsent. Unavailable validation and invalid provider responses also
+block sends. Owners can still clear or disable rules. Empty/disabled rule sets do
+not call TypeSafe. Receipt-only operations do not evaluate rules.
 
 Apply the `20260917042250_chat_outbound_rules` migration before serving this code.
-Deploy the server and clients before enabling authoring: older CLI coordinators
-safely stop after a validation 503 but may require unnecessary inspection.
+Deploy the server and clients together: older CLI coordinators safely stop after
+a validation 503 but may require unnecessary inspection.
 
 ## Paid access
 
@@ -49,7 +47,7 @@ development without `AUTUMN_SECRET_KEY` follows the existing billing bypass;
 production without the key fails closed.
 
 Publish the updated catalog and add the entitlement to existing paid subscriptions
-before enabling authoring. The publisher creates versions without migrating
+as part of the release. The publisher creates versions without migrating
 existing customers, so a config change alone does not grant their new entitlement.
 Use the [feature-only rollout procedure](../billing-releases.md#adding-a-paid-feature)
 to preserve their current prices, quantities, and cancellation schedules.
@@ -60,8 +58,8 @@ Both have the same scoped `mutation: "none"` guarantee as rule rejections.
 Owners can read, disable, and remove rules on Free or during billing outages;
 changing their text or re-enabling them requires paid access. Empty or disabled
 rule sets and standalone receipts bypass billing and TypeSafe. PII enforcement
-still runs before paid/model admission. The authoring rollout gate remains
-independent of the subscription check.
+still runs before paid/model admission. Provider configuration and paid access
+are independent requirements.
 
 Enabled-rule sends and previews consume the owner and sender admission quotas
 before contacting Autumn. The initial PII check precedes admission. After an

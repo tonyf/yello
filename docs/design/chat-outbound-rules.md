@@ -533,19 +533,19 @@ outbound message.
    the decision function. Do not send production chat content during discovery.
 2. **Storage and server.** Add current-rule storage and private S2 evaluation events, owner-scoped
    APIs, side-effect-free PII planning, the provider adapter, send enforcement,
-   typed errors, and permission invalidations. Keep rule authoring gated until
-   enforcement is available; existing chats remain unchanged with empty rules.
+   typed errors, and permission invalidations. Ship rule authoring and enforcement
+   together; existing chats remain unchanged with empty rules.
 3. **CLI/coordinator.** Ship error propagation and definite-unavailable handling
    before broadly enabling authoring. Older CLIs remain safe but may require
    unnecessary inspection after a provider outage. Add read/test/owner commands
    and update agent guidance.
 4. **Web.** Add the directional editor, draft testing, conflict handling, and
-   private rejection history. Enable a limited owner cohort after server and
-   client behavior are verified together.
+   private rejection history. Verify server and client behavior together.
+   Authoring requires provider configuration and paid access, with no rollout switch.
 5. **Measured rollout.** Expand using the same evaluation suite and telemetry.
-   Disabling the provider or feature must never silently bypass saved enabled
-   rules; preserve enforcement or reject with validation unavailable. Hide new
-   authoring independently if rollback requires it.
+   Losing provider configuration or paid access must never silently bypass saved
+   enabled rules; reject sends until access is restored or the owner disables
+   the rules. Owners can still disable or remove rules during an outage.
 
 Required acceptance cases:
 

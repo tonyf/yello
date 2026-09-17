@@ -58,7 +58,7 @@ export function ruleModel() {
 }
 
 export function ruleAuthoringAvailable() {
-	return process.env.OUTBOUND_RULES_ENABLED === "true" && !!process.env.TYPESAFE_API_KEY?.trim();
+	return !!process.env.TYPESAFE_API_KEY?.trim();
 }
 
 export function createRuleClient(config: Pick<TypeSafeClientConfig, "apiKey" | "fetch"> = {}) {

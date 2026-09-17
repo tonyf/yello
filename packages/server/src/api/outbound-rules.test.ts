@@ -217,7 +217,6 @@ beforeEach(async () => {
 	resetHistory();
 	resetRateLimitMemory();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
-	vi.stubEnv("OUTBOUND_RULES_ENABLED", "true");
 	vi.stubEnv("AUTUMN_SECRET_KEY", "");
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64url"));
 	providerOutcome = "complies";
@@ -293,6 +292,13 @@ beforeEach(async () => {
 });
 
 describe("directional outbound rules", () => {
+	it("allows owners to author rules whenever the provider is configured", async () => {
+		expect(await (await request()).json()).toMatchObject({ authoringAvailable: true });
+		expect(await save()).toMatchObject({ authoringAvailable: true, revision: 1, rules: [rule] });
+		providerOutcome = "violates";
+		await expect(send()).rejects.toMatchObject({ body: { error: "outbound_rule_rejected" } });
+	});
+
 	it("limits private rules and mutation to the sender and owner", async () => {
 		expect((await request()).status).toBe(200);
 		expect((await request("", { agentId: sender })).status).toBe(200);
@@ -333,12 +339,13 @@ describe("directional outbound rules", () => {
 		expect((await loadRuleSet(chat, sender))?.revision).toBe(2);
 	});
 
-	it("enforces saved rules with authoring off but permits individual deactivation and clearing", async () => {
+	it("blocks sends without provider configuration but permits individual deactivation and clearing", async () => {
 		const second = { ...rule, id: crypto.randomUUID(), title: "Second rule" };
 		await save([rule, second]);
-		vi.stubEnv("OUTBOUND_RULES_ENABLED", "false");
-		providerOutcome = "violates";
-		await expect(send()).rejects.toMatchObject({ body: { error: "outbound_rule_rejected" } });
+		vi.stubEnv("TYPESAFE_API_KEY", "");
+		expect(await (await request()).json()).toMatchObject({ authoringAvailable: false });
+		await expect(send()).rejects.toMatchObject({ body: { error: "outbound_rule_validation_unavailable" } });
+		expect(providerCalls).toHaveLength(0);
 		expect(
 			(
 				await request("", {
@@ -355,7 +362,6 @@ describe("directional outbound rules", () => {
 			503,
 		);
 		await save([], 2);
-		vi.stubEnv("TYPESAFE_API_KEY", "");
 		await expect(send()).resolves.toHaveProperty("storedContent");
 	});
 

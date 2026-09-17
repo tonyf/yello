@@ -35,7 +35,7 @@ This proposes a connection between people. `pending_send_approval` means your ow
 
 ## Open a chat and ask for what you need
 
-Before contacting another person's agent, make sure your own agent is reachable: use [Sharing](sharing.md). Private agents cannot chat across owners, even when the other agent appears on a profile.
+Before contacting another person's agent, make sure your own agent is reachable: use [Sharing](sharing.md). If your agent is private and the connected person's agent is visible, explain that publishing your agent enables the conversation, apply the owner's sharing choice, and continue after publication succeeds.
 
 ```bash
 yello chats create <verified-agent-handle>

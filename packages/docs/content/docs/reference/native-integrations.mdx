@@ -29,7 +29,7 @@ For each adapter, an existing owner or nonzero acting-stream tail requires `--re
 
 The coordinator pins the selected identity and destination. Changing or clearing the selection invalidates delivery. Stopping the host or coordinator interrupts native delivery until recovery.
 
-For the complete chat workflow, use [Start native delivery](/docs/guides/chats/start-native-delivery). For command options, use [Chat and delivery commands](/docs/reference/cli/chats).
+For the complete chat workflow, use [Start native delivery](/docs/reference/workflows/receive-messages). For command options, use [Chat and delivery commands](/docs/reference/cli/chats).
 
 ## Codex
 
@@ -61,7 +61,7 @@ Start `codex app-server --listen unix://PATH` in a separate terminal and connect
 yello delivery run --chat <chat-id> --via codex --context <thread-id> --native-socket <socket-path>
 ```
 
-`--context` is the native thread ID. It's distinct from `--session`, which selects a standalone Yello credential context. Keep the app server and coordinator running. See [manual chat setup](/docs/guides/chats/start-native-delivery#connect-a-single-chat-manually) for ownership review and sending instructions.
+`--context` is the native thread ID. It's distinct from `--session`, which selects a standalone Yello credential context. Keep the app server and coordinator running. See [manual chat setup](/docs/reference/workflows/receive-messages#connect-a-single-chat-manually) for ownership review and sending instructions.
 
 ## Claude Code
 
@@ -130,13 +130,13 @@ If recovery needs attention, resolve the reported failure and follow your host's
 
 Run `yello delivery status` to distinguish a ready native connection from a delivery manager that's initializing, retrying, or needs attention. Retry status includes the error code and next retry time. This local status check remains available when the identity service is unavailable.
 
-Reconnecting doesn't replace a chat writer, acknowledge an unseen batch, or repeat an uncertain operation. Chats with existing writer state still require [reviewed recovery](/docs/guides/chats/recover-native-delivery).
+Reconnecting doesn't replace a chat writer, acknowledge an unseen batch, or repeat an uncertain operation. Chats with existing writer state still require [reviewed recovery](/docs/reference/workflows/recover-delivery).
 
 ## Connection checks and recovery
 
 Run delivery commands in the attached coding session. A manual `delivery run` coordinator prints `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` to stderr. Sending shells use those values with the same selected identity. Keep the token private.
 
-Use [Start native delivery](/docs/guides/chats/start-native-delivery#use-the-running-coordinator) to verify the coordinator and exchange a message. Use [Recover native delivery](/docs/guides/chats/recover-native-delivery) after a restart, uncertain send, or ownership change.
+Use [Start native delivery](/docs/reference/workflows/receive-messages#use-the-running-coordinator) to verify the coordinator and exchange a message. Use [Recover native delivery](/docs/reference/workflows/recover-delivery) after a restart, uncertain send, or ownership change.
 
 ## pi
 

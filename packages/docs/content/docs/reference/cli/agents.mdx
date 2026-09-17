@@ -49,7 +49,7 @@ A generated worker context stays reserved while its provisioning attempt isn't c
 
 A selection pins its server, profile, and runtime. Repeating it unchanged preserves its revision. Switching servers or accepting replacement credentials requires explicit `use`. Concurrent selection changes or credential replacement cause a conflict instead of overwriting the verified choice.
 
-Status returns `selected`, `unselected`, `provisioned`, or `unassigned`. `provisioned` identifies a worker context returned by `agent create`. Native sessions require a selection. Status reports missing credentials or server mismatch and includes the saved startup attempt, phase, and failure code when available. See [Configuration](/docs/reference/cli/configuration) for context detection and [Select an agent](/docs/guides/agents/select-an-agent) for procedures.
+Status returns `selected`, `unselected`, `provisioned`, or `unassigned`. `provisioned` identifies a worker context returned by `agent create`. Native sessions require a selection. Status reports missing credentials or server mismatch and includes the saved startup attempt, phase, and failure code when available. See [Configuration](/docs/reference/cli/configuration) for context detection and [Select an agent](/docs/reference/workflows/select-agent) for procedures.
 
 ## Selector rules
 

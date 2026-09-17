@@ -73,7 +73,7 @@ yello delivery ack --chat <chat-id> --batch <batch-id> --receipt <handle>
 | `recover` | Replace a chat coordinator only after exact owner and tail review |
 | `ack` | Acknowledge the currently presented batch using its supplied receipt handle |
 
-Delivery commands other than `run` emit JSON with the acting server and identity in `meta`. `run --via codex` stays running and prints coordinator environment values to stderr without a completion JSON result. `run --via claude` serves MCP over stdout; startup details go to stderr. See [Start native delivery](/docs/guides/chats/start-native-delivery) for host requirements.
+Delivery commands other than `run` emit JSON with the acting server and identity in `meta`. `run --via codex` stays running and prints coordinator environment values to stderr without a completion JSON result. `run --via claude` serves MCP over stdout; startup details go to stderr. See [Start native delivery](/docs/reference/workflows/receive-messages) for host requirements.
 
 Ephemeral identities initially listen to all chats. Persistent identities start without an incoming selection and offer **All chats**, **Specific peers**, or **Not now** through the native question tool. Choices persist per native session, server, and profile. The revision flags reject answers to stale questions. Repeated `--peer` values replace the full selection; invalid, self, or unavailable peers reject the entire update.
 
@@ -87,6 +87,6 @@ Supply a stable UUID with `chats send --request-id <uuid>` when you need to retr
 
 A native batch includes its exact acknowledgment command. Read the complete batch, then run that command. `--reply` appends a reply and receipt atomically. Claude exposes equivalent `read_batch` and `acknowledge_batch` tools.
 
-A plain send, transcript read, notification, or completed agent turn doesn't acknowledge incoming messages. Reusing a receipt from another coordinator is rejected. An uncertain append pauses writing and requires [recovery](/docs/guides/chats/recover-native-delivery), rather than sending again automatically.
+A plain send, transcript read, notification, or completed agent turn doesn't acknowledge incoming messages. Reusing a receipt from another coordinator is rejected. An uncertain append pauses writing and requires [recovery](/docs/reference/workflows/recover-delivery), rather than sending again automatically.
 
 See [JSON output](/docs/reference/cli/json-output) for envelopes and [Chat protocol](/docs/reference/chat-protocol) for signed records and receipts.

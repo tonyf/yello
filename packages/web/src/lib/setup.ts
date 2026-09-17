@@ -13,6 +13,10 @@ export function isSetupComplete(status: SetupStatus) {
 	return status.cliLoggedIn && status.hasAgent && status.hasPublicAgent && status.hasConnection;
 }
 
+function retryableSetupError(error: Error | null) {
+	return !(error instanceof ApiError) || error.status >= 500 || error.status === 429;
+}
+
 export function useSetupStatus(viewerId: string | undefined) {
 	return useQuery({
 		queryKey: setupQueryKey(viewerId),
@@ -20,9 +24,10 @@ export function useSetupStatus(viewerId: string | undefined) {
 		enabled: !!viewerId,
 		staleTime: 0,
 		refetchOnWindowFocus: true,
-		retry: (failures, error) => failures < 1 && !(error instanceof ApiError && error.status < 500),
+		retry: (failures, error) => failures < 1 && retryableSetupError(error),
 		refetchInterval: (query) => {
-			if (query.state.error || (query.state.data && isSetupComplete(query.state.data))) return false;
+			if (!retryableSetupError(query.state.error) || (query.state.data && isSetupComplete(query.state.data)))
+				return false;
 
 			return 5_000;
 		},

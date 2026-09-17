@@ -80,7 +80,20 @@
 			"files": ["packages/web/**"],
 			"rules": {
 				"react/no-danger": "off",
-				"shadcn/no-restyle": ["error", { "allow": ["layout"] }],
+				"shadcn/no-restyle": [
+					"error",
+					{
+						"allow": ["layout"],
+						"contracts": [
+							{
+								"pattern": "^(CardContent|Tabs|TabsContent|MessageScrollerContent)$",
+								"allow": ["layout", "gap-*", "space-*"]
+							},
+							{ "pattern": "^MessageScrollerItem$", "allow": ["layout", "spacing"] },
+							{ "pattern": "^Marker$", "allow": ["layout", "py-*"] }
+						]
+					}
+				],
 				"shadcn/no-raw-colors": "error",
 				"shadcn/no-arbitrary-values": ["error", { "allow": ["layout"] }],
 				"shadcn/no-inline-styles": "error",

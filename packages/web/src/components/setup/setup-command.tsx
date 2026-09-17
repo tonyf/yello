@@ -35,8 +35,9 @@ export function SetupCommand({
 				id={id}
 				type="button"
 				variant="outline"
+				size="block"
 				aria-label={`Copy ${label.toLowerCase()}`}
-				className="h-auto w-full justify-between text-left whitespace-normal"
+				className="w-full justify-between text-left whitespace-normal"
 				onClick={() => void copy()}
 			>
 				<code className="shiki shiki-themes github-light github-dark min-w-0 tracking-normal whitespace-pre-wrap break-all font-mono normal-case select-text">

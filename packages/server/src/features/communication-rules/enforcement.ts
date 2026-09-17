@@ -70,7 +70,7 @@ export async function prepareRuleCheckedMessage(input: RuleSend) {
 async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evaluationId: string) {
 	const start = performance.now();
 	let content = input.content;
-	let evaluationRecorded = false;
+	let evaluationState: "not_admitted" | "admitted" | "recorded" = "not_admitted";
 
 	try {
 		const prepared = await prepareOutboundMessage({ ...input, includeEvaluationContent: true });
@@ -78,12 +78,13 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 		if (prepared.evaluationContent === undefined) throw new RuleValidationUnavailable("changed_content");
 		content = prepared.evaluationContent;
 		await admitRuleEvaluation(input.ownerId, input.fromAgentId);
+		evaluationState = "admitted";
 		requireOutboundRuleAccess(
 			await outboundRuleAccess({ userId: input.ownerId, organizationId: input.organizationId }),
 		);
 		const evaluation = await evaluateRules(content, snapshot.rules, input.signal);
 		await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
-		evaluationRecorded = true;
+		evaluationState = "recorded";
 
 		if (evaluation.outcome !== "allowed") throw decisionRejection(input, snapshot.revision, evaluationId, evaluation);
 
@@ -111,8 +112,8 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 
 		const failure = ruleFailure(error);
 
-		// A recorded model decision does not prove delivery. A later sharing failure must not duplicate it.
-		if (!evaluationRecorded) {
+		// Admission rejection must not produce S2 traffic. A later sharing failure must not duplicate a recorded decision.
+		if (evaluationState === "admitted") {
 			try {
 				await recordEvaluation(input, snapshot, evaluationId, content, start, undefined, failure);
 			} catch {

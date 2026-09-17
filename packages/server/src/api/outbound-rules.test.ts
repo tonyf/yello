@@ -729,30 +729,38 @@ describe("paid outbound rule admission", () => {
 		expect(providerCalls).toHaveLength(0);
 	});
 
-	it.each(["OWNER", "AGENT"])("rejects exhausted %s quotas before billing for sends and previews", async (scope) => {
-		await save();
-		vi.spyOn(Date, "now").mockReturnValue(Date.now());
-		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
-		vi.stubEnv("RATE_LIMIT_FORCE", "1");
-		vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_OWNER", scope === "OWNER" ? "1" : "0");
-		vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_AGENT", scope === "AGENT" ? "1" : "0");
-		const customer = vi.mocked(autumn.customers.getOrCreate);
-		const check = vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, true));
-		await send();
-		expect(customer).toHaveBeenCalledOnce();
-		expect(check).toHaveBeenCalledOnce();
+	it.each(["OWNER", "AGENT"])(
+		"rejects exhausted %s quotas before billing or history for sends and previews",
+		async (scope) => {
+			await save();
+			vi.spyOn(Date, "now").mockReturnValue(Date.now());
+			vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+			vi.stubEnv("RATE_LIMIT_FORCE", "1");
+			vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_OWNER", scope === "OWNER" ? "1" : "0");
+			vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_AGENT", scope === "AGENT" ? "1" : "0");
+			const customer = vi.mocked(autumn.customers.getOrCreate);
+			const check = vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, true));
+			await send();
+			expect(customer).toHaveBeenCalledOnce();
+			expect(check).toHaveBeenCalledOnce();
+			expect(history.append).toHaveBeenCalledOnce();
 
-		await expect(send()).rejects.toMatchObject({
-			status: 503,
-			body: { error: "outbound_rule_validation_unavailable", mutation: "none", retryable: true },
-		});
-		const preview = await request("/evaluate", { method: "POST", body: { content: "Hello" } });
-		expect(preview.status).toBe(503);
-		expect(await preview.json()).toMatchObject({ error: "outbound_rule_validation_unavailable", retryable: true });
-		expect(customer).toHaveBeenCalledOnce();
-		expect(check).toHaveBeenCalledOnce();
-		expect(providerCalls).toHaveLength(1);
-	});
+			for (let attempt = 0; attempt < 3; attempt++)
+				await expect(send()).rejects.toMatchObject({
+					status: 503,
+					retryAfterSeconds: 60,
+					body: { error: "outbound_rule_validation_unavailable", mutation: "none", retryable: true },
+				});
+			const preview = await request("/evaluate", { method: "POST", body: { content: "Hello" } });
+			expect(preview.status).toBe(503);
+			expect(await preview.json()).toMatchObject({ error: "outbound_rule_validation_unavailable", retryable: true });
+			expect(customer).toHaveBeenCalledOnce();
+			expect(check).toHaveBeenCalledOnce();
+			expect(providerCalls).toHaveLength(1);
+			expect(history.append).toHaveBeenCalledOnce();
+			expect(historyEvents()).toEqual([expect.objectContaining({ outcome: "allowed" })]);
+		},
+	);
 
 	it("blocks new rules, disabled drafts, and previews on Free without calling TypeSafe", async () => {
 		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");

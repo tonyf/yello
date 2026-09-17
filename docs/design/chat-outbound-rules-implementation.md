@@ -255,3 +255,19 @@ CI for the preceding flag-removal integration passed builds and live CLI E2E,
 but its CLI unit suite hit `credential_store_busy` in the existing concurrent
 state-writer test. All 11 state-storage tests passed unchanged in isolation.
 Final hosted results for this correction are recorded on PR #205.
+
+## Quota rejection and history, September 17, 2026
+
+[Review comment 4042022527](https://github.com/tonyf/yello/pull/205#discussion_r4042022527)
+identified that the failure handler still appended S2 history after admission
+rejected an over-quota send. Evaluation state now distinguishes work that has
+not been admitted, admitted work, and recorded decisions. Only admitted work
+can write a failure event; quota rejection returns the same retryable 503 and
+pre-append guarantee without S2 traffic. Admitted billing/provider failures still
+retain history, and later sharing failures cannot duplicate recorded decisions.
+
+The owner and sender quota regressions each reproduced four S2 writes for one
+admitted send followed by three rejected sends. They now retain only the admitted
+event while also verifying no further billing/provider calls, preview rejection,
+and retry metadata. All 69 focused server tests and server type, lint, formatting,
+and diff checks passed. Hosted validation is recorded on PR #205.

@@ -62,7 +62,10 @@ still runs before paid/model admission. Provider configuration and paid access
 are independent requirements.
 
 Enabled-rule sends and previews consume the owner and sender admission quotas
-before contacting Autumn. The initial PII check precedes admission. After an
+before contacting Autumn. Quota-rejected sends return the retryable, mutation-free
+error without writing an S2 event. History writes are limited to admitted work,
+including subsequent billing or provider failures. The initial PII check precedes
+admission. After an
 allowed model evaluation, the send records its S2 event and then rechecks current
 sharing settings, so policy changes during either remote wait block stale content.
 The event records the evaluation decision, not delivery; a later sharing rejection

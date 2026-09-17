@@ -125,8 +125,8 @@ async function preview(
 		});
 
 		if (rules.some((rule) => rule.enabled)) {
-			requireOutboundRuleAccess(await accessFor(direction));
 			await admitRuleEvaluation(direction.ownerId, direction.senderAgentId);
+			requireOutboundRuleAccess(await accessFor(direction));
 		}
 
 		const result = await evaluateRules(prepared.evaluationContent ?? prepared.storedContent, rules, signal);

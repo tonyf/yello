@@ -166,3 +166,19 @@ using embedded PostgreSQL and real S2-lite, including private history retrieval,
 peer denial, and unchanged conversation positions after a blocked send. Final
 hosted results are recorded on PR #205. No release, deployment, or production
 configuration change has been made.
+
+## Review follow-up, September 17, 2026
+
+Review 5240468824 identified two ordering defects. Sends and previews checked
+Autumn before consuming evaluation quotas, allowing excess billing traffic.
+The S2 history append also followed the final sharing check, allowing a policy
+change during that remote wait to leave stale plaintext prepared for delivery.
+
+Admission now precedes billing in both paths while preserving the initial PII
+check. Evaluation history is recorded before the final sharing recheck. An
+already recorded model decision is not duplicated when a subsequent sharing
+check blocks the send. Regression tests reproduced both original failures and
+now cover owner and agent quota exhaustion, plus allow-to-redact, deny, and ask
+changes while the history operation is pending. All 109 focused server tests,
+repository type checks, lint, and formatting checks passed. Hosted validation
+for the follow-up commit is recorded on PR #205. No merge or release was made.

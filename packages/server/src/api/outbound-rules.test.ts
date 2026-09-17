@@ -44,6 +44,7 @@ import { toJsonb } from "@server/db/jsonb";
 import * as s from "@server/db/schema";
 import { autumn } from "@server/features/billing";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
+import * as ruleHistory from "@server/features/communication-rules/history";
 import {
 	appendRuleEvaluation,
 	ruleHistoryStream,
@@ -53,6 +54,7 @@ import { loadRuleSet, saveRuleSet } from "@server/features/communication-rules/s
 import { prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
 import { addDataSharingListener, type DataSharingInvalidation } from "@server/features/data-sharing/events";
 import { hashPiiValue } from "@server/features/data-sharing/pii";
+import { resetRateLimitMemory } from "@server/infra/rate-limit";
 import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/infra/secret-encryption";
 import type { OutboundRule } from "@server/protocol/outbound-rules";
 import outboundRules from "./outbound-rules";
@@ -213,6 +215,7 @@ afterEach(() => {
 
 beforeEach(async () => {
 	resetHistory();
+	resetRateLimitMemory();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
 	vi.stubEnv("OUTBOUND_RULES_ENABLED", "true");
 	vi.stubEnv("AUTUMN_SECRET_KEY", "");
@@ -453,6 +456,36 @@ describe("directional outbound rules", () => {
 		});
 	});
 
+	it.each(["redact", "deny", "ask"] as const)(
+		"blocks a send when sharing changes from allow to %s during the history wait",
+		async (mode) => {
+			await save();
+			await db
+				.insert(s.chatPolicy)
+				.values({ chatId: chat, senderAgentId: sender, policy: toJsonb({ pii: { email: "allow" } }) });
+			// Complete the append transaction before editing: PGlite has only one connection.
+			// Keep the history promise pending until the policy edit has committed.
+			const append = ruleHistory.appendRuleEvaluation;
+			vi.spyOn(ruleHistory, "appendRuleEvaluation").mockImplementationOnce(async (...args) => {
+				await append(...args);
+				await db
+					.update(s.chatPolicy)
+					.set({ policy: toJsonb({ pii: { email: mode } }) })
+					.where(eq(s.chatPolicy.chatId, chat));
+			});
+
+			await expect(send("Email private@example.test")).rejects.toMatchObject(
+				mode === "deny"
+					? { name: "PermissionDeniedError" }
+					: { body: { error: "outbound_rule_validation_unavailable", mutation: "none" } },
+			);
+			expect(providerCalls[0].state.message.recipientVisibleText).toBe("Email private@example.test");
+			expect(history.append).toHaveBeenCalledOnce();
+			expect(historyEvents()).toEqual([expect.objectContaining({ outcome: "allowed" })]);
+			expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(0);
+		},
+	);
+
 	it("fails closed when the provider is unconfigured and publishes only sender-scoped invalidations", async () => {
 		await save();
 		const changes: DataSharingInvalidation[] = [];
@@ -658,6 +691,32 @@ describe("paid outbound rule admission", () => {
 			billingCustomer(customerId),
 		);
 	});
+
+	it.each(["OWNER", "AGENT"])("rejects exhausted %s quotas before billing for sends and previews", async (scope) => {
+		await save();
+		vi.spyOn(Date, "now").mockReturnValue(Date.now());
+		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+		vi.stubEnv("RATE_LIMIT_FORCE", "1");
+		vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_OWNER", scope === "OWNER" ? "1" : "0");
+		vi.stubEnv("RATE_LIMIT_OUTBOUND_RULE_AGENT", scope === "AGENT" ? "1" : "0");
+		const customer = vi.mocked(autumn.customers.getOrCreate);
+		const check = vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, true));
+		await send();
+		expect(customer).toHaveBeenCalledOnce();
+		expect(check).toHaveBeenCalledOnce();
+
+		await expect(send()).rejects.toMatchObject({
+			status: 503,
+			body: { error: "outbound_rule_validation_unavailable", mutation: "none", retryable: true },
+		});
+		const preview = await request("/evaluate", { method: "POST", body: { content: "Hello" } });
+		expect(preview.status).toBe(503);
+		expect(await preview.json()).toMatchObject({ error: "outbound_rule_validation_unavailable", retryable: true });
+		expect(customer).toHaveBeenCalledOnce();
+		expect(check).toHaveBeenCalledOnce();
+		expect(providerCalls).toHaveLength(1);
+	});
+
 	it("blocks new rules, disabled drafts, and previews on Free without calling TypeSafe", async () => {
 		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
 		const check = vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, false));

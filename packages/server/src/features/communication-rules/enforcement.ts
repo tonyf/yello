@@ -70,31 +70,29 @@ export async function prepareRuleCheckedMessage(input: RuleSend) {
 async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evaluationId: string) {
 	const start = performance.now();
 	let content = input.content;
-	let evaluation: EvaluatedRules | undefined;
+	let evaluationRecorded = false;
 
 	try {
 		const prepared = await prepareOutboundMessage({ ...input, includeEvaluationContent: true });
 
 		if (prepared.evaluationContent === undefined) throw new RuleValidationUnavailable("changed_content");
 		content = prepared.evaluationContent;
+		await admitRuleEvaluation(input.ownerId, input.fromAgentId);
 		requireOutboundRuleAccess(
 			await outboundRuleAccess({ userId: input.ownerId, organizationId: input.organizationId }),
 		);
-		await admitRuleEvaluation(input.ownerId, input.fromAgentId);
-		evaluation = await evaluateRules(content, snapshot.rules, input.signal);
+		const evaluation = await evaluateRules(content, snapshot.rules, input.signal);
+		await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
+		evaluationRecorded = true;
 
-		if (evaluation.outcome !== "allowed") {
-			await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
-			throw decisionRejection(input, snapshot.revision, evaluationId, evaluation);
-		}
+		if (evaluation.outcome !== "allowed") throw decisionRejection(input, snapshot.revision, evaluationId, evaluation);
 
-		// The model wait must not authorize content that current sharing settings would change.
+		// Recheck sharing after both remote waits: model evaluation and S2 history append.
 		const current = await prepareOutboundMessage({ ...input, preview: true, includeEvaluationContent: true });
 
 		if (current.storedContent !== prepared.storedContent || current.evaluationContent !== content)
 			throw new RuleValidationUnavailable("changed_content");
 		input.signal?.throwIfAborted();
-		await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
 
 		return current;
 	} catch (error) {
@@ -111,21 +109,27 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 			throw sendFailure(input, evaluationId, snapshot.revision, new RuleValidationUnavailable("storage"));
 		}
 
-		const failure =
-			error instanceof RuleInputTooLarge ||
-			error instanceof RuleValidationUnavailable ||
-			error instanceof RuleBillingError
-				? error
-				: new RuleValidationUnavailable("storage");
+		const failure = ruleFailure(error);
 
-		try {
-			await recordEvaluation(input, snapshot, evaluationId, content, start, undefined, failure);
-		} catch {
-			logger.warn("Outbound rule audit unavailable", { evaluationId });
+		// A recorded model decision does not prove delivery. A later sharing failure must not duplicate it.
+		if (!evaluationRecorded) {
+			try {
+				await recordEvaluation(input, snapshot, evaluationId, content, start, undefined, failure);
+			} catch {
+				logger.warn("Outbound rule audit unavailable", { evaluationId });
+			}
 		}
 
 		throw sendFailure(input, evaluationId, snapshot.revision, failure);
 	}
+}
+
+function ruleFailure(cause: unknown): RuleFailure {
+	return cause instanceof RuleInputTooLarge ||
+		cause instanceof RuleValidationUnavailable ||
+		cause instanceof RuleBillingError
+		? cause
+		: new RuleValidationUnavailable("storage");
 }
 
 function baseFailure(input: RuleSend, evaluationId: string, policyRevision: number) {

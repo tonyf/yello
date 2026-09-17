@@ -63,6 +63,13 @@ rule sets and standalone receipts bypass billing and TypeSafe. PII enforcement
 still runs before paid/model admission. The authoring rollout gate remains
 independent of the subscription check.
 
+Enabled-rule sends and previews consume the owner and sender admission quotas
+before contacting Autumn. The initial PII check precedes admission. After an
+allowed model evaluation, the send records its S2 event and then rechecks current
+sharing settings, so policy changes during either remote wait block stale content.
+The event records the evaluation decision, not delivery; a later sharing rejection
+does not append another event for that evaluation.
+
 ## Synthetic model evaluation
 
 From `packages/server`:

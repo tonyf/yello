@@ -53,10 +53,7 @@ export async function exerciseOutboundRules(harness: CliE2EHarness, sender: Agen
 	expect(failed(await cli.run([...args, "0"]))).toMatchObject({ code: "outbound_rules_conflict" });
 
 	// Seed an already-enabled revision to simulate loss of provider configuration after rollout.
-	await harness.sql.begin(async (tx) => {
-		await tx`update chat_outbound_rule_set set rules=${JSON.stringify([{ ...rule, enabled: true }])}::text::jsonb, revision=2 where "chatId"=${chatId} and "senderAgentId"=${sender.id}`;
-		await tx`insert into chat_outbound_rule_revision ("ruleSetId", revision, rules, "updatedByUserId") select id, revision, rules, "updatedByUserId" from chat_outbound_rule_set where "chatId"=${chatId} and "senderAgentId"=${sender.id}`;
-	});
+	await harness.sql`update chat_outbound_rule_set set rules=${JSON.stringify([{ ...rule, enabled: true }])}::text::jsonb, revision=2 where "chatId"=${chatId} and "senderAgentId"=${sender.id}`;
 	const before = succeeded(await cli.run(["delivery", "inspect", "--chat", chatId]));
 	const requestId = crypto.randomUUID();
 
@@ -70,6 +67,13 @@ export async function exerciseOutboundRules(harness: CliE2EHarness, sender: Agen
 	});
 	const after = succeeded(await cli.run(["delivery", "inspect", "--chat", chatId]));
 	expect(after.tail).toBe(before.tail);
+
+	const history = z
+		.object({ data: z.array(z.object({ operationId: z.string(), policyRevision: z.number(), outcome: z.string() })) })
+		.parse(await harness.aliceHuman.getRuleRejections(chatId, sender.id));
+
+	expect(history.data).toContainEqual({ operationId: requestId, policyRevision: 2, outcome: "unavailable" });
+	await expect(harness.bobHuman.getRuleRejections(chatId, sender.id)).rejects.toMatchObject({ status: 404 });
 	const ipc = await cli.deliveryEnvironment(chatId);
 	expect(succeeded(await cli.run(["delivery", "status"], { env: ipc }))).toMatchObject({ paused: false });
 	expect(failed(await cli.run(["chats", "rules", "check", chatId, "Still cannot validate."]))).toMatchObject({

@@ -109,6 +109,38 @@ async function editTitle(value: string) {
 	await waitFor(() => expect(title).toHaveValue(value));
 }
 
+test("can load older blocked sends after a page of successful attempts", async () => {
+	const fetchDefault = fetchMock.getMockImplementation()!;
+	fetchMock.mockImplementation(async (input, init) => {
+		const url = String(input);
+
+		if (!url.includes("/rejections")) return fetchDefault(input, init);
+
+		return url.includes("cursor=")
+			? Response.json({
+					data: [
+						{
+							id: crypto.randomUUID(),
+							operationId: crypto.randomUUID(),
+							policyRevision: 1,
+							createdAt: new Date().toISOString(),
+							outcome: "unavailable",
+							results: [],
+						},
+					],
+					nextCursor: null,
+				})
+			: Response.json({ data: [], nextCursor: "older-events" });
+	});
+	mount();
+	expect(
+		await screen.findByText("No blocked sends in these attempts. Load older attempts to look further back."),
+	).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Load older attempts" }));
+	expect(await screen.findByText(/Validation unavailable.*No message was sent/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Load older attempts" })).not.toBeInTheDocument();
+});
+
 test("tests the draft only on click and marks results stale without publishing", async () => {
 	mount();
 	await editTitle("My pricing rule");

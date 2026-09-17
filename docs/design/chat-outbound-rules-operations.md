@@ -99,12 +99,21 @@ The provider receives each enabled instruction and the current recipient-visible
 message, including authorized reveal values. No transcript, keys, owner profile,
 or rejected-draft history is supplied. SDK request/response logging is disabled.
 
-Evaluation audits store a keyed digest, rule results, revision, decision/model
-versions, token usage, and latency. They retain no message body or plaintext
-reveal. Immutable revision and result text remain private to the sender's owner.
-An hourly maintenance sweep deletes evaluations older than 30 days and unused old
-revisions, retaining current and referenced revisions. The history query also
-excludes expired entries between sweeps.
+Evaluation events in S2 store a keyed digest, the captured rules and results,
+revision, decision/model versions, token usage, and latency. They retain no message
+body or plaintext reveal. Streams use `chats/{chatId}/outbound-rules/{senderAgentId}`,
+with infinite retention and owner-only history access. PostgreSQL holds only the
+current editable rules. There is no age-based purge or retention worker.
+
+Each history page examines at most 50 events and filters out successful decisions.
+A page with no blocked sends can still have an older-page cursor. Cursors use S2
+sequence positions, so later appends do not shift earlier pages. Missing or malformed
+history is reported as unavailable, not shown as an empty list.
+
+The chat-prefix cleanup used for chat/profile deletion removes private event
+streams too. A short database key-share lock makes deletion wait for an in-flight
+event append; the provider check runs outside that lock. An uncertain event append
+is not retried at the application layer, and it blocks the associated send.
 
 `mutation: "none"` in a valid rule error guarantees no message or attached receipt
 was appended. The CLI checks its operation, chat, sender, code, and status before

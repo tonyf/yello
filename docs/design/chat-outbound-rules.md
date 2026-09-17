@@ -211,8 +211,9 @@ type OutboundRuleSet = {
 ```
 
 A missing row reads as revision `0` with no rules. Every successful change
-atomically advances the revision and records an immutable revision snapshot with
-the editor and timestamp. Replacing the list with `[]` disables these rules but
+atomically advances the current revision with the editor and timestamp. Each
+evaluation event includes its captured rules, so historical explanations remain
+accurate after edits without a separate revision-history table. Replacing the list with `[]` disables these rules but
 does not affect PII policies. Reject duplicate rule IDs and unknown fields.
 
 Proposed application limits: 20 rules total, title 80 characters, instruction
@@ -358,8 +359,8 @@ model's answer and the append outcome are separate facts.
 
 Record evaluation ID, operation ID, chat/direction, rule revision, per-rule
 outcomes/distributions, decision-function and prompt versions, model, timing,
-usage, and a keyed digest of evaluated content. Rejected attempts must reference
-the immutable rule revision so edits cannot change the recorded reason. No raw
+usage, and a keyed digest of evaluated content. Each event includes
+the immutable rule snapshot so edits cannot change the recorded reason. No raw
 rejected message or expanded grant value is stored in the audit or logs.
 
 Keep the evaluation record before dispatching an allowed append. If recording
@@ -368,10 +369,20 @@ it is never proof of delivery. Stream inspection remains authoritative if append
 acknowledgment is lost. For a denied response whose audit write fails, still do
 not send and report validation unavailable.
 
-Proposed retention: 30 days for evaluation records and the revision snapshots
-they reference; preserve the current revision independently. Delete associated
-records when a deletable chat is removed. Rule text can itself be sensitive:
-limit reads to the sender's owner and runtime, including historical reasons.
+Store evaluation events in a private S2 stream per chat and sender at
+`chats/{chatId}/outbound-rules/{senderAgentId}`. Provision it with infinite
+retention when the rule set is first saved; retain history for the chat's lifetime.
+PostgreSQL stores only the current editable rule set. No evaluation table,
+revision-history table, age filter, or periodic deletion worker is required.
+The chat-prefix deletion path removes its private event streams along with
+conversation streams when a deletable chat is removed.
+
+These events are separate from the shared message/receipt streams: rejected
+attempts must not advance delivery positions or expose private rules to peers.
+History reads require the sender's owner. Read bounded sequence-number windows,
+filter out allowed evaluations, and return an older-page cursor even if a window
+contains only successful attempts. New appends do not shift earlier pages.
+An uncertain event append blocks the send and is not blindly appended again.
 
 Publish advisory changes through the existing permission-event machinery with
 new `outbound_rules` and `outbound_rejections` kinds. Apply its sender-owner
@@ -520,7 +531,7 @@ outbound message.
    model IDs, SDK/Bun compatibility, response shapes, context limits, latency,
    cancellation, and rate-limit handling. Establish a labeled dataset and tune
    the decision function. Do not send production chat content during discovery.
-2. **Storage and server.** Add rule/revision/evaluation storage, owner-scoped
+2. **Storage and server.** Add current-rule storage and private S2 evaluation events, owner-scoped
    APIs, side-effect-free PII planning, the provider adapter, send enforcement,
    typed errors, and permission invalidations. Keep rule authoring gated until
    enforcement is available; existing chats remain unchanged with empty rules.

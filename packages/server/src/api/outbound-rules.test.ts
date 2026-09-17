@@ -1,10 +1,30 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
+import { S2Error, type AppendInput, type ReadRecord } from "@s2-dev/streamstore";
 import type { AuthType } from "@server/features/auth/middleware";
 import type { CheckResponse, Customer } from "autumn-js";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const history = vi.hoisted(() => ({
+	records: new Map<string, ReadRecord[]>(),
+	create: vi.fn(),
+	append: vi.fn(),
+	tail: vi.fn(),
+	read: vi.fn(),
+}));
+
+vi.mock("@server/infra/s2", () => ({
+	getS2Basin: () => ({
+		streams: { create: history.create },
+		stream: (name: string) => ({
+			append: (input: AppendInput, options: unknown) => history.append(name, input, options),
+			checkTail: (options: unknown) => history.tail(name, options),
+			read: (input: unknown, options: unknown) => history.read(name, input, options),
+		}),
+	}),
+}));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
@@ -24,7 +44,12 @@ import { toJsonb } from "@server/db/jsonb";
 import * as s from "@server/db/schema";
 import { autumn } from "@server/features/billing";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
-import { loadRuleSet, pruneRuleEvaluations, saveRuleSet } from "@server/features/communication-rules/store";
+import {
+	appendRuleEvaluation,
+	ruleHistoryStream,
+	RuleEvaluationEvent,
+} from "@server/features/communication-rules/history";
+import { loadRuleSet, saveRuleSet } from "@server/features/communication-rules/store";
 import { prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
 import { addDataSharingListener, type DataSharingInvalidation } from "@server/features/data-sharing/events";
 import { hashPiiValue } from "@server/features/data-sharing/pii";
@@ -63,6 +88,47 @@ const providerCalls: Array<{
 	state: { message: { recipientVisibleText: string } };
 	questions: Record<string, unknown>;
 }> = [];
+
+function historyRecords() {
+	return history.records.get(ruleHistoryStream(chat, sender)) ?? [];
+}
+
+function historyEvents() {
+	return historyRecords().map((record) => RuleEvaluationEvent.parse(JSON.parse(record.body)));
+}
+
+function resetHistory() {
+	history.records.clear();
+	history.create.mockReset().mockImplementation(async ({ stream }: { stream: string }) => {
+		if (history.records.has(stream)) throw new S2Error({ message: "Exists", status: 409 });
+		history.records.set(stream, []);
+	});
+	history.append.mockReset().mockImplementation(async (name: string, input: AppendInput) => {
+		const records = history.records.get(name);
+
+		if (!records) throw new S2Error({ message: "Missing stream", status: 404 });
+		const start = records.length;
+
+		for (const record of input.records) {
+			records.push({ seqNum: records.length, body: String(record.body), headers: [], timestamp: new Date() });
+		}
+
+		return { start: { seqNum: start }, end: { seqNum: records.length } };
+	});
+	history.tail
+		.mockReset()
+		.mockImplementation(async (name: string) => ({ tail: { seqNum: history.records.get(name)?.length ?? 0 } }));
+	history.read
+		.mockReset()
+		.mockImplementation(
+			async (name: string, input: { start: { from: { seqNum: number } }; stop: { limits: { count: number } } }) => ({
+				records:
+					history.records
+						.get(name)
+						?.slice(input.start.from.seqNum, input.start.from.seqNum + input.stop.limits.count) ?? [],
+			}),
+		);
+}
 
 function request(
 	suffix = "",
@@ -146,6 +212,7 @@ afterEach(() => {
 });
 
 beforeEach(async () => {
+	resetHistory();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
 	vi.stubEnv("OUTBOUND_RULES_ENABLED", "true");
 	vi.stubEnv("AUTUMN_SECRET_KEY", "");
@@ -260,7 +327,7 @@ describe("directional outbound rules", () => {
 		);
 
 		expect(writes.sort()).toEqual(["conflict", "saved"]);
-		expect(await db.select().from(s.chatOutboundRuleRevision)).toHaveLength(2);
+		expect((await loadRuleSet(chat, sender))?.revision).toBe(2);
 	});
 
 	it("enforces saved rules with authoring off but permits individual deactivation and clearing", async () => {
@@ -311,7 +378,7 @@ describe("directional outbound rules", () => {
 		providerOutcome = "violates";
 		await expect(send("A discount for private@example.test")).rejects.toBeInstanceOf(OutboundSendRejected);
 		expect(providerCalls[0].state.message.recipientVisibleText).toBe("A discount for [redacted email]");
-		const audit = await db.select().from(s.chatOutboundEvaluation);
+		const audit = historyEvents();
 		expect(audit).toHaveLength(1);
 		expect(audit[0].outcome).toBe("rejected");
 		expect(JSON.stringify(audit)).not.toContain("private@example.test");
@@ -373,7 +440,7 @@ describe("directional outbound rules", () => {
 		};
 
 		await send();
-		expect((await db.select().from(s.chatOutboundEvaluation))[0].policyRevision).toBe(1);
+		expect(historyEvents()[0]).toMatchObject({ policyRevision: 1, rules: [rule] });
 		await save([rule], 2);
 		providerHook = async () => {
 			await db
@@ -403,58 +470,141 @@ describe("directional outbound rules", () => {
 		expect(changes).toEqual([{ chatId: chat, senderAgentId: sender, kind: "outbound_rejections" }]);
 	});
 
-	it("paginates rejections without dropping records within the same millisecond", async () => {
+	it("paginates S2 events without dropping equal timestamps or including later appends", async () => {
 		await save();
-		const snapshot = await loadRuleSet(chat, sender);
+		providerOutcome = "violates";
+		await expect(send()).rejects.toBeInstanceOf(OutboundSendRejected);
+		const original = historyRecords()[0];
 
-		for (let index = 0; index < 53; index++) {
-			await db.insert(s.chatOutboundEvaluation).values({
-				ruleSetId: snapshot!.id,
-				policyRevision: 1,
-				operationId: crypto.randomUUID(),
-				contentDigest: "synthetic-digest",
-				outcome: "unavailable",
-				results: toJsonb([]),
-				requestedModel: "fixture",
-				decisionVersion: "fixture",
-				latencyMs: 1,
-				createdAt: sql`date_trunc('second', now()) + ${index} * interval '1 microsecond'`,
+		for (let index = 1; index < 53; index++)
+			historyRecords().push({
+				...original,
+				seqNum: index,
+				body: JSON.stringify({ ...historyEvents()[0], id: crypto.randomUUID() }),
 			});
-		}
 
 		const first = await (await request("/rejections")).json();
 		expect(first.data).toHaveLength(50);
+		await expect(send()).rejects.toBeInstanceOf(OutboundSendRejected);
 		const second = await (await request(`/rejections?cursor=${first.nextCursor}`)).json();
 		expect(second.data).toHaveLength(3);
 		expect(second.nextCursor).toBeNull();
 		expect(new Set([...first.data, ...second.data].map((entry: { id: string }) => entry.id)).size).toBe(53);
 		expect((await request("/rejections?cursor=malformed")).status).toBe(400);
+
+		const wrongStream = Buffer.from(JSON.stringify({ stream: ruleHistoryStream(chat, peer), before: "3" })).toString(
+			"base64url",
+		);
+
+		expect((await request(`/rejections?cursor=${wrongStream}`)).status).toBe(400);
+
+		const beyondTail = Buffer.from(
+			JSON.stringify({ stream: ruleHistoryStream(chat, sender), before: "999" }),
+		).toString("base64url");
+
+		expect((await request(`/rejections?cursor=${beyondTail}`)).status).toBe(400);
 	});
 
-	it("fails closed if a completed model decision cannot be audited", async () => {
+	it("fails closed on an uncertain audit append without appending the event again", async () => {
 		await save();
-		await client.exec('ALTER TABLE "chat_outbound_evaluation" ADD CONSTRAINT unavailable_audit CHECK (false)');
-
-		try {
-			await expect(send()).rejects.toMatchObject({
-				body: { error: "outbound_rule_validation_unavailable", mutation: "none" },
-			});
-			expect(providerCalls).toHaveLength(1);
-		} finally {
-			await client.exec('ALTER TABLE "chat_outbound_evaluation" DROP CONSTRAINT unavailable_audit');
-		}
+		const append = history.append.getMockImplementation()!;
+		history.append.mockImplementationOnce(async (...args) => {
+			await append(...args);
+			throw new Error("Append acknowledgment lost");
+		});
+		await expect(send()).rejects.toMatchObject({
+			body: { error: "outbound_rule_validation_unavailable", mutation: "none" },
+		});
+		expect(providerCalls).toHaveLength(1);
+		expect(history.append).toHaveBeenCalledOnce();
+		expect(historyEvents()).toHaveLength(1);
 	});
 
-	it("retains current revisions and purges expired evaluations and old revisions", async () => {
+	it("retains old events and their rule snapshots after rules are edited", async () => {
+		await save();
+		providerOutcome = "violates";
+		await expect(send()).rejects.toBeInstanceOf(OutboundSendRejected);
+		const oldEvent = { ...historyEvents()[0], createdAt: new Date(Date.now() - 90 * 86400000).toISOString() };
+		historyRecords()[0] = { ...historyRecords()[0], body: JSON.stringify(oldEvent) };
+		await save([], 1);
+		expect(historyEvents()[0]).toMatchObject({ policyRevision: 1, rules: [rule] });
+		expect((await loadRuleSet(chat, sender))?.revision).toBe(2);
+		expect((await (await request("/rejections")).json()).data).toHaveLength(1);
+	});
+
+	it("provisions infinite retention and allows cleanup during an S2 outage", async () => {
+		const second = { ...rule, id: crypto.randomUUID(), title: "Second rule" };
+		await save([rule, second]);
+		expect(history.create).toHaveBeenCalledWith(
+			{ stream: ruleHistoryStream(chat, sender), config: { retentionPolicy: { infinite: {} } } },
+			expect.any(Object),
+		);
+		history.create.mockRejectedValue(new Error("S2 unavailable"));
+		await save([second], 1);
+		await save([], 2);
+		expect(history.create).toHaveBeenCalledOnce();
+	});
+
+	it("rolls back a first rule save if its history stream cannot be provisioned", async () => {
+		history.create.mockRejectedValue(new Error("S2 unavailable"));
+		expect((await request("", { method: "PUT", body: { expectedRevision: 0, rules: [rule] } })).status).toBe(503);
+		expect(await loadRuleSet(chat, sender)).toBeNull();
+	});
+
+	it("keeps rejection history owner-only and independent between directions", async () => {
+		await save();
+		providerOutcome = "violates";
+		await expect(send()).rejects.toBeInstanceOf(OutboundSendRejected);
+		expect((await request("/rejections", { userId: peerOwner })).status).toBe(404);
+		expect((await request("/rejections", { agentId: sender })).status).toBe(401);
+		expect(history.read).not.toHaveBeenCalled();
+		expect((await (await request("/rejections", { senderId: peer })).json()).data).toEqual([]);
+	});
+
+	it("does not turn S2 read failures or foreign events into an empty history", async () => {
 		await save();
 		await send();
-		await save([], 1);
-		await db.update(s.chatOutboundEvaluation).set({ createdAt: sql`now() - interval '31 days'` });
-		await db.update(s.chatOutboundRuleRevision).set({ createdAt: sql`now() - interval '31 days'` });
-		await pruneRuleEvaluations();
-		expect(await db.select().from(s.chatOutboundEvaluation)).toHaveLength(0);
-		expect((await db.select().from(s.chatOutboundRuleRevision)).map((row) => row.revision)).toEqual([2]);
-		expect((await loadRuleSet(chat, sender))?.revision).toBe(2);
+		history.read.mockRejectedValueOnce(new Error("S2 unavailable"));
+		expect((await request("/rejections")).status).toBe(503);
+		historyRecords()[0] = {
+			...historyRecords()[0],
+			body: JSON.stringify({ ...historyEvents()[0], senderAgentId: peer }),
+		};
+		expect((await request("/rejections")).status).toBe(503);
+	});
+
+	it("can page past successful sends to older rejections and handles partial S2 batches", async () => {
+		await save();
+		providerOutcome = "violates";
+		await expect(send()).rejects.toBeInstanceOf(OutboundSendRejected);
+		const first = historyRecords()[0];
+		const event = historyEvents()[0];
+
+		for (let index = 1; index < 53; index++)
+			historyRecords().push({
+				...first,
+				seqNum: index,
+				body: JSON.stringify({ ...event, id: crypto.randomUUID(), outcome: "allowed" }),
+			});
+		const read = history.read.getMockImplementation()!;
+		history.read.mockImplementation(async (...args) => ({ records: (await read(...args)).records.slice(0, 7) }));
+		const page = await (await request("/rejections")).json();
+		expect(page.data).toEqual([]);
+		expect(page.nextCursor).toBeTypeOf("string");
+		const older = await (await request(`/rejections?cursor=${page.nextCursor}`)).json();
+		expect(older.data).toHaveLength(1);
+		expect(older.data[0].id).toBe(event.id);
+		expect(older.nextCursor).toBeNull();
+	});
+
+	it("does not append history after the chat and its rule set have been deleted", async () => {
+		await save();
+		await send();
+		const event = historyEvents()[0];
+		await db.delete(s.chat).where(eq(s.chat.id, chat));
+		history.append.mockClear();
+		await expect(appendRuleEvaluation({ ...event, id: crypto.randomUUID() })).rejects.toThrow("history");
+		expect(history.append).not.toHaveBeenCalled();
 	});
 
 	it("preserves the normal PII approval path for real sends", async () => {

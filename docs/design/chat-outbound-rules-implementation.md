@@ -10,8 +10,8 @@ downgrade until the owner upgrades or disables the rules.
 ## Implementation
 
 - Directional, owner-edited rules use a separate versioned resource with compare
-  and swap updates, immutable revisions, sender-scoped invalidation, and private
-  rejection history. Neither the peer nor sibling agents can read these rules.
+  and swap updates, sender-scoped invalidation, and private S2 rejection history.
+  Events embed immutable rule snapshots. Neither the peer nor sibling agents can read these rules.
 - The TypeSafe SDK evaluates all enabled rules in one typed Choice request.
   Every rule must pass; uncertainty and provider or audit failure block sending.
   Provider calls have a three-second deadline, no retries, size/rate/concurrency
@@ -33,8 +33,9 @@ downgrade until the owner upgrades or disables the rules.
 - CLI `chats rules get`, `check`, and owner-authenticated `set` expose the same
   revision and evaluation contract. Documentation covers commands, agent error
   handling, privacy, rollout, and synthetic provider evaluation.
-- Rejection metadata and revisions are retained for 30 days. Audits contain an
-  HMAC digest and typed outcomes, never rejected message bodies or model prose.
+- Evaluation events are retained in S2 for the chat's lifetime. They contain an
+  HMAC digest, captured rules, and typed outcomes, never rejected message bodies or
+  model prose. PostgreSQL stores only current rules; there is no retention worker.
 
 ## Embedded database correction
 
@@ -130,9 +131,9 @@ access to `autumn.check`. Subscription status/expiry parsing and the manual time
 race were removed. Customer creation and checking share an abort deadline and use
 the existing SDK's fail-closed configuration. No runtime plan-name fallback remains.
 
-The retention timer enforces the reviewed 30-day storage limit for evaluation
-metadata and unused old rule revisions. It is independent of billing and performs
-no model checks. Enabled rules are already batched in one TypeSafe `systemOne`
+The initial implementation included a 30-day retention timer based on a proposed
+spec default, not an explicit user choice. The subsequent S2 change below removes
+that policy and timer. Enabled rules are already batched in one TypeSafe `systemOne`
 request per message, with up to eight concurrent message evaluations per process.
 The existing SDK-wire, concurrency, and retention tests verify these behaviors.
 
@@ -142,3 +143,26 @@ sender billing scope, denied and unavailable access, downgrade and cleanup,
 retention, one-request rule batching, and eight concurrent message evaluations.
 Final hosted results are recorded on PR #205. Catalog publishing and feature-only
 backfill are release actions, not changes made by this PR.
+
+
+## S2 evaluation history, September 17, 2026
+
+The user requested S2 events instead of database evaluation records and a retention
+worker. Current rule settings remain in PostgreSQL with compare-and-swap editing.
+Private per-chat/per-sender S2 events contain complete rule snapshots and evaluation
+metadata, so both historical database tables and `maintenance.ts` are removed.
+The unshipped migration now creates only the current rule-set table.
+
+Streams are provisioned with infinite retention when rules are first saved, inside
+the save transaction. Existing rules can be disabled or removed during an S2 outage.
+History uses bounded sequence-number pages and remains owner-only. An uncertain S2
+append fails the send before message/receipt append and is not duplicated by the
+error path. Chat deletion reuses chat-prefix stream cleanup; a key-share lock
+coordinates in-flight history appends with deletion without locking model checks.
+
+Local validation passed: 105 focused server tests, 13 editor tests, repository
+type checks, and lint/format checks. The live CLI workflow passed 769 assertions
+using embedded PostgreSQL and real S2-lite, including private history retrieval,
+peer denial, and unchanged conversation positions after a blocked send. Final
+hosted results are recorded on PR #205. No release, deployment, or production
+configuration change has been made.

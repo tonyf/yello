@@ -24,7 +24,7 @@ import {
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { parsePostgresError } from "@server/infra/postgres-errors";
-import { type ChatStore, getS2Basin, useChatStore } from "@server/infra/s2";
+import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
 import {
 	AppendOperation,
 	DirectionalLayout,
@@ -826,12 +826,7 @@ const app = new Hono<{
 				publishDiscoveryInvalidation({ profileId });
 
 			try {
-				if (deleted.storage)
-					await Promise.all(
-						deleted.storage.directions.map((direction) =>
-							getS2Basin().streams.delete({ stream: direction.streamId }),
-						),
-					);
+				await deleteChatStreams(deleted.id, getS2Basin());
 			} catch (error) {
 				console.error("[chats] Failed to delete chat stream", {
 					chatId,

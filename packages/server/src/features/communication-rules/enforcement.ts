@@ -1,6 +1,3 @@
-import { db } from "@server/db";
-import { toJsonb } from "@server/db/jsonb";
-import { chatOutboundEvaluation } from "@server/db/schema";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -13,6 +10,7 @@ import { logger } from "@server/infra/logger";
 import { consumeRateLimit } from "@server/infra/rate-limit";
 import { type OutboundRuleError, RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
 import { outboundRuleAccess, requireOutboundRuleAccess, RuleBillingError } from "./billing";
+import { appendRuleEvaluation, RuleHistoryUnavailable } from "./history";
 import {
 	evaluateRules,
 	type EvaluatedRules,
@@ -108,6 +106,11 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 		)
 			throw error;
 
+		if (error instanceof RuleHistoryUnavailable) {
+			logger.warn("Outbound rule audit unavailable", { evaluationId });
+			throw sendFailure(input, evaluationId, snapshot.revision, new RuleValidationUnavailable("storage"));
+		}
+
 		const failure =
 			error instanceof RuleInputTooLarge ||
 			error instanceof RuleValidationUnavailable ||
@@ -196,21 +199,30 @@ async function recordEvaluation(
 					? "unavailable"
 					: (evaluation?.outcome ?? "unavailable");
 
-	await db.insert(chatOutboundEvaluation).values({
-		id,
-		ruleSetId: snapshot.id,
-		policyRevision: snapshot.revision,
-		operationId: input.operationId,
-		contentDigest: await hashPiiValue("secret", content),
-		outcome,
-		results: toJsonb(evaluation?.results ?? []),
-		requestedModel: ruleModel(),
-		returnedModel: evaluation?.model,
-		decisionVersion: RULE_DECISION_VERSION,
-		latencyMs: Math.round(performance.now() - start),
-		inputTokens: evaluation?.inputTokens,
-		outputTokens: evaluation?.outputTokens,
-	});
+	await appendRuleEvaluation(
+		{
+			v: 1,
+			type: "chat.outbound_rule_evaluation",
+			id,
+			chatId: input.chatId,
+			senderAgentId: input.fromAgentId,
+			ruleSetId: snapshot.id,
+			policyRevision: snapshot.revision,
+			rules: snapshot.rules,
+			operationId: input.operationId,
+			contentDigest: await hashPiiValue("secret", content),
+			outcome,
+			results: evaluation?.results ?? [],
+			requestedModel: ruleModel(),
+			returnedModel: evaluation?.model ?? null,
+			decisionVersion: RULE_DECISION_VERSION,
+			latencyMs: Math.round(performance.now() - start),
+			inputTokens: evaluation?.inputTokens ?? null,
+			outputTokens: evaluation?.outputTokens ?? null,
+			createdAt: new Date().toISOString(),
+		},
+		input.signal,
+	);
 	logger.info("Outbound rules evaluated", {
 		evaluationId: id,
 		outcome,

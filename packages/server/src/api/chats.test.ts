@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 	readSession: vi.fn(),
 	tail: vi.fn(),
 	remove: vi.fn(),
+	listStreams: vi.fn(),
 	create: vi.fn(),
 	deleted: vi.fn(),
 	inserted: vi.fn(),
@@ -58,13 +59,14 @@ vi.mock("@server/features/auth", () => ({
 	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));
 
-vi.mock("@server/infra/s2", () => {
+vi.mock("@server/infra/s2", async (original) => {
 	const basin = {
 		stream: mocks.stream,
-		streams: { delete: mocks.remove, create: mocks.create },
+		streams: { delete: mocks.remove, create: mocks.create, listAll: mocks.listStreams },
 	};
 
 	return {
+		...(await original<typeof import("@server/infra/s2")>()),
 		getS2Basin: () => basin,
 		useChatStore: async (c: { set(k: string, v: unknown): void }, next: () => Promise<void>) => {
 			c.set("basin", basin);
@@ -130,6 +132,9 @@ beforeEach(() => {
 		checkTail: mocks.tail,
 	}));
 	storage = newDirectionalLayout(chatId, agentId, peerId);
+	mocks.listStreams.mockReset().mockImplementation(async function* () {
+		for (const direction of storage.directions) yield { name: direction.streamId };
+	});
 	ownerId = crypto.randomUUID();
 	fencingToken = crypto.randomUUID();
 	mocks.find.mockResolvedValue({
@@ -300,9 +305,16 @@ it("rejects numeric cursors and foreign sender filters", async () => {
 	expect((await app.request(`/${chatId}/messages?fromAgentId=${crypto.randomUUID()}`)).status).toBe(403);
 });
 
-it("deletes both directional streams after deleting the chat", async () => {
+it("deletes directional streams and private rule events after deleting the chat", async () => {
+	const historyStream = `chats/${chatId}/outbound-rules/${agentId}`;
+	mocks.listStreams.mockImplementation(async function* () {
+		for (const direction of storage.directions) yield { name: direction.streamId };
+		yield { name: historyStream };
+	});
 	expect((await app.request(`/${chatId}`, { method: "DELETE" })).status).toBe(200);
-	expect(mocks.remove).toHaveBeenCalledTimes(2);
+	expect(mocks.listStreams).toHaveBeenCalledWith({ prefix: `chats/${chatId}/` });
+	expect(mocks.remove).toHaveBeenCalledTimes(3);
+	expect(mocks.remove).toHaveBeenCalledWith({ stream: historyStream });
 	expect(mocks.deleted.mock.invocationCallOrder[0]).toBeLessThan(mocks.remove.mock.invocationCallOrder[0] ?? 0);
 });
 
@@ -342,7 +354,7 @@ it("A13 deletion invalidates both participants after commit and before slow stre
 		expect(events).toEqual([]);
 		expect(mocks.remove).not.toHaveBeenCalled();
 		committed.resolve();
-		await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce());
 		expect(events).toEqual([{ profileId: agentId }, { profileId: peerId }]);
 		await vi.waitFor(() => {
 			expect(frames.get(agentId)?.join("")).toContain('"type":"chats_changed"');

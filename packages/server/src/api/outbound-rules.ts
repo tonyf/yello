@@ -8,15 +8,19 @@ import {
 } from "@server/features/communication-rules/billing";
 import { admitRuleEvaluation } from "@server/features/communication-rules/enforcement";
 import {
+	listRuleRejections,
+	parseRejectionCursor,
+	RuleHistoryCursorError,
+	RuleHistoryUnavailable,
+} from "@server/features/communication-rules/history";
+import {
 	evaluateRules,
 	RuleInputTooLarge,
 	ruleAuthoringAvailable,
 	RuleValidationUnavailable,
 } from "@server/features/communication-rules/provider";
 import {
-	listRuleRejections,
 	loadRuleSet,
-	parseRejectionCursor,
 	RuleRevisionConflict,
 	saveRuleSet,
 	type StoredRuleSet,
@@ -141,6 +145,11 @@ async function preview(
 const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.onError((error, c) => {
+		if (error instanceof RuleHistoryCursorError) return c.json({ error: "invalid_outbound_rule_cursor" }, 400);
+
+		if (error instanceof RuleHistoryUnavailable)
+			return c.json({ error: "outbound_rule_history_unavailable", message: error.message, retryable: true }, 503);
+
 		if (error instanceof RuleBillingError) {
 			if (error.retryable) c.header("Retry-After", "60");
 
@@ -267,7 +276,7 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 			let cursor: ReturnType<typeof parseRejectionCursor> | undefined;
 
 			try {
-				cursor = query.cursor ? parseRejectionCursor(query.cursor) : undefined;
+				cursor = query.cursor ? parseRejectionCursor(query.cursor, chatId, senderAgentId) : undefined;
 			} catch {
 				return c.json({ error: "invalid_outbound_rule_cursor" }, 400);
 			}
@@ -275,14 +284,8 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const row = await loadRuleSet(chatId, senderAgentId);
 
 			if (!row) return c.json({ data: [], nextCursor: null });
-			const result = await listRuleRejections(row.id, cursor);
 
-			return c.json(
-				OutboundRejections.parse({
-					...result,
-					data: result.data.map((entry) => ({ ...entry, createdAt: entry.createdAt.toISOString() })),
-				}),
-			);
+			return c.json(OutboundRejections.parse(await listRuleRejections(chatId, senderAgentId, cursor)));
 		},
 	);
 

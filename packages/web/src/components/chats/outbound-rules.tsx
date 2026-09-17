@@ -371,9 +371,7 @@ function RejectionHistory({
 	return (
 		<div className="flex flex-col gap-3 border-t pt-4">
 			<p className="font-medium">Recent blocked sends</p>
-			<p className="text-xs text-muted-foreground">
-				Private to you. Message text is not retained. History covers the last 30 days.
-			</p>
+			<p className="text-xs text-muted-foreground">Private to you. Message text is not retained.</p>
 			{history.isError && (
 				<Alert variant="destructive">
 					<AlertTitle>History could not be loaded</AlertTitle>
@@ -386,7 +384,11 @@ function RejectionHistory({
 			)}
 			{history.isPending && <output>Loading history…</output>}
 			{!history.isPending && !history.isError && entries.length === 0 && (
-				<p className="text-sm text-muted-foreground">No blocked sends.</p>
+				<p className="text-sm text-muted-foreground">
+					{history.hasNextPage
+						? "No blocked sends in these attempts. Load older attempts to look further back."
+						: "No blocked sends."}
+				</p>
 			)}
 			{entries.map((entry) => (
 				<div key={entry.id} className="flex flex-col gap-2 rounded-lg border p-3 text-sm">

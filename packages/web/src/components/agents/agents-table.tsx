@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { BotIcon } from "lucide-react";
+import { useRef } from "react";
 import { PageEmpty } from "@/components/page-empty";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,19 @@ const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
+	const inventory = useRef<HTMLDivElement>(null);
+
+	const restoreActionFocus = (agentId: string) => {
+		// CSS chooses the representation; resolve its visible trigger when the portal closes.
+		const triggers = inventory.current?.querySelectorAll<HTMLButtonElement>("button[data-agent-actions]");
+
+		const visible = Array.from(triggers ?? []).find(
+			(button) => button.dataset.agentActions === agentId && button.getClientRects().length > 0,
+		);
+
+		visible?.focus();
+	};
+
 	if (agents.length === 0) {
 		return (
 			<PageEmpty
@@ -27,7 +41,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 	}
 
 	return (
-		<div className="@container/agent-inventory min-w-0">
+		<div ref={inventory} className="@container/agent-inventory min-w-0">
 			<ul className="grid grid-cols-1 gap-3 @2xl/agent-inventory:grid-cols-2 @min-[52rem]/agent-inventory:hidden">
 				{agents.map((agent) => (
 					<li className="min-w-0" key={agent.agentId}>
@@ -51,7 +65,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 										</span>
 									</span>
 								</Link>
-								<AgentActions agent={agent} />
+								<AgentActions agent={agent} onRestoreFocus={() => restoreActionFocus(agent.agentId)} />
 							</ItemHeader>
 							{agent.description && (
 								<ItemContent>
@@ -136,7 +150,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 									)}
 								</TableCell>
 								<TableCell>
-									<AgentActions agent={agent} />
+									<AgentActions agent={agent} onRestoreFocus={() => restoreActionFocus(agent.agentId)} />
 								</TableCell>
 							</TableRow>
 						))}

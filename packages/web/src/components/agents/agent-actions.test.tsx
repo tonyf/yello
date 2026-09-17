@@ -233,9 +233,30 @@ describe("EditAgentDialog", () => {
 });
 
 describe("AgentActions", () => {
+	function inventoryLayout(initial: string) {
+		const layouts = [screen.getByRole("list"), screen.getByRole("table")];
+
+		for (const layout of layouts) {
+			const button = within(layout).getByRole("button", { name: "Actions for Scout" });
+			vi.spyOn(button, "getClientRects").mockImplementation(
+				() => (layout.hidden ? [] : [new DOMRect()]) as unknown as DOMRectList,
+			);
+		}
+
+		const show = (role: string) => {
+			for (const layout of layouts)
+				layout.hidden = layout.tagName.toLowerCase() !== (role === "list" ? "ul" : "table");
+		};
+
+		show(initial);
+
+		return show;
+	}
+
 	test.each(["list", "table"])("opens accessible edit and delete actions in the %s inventory", async (role) => {
 		const user = userEvent.setup();
 		render(<AgentsTable agents={[agent]} ownerHandle="alice" />);
+		inventoryLayout(role);
 		const inventory = within(screen.getByRole(role));
 		expect(inventory.getByRole("link")).toHaveAttribute("href", "/dashboard/agents/scout-id");
 		const trigger = inventory.getByRole("button", { name: "Actions for Scout" });
@@ -250,6 +271,43 @@ describe("AgentActions", () => {
 		expect(mocks.remove).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(mocks.remove).not.toHaveBeenCalled();
+	});
+	test.each([
+		["list", "table", "Edit agent"],
+		["table", "list", "Edit agent"],
+		["list", "table", "Delete agent"],
+		["table", "list", "Delete agent"],
+	])("restores focus from %s to %s after resizing with %s open", async (from, to, action) => {
+		const user = userEvent.setup();
+		render(<AgentsTable agents={[agent]} ownerHandle="alice" />);
+		const show = inventoryLayout(from);
+		await user.click(screen.getByRole("button", { name: "Actions for Scout" }));
+		await user.click(screen.getByRole("menuitem", { name: action }));
+
+		if (action === "Edit agent") {
+			await user.clear(screen.getByRole("textbox", { name: "Name" }));
+			await user.type(screen.getByRole("textbox", { name: "Name" }), "Unsaved name");
+		}
+
+		show(to);
+
+		if (action === "Edit agent") expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Unsaved name");
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Actions for Scout" })).toHaveFocus());
+		expect(mocks.update).not.toHaveBeenCalled();
+		expect(mocks.remove).not.toHaveBeenCalled();
+	});
+	test.each([
+		["list", "table"],
+		["table", "list"],
+	])("restores menu focus after resizing from %s to %s", async (from, to) => {
+		const user = userEvent.setup();
+		render(<AgentsTable agents={[agent]} ownerHandle="alice" />);
+		const show = inventoryLayout(from);
+		await user.click(screen.getByRole("button", { name: "Actions for Scout" }));
+		show(to);
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Actions for Scout" })).toHaveFocus());
 	});
 	test("confirms deletion effects, keeps the dialog on failure, then completes only on successful retry", async () => {
 		const user = userEvent.setup();

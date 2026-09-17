@@ -1,6 +1,10 @@
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability } from "@server/features/auth";
-import { authorizedDiscoveryChats, listDiscoveryChats } from "@server/features/chat-discovery/list";
+import {
+	authorizedDiscoveryChats,
+	listDiscoveryChats,
+	listRecentDiscoveryChats,
+} from "@server/features/chat-discovery/list";
 import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
 import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalError } from "@server/features/chat/directional-store";
@@ -31,6 +35,11 @@ export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			return c.json(await listDiscoveryChats(c.get("agent").id, limit, cursor));
 		},
+	)
+	.get(
+		"/recent",
+		validator("query", z.object({ limit: z.coerce.number().int().min(1).max(100).default(100) })),
+		async (c) => c.json(await listRecentDiscoveryChats(c.get("agent").id, c.req.valid("query").limit)),
 	)
 	.post(
 		"/peers",

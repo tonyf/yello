@@ -14,6 +14,8 @@ export type DiscoveryChat = z.infer<typeof DiscoveryChat>;
 
 export const DiscoveryPage = z.object({ data: z.array(DiscoveryChat), cursor: z.string().nullable() });
 
+export const RecentDiscoveryChats = z.object({ data: z.array(DiscoveryChat), hasMore: z.boolean() });
+
 export const DiscoveryEvent = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("ready") }),
 	z.object({ type: z.literal("chats_changed") }),

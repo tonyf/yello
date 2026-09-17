@@ -186,6 +186,59 @@ async function claudeFixture() {
 	};
 }
 
+test.each(["codex", "claude"] as const)(
+	"%s startup and resume inject fresh peers without changing sharing",
+	async (via) => {
+		const f = via === "codex" ? fixture() : await claudeFixture();
+		const first = context((await f.run()).stdout);
+		expect(first).toContain("alice/payments");
+		expect(first).toContain("Investigating the payments integration");
+		// Default credentials omit presence:read; discovery does not widen grants to fill it in.
+		expect(first).toContain('"presence":"unknown"');
+		f.api.state.peerDescription = "Finished payments; reviewing bank settlement";
+
+		const resumed = context(
+			(
+				await f.run({
+					input: JSON.stringify({
+						hook_event_name: "SessionStart",
+						session_id: "one",
+						cwd: f.directory,
+						source: "resume",
+					}),
+				})
+			).stdout,
+		);
+
+		expect(resumed).toContain("Finished payments; reviewing bank settlement");
+		expect(resumed).not.toContain("Investigating the payments integration");
+		expect(f.api.state.registrations).toBe(1);
+		expect(f.api.state.sharingUpdates).toEqual([]);
+		expect(f.api.state.capabilityRequests).toEqual([]);
+		expect(f.api.requests).not.toContain("/api/presence/snapshots");
+		f.api.state.failPeerDiscovery = true;
+		const unavailable = context((await f.run()).stdout);
+		expect(unavailable).toContain('"status":"unavailable"');
+		expect(unavailable).not.toContain("alice/payments");
+		expect(f.storage.getStartup(`${via}:one`)?.failure).toBeUndefined();
+	},
+);
+
+test("changing the selected identity during peer discovery discards the old briefing", async () => {
+	const f = fixture();
+	f.api.state.beforePeerProfile = () => {
+		const assignment = f.storage.getAssignment("codex:one");
+
+		if (!assignment) throw new Error("Missing test assignment");
+		f.storage.clearAssignment("codex:one", assignment.revision);
+	};
+
+	const result = await f.run();
+	expect(context(result.stdout)).toBe("");
+	expect(f.storage.getAssignment("codex:one")?.cleared).toBe(true);
+	expect(result.stdout).not.toContain("alice/payments");
+});
+
 test.each(["private", "public", "organization"] as const)(
 	"startup applies %s from hook cwd and preserves live permissions across resume",
 	async (visibility) => {

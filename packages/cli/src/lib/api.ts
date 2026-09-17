@@ -1,7 +1,12 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
 import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
-import { DiscoveryPage, DiscoveryPeers, MAX_DISCOVERY_PAGE_SIZE } from "@yellobook/server/chat-discovery";
+import {
+	DiscoveryPage,
+	DiscoveryPeers,
+	MAX_DISCOVERY_PAGE_SIZE,
+	RecentDiscoveryChats,
+} from "@yellobook/server/chat-discovery";
 import {
 	type AppendOperation,
 	DirectionalStreamError,
@@ -158,7 +163,7 @@ export class YelloApi {
 		);
 	}
 
-	async connections(query: { q?: string; page: number; pageSize: number }) {
+	async connections(query: { q?: string; page: number; pageSize: number; sourceAgentId?: string }) {
 		const search: InferRequestType<RpcClient["connections"]["$get"]>["query"] = {
 			page: String(query.page),
 			pageSize: String(query.pageSize),
@@ -166,7 +171,18 @@ export class YelloApi {
 
 		if (query.q) search.q = query.q;
 
+		if (query.sourceAgentId) search.sourceAgentId = query.sourceAgentId;
+
 		return parseResponse(await this.rpc.connections.$get({ query: search }, this.options("connections:list")));
+	}
+
+	async presenceSnapshots(agentIds: string[]) {
+		return parseResponse(
+			await this.rpc.presence.snapshots.$get(
+				{ query: { agentIds: agentIds.join(",") } },
+				this.options("presence:read"),
+			),
+		);
 	}
 
 	async requestConnection(username: string, reason?: string) {
@@ -195,6 +211,12 @@ export class YelloApi {
 		const response = await this.authorizedFetch(url.toString(), undefined, "chats:list");
 
 		return DiscoveryPage.parse(await response.json());
+	}
+
+	async recentDiscoveryChats() {
+		return RecentDiscoveryChats.parse(
+			await parseResponse(await this.rpc.chats.discovery.recent.$get({ query: {} }, this.options("chats:list"))),
+		);
 	}
 
 	async discoveryPeers(peerProfileIds: string[]) {

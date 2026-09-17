@@ -3,6 +3,7 @@ import { cliCommand } from "@/lib/current-cli";
 import { CODEX_DELIVERY_UNAVAILABLE } from "@/lib/delivery/codex-host";
 import { CliError } from "@/lib/json-output";
 import type { HookHost } from "./input";
+import { peerBriefingContext, type PeerBriefing } from "./peer-briefing";
 
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
@@ -17,9 +18,10 @@ export type StartupResult = {
 	askDelivery?: boolean;
 	delivery?: { selection: { mode: string }; paused: boolean; revision: string; assignmentRevision: string };
 	stream?: { active: boolean };
+	peers?: PeerBriefing;
 };
 
-/** Native connections manage setup. Model context contains identity facts, not chores or transient readiness. */
+/** Native connections manage setup. Model context supplies identity and peers without startup chores. */
 function sessionContext(result: StartupResult) {
 	if (result.state === "needs_action" || result.state === "skipped") return "";
 
@@ -28,7 +30,7 @@ function sessionContext(result: StartupResult) {
 
 	const visibility = result.visibility ? ` Agent visibility: ${result.visibility}.` : "";
 
-	return `Yello session context.${identity}${visibility}`;
+	return `Yello session context.${identity}${visibility}${peerBriefingContext(result.peers)}`;
 }
 
 function startupWarning(result: StartupResult) {
@@ -97,7 +99,7 @@ function claudeHookOutput(result: StartupResult): SessionStartOutput {
 	return {
 		hookSpecificOutput: {
 			hookEventName: "SessionStart",
-			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}`,
+			additionalContext: `Yello: ${result.state}.${result.failure ? ` Startup failure: ${result.failure.code}.` : ""}${identity}${connection}${delivery}${stream}${sharing}${question}${sharingChanges}${result.action ? ` ${result.action}` : ""}${peerBriefingContext(result.peers)}`,
 		},
 	};
 }

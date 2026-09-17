@@ -229,3 +229,8 @@ removal. All 65 focused API, provider, and billing tests passed, including rule
 enforcement, credential loss, cleanup, paid-access denial, and downgrade recovery.
 Server type checks, lint, formatting, and diff checks passed. Hosted validation
 is recorded on PR #205. No production configuration or release was changed.
+
+Concurrent changes on `main` then blocked PR CI with a shared CLI import conflict.
+Integration with `cc7318aa` preserves both the bounded discovery-page constant and
+the new recent-chat schema, along with the upstream peer-context and web-spacing
+changes. The affected CLI, server, and web suites passed 145 tests.

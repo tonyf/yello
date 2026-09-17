@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentAuthClient } from "@auth/agent";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentAuthClient, generateKeypair } from "@auth/agent";
 import { DirectionalStreamError } from "@yellobook/server/directional-protocol";
+import { FileAgentStorage } from "@/lib/agent-storage";
 import { isTransientError, parseRetryAfter, YelloApi } from "@/lib/api";
 import { CliError } from "@/lib/json-output";
 
@@ -90,6 +94,63 @@ describe("agent API client", () => {
 		expect(isTransientError(new CliError("bad", "http_400", 400))).toBe(false);
 	});
 });
+
+test.each(["missing", "pending", "denied", "revoked", "active"] as const)(
+	"presence requests never start authorization through the real Agent Auth SDK with grant state %s",
+	async (status) => {
+		const directory = mkdtempSync(join(tmpdir(), "yello-presence-grant-"));
+		const storage = new FileAgentStorage(join(directory, "state.json"));
+		const requests: string[] = [];
+		let approvals = 0;
+
+		const transport = Object.assign(
+			async (input: RequestInfo | URL, init?: RequestInit) => {
+				requests.push(new Request(input, init).url);
+
+				return Response.json({ available: true, asOf: new Date().toISOString(), snapshots: [] });
+			},
+			{ preconnect: fetch.preconnect },
+		);
+
+		const auth = new AgentAuthClient({
+			storage,
+			fetch: transport,
+			onApprovalRequired: () => {
+				approvals++;
+			},
+		});
+
+		try {
+			await storage.setAgentConnection("runtime", {
+				agentId: "runtime",
+				hostId: "host",
+				providerName: "Yello",
+				issuer: "https://fixture.test/api/auth",
+				mode: "delegated",
+				agentKeypair: await generateKeypair(),
+				capabilityGrants: status === "missing" ? [] : [{ capability: "presence:read", status }],
+				createdAt: Date.now(),
+			});
+			const original = readFileSync(storage.file, "utf8");
+			const api = new YelloApi("https://fixture.test", auth, "runtime", transport);
+			const peerId = crypto.randomUUID();
+
+			if (status === "active") {
+				expect((await api.presenceSnapshots([peerId])).available).toBe(true);
+				expect(requests).toEqual([`https://fixture.test/api/presence/snapshots?agentIds=${peerId}`]);
+			} else {
+				await expect(api.presenceSnapshots([peerId])).rejects.toMatchObject({ code: "capability_not_granted" });
+				expect(requests).toEqual([]);
+			}
+
+			expect(approvals).toBe(0);
+			expect(readFileSync(storage.file, "utf8")).toBe(original);
+		} finally {
+			auth.destroy();
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
 
 for (const changeDuringSigning of [false, true]) {
 	test(`API mutations recheck selection after preflight (during signing: ${changeDuringSigning})`, async () => {

@@ -86,6 +86,8 @@ test("pi connector provisions once, supports native CLI lookup, and removes its 
 	const f = fixture();
 	const first = f.start();
 	const startup = await first.context;
+	expect(startup.content).toContain("alice/payments");
+	expect(startup.content).toContain("Investigating the payments integration");
 	expect(startup.content).not.toMatch(/pending|Run |question|initializing/);
 	expect(startup.content).toContain("private");
 	expect(startup).toMatchObject({
@@ -122,8 +124,13 @@ test("pi connector provisions once, supports native CLI lookup, and removes its 
 	first.child.stdin.end();
 	await first.exited;
 	expect(existsSync(path)).toBe(false);
+	f.api.state.peerDescription = "Reviewing settlement after payments";
 	const resumed = f.start();
-	expect(await resumed.context).toMatchObject({ type: "context", content: expect.stringContaining("alice/") });
+	const resumedContext = await resumed.context;
+	expect(resumedContext.type).toBe("context");
+	expect(resumedContext.content).toContain("alice/");
+	expect(resumedContext.content).toContain("Reviewing settlement after payments");
+	expect(resumedContext.content).not.toContain("Investigating the payments integration");
 	expect(f.api.state.registrations).toBe(1);
 });
 

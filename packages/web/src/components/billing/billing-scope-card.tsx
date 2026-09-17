@@ -268,7 +268,7 @@ function BillingScopeContent({
 	handleSelectPlan: (planId: string) => Promise<void>;
 }) {
 	return (
-		<CardContent>
+		<CardContent className="space-y-6">
 			{billingUnavailable ? (
 				<p className="text-sm text-muted-foreground">
 					Billing details are unavailable. Your plan and limits could not be checked.

@@ -705,7 +705,7 @@ function VisibleAgentCard({
 				</div>
 			</div>
 			{canStartChat ? (
-				<Button className="shrink-0" onClick={onChat} size="sm" variant="outline">
+				<Button className="shrink-0" onClick={onChat} variant="secondary">
 					<MessageSquareIcon data-icon="inline-start" />
 					Chat
 				</Button>

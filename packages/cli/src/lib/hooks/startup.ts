@@ -2,13 +2,15 @@ import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
-import { getServerUrl } from "@/lib/runtime";
+import { requestScope } from "@/lib/request";
+import { getServerUrl, requireAgentRuntime } from "@/lib/runtime";
 import type { SessionContext } from "@/lib/session-context";
 import { attachSelectedSession } from "./attachment-service";
 import { connectionFor } from "./host-connection";
 import { inspectStartup, startIdentity, startupLease, verifyStartupIdentity } from "./identity";
 import type { HookHost } from "./input";
 import { type StartupResult, startupFailure } from "./output";
+import { collectPeerBriefing, peerBriefingSignal, unavailablePeerBriefing } from "./peer-briefing";
 import { closeRegistration } from "./registration";
 import { inspectStartupStatus } from "./startup-status";
 
@@ -20,6 +22,46 @@ export async function sessionStartup(
 	nativeSocket: string | undefined,
 	signal: AbortSignal,
 	cwd = process.cwd(),
+): Promise<StartupResult> {
+	const result = await initializeSession(context, via, nativeSocket, signal, cwd);
+
+	if (result.state !== "ready" && result.state !== "pending") return result;
+
+	// Discovery runs after successful setup: its deadline cannot undo a bound identity or delivery.
+	try {
+		const peers = await requestScope.run(peerBriefingSignal(signal), async () => {
+			const runtime = await requireAgentRuntime({}, { kind: "agent-session", key: context.key, source: "hook" });
+
+			try {
+				if (runtime.agent.handle !== result.handle || runtime.serverUrl !== result.serverUrl)
+					throw new CliError("The startup identity changed during discovery.", "assignment_changed");
+				const briefing = await collectPeerBriefing(runtime.api, runtime.agent, signal);
+				runtime.assertCurrent();
+
+				return briefing;
+			} finally {
+				runtime.auth.destroy();
+			}
+		});
+
+		return { ...result, peers };
+	} catch (error) {
+		if (
+			error instanceof CliError &&
+			["assignment_changed", "identity_mismatch", "session_unselected"].includes(error.code)
+		)
+			return { state: "skipped" };
+
+		return { ...result, peers: unavailablePeerBriefing() };
+	}
+}
+
+async function initializeSession(
+	context: SessionContext,
+	via: HookHost,
+	nativeSocket: string | undefined,
+	signal: AbortSignal,
+	cwd: string,
 ): Promise<StartupResult> {
 	let release: (() => void) | undefined;
 	let record: StartupRecord | null = null;

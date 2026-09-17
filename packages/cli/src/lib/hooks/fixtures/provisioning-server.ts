@@ -10,6 +10,7 @@ function sharingInput(body: Partial<AgentSharing>): AgentSharing {
 /** Minimal Agent Auth boundary for command fault injection; live integration uses CliE2EHarness. */
 export function provisioningServer() {
 	const runtimeId = crypto.randomUUID();
+	const peerId = crypto.randomUUID();
 	const requests: string[] = [];
 	let origin = "";
 
@@ -24,6 +25,9 @@ export function provisioningServer() {
 		profileStatus: 200,
 		profileName: "Hook",
 		profileKind: "ephemeral",
+		peerDescription: "Investigating the payments integration",
+		failPeerDiscovery: false,
+		beforePeerProfile: () => {},
 		profileUpdates: [] as Array<{ name?: string; description?: string }>,
 		username: "",
 		sharing: { visibility: "private", organizationId: null } as AgentSharing,
@@ -82,6 +86,33 @@ export function provisioningServer() {
 			requests.push(path);
 
 			switch (path) {
+				case "/api/profiles/alice":
+					state.beforePeerProfile();
+
+					return state.failPeerDiscovery
+						? new Response(null, { status: 503 })
+						: Response.json({
+								profile: { username: "alice" },
+								agents: [
+									{
+										agentId: peerId,
+										username: "payments",
+										name: "Payments",
+										description: state.peerDescription,
+										lastActiveAt: new Date().toISOString(),
+									},
+								],
+							});
+				case "/api/connections":
+					return Response.json({ data: [], pagination: { hasMore: false } });
+				case "/api/chats/discovery":
+					return Response.json({ data: [], cursor: null });
+				case "/api/presence/snapshots":
+					return Response.json({
+						available: true,
+						asOf: new Date().toISOString(),
+						snapshots: [{ agentId: peerId, status: "online", state: "idle" }],
+					});
 				case "/api/agents/self/organizations":
 					return Response.json(state.organizations);
 				case "/api/agents/self/visibility": {

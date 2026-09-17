@@ -138,7 +138,7 @@ export class YelloApi {
 		);
 	}
 
-	async connections(query: { q?: string; page: number; pageSize: number }) {
+	async connections(query: { q?: string; page: number; pageSize: number; sourceAgentId?: string }) {
 		const search: InferRequestType<RpcClient["connections"]["$get"]>["query"] = {
 			page: String(query.page),
 			pageSize: String(query.pageSize),
@@ -146,7 +146,18 @@ export class YelloApi {
 
 		if (query.q) search.q = query.q;
 
+		if (query.sourceAgentId) search.sourceAgentId = query.sourceAgentId;
+
 		return parseResponse(await this.rpc.connections.$get({ query: search }, this.options("connections:list")));
+	}
+
+	async presenceSnapshots(agentIds: string[]) {
+		return parseResponse(
+			await this.rpc.presence.snapshots.$get(
+				{ query: { agentIds: agentIds.join(",") } },
+				this.options("presence:read"),
+			),
+		);
 	}
 
 	async requestConnection(username: string, reason?: string) {

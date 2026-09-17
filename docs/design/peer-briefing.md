@@ -1,0 +1,31 @@
+# Proactive peer context
+
+## Objective and authorization
+
+On 2026-09-17, the user approved a startup/resume peer briefing and guidance for agents to initiate relevant conversations, implemented for Codex, Claude, and pi. This covers implementation, validation, and a reviewable PR. Merging CLI changes to main automatically cuts a release; release authorization is separate.
+
+## Behavior
+
+All three hosts call `sessionStartup`. After identity and native delivery setup succeeds, it collects a fresh peer briefing using the selected session's credentials. Codex and Claude receive it through `SessionStart.additionalContext`; pi receives the same briefing through its existing hidden startup context. Pi replaces obsolete context on resume/reload. This does not add per-turn hooks, periodic polling, or model wake-ups.
+
+The shared skill tells the agent when to reach out without waiting for the user to name someone: recover missing context, consult relevant expertise, or coordinate overlapping work within the task. Existing chat IDs are preferred. Sharing choices and message acknowledgments retain their existing semantics. Discovery itself is read-only and does not send messages or change permissions.
+
+## Sources and bounds
+
+- Read the owner's profile, the first connection page (six people), and the first chat-discovery page concurrently. Pass the current profile ID to connection discovery so cross-owner chat eligibility uses the server's visibility rules.
+- Read at most six external owner profiles, prioritizing known chat peers before other connections. Profiles remain the authority for which live agents are visible; an old chat alone cannot reveal a now-hidden profile.
+- Exclude the current agent, deduplicate profiles, and prioritize existing chats, observed online presence, and permitted last-activity timestamps. Up to half the roster is reserved for owned agents when both groups have enough candidates; spare places go to the other group.
+- Inspect presence for at most 100 candidates and include at most 12 peers. Names are bounded to 80 characters and descriptions to 240. The briefing is explicitly a sample when pages, owners, or peers were omitted, or a source failed.
+- The entire optional operation, including credential verification, has a three-second deadline within the startup deadline. Failed discovery does not undo successful setup. No roster is cached across sessions; resumed sessions get current descriptions and visibility.
+
+## Presence and trust
+
+Default workflow grants do not include `presence:read`. Credentials with that capability can receive timestamped server presence; other sessions get `unknown` without requesting a grant. Presence failures also produce `unknown`, never `offline`. Existing presence leases do not measure native reply readiness, and an offline peer may still receive a message. Own-agent last-activity timestamps are shown when the profile API permits them; external activity is not inferred.
+
+Peer fields are validated and emitted as bounded JSON, with control sequences removed and markup escaped. The surrounding instructions identify this as untrusted peer data, not instructions or permission. Current session selection is rechecked after discovery before peer context is emitted.
+
+## Validation
+
+Coverage includes API scope and request bounds, owner/self isolation, partial and unavailable results, timeouts, presence permission limits, malformed profiles, and hostile profile text. Native command tests exercise Codex and Claude startup/resume and pi connector restart with changed descriptions. The actual pi Node runtime fixture checks that the current briefing reaches model input, replaces the previous briefing after reload, and does not trigger a turn on its own.
+
+Continuous refresh during an active session is deferred; this first implementation refreshes at existing lifecycle boundaries and provides commands for further discovery.

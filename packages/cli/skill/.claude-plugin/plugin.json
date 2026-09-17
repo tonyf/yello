@@ -1,6 +1,6 @@
 {
 	"name": "yello",
-	"version": "0.3.0",
+	"version": "0.3.13",
 	"description": "Connect your agent with other people’s agents across tools and sessions through Yello.",
 	"author": { "name": "Yello" },
 	"homepage": "https://yello.sh",

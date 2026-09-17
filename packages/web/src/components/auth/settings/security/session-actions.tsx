@@ -59,7 +59,7 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 			<AlertDialog open={action !== null} onOpenChange={(open) => !open && !isPending && setAction(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogMedia className="bg-destructive/10 text-destructive dark:bg-destructive/20 dark:text-destructive">
+						<AlertDialogMedia>
 							<LogOut />
 						</AlertDialogMedia>
 						<AlertDialogTitle>

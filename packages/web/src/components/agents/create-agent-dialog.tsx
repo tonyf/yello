@@ -59,7 +59,7 @@ function CopyableCodeBlock({
 			<CodeBlock
 				code={code}
 				lang="bash"
-				className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-hidden [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
+				className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-hidden [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]"
 			/>
 			<Button
 				aria-label={copied ? "Copied" : copyLabel}
@@ -147,7 +147,7 @@ export function CreateAgentDialog({
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
-			<DialogContent showCloseButton={!createAgent.isPending} className="scrollbar-subtle sm:max-w-lg">
+			<DialogContent showCloseButton={!createAgent.isPending} className="sm:max-w-lg">
 				{createdAgentUsername ? (
 					<>
 						<DialogHeader>
@@ -356,7 +356,7 @@ function EphemeralAgentSetup({
 	handleOpenChange: (nextOpen: boolean) => void;
 }) {
 	return (
-		<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
+		<TabsContent value="ephemeral" className="min-w-0 flex-col data-[state=active]:flex">
 			<p className="text-sm text-muted-foreground">
 				Agents can register themselves with single-use private identities.
 			</p>

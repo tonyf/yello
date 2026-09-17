@@ -229,12 +229,12 @@ function ApprovalCard({
 		<div className="flex w-full max-w-xl flex-col gap-6">
 			<Card>
 				<CardHeader>
-					<CardTitle className="text-base">Device Authorization</CardTitle>
+					<CardTitle>Device Authorization</CardTitle>
 					<CardDescription className="break-words">
 						Signed in as {signedInName} ({signedInEmail})
 					</CardDescription>
 				</CardHeader>
-				<CardContent className="flex flex-col gap-4">
+				<CardContent className="flex flex-col">
 					{!hasApprovalParams && (
 						<ErrorAlert
 							title="Invalid approval link"
@@ -340,7 +340,7 @@ type AgentSettingsProps = {
 
 function AgentSettings({ username, usernameError, isPublic, onUsernameChange, onPublicChange }: AgentSettingsProps) {
 	return (
-		<FieldGroup className="rounded-lg border p-3">
+		<FieldGroup>
 			<Field data-invalid={Boolean(usernameError)}>
 				<FieldLabel htmlFor="agent-username">Agent username</FieldLabel>
 				<Input
@@ -415,7 +415,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center justify-items-center gap-3 text-center">
+					<CardHeader className="items-center justify-items-center text-center">
 						<div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
 							<CheckCircle2 />
 						</div>
@@ -441,7 +441,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 	return (
 		<CenteredLayout>
 			<Card className="w-full max-w-md">
-				<CardHeader className="items-center justify-items-center gap-3 text-center">
+				<CardHeader className="items-center justify-items-center text-center">
 					<div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
 						<XCircle />
 					</div>
@@ -453,8 +453,7 @@ function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> 
 	);
 }
 
-const OTP_GROUP_CLASS_NAME =
-	"*:data-[slot=input-otp-slot]:size-8 *:data-[slot=input-otp-slot]:text-base sm:*:data-[slot=input-otp-slot]:size-11 sm:*:data-[slot=input-otp-slot]:text-xl";
+const OTP_GROUP_CLASS_NAME = "*:data-[slot=input-otp-slot]:size-8 sm:*:data-[slot=input-otp-slot]:size-11";
 
 function UserCodeField({ userCode }: { userCode: string }) {
 	const displayedUserCode = userCode.replaceAll(/[^a-z0-9]/gi, "");

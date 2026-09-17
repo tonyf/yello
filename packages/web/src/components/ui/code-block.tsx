@@ -109,33 +109,43 @@ export function TokenSpan({
 	className?: string;
 	children?: React.ReactNode;
 }) {
-	const style = useMemo(() => {
-		const s: Record<string, string> = {};
-		const variants = token.htmlStyle;
-		const text = z.string().safeParse(variants);
+	// Shiki dual-theme tokens expose --shiki-* CSS variables consumed by the parent theme CSS.
+	// Only those variables are forwarded inline (static keys, dynamic values); all other token
+	// properties are dropped to conform to the design system.
+	const text = z.string().safeParse(token.htmlStyle);
 
-		const entries = text.success
-			? text.data.split(";").map((part) => part.trim().split(/:(.*)/s))
-			: Object.entries(z.record(z.string(), z.string()).catch({}).parse(variants));
+	const entries = text.success
+		? text.data.split(";").map((part) => part.trim().split(/:(.*)/s))
+		: Object.entries(z.record(z.string(), z.string()).catch({}).parse(token.htmlStyle));
 
-		for (const [prop, value] of entries) {
-			if (prop && value !== undefined) {
-				s[prop.startsWith("--") ? prop : toCamelCase(prop)] = value.trim();
-			}
+	const raw: Record<string, string> = {};
+
+	for (const [prop, value] of entries) {
+		if (prop?.startsWith("--shiki-") && value !== undefined) {
+			raw[prop] = value.trim();
 		}
-
-		return s;
-	}, [token.htmlStyle]);
+	}
 
 	return (
-		<span style={style} className={className}>
+		<span
+			className={className}
+			style={
+				// SAFETY: CSS custom properties are not in React.CSSProperties; --shiki-* keys are consumed by the Shiki theme CSS in styles.css.
+				{
+					"--shiki-light": raw["--shiki-light"],
+					"--shiki-dark": raw["--shiki-dark"],
+					"--shiki-light-bg": raw["--shiki-light-bg"],
+					"--shiki-dark-bg": raw["--shiki-dark-bg"],
+					"--shiki-light-font-style": raw["--shiki-light-font-style"],
+					"--shiki-dark-font-style": raw["--shiki-dark-font-style"],
+					"--shiki-light-font-weight": raw["--shiki-light-font-weight"],
+					"--shiki-dark-font-weight": raw["--shiki-dark-font-weight"],
+				} as React.CSSProperties
+			}
+		>
 			{children ?? token.content}
 		</span>
 	);
-}
-
-function toCamelCase(str: string): string {
-	return str.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
 // ---------------------------------------------------------------------------

@@ -58,7 +58,7 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 	return (
 		<Card className={cn("w-full max-w-sm", className)}>
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">{localization.auth.verifyEmail}</CardTitle>
+				<CardTitle>{localization.auth.verifyEmail}</CardTitle>
 			</CardHeader>
 
 			<CardContent>

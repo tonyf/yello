@@ -53,7 +53,7 @@ export function BillingPage() {
 
 			{isPending ? (
 				<Card>
-					<CardContent className="flex items-center justify-center py-10">
+					<CardContent className="flex items-center justify-center">
 						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 					</CardContent>
 				</Card>
@@ -82,7 +82,7 @@ export function BillingPage() {
 					)}
 					{switching ? (
 						<Card>
-							<CardContent className="flex items-center justify-center py-10">
+							<CardContent className="flex items-center justify-center">
 								<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 							</CardContent>
 						</Card>

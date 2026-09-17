@@ -123,7 +123,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 		<Card className={cn("w-full max-w-sm", className)}>
 			<AuthPrompts view="signUp" />
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">{localization.auth.signUp}</CardTitle>
+				<CardTitle>{localization.auth.signUp}</CardTitle>
 			</CardHeader>
 
 			<CardContent>
@@ -135,9 +135,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 							)}
 
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card flex items-center">
-									{localization.auth.or}
-								</FieldSeparator>
+								<FieldSeparator className="flex items-center">{localization.auth.or}</FieldSeparator>
 							)}
 						</>
 					)}
@@ -285,9 +283,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 					{socialPosition === "bottom" && (
 						<>
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card flex items-center">
-									{localization.auth.or}
-								</FieldSeparator>
+								<FieldSeparator className="flex items-center">{localization.auth.or}</FieldSeparator>
 							)}
 
 							{socialProviders && socialProviders.length > 0 && (

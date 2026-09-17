@@ -86,7 +86,6 @@ function SwarmsPage() {
 					setShowEnded(value === "ended");
 					setPaging((current) => ({ ...current, page: 1 }));
 				}}
-				className="gap-4"
 			>
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<TabsList aria-label="Swarm status">
@@ -140,7 +139,7 @@ function SwarmListContent({
 	setPaging: React.Dispatch<React.SetStateAction<{ page: number; search: string }>>;
 }) {
 	return (
-		<TabsContent value={showEnded ? "ended" : "active"} className="flex flex-col gap-4">
+		<TabsContent value={showEnded ? "ended" : "active"} className="flex flex-col">
 			{sessionLoading || swarmsLoading ? (
 				<PageLoading label="Loading swarms" />
 			) : swarmsQuery.isError ? (

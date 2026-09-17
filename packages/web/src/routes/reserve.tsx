@@ -123,7 +123,7 @@ export function ReserveUsernamePage() {
 					</CardHeader>
 					<CardContent>
 						<form onSubmit={reserve}>
-							<FieldGroup className="gap-5">
+							<FieldGroup>
 								<Field orientation="horizontal" data-disabled={pending}>
 									<Checkbox
 										id="reserve-organization"

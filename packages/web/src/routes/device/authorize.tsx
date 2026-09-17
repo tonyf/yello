@@ -171,9 +171,9 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center justify-items-center gap-3 text-center">
-						<div className="flex size-12 items-center justify-center rounded-full bg-green-500/10">
-							<CheckCircle2 className="size-6 text-green-500" />
+					<CardHeader className="items-center justify-items-center text-center">
+						<div className="flex size-12 items-center justify-center rounded-full bg-chart-2/15">
+							<CheckCircle2 className="size-6 text-chart-2" />
 						</div>
 						<CardTitle>Device Authorized</CardTitle>
 						<CardDescription>
@@ -194,9 +194,9 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
-					<CardHeader className="items-center justify-items-center gap-3 text-center">
-						<div className="flex size-12 items-center justify-center rounded-full bg-red-500/10">
-							<XCircle className="size-6 text-red-500" />
+					<CardHeader className="items-center justify-items-center text-center">
+						<div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
+							<XCircle className="size-6 text-destructive" />
 						</div>
 						<CardTitle>Request Denied</CardTitle>
 						<CardDescription>The device login request has been denied. You can close this page.</CardDescription>
@@ -222,7 +222,7 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 				<form onSubmit={handleApprove}>
 					<Card>
 						<CardHeader>
-							<CardTitle className="flex items-center gap-2">Device Login</CardTitle>
+							<CardTitle className="flex items-center">Device Login</CardTitle>
 						</CardHeader>
 						<CardContent>
 							<FieldGroup>
@@ -238,8 +238,6 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 											setCode(e.target.value);
 											setRequest(null);
 										}}
-										className="font-mono text-lg tracking-[0.3em]"
-
 										required
 									/>
 									<FieldDescription>
@@ -286,7 +284,7 @@ function DeviceAuthorization({ userCode }: { userCode: string }) {
 								)}
 							</FieldGroup>
 						</CardContent>
-						<CardFooter className="gap-3">
+						<CardFooter>
 							<Button
 								type="button"
 								variant="outline"

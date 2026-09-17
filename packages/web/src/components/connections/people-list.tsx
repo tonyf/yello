@@ -74,7 +74,7 @@ export function PeopleList({
 
 	return (
 		<div className="workspace-list flex h-full min-h-0 flex-col bg-background">
-			<div className="workspace-list-header flex flex-col gap-3 border-b p-4">
+			<div className="flex flex-col gap-3 border-b p-4">
 				<div className="flex items-center justify-between gap-2">
 					<h1 className="workspace-panel-title">Connections</h1>
 					<div className="flex shrink-0 items-center gap-1">
@@ -109,7 +109,6 @@ export function PeopleList({
 				<div className="relative">
 					<SidebarInput
 						aria-label="Search connections"
-						className={cn(isSearching && "pr-8")}
 						onChange={(event) => onSearchChange(event.target.value)}
 						placeholder="Filter people by handle"
 						value={search}
@@ -124,7 +123,7 @@ export function PeopleList({
 					<div className="p-3">
 						<Alert>
 							<AlertTitle>Requests unavailable</AlertTitle>
-							<AlertDescription className="flex flex-col items-start gap-2">
+							<AlertDescription className="flex flex-col items-start">
 								<span>Your connections are still available.</span>
 								<Button onClick={onRetryRequests} size="sm" variant="outline">
 									Try again
@@ -184,7 +183,7 @@ function PeopleResults({
 			<div className="p-3">
 				<Alert variant="destructive">
 					<AlertTitle>Connections could not be loaded</AlertTitle>
-					<AlertDescription className="flex flex-col items-start gap-2">
+					<AlertDescription className="flex flex-col items-start">
 						<span>{connectionError.message || "Please try again."}</span>
 						<Button onClick={onRetry} size="sm" variant="outline">
 							Try again

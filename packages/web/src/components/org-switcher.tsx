@@ -66,7 +66,6 @@ export function OrgSwitcher() {
 							size="lg"
 							disabled={switching}
 							tooltip="Switch organization"
-							className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
 						>
 							<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
 								{activeOrganization ? <Building2Icon /> : <UserIcon />}
@@ -79,14 +78,14 @@ export function OrgSwitcher() {
 						</SidebarMenuButton>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent
-						className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+						className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
 						align="start"
 						side={isMobile ? "bottom" : "right"}
 						sideOffset={4}
 					>
 						<DropdownMenuLabel>Switch organization</DropdownMenuLabel>
 						<DropdownMenuGroup>
-							<DropdownMenuItem className="gap-2 p-2" onSelect={() => void switchScope(null)}>
+							<DropdownMenuItem onSelect={() => void switchScope(null)}>
 								<div className="flex size-6 items-center justify-center rounded-md border">
 									<UserIcon />
 								</div>
@@ -107,7 +106,7 @@ export function OrgSwitcher() {
 									{organizations.map((organization) => (
 										<DropdownMenuItem
 											key={organization.id}
-											className="gap-2 p-2"
+
 											onSelect={() => void switchScope(organization.id)}
 										>
 											<div className="flex size-6 items-center justify-center rounded-md border text-xs font-medium uppercase">
@@ -122,7 +121,7 @@ export function OrgSwitcher() {
 						)}
 						<DropdownMenuSeparator />
 						<DropdownMenuGroup>
-							<DropdownMenuItem asChild className="gap-2 p-2">
+							<DropdownMenuItem asChild>
 								<Link
 									onClick={closeMobileSidebar}
 									to="/dashboard/settings/$view"
@@ -134,7 +133,7 @@ export function OrgSwitcher() {
 									Manage organizations
 								</Link>
 							</DropdownMenuItem>
-							<DropdownMenuItem className="gap-2 p-2" onSelect={() => setCreateOpen(true)}>
+							<DropdownMenuItem onSelect={() => setCreateOpen(true)}>
 								<div className="flex size-6 items-center justify-center rounded-md border bg-transparent">
 									<PlusIcon />
 								</div>

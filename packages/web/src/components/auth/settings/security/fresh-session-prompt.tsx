@@ -44,7 +44,7 @@ export function FreshSessionPrompt({ onFresh }: FreshSessionPromptProps) {
 
 	return (
 		<div className="p-4">
-			<FieldGroup className="gap-4">
+			<FieldGroup>
 				<div className="flex flex-col gap-1">
 					<h3 className="text-sm font-medium">{auth.localization.settings.freshSessionTitle}</h3>
 					<FieldDescription>{auth.localization.settings.freshSessionDescription}</FieldDescription>

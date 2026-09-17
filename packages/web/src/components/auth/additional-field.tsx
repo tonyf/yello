@@ -9,7 +9,7 @@ import { CalendarIcon, Check, ChevronDownIcon, Copy } from "lucide-react";
 import { type ComponentType, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -28,7 +28,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 
 export type AdditionalFieldProps = {
 	name: string;
@@ -327,24 +326,23 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
 					}}
 				/>
 				<Popover open={open} onOpenChange={setOpen}>
-					<PopoverTrigger
-						type="button"
-						id={`${name}-date`}
-						data-empty={!date}
-						aria-invalid={!!error}
-						disabled={isPending || field.readOnly}
-						className={cn(
-							buttonVariants({ variant: "outline" }),
-							"flex-1 justify-between font-normal",
-							"data-[empty=true]:text-muted-foreground",
-						)}
-					>
-						{date ? format(date, "PPP") : <span>{field.placeholder}</span>}
+					<PopoverTrigger asChild>
+						<Button
+							type="button"
+							id={`${name}-date`}
+							data-empty={!date}
+							aria-invalid={!!error}
+							disabled={isPending || field.readOnly}
+							variant="outline"
+							className="flex-1 justify-between"
+						>
+							{date ? format(date, "PPP") : <span>{field.placeholder}</span>}
 
-						{isDateTime ? <ChevronDownIcon /> : <CalendarIcon />}
+							{isDateTime ? <ChevronDownIcon /> : <CalendarIcon />}
+						</Button>
 					</PopoverTrigger>
 
-					<PopoverContent className="w-auto overflow-hidden p-0" align="start">
+					<PopoverContent className="w-auto overflow-hidden" align="start">
 						<Calendar
 							mode="single"
 							selected={date}
@@ -374,7 +372,7 @@ function DateInput({ name, field, isPending }: AdditionalFieldProps) {
 							value={time}
 							onChange={(e) => setTime(e.target.value)}
 							disabled={isPending || field.readOnly}
-							className="appearance-none bg-background [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
+							className="appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none"
 						/>
 					</Field>
 				)}

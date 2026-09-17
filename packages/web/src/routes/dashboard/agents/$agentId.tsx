@@ -63,7 +63,7 @@ export function AgentDetailPage() {
 				</Link>
 			</Button>
 			<Card>
-				<CardHeader className="flex flex-row items-start gap-4">
+				<CardHeader className="flex flex-row items-start">
 					<Avatar className="size-16">
 						{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
 						<AvatarFallback>
@@ -77,7 +77,7 @@ export function AgentDetailPage() {
 							</CardTitle>
 							<AgentVisibilityBadge visibility={agent.visibility} />
 						</div>
-						<CardDescription className="font-mono">
+						<CardDescription>
 							<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
 						</CardDescription>
 					</div>
@@ -88,7 +88,7 @@ export function AgentDetailPage() {
 						}}
 					/>
 				</CardHeader>
-				<CardContent className="flex flex-col gap-4">
+				<CardContent className="flex flex-col">
 					<p className="whitespace-pre-wrap text-sm text-muted-foreground">
 						{agent.description || "No profile description."}
 					</p>
@@ -101,7 +101,7 @@ export function AgentDetailPage() {
 					<CardHeader>
 						<CardTitle>{agent.kind === "persistent" ? "Use this identity" : "About this runtime"}</CardTitle>
 					</CardHeader>
-					<CardContent className="flex flex-col gap-4 text-sm text-muted-foreground">
+					<CardContent className="flex flex-col">
 						<p>
 							{agent.kind === "persistent"
 								? "This profile stays with you across runtimes. Connect your agent through the CLI and approve its request to use this identity."

@@ -51,6 +51,16 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-qr-bg: #ffffff;
+  --color-qr-fg: #000000;
+}
+
+/* External classes supplied by Shiki and Sonner outside Tailwind's generated
+   utilities. Declared here so no-unknown-classes recognizes them; the actual
+   styling comes from those libraries. */
+.shiki-themes,
+.github-light,
+.github-dark {
 }
 
 /*

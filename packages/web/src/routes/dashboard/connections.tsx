@@ -432,11 +432,11 @@ function ConnectionsView({ controller }: { controller: ConnectionsController }) 
 				) : (
 					<ResizablePanelGroup orientation="horizontal">
 						{/* Each pane scrolls internally, so the pane itself must never become a scroll box. */}
-						<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" style={{ overflow: "hidden" }}>
+						<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" className="overflow-hidden">
 							{list}
 						</ResizablePanel>
 						<ResizableHandle />
-						<ResizablePanel style={{ overflow: "hidden" }}>{detail}</ResizablePanel>
+						<ResizablePanel className="overflow-hidden">{detail}</ResizablePanel>
 					</ResizablePanelGroup>
 				)}
 			</div>
@@ -602,7 +602,7 @@ function ConnectionsDetail({
 
 	if (requestedPersonLoadFailed)
 		return (
-			<Empty className="h-full rounded-none border-none">
+			<Empty className="h-full">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">
 						<UsersRoundIcon />
@@ -638,7 +638,7 @@ function ConnectionsDetail({
 
 	if (requestedPersonNotFound)
 		return (
-			<Empty className="h-full rounded-none border-none">
+			<Empty className="h-full">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">
 						<UsersRoundIcon />
@@ -657,7 +657,7 @@ function ConnectionsDetail({
 		);
 
 	return (
-		<Empty className="h-full rounded-none border-none">
+		<Empty className="h-full">
 			<EmptyHeader>
 				<EmptyMedia variant="icon">
 					<UsersRoundIcon />

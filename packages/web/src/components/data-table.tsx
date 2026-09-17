@@ -11,7 +11,6 @@ import {
 } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
 	type ColumnDef,
 	type ColumnFiltersState,
@@ -92,13 +91,7 @@ function DragHandle({ id }: { id: number }) {
 	});
 
 	return (
-		<Button
-			{...attributes}
-			{...listeners}
-			variant="ghost"
-			size="icon"
-			className="size-7 text-muted-foreground hover:bg-transparent"
-		>
+		<Button {...attributes} {...listeners} variant="ghost" size="icon" className="size-7">
 			<GripVerticalIcon className="size-3 text-muted-foreground" />
 			<span className="sr-only">Drag to reorder</span>
 		</Button>
@@ -147,9 +140,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 		header: "Section Type",
 		cell: ({ row }) => (
 			<div className="w-32">
-				<Badge variant="outline" className="px-1.5 text-muted-foreground">
-					{row.original.type}
-				</Badge>
+				<Badge variant="outline">{row.original.type}</Badge>
 			</div>
 		),
 	},
@@ -157,12 +148,8 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 		accessorKey: "status",
 		header: "Status",
 		cell: ({ row }) => (
-			<Badge variant="outline" className="px-1.5 text-muted-foreground">
-				{row.original.status === "Done" ? (
-					<CircleCheckIcon className="fill-green-500 dark:fill-green-400" />
-				) : (
-					<LoaderIcon />
-				)}
+			<Badge variant="outline">
+				{row.original.status === "Done" ? <CircleCheckIcon className="fill-chart-2" /> : <LoaderIcon />}
 				{row.original.status}
 			</Badge>
 		),
@@ -185,7 +172,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 					Target
 				</Label>
 				<Input
-					className="h-8 w-16 border-transparent bg-transparent text-right shadow-none hover:bg-input/30 focus-visible:border focus-visible:bg-background dark:bg-transparent dark:hover:bg-input/30 dark:focus-visible:bg-input/30"
+					className="h-8 w-16 text-right"
 					defaultValue={row.original.target}
 					id={`${row.original.id}-target`}
 				/>
@@ -209,11 +196,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 				<Label htmlFor={`${row.original.id}-limit`} className="sr-only">
 					Limit
 				</Label>
-				<Input
-					className="h-8 w-16 border-transparent bg-transparent text-right shadow-none hover:bg-input/30 focus-visible:border focus-visible:bg-background dark:bg-transparent dark:hover:bg-input/30 dark:focus-visible:bg-input/30"
-					defaultValue={row.original.limit}
-					id={`${row.original.id}-limit`}
-				/>
+				<Input className="h-8 w-16 text-right" defaultValue={row.original.limit} id={`${row.original.id}-limit`} />
 			</form>
 		),
 	},
@@ -234,7 +217,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 					</Label>
 					<Select>
 						<SelectTrigger
-							className="w-38 **:data-[slot=select-value]:block **:data-[slot=select-value]:truncate"
+							className="w-38 **:data-[slot=select-value]:block"
 							size="sm"
 							id={`${row.original.id}-reviewer`}
 						>
@@ -256,11 +239,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 		cell: () => (
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<Button
-						variant="ghost"
-						className="flex size-8 text-muted-foreground data-[state=open]:bg-muted"
-						size="icon"
-					>
+					<Button variant="ghost" className="flex size-8" size="icon">
 						<EllipsisVerticalIcon />
 						<span className="sr-only">Open menu</span>
 					</Button>
@@ -278,7 +257,7 @@ const columns: ColumnDef<z.infer<typeof schema>>[] = [
 ];
 
 function DraggableRow({ row }: { row: Row<z.infer<typeof schema>> }) {
-	const { transform, transition, setNodeRef, isDragging } = useSortable({
+	const { setNodeRef, isDragging } = useSortable({
 		id: row.original.id,
 	});
 
@@ -287,11 +266,7 @@ function DraggableRow({ row }: { row: Row<z.infer<typeof schema>> }) {
 			data-state={row.getIsSelected() && "selected"}
 			data-dragging={isDragging}
 			ref={setNodeRef}
-			className="relative z-0 data-[dragging=true]:z-10 data-[dragging=true]:opacity-80"
-			style={{
-				transform: CSS.Transform.toString(transform),
-				transition: transition,
-			}}
+			className="relative z-0 data-[dragging=true]:z-10"
 		>
 			{row.getVisibleCells().map((cell) => (
 				<TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
@@ -359,7 +334,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 	}
 
 	return (
-		<Tabs defaultValue="outline" className="w-full flex-col justify-start gap-6">
+		<Tabs defaultValue="outline" className="w-full flex-col justify-start">
 			<div className="flex items-center justify-between px-4 lg:px-6">
 				<Label htmlFor="view-selector" className="sr-only">
 					View
@@ -377,7 +352,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 						</SelectGroup>
 					</SelectContent>
 				</Select>
-				<TabsList className="hidden **:data-[slot=badge]:size-5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:bg-muted-foreground/30 **:data-[slot=badge]:px-1 @4xl/main:flex">
+				<TabsList className="hidden **:data-[slot=badge]:size-5 @4xl/main:flex">
 					<TabsTrigger value="outline">Outline</TabsTrigger>
 					<TabsTrigger value="past-performance">
 						Past Performance <Badge variant="secondary">3</Badge>
@@ -404,7 +379,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 									return (
 										<DropdownMenuCheckboxItem
 											key={column.id}
-											className="capitalize"
+
 											checked={column.getIsVisible()}
 											onCheckedChange={(value) => column.toggleVisibility(!!value)}
 										>
@@ -420,7 +395,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 					</Button>
 				</div>
 			</div>
-			<TabsContent value="outline" className="relative flex flex-col gap-4 overflow-auto px-4 lg:px-6">
+			<TabsContent value="outline" className="relative flex flex-col overflow-auto">
 				<div className="overflow-hidden rounded-lg border">
 					<DndContext
 						collisionDetection={closestCenter}
@@ -430,7 +405,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 						id={sortableId}
 					>
 						<Table>
-							<TableHeader className="sticky top-0 z-10 bg-muted">
+							<TableHeader className="sticky top-0 z-10">
 								{table.getHeaderGroups().map((headerGroup) => (
 									<TableRow key={headerGroup.id}>
 										{headerGroup.headers.map((header) => {
@@ -470,9 +445,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 					</div>
 					<div className="flex w-full items-center gap-8 lg:w-fit">
 						<div className="hidden items-center gap-2 lg:flex">
-							<Label htmlFor="rows-per-page" className="text-sm font-medium">
-								Rows per page
-							</Label>
+							<Label htmlFor="rows-per-page">Rows per page</Label>
 							<Select
 								value={`${table.getState().pagination.pageSize}`}
 								onValueChange={(value) => {
@@ -499,7 +472,7 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 						<div className="ml-auto flex items-center gap-2 lg:ml-0">
 							<Button
 								variant="outline"
-								className="hidden h-8 w-8 p-0 lg:flex"
+								className="hidden h-8 w-8 lg:flex"
 								onClick={() => table.setPageIndex(0)}
 								disabled={!table.getCanPreviousPage()}
 							>
@@ -540,13 +513,13 @@ export function DataTable({ data: initialData }: { data: z.infer<typeof schema>[
 					</div>
 				</div>
 			</TabsContent>
-			<TabsContent value="past-performance" className="flex flex-col px-4 lg:px-6">
+			<TabsContent value="past-performance" className="flex flex-col">
 				<div className="aspect-video w-full flex-1 rounded-lg border border-dashed"></div>
 			</TabsContent>
-			<TabsContent value="key-personnel" className="flex flex-col px-4 lg:px-6">
+			<TabsContent value="key-personnel" className="flex flex-col">
 				<div className="aspect-video w-full flex-1 rounded-lg border border-dashed"></div>
 			</TabsContent>
-			<TabsContent value="focus-documents" className="flex flex-col px-4 lg:px-6">
+			<TabsContent value="focus-documents" className="flex flex-col">
 				<div className="aspect-video w-full flex-1 rounded-lg border border-dashed"></div>
 			</TabsContent>
 		</Tabs>
@@ -579,12 +552,12 @@ function TableCellViewer({ item }: { item: z.infer<typeof schema> }) {
 	return (
 		<Drawer direction={isMobile ? "bottom" : "right"}>
 			<DrawerTrigger asChild>
-				<Button variant="link" className="w-fit px-0 text-left text-foreground">
+				<Button variant="link" className="w-fit text-left">
 					{item.header}
 				</Button>
 			</DrawerTrigger>
 			<DrawerContent>
-				<DrawerHeader className="gap-1">
+				<DrawerHeader>
 					<DrawerTitle>{item.header}</DrawerTitle>
 					<DrawerDescription>Showing total visitors for the last 6 months</DrawerDescription>
 				</DrawerHeader>

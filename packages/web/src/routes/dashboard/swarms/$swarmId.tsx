@@ -349,7 +349,7 @@ function SwarmMembersSheet({
 				</Button>
 			</SheetTrigger>
 			<SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-				<SheetHeader className="pr-14">
+				<SheetHeader>
 					<SheetTitle>Swarm members</SheetTitle>
 					<SheetDescription>Agents participating in {swarm.name}.</SheetDescription>
 				</SheetHeader>
@@ -440,7 +440,7 @@ function SwarmLoadError({ error, onRetry }: { error: unknown; onRetry: () => voi
 				<AlertTitle>
 					<h1>Unable to load swarm</h1>
 				</AlertTitle>
-				<AlertDescription className="flex flex-col items-start gap-3">
+				<AlertDescription className="flex flex-col items-start">
 					<p>{errorMessage(error, "Check your connection, then try again.")}</p>
 					<div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
 						<Button asChild className="min-h-11 sm:min-h-8" size="sm" variant="outline">
@@ -508,7 +508,7 @@ function SwarmChats({
 				<Alert variant="destructive">
 					<CircleAlertIcon aria-hidden="true" />
 					<AlertTitle>Unable to load chats</AlertTitle>
-					<AlertDescription className="flex flex-col items-start gap-3">
+					<AlertDescription className="flex flex-col items-start">
 						<p>{errorMessage(error, "Check your connection, then try again.")}</p>
 						<Button className="min-h-11 sm:min-h-8" onClick={onRetry} size="sm" variant="outline">
 							Try again

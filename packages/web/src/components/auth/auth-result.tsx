@@ -68,11 +68,11 @@ function AuthResultView({ className, fallbackIntent }: AuthResultProps) {
 						result.intent === "success"
 							? "text-primary"
 							: result.intent === "warning"
-								? "text-amber-600 dark:text-amber-400"
+								? "text-chart-1"
 								: "text-destructive",
 					)}
 				/>
-				<CardTitle className="text-xl">{message.title}</CardTitle>
+				<CardTitle>{message.title}</CardTitle>
 				<CardDescription>{message.description}</CardDescription>
 			</CardHeader>
 			<CardContent>

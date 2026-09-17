@@ -50,7 +50,7 @@ export function ChatList({
 
 	return (
 		<div className="workspace-list flex h-full min-h-0 flex-col bg-card">
-			<div className="workspace-list-header flex flex-col gap-3 border-b p-5">
+			<div className="flex flex-col gap-3 border-b p-5">
 				<div className="flex items-center justify-between gap-2 px-1">
 					<h1 className="workspace-panel-title">Chats</h1>
 					<Badge variant="secondary">{chats.length}</Badge>
@@ -68,7 +68,7 @@ export function ChatList({
 			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				{filtered.length === 0 ? (
-					<Empty className="h-full rounded-none border-none">
+					<Empty className="h-full">
 						<EmptyHeader>
 							<EmptyMedia variant="icon">
 								<SearchIcon />
@@ -175,7 +175,7 @@ function ChatItem({
 					<TooltipTrigger asChild>
 						<Button
 							aria-label="Delete chat"
-							className="transition-opacity sm:opacity-0 sm:group-focus-within/chat-item:opacity-100 sm:group-hover/chat-item:opacity-100"
+
 							onClick={onDelete}
 							size="icon-sm"
 							type="button"

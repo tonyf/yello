@@ -66,7 +66,6 @@ describe("CreateAgentDialog", () => {
 		expect(dialogContent).not.toHaveClass("sm:max-w-xl");
 		expect(commandRow).toHaveClass("relative", "min-w-0", "overflow-hidden", "ring-1", "ring-foreground/10");
 		expect(commandElement.closest(".min-w-0")).toHaveClass(
-			"[&_pre]:pr-12",
 			"[&_pre]:whitespace-pre-wrap",
 			"[&_pre]:[overflow-wrap:anywhere]",
 		);

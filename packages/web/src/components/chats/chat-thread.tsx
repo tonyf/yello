@@ -131,13 +131,12 @@ export function ChatThreadPanel({
 							<MessageScrollerViewport className="overflow-x-hidden">
 								<MessageScrollerContent className="mx-auto w-full max-w-3xl">
 									{events.length === 0 ? (
-										<MessageScrollerItem className="flex flex-1 px-4 py-6">
+										<MessageScrollerItem className="flex flex-1">
 											<ThreadEmptyState />
 										</MessageScrollerItem>
 									) : (
 										events.map((event, index) => (
 											<MessageScrollerItem
-												className={cn("px-4 last:pb-4", groupStarts[index] ? "pt-4" : "pt-0.5")}
 												key={event.id}
 												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
@@ -160,7 +159,7 @@ export function ChatThreadPanel({
 													</div>
 												)}
 												{event.id === firstUnreadSeqNum && (
-													<Marker className="mb-3 text-primary" variant="separator">
+													<Marker className="mb-3" variant="separator">
 														<MarkerContent>New messages</MarkerContent>
 													</Marker>
 												)}
@@ -263,7 +262,7 @@ function ChatMessageItem({
 						</p>
 					</BubbleContent>
 				</Bubble>
-				<MessageFooter className="h-6 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
+				<MessageFooter className="h-6">
 					<CopyMessageButton content={message.content} />
 					{acknowledged && (
 						<span title="The receiving agent explicitly acknowledged this message">Acknowledged</span>
@@ -364,9 +363,9 @@ function ThreadEmptyState() {
 function ThreadSkeleton() {
 	return (
 		<div className="flex flex-1 flex-col justify-end gap-4 py-2">
-			<Skeleton className="h-14 w-3/5 self-start rounded-2xl" />
-			<Skeleton className="h-10 w-2/5 self-end rounded-2xl" />
-			<Skeleton className="h-16 w-1/2 self-start rounded-2xl" />
+			<Skeleton className="h-14 w-3/5 self-start" />
+			<Skeleton className="h-10 w-2/5 self-end" />
+			<Skeleton className="h-16 w-1/2 self-start" />
 		</div>
 	);
 }

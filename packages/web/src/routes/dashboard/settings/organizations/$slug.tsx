@@ -170,14 +170,14 @@ function OrgSettingsPage() {
 					<h1 className="text-2xl font-semibold tracking-tight">{organization.name}</h1>
 					<p className="font-mono text-sm text-muted-foreground">@{organization.slug}</p>
 				</div>
-				<Badge variant="secondary" className="w-fit capitalize">
+				<Badge variant="secondary" className="w-fit">
 					{scope.role}
 				</Badge>
 			</div>
 
 			<OrganizationActivationCallout scope={scope} canManage={canManage} onChoosePlan={() => setTab("billing")} />
 
-			<Tabs value={tab} onValueChange={setTab} className="gap-5">
+			<Tabs value={tab} onValueChange={setTab}>
 				<TabsList className="flex-wrap">
 					<TabsTrigger value="overview">Overview</TabsTrigger>
 					<TabsTrigger value="members">Members</TabsTrigger>
@@ -225,13 +225,11 @@ function OrgOverviewCard({ organization }: { organization: OrgDetails }) {
 				<CardTitle>Overview</CardTitle>
 				<CardDescription>Organization profile and public handle</CardDescription>
 			</CardHeader>
-			<CardContent className="grid gap-6">
+			<CardContent className="grid">
 				<div className="flex items-center gap-4">
-					<Avatar className="size-16 rounded-lg">
+					<Avatar className="size-16">
 						{organization.logo && <AvatarImage src={organization.logo} alt={organization.name} />}
-						<AvatarFallback className="rounded-lg text-lg">
-							{organization.logo ? null : initials(organization.name)}
-						</AvatarFallback>
+						<AvatarFallback>{organization.logo ? null : initials(organization.name)}</AvatarFallback>
 					</Avatar>
 					<div className="min-w-0">
 						<p className="truncate font-medium">{organization.name}</p>
@@ -261,7 +259,7 @@ function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canMana
 	if (!ready) {
 		return (
 			<Card>
-				<CardContent className="flex items-center justify-center py-10">
+				<CardContent className="flex items-center justify-center">
 					<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 				</CardContent>
 			</Card>
@@ -430,7 +428,7 @@ export function OrgMembersCard({
 													<span className="truncate font-medium">{member.user.name}</span>
 												</div>
 											</TableCell>
-											<TableCell className="text-muted-foreground">{member.user.email}</TableCell>
+											<TableCell>{member.user.email}</TableCell>
 											<TableCell>
 												{canChangeRole ? (
 													<div className="grid gap-2">
@@ -440,11 +438,7 @@ export function OrgMembersCard({
 																	const meta = ROLE_META[role];
 
 																	return (
-																		<Badge
-																			key={role}
-																			variant={meta.variant}
-																			className="gap-1 capitalize"
-																		>
+																		<Badge key={role} variant={meta.variant}>
 																			{meta.icon}
 																			{meta.label}
 																		</Badge>
@@ -480,7 +474,7 @@ export function OrgMembersCard({
 															const meta = ROLE_META[role];
 
 															return (
-																<Badge key={role} variant={meta.variant} className="gap-1 capitalize">
+																<Badge key={role} variant={meta.variant}>
 																	{meta.icon}
 																	{meta.label}
 																</Badge>
@@ -489,7 +483,7 @@ export function OrgMembersCard({
 													</div>
 												)}
 											</TableCell>
-											<TableCell className="hidden text-muted-foreground sm:table-cell">
+											<TableCell className="hidden sm:table-cell">
 												{new Date(member.createdAt).toLocaleDateString()}
 											</TableCell>
 											{canRemoveMember && (
@@ -509,7 +503,7 @@ export function OrgMembersCard({
 					</div>
 				</CardContent>
 				{!canManage && (
-					<CardFooter className="border-t px-6 py-4">
+					<CardFooter>
 						<p className="text-sm text-muted-foreground">Only owners and admins can manage members.</p>
 					</CardFooter>
 				)}
@@ -517,7 +511,7 @@ export function OrgMembersCard({
 
 			{canManage && pendingInvitations.length > 0 && (
 				<Card>
-					<CardContent className="grid gap-4 pt-6">
+					<CardContent className="grid">
 						<PendingInvitations
 							organizationId={organizationId}
 							invitations={pendingInvitations}
@@ -727,7 +721,7 @@ export function OrgTeamsCard({
 						{canManage && <CreateTeamDialog organizationId={organizationId} onCreated={onChanged} />}
 					</div>
 				</CardHeader>
-				<CardContent className="grid gap-3">
+				<CardContent className="grid">
 					{teams.length === 0 ? (
 						<div className="rounded-lg border p-6 text-center">
 							<UsersIcon className="mx-auto size-6 text-muted-foreground" />
@@ -748,7 +742,7 @@ export function OrgTeamsCard({
 					)}
 				</CardContent>
 				{!canManage && (
-					<CardFooter className="border-t px-6 py-4">
+					<CardFooter>
 						<p className="text-sm text-muted-foreground">Only owners and admins can manage teams.</p>
 					</CardFooter>
 				)}
@@ -904,12 +898,12 @@ export function OrgDangerZone({ organization, isOwner }: { organization: OrgDeta
 	}
 
 	return (
-		<Card className="border-destructive/30">
+		<Card>
 			<CardHeader>
-				<CardTitle className="text-destructive">Danger Zone</CardTitle>
+				<CardTitle>Danger Zone</CardTitle>
 				<CardDescription>Delete this organization and its organization-owned resources.</CardDescription>
 			</CardHeader>
-			<CardFooter className="border-t border-destructive/20 px-6 py-4">
+			<CardFooter>
 				{isOwner ? (
 					<AlertDialog>
 						<AlertDialogTrigger asChild>

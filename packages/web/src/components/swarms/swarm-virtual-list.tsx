@@ -1,5 +1,6 @@
 import { defaultRangeExtractor, useWindowVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** Uses the page scroll, with measured rows for Markdown and expanding threads. */
 export function SwarmVirtualList<T extends { id: string }>({
@@ -60,8 +61,9 @@ export function SwarmVirtualList<T extends { id: string }>({
 		<ul
 			ref={container}
 			aria-label={label}
-			className="relative flex min-w-0 flex-col gap-3"
-			style={virtualized ? { height: virtualizer.getTotalSize(), overflowAnchor: "none" } : undefined}
+			className="relative flex min-w-0 flex-col gap-3 h-[var(--virtual-height)] [overflow-anchor:none]"
+			// SAFETY: CSS custom properties are not in React.CSSProperties; the --virtual-height key is consumed by h-[var(--virtual-height)] above.
+			style={virtualized ? ({ "--virtual-height": `${virtualizer.getTotalSize()}px` } as CSSProperties) : undefined}
 		>
 			{virtualized
 				? virtualizer.getVirtualItems().map((row) => {
@@ -74,8 +76,9 @@ export function SwarmVirtualList<T extends { id: string }>({
 								aria-setsize={items.length}
 								data-index={row.index}
 								ref={virtualizer.measureElement}
-								className="absolute top-0 left-0 w-full pb-3"
-								style={{ transform: `translateY(${row.start - scrollMargin}px)` }}
+								className="absolute top-0 left-0 w-full translate-y-[var(--virtual-y)] pb-3"
+								// SAFETY: CSS custom properties are not in React.CSSProperties; --virtual-y is consumed by translate-y-[var(--virtual-y)] above.
+								style={{ "--virtual-y": `${row.start - scrollMargin}px` } as CSSProperties}
 								onFocusCapture={() => setFocusedId(item.id)}
 								onBlurCapture={(event) => {
 									if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);

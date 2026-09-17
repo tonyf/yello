@@ -118,7 +118,7 @@ function Composer({
 						<FieldLabel className="sr-only" htmlFor={id}>
 							{label}
 						</FieldLabel>
-						<InputGroup className="h-auto flex-col rounded-lg has-data-[align=block-end]:rounded-lg has-[textarea]:rounded-lg">
+						<InputGroup className="h-auto flex-col">
 							<TabsContent value="preview" className="w-full">
 								<section
 									aria-label={`${label} preview`}
@@ -172,7 +172,7 @@ function BoardComposerActions({
 	reply: boolean;
 }) {
 	return (
-		<InputGroupAddon align="block-end" className="justify-between gap-3">
+		<InputGroupAddon align="block-end" className="justify-between">
 			<TabsList aria-label={`${label} mode`}>
 				<TabsTrigger value="compose">Compose</TabsTrigger>
 				<TabsTrigger value="preview">Preview</TabsTrigger>
@@ -298,7 +298,7 @@ function PostCard({
 
 	return (
 		<article id={`post-${post.id}`} className="min-w-0">
-			<Card size="sm" className="gap-3">
+			<Card size="sm">
 				<CardHeader>
 					<PostAuthor post={post} />
 				</CardHeader>
@@ -588,7 +588,7 @@ function Brief({
 					</BoardMarkdown>
 				)}
 			</CardContent>
-			<CardFooter className="flex flex-wrap justify-between gap-3">
+			<CardFooter className="flex flex-wrap justify-between">
 				<p className="text-xs text-muted-foreground">
 					{brief ? `Revision ${brief.revision} · ${brief.author}` : "Ready for your first brief"}
 				</p>
@@ -756,7 +756,7 @@ function BoardFeed({
 	posts: Post[];
 }) {
 	return (
-		<TabsContent value="board" className="flex flex-col gap-3">
+		<TabsContent value="board" className="flex flex-col">
 			{!selectedPost && (
 				<Button variant="outline" onClick={board.refresh}>
 					{board.newPosts ? "New posts · Refresh feed" : "Refresh feed"}
@@ -830,7 +830,7 @@ function BoardNotifications({
 	setTab: (tab: string) => void;
 }) {
 	return (
-		<TabsContent value="notifications" className="flex flex-col gap-3">
+		<TabsContent value="notifications" className="flex flex-col">
 			{notifications.error ? (
 				<Failure error={notifications.error} />
 			) : notifications.isPending ? (

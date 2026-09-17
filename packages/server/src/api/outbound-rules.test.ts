@@ -698,6 +698,37 @@ describe("paid outbound rule admission", () => {
 		);
 	});
 
+	it.each([
+		{ change: "add a disabled rule", current: [], proposed: [{ ...rule, enabled: false }] },
+		{
+			change: "rename a disabled rule",
+			current: [{ ...rule, enabled: false }],
+			proposed: [{ ...rule, enabled: false, title: "New title" }],
+		},
+		{
+			change: "rewrite a disabled rule",
+			current: [{ ...rule, enabled: false }],
+			proposed: [{ ...rule, enabled: false, instruction: "New instruction" }],
+		},
+		{
+			change: "rewrite a rule while disabling it",
+			current: [rule],
+			proposed: [{ ...rule, enabled: false, instruction: "New instruction" }],
+		},
+	])("does not let a paid owner $change without provider configuration", async ({ current, proposed }) => {
+		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+		vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, true));
+		await save(current);
+		vi.stubEnv("TYPESAFE_API_KEY", "");
+
+		const response = await request("", { method: "PUT", body: { expectedRevision: 1, rules: proposed } });
+
+		expect(response.status).toBe(503);
+		expect(await response.json()).toMatchObject({ error: "outbound_rule_authoring_unavailable" });
+		expect(await loadRuleSet(chat, sender)).toMatchObject({ revision: 1, rules: current });
+		expect(providerCalls).toHaveLength(0);
+	});
+
 	it.each(["OWNER", "AGENT"])("rejects exhausted %s quotas before billing for sends and previews", async (scope) => {
 		await save();
 		vi.spyOn(Date, "now").mockReturnValue(Date.now());

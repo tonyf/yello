@@ -37,7 +37,6 @@ import {
 	OutboundRejections,
 	OutboundRuleSet,
 	type RuleEvaluation,
-	requiresRuleAuthoring,
 	requiresRuleEditing,
 	SetOutboundRules,
 } from "@server/protocol/outbound-rules";
@@ -97,9 +96,11 @@ async function canEditRules(direction: RuleDirection, input: z.infer<typeof SetO
 
 	if (input.expectedRevision !== (current?.revision ?? 0)) throw new RuleRevisionConflict();
 
-	if (requiresRuleEditing(current?.rules ?? [], input.rules)) requireOutboundRuleAccess(await accessFor(direction));
+	const requiresEditing = requiresRuleEditing(current?.rules ?? [], input.rules);
 
-	return ruleAuthoringAvailable() || !requiresRuleAuthoring(current?.rules ?? [], input.rules);
+	if (requiresEditing) requireOutboundRuleAccess(await accessFor(direction));
+
+	return !requiresEditing || ruleAuthoringAvailable();
 }
 
 async function preview(

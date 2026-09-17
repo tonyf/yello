@@ -239,6 +239,23 @@ test("an owner can disable one rule while retaining another during an authoring 
 	});
 });
 
+test.each([true, false])(
+	"cannot save text edits to a disabled rule during an authoring outage (previously enabled: %s)",
+	async (enabled) => {
+		saved = { ...saved, authoringAvailable: false, rules: [{ ...rule, enabled }] };
+		mount();
+		await editTitle("Changed title");
+
+		if (enabled) await userEvent.click(screen.getByRole("switch", { name: "Enabled" }));
+
+		expect(screen.getByRole("button", { name: "Save rules" })).toBeDisabled();
+		expect(requests.some((request) => request.method === "PUT")).toBe(false);
+		await editTitle(rule.title);
+		await userEvent.click(screen.getByRole("button", { name: "Remove Pricing" }));
+		expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
+	},
+);
+
 test("Free disables rule creation and testing but lets the owner disable saved rules", async () => {
 	saved = { ...saved, authoringAvailable: false, access: { ...saved.access, status: "upgrade_required" } };
 	mount();

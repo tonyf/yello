@@ -234,3 +234,24 @@ Concurrent changes on `main` then blocked PR CI with a shared CLI import conflic
 Integration with `cc7318aa` preserves both the bounded discovery-page constant and
 the new recent-chat schema, along with the upstream peer-context and web-spacing
 changes. The affected CLI, server, and web suites passed 145 tests.
+
+## Disabled-rule cleanup correction, September 17, 2026
+
+[Review comment 4040207828](https://github.com/tonyf/yello/pull/205#discussion_r4040207828)
+identified that the authoring comparison ignored disabled proposed rules. A paid
+owner could therefore create or rewrite disabled rules without provider
+configuration, including rewriting an enabled rule while switching it off.
+The API and editor now use the same complete edit comparison for provider and
+paid-access requirements. Removing rules and disabling them without changing
+their text remain available; the duplicate authoring comparison is removed.
+
+Four API cases and two editor cases reproduced the original failure before the
+fix. All 69 focused server tests and 38 editor/permissions tests passed afterward,
+as did repository type, lint, and formatting checks. The CLI E2E scenario now
+checks that rejected disabled-rule creation leaves the revision unchanged before
+exercising provider-loss enforcement and owner cleanup.
+
+CI for the preceding flag-removal integration passed builds and live CLI E2E,
+but its CLI unit suite hit `credential_store_busy` in the existing concurrent
+state-writer test. All 11 state-storage tests passed unchanged in isolation.
+Final hosted results for this correction are recorded on PR #205.

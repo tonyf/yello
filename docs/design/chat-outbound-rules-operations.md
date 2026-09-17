@@ -8,7 +8,7 @@ deterministic suite proves application behavior; it does not establish model acc
 
 | Setting | Behavior |
 | --- | --- |
-| `TYPESAFE_API_KEY` | Server-only TypeSafe credential. Required to author enabled rules and evaluate them. Never configure in the web bundle. |
+| `TYPESAFE_API_KEY` | Server-only TypeSafe credential. Required to create, edit, or enable rules and evaluate enabled rules. Never configure in the web bundle. |
 | `TYPESAFE_DEFAULT_MODEL` | Model identifier; defaults to `jev-latest`. Pin an evaluated model before a broader rollout if the account supports it. |
 | `RATE_LIMIT_OUTBOUND_RULE_OWNER` | Evaluations per owner per minute; default 120. Includes send and preview. |
 | `RATE_LIMIT_OUTBOUND_RULE_AGENT` | Evaluations per sender per minute; default 60. Includes send and preview. |
@@ -21,7 +21,7 @@ maximum of eight concurrent calls per server process. Rule text is limited to
 The existing limiter uses Redis, with a per-process fallback during Redis failure.
 These are initial protective limits, not agreed production latency/spend budgets.
 
-Missing credentials prevent authoring enabled rules and leave sends with saved
+Missing credentials prevent creating, editing, or enabling rules and leave sends with saved
 enabled rules unsent. Unavailable validation and invalid provider responses also
 block sends. Owners can still clear or disable rules. Empty/disabled rule sets do
 not call TypeSafe. Receipt-only operations do not evaluate rules.

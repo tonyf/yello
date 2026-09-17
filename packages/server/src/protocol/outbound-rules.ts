@@ -29,15 +29,7 @@ export const OutboundRules = z
 			context.addIssue({ code: "custom", message: "Rule text must fit within 16 KiB." });
 	});
 
-/** Disabled authoring still permits removing or disabling existing rules. */
-export function requiresRuleAuthoring(saved: OutboundRule[], proposed: OutboundRule[]) {
-	return requiresRuleEditing(
-		saved,
-		proposed.filter((rule) => rule.enabled),
-	);
-}
-
-/** Owners may remove rules or switch them off after paid access ends. */
+/** Only removal and disabling are allowed without provider configuration or paid access. */
 export function requiresRuleEditing(saved: OutboundRule[], proposed: OutboundRule[]) {
 	return proposed.some((rule) => {
 		const previous = saved.find((entry) => entry.id === rule.id);

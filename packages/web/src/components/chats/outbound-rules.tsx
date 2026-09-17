@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	MAX_OUTBOUND_RULES,
-	requiresRuleAuthoring,
 	requiresRuleEditing,
 	OutboundRules,
 	type OutboundRule,
@@ -94,10 +93,7 @@ function RulesEditor(props: RulesProps & { saved: OutboundRuleSet }) {
 	const valid = OutboundRules.safeParse(current.rules);
 
 	const canSave =
-		valid.success &&
-		!conflict &&
-		(saved.authoringAvailable || !requiresRuleAuthoring(saved.rules, current.rules)) &&
-		(saved.access.status === "included" || !requiresRuleEditing(saved.rules, current.rules));
+		valid.success && !conflict && (saved.authoringAvailable || !requiresRuleEditing(saved.rules, current.rules));
 
 	const replaceRules = (rules: OutboundRule[]) => update({ ...current, rules });
 

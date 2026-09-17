@@ -45,11 +45,13 @@ export async function exerciseOutboundRules(harness: CliE2EHarness, sender: Agen
 	const rule = { id: crypto.randomUUID(), title: "Pricing", instruction: "Do not offer discounts.", enabled: false };
 	writeFileSync(file, JSON.stringify({ rules: [rule] }));
 	const args = ["chats", "rules", "set", chatId, "--agent", handle, "--file", file, "--if-revision"];
-	expect(succeeded(await cli.run([...args, "0"]))).toMatchObject({ revision: 1, rules: [rule] });
+	expect(failed(await cli.run([...args, "0"]))).toMatchObject({ code: "outbound_rule_authoring_unavailable" });
 	expect(succeeded(await cli.run(["chats", "rules", "get", chatId, "--agent", sender.id]))).toMatchObject({
-		revision: 1,
-		rules: [rule],
+		revision: 0,
+		rules: [],
 	});
+	writeFileSync(file, JSON.stringify({ rules: [] }));
+	expect(succeeded(await cli.run([...args, "0"]))).toMatchObject({ revision: 1, rules: [] });
 	expect(failed(await cli.run([...args, "0"]))).toMatchObject({ code: "outbound_rules_conflict" });
 
 	// Seed an already-enabled revision to simulate loss of provider configuration after rollout.

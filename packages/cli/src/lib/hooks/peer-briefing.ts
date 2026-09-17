@@ -120,11 +120,10 @@ async function collect(api: BriefingApi, self: BriefingIdentity): Promise<PeerBr
 	const ranked = [...candidates.values()].sort(compareCandidates);
 
 	if (ranked.length > PEER_LIMIT) briefing.status = "partial";
-	// Give connected collaborators space even when the owner has many historical agents.
-	const shortlist = balancedPeers(ranked, PRESENCE_LIMIT);
+	const shortlist = ranked.slice(0, PRESENCE_LIMIT);
 	await addPresence(api, shortlist);
 	shortlist.sort(compareCandidates);
-	briefing.peers = balancedPeers(shortlist, PEER_LIMIT).map((candidate) => candidate.peer);
+	briefing.peers = shortlist.slice(0, PEER_LIMIT).map((candidate) => candidate.peer);
 
 	return briefing;
 }
@@ -219,19 +218,16 @@ function profileCandidates(
 	});
 }
 
-function balancedPeers(candidates: Candidate[], limit: number) {
-	const owned = candidates.filter((candidate) => candidate.peer.relationship === "same owner");
-	const external = candidates.filter((candidate) => candidate.peer.relationship !== "same owner");
-	const ownCount = Math.min(owned.length, Math.max(Math.ceil(limit / 2), limit - external.length));
-
-	return [...owned.slice(0, ownCount), ...external.slice(0, limit - ownCount)];
-}
-
 function compareCandidates(a: Candidate, b: Candidate) {
+	// Unknown activity follows every known timestamp, regardless of relationship or presence.
+	const aActivity = a.lastActiveAt === null ? -Infinity : Date.parse(a.lastActiveAt);
+	const bActivity = b.lastActiveAt === null ? -Infinity : Date.parse(b.lastActiveAt);
+
+	if (aActivity !== bActivity) return aActivity > bActivity ? -1 : 1;
+
 	return (
 		Number(Boolean(b.peer.chatId)) - Number(Boolean(a.peer.chatId)) ||
 		Number(b.peer.presence === "online") - Number(a.peer.presence === "online") ||
-		(b.lastActiveAt ?? "").localeCompare(a.lastActiveAt ?? "") ||
 		a.peer.handle.localeCompare(b.peer.handle)
 	);
 }

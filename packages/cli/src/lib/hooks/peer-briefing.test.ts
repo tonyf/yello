@@ -10,6 +10,7 @@ function agent(username: string, description = `Working on ${username}`) {
 function fixture() {
 	const self = { id: crypto.randomUUID(), handle: "alice/current", visibility: "private" as const };
 	const owned = agent("reviewer");
+	owned.lastActiveAt = "2026-09-17T12:00:00.000Z";
 	const external = agent("payments");
 	const chatId = crypto.randomUUID();
 
@@ -35,6 +36,7 @@ function fixture() {
 		],
 		cursor: null as string | null,
 		presenceAvailable: true,
+		offline: new Set<string>(),
 		fail: new Set<string>(),
 		hang: new Set<string>(),
 	};
@@ -79,9 +81,11 @@ function fixture() {
 					return Response.json({
 						available: state.presenceAvailable,
 						asOf: "2026-09-17T12:00:00.000Z",
-						snapshots: (url.searchParams.get("agentIds") ?? "")
-							.split(",")
-							.map((agentId) => ({ agentId, status: "online", state: "idle" })),
+						snapshots: (url.searchParams.get("agentIds") ?? "").split(",").map((agentId) => ({
+							agentId,
+							status: state.offline.has(agentId) ? "offline" : "online",
+							state: "idle",
+						})),
 					});
 				const profile = profiles.get(url.pathname.slice("/api/profiles/".length));
 
@@ -138,15 +142,16 @@ test("briefing discovers own agents and collaborators using read-only, identity-
 	);
 });
 
-test("briefing bounds profile reads and context while retaining external peers beside a large owned roster", async () => {
+test("briefing selects the most recently active peers across ownership before applying either limit", async () => {
 	const f = fixture();
 
 	const owned = Array.from({ length: 120 }, (_, index) => ({
 		...agent(`own-${index}`, "x".repeat(1000)),
-		lastActiveAt: `2026-09-17T12:${String(index % 60).padStart(2, "0")}:00.000Z`,
+		lastActiveAt: new Date(Date.UTC(2026, 8, 17, 10, index)).toISOString(),
 	}));
 
 	f.profiles.set("alice", { profile: { username: "alice" }, agents: owned });
+	f.external.lastActiveAt = "2026-09-17T12:00:00.000Z";
 	f.state.connections = Array.from({ length: 6 }, (_, index) => ({
 		peer: { username: `owner-${index}` },
 		canStartCrossOwnerChat: true,
@@ -158,13 +163,71 @@ test("briefing bounds profile reads and context while retaining external peers b
 	const briefing = await f.collect();
 	expect(briefing.status).toBe("partial");
 	expect(briefing.peers).toHaveLength(12);
-	expect(briefing.peers.filter((peer) => peer.relationship === "same owner")).toHaveLength(6);
-	expect(briefing.peers.some((peer) => peer.handle === "mira/payments")).toBe(true);
+	expect(briefing.peers.map((peer) => peer.handle)).toEqual([
+		"mira/payments",
+		...owned
+			.slice(-11)
+			.reverse()
+			.map((peer) => `alice/${peer.username}`),
+	]);
 	expect(f.requests.filter((request) => new URL(request.url).pathname.startsWith("/api/profiles/"))).toHaveLength(7);
 	const presenceRequest = f.requests.find((request) => request.url.includes("/presence/snapshots"))!;
-	expect(new URL(presenceRequest.url).searchParams.get("agentIds")!.split(",").length).toBeLessThanOrEqual(100);
+	expect(new URL(presenceRequest.url).searchParams.get("agentIds")!.split(",")).toEqual([
+		f.external.agentId,
+		...owned
+			.slice(-99)
+			.reverse()
+			.map((peer) => peer.agentId),
+	]);
 	expect(peerBriefingContext(briefing).length).toBeLessThan(9000);
 });
+
+test("last activity outranks existing chats and online presence, with unknown activity last", async () => {
+	const f = fixture();
+	f.owned.lastActiveAt = "2026-09-17T13:00:00.000Z";
+	f.state.offline.add(f.owned.agentId);
+	f.external.lastActiveAt = "2026-09-17T12:00:00.000Z";
+	const online = { ...agent("online"), lastActiveAt: "2026-09-17T12:30:00.000Z" };
+	const unknown = agent("unknown");
+	f.profiles.get("alice")!.agents.push(online, unknown);
+
+	const briefing = await f.collect();
+	expect(briefing.peers.map((peer) => peer.handle)).toEqual([
+		"alice/reviewer",
+		"alice/online",
+		"mira/payments",
+		"alice/unknown",
+	]);
+	expect(briefing.peers[0].presence).toBe("offline");
+
+	f.external.lastActiveAt = null;
+	expect((await f.collect()).peers.map((peer) => peer.handle)).toEqual([
+		"alice/reviewer",
+		"alice/online",
+		"mira/payments",
+		"alice/unknown",
+	]);
+});
+
+test.each(["equal", "unknown"])(
+	"%s activity uses chat, presence, and handle as deterministic tie-breakers",
+	async (activity) => {
+		const f = fixture();
+		const lastActiveAt = activity === "equal" ? "2026-09-17T12:00:00Z" : null;
+		f.owned.lastActiveAt = activity === "equal" ? "2026-09-17T12:00:00.000Z" : null;
+		f.external.lastActiveAt = lastActiveAt;
+		f.state.offline.add(f.owned.agentId);
+		f.state.offline.add(f.external.agentId);
+		f.profiles.get("alice")!.agents.push({ ...agent("zulu"), lastActiveAt }, { ...agent("alpha"), lastActiveAt });
+
+		expect((await f.collect()).peers.map((peer) => peer.handle)).toEqual([
+			"mira/payments",
+			"alice/alpha",
+			"alice/zulu",
+			"alice/reviewer",
+		]);
+	},
+);
 
 test("a failed profile and unavailable presence preserve discovered peers without claiming they are offline", async () => {
 	const f = fixture();

@@ -1,6 +1,9 @@
 import { db } from "@server/db";
 import * as s from "@server/db/schema";
-import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
+import {
+	activeAgentRuntimeCondition,
+	liveAgentProfileCondition,
+} from "@server/features/agents/agent-profile-lifecycle";
 import { requireHuman, requireOwnerHuman, type AuthenticatedAuthType } from "@server/features/auth";
 import { SetupStatusResponse } from "@server/schemas/setup";
 import { and, eq, exists, isNotNull, or } from "drizzle-orm";
@@ -34,7 +37,7 @@ export const setup = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [status] = await db
 				.select({
 					cliLoggedIn: isNotNull(s.user.cliLoggedInAt).mapWith(Boolean),
-					hasAgent: exists(agentQuery().where(ownedAgent)).mapWith(Boolean),
+					hasAgent: exists(agentQuery().where(and(ownedAgent, activeAgentRuntimeCondition()))).mapWith(Boolean),
 					hasPublicAgent: exists(
 						agentQuery().where(and(ownedAgent, eq(s.agentProfile.visibility, "public"))),
 					).mapWith(Boolean),

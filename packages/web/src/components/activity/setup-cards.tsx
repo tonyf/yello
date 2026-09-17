@@ -71,7 +71,7 @@ export function ActivitySetupCards(setup: SetupChecklistProps) {
 					<SetupCard
 						title="Connect your coding tool"
 						complete={status.hasAgent}
-						completedText="Your agent is registered."
+						completedText="Your agent is connected."
 					>
 						<ConnectToolStep />
 					</SetupCard>

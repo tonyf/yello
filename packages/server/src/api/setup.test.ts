@@ -74,10 +74,31 @@ afterAll(() => client.close());
 
 const incomplete = { cliLoggedIn: false, hasAgent: false, hasPublicAgent: false, hasConnection: false };
 
+async function createRuntime(userId: string) {
+	const [host] = await db.insert(s.agentHost).values({ userId, createdAt: now, updatedAt: now }).returning();
+
+	const [runtime] = await db
+		.insert(s.agentAuth)
+		.values({
+			name: "Runtime",
+			userId,
+			hostId: host.id,
+			publicKey: "test-key",
+			status: "active",
+			createdAt: now,
+			updatedAt: now,
+		})
+		.returning();
+
+	return runtime;
+}
+
 it("only reports the signed-in owner's live records", async () => {
 	await db.update(s.user).set({ cliLoggedInAt: now }).where(eq(s.user.id, peer));
+	const peerRuntime = await createRuntime(peer);
 	await db.insert(s.agentProfile).values({
 		userId: peer,
+		agentAuthId: peerRuntime.id,
 		name: "Peer agent",
 		username: "peer-agent",
 		kind: "persistent",
@@ -90,11 +111,13 @@ it("only reports the signed-in owner's live records", async () => {
 	expect(await response.json()).toEqual(incomplete);
 
 	await db.update(s.user).set({ cliLoggedInAt: now }).where(eq(s.user.id, viewer));
+	const runtime = await createRuntime(viewer);
 
 	const [agent] = await db
 		.insert(s.agentProfile)
 		.values({
 			userId: viewer,
+			agentAuthId: runtime.id,
 			name: "Mine",
 			username: "mine",
 			kind: "persistent",
@@ -117,6 +140,41 @@ it("only reports the signed-in owner's live records", async () => {
 	await db.delete(s.agentProfile).where(eq(s.agentProfile.id, agent.id));
 	expect(await (await request()).json()).toEqual({ ...incomplete, cliLoggedIn: true });
 });
+
+it.each(["persistent", "ephemeral"] as const)(
+	"requires a bound active unexpired runtime for the coding-tool step (%s)",
+	async (kind) => {
+		const [profile] = await db
+			.insert(s.agentProfile)
+			.values({ userId: viewer, name: "Mine", username: "mine", kind, visibility: "public", createdAt: now })
+			.returning();
+
+		const profileOnly = { ...incomplete, hasPublicAgent: kind === "persistent" };
+		expect(await (await request()).json()).toEqual(profileOnly);
+		const runtime = await createRuntime(viewer);
+		// An authorized runtime only satisfies this step after it is bound to an owned profile.
+		expect(await (await request()).json()).toEqual(profileOnly);
+		await db.update(s.agentProfile).set({ agentAuthId: runtime.id }).where(eq(s.agentProfile.id, profile.id));
+		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
+
+		for (const state of [
+			{ status: "pending", expiresAt: null },
+			{ status: "revoked", expiresAt: null },
+			{ status: "active", expiresAt: new Date(Date.now() - 60_000) },
+		]) {
+			await db.update(s.agentAuth).set(state).where(eq(s.agentAuth.id, runtime.id));
+			expect(await (await request()).json()).toEqual(profileOnly);
+		}
+
+		await db
+			.update(s.agentAuth)
+			.set({ status: "active", expiresAt: new Date(Date.now() + 60_000) })
+			.where(eq(s.agentAuth.id, runtime.id));
+		expect(await (await request()).json()).toEqual({ ...incomplete, hasAgent: true, hasPublicAgent: true });
+		await db.update(s.agentProfile).set({ agentAuthId: null }).where(eq(s.agentProfile.id, profile.id));
+		expect(await (await request()).json()).toEqual(profileOnly);
+	},
+);
 
 it("does not count pending requests or retired ephemeral profiles as completion", async () => {
 	await db.insert(s.connectionRequest).values({ fromUserId: viewer, toUserId: peer, sendApprovedAt: now });

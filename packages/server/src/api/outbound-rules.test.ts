@@ -256,13 +256,28 @@ describe("directional outbound rules", () => {
 		expect(await db.select().from(s.chatOutboundRuleRevision)).toHaveLength(2);
 	});
 
-	it("keeps active enforcement when authoring is disabled and permits clearing rules", async () => {
-		await save();
+	it("enforces saved rules with authoring off but permits individual deactivation and clearing", async () => {
+		const second = { ...rule, id: crypto.randomUUID(), title: "Second rule" };
+		await save([rule, second]);
 		vi.stubEnv("OUTBOUND_RULES_ENABLED", "false");
 		providerOutcome = "violates";
 		await expect(send()).rejects.toMatchObject({ body: { error: "outbound_rule_rejected" } });
-		expect((await request("", { method: "PUT", body: { expectedRevision: 1, rules: [rule] } })).status).toBe(503);
-		await save([], 1);
+		expect(
+			(
+				await request("", {
+					method: "PUT",
+					body: {
+						expectedRevision: 1,
+						rules: [{ ...rule, instruction: "Rewritten active rule" }, second],
+					},
+				})
+			).status,
+		).toBe(503);
+		await save([{ ...rule, enabled: false }, second], 1);
+		expect((await request("", { method: "PUT", body: { expectedRevision: 2, rules: [rule, second] } })).status).toBe(
+			503,
+		);
+		await save([], 2);
 		vi.stubEnv("TYPESAFE_API_KEY", "");
 		await expect(send()).resolves.toHaveProperty("storedContent");
 	});

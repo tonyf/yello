@@ -13,7 +13,8 @@ the Portless dev server. No release authorization has been given.
 - The TypeSafe SDK evaluates all enabled rules in one typed Choice request.
   Every rule must pass; uncertainty and provider or audit failure block sending.
   Provider calls have a three-second deadline, no retries, size/rate/concurrency
-  limits, and redacted logging. Empty rule sets never call the provider.
+  limits, and redacted logging. During an authoring outage, owners can disable
+  or remove individual rules while preserving unchanged active rules. Empty rule sets never call the provider.
 - Sending evaluates the recipient-visible content after PII enforcement and
   transient expansion of authorized tokens. A read-only PII recheck after the
   model wait detects changed sharing settings. Draft previews cannot create
@@ -51,7 +52,7 @@ See [the embedded server notes](../../packages/postgres/README.md).
 ## Local verification, September 17, 2026
 
 - Full server, CLI, and web unit suites passed during implementation. Subsequent
-  focused runs passed 74 server, 34 CLI, and 39 web tests after final changes.
+  focused runs passed 74 server, 34 CLI, and 40 web tests after final changes.
 - Actual migrations run in server integration tests; ownership, CAS races,
   authorized/redacted tokens, PII changes during validation, audit failure,
   retention, and microsecond cursor pagination are covered.

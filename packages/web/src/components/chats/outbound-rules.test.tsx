@@ -176,3 +176,20 @@ test("disabling the final enabled rule warns before save and remains possible wi
 	expect(await screen.findByText("Custom rule checking will stop")).toBeVisible();
 	expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
 });
+
+test("an owner can disable one rule while retaining another during an authoring outage", async () => {
+	const second = { ...rule, id: crypto.randomUUID(), title: "Second rule" };
+	saved = { ...saved, authoringAvailable: false, rules: [rule, second] };
+	mount();
+	await screen.findAllByLabelText("Title");
+	await userEvent.click(screen.getAllByRole("switch", { name: "Enabled" })[0]);
+	expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
+	await userEvent.click(screen.getByRole("button", { name: "Save rules" }));
+	await waitFor(() => expect(requests.some((request) => request.method === "PUT")).toBe(true));
+	expect(requests.find((request) => request.method === "PUT")?.body).toMatchObject({
+		rules: [
+			{ id: rule.id, enabled: false },
+			{ id: second.id, enabled: true },
+		],
+	});
+});

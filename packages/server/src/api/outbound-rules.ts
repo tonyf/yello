@@ -28,6 +28,7 @@ import {
 	OutboundRejections,
 	OutboundRuleSet,
 	type RuleEvaluation,
+	requiresRuleAuthoring,
 	SetOutboundRules,
 } from "@server/protocol/outbound-rules";
 import { Hono } from "hono";
@@ -66,6 +67,15 @@ function savedResponse(direction: RuleDirection, row: StoredRuleSet | null): Out
 		updatedAt: row?.updatedAt.toISOString() ?? null,
 		authoringAvailable: ruleAuthoringAvailable(),
 	};
+}
+
+async function canEditRules(direction: RuleDirection, input: z.infer<typeof SetOutboundRules>) {
+	if (ruleAuthoringAvailable()) return true;
+	const current = await loadRuleSet(direction.chatId, direction.senderAgentId);
+
+	if (input.expectedRevision !== (current?.revision ?? 0)) throw new RuleRevisionConflict();
+
+	return !requiresRuleAuthoring(current?.rules ?? [], input.rules);
 }
 
 async function preview(
@@ -161,7 +171,7 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!direction) return c.json({ error: "outbound_rules_not_found" }, 404);
 			const input = c.req.valid("json");
 
-			if (input.rules.some((rule) => rule.enabled) && !ruleAuthoringAvailable())
+			if (!(await canEditRules(direction, input)))
 				return c.json(
 					{
 						error: "outbound_rule_authoring_unavailable",

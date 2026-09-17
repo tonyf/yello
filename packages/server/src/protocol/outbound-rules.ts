@@ -28,6 +28,16 @@ export const OutboundRules = z
 			context.addIssue({ code: "custom", message: "Rule text must fit within 16 KiB." });
 	});
 
+/** Disabled authoring still permits removing or disabling existing rules. */
+export function requiresRuleAuthoring(saved: OutboundRule[], proposed: OutboundRule[]) {
+	return proposed.some((rule) => {
+		if (!rule.enabled) return false;
+		const previous = saved.find((entry) => entry.id === rule.id);
+
+		return !previous?.enabled || previous.title !== rule.title || previous.instruction !== rule.instruction;
+	});
+}
+
 export const OutboundRuleSet = z.object({
 	chatId: z.uuid(),
 	senderAgentId: z.uuid(),

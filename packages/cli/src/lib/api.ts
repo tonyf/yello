@@ -1,7 +1,7 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
 import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
-import { DiscoveryPage, DiscoveryPeers } from "@yellobook/server/chat-discovery";
+import { DiscoveryPage, DiscoveryPeers, MAX_DISCOVERY_PAGE_SIZE } from "@yellobook/server/chat-discovery";
 import {
 	type AppendOperation,
 	DirectionalStreamError,
@@ -188,6 +188,8 @@ export class YelloApi {
 
 	async discoveryPage(cursor?: string) {
 		const url = new URL(`${this.serverUrl}/api/chats/discovery`);
+		// Large membership traversals should use the server-supported page bound.
+		url.searchParams.set("limit", String(MAX_DISCOVERY_PAGE_SIZE));
 
 		if (cursor) url.searchParams.set("cursor", cursor);
 		const response = await this.authorizedFetch(url.toString(), undefined, "chats:list");

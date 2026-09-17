@@ -47,6 +47,10 @@ recovers disconnected/internally failed operations after in-flight execution.
 The exact interleaving regression fails against the original 0.2.7 source and
 passes against the patch. Persistent PostgreSQL session state remains outside
 PGlite's isolation contract; development and fixture SQL use `prepare: false`.
+The CLI now requests the existing 500-item discovery page bound, reducing a
+10,004-chat membership traversal from 101 HTTP requests to 21. This reduced local
+deletion propagation from 2,566 ms to 626 ms on the pinned Bun 1.4.0 runtime, with
+the existing five-second E2E assertion unchanged.
 See [the embedded server notes](../../packages/postgres/README.md).
 
 ## Local verification, September 17, 2026
@@ -69,8 +73,8 @@ See [the embedded server notes](../../packages/postgres/README.md).
 
 ## Delivery and rollout gates
 
-The branch was rebased onto `71b57c03` on September 17, including removal of the
-Docker dev configuration. Hosted CI and final PR state are recorded in the PR.
+The branch was rebased onto `574bc00c` on September 17, including removal of the
+Docker dev configuration and the state-file watcher fix. Hosted CI and final PR state are recorded in the PR.
 
 Authoring defaults off. Configure `TYPESAFE_API_KEY`, run the synthetic suite,
 review false allowances/blocks and latency, then explicitly enable

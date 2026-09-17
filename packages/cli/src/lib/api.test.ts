@@ -137,6 +137,7 @@ test("only transient directional SSE errors reconnect", () => {
 
 test("peer validation signs both required scopes while discovery alone stays narrowly scoped", async () => {
 	const signed: unknown[] = [];
+	const urls: string[] = [];
 
 	const auth = {
 		signJwt: async (input: unknown) => {
@@ -146,12 +147,21 @@ test("peer validation signs both required scopes while discovery alone stays nar
 		},
 	} as unknown as AgentAuthClient;
 
-	const transport = Object.assign(async () => Response.json({ data: [], cursor: null }), {
-		preconnect: fetch.preconnect,
-	});
+	const transport = Object.assign(
+		async (input: Parameters<typeof fetch>[0]) => {
+			urls.push(String(input));
+
+			return Response.json({ data: [], cursor: null });
+		},
+		{
+			preconnect: fetch.preconnect,
+		},
+	);
 
 	const api = new YelloApi("https://test.example", auth, "selected", transport);
-	await api.discoveryPage();
+	await api.discoveryPage("opaque-cursor");
+	expect(new URL(urls[0]!).searchParams.get("limit")).toBe("500");
+	expect(new URL(urls[0]!).searchParams.get("cursor")).toBe("opaque-cursor");
 	await api.discoveryPeers([crypto.randomUUID()]);
 	expect(signed).toEqual([
 		{ agentId: "selected", capabilities: ["chats:list"] },

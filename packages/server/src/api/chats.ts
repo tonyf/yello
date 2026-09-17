@@ -16,15 +16,15 @@ import {
 	decodeRecord,
 } from "@server/features/chat/directional-store";
 import { recoverConfirmedReveals, requireCurrentWriter } from "@server/features/chat/writer";
+import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
 	PermissionRequiredError,
-	prepareOutboundMessage,
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { parsePostgresError } from "@server/infra/postgres-errors";
-import { type ChatStore, getS2Basin, useChatStore } from "@server/infra/s2";
+import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
 import {
 	AppendOperation,
 	DirectionalLayout,
@@ -140,6 +140,23 @@ async function insertDirectionalChat(
 		console.error("Chat insert outcome is unconfirmed; retaining streams for inspection", { chatId: values.id });
 		throw error;
 	}
+}
+
+async function requireChatParticipants(chatId: string) {
+	const chat = await db.query.chat.findFirst({
+		where: { id: { eq: chatId } },
+		with: { agentA: true, agentB: true },
+	});
+
+	if (
+		!chat?.agentA.userId ||
+		!chat.agentB.userId ||
+		(chat.agentA.userId !== chat.agentB.userId &&
+			!(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB)))
+	)
+		throw new DirectionalError("participants_unavailable", 403);
+
+	return chat;
 }
 
 const app = new Hono<{
@@ -360,6 +377,13 @@ const app = new Hono<{
 	})
 	.onError((error, c) => {
 		if (!c.get("directional")) throw error;
+
+		if (error instanceof OutboundSendRejected) {
+			if (error.retryAfterSeconds) c.header("Retry-After", String(error.retryAfterSeconds));
+
+			return c.json(error.body, error.status);
+		}
+
 		const directional = asDirectionalError(error);
 
 		if (directional) return c.json({ error: directional.code }, directional.status);
@@ -514,18 +538,7 @@ const app = new Hono<{
 
 			await requireCurrentWriter(store, fromAgentId, input);
 
-			const chat = await db.query.chat.findFirst({
-				where: { id: { eq: store.chatId } },
-				with: { agentA: true, agentB: true },
-			});
-
-			if (
-				!chat?.agentA.userId ||
-				!chat.agentB.userId ||
-				(chat.agentA.userId !== chat.agentB.userId &&
-					!(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB)))
-			)
-				throw new DirectionalError("participants_unavailable", 403);
+			const chat = await requireChatParticipants(store.chatId);
 			const inspection = await store.inspect(fromAgentId, input.operationId);
 
 			if (inspection.tail !== input.expectedPosition) throw new DirectionalError("position_mismatch");
@@ -549,7 +562,18 @@ const app = new Hono<{
 
 			if (input.message) {
 				const context = { chatId: store.chatId, fromAgentId, toAgentId: peer.agentId };
-				const prepared = await prepareOutboundMessage({ ...context, content: input.message.content });
+
+				const prepared = await prepareRuleCheckedMessage({
+					...context,
+					content: input.message.content,
+					ownerId: c.get("user").id,
+					organizationId: chat.agentAId === fromAgentId ? chat.agentA.organizationId : chat.agentB.organizationId,
+					operationId: input.operationId,
+					signal: c.req.raw.signal,
+				});
+
+				await requireCurrentWriter(store, fromAgentId, input);
+				c.req.raw.signal.throwIfAborted();
 				await persistGrantReveals(prepared.pendingReveals);
 				revealIds = prepared.pendingRevealDeliveries;
 				const contentSha256 = hashChatMessage(prepared.storedContent);
@@ -802,12 +826,7 @@ const app = new Hono<{
 				publishDiscoveryInvalidation({ profileId });
 
 			try {
-				if (deleted.storage)
-					await Promise.all(
-						deleted.storage.directions.map((direction) =>
-							getS2Basin().streams.delete({ stream: direction.streamId }),
-						),
-					);
+				await deleteChatStreams(deleted.id, getS2Basin());
 			} catch (error) {
 				console.error("[chats] Failed to delete chat stream", {
 					chatId,

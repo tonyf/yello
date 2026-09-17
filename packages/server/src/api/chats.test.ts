@@ -4,6 +4,7 @@ import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
+import { RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
@@ -19,11 +20,14 @@ const mocks = vi.hoisted(() => ({
 	readSession: vi.fn(),
 	tail: vi.fn(),
 	remove: vi.fn(),
+	listStreams: vi.fn(),
 	create: vi.fn(),
 	deleted: vi.fn(),
 	inserted: vi.fn(),
 	redisPublish: vi.fn(),
 	redisEnabled: false,
+	prepare: vi.fn(),
+	persistReveals: vi.fn(),
 }));
 
 vi.mock("@server/infra/redis", () => ({
@@ -55,13 +59,14 @@ vi.mock("@server/features/auth", () => ({
 	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));
 
-vi.mock("@server/infra/s2", () => {
+vi.mock("@server/infra/s2", async (original) => {
 	const basin = {
 		stream: mocks.stream,
-		streams: { delete: mocks.remove, create: mocks.create },
+		streams: { delete: mocks.remove, create: mocks.create, listAll: mocks.listStreams },
 	};
 
 	return {
+		...(await original<typeof import("@server/infra/s2")>()),
 		getS2Basin: () => basin,
 		useChatStore: async (c: { set(k: string, v: unknown): void }, next: () => Promise<void>) => {
 			c.set("basin", basin);
@@ -84,8 +89,13 @@ vi.mock("@server/features/data-sharing/enforcement", () => ({
 }));
 
 vi.mock("@server/features/data-sharing/grant-reveals", () => ({
-	persistGrantReveals: async () => {},
+	persistGrantReveals: mocks.persistReveals,
 	markGrantRevealsDelivered: mocks.markDelivered,
+}));
+
+vi.mock("@server/features/communication-rules/enforcement", async (original) => ({
+	...(await original<typeof import("@server/features/communication-rules/enforcement")>()),
+	prepareRuleCheckedMessage: mocks.prepare,
 }));
 
 vi.mock("@server/features/chat/chat-message", () => ({
@@ -95,6 +105,7 @@ vi.mock("@server/features/chat/chat-message", () => ({
 }));
 
 import { recoverConfirmedReveals } from "@server/features/chat/writer";
+import { OutboundSendRejected } from "@server/features/communication-rules/enforcement";
 import chatRoutes from "./chats";
 
 const app = new Hono().route("/", chatRoutes);
@@ -106,6 +117,11 @@ let ownerId = crypto.randomUUID(),
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.prepare.mockReset().mockImplementation(async (input: { content: string }) => ({
+		storedContent: input.content,
+		pendingReveals: [],
+		pendingRevealDeliveries: [],
+	}));
 	mocks.redisEnabled = false;
 	mocks.remove.mockReset();
 	mocks.create.mockReset();
@@ -116,6 +132,9 @@ beforeEach(() => {
 		checkTail: mocks.tail,
 	}));
 	storage = newDirectionalLayout(chatId, agentId, peerId);
+	mocks.listStreams.mockReset().mockImplementation(async function* () {
+		for (const direction of storage.directions) yield { name: direction.streamId };
+	});
 	ownerId = crypto.randomUUID();
 	fencingToken = crypto.randomUUID();
 	mocks.find.mockResolvedValue({
@@ -123,8 +142,8 @@ beforeEach(() => {
 		agentAId: agentId,
 		agentBId: peerId,
 		storage,
-		agentA: { id: agentId, userId },
-		agentB: { id: peerId, userId },
+		agentA: { id: agentId, userId, organizationId: null },
+		agentB: { id: peerId, userId, organizationId: null },
 	});
 	mocks.select.mockReturnValue({
 		from: () => ({
@@ -170,6 +189,79 @@ it("requires fence authority and rejects the removed legacy send shape", async (
 	expect(mocks.append).not.toHaveBeenCalled();
 });
 
+it.each([
+	"outbound_rule_rejected",
+	"outbound_rule_uncertain",
+	"outbound_rule_validation_unavailable",
+	"outbound_rule_plan_required",
+	"outbound_rule_billing_unavailable",
+] as const)("%s appends neither a message nor its receipt", async (error) => {
+	const input = body();
+	mocks.prepare.mockRejectedValueOnce(
+		new OutboundSendRejected(
+			{
+				error,
+				message: "Message not sent.",
+				chatId,
+				senderAgentId: agentId,
+				operationId: input.operationId,
+				evaluationId: crypto.randomUUID(),
+				policyRevision: 1,
+				mutation: "none",
+				retryable: error.endsWith("unavailable"),
+				failedRules: [],
+				nextAction: "contact_owner",
+			},
+			60,
+		),
+	);
+
+	const response = await send({
+		...input,
+		receipt: {
+			peerStreamId: storage.directions[1].streamId,
+			peerGeneration: storage.directions[1].generation,
+			nextPosition: "0",
+			batchId: "rule-test-batch",
+		},
+	});
+
+	expect(response.status).toBe(RULE_ERROR_STATUS[error]);
+	expect(await response.json()).toMatchObject({ error, mutation: "none", operationId: input.operationId });
+	expect(mocks.append).not.toHaveBeenCalled();
+	expect(mocks.persistReveals).not.toHaveBeenCalled();
+	expect(mocks.markDelivered).not.toHaveBeenCalled();
+});
+
+it.each(["A", "B"])("resolves sender %s billing scope from the stored profile", async (side) => {
+	const organizationId = crypto.randomUUID();
+	const sender = { id: agentId, userId, organizationId };
+	const peer = { id: peerId, userId, organizationId: crypto.randomUUID() };
+	const agentA = side === "A" ? sender : peer;
+	const agentB = side === "B" ? sender : peer;
+	mocks.find.mockResolvedValue({ id: chatId, agentAId: agentA.id, agentBId: agentB.id, agentA, agentB, storage });
+	expect((await send(body())).status).toBe(201);
+	expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ ownerId: userId, organizationId }));
+});
+
+it("receipt-only operations do not invoke rule validation", async () => {
+	const { message: _message, ...input } = body();
+
+	const response = await send({
+		...input,
+		receipt: {
+			peerStreamId: storage.directions[1].streamId,
+			peerGeneration: storage.directions[1].generation,
+			nextPosition: "0",
+			batchId: "rule-test-batch",
+		},
+	});
+
+	expect(response.status).toBe(201);
+	expect(mocks.prepare).not.toHaveBeenCalled();
+	expect(mocks.append).toHaveBeenCalledTimes(1);
+});
+
 it("appends message and explicit receipt in one S2 batch without a PostgreSQL journal", async () => {
 	const input = body();
 
@@ -213,9 +305,16 @@ it("rejects numeric cursors and foreign sender filters", async () => {
 	expect((await app.request(`/${chatId}/messages?fromAgentId=${crypto.randomUUID()}`)).status).toBe(403);
 });
 
-it("deletes both directional streams after deleting the chat", async () => {
+it("deletes directional streams and private rule events after deleting the chat", async () => {
+	const historyStream = `chats/${chatId}/outbound-rules/${agentId}`;
+	mocks.listStreams.mockImplementation(async function* () {
+		for (const direction of storage.directions) yield { name: direction.streamId };
+		yield { name: historyStream };
+	});
 	expect((await app.request(`/${chatId}`, { method: "DELETE" })).status).toBe(200);
-	expect(mocks.remove).toHaveBeenCalledTimes(2);
+	expect(mocks.listStreams).toHaveBeenCalledWith({ prefix: `chats/${chatId}/` });
+	expect(mocks.remove).toHaveBeenCalledTimes(3);
+	expect(mocks.remove).toHaveBeenCalledWith({ stream: historyStream });
 	expect(mocks.deleted.mock.invocationCallOrder[0]).toBeLessThan(mocks.remove.mock.invocationCallOrder[0] ?? 0);
 });
 
@@ -255,7 +354,7 @@ it("A13 deletion invalidates both participants after commit and before slow stre
 		expect(events).toEqual([]);
 		expect(mocks.remove).not.toHaveBeenCalled();
 		committed.resolve();
-		await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce());
 		expect(events).toEqual([{ profileId: agentId }, { profileId: peerId }]);
 		await vi.waitFor(() => {
 			expect(frames.get(agentId)?.join("")).toContain('"type":"chats_changed"');

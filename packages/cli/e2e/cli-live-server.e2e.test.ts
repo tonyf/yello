@@ -6,6 +6,7 @@ import type { CliClient } from "./support/cli";
 import { exerciseDefaultState } from "./support/default-state";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
+import { exerciseOutboundRules } from "./support/outbound-rules";
 import { exerciseOwnedAgentManagement } from "./support/owned-agent-management";
 import { exercisePublication } from "./support/publication";
 import { exerciseSessionHooks } from "./support/session-hooks";
@@ -579,6 +580,10 @@ liveDescribe("CLI live-server golden workflow", () => {
 			const after = await success(harness.alice, ["chats", "read", chatId], "chats.read");
 			expect(messageEvents(after)).toHaveLength(1);
 		});
+
+		await harness.step("outbound rules, owner CLI, and pre-append outage recovery", () =>
+			exerciseOutboundRules(harness, aliceAgent, chatId),
+		);
 
 		await harness.step("permissions and human approval", async () => {
 			const initial = await success(harness.alice, ["chats", "permissions", chatId], "chats.permissions");

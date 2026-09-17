@@ -2,9 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { z } from "zod";
 import { SERVER } from "@/components/agents/types";
+import { ruleKeys } from "./outbound-rule-queries";
 import { queryKeys } from "./queries";
 
-const Change = z.object({ kinds: z.array(z.enum(["policy", "requests", "grants"])).max(3) });
+const Change = z.object({
+	kinds: z.array(z.enum(["policy", "requests", "grants", "outbound_rules", "outbound_rejections"])).max(5),
+});
 
 export function usePermissionEvents(chatId: string, enabled = true) {
 	const qc = useQueryClient();
@@ -15,7 +18,7 @@ export function usePermissionEvents(chatId: string, enabled = true) {
 			withCredentials: true,
 		});
 
-		const dirty = new Set<"policy" | "requests" | "grants">();
+		const dirty = new Set<z.infer<typeof Change>["kinds"][number]>();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let refreshing = false;
 		let stopped = false;
@@ -24,6 +27,8 @@ export function usePermissionEvents(chatId: string, enabled = true) {
 			policy: [...queryKeys.chats.policies(), chatId],
 			requests: queryKeys.chats.permissionRequests(chatId),
 			grants: queryKeys.chats.grants(chatId),
+			outbound_rules: ruleKeys.saved(chatId),
+			outbound_rejections: ruleKeys.history(chatId),
 		};
 
 		async function refresh() {
@@ -52,7 +57,7 @@ export function usePermissionEvents(chatId: string, enabled = true) {
 		}
 
 		const repair = () => {
-			dirty.add("policy").add("requests").add("grants");
+			dirty.add("policy").add("requests").add("grants").add("outbound_rules").add("outbound_rejections");
 			schedule();
 		};
 

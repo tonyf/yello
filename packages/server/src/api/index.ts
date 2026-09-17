@@ -9,6 +9,7 @@ import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
 import media from "./media";
+import outboundRules from "./outbound-rules";
 import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
@@ -36,7 +37,8 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/swarm-invitations", swarmInvitations)
 	.route("/swarm-events", swarmEvents)
 	.route("/presence", presence)
-	.route("/chats", permissions);
+	.route("/chats", permissions)
+	.route("/chats", outboundRules);
 
 const app = routes.get(
 	"/openapi",

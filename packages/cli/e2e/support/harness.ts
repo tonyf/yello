@@ -166,14 +166,14 @@ export class CliE2EHarness {
 
 	private async initialize(): Promise<void> {
 		await this.buildCli();
-		this.postgres = await startPostgres();
+		this.postgres = await startPostgres(this.repositoryRoot, this.temporaryRoot);
 		await runMigrations({
 			repositoryRoot: this.repositoryRoot,
 			databaseUrl: this.postgres.databaseUrl,
 			dotenvPath: this.dotenvPath,
 		});
 		// Setup and assertions are sequential; nested fixtures share this pool.
-		this.sql = new SQL({ url: this.postgres.databaseUrl, max: 1 });
+		this.sql = new SQL({ url: this.postgres.databaseUrl, max: 1, prepare: false });
 		this.redis = await startRedis(this.repositoryRoot);
 		this.s2 = await startS2Lite(this.runId);
 		this.storageGate = new StorageGate(this.s2.origin);

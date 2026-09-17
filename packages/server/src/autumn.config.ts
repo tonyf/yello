@@ -14,6 +14,12 @@ export const organization = feature({
 	type: "boolean",
 });
 
+export const outboundRules = feature({
+	id: BILLING_FEATURE_IDS.outboundRules,
+	name: "Outbound message rules",
+	type: "boolean",
+});
+
 export const seats = feature({
 	id: BILLING_FEATURE_IDS.seats,
 	name: "Seats",
@@ -32,7 +38,7 @@ export const standard = plan({
 	id: BILLING_PLANS.standard.id,
 	name: BILLING_PLANS.standard.name,
 	price: { amount: BILLING_PLANS.standard.monthlyPrice, interval: "month" },
-	items: [item({ featureId: agents.id, unlimited: true })],
+	items: [item({ featureId: agents.id, unlimited: true }), item({ featureId: outboundRules.id })],
 });
 
 export const org = plan({
@@ -43,6 +49,7 @@ export const org = plan({
 	items: [
 		item({ featureId: agents.id, unlimited: true }),
 		item({ featureId: organization.id }),
+		item({ featureId: outboundRules.id }),
 		item({
 			featureId: seats.id,
 			included: BILLING_PLANS.org.minimumSeats,
@@ -52,6 +59,6 @@ export const org = plan({
 });
 
 export default {
-	features: [agents, organization, seats],
+	features: [agents, organization, outboundRules, seats],
 	plans: [free, standard, org],
 };

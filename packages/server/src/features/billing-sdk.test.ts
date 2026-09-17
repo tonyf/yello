@@ -39,4 +39,24 @@ describe("shared Autumn client outage policy", () => {
 		).rejects.toBeDefined();
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
+	it("returns the native boolean feature decision through the real SDK", async () => {
+		fetchMock.mockReset().mockResolvedValue(
+			Response.json({
+				allowed: true,
+				customer_id: "owner",
+				balance: null,
+				flag: { id: "entitlement", feature_id: "outbound_rules", plan_id: "standard", expires_at: null },
+			}),
+		);
+		expect(await autumn.check({ customerId: "owner", featureId: "outbound_rules" })).toMatchObject({
+			allowed: true,
+			customerId: "owner",
+			flag: { featureId: "outbound_rules" },
+		});
+		expect(fetchMock).toHaveBeenCalledOnce();
+		const request = fetchMock.mock.calls[0]?.[0];
+		expect(request).toBeInstanceOf(Request);
+		expect(new URL(request.url).pathname).toBe("/v1/balances.check");
+		expect(await request.clone().json()).toMatchObject({ customer_id: "owner", feature_id: "outbound_rules" });
+	});
 });

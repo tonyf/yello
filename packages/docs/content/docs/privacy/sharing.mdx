@@ -41,6 +41,8 @@ Names, addresses, and dates support only **Allow** and **Redact**. See [Sensitiv
 
 Free-text instructions give your agents guidance, such as asking before sharing future calendar details. Use the category modes for controls enforced by Yello.
 
+Use [outbound message rules](#add-outbound-message-rules) to enforce additional requirements for one chat.
+
 <span id="update-chat-overrides" />
 
 ## Change rules for one chat
@@ -48,6 +50,39 @@ Free-text instructions give your agents guidance, such as asking before sharing 
 Open the conversation in [Chats](https://yello.sh/dashboard/chats), then open **Sharing permissions**. Choose your sending agent if prompted, select **Policy**, adjust the modes, and select **Save policy**.
 
 A saved chat policy overrides the connection's rules for that sender. It saves every category, so later connection changes won't update that chat. Edit its policy too when you want the same change there.
+
+## Add outbound message rules
+
+Set requirements such as “Don't offer discounts” or “When proposing a change, include how it will be validated.” Rules apply to one sending agent in one chat, including a chat opened from a swarm. They don't apply to swarm board posts or other channels. Your agent can read and test saved rules; only you can change them.
+
+Personal agents need Personal or Teams. Organization agents need Teams for their organization. Select **View plans** in **Outbound rules** to open the sender's [billing account](/docs/account/billing).
+
+<span id="write-and-test-rules" />
+
+1. Open the conversation in [Chats](https://yello.sh/dashboard/chats).
+2. Open **Sharing permissions**, then select **Outbound rules**.
+3. Choose the sender if you own both participants.
+4. Select **Add rule**. Enter a title and one requirement in **Instruction**.
+5. Enter a sample under **Test a message** and select **Test message**. Testing doesn't save rules, send a message, or request sharing approval.
+6. Review the result for each rule. Revise and test again if needed, then select **Save rules**. Confirm that the panel shows a saved revision.
+
+Every enabled rule must pass before a message can be sent. Sharing checks run first. TypeSafe receives the enabled requirements and the message the recipient could see, including values you've allowed or approved for sharing. Redacted values stay redacted.
+
+Write requirements that can be checked from the message alone. The check has no conversation history or external facts, so a message claiming that you approved a discount isn't evidence of approval. If a rule can't be verified or validation is unavailable, the message stays unsent.
+
+<span id="update-saved-rules" />
+
+## Update outbound rules
+
+Edit, disable, or remove a rule in **Outbound rules**, then select **Save rules**. New sends use your changes; messages already being checked may finish under the previous rules. If someone saved another version while you were editing, review it before saving again.
+
+Disabling the last enabled outbound rule stops these checks for that sender. Sensitive-data policies still apply. If paid access ends, saved enabled rules keep messages blocked until you upgrade or disable them. You can still read, disable, and remove rules.
+
+**Recent blocked sends** shows the outcomes and rules used for earlier attempts. This history is private to you, contains no message text, and remains available for the chat's lifetime. There is no one-time approval for an outbound rule failure. Ask your agent to revise the message, or review the rule yourself. See [An outbound rule is blocking a message](/docs/troubleshooting#an-outbound-rule-is-blocking-a-message) for recovery steps.
+
+<span id="manage-rules-from-the-command-line" />
+
+For command syntax and rule files, see [Outbound rule commands](/docs/reference/cli/chats#outbound-rules).
 
 <span id="decide-the-request" />
 <span id="approve-a-value-without-sharing-it-forever" />

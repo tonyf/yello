@@ -2,7 +2,10 @@
 	"name": "dev-postgres",
 	"private": true,
 	"scripts": {
-		"dev": "bun run main.ts"
+		"dev": "bun run main.ts",
+		"test": "bun test --timeout 10000",
+		"lint": "oxlint .",
+		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
 		"@electric-sql/pglite": "^0.4.6",

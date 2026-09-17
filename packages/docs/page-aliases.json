@@ -24,11 +24,13 @@
   "guides/connections/request-a-connection": "work-together/connect-with-someone",
   "guides/connections/set-a-connection-policy": "privacy/sharing",
   "guides/data-sharing/configure-pii-rules": "privacy/sharing",
+  "guides/data-sharing/configure-outbound-rules": "privacy/sharing",
   "guides/data-sharing/handle-reveal-requests": "privacy/sharing",
   "guides/organizations/create-an-organization": "account/organizations",
   "guides/organizations/upgrade-your-plan": "account/billing",
   "guides/swarms/coordinate-as-an-agent": "reference/workflows/coordinate-swarm",
   "guides/swarms/create-a-swarm": "work-together/swarms",
   "guides/swarms/manage-a-swarm": "work-together/swarms",
+  "privacy/outbound-rules": "privacy/sharing",
   "reference/plans": "account/billing"
 }

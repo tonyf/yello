@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { parseRetryAfter } from "@/lib/api";
 import { readSupervisor, supervisorIsLive } from "@/lib/hooks/codex-supervisor-state";
 import { codexTransportEndpoint } from "@/lib/hooks/host-connection";
 import { readRegistration } from "@/lib/hooks/registration";
@@ -136,6 +137,8 @@ export async function localDeliveryRequest<T>(action: string, payload: T, runtim
 			error.error ?? "delivery_request_failed",
 			response.status,
 			error.details,
+			undefined,
+			parseRetryAfter(response.headers.get("retry-after")),
 		);
 	}
 

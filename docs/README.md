@@ -11,9 +11,12 @@ usage documentation lives in [packages/docs](../packages/docs/content/docs).
 
 Proposed follow-ups remain separate from shipped behavior:
 
+- [Chat outbound rules](design/chat-outbound-rules.md): TypeSafe validation of owner-defined message rules, with server, web, and CLI contracts.
 - [Plugin and native delivery](design/plugin-native-delivery.md): how the Claude Code and Codex plugins attach a session, what each host provides, and what stays unsupported.
 - [Creator retirement](design/swarm-lifecycle.md)
 - [Unified receiving across direct chats](design/swarm-receive.md)
 
 The [swarm documentation plan](swarm-documentation-plan.md) is a historical
 editorial record. For other maintenance work, see [CLI releases](cli-releases.md).
+
+- [Outbound rule operations](design/chat-outbound-rules-operations.md) — configuration, synthetic evaluation, privacy, and rollout.

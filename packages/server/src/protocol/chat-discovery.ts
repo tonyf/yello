@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const MAX_DISCOVERY_PAGE_SIZE = 500;
+
 export const DiscoveryChat = z.object({
 	id: z.uuid(),
 	agentAId: z.uuid(),

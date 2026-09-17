@@ -1,17 +1,24 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
 import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
-import { DiscoveryPage, DiscoveryPeers, RecentDiscoveryChats } from "@yellobook/server/chat-discovery";
+import {
+	DiscoveryPage,
+	DiscoveryPeers,
+	MAX_DISCOVERY_PAGE_SIZE,
+	RecentDiscoveryChats,
+} from "@yellobook/server/chat-discovery";
 import {
 	type AppendOperation,
 	DirectionalStreamError,
 	directionalEvents,
 } from "@yellobook/server/directional-protocol";
+import { OutboundRuleError, OutboundRuleSet, RuleEvaluation } from "@yellobook/server/outbound-rules";
 import { hc, type InferResponseType, type InferRequestType, parseResponse } from "hono/client";
 import { z } from "zod";
 import { advisoryEvents } from "@/lib/advisory-events";
 import type { Capability } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
+import { outboundErrorMessage } from "@/lib/outbound-rules";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
 import { discoveryEvents } from "./delivery/discovery-events";
@@ -86,6 +93,24 @@ export class YelloApi {
 
 	async self() {
 		return parseResponse(await this.rpc.agents.self.$get({}, this.options("profile:read")));
+	}
+
+	async outboundRules(chatId: string, senderAgentId: string) {
+		const response = await this.rpc.chats[":chatId"]["outbound-rules"][":senderAgentId"].$get(
+			{ param: { chatId, senderAgentId } },
+			this.options("chats:read"),
+		);
+
+		return OutboundRuleSet.parse(await response.json());
+	}
+
+	async checkOutboundRules(chatId: string, senderAgentId: string, content: string) {
+		const response = await this.rpc.chats[":chatId"]["outbound-rules"][":senderAgentId"].evaluate.$post(
+			{ param: { chatId, senderAgentId }, json: { content } },
+			this.options("chats:send"),
+		);
+
+		return RuleEvaluation.parse(await response.json());
 	}
 
 	async updateSelf(update: { name?: string; description?: string | null }) {
@@ -179,6 +204,8 @@ export class YelloApi {
 
 	async discoveryPage(cursor?: string) {
 		const url = new URL(`${this.serverUrl}/api/chats/discovery`);
+		// Large membership traversals should use the server-supported page bound.
+		url.searchParams.set("limit", String(MAX_DISCOVERY_PAGE_SIZE));
 
 		if (cursor) url.searchParams.set("cursor", cursor);
 		const response = await this.authorizedFetch(url.toString(), undefined, "chats:list");
@@ -465,7 +492,11 @@ async function throwResponse(response: JsonResponse): Promise<never> {
 		})
 		.safeParse(details).data;
 
-	const message = body?.message || body?.error || `HTTP ${response.status}`;
+	const ruleError = OutboundRuleError.safeParse(details);
+
+	const message = ruleError.success
+		? outboundErrorMessage(ruleError.data)
+		: body?.message || body?.error || `HTTP ${response.status}`;
 
 	const errorCode = body?.code || (body?.error && /^[a-z][a-z0-9_]*$/.test(body.error) ? body.error : undefined);
 

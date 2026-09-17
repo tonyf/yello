@@ -487,3 +487,120 @@ test("an already presented batch accepts a late ACK after exclusion without rede
 	f.coordinator.setReceiving(true);
 	expect(f.coordinator.nextReadPosition).toBe("1");
 });
+
+test.each([
+	{ code: "outbound_rule_validation_unavailable", status: 503 },
+	{ code: "outbound_rule_billing_unavailable", status: 503 },
+	{ code: "outbound_rule_plan_required", status: 403 },
+])("$code keeps the writer and pending acknowledgment usable", async ({ code, status }) => {
+	const f = fixture();
+	const attempts: AppendOperation[] = [];
+	let reject = true;
+
+	const coordinator = new DeliveryCoordinator(
+		f.chatId,
+		f.inspection,
+		{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+		async (operation) => {
+			attempts.push(operation);
+
+			if (reject) {
+				reject = false;
+
+				const details = {
+					error: code,
+					message: "Validation unavailable",
+					chatId: coordinator.chatId,
+					senderAgentId: f.inspection.own.agentId,
+					operationId: operation.operationId,
+					evaluationId: crypto.randomUUID(),
+					policyRevision: 1,
+					mutation: "none",
+					retryable: status === 503,
+					failedRules: [],
+					nextAction: "retry_later",
+				};
+
+				throw new CliError(
+					details.message,
+					details.error,
+					status,
+					details,
+					undefined,
+					status === 503 ? 60 : undefined,
+				);
+			}
+
+			return {
+				nextPosition: String(
+					BigInt(operation.expectedPosition) + BigInt(Number(!!operation.message) + Number(!!operation.receipt)),
+				),
+			};
+		},
+		async () => {},
+		f.adapter,
+		"yello delivery",
+	);
+
+	for (let i = 0; i < 20; i++) coordinator.accept(f.entry(i));
+	await coordinator.tick();
+	const batch = coordinator.batch!;
+	await expect(coordinator.ack(batch.id, batch.handle, "blocked reply")).rejects.toMatchObject({
+		status,
+		retryAfterSeconds: status === 503 ? 60 : undefined,
+	});
+	expect(coordinator.paused).toBe(false);
+	expect(coordinator.status().writer.nextPosition).toBe("0");
+	expect(coordinator.batch?.id).toBe(batch.id);
+	await coordinator.ack(batch.id, batch.handle);
+	expect(attempts[1]).toMatchObject({ expectedPosition: "0", receipt: { batchId: batch.id } });
+	expect(attempts[1].message).toBeUndefined();
+	const requestId = crypto.randomUUID();
+	await coordinator.send("revised reply", requestId);
+	await coordinator.send("revised reply", requestId);
+	expect(attempts).toHaveLength(3);
+	expect(attempts[2].expectedPosition).toBe("1");
+});
+
+test.each(["generic", "missing guarantee", "wrong operation", "wrong sender", "wrong chat"])(
+	"outage with %s still requires inspection",
+	async (kind) => {
+		const f = fixture();
+		const chatId = crypto.randomUUID();
+
+		const coordinator = new DeliveryCoordinator(
+			chatId,
+			f.inspection,
+			{ ownerId: crypto.randomUUID(), fencingToken: crypto.randomUUID(), nextPosition: "0" },
+			async (operation) => {
+				const details = {
+					error: "outbound_rule_validation_unavailable",
+					message: "Unavailable",
+					chatId: kind === "wrong chat" ? crypto.randomUUID() : chatId,
+					senderAgentId: kind === "wrong sender" ? crypto.randomUUID() : f.inspection.own.agentId,
+					operationId: kind === "wrong operation" ? crypto.randomUUID() : operation.operationId,
+					evaluationId: crypto.randomUUID(),
+					policyRevision: 1,
+					mutation: kind === "missing guarantee" ? undefined : "none",
+					retryable: true,
+					failedRules: [],
+					nextAction: "retry_later",
+				};
+
+				throw new CliError(
+					"Unavailable",
+					kind === "generic" ? "http_503" : details.error,
+					503,
+					kind === "generic" ? undefined : details,
+				);
+			},
+			async () => {},
+			f.adapter,
+			"yello delivery",
+		);
+
+		await expect(coordinator.send("message")).rejects.toMatchObject({ code: "delivery_outcome_unknown" });
+		expect(coordinator.paused).toBe(true);
+		expect(coordinator.uncertain?.expectedPosition).toBe("0");
+	},
+);

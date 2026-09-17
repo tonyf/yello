@@ -98,6 +98,12 @@ export class HumanClient {
 		return this.request(`/api/chats/${encodeURIComponent(chatId)}`);
 	}
 
+	getRuleRejections(chatId: string, senderAgentId: string): Promise<unknown> {
+		return this.request(
+			`/api/chats/${encodeURIComponent(chatId)}/outbound-rules/${encodeURIComponent(senderAgentId)}/rejections`,
+		);
+	}
+
 	previewAgentApproval(agentId: string, userCode: string): Promise<PendingApproval> {
 		const query = new URLSearchParams({ code: userCode });
 

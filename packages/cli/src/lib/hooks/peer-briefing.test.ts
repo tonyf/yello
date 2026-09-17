@@ -34,7 +34,7 @@ function fixture() {
 				],
 			},
 		],
-		cursor: null as string | null,
+		hasMoreChats: false,
 		presenceAvailable: true,
 		offline: new Set<string>(),
 		fail: new Set<string>(),
@@ -74,8 +74,13 @@ function fixture() {
 				if (url.pathname === "/api/connections")
 					return Response.json({ data: state.connections, pagination: { hasMore: state.hasMore } });
 
-				if (url.pathname === "/api/chats/discovery")
-					return Response.json({ data: state.chats, cursor: state.cursor });
+				if (url.pathname === "/api/chats/discovery/recent")
+					return Response.json({
+						data: [...state.chats]
+							.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+							.slice(0, 100),
+						hasMore: state.hasMoreChats || state.chats.length > 100,
+					});
 
 				if (url.pathname === "/api/presence/snapshots")
 					return Response.json({
@@ -182,6 +187,52 @@ test("briefing selects the most recently active peers across ownership before ap
 	expect(peerBriefingContext(briefing).length).toBeLessThan(9000);
 });
 
+test("the external owner budget samples newest collaborators even with more than one page of chats", async () => {
+	const f = fixture();
+	f.state.connections = [];
+	f.state.chats = Array.from({ length: 120 }, (_, index) => {
+		const owner = `owner-${index}`;
+		const peer = agent("helper");
+		f.profiles.set(owner, { profile: { username: owner }, agents: [peer] });
+
+		return {
+			id: crypto.randomUUID(),
+			agentAId: f.self.id,
+			agentBId: peer.agentId,
+			createdAt: new Date(Date.UTC(2026, 8, 17, 10, index)).toISOString(),
+			participants: [
+				{ id: f.self.id, name: "Current", handle: f.self.handle },
+				{ id: peer.agentId, name: peer.name, handle: `${owner}/helper` },
+			],
+		};
+	});
+
+	const briefing = await f.collect();
+
+	const sampled = f.requests
+		.map((request) => new URL(request.url).pathname)
+		.filter((path) => path.startsWith("/api/profiles/"));
+
+	expect(new Set(sampled)).toEqual(
+		new Set([
+			"/api/profiles/alice",
+			...Array.from({ length: 6 }, (_, index) => `/api/profiles/owner-${119 - index}`),
+		]),
+	);
+	expect(briefing.status).toBe("partial");
+	expect(briefing.peers).toHaveLength(7);
+	expect(briefing.peers.find((peer) => peer.handle === "owner-119/helper")?.chatId).toBe(f.state.chats[119].id);
+	expect(f.requests.filter((request) => new URL(request.url).pathname.startsWith("/api/chats/"))).toHaveLength(1);
+});
+
+test("a truncated recent-chat sample remains partial even when the owner and peer limits are not reached", async () => {
+	const f = fixture();
+	f.state.hasMoreChats = true;
+	const briefing = await f.collect();
+	expect(briefing.status).toBe("partial");
+	expect(briefing.peers).toHaveLength(2);
+});
+
 test("last activity outranks existing chats and online presence, with unknown activity last", async () => {
 	const f = fixture();
 	f.owned.lastActiveAt = "2026-09-17T13:00:00.000Z";
@@ -243,7 +294,7 @@ test("failed discovery differs from an empty directory", async () => {
 	const f = fixture();
 	f.state.fail.add("/api/profiles/alice");
 	f.state.fail.add("/api/connections");
-	f.state.fail.add("/api/chats/discovery");
+	f.state.fail.add("/api/chats/discovery/recent");
 	expect(await f.collect()).toMatchObject({ status: "unavailable", peers: [] });
 	f.state.fail.clear();
 	f.state.connections = [];

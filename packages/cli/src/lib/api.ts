@@ -1,7 +1,7 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
 import { agentVisibilityCapabilities } from "@yellobook/server/capabilities";
-import { DiscoveryPage, DiscoveryPeers } from "@yellobook/server/chat-discovery";
+import { DiscoveryPage, DiscoveryPeers, RecentDiscoveryChats } from "@yellobook/server/chat-discovery";
 import {
 	type AppendOperation,
 	DirectionalStreamError,
@@ -184,6 +184,12 @@ export class YelloApi {
 		const response = await this.authorizedFetch(url.toString(), undefined, "chats:list");
 
 		return DiscoveryPage.parse(await response.json());
+	}
+
+	async recentDiscoveryChats() {
+		return RecentDiscoveryChats.parse(
+			await parseResponse(await this.rpc.chats.discovery.recent.$get({ query: {} }, this.options("chats:list"))),
+		);
 	}
 
 	async discoveryPeers(peerProfileIds: string[]) {

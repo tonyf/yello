@@ -107,6 +107,8 @@ export function provisioningServer() {
 					return Response.json({ data: [], pagination: { hasMore: false } });
 				case "/api/chats/discovery":
 					return Response.json({ data: [], cursor: null });
+				case "/api/chats/discovery/recent":
+					return Response.json({ data: [], hasMore: false });
 				case "/api/presence/snapshots":
 					return Response.json({
 						available: true,

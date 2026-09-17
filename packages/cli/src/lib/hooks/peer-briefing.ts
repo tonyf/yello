@@ -69,7 +69,7 @@ type BriefedPeer = {
 
 type Candidate = { id: string; lastActiveAt: string | null; peer: BriefedPeer };
 
-type BriefingApi = Pick<YelloApi, "profile" | "connections" | "discoveryPage" | "presenceSnapshots">;
+type BriefingApi = Pick<YelloApi, "profile" | "connections" | "recentDiscoveryChats" | "presenceSnapshots">;
 
 type BriefingIdentity = Pick<AgentSelf, "id" | "handle" | "visibility">;
 
@@ -144,7 +144,7 @@ async function readSources(api: BriefingApi, self: BriefingIdentity) {
 		api
 			.connections({ page: 1, pageSize: OWNER_LIMIT, sourceAgentId: self.id })
 			.then((value) => connections.parse(value)),
-		api.discoveryPage(),
+		api.recentDiscoveryChats(),
 	]);
 
 	const eligibility = new Map<string, boolean>();
@@ -165,18 +165,21 @@ async function readSources(api: BriefingApi, self: BriefingIdentity) {
 			connected.status === "rejected" ||
 			connected.value.pagination.hasMore ||
 			chats.status === "rejected" ||
-			chats.value.cursor !== null,
+			chats.value.hasMore,
 	};
 }
 
-function chatPeers(chats: PromiseSettledResult<Awaited<ReturnType<BriefingApi["discoveryPage"]>>>, selfId: string) {
+function chatPeers(
+	chats: PromiseSettledResult<Awaited<ReturnType<BriefingApi["recentDiscoveryChats"]>>>,
+	selfId: string,
+) {
 	const peers = new Map<string, string>();
 
 	if (chats.status !== "fulfilled") return peers;
 
 	for (const chat of chats.value.data) {
 		for (const peer of chat.participants) {
-			if (peer.id !== selfId && handle.safeParse(peer.handle).success && peer.handle)
+			if (peer.id !== selfId && handle.safeParse(peer.handle).success && peer.handle && !peers.has(peer.handle))
 				peers.set(peer.handle, chat.id);
 		}
 	}
@@ -236,6 +239,7 @@ async function addPresence(api: BriefingApi, candidates: Candidate[]) {
 	if (candidates.length === 0) return;
 
 	try {
+		// SDK signing rejects missing local grants without starting a capability request.
 		const result = presence.parse(await api.presenceSnapshots(candidates.map((candidate) => candidate.id)));
 
 		if (!result.available) return;

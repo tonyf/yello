@@ -39,7 +39,7 @@ whitespace-delimited words, including frontmatter, code, and markup.
 - [x] Privacy, visibility, deletion, and retention consequences remain explicit.
 - [x] Existing page/heading links and Markdown exports remain usable.
 - [x] Build, type, prose, navigation, link, and browser checks pass.
-- [ ] PR is open with validation results and current CI state.
+- [x] PR is open with validation results and current CI state.
 
 ## Review against the recommendation
 
@@ -96,5 +96,8 @@ are unchanged. Branch pushes and PR checks don't cut a release.
 
 ## Delivery
 
-Local implementation, recommendation comparison, and validation are complete.
-Open the PR for review and verify its hosted checks before reporting it ready.
+[PR #211](https://github.com/tonyf/yello/pull/211) opened on 2026-09-17 at 19:34 UTC
+as a non-draft, mergeable pull request. Local implementation, recommendation
+comparison, and validation are complete. Hosted CI started on the branch; its
+final results are recorded in the PR's checks. Review readiness requires those
+checks to pass. The PR remains unmerged for the user's review.

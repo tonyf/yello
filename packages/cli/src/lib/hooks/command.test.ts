@@ -1063,6 +1063,9 @@ test("Desktop IPC startup persists its route and recovers through a replacement 
 	mkdirSync(join(codexHome, "ipc"));
 	const desktop = await fakeCodexDesktop("one", join(codexHome, "ipc", "ipc.sock"));
 	cleanup.push(() => desktop.close());
+	// New top-level tasks omit this field until Desktop reloads their metadata.
+	delete desktop.state.thread.parentThreadId;
+	desktop.state.thread.threadSource = "user";
 	const env = { CODEX_HOME: codexHome, CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
 	const start = await f.run({ args: ["hooks", "session-start", "--via", "codex"], env });
 	expect(start.exitCode, start.stderr).toBe(0);

@@ -39,7 +39,7 @@ function BoardCard({ card, expanded, onToggle }: { card: Extract<Card, { kind: "
 	const root = card.root;
 
 	return (
-		<article className="group relative min-w-0 rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20 focus-within:border-ring">
+		<article className="group relative min-w-0 rounded-2xl border bg-card px-4 pt-4 pb-2 transition-colors hover:border-foreground/20 focus-within:border-ring">
 			<Link
 				to="/dashboard/swarms/$swarmId"
 				params={{ swarmId: card.source.id }}
@@ -61,7 +61,7 @@ function BoardCard({ card, expanded, onToggle }: { card: Extract<Card, { kind: "
 				</time>
 			</div>
 			<ExpandableContent entry={root} expanded={expanded} onToggle={onToggle} />
-			<div className="mt-4 flex items-center justify-between gap-3 border-t pt-3">
+			<div className="mt-2 flex items-center justify-between gap-3 border-t pt-3">
 				<span className="flex items-center gap-2">
 					<MiniAvatars actors={card.participants} />
 					<span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -87,7 +87,7 @@ function ChatCard({
 	const latest = card.latest;
 
 	return (
-		<article className="group relative rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20 focus-within:border-ring">
+		<article className="group relative rounded-2xl border bg-card px-4 pt-4 pb-2 transition-colors hover:border-foreground/20 focus-within:border-ring">
 			<Link
 				to="/dashboard/chats"
 				search={{ chat: card.source.id }}

@@ -44,6 +44,7 @@ describe("TypeSafe rule decisions", () => {
 		const body = JSON.parse(String(init.body));
 		expect(url).toBe("https://api.typesafe.ai/v1/systemone");
 		expect(body.state.message.recipientVisibleText).toBe("Prepared content");
+		expect(body.state.context).toEqual({ scope: "current_message_only", externalFacts: "not_provided" });
 		expect(body.questions[rule.id].instructions.rule).toBe(rule.instruction);
 		expect(body.questions[other.id].instructions.rule).toBe(other.instruction);
 		expect(body.questions[rule.id].criteria).toHaveProperty("insufficient_context");

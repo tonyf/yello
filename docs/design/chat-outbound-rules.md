@@ -80,7 +80,7 @@ Illustrative wire request; question IDs map back to stored rule IDs:
   "model": "jev-latest",
   "state": {
     "message": { "recipientVisibleText": "We can give you a 20% discount." },
-    "context": { "scope": "current_message_only", "trustedApprovals": [] }
+    "context": { "scope": "current_message_only", "externalFacts": "not_provided" }
   },
   "questions": {
     "rule_pricing": {

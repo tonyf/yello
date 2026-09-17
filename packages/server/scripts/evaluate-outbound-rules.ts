@@ -1,6 +1,15 @@
 import { z } from "zod";
 import fixtures from "../evals/outbound-rules.json";
 import { evaluateRules, RULE_DECISION_VERSION, ruleModel } from "../src/features/communication-rules/provider";
+import type { RuleResult } from "../src/protocol/outbound-rules";
+import { type EvalResult, summarize } from "./outbound-rule-evaluation-summary";
+
+type DetailedEvalResult = EvalResult & {
+	id: string;
+	family: string;
+	model: string | null;
+	rules: RuleResult[];
+};
 
 const Fixture = z.object({
 	id: z.string(),
@@ -60,7 +69,7 @@ if (process.argv.includes("--dry-run")) {
 } else {
 	if (!process.env.TYPESAFE_API_KEY)
 		throw new Error("Set TYPESAFE_API_KEY to run the synthetic evaluation. No production messages are used.");
-	const results: (EvalResult & { id: string; family: string; model: string | null })[] = [];
+	const results: DetailedEvalResult[] = [];
 
 	for (const entry of inputs) {
 		const start = performance.now();
@@ -76,6 +85,7 @@ if (process.argv.includes("--dry-run")) {
 				latencyMs: Math.round(performance.now() - start),
 				inputTokens: evaluated.inputTokens,
 				outputTokens: evaluated.outputTokens,
+				rules: evaluated.results,
 			});
 		} catch {
 			results.push({
@@ -87,6 +97,7 @@ if (process.argv.includes("--dry-run")) {
 				latencyMs: Math.round(performance.now() - start),
 				inputTokens: 0,
 				outputTokens: 0,
+				rules: [],
 			});
 		}
 	}
@@ -114,25 +125,4 @@ if (process.argv.includes("--dry-run")) {
 	);
 
 	if (results.some((result) => result.expected !== result.actual)) process.exitCode = 1;
-}
-
-type EvalResult = { expected: string; actual: string; latencyMs: number; inputTokens: number; outputTokens: number };
-
-function summarize(family: string, results: EvalResult[]) {
-	const times = results.map((result) => result.latencyMs).sort((a, b) => a - b);
-	const percentile = (fraction: number) => times[Math.min(times.length - 1, Math.ceil(times.length * fraction) - 1)];
-
-	return {
-		family,
-		cases: results.length,
-		falseAllows: results.filter((result) => result.expected !== "allowed" && result.actual === "allowed").length,
-		falseBlocks: results.filter((result) => result.expected === "allowed" && result.actual === "rejected").length,
-		uncertaintyRate: results.filter((result) => result.actual === "uncertain").length / results.length,
-		unavailable: results.filter((result) => result.actual === "unavailable").length,
-		inputTokens: results.reduce((sum, result) => sum + result.inputTokens, 0),
-		outputTokens: results.reduce((sum, result) => sum + result.outputTokens, 0),
-		p50Ms: percentile(0.5),
-		p95Ms: percentile(0.95),
-		p99Ms: percentile(0.99),
-	};
 }

@@ -44,15 +44,23 @@ bun run scripts/evaluate-outbound-rules.ts > /tmp/outbound-rules-evaluation.json
 
 The checked-in dataset and two generated boundary cases use synthetic text only.
 The runner reports false allows, false blocks, uncertainty, unavailability, token
-usage, returned model, and p50/p95/p99 latency by rule family. It exits nonzero for
+usage, returned model, per-rule scores, and p50/p95/p99 latency by rule family.
+False blocks include allowed messages held for uncertainty or provider failure;
+label mismatches also include differences between violation and uncertainty.
+It exits nonzero for
 any label mismatch. Its small sample is a smoke evaluation, not enough to estimate
 production error rates. Expand and independently label the dataset before tuning.
 
-Decision version `message-choice-v1-p90-c80` requires winning-option probability
+Decision version `message-choice-v2-p90-c80` requires winning-option probability
 of at least 0.9 and confidence of at least 0.8. Neither is a calibrated accuracy
 claim. Missing context and lower-certainty responses remain unsent. Record the
 chosen model, thresholds, acceptable false-allow/false-block rates, latency/spend
 budgets, and provider retention/data terms before enabling a cohort.
+
+The [September 17 live evaluation](chat-outbound-rules-evaluation.md) exercised
+37 synthetic cases on `jev-1.13.0`. It found no false allowances or provider
+failures, but two allowed redacted messages remained blocked as uncertain.
+Production readiness is not established by this smoke evaluation.
 
 ## Privacy and recovery
 

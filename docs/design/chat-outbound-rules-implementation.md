@@ -68,8 +68,14 @@ See [the embedded server notes](../../packages/postgres/README.md).
   and successful sending after the owner clears the rules.
 - Root lint/format, type checks, CLI build, production web build, and docs build
   passed. Documentation lint retains existing warning-only findings.
-- Synthetic provider evaluation dry run validates 23 cases without network
-  calls. No TypeSafe key was available; no live model calibration was performed.
+- Live synthetic provider evaluation now covers 37 cases on `jev-1.13.0`.
+  Explicit conditional, disclosure, and missing-evidence semantics reduced
+  blocked allowed cases from seven to two without changing thresholds. No false
+  allowances or provider failures occurred; six exact-label mismatches remain.
+  The evaluator now counts uncertainty/outages as false blocks of allowed
+  messages and retains per-rule scores. See the
+  [evaluation record](chat-outbound-rules-evaluation.md). This is not a completed
+  accuracy calibration or approval to enable production authoring.
 
 ## Delivery and rollout gates
 

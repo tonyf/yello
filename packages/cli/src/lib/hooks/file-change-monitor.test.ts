@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FileHumanCredentialStorage } from "../human-auth-storage";
+import { FileStateStorage } from "../state-storage";
 import { monitorFileChanges } from "./file-change-monitor";
 
 async function until(predicate: () => boolean) {
@@ -42,6 +44,43 @@ test("directory watches survive repeated atomic replacements and stop on cleanup
 		expect(calls).toBe(settled);
 	} finally {
 		stop();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("state readers settle after a notification and still observe later writes", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "yello-state-monitor-"));
+	const file = join(directory, "state.json");
+	const writer = new FileHumanCredentialStorage(file);
+	const server = "https://example.test";
+	const write = (accessToken: string) => writer.set(server, { accessToken, tokenType: "Bearer", expiresAt: "later" });
+	write("initial");
+
+	const readers = Array.from({ length: 2 }, () => ({
+		store: new FileStateStorage(file),
+		observed: "initial",
+		calls: 0,
+	}));
+
+	const stops = readers.map((reader) =>
+		monitorFileChanges([file], () => {
+			reader.calls++;
+			reader.observed = reader.store.read().humanCredentials[server]!.accessToken;
+		}),
+	);
+
+	try {
+		for (const value of ["one", "two"]) {
+			write(value);
+			await until(() => readers.every((reader) => reader.observed === value));
+			// Allow duplicate native events from the atomic replacement to drain.
+			await Bun.sleep(200);
+			const settled = readers.map((reader) => reader.calls);
+			await Bun.sleep(200);
+			expect(readers.map((reader) => reader.calls)).toEqual(settled);
+		}
+	} finally {
+		for (const stop of stops) stop();
 		rmSync(directory, { recursive: true, force: true });
 	}
 });

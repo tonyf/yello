@@ -47,6 +47,32 @@ test("read-only inspection never creates or repairs the state file", () => {
 	expect(statSync(f.file).mode & 0o777).toBe(0o640);
 });
 
+test("ordinary reads leave private state metadata unchanged", async () => {
+	const f = fixture();
+	f.store.update((state) => state);
+	const before = statSync(f.file, { bigint: true });
+	await Bun.sleep(20);
+
+	for (let i = 0; i < 3; i++) expect(new FileStateStorage(f.file).read().version).toBe(1);
+	const after = statSync(f.file, { bigint: true });
+	expect(after.ctimeNs).toBe(before.ctimeNs);
+	expect(after.mtimeNs).toBe(before.mtimeNs);
+});
+
+test("ordinary reads repair permissions once and then leave metadata unchanged", async () => {
+	const f = fixture();
+	f.store.update((state) => state);
+	chmodSync(f.file, 0o640);
+	const original = readFileSync(f.file, "utf8");
+	expect(f.store.read().version).toBe(1);
+	expect(statSync(f.file).mode & 0o7777).toBe(0o600);
+	expect(readFileSync(f.file, "utf8")).toBe(original);
+	const repaired = statSync(f.file, { bigint: true });
+	await Bun.sleep(20);
+	f.store.read();
+	expect(statSync(f.file, { bigint: true }).ctimeNs).toBe(repaired.ctimeNs);
+});
+
 for (const contents of ["{", "{}", JSON.stringify({ version: 2 }), JSON.stringify({ ...emptyState(), agent: {} })]) {
 	test(`malformed state is rejected before reads or updates (${contents.slice(0, 30)})`, () => {
 		const f = fixture();

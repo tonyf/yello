@@ -4,6 +4,14 @@ import * as schema from "@server/db/schema";
 import { and, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 
+/** An authorized runtime binding can be used until it is revoked or expires. */
+export function activeAgentRuntimeCondition(now = new Date()) {
+	return and(
+		eq(schema.agentAuth.status, "active"),
+		or(isNull(schema.agentAuth.expiresAt), gt(schema.agentAuth.expiresAt, now)),
+	);
+}
+
 /**
  * Persistent identities exist independently of a runtime. Ephemeral identities
  * exist only while their one bound runtime is active and unexpired.
@@ -14,8 +22,7 @@ export function liveAgentProfileCondition(now = new Date()) {
 		and(
 			eq(schema.agentProfile.kind, "ephemeral"),
 			isNotNull(schema.agentProfile.agentAuthId),
-			eq(schema.agentAuth.status, "active"),
-			or(isNull(schema.agentAuth.expiresAt), gt(schema.agentAuth.expiresAt, now)),
+			activeAgentRuntimeCondition(now),
 		),
 	);
 }

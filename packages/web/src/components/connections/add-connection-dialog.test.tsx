@@ -53,6 +53,17 @@ beforeEach(() => {
 });
 
 describe("AddConnectionDialog", () => {
+	test("looks up an invite handle without sending a request before review", async () => {
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={() => undefined} open initialHandle="alice" />);
+		expect(screen.getByLabelText(/Yello handle/)).toHaveValue("alice");
+		expect(screen.getByRole("region", { name: "Profile for Alice Example" })).toBeInTheDocument();
+		expect(mocks.request).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Review rules" }));
+		expect(screen.getByRole("dialog", { name: "Review connection rules" })).toBeInTheDocument();
+		expect(mocks.request).not.toHaveBeenCalled();
+	});
+
 	test("does not show a lookup in progress before a handle is submitted", () => {
 		render(<AddConnectionDialog onOpenChange={() => undefined} open />);
 

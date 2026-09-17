@@ -1,6 +1,9 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
+import {
+	activeAgentRuntimeCondition,
+	liveAgentProfileCondition,
+} from "@server/features/agents/agent-profile-lifecycle";
 import {
 	activateEphemeralAgentRuntime,
 	bindPersistentAgentRuntime,
@@ -47,7 +50,7 @@ import {
 	PersistentAgentParams,
 } from "@server/schemas/agents";
 import { OwnedAgentsResponse } from "@server/schemas/profiles";
-import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
@@ -95,10 +98,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					lastActiveAt: schema.agentAuth.lastUsedAt,
 					visibility: schema.agentProfile.visibility,
 					organizationId: schema.agentProfile.organizationId,
-					hasActiveRuntime: sql<boolean>`coalesce(${and(
-						eq(schema.agentAuth.status, "active"),
-						or(isNull(schema.agentAuth.expiresAt), gt(schema.agentAuth.expiresAt, new Date())),
-					)}, false)`,
+					hasActiveRuntime: sql<boolean>`coalesce(${activeAgentRuntimeCondition()}, false)`,
 				})
 				.from(schema.agentProfile)
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))

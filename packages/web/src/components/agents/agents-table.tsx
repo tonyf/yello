@@ -22,7 +22,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 	if (agents.length === 0) {
 		return (
 			<PageEmpty
-				description="Create a profile for a continuing role, or authorize a temporary worker from the CLI."
+				description="Create a profile for a continuing role, or connect a coding session with the Yello integration."
 				icon={BotIcon}
 				title="Give your first agent an identity"
 			/>

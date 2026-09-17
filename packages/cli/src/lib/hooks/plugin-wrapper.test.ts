@@ -1,9 +1,27 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 const wrapper = resolve(import.meta.dir, "../../../skill/scripts/yello");
+
+test("a missing CLI produces a Codex UI warning without model context", () => {
+	const root = mkdtempSync(join(tmpdir(), "yello-wrapper-missing-"));
+
+	try {
+		const result = Bun.spawnSync(["/bin/sh", wrapper, "hooks", "session-start", "--via", "codex"], {
+			env: { HOME: root, PATH: join(root, "empty") },
+		});
+
+		expect(result.exitCode).toBe(0);
+		const output = JSON.parse(result.stdout.toString());
+		expect(Object.keys(output)).toEqual(["systemMessage"]);
+		expect(output.systemMessage).toContain("CLI is not installed");
+		expect(output.systemMessage).toContain("yello login");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 
 test.each([
 	["YELLO_HOME", "custom/current/yello"],
@@ -28,4 +46,15 @@ test.each([
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("the shipped Codex plugin registers only session lifecycle hooks", () => {
+	const plugin = JSON.parse(
+		readFileSync(resolve(import.meta.dir, "../../../skill/.codex-plugin/plugin.json"), "utf8"),
+	);
+
+	const hooks = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../skill", plugin.hooks), "utf8")).hooks;
+	expect(Object.keys(hooks).sort()).toEqual(["SessionEnd", "SessionStart"]);
+	expect(hooks.SessionStart[0].hooks[0].command).toContain("hooks session-start --via codex");
+	expect(hooks.SessionEnd[0].hooks[0].command).toContain("hooks session-end --via codex");
 });

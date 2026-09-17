@@ -16,6 +16,37 @@ function dead(pid: number) {
 	}
 }
 
+/** Read the private lease's unique owner token; retained health files do not imply ownership. */
+export function readProcessLeaseOwner(path: string): { pid: number; token: string } | undefined {
+	try {
+		const directory = lstatSync(path);
+
+		if (
+			!directory.isDirectory() ||
+			(directory.mode & 0o077) !== 0 ||
+			(process.getuid && directory.uid !== process.getuid())
+		)
+			return undefined;
+		const entries = readdirSync(path);
+
+		if (entries.length !== 1) return undefined;
+		const token = entries[0] ?? "";
+		const match = /^owner-(\d+)-[0-9a-f-]+$/.exec(token);
+
+		if (!match) return undefined;
+		const owner = lstatSync(join(path, token));
+
+		if (!owner.isFile() || (owner.mode & 0o077) !== 0 || (process.getuid && owner.uid !== process.getuid()))
+			return undefined;
+
+		return { pid: Number(match[1]), token };
+	} catch (error) {
+		if (!missing(error)) throw error;
+
+		return undefined;
+	}
+}
+
 function reclaim(path: string, legacyStaleMs: number) {
 	const stat = lstatSync(path);
 

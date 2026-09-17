@@ -4,9 +4,10 @@ import { bundledSkillMarkdown, skillInstallInstructions } from "@/lib/skill";
 
 const showCommand = define({
 	name: "show",
-	description: "Print the bundled agent skill as Markdown",
-	run: () => {
-		process.stdout.write(bundledSkillMarkdown());
+	description: "Print the bundled agent skill or a task reference as Markdown",
+	args: { reference: { type: "string", description: "Read one reference named in the skill" } },
+	run: ({ values }) => {
+		process.stdout.write(bundledSkillMarkdown(values.reference));
 	},
 });
 

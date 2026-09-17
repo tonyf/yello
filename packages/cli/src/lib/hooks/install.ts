@@ -7,9 +7,28 @@ export const PLUGIN_MARKETPLACE = "tonyf/yello-skill";
 
 export const PLUGIN_ID = "yello@yello";
 
+export const PI_PACKAGE = `git:github.com/${PLUGIN_MARKETPLACE}`;
+
+function piPackageSource(marketplace: string) {
+	return marketplace === PLUGIN_MARKETPLACE ? PI_PACKAGE : marketplace;
+}
+
 /** Each host installs the Yello plugin through its own plugin commands; Yello never edits host configuration. */
 export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 	assertNativeDeliveryPlatform();
+
+	if (via === "pi") {
+		const source = piPackageSource(marketplace);
+		runPluginCommand(via, ["install", source], "install");
+
+		return {
+			via,
+			plugin: source,
+			marketplace,
+			configuration: "installed" as const,
+			action: "Start pi or run /reload to load Yello. Run /yello-reconnect after logging in to Yello.",
+		};
+	}
 
 	const steps: string[][] =
 		via === "codex"
@@ -31,14 +50,26 @@ export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 		configuration: "installed" as const,
 		action:
 			via === "codex"
-				? "In a Codex session, review and trust the Yello hooks through /hooks, then resume the session. Messages arrive when a turn ends and when you send a prompt."
+				? "In a Codex session, review and trust the Yello lifecycle hooks through /hooks, then resume the session. Incoming messages require Codex App Server or Desktop IPC. Yello warns when neither can reach the task."
 				: `Start Claude Code with --dangerously-load-development-channels plugin:${PLUGIN_ID}; an alias makes it the default.`,
 	};
 }
 
 /** Remove the host-owned plugin without deleting Yello identities, credentials, or marketplace registration. */
-export function uninstallHook(via: HookHost) {
+export function uninstallHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 	assertNativeDeliveryPlatform();
+
+	if (via === "pi") {
+		const source = piPackageSource(marketplace);
+		runPluginCommand(via, ["remove", source], "uninstall");
+
+		return {
+			via,
+			plugin: source,
+			configuration: "uninstalled" as const,
+			action: "Run /reload or restart pi to stop the Yello connector and unload the extension.",
+		};
+	}
 
 	const args =
 		via === "codex"
@@ -59,7 +90,7 @@ export function uninstallHook(via: HookHost) {
 }
 
 function runPluginCommand(via: HookHost, args: string[], operation: "install" | "uninstall") {
-	const executable = via === "codex" ? "codex" : "claude";
+	const executable = via;
 	const result = spawnSync(executable, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 	if (result.error && "code" in result.error && result.error.code === "ENOENT")

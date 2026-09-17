@@ -28,6 +28,151 @@ async function fixture(threadId = "one") {
 	return { server, adapter };
 }
 
+test("desktop titles follow snapshots and patches without invalidating delivery or requesting snapshots", async () => {
+	const { server, adapter } = await fixture();
+	server.state.thread.title = " Initial task ";
+	const names: Array<string | undefined> = [];
+	const renamed = Promise.withResolvers<void>();
+
+	const stop = adapter.onNameChange((name) => {
+		names.push(name);
+
+		if (name === "Current task") renamed.resolve();
+	});
+
+	let readinessChanges = 0;
+	adapter.onReadinessChange(() => readinessChanges++);
+	await adapter.attach();
+	const requests = server.requests.length;
+	server.rename("Current task");
+	await renamed.promise;
+	expect(adapter.threadName).toBe("Current task");
+	expect(names).toEqual(["Initial task", "Current task"]);
+	expect(readinessChanges).toBe(0);
+	expect(server.requests).toHaveLength(requests);
+	server.rename("Current task");
+	await adapter.ready(0);
+	expect(names).toEqual(["Initial task", "Current task"]);
+	stop();
+	server.rename("After unsubscribe");
+	await adapter.ready(0);
+	expect(adapter.threadName).toBe("After unsubscribe");
+	expect(names).toEqual(["Initial task", "Current task"]);
+});
+
+test("desktop title gaps suspend names until a current snapshot, and stale events cannot roll them back", async () => {
+	const { server, adapter } = await fixture();
+	server.state.thread.title = "Initial task";
+	await adapter.attach();
+	server.state.snapshots = false;
+	const invalidated = Promise.withResolvers<void>();
+	adapter.onReadinessChange(invalidated.resolve);
+	server.state.revision = 2;
+	server.rename("Missed changes");
+	await invalidated.promise;
+	expect(adapter.threadName).toBeUndefined();
+	server.rename("Still waiting for snapshot");
+	const names: Array<string | undefined> = [];
+	const restored = Promise.withResolvers<void>();
+	adapter.onNameChange((name) => {
+		names.push(name);
+		restored.resolve();
+	});
+	server.snapshot(0);
+	server.state.thread.title = "Validated current task";
+	server.snapshot();
+	await restored.promise;
+	expect(names).toEqual(["Validated current task"]);
+	server.state.thread.title = "Stale snapshot";
+	server.snapshot(1);
+	server.state.revision = 0;
+	server.rename("Stale patch");
+	server.state.revision = 4;
+	server.state.thread.title = "Validated current task";
+	server.state.snapshots = true;
+	await adapter.ready(0);
+	expect(names).toEqual(["Validated current task"]);
+});
+
+test("desktop title routing ignores other owners, tasks, hosts and recipients", async () => {
+	const { server, adapter } = await fixture();
+	server.state.thread.title = "Our task";
+	await adapter.attach();
+	const names: Array<string | undefined> = [];
+	adapter.onNameChange((name) => names.push(name));
+
+	for (const route of [
+		{ owner: "other-window", conversationId: "one", hostId: "local" },
+		{ owner: server.state.owner, conversationId: "other", hostId: "local" },
+		{ owner: server.state.owner, conversationId: "one", hostId: "remote" },
+		{ owner: server.state.owner, conversationId: "one", hostId: "local", targets: ["other-client"] },
+	]) {
+		server.broadcast(
+			"thread-stream-state-changed",
+			{
+				conversationId: route.conversationId,
+				hostId: route.hostId,
+				change: {
+					type: "patches",
+					baseRevision: 0,
+					revision: 1,
+					patches: [{ op: "replace", path: ["title"], value: "Wrong task" }],
+				},
+			},
+			route.owner,
+			11,
+			route.targets,
+		);
+	}
+
+	await adapter.ready(0);
+	expect(adapter.threadName).toBe("Our task");
+	expect(names).toEqual([]);
+});
+
+test("desktop title deletion and blank titles clear the source, while reconnect reads the replacement owner", async () => {
+	const { server, adapter } = await fixture();
+	server.state.thread.title = "Original";
+	await adapter.attach();
+
+	for (const title of [null, " ", undefined]) {
+		server.rename(title);
+		await adapter.ready(0);
+		expect(adapter.threadName).toBeUndefined();
+		server.rename("Restored");
+		await adapter.ready(0);
+	}
+
+	const disconnected = Promise.withResolvers<void>();
+	adapter.onNameChange((name) => {
+		if (name === undefined) disconnected.resolve();
+	});
+	server.broadcast("client-status-changed", { clientId: server.state.owner, status: "disconnected" }, "router");
+	await disconnected.promise;
+	expect(adapter.threadName).toBeUndefined();
+	server.state.owner = "replacement-window";
+	server.state.revision = 0;
+	server.state.thread.title = "Renamed while disconnected";
+	await adapter.attach();
+	expect(adapter.threadName).toBe("Renamed while disconnected");
+});
+
+test("desktop destination changes fence title updates until a snapshot validates the task", async () => {
+	const { server, adapter } = await fixture();
+	server.state.thread.title = "Direct task";
+	await adapter.attach();
+	const names: Array<string | undefined> = [];
+	adapter.onNameChange((name) => names.push(name));
+	const invalidated = Promise.withResolvers<void>();
+	adapter.onReadinessChange(invalidated.resolve);
+	server.state.thread.parentThreadId = "parent";
+	server.state.thread.title = "Subagent task";
+	server.patch([["title"], ["parentThreadId"]]);
+	await invalidated.promise;
+	await expect(adapter.ready(0)).rejects.toMatchObject({ code: "delivery_unsupported" });
+	expect(names).toEqual([undefined]);
+});
+
 test("framing decodes split UTF-8, split headers, and coalesced frames", () => {
 	const frames = new DesktopFrames();
 	const received: string[] = [];
@@ -108,6 +253,28 @@ test("active delivery uses the owner's steer handler with toolOutput and no huma
 	});
 	expect(server.requests.some((request) => request.method === "thread-follower-start-turn")).toBe(false);
 });
+
+test.each(["idle", "active"])("new %s desktop tasks accept delivery without a parentThreadId field", async (type) => {
+	const { server, adapter } = await fixture();
+	delete server.state.thread.parentThreadId;
+	server.state.thread.threadSource = "user";
+	server.state.thread.threadRuntimeStatus = type === "active" ? { type, activeFlags: [] } : { type };
+	expect(await adapter.submit(presentation)).toEqual({
+		kind: "success",
+		turnId: type === "active" ? "active-turn" : "new-turn",
+	});
+});
+
+test.each([{ source: "subAgent" }, { threadSource: { subAgent: { thread_spawn: {} } } }])(
+	"an omitted parentThreadId does not permit subagent delivery %j",
+	async (source) => {
+		const { server, adapter } = await fixture();
+		delete server.state.thread.parentThreadId;
+		Object.assign(server.state.thread, source);
+		await expect(adapter.attach()).rejects.toMatchObject({ code: "delivery_unsupported", disposition: "stop" });
+		expect(server.requests.some((request) => request.method?.startsWith("thread-follower-"))).toBe(false);
+	},
+);
 
 test.each([
 	{ threadRuntimeStatus: { type: "active", activeFlags: ["waitingOnApproval"] } },

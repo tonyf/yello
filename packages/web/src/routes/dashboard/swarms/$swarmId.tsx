@@ -48,11 +48,13 @@ import { useChats } from "@/lib/queries";
 import { useEndSwarm, useRemoveSwarmMember, useSwarm, useUpdateSwarm } from "@/lib/swarm-queries";
 
 export const Route = createFileRoute("/dashboard/swarms/$swarmId")({
+	validateSearch: (search) => z.object({ post: z.uuid().optional().catch(undefined) }).parse(search),
 	component: SwarmDetailPage,
 });
 
 function SwarmDetailPage() {
 	const { swarmId } = Route.useParams();
+	const postSelection = useSwarmPostSelection();
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const viewerId = session?.user.id;
 	const swarmQuery = useSwarm(swarmId, viewerId);
@@ -154,6 +156,7 @@ function SwarmDetailPage() {
 						swarmId={swarmId}
 						viewerId={viewerId}
 						isActive={isActive}
+						{...postSelection}
 						conversations={<SwarmConversations members={members} viewerId={viewerId} />}
 					/>
 				)}
@@ -201,6 +204,17 @@ function SwarmDetailPage() {
 			</AlertDialog>
 		</div>
 	);
+}
+
+function useSwarmPostSelection() {
+	const { post } = Route.useSearch();
+	const navigate = Route.useNavigate();
+
+	return {
+		selectedPostId: post ?? null,
+		onSelectedPostChange: (next: string | null) =>
+			void navigate({ search: { post: next ?? undefined }, replace: true }),
+	};
 }
 
 function SwarmHeader({

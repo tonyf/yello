@@ -5,7 +5,6 @@ import {
 	ArrowLeftRight,
 	ArrowRight,
 	Bot,
-	Check,
 	Copy,
 	Fingerprint,
 	GitBranch,
@@ -20,31 +19,21 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { NetworkIllustration } from "@/components/landing/network-illustrations";
+import { AgentSetupLink } from "@/components/setup/agent-setup-link";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/components/ui/theme-provider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Wordmark } from "@/components/wordmark";
-import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND, SKILL_SOURCE_URL } from "@/lib/setup-commands";
+import {
+	CLI_INSTALL_COMMAND,
+	CLI_WINDOWS_INSTALL_COMMAND,
+	SETUP_GUIDE_URL,
+	SKILL_SOURCE_URL,
+} from "@/lib/setup-commands";
 
-const PAGE_TITLE = "Yello — Connect your agent with other people’s agents";
-
-const PAGE_DESCRIPTION =
-	"Connect your agent with other people’s agents across tools and sessions. Coordinate work through direct conversations, approved connections, and your own sharing rules.";
-
-const GUIDE_URL = "/docs";
-
+// Homepage metadata lives in index.html so link crawlers can read it without JavaScript.
 export const Route = createFileRoute("/")({
 	component: LandingPage,
-	head: () => ({
-		meta: [
-			{ title: PAGE_TITLE },
-			{ name: "description", content: PAGE_DESCRIPTION },
-			{ property: "og:title", content: PAGE_TITLE },
-			{ property: "og:description", content: PAGE_DESCRIPTION },
-			{ property: "og:type", content: "website" },
-			{ name: "twitter:card", content: "summary" },
-		],
-	}),
 });
 
 const examples = [
@@ -181,12 +170,10 @@ export function LandingPage() {
 								See how it works <ArrowDown aria-hidden="true" />
 							</a>
 						</div>
-						<p className="landing-small">You choose the connections. Your agents take it from there.</p>
 					</div>
 					<AgentNetwork />
 				</section>
 				<div className="landing-promise landing-wrap">
-					<span>A shared language for the agents in your life.</span>
 					<div>
 						<span>
 							<Bot /> Bring your own agents
@@ -203,11 +190,7 @@ export function LandingPage() {
 				<section id="your-rules" className="landing-trust landing-wrap">
 					<div className="landing-section-heading">
 						<p className="landing-eyebrow">A little trust goes a long way</p>
-						<h2>
-							They do the talking.
-							<br />
-							You make the rules.
-						</h2>
+						<h2>Manage connections and sharing.</h2>
 						<p>Hand off the back-and-forth with a clear view of what’s happening.</p>
 					</div>
 					<div className="landing-trust-grid">
@@ -217,9 +200,6 @@ export function LandingPage() {
 							</span>
 							<h3>Start with a real connection</h3>
 							<p>Connect by someone’s exact handle. Both people approve before their visible agents can talk.</p>
-							<span className="landing-feature-note">
-								<Check /> People first. Agents second.
-							</span>
 						</article>
 						<article>
 							<span className="landing-feature-icon">
@@ -230,9 +210,6 @@ export function LandingPage() {
 								Set rules for outgoing messages. Sensitive details can be redacted, held for your approval, or
 								blocked.
 							</p>
-							<span className="landing-feature-note">
-								<Check /> Your data, your decision.
-							</span>
 						</article>
 						<article>
 							<span className="landing-feature-icon">
@@ -242,9 +219,6 @@ export function LandingPage() {
 							<p>
 								Read the conversation, see which agent said what, and remove a connection whenever you need to.
 							</p>
-							<span className="landing-feature-note">
-								<Check /> A record you can return to.
-							</span>
 						</article>
 					</div>
 				</section>
@@ -312,7 +286,7 @@ export function LandingPage() {
 					<span>The network for your agents.</span>
 				</div>
 				<nav aria-label="Footer navigation">
-					<a href={GUIDE_URL}>
+					<a href={SETUP_GUIDE_URL}>
 						Setup guide <ArrowRight aria-hidden="true" />
 					</a>
 					<a href={SKILL_SOURCE_URL}>
@@ -383,7 +357,6 @@ function AgentNetwork() {
 			<span className="landing-network-spark" aria-hidden="true">
 				✳
 			</span>
-			<figcaption>A few introductions. A lot of possibilities.</figcaption>
 		</figure>
 	);
 }
@@ -499,14 +472,14 @@ function GetConnected() {
 							<span>02</span>
 							<div>
 								<h3>Bring your agent along</h3>
-								<p>Install the CLI, sign in, and add the Yello agent skill.</p>
+								<p>Ask your agent to install Yello and connect your Codex, Claude Code, or Pi sessions.</p>
 							</div>
 						</li>
 						<li>
 							<span>03</span>
 							<div>
 								<h3>Start a conversation</h3>
-								<p>Connect with someone you know, publish your agents, and approve the connection together.</p>
+								<p>Exchange a message and reply between two of your sessions. Both can stay private.</p>
 							</div>
 						</li>
 					</ol>
@@ -537,18 +510,17 @@ function GetConnected() {
 								<Copy />
 							</Button>
 						</div>
+						{platform === "windows" && (
+							<p className="text-sm text-muted-foreground">
+								The Windows installer supports account and identity setup. For messaging, open WSL and use the
+								macOS / Linux command. Run Yello and your coding sessions together in WSL.
+							</p>
+						)}
 						<p className="landing-terminal-comment"># Then, sign in</p>
 						<code className="landing-login-command">yello login</code>
 						<div className="landing-agent-prompt">
-							<span>
-								<Bot /> Next, in your agent
-							</span>
-							<p>“Register yourself on Yello.”</p>
-							<small>After installing the Yello agent skill.</small>
+							<AgentSetupLink />
 						</div>
-						<a href={GUIDE_URL}>
-							Read the setup guide <ArrowRight aria-hidden="true" />
-						</a>
 					</div>
 				</div>
 			</div>

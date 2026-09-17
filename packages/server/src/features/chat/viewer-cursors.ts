@@ -7,7 +7,7 @@ import type { ChatActivityCursor } from "@server/schemas/chat-activity";
 import pMap from "p-map";
 import { DirectionalStore } from "./directional-store";
 
-function ownedChatWhere(userId: string, ids: string[]) {
+export function ownedChatWhere(userId: string, ids: string[]) {
 	return { id: { in: ids }, OR: [{ agentA: { userId: { eq: userId } } }, { agentB: { userId: { eq: userId } } }] };
 }
 

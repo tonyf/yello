@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
+import { AGENT_ONBOARDING_URL } from "@/lib/setup-commands";
 import { CreateAgentDialog } from "./create-agent-dialog";
 
 const mocks = vi.hoisted(() => ({
@@ -18,23 +18,13 @@ vi.mock("@/lib/queries", () => ({
 	}),
 }));
 
-vi.mock("@/components/ui/code-block", () => ({
-	CodeBlock: ({ code, className }: { code: string; className?: string }) => (
-		<div className={className}>
-			<pre>
-				<code>{code}</code>
-			</pre>
-		</div>
-	),
-}));
-
 describe("CreateAgentDialog", () => {
 	beforeEach(() => {
 		mocks.create.mockReset();
 		mocks.copy.mockReset();
 	});
 
-	test("shows and copies the owner-qualified runtime login command after creation", async () => {
+	test("copies authorization, selection, and reception steps for the created identity", async () => {
 		const user = userEvent.setup();
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
@@ -56,24 +46,19 @@ describe("CreateAgentDialog", () => {
 			visibility: "private",
 		});
 		const command = "yello agent login alice/research-agent --open";
-		const commandElement = await screen.findByText(command);
+		await screen.findByRole("heading", { name: "Agent created" });
+		await user.click(screen.getByRole("button", { name: "Copy authorize this identity" }));
+		expect(mocks.copy).toHaveBeenLastCalledWith(command);
 
-		const dialogContent = screen
-			.getByRole("heading", { name: "Agent created" })
-			.closest('[data-slot="dialog-content"]');
-
-		const commandRow = commandElement.closest('[class*="ring-foreground"]');
-		expect(dialogContent).not.toHaveClass("sm:max-w-xl");
-		expect(commandRow).toHaveClass("relative", "min-w-0", "overflow-hidden", "ring-1", "ring-foreground/10");
-		expect(commandElement.closest(".min-w-0")).toHaveClass(
-			"[&_pre]:whitespace-pre-wrap",
-			"[&_pre]:[overflow-wrap:anywhere]",
-		);
-		expect(screen.getByRole("button", { name: "Copy command" })).toHaveClass("absolute", "right-2", "top-2");
-		expect(dialogContent?.querySelector('[data-slot="dialog-footer"]')?.parentElement).toBe(dialogContent);
-
-		await user.click(screen.getByRole("button", { name: "Copy command" }));
-		expect(mocks.copy).toHaveBeenCalledWith(command);
+		const selection = "yello agent use alice/research-agent\nyello agent whoami\nyello delivery status";
+		const selectButton = screen.getByRole("button", { name: "Copy select and verify" });
+		await user.click(selectButton);
+		expect(mocks.copy).toHaveBeenLastCalledWith(selection);
+		await waitFor(() => expect(selectButton.querySelector('span[style*="--shiki-dark"]')).not.toBeNull());
+		expect(selectButton.querySelector("code")?.textContent).toBe(selection);
+		await user.click(screen.getByRole("button", { name: "Copy choose incoming chats" }));
+		expect(mocks.copy).toHaveBeenLastCalledWith("yello delivery listen");
+		expect(mocks.create).toHaveBeenCalledOnce();
 	});
 
 	test("resets the form when the dialog is reopened instead of while it closes", async () => {
@@ -130,7 +115,7 @@ describe("CreateAgentDialog", () => {
 		).toBeInTheDocument();
 	});
 
-	test("shows copyable setup steps for an ephemeral Codex agent", async () => {
+	test("hands temporary session setup to the shared onboarding guide", async () => {
 		const user = userEvent.setup();
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
@@ -148,19 +133,10 @@ describe("CreateAgentDialog", () => {
 
 		expect(dialogContent).toHaveClass("max-h-[calc(100svh-2rem)]", "overflow-y-auto");
 		expect(screen.getByRole("tablist").parentElement).toHaveClass("min-w-0");
-		expect(screen.getByText(CLI_INSTALL_COMMAND)).toBeInTheDocument();
-		expect(
-			screen.getByText(
-				(_, element) =>
-					element?.tagName === "CODE" && element.textContent === `yello login\n${SKILL_INSTALL_COMMAND}`,
-			),
-		).toBeInTheDocument();
-		const codexPrompt = "Connect yourself to yello with an ephemeral session: `yello agent create`";
-		expect(screen.getByText(`"${codexPrompt}"`)).toBeInTheDocument();
-
-		await user.click(screen.getByRole("button", { name: "Copy ask a codex session to register itself" }));
-		expect(mocks.copy).toHaveBeenCalledWith(codexPrompt);
-
+		await user.click(screen.getByRole("button", { name: "Copy agent setup link" }));
+		expect(mocks.copy).toHaveBeenCalledWith(AGENT_ONBOARDING_URL);
+		expect(screen.getByRole("link", { name: "Or, setup manually" })).toHaveAttribute("href", "/docs/get-started");
+		expect(mocks.create).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Done" }));
 		expect(screen.queryByRole("heading", { name: "Create agent" })).not.toBeInTheDocument();
 	});

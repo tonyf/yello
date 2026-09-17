@@ -97,7 +97,17 @@ export async function exerciseSessionDelivery(harness: CliE2EHarness) {
 			);
 
 			expect(result.exitCode, result.stderr).toBe(0);
-			expect(result.stdout).toContain("all current and future chats");
+			expect(result.stdout).toContain("Yello session context.");
+			const attachment = storage.getNativeAttachment(`codex:${id}`);
+
+			if (!attachment?.identity.profileId) throw new Error(`No attached profile: ${id}`);
+			expect(
+				storage.getDeliveryPreference({
+					contextKey: `codex:${id}`,
+					serverUrl: harness.serverOrigin,
+					profileId: attachment.identity.profileId,
+				})?.selection,
+			).toEqual({ mode: "all" });
 			await until(async () => {
 				const status = await harness.alice.spawn(["delivery", "status"], { env: envFor(id) }).waitForExit();
 

@@ -70,6 +70,10 @@ Keep required steps, expected results, access limits, and recovery information.
 Link to shared explanations and reference instead of duplicating them. Exclude
 implementation details from public prose unless they're necessary to use the CLI.
 
+Keep Codex desktop integration mechanics in internal maintainer docs. Public pages
+and onboarding guides cover installation, supported hosts, delivery expectations,
+and recovery actions. This also applies to generated Markdown and LLM exports.
+
 Describe observable behavior: what readers can do, what happens next, and how to
 recover. Keep polling intervals, browser cache behavior, storage services, and
 internal scheduling limits in maintainer docs. Public API and CLI references

@@ -80,7 +80,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const agent = c.get("agent");
 			const activeOrganizationId = c.get("activeOrganizationId");
 
-			const { q, page, pageSize, sourceAgentId } = c.req.valid("query");
+			const { q, page, pageSize, sourceAgentId, scope } = c.req.valid("query");
 
 			const userId = agent?.userId ?? user.id;
 
@@ -120,9 +120,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			/*
 			 * Organization connections.
 			 *
-			 * When there is no active organization, this subquery deliberately
-			 * returns zero rows. Keeping the subquery present makes the final
-			 * query shape identical in either case.
+			 * Direct-only reads and reads without an active organization deliberately
+			 * return zero rows here. This also keeps organization join dates out of
+			 * direct connection ordering and pagination.
 			 */
 			const organizationConnections = db
 				.select({
@@ -133,7 +133,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				})
 				.from(schema.member)
 				.where(
-					activeOrganizationId !== null
+					scope !== "direct" && activeOrganizationId !== null
 						? and(eq(schema.member.organizationId, activeOrganizationId), ne(schema.member.userId, userId))
 						: sql`false`,
 				)
@@ -193,7 +193,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							${directConnections.createdAt},
 							${organizationConnections.createdAt}
 						)
-					`.as("created_at"),
+					`
+						.mapWith(schema.connection.createdAt)
+						.as("created_at"),
 
 					peer: {
 						id: peer.id,
@@ -209,7 +211,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.leftJoin(directConnections, eq(directConnections.peerUserId, connectedPeers.peerUserId))
 				.leftJoin(organizationConnections, eq(organizationConnections.peerUserId, connectedPeers.peerUserId))
 				.where(q ? ilike(peer.username, `%${q}%`) : undefined)
-				.orderBy(desc(sql`created_at`))
+				.orderBy(desc(sql`created_at`), desc(peer.id))
 				.offset((page - 1) * pageSize)
 				.limit(pageSize + 1);
 

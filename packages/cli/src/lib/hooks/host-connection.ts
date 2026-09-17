@@ -3,13 +3,13 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { CodexAdapter, CodexThreadNotListed } from "@/lib/delivery/codex";
 import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
-import { codexEndpointArgs, type CodexEndpoint } from "@/lib/delivery/codex-host";
+import { CODEX_DELIVERY_UNAVAILABLE, codexEndpointArgs, type CodexEndpoint } from "@/lib/delivery/codex-host";
 import { currentCliArguments } from "@/lib/delivery/runner";
 import { CliError } from "@/lib/json-output";
 import { childEnvironment } from "@/lib/paths";
 import { requestDelay } from "@/lib/request";
 import type { SessionContext } from "@/lib/session-context";
-import { readSupervisor, supervisorIsLive } from "./codex-supervisor-state";
+import { readSupervisor, supervisorIsLive, supervisorLeaseOwner } from "./codex-supervisor-state";
 import type { HookHost } from "./input";
 import {
 	claudeHostPid,
@@ -18,9 +18,16 @@ import {
 	codexDaemonSocket,
 	codexDesktopSocket,
 	codexRegistrationPath,
+	piRegistrationPath,
 	writeClaudeHostRecord,
 } from "./native-paths";
-import { type NativeRegistration, readRegistration, registrationRequest, verifyRegistration } from "./registration";
+import {
+	type NativeRegistration,
+	closeRegistration,
+	readRegistration,
+	registrationRequest,
+	verifyRegistration,
+} from "./registration";
 import { socketIsUnavailable } from "./registration-file";
 
 export type HostConnection = { path: string; registration: NativeRegistration; owned: boolean };
@@ -34,7 +41,24 @@ export async function connectionFor(
 ): Promise<HostConnection> {
 	if (via === "claude") return claudeConnection(context, serverUrl, signal);
 
+	if (via === "pi") return piConnection(context, serverUrl);
+
 	return codexConnection(context, serverUrl, nativeSocket === undefined ? undefined : resolve(nativeSocket), signal);
+}
+
+/** Pi starts and stops its connector through extension lifecycle events. CLI commands only attach to it. */
+async function piConnection(context: SessionContext, serverUrl: string): Promise<HostConnection> {
+	const path = piRegistrationPath(context.key.slice(3));
+
+	if (!existsSync(path))
+		throw new CliError("Load the Yello pi extension, then run /yello-reconnect.", "pi_extension_required");
+	const registration = readRegistration(path);
+
+	if (registration.via !== "pi")
+		throw new CliError("The native registration does not belong to pi.", "native_binding_mismatch");
+	await verifyRegistration(registration, context.key, serverUrl);
+
+	return { path, registration, owned: false };
 }
 
 /** Only the app server hosting this thread can accept its input; otherwise, try the next transport. */
@@ -128,8 +152,8 @@ function rotatedRegistration(path: string, registration: NativeRegistration, err
 /**
  * Codex hooks run inside the app server hosting the thread. When the default control socket
  * reaches that server, delivery pushes through it. Otherwise, try Desktop's existing owner,
- * then let the plugin's turn hooks collect input when no native route is available.
- * An explicit socket is never replaced by hooks.
+ * then report unavailable delivery when no native route is available.
+ * An explicit socket is never replaced by another route.
  */
 async function codexConnection(
 	context: SessionContext,
@@ -138,10 +162,11 @@ async function codexConnection(
 	signal: AbortSignal,
 ) {
 	const path = codexRegistrationPath(context.key.slice(6));
+	await retireLegacySupervisor(path, context, serverUrl, explicitSocket, signal);
 	const previousGeneration = existsSync(path) ? readRegistration(path).generation : undefined;
 
 	if (existsSync(path)) {
-		const existing = await savedConnection(path, context, serverUrl, explicitSocket);
+		const existing = await savedConnection(path, context, serverUrl, explicitSocket, signal);
 
 		if (existing) return existing;
 	}
@@ -153,6 +178,7 @@ async function codexConnection(
 			state &&
 			state.contextKey === context.key &&
 			state.serverUrl === serverUrl &&
+			(state.nativeSocket || state.desktopSocket) &&
 			(explicitSocket === undefined || state.nativeSocket === explicitSocket) &&
 			supervisorIsLive(state)
 		);
@@ -204,14 +230,54 @@ async function codexConnection(
 	}
 }
 
-/** Explicit app-server sockets stay pinned. Automatic discovery tries each actual task owner before hooks. */
+/** Wait for recovery, then close through the authenticated worker; a recorded PID is never a shutdown authority. */
+async function retireLegacySupervisor(
+	path: string,
+	context: SessionContext,
+	serverUrl: string,
+	explicitSocket: string | undefined,
+	signal: AbortSignal,
+) {
+	const supervisor = readSupervisor(path);
+
+	if (
+		!supervisor ||
+		supervisor.contextKey !== context.key ||
+		supervisor.serverUrl !== serverUrl ||
+		supervisor.nativeSocket ||
+		supervisor.desktopSocket
+	)
+		return;
+
+	const owner = supervisorLeaseOwner(path, supervisor);
+
+	if (!owner) return;
+
+	while (supervisorLeaseOwner(path, supervisor) === owner) {
+		signal.throwIfAborted();
+
+		if (existsSync(path)) {
+			const connection = await savedConnection(path, context, serverUrl, explicitSocket, signal);
+
+			if (connection) return;
+		}
+
+		await requestDelay(25, signal);
+	}
+}
+
+/** Explicit app-server sockets stay pinned. Automatic discovery requires an actual task owner. */
 export async function codexTransportEndpoint(
 	threadId: string,
 	explicitSocket: string | undefined,
 	signal: AbortSignal,
 ): Promise<CodexEndpoint> {
 	if (explicitSocket !== undefined) {
-		if (!existsSync(explicitSocket))
+		signal.throwIfAborted();
+		const unavailable = await socketIsUnavailable(explicitSocket);
+		signal.throwIfAborted();
+
+		if (unavailable)
 			throw new CliError("Cannot connect to the Codex app-server. Is it running?", "codex_daemon_required");
 
 		return { nativeSocket: explicitSocket };
@@ -223,7 +289,8 @@ export async function codexTransportEndpoint(
 	signal.throwIfAborted();
 	const desktopSocket = codexDesktopSocket();
 
-	if (!existsSync(desktopSocket)) return {};
+	if (!existsSync(desktopSocket))
+		throw new CliError(CODEX_DELIVERY_UNAVAILABLE.message, CODEX_DELIVERY_UNAVAILABLE.code);
 	const desktop = CodexDesktopAdapter.forSocket(threadId, desktopSocket);
 
 	try {
@@ -233,7 +300,7 @@ export async function codexTransportEndpoint(
 	} catch {
 		signal.throwIfAborted();
 
-		return {};
+		throw new CliError(CODEX_DELIVERY_UNAVAILABLE.message, CODEX_DELIVERY_UNAVAILABLE.code);
 	} finally {
 		await desktop.close();
 	}
@@ -274,6 +341,7 @@ async function savedConnection(
 	context: SessionContext,
 	serverUrl: string,
 	explicitSocket: string | undefined,
+	signal: AbortSignal,
 ) {
 	let registration: NativeRegistration | undefined;
 
@@ -282,7 +350,9 @@ async function savedConnection(
 
 		if (
 			registration.via !== "codex" ||
-			(explicitSocket !== undefined && registration.nativeSocket !== explicitSocket)
+			(explicitSocket !== undefined &&
+				(registration.nativeSocket || registration.desktopSocket) &&
+				registration.nativeSocket !== explicitSocket)
 		)
 			throw new CliError("The native registration does not match the configured host.", "native_binding_mismatch");
 
@@ -294,8 +364,17 @@ async function savedConnection(
 			await verifyRegistration(registration, context.key, serverUrl);
 		}
 
+		// Retire an older CLI's hook connector before rediscovering a native route.
+		if (!registration.nativeSocket && !registration.desktopSocket) {
+			await retireLegacyConnection(path, registration, signal);
+
+			return undefined;
+		}
+
 		return { path, registration, owned: false };
 	} catch (error) {
+		signal.throwIfAborted();
+
 		const unavailable = registration
 			? await socketIsUnavailable(registration.socket)
 			: registrationUnavailable(error);
@@ -304,4 +383,26 @@ async function savedConnection(
 
 		return undefined;
 	}
+}
+
+async function retireLegacyConnection(path: string, registration: NativeRegistration, signal: AbortSignal) {
+	const supervisor = readSupervisor(path);
+
+	const ownsSupervisor =
+		supervisor?.contextKey === registration.contextKey && supervisor?.serverUrl === registration.serverUrl;
+
+	const owner = ownsSupervisor ? supervisorLeaseOwner(path, supervisor) : undefined;
+
+	try {
+		await closeRegistration(registration);
+	} catch (error) {
+		// Shutdown may close the control socket before the HTTP response arrives.
+		if (!(await socketIsUnavailable(registration.socket))) throw error;
+	}
+
+	while (
+		!(await socketIsUnavailable(registration.socket)) ||
+		(owner !== undefined && supervisor !== undefined && supervisorLeaseOwner(path, supervisor) === owner)
+	)
+		await requestDelay(25, signal);
 }

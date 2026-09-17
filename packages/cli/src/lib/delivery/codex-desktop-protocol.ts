@@ -72,11 +72,13 @@ export const DesktopStarted = z.object({ result: z.object({ turn: z.object({ id:
 
 export const DesktopSteered = z.object({ result: z.object({ turnId: z.string().min(1) }) });
 
-// Retain only delivery-relevant fields. A conversation's history may be very large.
+// Retain only delivery and profile fields. A conversation's history may be very large.
 export const DesktopState = z.object({
 	id: z.string().min(1),
+	title: z.string().nullable().optional(),
 	hostId: z.string().min(1),
-	parentThreadId: z.string().nullable(),
+	// New top-level tasks omit the parent; reloaded tasks may send null.
+	parentThreadId: Thread.shape.parentThreadId,
 	source: Thread.shape.source,
 	threadSource: Thread.shape.source,
 	canAcceptDirectInput: z.boolean().nullable().optional(),
@@ -102,6 +104,7 @@ export const DesktopChange = z.object({
 				z.object({
 					op: z.enum(["add", "replace", "remove"]),
 					path: z.array(z.union([z.string(), z.number().int().nonnegative()])),
+					value: z.unknown().optional(),
 				}),
 			),
 		}),

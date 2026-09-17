@@ -52,12 +52,18 @@ export async function sessionStartup(
 			if (!["ready", "pending"].includes(result.state))
 				throw new CliError("Native identity binding was not accepted.", "native_binding_mismatch");
 			const profile = await verifyStartupIdentity(storage, record);
-			const askSharing = Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
+
+			// Codex and pi defer setup to relevant user requests; only Claude offers questions during startup.
+			const askSharing =
+				via === "claude" &&
+				Boolean(record.directory && !record.directory.sharing && !record.sharingQuestionOffered);
+
+			const askDelivery = via === "claude" && result.askDelivery;
 
 			const preference = storage.offerStartupQuestions(
 				{ contextKey: context.key, serverUrl, profileId: profile.id },
 				result.delivery.assignmentRevision,
-				{ sharing: askSharing, deliveryRevision: result.askDelivery ? result.delivery.revision : undefined },
+				{ sharing: askSharing, deliveryRevision: askDelivery ? result.delivery.revision : undefined },
 			);
 
 			result.delivery.revision = preference?.revision ?? result.delivery.revision;
@@ -73,6 +79,7 @@ export async function sessionStartup(
 				visibility: profile.visibility,
 				directory: record.directory?.path,
 				askSharing,
+				askDelivery,
 			};
 		} finally {
 			if (connection.owned && !bound) await closeRegistration(connection.registration).catch(() => {});
@@ -119,7 +126,9 @@ async function attachExistingSelection(
 		return { state: "skipped", action: "This thread's cleared identity selection is preserved." };
 
 	return (
-		(await attachSelectedSession(context, nativeSocket, signal)) ?? {
+		(await attachSelectedSession(context, nativeSocket, signal, {
+			question: context.harness === "claude" ? "offer" : "defer",
+		})) ?? {
 			state: "skipped",
 			action: "This session's explicit identity selection is preserved.",
 		}

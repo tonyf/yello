@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CodexDesktopAdapter } from "@/lib/delivery/codex-desktop";
 import { fakeCodexDesktop } from "@/lib/delivery/fixtures/fake-codex-desktop";
@@ -30,7 +30,7 @@ async function fixture() {
 	return { directory, desktop };
 }
 
-test("automatic selection prefers the hosting daemon, then the desktop owner, then hooks", async () => {
+test("automatic selection prefers the hosting daemon, then the desktop owner, otherwise reports unavailable delivery", async () => {
 	const { directory, desktop } = await fixture();
 	const signal = AbortSignal.timeout(5000);
 	const daemon = fakeCodexServer();
@@ -41,12 +41,14 @@ test("automatic selection prefers the hosting daemon, then the desktop owner, th
 	expect(desktop.requests).toHaveLength(0);
 	daemon.state.thread.status = { type: "notLoaded" };
 	expect(await codexTransportEndpoint("one", undefined, signal)).toEqual({ desktopSocket: desktop.path });
-	expect(await codexTransportEndpoint("other", undefined, signal)).toEqual({});
+	await expect(codexTransportEndpoint("other", undefined, signal)).rejects.toMatchObject({
+		code: "codex_delivery_unavailable",
+	});
 	expect(desktop.requests.some((request) => request.method?.startsWith("thread-follower-"))).toBe(false);
 });
 
-test("explicit socket selection never switches routes and a missing socket remains an error", async () => {
-	const { desktop } = await fixture();
+test("explicit socket selection never switches routes and rejects missing or stale sockets", async () => {
+	const { directory, desktop } = await fixture();
 	const signal = AbortSignal.timeout(5000);
 	const daemon = fakeCodexServer();
 	cleanup.push(() => daemon.close());
@@ -54,18 +56,29 @@ test("explicit socket selection never switches routes and a missing socket remai
 	await expect(codexTransportEndpoint("one", "/tmp/yello-missing-explicit.sock", signal)).rejects.toMatchObject({
 		code: "codex_daemon_required",
 	});
+	const live = join(directory, "live.sock");
+	const stale = join(directory, "stale.sock");
+	const server = Bun.serve({ unix: live, fetch: () => new Response() });
+	renameSync(live, stale);
+	server.stop(true);
+	expect(existsSync(stale)).toBe(true);
+	await expect(codexTransportEndpoint("one", stale, signal)).rejects.toMatchObject({ code: "codex_daemon_required" });
 	expect(desktop.requests).toHaveLength(0);
 });
 
-test("unsupported desktop capabilities fall back to hooks during automatic discovery", async () => {
+test("unsupported or unloaded desktop tasks report unavailable delivery", async () => {
 	const { desktop } = await fixture();
 	desktop.behaviors.set("thread-owner-discovery", [{ kind: "result", value: { supportsUntrustedAppInput: false } }]);
-	expect(await codexTransportEndpoint("one", undefined, AbortSignal.timeout(1000))).toEqual({});
+	await expect(codexTransportEndpoint("one", undefined, AbortSignal.timeout(1000))).rejects.toMatchObject({
+		code: "codex_delivery_unavailable",
+	});
 	desktop.state.thread.threadRuntimeStatus = { type: "notLoaded" };
-	expect(await codexTransportEndpoint("one", undefined, AbortSignal.timeout(1000))).toEqual({});
+	await expect(codexTransportEndpoint("one", undefined, AbortSignal.timeout(1000))).rejects.toMatchObject({
+		code: "codex_delivery_unavailable",
+	});
 });
 
-test("cancelled discovery cannot silently choose hooks", async () => {
+test("cancelled discovery cannot mask cancellation as unavailable delivery", async () => {
 	await fixture();
 	await expect(codexTransportEndpoint("one", undefined, AbortSignal.abort())).rejects.toBeInstanceOf(Error);
 });

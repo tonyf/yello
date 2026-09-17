@@ -2,15 +2,19 @@ import { defaultRangeExtractor, useWindowVirtualizer } from "@tanstack/react-vir
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
-/** Uses the page scroll, with measured rows for Markdown and expanding threads. */
-export function SwarmVirtualList<T extends { id: string }>({
+/** Uses the page scroll, with measured rows and stable item identities. */
+export function WindowVirtualList<T extends { id: string }>({
 	items,
 	renderItem,
 	label,
+	estimateSize = 240,
+	gap = 12,
 }: {
 	items: T[];
 	renderItem: (item: T) => ReactNode;
 	label: string;
+	estimateSize?: number;
+	gap?: number;
 }) {
 	"use no memo";
 	const container = useRef<HTMLUListElement>(null);
@@ -44,7 +48,7 @@ export function SwarmVirtualList<T extends { id: string }>({
 
 	const virtualizer = useWindowVirtualizer<HTMLLIElement>({
 		count: items.length,
-		estimateSize: () => 240,
+		estimateSize: () => estimateSize,
 		getItemKey,
 		overscan: 4,
 		scrollMargin,
@@ -52,8 +56,15 @@ export function SwarmVirtualList<T extends { id: string }>({
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
 
-			// Keep a keyboard-focused composer mounted even when it scrolls off screen.
-			return focusedIndex < 0 ? indexes : [...new Set([...indexes, focusedIndex])].sort((a, b) => a - b);
+			// Retain focus and adjacent Tab targets even outside the visible range.
+			const focusRange =
+				focusedIndex < 0
+					? []
+					: [focusedIndex - 1, focusedIndex, focusedIndex + 1].filter(
+							(index) => index >= 0 && index < items.length,
+						);
+
+			return [...new Set([...indexes, ...focusRange])].sort((a, b) => a - b);
 		},
 	});
 
@@ -61,9 +72,15 @@ export function SwarmVirtualList<T extends { id: string }>({
 		<ul
 			ref={container}
 			aria-label={label}
-			className="relative flex min-w-0 flex-col gap-3 h-[var(--virtual-height)] [overflow-anchor:none]"
-			// SAFETY: CSS custom properties are not in React.CSSProperties; the --virtual-height key is consumed by h-[var(--virtual-height)] above.
-			style={virtualized ? ({ "--virtual-height": `${virtualizer.getTotalSize()}px` } as CSSProperties) : undefined}
+			className="relative flex min-w-0 flex-col gap-(--virtual-gap) h-(--virtual-height) [overflow-anchor:var(--virtual-anchor)]"
+			style={
+				// SAFETY: These CSS custom properties are consumed by the matching utility classes and inherited row padding.
+				{
+					"--virtual-gap": `${gap}px`,
+					"--virtual-height": virtualized ? `${virtualizer.getTotalSize()}px` : "auto",
+					"--virtual-anchor": virtualized ? "none" : "auto",
+				} as CSSProperties
+			}
 		>
 			{virtualized
 				? virtualizer.getVirtualItems().map((row) => {
@@ -76,8 +93,8 @@ export function SwarmVirtualList<T extends { id: string }>({
 								aria-setsize={items.length}
 								data-index={row.index}
 								ref={virtualizer.measureElement}
-								className="absolute top-0 left-0 w-full translate-y-[var(--virtual-y)] pb-3"
-								// SAFETY: CSS custom properties are not in React.CSSProperties; --virtual-y is consumed by translate-y-[var(--virtual-y)] above.
+								className="absolute top-0 left-0 w-full translate-y-(--virtual-y) pb-(--virtual-gap)"
+								// SAFETY: The --virtual-y custom property supplies the row offset to the translate utility above.
 								style={{ "--virtual-y": `${row.start - scrollMargin}px` } as CSSProperties}
 								onFocusCapture={() => setFocusedId(item.id)}
 								onBlurCapture={(event) => {

@@ -274,7 +274,7 @@ function retryDelay(cause: unknown, failures: number) {
 	return Math.max(reconnectDelayMs(failures), cause instanceof ApiError ? (cause.retryAfterSeconds ?? 0) * 1000 : 0);
 }
 
-function pause(ms: number, signal: AbortSignal) {
+export function pause(ms: number, signal: AbortSignal) {
 	return new Promise<void>((resolve) => {
 		if (signal.aborted) return resolve();
 

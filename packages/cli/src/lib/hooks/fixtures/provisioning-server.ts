@@ -22,6 +22,9 @@ export function provisioningServer() {
 		failPreflight: false,
 		pending: false,
 		profileStatus: 200,
+		profileName: "Hook",
+		profileKind: "ephemeral",
+		profileUpdates: [] as Array<{ name?: string; description?: string }>,
 		username: "",
 		sharing: { visibility: "private", organizationId: null } as AgentSharing,
 		bootstrapInputs: [] as Array<Record<string, unknown>>,
@@ -58,8 +61,8 @@ export function provisioningServer() {
 
 	const profile = () => ({
 		id: "profile-hook",
-		kind: "ephemeral",
-		name: "Hook",
+		kind: state.profileKind,
+		name: state.profileName,
 		username: state.username,
 		handle: `alice/${state.username}`,
 		description: null,
@@ -159,6 +162,13 @@ export function provisioningServer() {
 				}
 
 				case "/api/agents/self":
+					if (request.method === "PATCH") {
+						const update = (await request.json()) as { name?: string; description?: string };
+						state.profileUpdates.push(update);
+
+						if (update.name !== undefined) state.profileName = update.name;
+					}
+
 					return Response.json(profile(), { status: state.profileStatus });
 				default:
 					return Response.json({ error: "unexpected_request" }, { status: 404 });

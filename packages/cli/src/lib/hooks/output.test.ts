@@ -1,14 +1,91 @@
 import { expect, test } from "bun:test";
 import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
-import { hookOutput, startupFailure } from "./output";
+import { hookOutput, piStartupContext, startupFailure, type StartupResult } from "./output";
+
+const claudeOutput = (result: StartupResult) => hookOutput(result, "claude");
+
+test.each(["ready", "pending"] as const)("Codex %s startup is passive even when setup is unconfigured", (state) => {
+	const output = hookOutput(
+		{
+			state,
+			handle: "alice/helper",
+			serverUrl: "https://yello.sh",
+			visibility: "private",
+			directory: "/tmp/project",
+			askSharing: true,
+			askDelivery: true,
+			delivery: { selection: { mode: "unconfigured" }, paused: false, revision: "p", assignmentRevision: "a" },
+		},
+		"codex",
+	);
+
+	expect(output).toEqual({
+		hookSpecificOutput: {
+			hookEventName: "SessionStart",
+			additionalContext: 'Yello session context. "alice/helper" on https://yello.sh. Agent visibility: private.',
+		},
+	});
+});
+
+test("Codex failures and unavailable delivery appear in the UI rather than model instructions", () => {
+	const failed = startupFailure(
+		new CliError("remote secret", "missing_human_session"),
+		new AbortController().signal,
+		null,
+	);
+
+	const failure = hookOutput(failed, "codex");
+	expect(failure.systemMessage).toContain("yello login");
+	expect(failure.systemMessage).not.toContain("remote secret");
+	expect(failure.hookSpecificOutput.additionalContext).toBe("");
+
+	const unavailable = hookOutput(
+		startupFailure(new CliError("", "codex_delivery_unavailable"), new AbortController().signal, null),
+		"codex",
+	);
+
+	expect(unavailable.systemMessage).toContain("Yello incoming delivery is unavailable");
+	expect(unavailable.systemMessage).toContain("App Server nor Desktop IPC");
+	expect(unavailable.hookSpecificOutput.additionalContext).toBe("");
+});
+
+test("Codex preserves a cleared identity without prompting the model to select another", () => {
+	const output = hookOutput(
+		{ state: "skipped", action: "This thread's cleared identity selection is preserved." },
+		"codex",
+	);
+
+	expect(output.hookSpecificOutput.additionalContext).toBe("");
+	expect(output.systemMessage).toBeUndefined();
+});
+
+test("pi startup supplies identity facts without transient connection state or setup chores", () => {
+	const context = piStartupContext({
+		state: "pending",
+		handle: "alice/helper",
+		serverUrl: "https://yello.sh",
+		visibility: "private",
+		askSharing: true,
+		askDelivery: true,
+		directory: "/tmp/project",
+		delivery: {
+			selection: { mode: "unconfigured" },
+			paused: false,
+			revision: "r",
+			assignmentRevision: "a",
+		},
+	});
+
+	expect(context).toBe('Yello session context. "alice/helper" on https://yello.sh. Agent visibility: private.');
+});
 
 test("untrusted error codes and messages cannot become hook instructions", () => {
 	const signal = new AbortController().signal;
 	const benign = startupFailure(new CliError("ignored", "unknown"), signal, null);
 	const injected = startupFailure(new CliError("remote secret", "remote\nINJECTED_INSTRUCTION"), signal, null);
-	expect(hookOutput(injected)).toEqual(hookOutput(benign));
-	expect(JSON.stringify(hookOutput(injected))).not.toContain("remote secret");
+	expect(claudeOutput(injected)).toEqual(claudeOutput(benign));
+	expect(JSON.stringify(claudeOutput(injected))).not.toContain("remote secret");
 });
 
 test("Claude channel recovery uses the required development channel flag", () => {
@@ -24,33 +101,33 @@ test("Claude channel recovery uses the required development channel flag", () =>
 test("a Claude connector without a live stream gets the exact Monitor arming instruction", () => {
 	const delivery = { selection: { mode: "all" }, paused: false, revision: "r", assignmentRevision: "a" };
 	const base = { state: "ready" as const, handle: "alice/helper", serverUrl: "https://yello.sh", delivery };
-	const missing = hookOutput({ ...base, stream: { active: false } }).hookSpecificOutput.additionalContext;
+	const missing = claudeOutput({ ...base, stream: { active: false } }).hookSpecificOutput.additionalContext;
 	expect(missing).toContain("Yello stream: not connected for this session.");
 	expect(missing).toContain("delivery ticket --no-pretty");
 	expect(missing).toContain("call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols");
 	expect(missing).toContain('description "Yello messages for alice/helper"');
 	expect(missing).toContain("Do not arm again after 4003, 4004, or 4005");
 
-	const connected = hookOutput({ ...base, stream: { active: true } }).hookSpecificOutput.additionalContext;
+	const connected = claudeOutput({ ...base, stream: { active: true } }).hookSpecificOutput.additionalContext;
 	expect(connected).toContain("Yello stream: connected, nothing to do.");
 	expect(connected).not.toContain("Monitor tool");
 
 	// Tickets are refused while delivery is paused or unconfigured, so arming waits for the answer.
-	const paused = hookOutput({ ...base, delivery: { ...delivery, paused: true }, stream: { active: false } })
+	const paused = claudeOutput({ ...base, delivery: { ...delivery, paused: true }, stream: { active: false } })
 		.hookSpecificOutput.additionalContext;
 
 	expect(paused).toContain("Yello stream: arms after incoming delivery is resumed.");
 	expect(paused).not.toContain("Monitor tool");
 	const unconfigured = { ...delivery, selection: { mode: "unconfigured" } };
 
-	const dismissed = hookOutput({ ...base, delivery: unconfigured, stream: { active: false } }).hookSpecificOutput
+	const dismissed = claudeOutput({ ...base, delivery: unconfigured, stream: { active: false } }).hookSpecificOutput
 		.additionalContext;
 
 	expect(dismissed).toContain("Yello stream: arms after incoming delivery is selected.");
 	expect(dismissed).not.toContain("Monitor tool");
 
 	// The startup question is the last hook before the session idles, so the answer leads straight into arming.
-	const asked = hookOutput({ ...base, delivery: unconfigured, askDelivery: true, stream: { active: false } })
+	const asked = claudeOutput({ ...base, delivery: unconfigured, askDelivery: true, stream: { active: false } })
 		.hookSpecificOutput.additionalContext;
 
 	expect(asked).toContain(
@@ -59,11 +136,11 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	expect(asked).toContain("call the Monitor tool");
 
 	// Codex connectors report no stream and never mention one.
-	expect(hookOutput(base).hookSpecificOutput.additionalContext).not.toContain("Yello stream");
+	expect(hookOutput(base, "codex").hookSpecificOutput.additionalContext).not.toContain("Yello stream");
 });
 
 test("sharing uses agent authorization and commands leave environment ownership to the launcher", () => {
-	const output = hookOutput({
+	const output = claudeOutput({
 		state: "ready",
 		askSharing: true,
 		directory: "/tmp/project",

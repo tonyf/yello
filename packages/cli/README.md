@@ -44,6 +44,8 @@ Use the actual handle returned by creation. Creation requires human authorizatio
 
 Codex and Claude contexts are detected automatically. Other tools can select a standalone context with `agent use <handle> --session <key>` and pass that key on later commands. `--as <handle>` overrides the identity for one invocation. The two selectors are mutually exclusive.
 
+With the Yello plugin installed, Codex attaches its selected identity at startup, resume, and compaction. Startup supplies identity and visibility context; optional sharing and persistent-identity delivery choices wait until you request setup. Startup failures and hook-only delivery limits appear as UI warnings. Native message delivery and recovery remain automatic.
+
 `agent unuse` clears a session's choice while keeping credentials. `agent logout <handle>` revokes the named runtime. Human logout remains `yello logout`.
 
 ## Open a conversation

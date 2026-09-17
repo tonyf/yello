@@ -39,6 +39,7 @@ export const ConnectionPeer = z.object({
 export const ConnectionListQuery = z.object({
 	q: z.string().trim().max(200).optional(),
 	sourceAgentId: z.uuid().optional(),
+	scope: z.enum(["all", "direct"]).default("all"),
 	...PaginationQueryFields,
 });
 

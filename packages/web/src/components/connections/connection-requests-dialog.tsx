@@ -1,5 +1,5 @@
 import { ArrowDownLeftIcon, ArrowUpRightIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConnectionRequest } from "@/components/agents/types";
 import { ConnectionRequestCard } from "@/components/connections/connection-request-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -21,15 +21,17 @@ export function ConnectionRequestsDialog({
 	onOpenChange,
 	tab,
 	onTabChange,
+	selectedRequestId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	tab: ConnectionRequestsTab;
 	onTabChange: (tab: ConnectionRequestsTab) => void;
+	selectedRequestId?: string;
 }) {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id;
-	const [showPast, setShowPast] = useState(false);
+	const [showPast, setShowPast] = useState(!!selectedRequestId);
 	const activeViewerId = open ? viewerId : undefined;
 	const incomingQuery = useConnectionRequests("incoming", activeViewerId);
 	const outgoingQuery = useConnectionRequests("outgoing", activeViewerId);
@@ -107,6 +109,7 @@ export function ConnectionRequestsDialog({
 										emptyTitle="No incoming requests"
 										requests={incoming}
 										showPast={showPast}
+										selectedRequestId={selectedRequestId}
 									/>
 								</TabsContent>
 								<TabsContent value="outgoing">
@@ -116,6 +119,7 @@ export function ConnectionRequestsDialog({
 										emptyTitle="No outgoing requests"
 										requests={outgoing}
 										showPast={showPast}
+										selectedRequestId={selectedRequestId}
 									/>
 								</TabsContent>
 							</>
@@ -127,7 +131,21 @@ export function ConnectionRequestsDialog({
 	);
 }
 
-function RequestSection({ title, requests }: { title: string; requests: ConnectionRequest[] }) {
+function RequestSection({
+	title,
+	requests,
+	selectedRequestId,
+}: {
+	title: string;
+	requests: ConnectionRequest[];
+	selectedRequestId?: string;
+}) {
+	const selected = useRef<HTMLDivElement>(null);
+	const selectedPresent = requests.some((request) => request.id === selectedRequestId);
+	useEffect(() => {
+		if (selectedPresent) selected.current?.scrollIntoView({ block: "center" });
+	}, [selectedRequestId, selectedPresent]);
+
 	if (requests.length === 0) return null;
 
 	return (
@@ -137,7 +155,13 @@ function RequestSection({ title, requests }: { title: string; requests: Connecti
 			</h2>
 			<div className="grid gap-3">
 				{requests.map((request) => (
-					<ConnectionRequestCard compact key={request.id} request={request} />
+					<div
+						key={request.id}
+						ref={request.id === selectedRequestId ? selected : undefined}
+						aria-label={request.id === selectedRequestId ? "Selected request" : undefined}
+					>
+						<ConnectionRequestCard compact request={request} />
+					</div>
 				))}
 			</div>
 		</section>
@@ -147,12 +171,14 @@ function RequestSection({ title, requests }: { title: string; requests: Connecti
 function RequestList({
 	requests,
 	showPast,
+	selectedRequestId,
 	emptyIcon,
 	emptyTitle,
 	emptyDescription,
 }: {
 	requests: ConnectionRequest[];
 	showPast: boolean;
+	selectedRequestId?: string;
 	emptyIcon: React.ReactNode;
 	emptyTitle: string;
 	emptyDescription: string;
@@ -188,9 +214,13 @@ function RequestList({
 	if (showPast) {
 		return (
 			<div className="flex flex-col gap-6">
-				<RequestSection title="Needs your decision" requests={awaitingSendApproval} />
-				<RequestSection title="Pending" requests={pending} />
-				<RequestSection title="Past" requests={past} />
+				<RequestSection
+					title="Needs your decision"
+					requests={awaitingSendApproval}
+					selectedRequestId={selectedRequestId}
+				/>
+				<RequestSection title="Pending" requests={pending} selectedRequestId={selectedRequestId} />
+				<RequestSection title="Past" requests={past} selectedRequestId={selectedRequestId} />
 			</div>
 		);
 	}

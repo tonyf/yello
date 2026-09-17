@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
 import { cliCommand } from "@/lib/current-cli";
-import { CODEX_HOOKS_WARNING, CodexHookAdapter } from "@/lib/delivery/codex-hooks";
+import { requireCodexEndpoint, isCodexPushAdapter } from "@/lib/delivery/codex-host";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
+import { PiAdapter } from "@/lib/delivery/pi";
 import { AcknowledgeBatchInput, ReadBatchInput } from "@/lib/delivery/schemas";
 import { SessionDeliveryManager } from "@/lib/delivery/session-manager";
 import type { DeliveryStream, StreamContext } from "@/lib/delivery/stream";
@@ -12,6 +13,7 @@ import { requireAgentRuntime, type AgentRuntime } from "@/lib/runtime";
 import type { NativeAttachment } from "./attachment";
 import type { ConnectorBody } from "./connector-binding";
 import type { ConnectorBinding } from "./connector-binding";
+import { ProfileNameSync } from "./profile-name-sync";
 import type { NativeRegistration } from "./registration";
 import { SessionLifecycle } from "./session-lifecycle";
 
@@ -21,23 +23,27 @@ const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().in
 
 const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
 
-export type NativeTransport = "app-server" | "desktop-ipc" | "hooks" | "channel";
+export type NativeTransport = "app-server" | "desktop-ipc" | "channel" | "pi-extension";
 
 export function nativeTransport(
 	registration: Pick<NativeRegistration, "via" | "nativeSocket" | "desktopSocket">,
 ): NativeTransport {
 	if (registration.via === "claude") return "channel";
 
+	if (registration.via === "pi") return "pi-extension";
+
 	if (registration.nativeSocket) return "app-server";
 
-	return registration.desktopSocket ? "desktop-ipc" : "hooks";
+	requireCodexEndpoint(registration);
+
+	return "desktop-ipc";
 }
 
 /** Owns each manager lifetime while retaining the host's single native transport. */
 export class ConnectorDelivery {
 	private readonly lifecycle: SessionLifecycle<
 		NativeAttachment,
-		{ manager: SessionDeliveryManager; runtime: AgentRuntime }
+		{ manager: SessionDeliveryManager; runtime: AgentRuntime; profile?: ProfileNameSync }
 	>;
 	readonly transport: NativeTransport;
 	constructor(
@@ -61,10 +67,15 @@ export class ConnectorDelivery {
 				a.connection.registration === b.connection.registration,
 			validate: () => this.binding.assertCurrent(),
 			prepare: (target, assertCurrent) => this.prepare(target, assertCurrent),
-			start: ({ manager }) => manager.start(),
-			stop: async ({ manager, runtime }) => {
+			start: ({ manager, profile }) => {
+				manager.start();
+				profile?.start();
+			},
+			stop: async ({ manager, runtime, profile }) => {
 				try {
-					await manager.close();
+					const results = await Promise.allSettled([manager.close(), profile?.close()]);
+
+					for (const result of results) if (result.status === "rejected") throw result.reason;
 				} finally {
 					runtime.auth.destroy();
 				}
@@ -194,32 +205,25 @@ export class ConnectorDelivery {
 				},
 			});
 
-			return { manager, runtime };
+			const profile =
+				(isCodexPushAdapter(this.adapter) || this.adapter instanceof PiAdapter) &&
+				runtime.agent.kind === "ephemeral"
+					? new ProfileNameSync(this.adapter, runtime, () => {
+							assertCurrent();
+							this.binding.assertCurrent();
+						})
+					: undefined;
+
+			return { manager, runtime, profile };
 		} catch (error) {
 			runtime.auth.destroy();
 			throw error;
 		}
 	}
 
-	/** A Codex hook presents everything due at a turn boundary; the manager stays idle between hooks. */
-	async drain(signal?: AbortSignal) {
-		if (!(this.adapter instanceof CodexHookAdapter))
-			throw new CliError("This thread delivers through the Codex app server.", "hook_transport_required");
-		const current = this.lifecycle.snapshot();
-
-		if (current.phase !== "active") return { presentations: [], ...this.state() };
-		const { manager } = current.resource;
-		manager.refreshPreference();
-		// Clearing deferred retries before the check keeps the collector open before any presentation runs.
-		manager.nativeChanged();
-
-		if (!manager.hasDuePresentation()) return { presentations: [], ...this.state() };
-
-		return { presentations: await this.adapter.drain({ signal }), ...this.state() };
-	}
-
 	state() {
 		const current = this.lifecycle.snapshot();
+		const profile = current.phase === "active" ? current.resource.profile?.status() : undefined;
 
 		if (current.phase === "retrying")
 			return {
@@ -245,6 +249,7 @@ export class ConnectorDelivery {
 					transport: this.transport,
 					phase: current.phase,
 					diagnostics: this.lifecycle.diagnostics(),
+					profile,
 				};
 	}
 	private active() {
@@ -304,7 +309,7 @@ export class ConnectorDelivery {
 			return {
 				connection: "ready",
 				...this.state(),
-				warnings: this.transport === "hooks" ? [CODEX_HOOKS_WARNING] : [],
+				warnings: [],
 			};
 		}
 
@@ -343,7 +348,7 @@ export class ConnectorDelivery {
 				connection: "ready",
 				transport: this.transport,
 				initialization: this.state(),
-				warnings: this.transport === "hooks" ? [CODEX_HOOKS_WARNING] : [],
+				warnings: [],
 			};
 		}
 

@@ -101,8 +101,13 @@ export const queryKeys = {
 	},
 	connections: {
 		lists: () => ["connections", "list"] as const,
-		list: (viewerId: string, query: string, pageSize = 24, activeOrganizationId?: string | null) =>
-			["connections", "list", { viewerId, query, pageSize, activeOrganizationId }] as const,
+		list: (
+			viewerId: string,
+			query: string,
+			pageSize = 24,
+			activeOrganizationId?: string | null,
+			scope: "all" | "direct" = "all",
+		) => ["connections", "list", { viewerId, query, pageSize, activeOrganizationId, scope }] as const,
 		eligibilities: () => ["connections", "eligibility"] as const,
 		eligibility: (viewerId: string, sourceAgentId: string, peerUserIds: readonly string[]) =>
 			["connections", "eligibility", { viewerId, sourceAgentId, peerUserIds }] as const,
@@ -323,7 +328,14 @@ export function useApproveAgentCapabilities() {
 				capabilities: body.capabilities,
 			});
 
-			if (error) throw new AgentApprovalError(error.message ?? "Failed to approve capabilities", error.code);
+			if (error) {
+				const details = z.object({ error: z.string().optional() }).safeParse(error).data;
+
+				throw new AgentApprovalError(
+					error.message ?? "Failed to approve capabilities",
+					details?.error ?? error.code,
+				);
+			}
 
 			return data;
 		},
@@ -696,6 +708,7 @@ export function useConnectionRequests(
 	direction: "incoming" | "outgoing" = "incoming",
 	viewerId?: string,
 	scope: "active" | "all" = "all",
+	automaticRefresh = true,
 ) {
 	return useQuery<ConnectionRequest[]>({
 		queryKey: queryKeys.connectionRequests.list(direction, viewerId, scope),
@@ -715,6 +728,9 @@ export function useConnectionRequests(
 			}
 		},
 		enabled: !!viewerId,
+		refetchOnWindowFocus: automaticRefresh,
+		refetchOnReconnect: automaticRefresh,
+		staleTime: automaticRefresh ? 0 : Infinity,
 	});
 }
 

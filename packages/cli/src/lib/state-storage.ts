@@ -84,7 +84,8 @@ export class FileStateStorage {
 			if (process.getuid !== undefined && stat.uid !== process.getuid())
 				throw new Error("state file is owned by another user");
 
-			if (!this.options.readOnly) privateMode(this.file, 0o600);
+			// Even an unchanged chmod wakes state watchers, whose reads would trigger another event.
+			if (!this.options.readOnly && (stat.mode & 0o7777) !== 0o600) privateMode(this.file, 0o600);
 			const parsed = YelloState.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
 
 			if (!parsed.success) throw new Error("unsupported or malformed state format");

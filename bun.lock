@@ -120,6 +120,7 @@
         "@sentry/bun": "^10.73.0",
         "@sentry/hono": "^10.73.0",
         "@turbopuffer/turbopuffer": "^1.22.0",
+        "@typesafe-ai/sdk": "0.6.0",
         "autumn-js": "^1.2.53",
         "better-auth": "^1.7.1",
         "dotenv": "^17.4.2",
@@ -237,6 +238,7 @@
   ],
   "patchedDependencies": {
     "@auth/agent@0.6.2": "patches/@auth%2Fagent@0.6.2.patch",
+    "@electric-sql/pglite-socket@0.2.7": "patches/@electric-sql%2Fpglite-socket@0.2.7.patch",
     "@better-auth/agent-auth@0.6.2": "patches/@better-auth%2Fagent-auth@0.6.2.patch",
   },
   "packages": {
@@ -1505,6 +1507,8 @@
     "@types/ws": ["@types/ws@8.18.1", "", { "dependencies": { "@types/node": "*" } }, "sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg=="],
 
     "@types/yauzl": ["@types/yauzl@2.10.3", "", { "dependencies": { "@types/node": "*" } }, "sha512-oJoftv0LSuaDZE3Le4DbKX+KS9G36NzOeSap90UIK0yMA/NhKJhqlSGtNDORNRaIbQfzjXDrQa0ytJ6mNRGz/Q=="],
+
+    "@typesafe-ai/sdk": ["@typesafe-ai/sdk@0.6.0", "", {}, "sha512-IddX+Q0XM+VagOUZFeP7wZjaO4SHMdvnh2zEBdrZZnXedWI3BNK1lKhMx3ayrkFWvVLbVcUHJy6AVZlY+e6Jaw=="],
 
     "@typescript-eslint/parser": ["@typescript-eslint/parser@8.70.0", "", { "dependencies": { "@typescript-eslint/scope-manager": "8.70.0", "@typescript-eslint/types": "8.70.0", "@typescript-eslint/typescript-estree": "8.70.0", "@typescript-eslint/visitor-keys": "8.70.0", "debug": "^4.4.3" }, "peerDependencies": { "eslint": "^8.57.0 || ^9.0.0 || ^10.0.0", "typescript": ">=4.8.4 <6.1.0" } }, "sha512-zYvrmj9Yxd63UGaXw+kdt6A0F0s0qveJyuatIM77bYC2DE4pgmg7a50u8LR7PRtXd0x+h+Tl3eXabGm06SWd3Q=="],
 

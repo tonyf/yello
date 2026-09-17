@@ -6,7 +6,7 @@ import { z } from "zod";
 const Invalidation = z.object({
 	chatId: z.uuid(),
 	senderAgentId: z.uuid(),
-	kind: z.enum(["policy", "requests", "grants"]),
+	kind: z.enum(["policy", "requests", "grants", "outbound_rules", "outbound_rejections"]),
 });
 
 export type DataSharingInvalidation = z.infer<typeof Invalidation>;

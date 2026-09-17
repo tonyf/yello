@@ -9,6 +9,7 @@ import { resolveDiscoveryPeers } from "@server/features/chat-discovery/peers";
 import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalError } from "@server/features/chat/directional-store";
 import { advisorySSE } from "@server/infra/sse";
+import { MAX_DISCOVERY_PAGE_SIZE } from "@server/protocol/chat-discovery";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
 import { z } from "zod";
@@ -26,7 +27,7 @@ export const chatDiscovery = new Hono<{ Variables: AuthenticatedAuthType }>()
 			"query",
 			z.object({
 				cursor: z.string().max(4096).optional(),
-				limit: z.coerce.number().int().min(1).max(500).default(100),
+				limit: z.coerce.number().int().min(1).max(MAX_DISCOVERY_PAGE_SIZE).default(100),
 			}),
 		),
 		async (c) => {

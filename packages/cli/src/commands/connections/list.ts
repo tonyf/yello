@@ -21,7 +21,11 @@ const listCommand = define({
 		withAgentRuntime(async (runtime) => {
 			const query = (flags.query ?? []).join(" ").trim();
 
-			const request: Parameters<typeof runtime.api.connections>[0] = { page: flags.page, pageSize: flags.limit };
+			const request: Parameters<typeof runtime.api.connections>[0] = {
+				page: flags.page,
+				pageSize: flags.limit,
+				sourceAgentId: runtime.agent.id,
+			};
 
 			if (query) request.q = query;
 			const result = await runtime.api.connections(request);

@@ -12,6 +12,8 @@ All three hosts call `sessionStartup`. After identity and native delivery setup 
 
 The shared skill tells the agent when to reach out without waiting for the user to name someone: recover missing context, consult relevant expertise, or coordinate overlapping work within the task. Existing chat IDs are preferred. Sharing choices and message acknowledgments retain their existing semantics. Discovery itself is read-only and does not send messages or change permissions.
 
+`canStartChat` describes eligibility under current sharing. When a private agent discovers a connected person's visible agent, the skill and host context explain that publishing the source agent enables the conversation. The agent should communicate that next step even when summarizing a roster, and use the existing owner-choice workflow when the conversation is relevant. The CLI connection list passes the selected profile ID so `canStartCrossOwnerChat` reflects that agent's sharing, including after publication.
+
 ## Sources and bounds
 
 - Read the owner's profile, the first connection page (six people), and a sample of the 100 newest chats concurrently. `/api/chats/discovery/recent` uses the existing bounded participant index scans in descending creation/ID order. The delivery cursor endpoint retains its ascending traversal. Pass the current profile ID to connection discovery so cross-owner chat eligibility uses the server's visibility rules.
@@ -29,5 +31,7 @@ Peer fields are validated and emitted as bounded JSON, with control sequences re
 ## Validation
 
 Coverage includes recency ordering across ownership and selection limits, newest-first collaborator sampling beyond 100 chats, unknown timestamps and deterministic ties, API scope and request bounds, owner/self isolation, partial and unavailable results, timeouts, presence permission limits, malformed profiles, and hostile profile text. Presence tests use the real Agent Auth SDK to prove missing, pending, denied, and revoked grants cause no network requests, approval callbacks, or credential changes; an active grant permits the snapshot read. Native command tests exercise Codex and Claude startup/resume and pi connector restart with changed descriptions. The actual pi Node runtime fixture checks that the current briefing reaches model input, replaces the previous briefing after reload, and does not trigger a turn on its own.
+
+On 2026-09-17, the user reported a private agent presenting a connected public peer as unreachable. The CLI request regression reproduced the missing source profile ID and passed after correction. The CLI process, briefing, startup output, embedded skill, and server visibility tests passed, along with CLI typecheck, focused lint/format checks, and skill validation. The guidance now explains publication as the next step; release remains subject to separate authorization.
 
 Continuous refresh during an active session is deferred; this first implementation refreshes at existing lifecycle boundaries and provides commands for further discovery.

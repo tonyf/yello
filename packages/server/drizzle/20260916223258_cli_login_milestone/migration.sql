@@ -1,0 +1,1 @@
+ALTER TABLE "user" ADD COLUMN "cli_logged_in_at" timestamp;

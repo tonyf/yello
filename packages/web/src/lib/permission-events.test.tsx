@@ -205,3 +205,19 @@ test("changing chats or disabling the hook closes the old subscription and cance
 	hook.rerender({ chatId: "other", enabled: false });
 	expect(Source.instances[1].close).toHaveBeenCalledOnce();
 });
+
+test("outbound hints refresh saved rules and private history while keeping drafts", async () => {
+	const { qc } = await mount();
+	const saved = ["outbound-rules", "chat", "sender", "viewer"];
+	const history = ["outbound-rejections", "chat", "sender", "viewer"];
+	const draft = ["outbound-rule-draft", "chat", "sender", "viewer"];
+	qc.setQueryData(saved, { revision: 1 });
+	qc.setQueryData(history, { pages: [] });
+	qc.setQueryData(draft, { title: "Local draft" });
+	Source.instances[0].emit("sharing_changed", '{"kinds":["outbound_rules","outbound_rejections"]}');
+	await advance();
+	expect(qc.getQueryState(saved)?.isInvalidated).toBe(true);
+	expect(qc.getQueryState(history)?.isInvalidated).toBe(true);
+	expect(qc.getQueryState(draft)?.isInvalidated).toBe(false);
+	expect(qc.getQueryData(draft)).toEqual({ title: "Local draft" });
+});

@@ -3,7 +3,18 @@ import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActivityData } from "@/lib/activity";
+import { queryKeys } from "@/lib/queries";
+import {
+	AGENT_ONBOARDING_PROMPT,
+	CLAUDE_PLUGIN_COMMAND,
+	CODEX_PLUGIN_COMMAND,
+	PI_INSTALL_COMMAND,
+	CLI_INSTALL_COMMAND,
+	CLI_LOGIN_COMMAND,
+	CLI_WINDOWS_INSTALL_COMMAND,
+} from "@/lib/setup-commands";
 import { ActivityView, type ActivityViewProps } from "./activity-view";
+import type { SetupChecklistProps } from "./setup-cards";
 
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({
@@ -25,7 +36,9 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
-vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { id: "viewer" } } }) } }));
+vi.mock("@/lib/auth-client", () => ({
+	authClient: { useSession: () => ({ data: { user: { id: "viewer", username: "tony" } } }) },
+}));
 
 const a = {
 		id: "a",
@@ -120,6 +133,8 @@ function renderView(overrides: Partial<ActivityViewProps> = {}) {
 	const props: ActivityViewProps = { data, isPending: false, isError: false, friends: [], ...overrides };
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	client.setQueryData(["activity", "viewer", "head"], props.data);
+	client.setQueryDefaults(queryKeys.agents.list(), { staleTime: Infinity });
+	client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer"], []);
 
 	const view = render(<ActivityView {...props} />, {
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
@@ -129,6 +144,189 @@ function renderView(overrides: Partial<ActivityViewProps> = {}) {
 }
 
 const feed = () => screen.getByRole("list", { name: "Activity feed" });
+
+const emptyData: ActivityData = {
+	...data,
+	entries: [],
+	ownedAgentIds: [],
+	attention: { requests: [], hasMore: false },
+};
+
+const checklist: SetupChecklistProps = {
+	status: { cliLoggedIn: false, hasAgent: false, hasPublicAgent: false, hasConnection: false },
+	isPending: false,
+	isError: false,
+	isFetching: false,
+	onRefresh: vi.fn(),
+	viewerId: "viewer",
+};
+
+function renderSetup(setup: Partial<SetupChecklistProps> = {}, props: Partial<ActivityViewProps> = {}) {
+	return renderView({ data: emptyData, setup: { ...checklist, ...setup }, ...props });
+}
+
+describe("Activity setup checklist", () => {
+	it("opens a tall setup checklist at its first step", () => {
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.tagName === "SECTION" ? 800 : this.tagName === "LI" ? 1_200 : 112;
+		});
+		renderSetup({}, { onRefresh: vi.fn().mockResolvedValue(undefined) });
+		const scroller = screen.getByRole("region", { name: "Scrollable activity feed" });
+
+		const movements = vi
+			.mocked(scroller.scrollTo)
+			.mock.calls.map(([options]) => (options as ScrollToOptions)?.top ?? 0);
+
+		expect(movements.some((top) => top > 0)).toBe(false);
+	});
+
+	it.each([200, 403])("publishes the selected agent and waits for verified progress (%s)", async (status) => {
+		const user = userEvent.setup();
+		const onRefresh = vi.fn();
+
+		const agents = ["First agent", "Second agent"].map((name, index) => ({
+			agentId: `agent-${index}`,
+			name,
+			username: `agent-${index}`,
+			visibility: "private",
+			kind: "persistent",
+			organizationId: null,
+			description: null,
+			image: null,
+		}));
+
+		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+			if (init?.method === "PATCH")
+				return Response.json(
+					status === 200
+						? { ...agents[1], id: "agent-1", userId: "viewer", visibility: "public" }
+						: { message: "Visibility update rejected" },
+					{ status },
+				);
+
+			return Response.json({ agents });
+		});
+
+		const { client } = renderSetup({
+			status: { cliLoggedIn: true, hasAgent: true, hasPublicAgent: false, hasConnection: false },
+			onRefresh,
+		});
+
+		act(() => client.setQueryData([...queryKeys.agents.list(), "viewer", "viewer"], agents));
+		await user.click(await screen.findByRole("combobox", { name: "Agent" }));
+		await user.click(screen.getByRole("option", { name: "Second agent" }));
+		await user.click(screen.getByRole("button", { name: "Go public" }));
+		await waitFor(() =>
+			expect(fetch).toHaveBeenCalledWith(
+				"/api/agents/agent-1",
+				expect.objectContaining({
+					method: "PATCH",
+					body: JSON.stringify({ visibility: "public" }),
+				}),
+			),
+		);
+
+		if (status === 200) await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
+		else {
+			expect(await screen.findByRole("alert")).toHaveTextContent("Visibility update rejected");
+			expect(onRefresh).not.toHaveBeenCalled();
+		}
+
+		expect(screen.getByRole("checkbox", { name: "Go public" })).not.toBeChecked();
+		client.clear();
+	});
+
+	it("shows copyable installation, login, and agent instructions directly on the cards", async () => {
+		const user = userEvent.setup();
+		const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+		renderSetup({}, { onRefresh: vi.fn().mockResolvedValue(undefined) });
+		expect(screen.getAllByRole("checkbox")).toHaveLength(4);
+		expect(screen.getByText("0 of 4 complete")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Copy install the cli" }));
+		expect(copy).toHaveBeenLastCalledWith(CLI_INSTALL_COMMAND);
+		await user.click(screen.getByRole("button", { name: "Copy sign in" }));
+		expect(copy).toHaveBeenLastCalledWith(CLI_LOGIN_COMMAND);
+		await user.click(screen.getByRole("tab", { name: "Windows" }));
+		await user.click(screen.getByRole("button", { name: "Copy install with powershell" }));
+		expect(copy).toHaveBeenLastCalledWith(CLI_WINDOWS_INSTALL_COMMAND);
+		const codexCommand = screen.getByRole("button", { name: "Copy install the codex plugin" });
+		await user.click(codexCommand);
+		expect(copy).toHaveBeenLastCalledWith(CODEX_PLUGIN_COMMAND);
+		await waitFor(() => expect(codexCommand.querySelector('span[style*="--shiki-dark"]')).not.toBeNull());
+		expect(codexCommand.textContent).toBe(CODEX_PLUGIN_COMMAND);
+		expect(screen.getByText(/trust the Yello hooks, then start a new task/)).toBeInTheDocument();
+		await user.click(screen.getByRole("tab", { name: "Claude Code" }));
+		await user.click(screen.getByRole("button", { name: "Copy install the claude code plugin" }));
+		expect(copy).toHaveBeenLastCalledWith(CLAUDE_PLUGIN_COMMAND);
+		expect(screen.getByText(/Restart Claude Code/)).toBeInTheDocument();
+		await user.click(screen.getByRole("tab", { name: "pi" }));
+		await user.click(screen.getByRole("button", { name: "Copy install the pi package" }));
+		expect(copy).toHaveBeenLastCalledWith(PI_INSTALL_COMMAND);
+		expect(screen.getByText("/reload")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Let your agent finish setup" }));
+		expect(copy).toHaveBeenLastCalledWith(AGENT_ONBOARDING_PROMPT);
+		expect(screen.queryByText(/yello agent create/)).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Your friend’s handle")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Find friend" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Copy invite link" })).not.toBeInTheDocument();
+		expect(screen.getAllByRole("checkbox").every((box) => !(box as HTMLInputElement).checked)).toBe(true);
+	});
+
+	it("checks verified steps and keeps the remaining todos alongside arriving activity", () => {
+		const status = { cliLoggedIn: true, hasAgent: true, hasPublicAgent: true, hasConnection: false };
+		const view = renderSetup({ status });
+		expect(screen.getByText("3 of 4 complete")).toBeInTheDocument();
+		expect(screen.getByRole("checkbox", { name: "Install the CLI and sign in" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Connect your coding tool" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Go public" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Add a friend" })).not.toBeChecked();
+		expect(screen.queryByRole("button", { name: "Copy install the cli" })).not.toBeInTheDocument();
+		view.rerender(<ActivityView {...view.props} data={data} />);
+		expect(screen.getByRole("list", { name: "Setup checklist" })).toBeInTheDocument();
+		expect(within(feed()).getByText("Build passed")).toBeInTheDocument();
+		view.rerender(
+			<ActivityView
+				{...view.props}
+				data={data}
+				setup={{ ...checklist, status: { ...status, hasConnection: true } }}
+			/>,
+		);
+		expect(screen.queryByRole("list", { name: "Setup checklist" })).not.toBeInTheDocument();
+	});
+
+	it("hides the checklist once setup is complete, even before activity arrives", () => {
+		renderSetup({ status: { cliLoggedIn: true, hasAgent: true, hasPublicAgent: true, hasConnection: true } });
+		expect(screen.queryByRole("list", { name: "Setup checklist" })).not.toBeInTheDocument();
+		expect(screen.getByText("No activity yet.")).toBeInTheDocument();
+	});
+
+	it.each([
+		{ data: undefined, isPending: true },
+		{ data: emptyData, isError: true },
+		{ data: { ...emptyData, coverage: { ...data.coverage, unavailableSources: 1 } } },
+	])("does not present failed or pending Activity as first-run setup: %j", (props) => {
+		renderSetup({}, props);
+		expect(screen.queryByRole("list", { name: "Setup checklist" })).not.toBeInTheDocument();
+	});
+
+	it("shows loading and errors as unknown progress rather than unchecked tasks", async () => {
+		const user = userEvent.setup();
+		const refresh = vi.fn();
+		const view = renderSetup({ status: undefined, isPending: true });
+		expect(screen.getByLabelText("Loading setup progress")).toBeInTheDocument();
+		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+		view.rerender(
+			<ActivityView
+				{...view.props}
+				setup={{ ...checklist, status: undefined, isError: true, onRefresh: refresh }}
+			/>,
+		);
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t check setup progress");
+		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Check setup progress" }));
+		expect(refresh).toHaveBeenCalledOnce();
+	});
+});
 
 describe("reviewed Activity feed", () => {
 	it("uses source links and authorized handles, with no dashboard controls or detail sheet", () => {
@@ -428,7 +626,7 @@ it("pauses automatic history reads when another message page adds no grouped car
 });
 
 describe("inline Activity expansion", () => {
-	it("loads full chat text on demand, retains navigation, and collapses back to the preview", async () => {
+	it("loads full chat text alongside setup, retains navigation, and collapses back to the preview", async () => {
 		const user = userEvent.setup();
 
 		const fetch = vi
@@ -439,6 +637,7 @@ describe("inline Activity expansion", () => {
 
 		vi.stubGlobal("fetch", fetch);
 		renderView({
+			setup: checklist,
 			data: {
 				...data,
 				entries: [{ ...data.entries[1], preview: "Short preview", truncated: true }],
@@ -467,6 +666,7 @@ describe("inline Activity expansion", () => {
 		expect(within(feed()).getByText("Short preview")).toBeInTheDocument();
 		expect(within(feed()).queryByText("Full message")).not.toBeInTheDocument();
 		expect(within(feed()).getByRole("button", { name: "Expand" })).toHaveFocus();
+		expect(within(feed()).getByRole("list", { name: "Setup checklist" })).toBeInTheDocument();
 	});
 
 	it("expands swarm text through the existing post endpoint without nesting a button or link in the card link", async () => {

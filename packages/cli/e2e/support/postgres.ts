@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import { allocateLoopbackPort } from "./ports";
 
@@ -32,7 +32,7 @@ export function e2eDatabaseName(databaseUrl: string): string {
 	return name;
 }
 
-export async function startPostgres(): Promise<PostgresInstance> {
+export async function startPostgres(repositoryRoot: string, temporaryRoot: string): Promise<PostgresInstance> {
 	const external = process.env.YELLO_E2E_DATABASE_URL;
 
 	if (external) {
@@ -43,62 +43,26 @@ export async function startPostgres(): Promise<PostgresInstance> {
 
 	const port = allocateLoopbackPort();
 	const databaseName = DATABASE_MARKER;
-	const containerName = `yello-cli-e2e-${randomUUID()}`;
-	const docker = Bun.which("docker");
 
-	if (!docker) {
-		throw new Error("CLI E2E requires Docker or YELLO_E2E_DATABASE_URL pointing to disposable PostgreSQL 17");
-	}
-
-	// PGlite's socket multiplexer shares protocol state across connections, which
-	// can bind one client's parameters to another client's query under concurrency.
-	// This suite needs independent PostgreSQL sessions, including real transactions.
 	const child = new ManagedProcess({
-		name: "PostgreSQL 17",
-		command: [
-			docker,
-			"run",
-			"--rm",
-			"--name",
-			containerName,
-			"--publish",
-			`127.0.0.1:${port}:5432`,
-			"--env",
-			`POSTGRES_DB=${databaseName}`,
-			"--env",
-			"POSTGRES_PASSWORD=postgres",
-			"postgres:17",
-		],
+		name: "embedded PostgreSQL",
+		command: [process.execPath, "run", "--cwd", "packages/postgres", "main.ts"],
+		cwd: repositoryRoot,
+		env: {
+			...basicProcessEnvironment(),
+			PORT: String(port),
+			HOST: "127.0.0.1",
+			POSTGRES_DB: databaseName,
+			PGLITE_DATA_DIR: join(temporaryRoot, "postgres"),
+		},
 	});
 
 	const stop = async () => {
-		const cleanup = new ManagedProcess({
-			name: "PostgreSQL container cleanup",
-			command: [docker, "rm", "--force", containerName],
-		});
-
-		const result = await cleanup.waitForExit(10_000);
-
-		if (result.exitCode !== 0 && !result.stderr.includes("No such container")) {
-			throw cleanup.failure(`failed with exit code ${result.exitCode}`);
-		}
-
-		await child.waitForExit(10_000);
+		await child.stop();
 	};
 
 	try {
-		// initdb also starts a temporary server, but it listens only on a Unix
-		// socket. Wait for the TCP server's readiness before starting migrations.
-		let listening = false;
-		await child.waitForLine(
-			(line) => {
-				if (line.includes('listening on IPv4 address "0.0.0.0"')) listening = true;
-
-				return listening && line.includes("database system is ready to accept connections");
-			},
-			90_000,
-			"stderr",
-		);
+		await child.waitForLine(/PGlite server running at/, 60_000);
 	} catch (error) {
 		await stop();
 		throw error;

@@ -99,10 +99,18 @@ function SendConnectionRequestPolicy({
 	);
 }
 
-export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function AddConnectionDialog({
+	open,
+	onOpenChange,
+	initialHandle = "",
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	initialHandle?: string;
+}) {
 	const { data: session } = authClient.useSession();
-	const [input, setInput] = useState("");
-	const [handle, setHandle] = useState<string>();
+	const [input, setInput] = useState(initialHandle);
+	const [handle, setHandle] = useState<string | undefined>(normalizeHandle(initialHandle));
 	const [policyTarget, setPolicyTarget] = useState<{ name: string; username: string }>();
 	const [dialogEpoch, setDialogEpoch] = useState(0);
 	const [previousOpen, setPreviousOpen] = useState(open);

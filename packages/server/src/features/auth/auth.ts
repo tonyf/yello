@@ -19,6 +19,7 @@ import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 import { billingPlugin } from "./billing-plugin";
+import { recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
 
@@ -27,6 +28,7 @@ export const auth = betterAuth({
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	database: seatAwareAdapter(),
+	databaseHooks: { session: { create: { after: recordCliLogin } } },
 	advanced: {
 		database: {
 			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.

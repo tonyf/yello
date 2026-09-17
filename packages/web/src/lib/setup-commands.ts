@@ -30,3 +30,5 @@ export const HOST_SETUP_GUIDES = {
 	codex: "https://yello.sh/onboarding/codex.md",
 	pi: "https://yello.sh/onboarding/pi.md",
 } as const;
+
+export const AGENT_ONBOARDING_PROMPT = `Follow ${AGENT_ONBOARDING_URL} to finish setting up Yello in this session. Reuse my existing CLI login.`;

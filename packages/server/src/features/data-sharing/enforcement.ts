@@ -1,10 +1,16 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { extractPiiRevealTokenIds, PII_CATEGORIES, type PiiCategory } from "@server/protocol/pii";
+import { decryptSecret } from "@server/infra/secret-encryption";
+import {
+	createPiiRevealTokenPattern,
+	extractPiiRevealTokenIds,
+	PII_CATEGORIES,
+	type PiiCategory,
+} from "@server/protocol/pii";
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
 import type { ChatPolicy } from "@server/schemas/permissions";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { grantRevealIsPending } from "./grant-reveals";
+import { getSenderGrantCiphertext, grantRevealIsPending } from "./grant-reveals";
 import { detectPiiSpans, hashPiiValue, resolveCategoryModes, sanitizeChatMessageContent } from "./pii";
 import { REDACTION_LABELS } from "./pii-detection";
 import { createPermissionRequest, resetPermissionRequest } from "./requests";
@@ -55,6 +61,14 @@ export class PermissionDeniedError extends Error {
 	constructor(public categories: PiiCategory[]) {
 		super("Sharing this value is not permitted");
 		this.name = "PermissionDeniedError";
+	}
+}
+
+/** A read-only check never creates a permission request just to describe one. */
+export class PermissionPreviewRequiredError extends Error {
+	constructor(public categories: PiiCategory[]) {
+		super("Sharing this value requires permission");
+		this.name = "PermissionPreviewRequiredError";
 	}
 }
 
@@ -170,16 +184,14 @@ async function loadState(content: string, context: SendContext, transaction?: Db
 	};
 }
 
-async function evaluateSpans(
-	context: SendContext,
+function evaluateSpans(
 	spans: HashedSpan[],
 	grants: Map<string, ShareGrant>,
 	requests: Map<string, PermissionRequest>,
 	modes: ReturnType<typeof resolveCategoryModes>,
-	transaction?: DbTransaction,
 ) {
 	const denied = new Set<PiiCategory>();
-	const pending: PermissionRequestSummary[] = [];
+	const needsPermission: HashedSpan[] = [];
 	const granted: GrantedSpan[] = [];
 
 	for (const span of spans) {
@@ -210,25 +222,12 @@ async function evaluateSpans(
 			continue;
 		}
 
-		const requestRow = await pendingSpanRequest(context, span, request, transaction);
-
-		if (!requestRow) {
-			denied.add(span.category);
-			continue;
-		}
-
-		pending.push({
-			id: requestRow.id,
-			kind: "pii",
-			category: span.category,
-			preview: span.maskedPreview,
-			status: "pending",
-		});
+		needsPermission.push(span);
 	}
 
 	return {
 		denied,
-		pending,
+		needsPermission,
 		granted,
 	};
 }
@@ -313,6 +312,8 @@ export async function enforceOutboundPii(
 		chatPolicy: ChatPolicy | null;
 		connectionPolicy: ConnectionPolicy | null;
 		context: SendContext;
+		preview?: boolean;
+		includeEvaluationContent?: boolean;
 	},
 	transaction?: DbTransaction,
 ) {
@@ -320,7 +321,7 @@ export async function enforceOutboundPii(
 
 	const state = await loadState(input.content, input.context, transaction);
 
-	const spans = await evaluateSpans(input.context, state.spans, state.grants, state.requests, modes, transaction);
+	const spans = evaluateSpans(state.spans, state.grants, state.requests, modes);
 
 	const tokens = evaluateTokens(
 		input.context,
@@ -335,8 +336,11 @@ export async function enforceOutboundPii(
 		throw new PermissionDeniedError([...spans.denied]);
 	}
 
-	if (spans.pending.length) {
-		throw new PermissionRequiredError(spans.pending);
+	if (spans.needsPermission.length) {
+		if (input.preview)
+			throw new PermissionPreviewRequiredError([...new Set(spans.needsPermission.map((span) => span.category))]);
+
+		await requestSpanPermissions(input.context, spans.needsPermission, state.requests, transaction);
 	}
 
 	const rendered = renderContent(
@@ -348,6 +352,9 @@ export async function enforceOutboundPii(
 
 	return {
 		...rendered,
+		evaluationContent: input.includeEvaluationContent
+			? await expandEvaluationContent(rendered.sanitizedContent, state, spans.granted)
+			: undefined,
 
 		pendingReveals: [
 			...new Map(
@@ -378,6 +385,8 @@ export async function prepareOutboundMessage(
 		fromAgentId: string;
 		toAgentId: string;
 		content: string;
+		preview?: boolean;
+		includeEvaluationContent?: boolean;
 	},
 	transaction?: DbTransaction,
 ) {
@@ -437,6 +446,8 @@ export async function prepareOutboundMessage(
 	const result = await enforceOutboundPii(
 		{
 			content: input.content,
+			preview: input.preview,
+			includeEvaluationContent: input.includeEvaluationContent,
 			chatPolicy: chatPolicy?.policy ?? null,
 			connectionPolicy: connectionPreference?.policy ?? null,
 			context: {
@@ -456,8 +467,63 @@ export async function prepareOutboundMessage(
 
 	return {
 		...result,
+		evaluationContent: result.evaluationContent?.trim(),
 		storedContent,
 	};
+}
+
+async function requestSpanPermissions(
+	context: SendContext,
+	spans: HashedSpan[],
+	requests: Map<string, PermissionRequest>,
+	transaction?: DbTransaction,
+): Promise<never> {
+	const pending: PermissionRequestSummary[] = [];
+	const denied = new Set<PiiCategory>();
+
+	for (const span of spans) {
+		const request = await pendingSpanRequest(
+			context,
+			span,
+			requests.get(valueKey(span.category, span.valueHash)),
+			transaction,
+		);
+
+		if (!request) denied.add(span.category);
+		else
+			pending.push({
+				id: request.id,
+				kind: "pii",
+				category: span.category,
+				preview: span.maskedPreview,
+				status: "pending",
+			});
+	}
+
+	if (denied.size) throw new PermissionDeniedError([...denied]);
+	throw new PermissionRequiredError(pending);
+}
+
+async function expandEvaluationContent(
+	content: string,
+	state: Awaited<ReturnType<typeof loadState>>,
+	granted: GrantedSpan[],
+) {
+	const grants = new Map([...state.grants.values(), ...state.tokenGrants.values()].map((grant) => [grant.id, grant]));
+	const replacements = new Map<string, string>();
+
+	for (const id of extractPiiRevealTokenIds(content)) {
+		const grant = grants.get(id);
+		const ciphertext = getSenderGrantCiphertext(grant?.encryptedValue ?? null);
+		const value = ciphertext ? await decryptSecret(ciphertext) : granted.find((span) => span.grantId === id)?.value;
+
+		// Only tokens retained by evaluateTokens/renderContent reach this view.
+		if (value === undefined) throw new Error("Approved grant cannot be evaluated");
+		replacements.set(id, value);
+	}
+
+	// Single-pass substitution: a value containing token-like text is literal content.
+	return content.replace(createPiiRevealTokenPattern(), (token, id: string) => replacements.get(id) ?? token);
 }
 
 async function pendingSpanRequest(

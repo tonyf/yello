@@ -844,6 +844,7 @@ describe("CLI 0.2 process contract", () => {
 			page: "2",
 			pageSize: "7",
 			q: "peer",
+			sourceAgentId: "profile-self",
 		});
 		expect(requests).toContainEqual(
 			expect.objectContaining({

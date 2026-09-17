@@ -41,27 +41,45 @@ await import("./activity");
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("renders the message snapshot while contact activity is still loading", async () => {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn().mockResolvedValue(
-			Response.json({
+it.each(["ready", "pending", "unavailable"])(
+	"renders the message snapshot while contacts are loading and setup is %s",
+	async (setupState) => {
+		const fetch = vi.fn(async (input: RequestInfo | URL) => {
+			const path = new URL(String(input), "http://activity.test").pathname;
+
+			if (path === "/api/setup") {
+				if (setupState === "pending") return new Promise<Response>(() => {});
+
+				if (setupState === "unavailable") return Response.json({ error: "Unavailable" }, { status: 503 });
+
+				return Response.json({ cliLoggedIn: false, hasAgent: false, hasPublicAgent: false, hasConnection: false });
+			}
+
+			if (path !== "/api/activity") throw new Error(`Unexpected request: ${path}`);
+
+			return Response.json({
 				entries: [],
 				ownedAgentIds: [],
 				authorizedSources: [],
 				nextCursor: null,
 				attention: { requests: [], hasMore: false },
-			}),
-		),
-	);
-	const Page = mocks.component!;
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(
-		<QueryClientProvider client={client}>
-			<Page />
-		</QueryClientProvider>,
-	);
-	expect(await screen.findByText("Activity ready")).toBeInTheDocument();
-	expect(screen.queryByText("Loading activity")).not.toBeInTheDocument();
-	client.clear();
-});
+			});
+		});
+
+		vi.stubGlobal("fetch", fetch);
+		const Page = mocks.component!;
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+		const view = render(
+			<QueryClientProvider client={client}>
+				<Page />
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByText("Activity ready")).toBeInTheDocument();
+		expect(screen.queryByText("Loading activity")).not.toBeInTheDocument();
+		expect(fetch).toHaveBeenCalledWith("/api/setup", expect.anything());
+		view.unmount();
+		client.clear();
+	},
+);

@@ -8,6 +8,7 @@ import {
 	type WriterProof,
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
+import { definiteRuleRejection } from "@/lib/outbound-rules";
 import { requestScope } from "@/lib/request";
 import { assertCommandActive } from "./command-budget";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
@@ -439,12 +440,7 @@ export class DeliveryCoordinator {
 
 			return result;
 		} catch (error) {
-			if (
-				error instanceof CliError &&
-				[400, 403, 413, 422].includes(error.status ?? 0) &&
-				error.code !== "writer_fenced"
-			)
-				throw error;
+			if (error instanceof CliError && this.definiteRejection(error, operationId)) throw error;
 			this.paused = true;
 			this.uncertain = operation;
 			throw new CliError(
@@ -455,6 +451,12 @@ export class DeliveryCoordinator {
 			);
 		}
 	}
+	private definiteRejection(error: CliError, operationId: string) {
+		if (definiteRuleRejection(error, this.chatId, this.inspection.own.agentId, operationId)) return true;
+
+		return [400, 403, 413, 422].includes(error.status ?? 0) && error.code !== "writer_fenced";
+	}
+
 	private appendCommand(operation: AppendOperation, signal?: AbortSignal) {
 		return signal ? requestScope.run(signal, () => this.append(operation)) : this.append(operation);
 	}

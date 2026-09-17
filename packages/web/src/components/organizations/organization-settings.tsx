@@ -22,7 +22,7 @@ export function OrganizationSettings() {
 
 	return (
 		<Card>
-			<CardHeader className="flex-col items-start justify-between gap-4 sm:flex-row">
+			<CardHeader className="flex-col items-start justify-between sm:flex-row">
 				<div>
 					<CardTitle>Your organizations</CardTitle>
 					<CardDescription>Open an organization to manage its members, teams, and billing.</CardDescription>
@@ -42,7 +42,7 @@ export function OrganizationSettings() {
 				) : error ? (
 					<Alert variant="destructive">
 						<AlertTitle>Organizations could not be loaded</AlertTitle>
-						<AlertDescription className="flex flex-col items-start gap-3">
+						<AlertDescription className="flex flex-col items-start">
 							<span>{error.message}</span>
 							<Button variant="outline" onClick={() => void scopesQuery.refetch()}>
 								Try again
@@ -64,9 +64,7 @@ export function OrganizationSettings() {
 									<p className="truncate text-sm font-medium">{organization.name}</p>
 									<p className="truncate font-mono text-xs text-muted-foreground">@{organization.slug}</p>
 								</div>
-								<Badge className="capitalize" variant="secondary">
-									{organization.role}
-								</Badge>
+								<Badge variant="secondary">{organization.role}</Badge>
 							</Link>
 						))}
 					</div>

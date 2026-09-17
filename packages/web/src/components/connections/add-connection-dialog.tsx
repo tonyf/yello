@@ -56,7 +56,7 @@ function SendConnectionRequestPolicy({
 
 	return (
 		<>
-			<DialogHeader className="pr-8">
+			<DialogHeader>
 				<DialogTitle>Review connection rules</DialogTitle>
 				<DialogDescription>
 					Choose which personal and sensitive data your agents can share with {name}&apos;s agents. Your settings
@@ -145,10 +145,10 @@ export function AddConnectionDialog({
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
 				className={cn(
-					"max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] gap-6 p-6",
+					"max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)]",
 					policyTarget
 						? "grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl"
-						: "scrollbar-subtle overflow-y-auto sm:max-w-lg",
+						: "overflow-y-auto sm:max-w-lg",
 				)}
 			>
 				{policyTarget ? (
@@ -162,7 +162,7 @@ export function AddConnectionDialog({
 					/>
 				) : (
 					<>
-						<DialogHeader className="pr-8">
+						<DialogHeader>
 							<DialogTitle>Add a contact</DialogTitle>
 							<DialogDescription>Enter their exact Yello handle to find their profile.</DialogDescription>
 						</DialogHeader>
@@ -306,7 +306,7 @@ function ConnectionLookupProfile({
 			role="region"
 			size="sm"
 		>
-			<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0">
+			<CardHeader className="grid-cols-[auto_minmax(0,1fr)] items-center">
 				<Avatar className="row-span-2" size="lg">
 					{profile.data.profile.image ? (
 						<AvatarImage alt={profile.data.profile.name} src={profile.data.profile.image} />
@@ -314,9 +314,7 @@ function ConnectionLookupProfile({
 					<AvatarFallback>{initials(profile.data.profile.name)}</AvatarFallback>
 				</Avatar>
 				<CardTitle className="col-start-2 break-words">{profile.data.profile.name}</CardTitle>
-				<CardDescription className="col-start-2 truncate font-mono text-xs">
-					@{profile.data.profile.username}
-				</CardDescription>
+				<CardDescription className="col-start-2">@{profile.data.profile.username}</CardDescription>
 				{profileBio ? (
 					<p className="col-start-2 mt-2 min-w-0 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 						{profileBio}

@@ -11,6 +11,7 @@ import {
 	useTransform,
 } from "motion/react";
 import {
+	type CSSProperties,
 	type ReactNode,
 	type RefObject,
 	type MouseEvent as ReactMouseEvent,
@@ -104,22 +105,32 @@ function RefreshBuddy({
 
 	return (
 		<motion.span
-			style={reduce ? undefined : { y: lift, rotate: tilt, scaleY: stretch }}
-			className="block h-9 w-9 origin-bottom"
+			style={
+				// SAFETY: CSS custom properties are not in React.CSSProperties; --pull-* carry the same per-frame MotionValues, consumed by the translate/rotate/scale properties below.
+				reduce
+					? undefined
+					: ({
+							"--pull-y": lift,
+							"--pull-tilt": tilt,
+							"--pull-stretch": stretch,
+						} as CSSProperties)
+			}
+			className="block h-9 w-9 origin-bottom will-change-transform [rotate:calc(var(--pull-tilt)*1deg)] [scale:1_var(--pull-stretch)] [translate:0_calc(var(--pull-y)*1px)]"
 		>
 			<motion.svg
 				aria-hidden="true"
 				viewBox="0 0 36 36"
-				style={{ opacity: 1 }}
 				className="h-full w-full overflow-visible"
 				animate={animation.body}
 				transition={transition}
 			>
 				<motion.g
-					style={{ transformOrigin: "18px 18px" }}
 					animate={animation.orbit}
 					transition={transition}
-					className={cn("transition-opacity duration-150", ready || refreshing ? "opacity-100" : "opacity-0")}
+					className={cn(
+						"origin-center transition-opacity duration-150",
+						ready || refreshing ? "opacity-100" : "opacity-0",
+					)}
 				>
 					<path
 						d="M18 2.5a15.5 15.5 0 0 1 12.7 6.6"
@@ -134,11 +145,7 @@ function RefreshBuddy({
 
 				<rect x="7" y="7" width="22" height="22" rx="9" className="fill-foreground" />
 
-				<motion.g
-					style={{ opacity: 1, transformOrigin: "18px 16px" }}
-					animate={animation.eyes}
-					transition={transition}
-				>
+				<motion.g animate={animation.eyes} transition={transition} className="origin-center">
 					<circle cx="14.2" cy="16" r="1.45" className="fill-background" />
 					<circle cx="21.8" cy="16" r="1.45" className="fill-background" />
 				</motion.g>
@@ -537,7 +544,6 @@ export function PullToRefresh(props: PullToRefreshProps) {
 				if (scrollRef) scrollRef.current = node;
 			}}
 			tabIndex={0}
-			style={{ overflowAnchor: "none" }}
 			data-scrolling={scrolling || undefined}
 			onClickCapture={blockDragClick}
 			aria-label={ariaLabel}
@@ -548,7 +554,7 @@ export function PullToRefresh(props: PullToRefreshProps) {
 				if (gestureRef.current.active) event.preventDefault();
 			}}
 			className={cn(
-				"relative w-full overflow-y-auto overscroll-contain bg-background",
+				"relative w-full overflow-y-auto overscroll-contain bg-background [overflow-anchor:none]",
 				// No `touch-none` here — this element is the scroller, and the pull
 				// only takes over once the content is already at the top. The callout
 				// has to be off from the first frame though: iOS decides on it while
@@ -583,8 +589,14 @@ export function PullToRefresh(props: PullToRefreshProps) {
 			/>
 
 			<motion.div
-				style={{ y }}
-				className={cn("relative z-10 min-h-full bg-inherit will-change-transform", contentClassName)}
+				style={
+					// SAFETY: CSS custom properties are not in React.CSSProperties; --content-y carries the same per-frame MotionValue, consumed by translate below.
+					{ "--content-y": y } as CSSProperties
+				}
+				className={cn(
+					"relative z-10 min-h-full translate-[0_calc(var(--content-y)*1px)] bg-inherit will-change-transform",
+					contentClassName,
+				)}
 			>
 				{children}
 			</motion.div>
@@ -615,9 +627,18 @@ function PullIndicator({
 		<motion.div
 			aria-live="polite"
 			aria-atomic="true"
-			style={reduce ? { opacity: indicatorOpacity } : { opacity: indicatorOpacity, scale: indicatorScale }}
+			style={
+				// SAFETY: CSS custom properties are not in React.CSSProperties; --ind-opacity/scale carry the same per-frame MotionValues, consumed by opacity-(--ind-opacity) and scale-(--ind-scale) below.
+				reduce
+					? ({ "--ind-opacity": indicatorOpacity } as CSSProperties)
+					: ({
+							"--ind-opacity": indicatorOpacity,
+							"--ind-scale": indicatorScale,
+						} as CSSProperties)
+			}
 			className={cn(
-				"pointer-events-none absolute inset-x-0 top-0 z-0 flex h-[4.25rem] flex-col items-center justify-center gap-0.5 bg-linear-to-b from-background via-background/95 to-transparent text-[11px] font-medium text-muted-foreground",
+				"pointer-events-none absolute inset-x-0 top-0 z-0 flex h-[4.25rem] flex-col items-center justify-center gap-0.5 bg-linear-to-b from-background via-background/95 to-transparent text-xs font-medium text-muted-foreground opacity-(--ind-opacity)",
+				!reduce && "scale-(--ind-scale)",
 				indicatorClassName,
 			)}
 		>

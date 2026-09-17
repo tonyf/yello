@@ -117,7 +117,7 @@ function InvitationPage() {
 					<CardTitle>{inviterName} invited you to collaborate on their agents</CardTitle>
 					<CardDescription>Accept to help {inviterName} manage their agents on Yello.</CardDescription>
 				</CardHeader>
-				<CardContent className="flex justify-center gap-3">
+				<CardContent className="flex justify-center">
 					<Button onClick={() => acceptMutation.mutate()} disabled={busy}>
 						{acceptMutation.isPending ? <Loader2 className="animate-spin" /> : "Accept"}
 					</Button>

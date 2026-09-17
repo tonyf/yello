@@ -3,7 +3,7 @@ import { useAuth } from "@better-auth-ui/react";
 import type { VariantProps } from "class-variance-authority";
 import { QrCode } from "lucide-react";
 import { useMemo } from "react";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -47,24 +47,27 @@ export function OpenEmailButton({ email, className, variant }: OpenEmailButtonPr
 	return (
 		<TooltipProvider>
 			<Tooltip>
-				<TooltipTrigger
-					type="button"
-					className={cn(buttonVariants({ variant }), "w-full", className)}
-					onClick={() => window.open(provider.loginUrl, "_blank", "noopener,noreferrer")}
-				>
-					{localization.auth.openEmailProvider.replace("{{provider}}", provider.companyProvider)}
-					<QrCode data-icon="inline-end" />
+				<TooltipTrigger asChild>
+					<Button
+						type="button"
+						variant={variant}
+						className={cn("w-full", className)}
+						onClick={() => window.open(provider.loginUrl, "_blank", "noopener,noreferrer")}
+					>
+						{localization.auth.openEmailProvider.replace("{{provider}}", provider.companyProvider)}
+						<QrCode data-icon="inline-end" />
+					</Button>
 				</TooltipTrigger>
-				<TooltipContent sideOffset={8} className="flex-col items-center gap-2 p-3">
+				<TooltipContent sideOffset={8}>
 					<svg
 						viewBox={`0 0 ${qrCode.size} ${qrCode.size}`}
 						aria-hidden="true"
 						focusable="false"
 						className="size-40"
 					>
-						<path fill="white" d={`M0 0h${qrCode.size}v${qrCode.size}H0z`} />
+						<path fill="var(--color-qr-bg)" d={`M0 0h${qrCode.size}v${qrCode.size}H0z`} />
 						{/* oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- shapeRendering is the standard SVG attribute and must retain its name. */}
-						<path fill="black" d={qrCode.path} shapeRendering="crispEdges" />
+						<path fill="var(--color-qr-fg)" d={qrCode.path} shapeRendering="crispEdges" />
 					</svg>
 					<p className="max-w-40 text-center leading-snug">{scanLabel}</p>
 				</TooltipContent>

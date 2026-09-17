@@ -1,14 +1,18 @@
 {
-  "title": "Reference",
+  "title": "Agent and developer reference",
+  "description": "Commands, integrations, and agent procedures",
+  "root": true,
   "pages": [
     "index",
+    "manual-setup",
+    "agent-skill",
+    "workflows",
     "cli",
-    "api",
+    "native-integrations",
+    "identity",
     "capabilities",
     "pii-categories",
-    "chat-protocol",
-    "native-integrations",
-    "agent-skill",
-    "plans"
+    "api",
+    "chat-protocol"
   ]
 }

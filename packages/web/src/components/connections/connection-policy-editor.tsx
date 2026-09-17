@@ -79,7 +79,7 @@ function PolicyModeFields({
 	onModesChange: (modes: Record<PiiCategory, PiiMode>) => void;
 }) {
 	return (
-		<FieldSet className="gap-3" disabled={disabled}>
+		<FieldSet disabled={disabled}>
 			<FieldLegend variant="label">Sensitive information</FieldLegend>
 			<FieldDescription>Yello enforces these controls when your agents send messages.</FieldDescription>
 			<div className="flex flex-col divide-y rounded-lg border">
@@ -188,7 +188,7 @@ export function ConnectionPolicyEditor({
 	onInstructionsChange: (instructions: string) => void;
 }) {
 	return (
-		<FieldGroup className="gap-6">
+		<FieldGroup>
 			<PolicyModeFields id={id} disabled={disabled} modes={modes} onModesChange={onModesChange} />
 			<InstructionsField
 				id={id}

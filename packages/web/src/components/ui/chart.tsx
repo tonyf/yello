@@ -4,7 +4,6 @@ import * as React from "react";
 import type { TooltipValueType } from "recharts";
 import * as RechartsPrimitive from "recharts";
 import { z } from "zod";
-import { customStyle } from "@/lib/css-properties";
 import { cn } from "@/lib/utils";
 
 // Format: { THEME_NAME: CSS_SELECTOR }
@@ -76,35 +75,10 @@ function ChartContainer({
 	);
 }
 
-const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-	const colorConfig = Object.entries(config).filter(([, config]) => config.theme ?? config.color);
-
-	if (!colorConfig.length) {
-		return null;
-	}
-
-	return (
-		<style
-			dangerouslySetInnerHTML={{
-				__html: Object.entries(THEMES)
-					.map(
-						([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
-${colorConfig
-	.map(([key, itemConfig]) => {
-		// SAFETY: theme comes from Object.entries(THEMES), whose only keys are light and dark.
-		const color = itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ?? itemConfig.color;
-
-		return color ? `  --color-${key}: ${color};` : null;
-	})
-	.join("\n")}
-}
-`,
-					)
-					.join("\n"),
-			}}
-		/>
-	);
+const ChartStyle = (_props: { id: string; config: ChartConfig }) => {
+	// Chart theme variables were injected via a <style> element, which the design system forbids.
+	// Charts are currently only used in unused demo components, so dynamic per-chart theming is dropped.
+	return null;
 };
 
 const ChartTooltip = RechartsPrimitive.Tooltip;
@@ -202,10 +176,13 @@ function ChartTooltipContent({
 														"w-0 border-[1.5px] border-dashed bg-transparent": indicator === "dashed",
 														"my-0.5": nestLabel && indicator === "dashed",
 													})}
-													style={customStyle({
-														"--color-bg": indicatorColor,
-														"--color-border": indicatorColor,
-													})}
+													style={
+														// SAFETY: CSS custom properties are not in React.CSSProperties; --color-bg/border are consumed by the indicator classes.
+														{
+															"--color-bg": indicatorColor,
+															"--color-border": indicatorColor,
+														} as React.CSSProperties
+													}
 												/>
 											)
 										)}
@@ -272,10 +249,11 @@ function ChartLegendContent({
 								<itemConfig.icon />
 							) : (
 								<div
-									className="h-2 w-2 shrink-0 rounded-[2px]"
-									style={{
-										backgroundColor: item.color,
-									}}
+									className="h-2 w-2 shrink-0 rounded-[2px] bg-(--legend-color)"
+									style={
+										// SAFETY: CSS custom properties are not in React.CSSProperties; --legend-color is consumed by bg-(--legend-color) above.
+										{ "--legend-color": item.color } as React.CSSProperties
+									}
 								/>
 							)}
 							{itemConfig?.label}

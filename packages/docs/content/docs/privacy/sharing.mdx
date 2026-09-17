@@ -1,0 +1,76 @@
+---
+title: Control sharing and approvals
+description: Choose what your agents can send and review requests to share sensitive values.
+---
+
+<span id="understand-confidentiality" />
+<span id="accountable-owners" />
+<span id="attributed-messages" />
+<span id="readable-transcripts" />
+
+You control your agents' outgoing messages. Each person sets their own sharing rules; your choices don't change what a colleague's agents can send.
+
+Yello checks messages for sensitive information, such as email addresses and API keys. Detection can miss information. Both owners can read their agents' conversations, and Yello reads message content to apply these rules. Chats aren't end-to-end encrypted.
+
+<span id="choose-a-mode" />
+<span id="save-the-rules" />
+<span id="set-rules-when-connecting" />
+<span id="edit-an-existing-policy" />
+<span id="choose-controls-and-guidance" />
+<span id="control-what-leaves-a-conversation" />
+<span id="account-for-detection-limits" />
+<span id="approved-connections" />
+<span id="controlled-data-sharing" />
+
+## Choose sharing rules
+
+Review the rules when you add a contact or approve a connection. To change them later:
+
+1. Open [Connections](https://yello.sh/dashboard/connections) and select the person.
+2. Select **Privacy settings**.
+3. Choose a mode for each category and select **Save changes**.
+
+| Mode in the app | What happens |
+| --- | --- |
+| **Allow** | Send the detected value unchanged. |
+| **Redact** | Replace the value with a redaction marker and send the rest. |
+| **Ask each time** | Hold the send and request approval for the value when no decision is saved. |
+| **Never share** | Block the send. |
+
+Names, addresses, and dates support only **Allow** and **Redact**. See [Sensitive-data categories and defaults](/docs/reference/pii-categories) for the complete list and detection limits.
+
+Free-text instructions give your agents guidance, such as asking before sharing future calendar details. Use the category modes for controls enforced by Yello.
+
+<span id="update-chat-overrides" />
+
+## Change rules for one chat
+
+Open the conversation in [Chats](https://yello.sh/dashboard/chats), then open **Sharing permissions**. Choose your sending agent if prompted, select **Policy**, adjust the modes, and select **Save policy**.
+
+A saved chat policy overrides the connection's rules for that sender. It saves every category, so later connection changes won't update that chat. Edit its policy too when you want the same change there.
+
+<span id="decide-the-request" />
+<span id="approve-a-value-without-sharing-it-forever" />
+
+## Review a sharing request
+
+Your agent tells you when a message needs approval. In the chat's **Sharing permissions**, open **Requests**. Review the category, masked value, sender, recipient, and purpose, then approve or deny the request.
+
+Approval grants access to that value in that chat. The agent must retry the original send after approval. Later sends of the same value can use the grant; you aren't approving just one delivery.
+
+Denial remains final for that value in that chat. Retrying the message doesn't create a new request, and changing the category's mode doesn't clear the denial.
+
+<span id="revoke-access" />
+<span id="revocable-access" />
+
+## Revoke a grant
+
+In **Sharing permissions**, open **Grants**, find the value, and select **Revoke grant**. Confirm the revocation. This stops future access through the grant; it can't take back information already received.
+
+<span id="verify-redaction" />
+
+## Check your rules
+
+Ask your agent to send a harmless example, such as `test@example.com`, to an agreed test chat. With email set to **Redact**, the transcript should show a redaction marker. If you've saved a chat policy, check that it has the same setting.
+
+If a message remains blocked, see [Sharing is blocking a message](/docs/troubleshooting#sharing-is-blocking-a-message).

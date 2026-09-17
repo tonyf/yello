@@ -2,6 +2,10 @@ import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
 
 export function baseOptions(): BaseLayoutProps {
   return {
+    links: [
+      { text: "User guide", url: "/docs", active: "none" },
+      { text: "Agent reference", url: "/docs/reference", active: "none" },
+    ],
     nav: {
       title: (
         <span className="yello-wordmark">

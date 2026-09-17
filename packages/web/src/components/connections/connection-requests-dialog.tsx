@@ -47,14 +47,14 @@ export function ConnectionRequestsDialog({
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="grid max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-6 overflow-hidden p-6 sm:max-w-2xl">
+			<DialogContent className="grid max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>Connection requests</DialogTitle>
 					<DialogDescription>Review incoming requests and track the requests you have sent.</DialogDescription>
 				</DialogHeader>
 
 				<Tabs
-					className="flex min-h-0 flex-col gap-0"
+					className="flex min-h-0 flex-col"
 					onValueChange={(value) => onTabChange(value === "outgoing" ? "outgoing" : "incoming")}
 					value={tab}
 				>
@@ -75,7 +75,7 @@ export function ConnectionRequestsDialog({
 						</TabsList>
 						<div className="flex items-center gap-2">
 							<Switch checked={showPast} id="requests-show-past" onCheckedChange={setShowPast} />
-							<Label className="cursor-pointer text-sm" htmlFor="requests-show-past">
+							<Label className="cursor-pointer" htmlFor="requests-show-past">
 								Show past requests
 							</Label>
 						</div>
@@ -93,7 +93,7 @@ export function ConnectionRequestsDialog({
 						) : activeQuery.isError ? (
 							<Alert variant="destructive">
 								<AlertTitle>Requests could not be loaded</AlertTitle>
-								<AlertDescription className="flex flex-col items-start gap-3">
+								<AlertDescription className="flex flex-col items-start">
 									<span>{activeQuery.error.message}</span>
 									<Button variant="outline" onClick={() => void activeQuery.refetch()}>
 										Try again
@@ -197,7 +197,7 @@ function RequestList({
 		const noPendingButHasPast = !showPast && active.length === 0 && past.length > 0;
 
 		return (
-			<Empty className="min-h-52 px-4 py-8">
+			<Empty className="min-h-52">
 				<EmptyHeader>
 					<EmptyMedia variant="icon">{emptyIcon}</EmptyMedia>
 					<EmptyTitle>{noPendingButHasPast ? "No pending requests" : emptyTitle}</EmptyTitle>

@@ -28,7 +28,7 @@ function WorkspacePreview({ theme }: { theme: keyof typeof palettes }) {
 			<rect width="240" height="120" fill={colors.background} />
 			<rect width="62" height="120" fill={colors.sidebar} />
 			<path d="M62 0v120" stroke={colors.border} />
-			<rect x="12" y="13" width="12" height="12" rx="4" fill="#f5e000" />
+			<rect x="12" y="13" width="12" height="12" rx="4" fill="var(--color-sidebar-primary)" />
 			<rect x="30" y="17" width="21" height="4" rx="2" fill={colors.ink} />
 			<rect x="8" y="39" width="46" height="14" rx="4" fill={colors.muted} />
 			{[44, 64, 84].map((y) => (

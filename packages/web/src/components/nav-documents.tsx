@@ -43,13 +43,13 @@ export function NavDocuments({
 						</SidebarMenuButton>
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
-								<SidebarMenuAction showOnHover className="rounded-sm data-[state=open]:bg-accent">
+								<SidebarMenuAction showOnHover>
 									<MoreHorizontalIcon />
 									<span className="sr-only">More</span>
 								</SidebarMenuAction>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent
-								className="w-24 rounded-lg"
+								className="w-24"
 								side={isMobile ? "bottom" : "right"}
 								align={isMobile ? "end" : "start"}
 							>
@@ -71,7 +71,7 @@ export function NavDocuments({
 					</SidebarMenuItem>
 				))}
 				<SidebarMenuItem>
-					<SidebarMenuButton className="text-sidebar-foreground/70">
+					<SidebarMenuButton>
 						<MoreHorizontalIcon className="text-sidebar-foreground/70" />
 						<span>More</span>
 					</SidebarMenuButton>

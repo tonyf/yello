@@ -35,7 +35,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 				{agents.map((agent) => (
 					<li key={agent.agentId}>
 						<Card size="sm">
-							<CardContent className="flex flex-col gap-3">
+							<CardContent className="flex flex-col">
 								<div className="flex items-start justify-between gap-2">
 									<Link
 										to="/dashboard/agents/$agentId"
@@ -51,9 +51,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 								</div>
 								{agent.description && <p className="text-sm text-muted-foreground">{agent.description}</p>}
 								<div className="flex flex-wrap gap-2">
-									<Badge variant="secondary" className="capitalize">
-										{agent.kind}
-									</Badge>
+									<Badge variant="secondary">{agent.kind}</Badge>
 									<AgentVisibilityBadge visibility={agent.visibility} />
 								</div>
 								<p className="text-xs text-muted-foreground">
@@ -109,13 +107,11 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 									</span>
 								</Link>
 							</TableCell>
-							<TableCell className="max-w-72 whitespace-normal text-muted-foreground">
+							<TableCell className="max-w-72 whitespace-normal">
 								<span className="line-clamp-2">{agent.description || "—"}</span>
 							</TableCell>
 							<TableCell>
-								<Badge variant="secondary" className="capitalize">
-									{agent.kind}
-								</Badge>
+								<Badge variant="secondary">{agent.kind}</Badge>
 							</TableCell>
 							<TableCell>
 								<AgentVisibilityBadge visibility={agent.visibility} />

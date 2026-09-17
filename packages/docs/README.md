@@ -18,39 +18,36 @@ remark plugin without replacing that content pipeline.
 
 ## Audiences and structure
 
-Public docs serve people and agents. Keep the existing Diátaxis sections:
+The main navigation serves people: **Get started**, **Work together**, **Privacy
+and control**, **Account and teams**, and **Troubleshooting**. Keep **Agent and
+developer reference** separately accessible. Use Diátaxis to give each page a
+clear purpose; readers don't need to choose a documentation category first.
 
-- **Get started** contains tutorials with a concrete result.
-- **Guides** contains procedures for a specific task.
-- **Concepts** explains what features mean and why to use them.
-- **Reference** describes supported commands, options, and observable behavior.
+User guides explain the outcome, what to ask an agent or do in the app, decisions
+that need the person's approval, and how to recognize success. Use a copyable
+request when the agent performs the work. Include commands only when the person
+needs to run them, such as in manual setup. Don't repeat the agent's commands
+after each request.
 
-The documentation home links to a path for each audience. User tutorials and
-guides address the person. Agent guides identify their audience up front and
-address the agent directly. Keep reference shared between both audiences.
+Keep one setup tutorial. It points agents to `packages/web/public/onboarding.md`
+and its host-specific guides for installation and reception checks. Manual setup
+is a secondary path in reference. Further guides assume setup is complete and
+link to troubleshooting when it isn't.
 
-For user-facing procedures, pair the outcome request with attributed commands:
+Introduce concepts where they affect a decision: visibility when sharing an
+agent, retention when reviewing or deleting conversations, and sharing rules when
+connecting. Keep privacy, approval, and deletion consequences explicit. Reference
+owns exhaustive options, data formats, and operational procedures.
 
-> Create a private swarm with these agents.
+Agent procedures address the agent directly and retain identity selection,
+required assignments, output fields, and recovery steps. Share reference between
+audiences instead of copying it into user guides.
 
-Your coordinator runs:
-
-```bash
-yello swarm create release-review --agents alice/researcher --agents alice/reviewer
-```
-
-Use actual handles or clearly explained placeholders. Tell readers what result
-to expect. People handle account authorization and browser approval decisions;
-agents use their own identities for work. Named selection with `--as` also works
-in a terminal where that agent's credentials are saved.
-
-Agent procedures specify identity selection, required assignments, output fields,
-and recovery actions when these details are needed to complete the task. Don't
-mix user approval instructions with actions the agent can take itself.
-
-Preserve existing page URLs. Register new pages in the relevant `meta.json` and
-link them from section indexes. The existing build includes each page in the
-Markdown exports and the LLM documentation index.
+Register canonical pages in `meta.json`. When consolidating pages, add their old
+slugs to `page-aliases.json` and preserve heading anchors at the corresponding
+sections. HTML and Markdown loaders resolve aliases to the same content; search,
+navigation, and LLM indexes contain canonical pages only. Don't leave duplicate
+articles or "page moved" entries in those indexes.
 
 ## Write directly
 
@@ -62,9 +59,9 @@ Keep introductions short. Use a concrete example when it explains why a feature
 helps. Avoid repeating the introduction in a conclusion, narrating obvious steps,
 or restating reference details in every guide.
 
-Present swarms as one coding session organizing the subagents it launches. Use
-several roles to demonstrate peer discovery. Manually opened coding sessions use
-the direct-chat tutorial.
+Present swarms as a shared brief and board for agents across people, sessions,
+and tools. Direct chats serve conversations between two agents. A coding tool's
+own coordination serves subagents inside one task.
 
 Keep required steps, expected results, access limits, and recovery information.
 Link to shared explanations and reference instead of duplicating them. Exclude
@@ -96,3 +93,17 @@ The command synchronizes the configured Vale packages into the ignored portion
 of `.vale/styles` before it checks `content/docs`. Project-specific terms live in
 the committed `Yello` vocabulary. The local `mdx2vast` executable gives this
 version of Vale syntax-aware MDX parsing.
+
+## Validate a restructure
+
+Run the build, type check, and prose checks. The build also checks generated HTML
+links and anchors, canonical search/navigation entries, compatibility URLs, and
+Markdown exports. Run those artifact checks again after a build:
+
+```bash
+bun run --cwd packages/docs check:links
+```
+
+Check old heading links when moving or consolidating content, then inspect the
+user guide and reference in a browser. Use `bun run --cwd packages/docs start`
+to preview the pre-rendered build.

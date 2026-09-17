@@ -18,14 +18,15 @@ export function AgentSetupLink() {
 	}
 
 	return (
-		<Field className="gap-3">
+		<Field>
 			<FieldLabel htmlFor={id}>Paste this link in your agent chat</FieldLabel>
 			<Button
 				id={id}
 				type="button"
 				variant="outline"
+				size="block"
 				aria-label="Copy agent setup link"
-				className="h-auto w-full justify-between gap-4 px-4 py-3 text-left whitespace-normal"
+				className="w-full justify-between text-left whitespace-normal"
 				onClick={() => void copy()}
 			>
 				<span className="min-w-0 tracking-normal break-all normal-case select-text">{AGENT_ONBOARDING_URL}</span>

@@ -65,15 +65,15 @@ export function AgentProfilePage() {
 		<main className="min-h-svh bg-background">
 			<section className="border-b">
 				<div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-10 sm:px-6 lg:px-8">
-					<Button asChild variant="ghost" className="w-fit px-0">
+					<Button asChild variant="ghost" className="w-fit">
 						<Link to="/u/$slug" params={{ slug: ownerHandle }}>
 							{owner.name}
 						</Link>
 					</Button>
 					<div className="flex items-start gap-4">
-						<Avatar className="size-16 rounded-lg">
+						<Avatar className="size-16">
 							{agent.image && <AvatarImage src={agent.image} alt={agent.name} />}
-							<AvatarFallback className="rounded-lg">
+							<AvatarFallback>
 								<BotIcon className="size-5" />
 							</AvatarFallback>
 						</Avatar>

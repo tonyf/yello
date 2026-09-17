@@ -5,7 +5,7 @@ import ReactCrop, { type Crop, centerCrop, convertToPixelCrop, makeAspectCrop } 
 import "react-image-crop/dist/ReactCrop.css";
 import { toast } from "sonner";
 import { UserAvatar } from "@/components/auth/user/user-avatar";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
 	Dialog,
 	DialogContent,
@@ -24,7 +24,6 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import { cropImageToAvatar } from "@/lib/avatar-crop";
-import { cn } from "@/lib/utils";
 
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 
@@ -132,19 +131,18 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
 				<Button
 					type="button"
 					variant="ghost"
-					className="h-auto w-auto rounded-full p-0"
+					className="h-auto w-auto"
 					disabled={isPending}
 					onClick={() => fileInputRef.current?.click()}
 				>
 					<UserAvatar className="size-12" isPending={isPending} />
 				</Button>
 				<DropdownMenu>
-					<DropdownMenuTrigger
-						className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}
-						disabled={!session || isPending}
-					>
-						{isPending && <Spinner />}
-						{localization.settings.changeAvatar}
+					<DropdownMenuTrigger asChild>
+						<Button variant="secondary" size="sm" disabled={!session || isPending}>
+							{isPending && <Spinner />}
+							{localization.settings.changeAvatar}
+						</Button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent className="min-w-fit">
 						<DropdownMenuItem onClick={() => fileInputRef.current?.click()}>

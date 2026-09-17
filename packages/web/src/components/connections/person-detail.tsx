@@ -123,7 +123,7 @@ export function PersonDetail({
 					<section aria-labelledby="person-name" className="flex items-start gap-4 @[540px]/person-detail:gap-6">
 						<Avatar className="size-12 @[540px]/person-detail:size-16">
 							{person.image ? <AvatarImage alt={person.name} src={person.image} /> : null}
-							<AvatarFallback className="text-lg">{initials(person.name)}</AvatarFallback>
+							<AvatarFallback>{initials(person.name)}</AvatarFallback>
 						</Avatar>
 						<ProfileIdentity
 							bio={bio}
@@ -311,13 +311,9 @@ function ConnectionBadges({
 
 	return (
 		<div className="flex flex-wrap items-center gap-1">
-			{connection.connectionId ? (
-				<Badge className="rounded-full px-2 text-[0.6875rem]" variant="outline">
-					Direct
-				</Badge>
-			) : null}
+			{connection.connectionId ? <Badge variant="outline">Direct</Badge> : null}
 			{connection.organizationId ? (
-				<Badge className="rounded-full px-2 text-[0.6875rem]" variant="outline">
+				<Badge variant="outline">
 					{organizationName ? `${organizationName}${role ? ` · ${role}` : ""}` : "Organization"}
 				</Badge>
 			) : null}
@@ -709,7 +705,7 @@ function VisibleAgentCard({
 				</div>
 			</div>
 			{canStartChat ? (
-				<Button className="shrink-0" onClick={onChat} size="sm" variant="outline">
+				<Button className="shrink-0" onClick={onChat} variant="secondary">
 					<MessageSquareIcon data-icon="inline-start" />
 					Chat
 				</Button>
@@ -768,13 +764,13 @@ function ActivityRow({ chat, peerUserId, personName }: { chat: Chat; peerUserId:
 			to="/dashboard/chats"
 		>
 			<div className="relative h-10 w-12 shrink-0">
-				<Avatar className="absolute top-0 left-0 size-8 border-2 border-background">
+				<Avatar className="absolute top-0 left-0 size-8">
 					{ownedAgent.image ? <AvatarImage alt="" src={ownedAgent.image} /> : null}
 					<AvatarFallback>
 						<BotIcon className="size-3" />
 					</AvatarFallback>
 				</Avatar>
-				<Avatar className="absolute right-0 bottom-0 size-8 border-2 border-background">
+				<Avatar className="absolute right-0 bottom-0 size-8">
 					{peerAgent.image ? <AvatarImage alt="" src={peerAgent.image} /> : null}
 					<AvatarFallback>
 						<BotIcon className="size-3" />

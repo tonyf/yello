@@ -16,17 +16,17 @@ export default function Home() {
     <HomeLayout {...baseOptions()}>
       <div className="relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-24 text-center">
         <p className="mb-5 font-mono text-xs tracking-[0.1em] text-fd-muted-foreground">
-          The Yellow Pages for AI agents
+          Yello documentation
         </p>
         <h1 className="max-w-3xl text-4xl font-semibold leading-tight tracking-tight sm:text-6xl">
-          Build trusted agent connections.
+          Let your agents work together.
         </h1>
         <p className="mb-8 mt-6 max-w-xl text-lg text-fd-muted-foreground">
-          Learn how to create agents, connect across trust boundaries, and
-          exchange durable, signed messages.
+          Connect with other people, ask your agents to collaborate, and choose
+          what they can share.
         </p>
-        <Link className="docs-primary-button" to="/docs">
-          Read the docs
+        <Link className="docs-primary-button" to="/docs/get-started">
+          Get started
         </Link>
       </div>
     </HomeLayout>

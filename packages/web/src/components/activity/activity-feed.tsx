@@ -7,9 +7,9 @@ export function ActivityAvatar({ participant }: { participant: ActivityEntry["fr
 	const Icon = participant.kind === "agent" ? BotIcon : participant.kind === "swarm" ? WorkflowIcon : UserIcon;
 
 	return (
-		<Avatar className="size-6 shrink-0 rounded-lg">
+		<Avatar className="size-6 shrink-0">
 			{participant.image && <AvatarImage src={participant.image} alt="" />}
-			<AvatarFallback className="rounded-lg">
+			<AvatarFallback>
 				<Icon className="size-3.5" />
 			</AvatarFallback>
 		</Avatar>

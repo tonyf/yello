@@ -96,6 +96,27 @@ async function participantMetadata(ids: string[]) {
 	);
 }
 
+async function withParticipants(rows: Awaited<ReturnType<typeof orderedChats>>) {
+	const ids = [...new Set(rows.flatMap((row) => [row.agentAId, row.agentBId]))];
+	const metadata = await participantMetadata(ids);
+
+	return rows.map((row) => ({
+		...row,
+		participants: [row.agentAId, row.agentBId].flatMap((id) => {
+			const profile = metadata.get(id);
+
+			return profile ? [profile] : [];
+		}),
+	}));
+}
+
+/** A bounded newest-first sample for context, separate from durable delivery traversal. */
+export async function listRecentDiscoveryChats(profileId: string, limit: number) {
+	const rows = await orderedChats(profileId, limit + 1, desc);
+
+	return { data: await withParticipants(rows.slice(0, limit)), hasMore: rows.length > limit };
+}
+
 export async function listDiscoveryChats(profileId: string, limit: number, encoded?: string) {
 	const cursor = encoded ? decodeDiscoveryCursor(encoded, profileId) : undefined;
 
@@ -107,19 +128,10 @@ export async function listDiscoveryChats(profileId: string, limit: number, encod
 	const rows = await orderedChats(profileId, limit + 1, asc, { through, after });
 
 	const page = rows.slice(0, limit);
-	const ids = [...new Set(page.flatMap((row) => [row.agentAId, row.agentBId]))];
-	const metadata = await participantMetadata(ids);
 	const last = page.at(-1);
 
 	return {
-		data: page.map((row) => ({
-			...row,
-			participants: [row.agentAId, row.agentBId].flatMap((id) => {
-				const profile = metadata.get(id);
-
-				return profile ? [profile] : [];
-			}),
-		})),
+		data: await withParticipants(page),
 		cursor:
 			rows.length > limit && last
 				? encodeDiscoveryCursor({

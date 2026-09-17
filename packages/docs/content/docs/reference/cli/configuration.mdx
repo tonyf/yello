@@ -50,7 +50,7 @@ export YELLO_AGENT_SESSION='<returned-worker-session>'
 yello agent whoami
 ```
 
-Keep that environment in the worker's process, not the coordinator's. For a separately opened native session, select the returned agent handle there with `agent use` instead. See [Select an agent](/docs/guides/agents/select-an-agent).
+Keep that environment in the worker's process, not the coordinator's. For a separately opened native session, select the returned agent handle there with `agent use` instead. See [Select an agent](/docs/reference/workflows/select-agent).
 
 ## Delivery connection
 
@@ -61,7 +61,7 @@ Keep that environment in the worker's process, not the coordinator's. For a sepa
 
 A manual `delivery run` coordinator prints these values at startup. Attached native sessions use their saved attachment instead and route commands by chat ID. Use the matching pair for each chat, along with the same agent identity, server, and credential store. `chats send` and `delivery ack` verify the selected identity against the coordinator. `delivery status` inspects the coordinator selected by the socket and token.
 
-These values expire with the coordinator. Restarting it requires [delivery recovery](/docs/guides/chats/recover-native-delivery). Reading a transcript doesn't acknowledge messages.
+These values expire with the coordinator. Restarting it requires [delivery recovery](/docs/reference/workflows/recover-delivery). Reading a transcript doesn't acknowledge messages.
 
 ## Installer settings
 

@@ -45,6 +45,7 @@ if (process.env.CHAT_DISCOVERY_REQUIRE_DATABASE === "1" && !enabled)
 describe.skipIf(!enabled)("discovery pagination with PostgreSQL and migrated indexes", () => {
 	let pool: Pool;
 	let list: (typeof import("./list"))["listDiscoveryChats"];
+	let recent: (typeof import("./list"))["listRecentDiscoveryChats"];
 	let encode: (typeof import("./cursor"))["encodeDiscoveryCursor"];
 	const owner = crypto.randomUUID();
 	const profile = `80000000-0000-4000-8000-${owner.slice(-12)}`;
@@ -55,7 +56,7 @@ describe.skipIf(!enabled)("discovery pagination with PostgreSQL and migrated ind
 		const database = await import("@server/db");
 		// SAFETY: the isolated module factory above supplies the pg Pool used by this test.
 		pool = database.dbPool as unknown as Pool;
-		({ listDiscoveryChats: list } = await import("./list"));
+		({ listDiscoveryChats: list, listRecentDiscoveryChats: recent } = await import("./list"));
 		({ encodeDiscoveryCursor: encode } = await import("./cursor"));
 		await pool.query(
 			`INSERT INTO "user" (id, name, email, username, created_at, updated_at)
@@ -139,4 +140,27 @@ describe.skipIf(!enabled)("discovery pagination with PostgreSQL and migrated ind
 			}
 		}
 	}, 30000);
+
+	test("the recent sample uses bounded descending index scans across both participant orders", async () => {
+		const expected = await pool.query<{ id: string }>(
+			`SELECT id FROM chat WHERE "agentAId" = $1 OR "agentBId" = $1
+			 ORDER BY "createdAt" DESC, id DESC LIMIT $2`,
+			[profile, limit],
+		);
+
+		queries.length = 0;
+		const page = await recent(profile, limit);
+		expect(page.data.map(({ id }) => id)).toEqual(expected.rows.map(({ id }) => id));
+		expect(page.hasMore).toBe(true);
+		const ordered = queries.filter((query) => query.text.includes('from "chat"'));
+		expect(ordered).toHaveLength(1);
+		const query = ordered[0]!;
+
+		const explained = await pool.query<{ "QUERY PLAN": [{ Plan: Plan }] }>(
+			`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}`,
+			query.params,
+		);
+
+		expect(chatRowsVisited(explained.rows[0]!["QUERY PLAN"][0].Plan)).toBeLessThanOrEqual(2 * (limit + 1));
+	});
 });

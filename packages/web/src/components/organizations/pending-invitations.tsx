@@ -171,7 +171,7 @@ export function PendingInvitations({
 												const meta = ROLE_META[role];
 
 												return (
-													<Badge key={role} variant={meta.variant} className="gap-1 capitalize">
+													<Badge key={role} variant={meta.variant}>
 														{meta.icon}
 														{meta.label}
 													</Badge>
@@ -179,7 +179,7 @@ export function PendingInvitations({
 											})}
 										</div>
 									</TableCell>
-									<TableCell className="hidden text-muted-foreground sm:table-cell">
+									<TableCell className="hidden sm:table-cell">
 										Expires {new Date(inv.expiresAt).toLocaleDateString(undefined, dateFormat)}
 									</TableCell>
 									<TableCell>

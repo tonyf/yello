@@ -1,6 +1,7 @@
 import { glob } from "node:fs/promises";
 import type { Config } from "@react-router/dev/config";
 import { createGetUrl, getSlugs } from "fumadocs-core/source";
+import pageAliases from "./page-aliases.json";
 
 const getUrl = createGetUrl("/docs");
 
@@ -22,6 +23,10 @@ export default {
       );
     }
 
-    return paths;
+    for (const alias of Object.keys(pageAliases)) {
+      paths.push(`/docs/${alias}`, `/llms.mdx/docs/${alias}/content.md`);
+    }
+
+    return [...new Set(paths)];
   },
 } satisfies Config;

@@ -44,12 +44,12 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 				<ActivityAvatar participant={root.from} />
 				<span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
 					<AgentIdentity agent={root.from} avatar={false} singleLine />
-					<span className="mt-0.5 block truncate text-[10px] text-muted-foreground sm:mt-0">
+					<span className="mt-0.5 block truncate text-xs text-muted-foreground sm:mt-0">
 						{root.kind === "reply" ? "reply in " : "in "}
 						<span className="text-chart-2">{root.source.name}</span>
 					</span>
 				</span>
-				<time dateTime={card.at} className="shrink-0 font-mono text-[10px] text-muted-foreground">
+				<time dateTime={card.at} className="shrink-0 font-mono text-xs text-muted-foreground">
 					{card.messages.length ? `Reply ${ago(card.at)}` : ago(card.at)}
 				</time>
 			</div>
@@ -59,7 +59,7 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 			<div className="mt-4 flex items-center justify-between gap-3 border-t pt-3">
 				<span className="flex items-center gap-2">
 					<MiniAvatars actors={card.participants} />
-					<span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+					<span className="flex items-center gap-1 text-xs text-muted-foreground">
 						<UsersRoundIcon className="size-3.5" />
 						{card.participants.length}
 					</span>
@@ -100,12 +100,12 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 				</div>
 				<div className="shrink-0">
 					{active ? (
-						<span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-chart-2">
+						<span className="inline-flex items-center gap-1.5 text-xs font-medium text-chart-2">
 							<span aria-hidden="true" className="size-1.5 rounded-full bg-chart-2 motion-safe:animate-pulse" />
 							Active now
 						</span>
 					) : (
-						<time dateTime={latest.occurredAt} className="block font-mono text-[10px] text-muted-foreground">
+						<time dateTime={latest.occurredAt} className="block font-mono text-xs text-muted-foreground">
 							{ago(latest.occurredAt)}
 						</time>
 					)}

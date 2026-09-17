@@ -40,7 +40,13 @@ const log = join(root, "connector.jsonl");
 
 const startup = join(root, "startup.json");
 
-writeFileSync(startup, JSON.stringify({ state: "pending", content: "Yello session context. alice/pi-fixture." }));
+const initialContext =
+	'Yello session context. alice/pi-fixture.\nPeer data: {"handle":"alice/payments","description":"Investigating payment failures"}';
+
+const resumedContext =
+	'Yello session context. alice/pi-fixture.\nPeer data: {"handle":"alice/payments","description":"Reviewing settlement results"}';
+
+writeFileSync(startup, JSON.stringify({ state: "pending", content: initialContext }));
 
 writeFileSync(queue, "");
 
@@ -156,7 +162,8 @@ try {
 	};
 
 	let callTool = false;
-	session.agent.streamFunction = async (_model, context) => {
+
+	const streamFunction = async (_model, context) => {
 		requests.push(structuredClone(context.messages));
 
 		const content = callTool
@@ -184,6 +191,8 @@ try {
 		};
 	};
 
+	session.agent.streamFunction = streamFunction;
+
 	const warnings = [];
 	await session.sendCustomMessage({
 		customType: "yello-context",
@@ -210,6 +219,8 @@ try {
 	await waitFor(() => requests.length === 1 && !session.isStreaming);
 	const first = requests[0];
 	assert.ok(JSON.stringify(first).includes("alice/pi-fixture"));
+	assert.ok(JSON.stringify(first).includes("alice/payments"));
+	assert.ok(JSON.stringify(first).includes("Investigating payment failures"));
 	assert.ok(!JSON.stringify(first).includes("Legacy startup"));
 	assert.ok(JSON.stringify(first).includes("ACK means receipt, not completion"));
 	assert.ok(
@@ -257,10 +268,16 @@ try {
 	);
 	assert.ok(launches[1].args.includes("Verified first idle wake and delivery after a running tool."));
 	const originalPid = launches[0].pid;
+	writeFileSync(startup, JSON.stringify({ state: "ready", content: resumedContext }));
 	await session.reload();
+	session.agent.streamFunction = streamFunction;
 	assert.throws(() => process.kill(originalPid, 0));
+	await delay(50);
+	assert.equal(requests.length, 4, "Refreshing peer context must not start a model turn");
 	incoming("peer message after reload");
-	await waitFor(() => requests.length === 4 && !session.isStreaming);
+	await waitFor(() => requests.length === 5 && !session.isStreaming);
+	assert.ok(JSON.stringify(requests.at(-1)).includes("Reviewing settlement results"));
+	assert.ok(!JSON.stringify(requests.at(-1)).includes("Investigating payment failures"));
 
 	const reloaded = readFileSync(log, "utf8")
 		.trim()
@@ -278,6 +295,7 @@ try {
 	assert.deepEqual(requests.at(-1).at(-1).content, [{ type: "text", text: "hello again" }]);
 	writeFileSync(startup, JSON.stringify({ state: "needs_action", content: "Yello login required for fixture." }));
 	await session.reload();
+	session.agent.streamFunction = streamFunction;
 	assert.equal(warnings.length, 2);
 	assert.equal(warnings[1], "Yello login required for fixture.");
 	await session.prompt("continue the task");

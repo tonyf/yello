@@ -143,7 +143,7 @@ function RedactionChip({ segment }: { segment: RedactionTokenSegment }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/20 bg-current/10 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap">
+				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/20 bg-current/10 px-1.5 align-middle text-xs leading-relaxed font-medium whitespace-nowrap">
 					<EyeOffIcon aria-hidden="true" className="size-3 opacity-70" />
 					{segment.label}
 					{segment.index !== null && <span className="opacity-60">{segment.index}</span>}
@@ -162,7 +162,7 @@ function SharedInfoChip() {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap opacity-70">
+				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-xs leading-relaxed font-medium whitespace-nowrap opacity-70">
 					<ShieldCheckIcon aria-hidden="true" className="size-3 opacity-70" />
 					Shared info
 				</span>
@@ -194,7 +194,7 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.85em] leading-relaxed font-normal whitespace-nowrap">
+					<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-xs leading-relaxed font-normal whitespace-nowrap">
 						<ShieldCheckIcon aria-hidden="true" className="size-3 opacity-60" />
 						{reveal.value}
 					</span>
@@ -211,7 +211,7 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap opacity-70">
+				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-xs leading-relaxed font-medium whitespace-nowrap opacity-70">
 					<EyeOffIcon aria-hidden="true" className="size-3 opacity-70" />
 					{label}
 				</span>

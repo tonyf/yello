@@ -58,12 +58,12 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 	}
 
 	return (
-		<Tabs value={currentView} className={cn("w-full gap-4 md:gap-5", className)}>
+		<Tabs value={currentView} className={cn("w-full", className)}>
 			<div className={cn("scrollbar-subtle w-full overflow-x-auto overscroll-x-contain", hideNav && "hidden")}>
 				<TabsList className="min-w-max" aria-label={localization.settings.settings}>
 					<TabsTrigger
 						value="account"
-						className="gap-1"
+
 						onClick={() =>
 							navigate({
 								to: `${basePaths.settings}/${viewPaths.settings.account}`,
@@ -77,7 +77,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 					<TabsTrigger
 						value="security"
-						className="gap-1"
+
 						onClick={() =>
 							navigate({
 								to: `${basePaths.settings}/${viewPaths.settings.security}`,
@@ -91,7 +91,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 					<TabsTrigger
 						value="organizations"
-						className="gap-1"
+
 						onClick={() =>
 							navigate({
 								to: `${basePaths.settings}/organizations`,
@@ -108,7 +108,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 								<TabsTrigger
 									key={`${plugin.id}-${settingsTab.view}`}
 									value={settingsTab.view}
-									className="gap-1"
+
 									onClick={() =>
 										navigate({
 											to: `${basePaths.settings}/${plugin.viewPaths?.settings?.[settingsTab.view]}`,

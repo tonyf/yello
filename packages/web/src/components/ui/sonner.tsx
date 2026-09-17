@@ -2,7 +2,6 @@ import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon
 import { useTheme } from "next-themes";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 import { z } from "zod";
-import { customStyle } from "@/lib/css-properties";
 
 const Toaster = ({ ...props }: ToasterProps) => {
 	const { theme = "system" } = useTheme();
@@ -10,7 +9,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
 	return (
 		<Sonner
 			theme={z.enum(["dark", "light", "system"]).catch("system").parse(theme)}
-			className="toaster group"
+			className="group"
 			icons={{
 				success: <CircleCheckIcon className="size-4" />,
 				info: <InfoIcon className="size-4" />,
@@ -18,12 +17,15 @@ const Toaster = ({ ...props }: ToasterProps) => {
 				error: <OctagonXIcon className="size-4" />,
 				loading: <Loader2Icon className="size-4 animate-spin" />,
 			}}
-			style={customStyle({
-				"--normal-bg": "var(--popover)",
-				"--normal-text": "var(--popover-foreground)",
-				"--normal-border": "var(--border)",
-				"--border-radius": "var(--radius)",
-			})}
+			style={
+				// SAFETY: CSS custom properties are not in React.CSSProperties; --normal-* and --border-radius are consumed by Sonner internally.
+				{
+					"--normal-bg": "var(--popover)",
+					"--normal-text": "var(--popover-foreground)",
+					"--normal-border": "var(--border)",
+					"--border-radius": "var(--radius)",
+				} as React.CSSProperties
+			}
 			toastOptions={{
 				classNames: {
 					toast: "cn-toast",

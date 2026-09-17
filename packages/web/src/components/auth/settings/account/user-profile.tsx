@@ -85,7 +85,7 @@ export function UserProfile({ className }: UserProfileProps) {
 
 			<form onSubmit={handleSubmit}>
 				<Card className={cn(className)}>
-					<CardContent className="flex flex-col gap-4">
+					<CardContent className="flex flex-col">
 						<ChangeAvatar />
 
 						<Field data-invalid={!!fieldErrors.name}>

@@ -29,11 +29,13 @@ import { useChatActivity } from "@/lib/chat-activity";
 import { usePresenceSnapshots } from "@/lib/presence";
 import { useChats, useDeleteChat } from "@/lib/queries";
 
-type ChatSearch = { chat?: string };
+type ChatSearch = { chat?: string; settings?: "outbound-rules"; sender?: string };
 
 export const Route = createFileRoute("/dashboard/chats")({
 	validateSearch: (search): ChatSearch => ({
 		chat: z.string().optional().catch(undefined).parse(search.chat),
+		settings: z.literal("outbound-rules").optional().catch(undefined).parse(search.settings),
+		sender: z.uuid().optional().catch(undefined).parse(search.sender),
 	}),
 	component: ChatsPage,
 });
@@ -42,7 +44,7 @@ const EMPTY_CHATS: Chat[] = [];
 
 function ChatsPage() {
 	const navigate = useNavigate({ from: "/dashboard/chats" });
-	const { chat: requestedChatId } = Route.useSearch();
+	const { chat: requestedChatId, settings, sender } = Route.useSearch();
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
 	const isMobile = useIsMobile();
@@ -121,6 +123,8 @@ function ChatsPage() {
 
 	const thread = (
 		<ChatSelection
+			initialRulesOpen={settings === "outbound-rules"}
+			initialSenderAgentId={sender}
 			selectedChat={selectedChat}
 			directory={directory}
 			selectChat={selectChat}
@@ -154,6 +158,8 @@ function ChatsPage() {
 }
 
 function ChatSelection({
+	initialRulesOpen,
+	initialSenderAgentId,
 	selectedChat,
 	directory,
 	selectChat,
@@ -162,6 +168,8 @@ function ChatSelection({
 	viewerId,
 }: {
 	selectedChat: Chat | null;
+	initialRulesOpen: boolean;
+	initialSenderAgentId?: string;
 	directory: ReturnType<typeof useChatParticipantDirectory>;
 	selectChat: (id: string | null) => void;
 	setChatToDelete: (chat: Chat | null) => void;
@@ -170,9 +178,11 @@ function ChatSelection({
 }) {
 	return selectedChat ? (
 		<ChatThreadPanel
+			initialRulesOpen={initialRulesOpen}
+			initialSenderAgentId={initialSenderAgentId}
 			chat={selectedChat}
 			directory={directory}
-			key={selectedChat.id}
+			key={`${selectedChat.id}:${initialRulesOpen}:${initialSenderAgentId ?? ""}`}
 			onBack={() => selectChat(null)}
 			onDelete={() => setChatToDelete(selectedChat)}
 			presence={presence}

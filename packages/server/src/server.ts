@@ -2,6 +2,7 @@ import "dotenv/config";
 import { close as closeSentry } from "@sentry/bun";
 import { app } from "@server/app";
 import { dbPool } from "@server/db";
+import { startRuleRetention } from "@server/features/communication-rules/maintenance";
 import { validateEnv } from "@server/infra/env";
 import { configureStreamingRequestTimeout } from "@server/infra/http-server";
 import { logger } from "@server/infra/logger";
@@ -23,12 +24,14 @@ if (import.meta.main) {
 	});
 
 	logger.info(`server listening on :${server.port}`);
+	const stopRuleRetention = startRuleRetention();
 
 	let shuttingDown = false;
 
 	const shutdown = async (signal: string) => {
 		if (shuttingDown) return;
 		shuttingDown = true;
+		stopRuleRetention();
 		logger.info(`received ${signal}, draining`);
 
 		const hardStop = setTimeout(() => {

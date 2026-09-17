@@ -47,6 +47,8 @@ export function ChatThreadPanel({
 	viewerId,
 	onBack,
 	onDelete,
+	initialRulesOpen = false,
+	initialSenderAgentId,
 }: {
 	chat: Chat;
 	directory: ChatParticipantDirectory;
@@ -54,11 +56,22 @@ export function ChatThreadPanel({
 	viewerId: string;
 	onBack: () => void;
 	onDelete: () => void;
+	initialRulesOpen?: boolean;
+	initialSenderAgentId?: string;
 }) {
 	const participantA = chatParticipant(directory, chat.agentAId);
 	const participantB = chatParticipant(directory, chat.agentBId);
 	const { events, latestCursor, status, error, hasEarlier, isLoadingEarlier, loadEarlier } = useChatMessages(chat.id);
-	const permissions = useChatPermissionsController({ chat, currentUserId: viewerId });
+	const [rulesSender, setRulesSender] = useState<string | null>(initialSenderAgentId ?? null);
+
+	const permissions = useChatPermissionsController({
+		chat,
+		currentUserId: viewerId,
+		initialRulesOpen,
+		selectedSenderAgentId: rulesSender,
+		onSenderAgentIdChange: setRulesSender,
+	});
+
 	usePermissionEvents(chat.id, permissions.sharingEventsEnabled);
 	// Snapshot once per mount: messages arriving while the thread is open stay above the divider.
 	const [lastSeenAtOpen] = useState(() => getChatLastSeen(viewerId, chat.id));

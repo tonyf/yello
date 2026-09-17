@@ -232,3 +232,62 @@ test("public visibility with an organization signs both publication and sharing 
 
 	expect(await api.changeVisibility(sharing)).toMatchObject(sharing);
 });
+
+test("outbound rule errors preserve all failed rules and retry metadata", async () => {
+	const chatId = crypto.randomUUID(),
+		senderAgentId = crypto.randomUUID();
+
+	const body = {
+		error: "outbound_rule_rejected",
+		message: "Message not sent",
+		chatId,
+		senderAgentId,
+		operationId: crypto.randomUUID(),
+		evaluationId: crypto.randomUUID(),
+		policyRevision: 7,
+		mutation: "none",
+		retryable: false,
+		nextAction: "revise_message_or_contact_owner",
+		failedRules: ["Pricing", "Scope"].map((title) => ({
+			id: crypto.randomUUID(),
+			title,
+			instruction: "Owner requirement",
+			outcome: "violates",
+			reasonCode: "rule_violated",
+			confidence: 1,
+			probabilities: { complies: 0, violates: 1, insufficient_context: 0 },
+		})),
+	};
+
+	// SAFETY: This transport test calls only signJwt on the auth client.
+	const auth = {
+		signJwt: async () => ({ token: "fixture", expiresAt: Date.now() + 60_000 }),
+	} as unknown as AgentAuthClient;
+
+	const fetchFn: typeof globalThis.fetch = Object.assign(
+		async (input: RequestInfo | URL) => {
+			expect(String(input)).toContain(`/outbound-rules/${senderAgentId}`);
+
+			return Response.json(body, { status: 403, headers: { "Retry-After": "60", "x-request-id": "request" } });
+		},
+		{ preconnect() {} },
+	);
+
+	const api = new YelloApi("https://example.test", auth, "runtime", fetchFn);
+
+	try {
+		await api.outboundRules(chatId, senderAgentId);
+		throw new Error("Expected rejection");
+	} catch (error) {
+		expect(error).toBeInstanceOf(CliError);
+		expect(error).toMatchObject({
+			code: body.error,
+			status: 403,
+			details: body,
+			retryAfterSeconds: 60,
+			requestId: "request",
+		});
+		expect(String(error)).toContain("Pricing");
+		expect(String(error)).toContain("Scope");
+	}
+});

@@ -124,6 +124,8 @@ const REQUESTS: ChatPermissionRequest[] = [
 function makeController(overrides: Partial<ChatPermissionsController> = {}): ChatPermissionsController {
 	return {
 		chat: CHAT,
+		currentUserId: "sender-owner",
+		initialRulesOpen: false,
 		available: true,
 		candidates: [SENDER_ID],
 		candidateNames: new Map([

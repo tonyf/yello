@@ -28,6 +28,6 @@ interleave Parse/Bind, close an incomplete exchange and transaction, and inject
 an internal execution failure. Keep application SQL clients at `prepare: false`,
 as in `packages/server/src/db/index.ts`: this patch does not turn PGlite into
 independent PostgreSQL sessions or isolate persistent session state such as
-named prepared statements and session settings. Hosted PostgreSQL CI remains a
-separate parity check. Remove the patch only after a released upstream adapter
+named prepared statements and session settings. Hosted PostgreSQL integration tests remain a
+separate check of production SQL behavior. Remove the patch only after a released upstream adapter
 passes these regressions and the complete E2E suite.

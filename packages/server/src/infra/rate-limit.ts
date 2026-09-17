@@ -28,31 +28,13 @@ const memoryBuckets = new Map<string, Bucket>();
 const MEMORY_BUCKET_SWEEP_THRESHOLD = 10_000;
 
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
-	const envName = `RATE_LIMIT_${options.name.replace(/-/g, "_").toUpperCase()}`;
-
 	return async (c, next) => {
-		if (process.env.NODE_ENV === "test" && process.env.RATE_LIMIT_FORCE !== "1") {
-			return next();
-		}
-
-		const limit = resolveLimit(envName, options.limit);
-
-		if (limit <= 0) return next();
-
 		const principal = options.keyFn ? options.keyFn(c) : defaultPrincipal(c);
 
 		if (!principal) return next();
+		const retryAfterSeconds = await consumeRateLimit(options.name, principal, options.limit, options.windowSeconds);
 
-		const nowMs = Date.now();
-		const windowMs = options.windowSeconds * 1000;
-		const windowIndex = Math.floor(nowMs / windowMs);
-		const key = `ratelimit:${options.name}:${principal}:${windowIndex}`;
-		const resetAtMs = (windowIndex + 1) * windowMs;
-
-		const count = await incrementCount(key, options.windowSeconds, resetAtMs);
-
-		if (count > limit) {
-			const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+		if (retryAfterSeconds > 0) {
 			c.header("Retry-After", String(retryAfterSeconds));
 
 			return c.json({ error: "Rate limit exceeded. Retry later." }, 429);
@@ -60,6 +42,21 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 
 		return next();
 	};
+}
+
+/** Returns zero when admitted, otherwise the delay until the next window. */
+export async function consumeRateLimit(name: string, principal: string, defaultLimit: number, windowSeconds: number) {
+	if (process.env.NODE_ENV === "test" && process.env.RATE_LIMIT_FORCE !== "1") return 0;
+	const limit = resolveLimit(`RATE_LIMIT_${name.replace(/-/g, "_").toUpperCase()}`, defaultLimit);
+
+	if (limit <= 0) return 0;
+	const nowMs = Date.now();
+	const windowMs = windowSeconds * 1000;
+	const windowIndex = Math.floor(nowMs / windowMs);
+	const resetAtMs = (windowIndex + 1) * windowMs;
+	const count = await incrementCount(`ratelimit:${name}:${principal}:${windowIndex}`, windowSeconds, resetAtMs);
+
+	return count > limit ? Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000)) : 0;
 }
 
 function resolveLimit(envName: string, fallback: number) {

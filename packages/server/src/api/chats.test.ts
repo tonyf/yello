@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
 	inserted: vi.fn(),
 	redisPublish: vi.fn(),
 	redisEnabled: false,
+	prepare: vi.fn(),
+	persistReveals: vi.fn(),
 }));
 
 vi.mock("@server/infra/redis", () => ({
@@ -84,8 +86,13 @@ vi.mock("@server/features/data-sharing/enforcement", () => ({
 }));
 
 vi.mock("@server/features/data-sharing/grant-reveals", () => ({
-	persistGrantReveals: async () => {},
+	persistGrantReveals: mocks.persistReveals,
 	markGrantRevealsDelivered: mocks.markDelivered,
+}));
+
+vi.mock("@server/features/communication-rules/enforcement", async (original) => ({
+	...(await original<typeof import("@server/features/communication-rules/enforcement")>()),
+	prepareRuleCheckedMessage: mocks.prepare,
 }));
 
 vi.mock("@server/features/chat/chat-message", () => ({
@@ -95,6 +102,7 @@ vi.mock("@server/features/chat/chat-message", () => ({
 }));
 
 import { recoverConfirmedReveals } from "@server/features/chat/writer";
+import { OutboundSendRejected } from "@server/features/communication-rules/enforcement";
 import chatRoutes from "./chats";
 
 const app = new Hono().route("/", chatRoutes);
@@ -106,6 +114,11 @@ let ownerId = crypto.randomUUID(),
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.prepare.mockReset().mockImplementation(async (input: { content: string }) => ({
+		storedContent: input.content,
+		pendingReveals: [],
+		pendingRevealDeliveries: [],
+	}));
 	mocks.redisEnabled = false;
 	mocks.remove.mockReset();
 	mocks.create.mockReset();
@@ -168,6 +181,67 @@ it("requires fence authority and rejects the removed legacy send shape", async (
 	expect((await send({ content: "hello", clientMessageId: "old" })).status).toBe(400);
 	expect((await send({ ...body(), fencingToken: crypto.randomUUID() })).status).toBe(403);
 	expect(mocks.append).not.toHaveBeenCalled();
+});
+
+it.each(["outbound_rule_rejected", "outbound_rule_uncertain", "outbound_rule_validation_unavailable"] as const)(
+	"%s appends neither a message nor its receipt",
+	async (error) => {
+		const input = body();
+		mocks.prepare.mockRejectedValueOnce(
+			new OutboundSendRejected(
+				{
+					error,
+					message: "Message not sent.",
+					chatId,
+					senderAgentId: agentId,
+					operationId: input.operationId,
+					evaluationId: crypto.randomUUID(),
+					policyRevision: 1,
+					mutation: "none",
+					retryable: error.endsWith("unavailable"),
+					failedRules: [],
+					nextAction: "contact_owner",
+				},
+				60,
+			),
+		);
+
+		const response = await send({
+			...input,
+			receipt: {
+				peerStreamId: storage.directions[1].streamId,
+				peerGeneration: storage.directions[1].generation,
+				nextPosition: "0",
+				batchId: "rule-test-batch",
+			},
+		});
+
+		expect(response.status).toBe(
+			error === "outbound_rule_rejected" ? 403 : error === "outbound_rule_uncertain" ? 422 : 503,
+		);
+		expect(await response.json()).toMatchObject({ error, mutation: "none", operationId: input.operationId });
+		expect(mocks.append).not.toHaveBeenCalled();
+		expect(mocks.persistReveals).not.toHaveBeenCalled();
+		expect(mocks.markDelivered).not.toHaveBeenCalled();
+	},
+);
+
+it("receipt-only operations do not invoke rule validation", async () => {
+	const { message: _message, ...input } = body();
+
+	const response = await send({
+		...input,
+		receipt: {
+			peerStreamId: storage.directions[1].streamId,
+			peerGeneration: storage.directions[1].generation,
+			nextPosition: "0",
+			batchId: "rule-test-batch",
+		},
+	});
+
+	expect(response.status).toBe(201);
+	expect(mocks.prepare).not.toHaveBeenCalled();
+	expect(mocks.append).toHaveBeenCalledTimes(1);
 });
 
 it("appends message and explicit receipt in one S2 batch without a PostgreSQL journal", async () => {

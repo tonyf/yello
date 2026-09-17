@@ -18,6 +18,8 @@ export {
 
 export * from "./chat";
 
+export * from "./outbound-rules";
+
 export * from "./connection";
 
 export * from "./swarm";

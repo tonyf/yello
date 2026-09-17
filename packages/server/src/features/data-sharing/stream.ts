@@ -1,6 +1,6 @@
 import { addDataSharingListener, type DataSharingInvalidation } from "./events";
 
-/** At most two participants' three invalidation kinds, coalesced while the consumer writes. */
+/** At most two participants' invalidation kinds, coalesced while the consumer writes. */
 export async function* dataSharingEvents(chatId: string, participantIds: string[], signal: AbortSignal) {
 	if (signal.aborted) return;
 	const dirty = new Map<string, DataSharingInvalidation>();

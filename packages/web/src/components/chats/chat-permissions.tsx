@@ -34,6 +34,7 @@ import {
 	useSetChatPolicy,
 } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { OutboundRulesTab } from "./outbound-rules";
 
 /** Display names for PII categories. The single source of category naming across the chat UI. */
 const CATEGORY_LABELS: Record<PiiCategory, string> = {
@@ -86,15 +87,17 @@ export function useChatPermissionsController({
 	selectedSenderAgentId,
 	onSenderAgentIdChange,
 	requiredSenderAgentId = null,
+	initialRulesOpen = false,
 }: {
 	chat: Chat | undefined;
 	currentUserId: string | null;
 	selectedSenderAgentId?: string | null;
 	onSenderAgentIdChange?: (senderAgentId: string) => void;
 	requiredSenderAgentId?: string | null;
+	initialRulesOpen?: boolean;
 }) {
 	const { data: agents = [] } = useOwnedAgents(currentUserId ?? undefined);
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(initialRulesOpen);
 
 	const {
 		candidates,
@@ -131,6 +134,8 @@ export function useChatPermissionsController({
 
 	return {
 		chat,
+		currentUserId,
+		initialRulesOpen,
 		available: candidates.length > 0,
 		candidates,
 		candidateNames,
@@ -260,7 +265,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 				<DialogHeader>
 					<DialogTitle>Sharing permissions</DialogTitle>
 					<DialogDescription>
-						Control which sensitive values{" "}
+						Control what{" "}
 						<span className="font-medium text-foreground">
 							{senderAgentId ? participantName(chat, senderAgentId) : "this sender"}
 						</span>{" "}
@@ -332,7 +337,7 @@ function ChatPermissionsContent({
 	if (!controller.canView)
 		return (
 			<p className="py-6 text-center text-sm text-muted-foreground">
-				Only the account owner or an admin can review sharing permissions.
+				Choose an owned sender to review its sharing permissions.
 			</p>
 		);
 
@@ -387,8 +392,8 @@ function ChatPermissionTabs({
 	policy: NonNullable<ChatPermissionsController["policy"]>;
 }) {
 	return (
-		<Tabs defaultValue="requests">
-			<TabsList className="w-full">
+		<Tabs className="min-w-0" defaultValue={controller.initialRulesOpen ? "outbound-rules" : "requests"}>
+			<TabsList className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:grid-cols-4 sm:rounded-full">
 				<TabsTrigger className="flex-1 gap-1.5" value="requests">
 					Requests
 					{controller.pendingCount > 0 && (
@@ -408,6 +413,9 @@ function ChatPermissionTabs({
 						</Badge>
 					)}
 				</TabsTrigger>
+				<TabsTrigger className="flex-1" value="outbound-rules">
+					Outbound rules
+				</TabsTrigger>
 			</TabsList>
 
 			<TabsContent value="requests">
@@ -424,6 +432,18 @@ function ChatPermissionTabs({
 			</TabsContent>
 			<TabsContent value="grants">
 				<GrantsTab chatId={chat.id} canManage={isAdmin} grants={grants} />
+			</TabsContent>
+			<TabsContent value="outbound-rules">
+				{senderAgentId && controller.currentUserId && (
+					<OutboundRulesTab
+						key={`${chat.id}:${senderAgentId}:${controller.currentUserId}`}
+						chatId={chat.id}
+						senderAgentId={senderAgentId}
+						viewerId={controller.currentUserId}
+						senderName={participantName(chat, senderAgentId)}
+						recipientName={participantName(chat, senderAgentId === chat.agentAId ? chat.agentBId : chat.agentAId)}
+					/>
+				)}
 			</TabsContent>
 		</Tabs>
 	);

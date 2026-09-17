@@ -1,0 +1,218 @@
+import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
+import { chatOutboundEvaluation } from "@server/db/schema";
+import {
+	EmptySanitizedMessageError,
+	PermissionDeniedError,
+	PermissionRequiredError,
+	prepareOutboundMessage,
+} from "@server/features/data-sharing/enforcement";
+import { publishDataSharingInvalidation } from "@server/features/data-sharing/events";
+import { hashPiiValue } from "@server/features/data-sharing/pii";
+import { logger } from "@server/infra/logger";
+import { consumeRateLimit } from "@server/infra/rate-limit";
+import { type OutboundRuleError, RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
+import {
+	evaluateRules,
+	type EvaluatedRules,
+	RULE_DECISION_VERSION,
+	RuleInputTooLarge,
+	ruleModel,
+	RuleValidationUnavailable,
+} from "./provider";
+import { loadRuleSet, type StoredRuleSet } from "./store";
+
+type RuleSend = {
+	chatId: string;
+	fromAgentId: string;
+	toAgentId: string;
+	ownerId: string;
+	operationId: string;
+	content: string;
+	signal?: AbortSignal;
+};
+
+export class OutboundSendRejected extends Error {
+	readonly status;
+	constructor(
+		readonly body: OutboundRuleError,
+		readonly retryAfterSeconds?: number,
+	) {
+		super(body.message);
+		this.status = RULE_ERROR_STATUS[body.error];
+	}
+}
+
+export async function admitRuleEvaluation(ownerId: string, senderAgentId: string) {
+	const ownerDelay = await consumeRateLimit("outbound-rule-owner", ownerId, 120, 60);
+	const agentDelay = await consumeRateLimit("outbound-rule-agent", senderAgentId, 60, 60);
+
+	if (ownerDelay || agentDelay) throw new RuleValidationUnavailable("capacity");
+}
+
+export async function prepareRuleCheckedMessage(input: RuleSend) {
+	const evaluationId = crypto.randomUUID();
+	let snapshot: StoredRuleSet | null;
+
+	try {
+		snapshot = await loadRuleSet(input.chatId, input.fromAgentId);
+	} catch {
+		throw sendFailure(input, evaluationId, 0, new RuleValidationUnavailable("storage"));
+	}
+
+	if (!snapshot?.rules.some((rule) => rule.enabled)) return prepareOutboundMessage(input);
+
+	return prepareWithRules(input, snapshot, evaluationId);
+}
+
+async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evaluationId: string) {
+	const start = performance.now();
+	let content = input.content;
+	let evaluation: EvaluatedRules | undefined;
+
+	try {
+		const prepared = await prepareOutboundMessage({ ...input, includeEvaluationContent: true });
+
+		if (prepared.evaluationContent === undefined) throw new RuleValidationUnavailable("changed_content");
+		content = prepared.evaluationContent;
+		await admitRuleEvaluation(input.ownerId, input.fromAgentId);
+		evaluation = await evaluateRules(content, snapshot.rules, input.signal);
+
+		if (evaluation.outcome !== "allowed") {
+			await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
+			throw decisionRejection(input, snapshot.revision, evaluationId, evaluation);
+		}
+
+		// The model wait must not authorize content that current sharing settings would change.
+		const current = await prepareOutboundMessage({ ...input, preview: true, includeEvaluationContent: true });
+
+		if (current.storedContent !== prepared.storedContent || current.evaluationContent !== content)
+			throw new RuleValidationUnavailable("changed_content");
+		input.signal?.throwIfAborted();
+		await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
+
+		return current;
+	} catch (error) {
+		if (
+			error instanceof OutboundSendRejected ||
+			error instanceof PermissionRequiredError ||
+			error instanceof PermissionDeniedError ||
+			error instanceof EmptySanitizedMessageError
+		)
+			throw error;
+
+		const failure =
+			error instanceof RuleInputTooLarge || error instanceof RuleValidationUnavailable
+				? error
+				: new RuleValidationUnavailable("storage");
+
+		try {
+			await recordEvaluation(input, snapshot, evaluationId, content, start, undefined, failure);
+		} catch {
+			logger.warn("Outbound rule audit unavailable", { evaluationId });
+		}
+
+		throw sendFailure(input, evaluationId, snapshot.revision, failure);
+	}
+}
+
+function baseFailure(input: RuleSend, evaluationId: string, policyRevision: number) {
+	return {
+		chatId: input.chatId,
+		senderAgentId: input.fromAgentId,
+		operationId: input.operationId,
+		evaluationId,
+		policyRevision,
+		mutation: "none" as const,
+	};
+}
+
+function decisionRejection(input: RuleSend, revision: number, evaluationId: string, evaluation: EvaluatedRules) {
+	const rejected = evaluation.outcome === "rejected";
+
+	return new OutboundSendRejected({
+		...baseFailure(input, evaluationId, revision),
+		error: rejected ? "outbound_rule_rejected" : "outbound_rule_uncertain",
+		message: rejected
+			? "Message not sent: one or more outbound rules were violated."
+			: "Message not sent: one or more outbound rules could not be verified.",
+		retryable: false,
+		failedRules: evaluation.results.filter((rule) => rule.outcome !== "complies"),
+		nextAction: "revise_message_or_contact_owner",
+	});
+}
+
+function sendFailure(
+	input: RuleSend,
+	evaluationId: string,
+	revision: number,
+	failure: RuleInputTooLarge | RuleValidationUnavailable,
+) {
+	const retryable = failure instanceof RuleValidationUnavailable && failure.retryable;
+
+	return new OutboundSendRejected(
+		{
+			...baseFailure(input, evaluationId, revision),
+			error:
+				failure instanceof RuleInputTooLarge
+					? "outbound_rule_input_too_large"
+					: "outbound_rule_validation_unavailable",
+			message: failure.message,
+			retryable,
+			failedRules: [],
+			nextAction: retryable
+				? "retry_later"
+				: failure instanceof RuleInputTooLarge
+					? "revise_message_or_contact_owner"
+					: "contact_owner",
+		},
+		retryable ? 60 : undefined,
+	);
+}
+
+async function recordEvaluation(
+	input: RuleSend,
+	snapshot: StoredRuleSet,
+	id: string,
+	content: string,
+	start: number,
+	evaluation?: EvaluatedRules,
+	failure?: RuleInputTooLarge | RuleValidationUnavailable,
+) {
+	const outcome =
+		failure instanceof RuleInputTooLarge
+			? "too_large"
+			: failure
+				? "unavailable"
+				: (evaluation?.outcome ?? "unavailable");
+
+	await db.insert(chatOutboundEvaluation).values({
+		id,
+		ruleSetId: snapshot.id,
+		policyRevision: snapshot.revision,
+		operationId: input.operationId,
+		contentDigest: await hashPiiValue("secret", content),
+		outcome,
+		results: toJsonb(evaluation?.results ?? []),
+		requestedModel: ruleModel(),
+		returnedModel: evaluation?.model,
+		decisionVersion: RULE_DECISION_VERSION,
+		latencyMs: Math.round(performance.now() - start),
+		inputTokens: evaluation?.inputTokens,
+		outputTokens: evaluation?.outputTokens,
+	});
+	logger.info("Outbound rules evaluated", {
+		evaluationId: id,
+		outcome,
+		latencyMs: Math.round(performance.now() - start),
+		inputTokens: evaluation?.inputTokens,
+		outputTokens: evaluation?.outputTokens,
+	});
+
+	if (outcome !== "allowed")
+		publishDataSharingInvalidation({
+			chatId: input.chatId,
+			senderAgentId: input.fromAgentId,
+			kind: "outbound_rejections",
+		});
+}

@@ -33,7 +33,11 @@ function errorResponse(cause: unknown) {
 	if (cause instanceof CliError)
 		return Response.json(
 			{ error: cause.code, message: cause.message, details: cause.details },
-			{ status: cause.status ?? 409 },
+			{
+				status: cause.status ?? 409,
+				headers:
+					cause.retryAfterSeconds === undefined ? undefined : { "Retry-After": String(cause.retryAfterSeconds) },
+			},
 		);
 
 	return Response.json({ error: cause instanceof Error ? cause.message : String(cause) }, { status: 409 });

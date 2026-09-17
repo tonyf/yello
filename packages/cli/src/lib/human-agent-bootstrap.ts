@@ -50,7 +50,7 @@ export async function humanRequest(
 	serverUrl: string,
 	path: string,
 	method = "GET",
-	body?: { visibility: AgentSharing["visibility"]; organizationId?: string | null },
+	body?: z.infer<ReturnType<typeof z.json>>,
 ): Promise<Response> {
 	const init: RequestInit = {
 		method,

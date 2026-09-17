@@ -12,15 +12,12 @@ const mocks = vi.hoisted(() => ({
 	updateHook: vi.fn(),
 	deleteHook: vi.fn(),
 	refetch: vi.fn(),
-	mobile: false,
 	scopes: [] as Scope[],
 	scopesPending: false,
 	scopesError: false,
 }));
 
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { id: "viewer" } } }) } }));
-
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.mobile }));
 
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({ children, params }: { children: React.ReactNode; params: { agentId: string } }) => (
@@ -73,7 +70,6 @@ const organization: Scope = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mocks.mobile = false;
 	mocks.scopes = [organization];
 	mocks.scopesPending = false;
 	mocks.scopesError = false;
@@ -237,12 +233,12 @@ describe("EditAgentDialog", () => {
 });
 
 describe("AgentActions", () => {
-	test.each([false, true])("opens accessible edit and delete actions in the mobile=%s inventory", async (mobile) => {
-		mocks.mobile = mobile;
+	test.each(["list", "table"])("opens accessible edit and delete actions in the %s inventory", async (role) => {
 		const user = userEvent.setup();
 		render(<AgentsTable agents={[agent]} ownerHandle="alice" />);
-		expect(screen.getByRole("link")).toHaveAttribute("href", "/dashboard/agents/scout-id");
-		const trigger = screen.getByRole("button", { name: "Actions for Scout" });
+		const inventory = within(screen.getByRole(role));
+		expect(inventory.getByRole("link")).toHaveAttribute("href", "/dashboard/agents/scout-id");
+		const trigger = inventory.getByRole("button", { name: "Actions for Scout" });
 		await user.click(trigger);
 		await user.click(screen.getByRole("menuitem", { name: "Edit agent" }));
 		expect(screen.getByRole("dialog", { name: "Edit agent" })).toBeVisible();

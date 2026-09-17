@@ -80,7 +80,7 @@ Use explicit error codes instead of parsing prose. Server codes pass through wit
 - Selection errors include `session_context_conflict`, `session_unselected`, `assignment_changed`, `server_mismatch`, and `missing_credentials`.
 - Capability approval errors include `agent_rejected` and `approval_timeout`. A failed final publication request uses the standard API error envelope; inspect visibility before retrying.
 - Credential or provisioning errors can include `login_in_progress`, `registration_outcome_unknown`, and recovery commands in `details`.
-- Delivery errors such as `delivery_coordinator_required`, `writer_fenced`, and uncertain append outcomes require the matching [setup or recovery procedure](/docs/guides/chats/recover-native-delivery).
+- Delivery errors such as `delivery_coordinator_required`, `writer_fenced`, and uncertain append outcomes require the matching [setup or recovery procedure](/docs/reference/workflows/recover-delivery).
 
 `swarm_setup_incomplete` and `swarm_members_failed` exit nonzero while preserving successful work. Keep the existing swarm, memberships, and worker assignments. Read the `failed` array inside the error's `details`:
 

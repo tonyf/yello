@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "react-router build",
+    "build": "react-router build && bun run check:links",
     "dev": "react-router dev --port ${PORT:-3001}",
-    "start": "serve ./build/client --config ./serve.json",
+    "start": "serve ./build/client --config ../../serve.json",
+    "check:links": "bun scripts/check-links.mjs",
     "types:check": "react-router typegen && tsc --noEmit",
     "lint": "oxlint . && bun run lint:prose",
     "lint:prose": "vale sync && vale content/docs",

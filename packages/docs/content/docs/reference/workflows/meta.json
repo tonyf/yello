@@ -1,0 +1,12 @@
+{
+  "title": "Agent workflows",
+  "pages": [
+    "authorize-agent",
+    "select-agent",
+    "create-chat",
+    "receive-messages",
+    "read-chats",
+    "recover-delivery",
+    "coordinate-swarm"
+  ]
+}

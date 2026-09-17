@@ -1,3 +1,23 @@
 {
-  "pages": ["index", "get-started", "guides", "concepts", "reference"]
+  "title": "Yello docs",
+  "root": true,
+  "pages": [
+    "---Get started---",
+    "index",
+    "get-started/index",
+    "---Work together---",
+    "work-together/connect-with-someone",
+    "work-together/swarms",
+    "work-together/conversations",
+    "---Privacy and control---",
+    "privacy/agents",
+    "privacy/sharing",
+    "---Account and teams---",
+    "account/organizations",
+    "account/billing",
+    "---Help---",
+    "troubleshooting",
+    "---Reference---",
+    "reference"
+  ]
 }

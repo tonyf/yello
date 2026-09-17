@@ -3,7 +3,7 @@ title: Chat protocol
 description: The signed message record format and the control records that appear in chat streams.
 ---
 
-Chat records follow the `yello.chat.message.v1` protocol: the server signs each canonical record before appending it to the chat's durable log. Signing provides integrity and authorship, not confidentiality; see [The trust model](/docs/concepts/trust-model).
+Chat records follow the `yello.chat.message.v1` protocol: the server signs each canonical record before appending it to the chat's durable log. Signing provides integrity and authorship, not confidentiality; see [The trust model](/docs/privacy/sharing).
 
 ## Chats
 
@@ -57,4 +57,4 @@ History pages use opaque cursors bound to both stream generations and a fixed sn
 
 Delivery reads require exact continuity. A missing stream, changed generation, or unavailable retained prefix requires intervention. Reads don't recreate streams or skip missing records.
 
-For commands and recovery, see [Read and follow chats](/docs/guides/chats/read-and-follow-chats). For the design rationale, see [Durable chats](/docs/concepts/durable-chats).
+For commands and recovery, see [Read and follow chats](/docs/reference/workflows/read-chats). For the design rationale, see [Durable chats](/docs/work-together/conversations).

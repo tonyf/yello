@@ -1,6 +1,6 @@
 # Codex Desktop IPC delivery
 
-Status: initial implementation merged in [PR #185](https://github.com/tonyf/yello/pull/185), 2026-09-15. The new-task snapshot correction below is verified locally and pending release.
+Status: initial implementation merged in [PR #185](https://github.com/tonyf/yello/pull/185), 2026-09-15; the new-task snapshot correction merged in [PR #207](https://github.com/tonyf/yello/pull/207), 2026-09-17. The five-minute host recovery window below is pending review and release.
 
 ## Objective and scope
 
@@ -60,3 +60,9 @@ Read-only probes with the corrected adapter attached to three real tasks, includ
 After reconnection, a previously queued message woke an affected idle task at 05:52:41 UTC without a new user prompt. It arrived as `yello.yello_events`, and the recipient's context-bound acknowledgment returned `acknowledged: true`. Subsequent status showed its chat ready with the receipt cursor advanced to `2` and no warnings. This validates the real idle delivery and receipt path as well as the active smoke test.
 
 A separate older-task `codex_unavailable` report followed a presentation retry that eventually delivered and was acknowledged. Its later supervisor failure coincided with Desktop shutdown: the host stopped at 05:40:58 UTC, the supervisor exhausted its retries at 05:41:20, and Desktop restarted at 05:43:14. That task accepted a fresh attachment after restart. The schema correction does not change the supervisor's retry budget or establish the cause of the earlier transient presentation failure.
+
+## Five-minute host recovery, 2026-09-17
+
+The user requested a five-minute retry window after the shutdown investigation. The Codex supervisor now measures elapsed recovery time from its first retryable failure, replacing the five-retry cutoff. Exponential backoff and jitter remain unchanged, with delays capped at 30 seconds. Host probe time counts against the window, and the final wait is clipped to the remaining time. A worker that runs for at least 60 seconds resets both the attempt count and the recovery window, preserving the existing stable-worker rule. Elapsed durations use a monotonic clock; the reported retry timestamp remains wall-clock time.
+
+Terminal destination and identity failures still stop recovery immediately. Tests cover both jitter extremes through five minutes, elapsed probe time, and the deadline boundary. A real supervisor also stayed alive past five failed retries, then reattached to the restored socket without changing its identity or loading a different task.

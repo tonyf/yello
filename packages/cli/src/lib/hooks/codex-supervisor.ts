@@ -18,6 +18,15 @@ import { readRegistration, type NativeRegistration } from "./registration";
 
 type Options = Extract<ConnectorOptions, { via: "codex" }>;
 
+const RECOVERY_WINDOW_MS = 5 * 60_000;
+
+/** Bound recovery by elapsed time, including host probes, rather than a jitter-dependent retry count. */
+export function codexRecoveryDelay(attempt: number, elapsedMs: number) {
+	const remaining = RECOVERY_WINDOW_MS - elapsedMs;
+
+	return remaining > 0 ? Math.min(recoveryBackoff(attempt), remaining) : undefined;
+}
+
 /** Supervises only a worker it launches; never starts the host or loads a thread. */
 export async function superviseCodex(options: Options) {
 	assertNativeDeliveryPlatform();
@@ -49,6 +58,7 @@ class CodexSupervisor {
 	private readonly lifetime = new AbortController();
 	private readonly stop = () => this.lifetime.abort();
 	private readonly health: SupervisorState;
+	private recoveryStarted?: number;
 	constructor(private readonly options: Options) {
 		this.health = {
 			version: 1,
@@ -91,7 +101,7 @@ class CodexSupervisor {
 			this.lifetime.signal.throwIfAborted();
 
 			if (previous) await this.checkHost(previous);
-			const started = Date.now();
+			const started = performance.now();
 			const code = await this.worker(previous);
 
 			if (this.lifetime.signal.aborted || code === 0) return;
@@ -100,16 +110,25 @@ class CodexSupervisor {
 			if (!previous) throw new CliError("Resume this session to finish native setup.", "native_binding_mismatch");
 			this.assertSelected(previous);
 
-			if (Date.now() - started >= 60000) this.health.attempt = 0;
+			if (performance.now() - started >= 60000) {
+				this.health.attempt = 0;
+				this.recoveryStarted = undefined;
+			}
+
 			await this.backoff("native_connection_failed");
 		}
 	}
 	private async backoff(code: string) {
+		const now = performance.now();
+		this.recoveryStarted ??= now;
 		this.health.attempt++;
+		const delay = codexRecoveryDelay(this.health.attempt, now - this.recoveryStarted);
 
-		if (this.health.attempt > 5)
-			throw new CliError("The Codex connector repeatedly failed. Resume after resolving the failure.", code);
-		const delay = recoveryBackoff(this.health.attempt);
+		if (delay === undefined)
+			throw new CliError(
+				"The Codex connector could not recover within five minutes. Resume after resolving the failure.",
+				code,
+			);
 		this.report("retrying", code, Date.now() + delay);
 		await requestDelay(delay, this.lifetime.signal);
 	}

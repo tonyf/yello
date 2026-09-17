@@ -138,7 +138,7 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 				</output>
 				<time
 					dateTime={request.occurredAt ?? request.acceptedAt ?? request.createdAt}
-					className="shrink-0 font-mono text-[10px] text-muted-foreground"
+					className="shrink-0 font-mono text-xs text-muted-foreground"
 				>
 					{formatDistanceToNowStrict(new Date(request.occurredAt ?? request.acceptedAt ?? request.createdAt), {
 						addSuffix: true,
@@ -147,9 +147,9 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 			</div>
 			<div className="space-y-3">
 				<div className="flex items-start gap-3">
-					<Avatar className="size-10 rounded-xl">
+					<Avatar className="size-10">
 						{request.peer.image && <AvatarImage src={request.peer.image} alt="" />}
-						<AvatarFallback className="rounded-xl text-sm">
+						<AvatarFallback>
 							{request.peer.name
 								.split(" ")
 								.map((part) => part[0])
@@ -157,7 +157,7 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 								.join("")}
 						</AvatarFallback>
 					</Avatar>
-					<div className="min-w-0">
+					<div className="min-w-0 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-2">
 						<p className="break-words text-base font-medium">{request.peer.name}</p>
 						{request.peer.username && (
 							<p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">

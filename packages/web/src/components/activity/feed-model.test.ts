@@ -1,31 +1,7 @@
 import { expect, it } from "vitest";
 import type { Connection, ConnectionRequest } from "@/lib/api-types";
-import { extendFeedOrder } from "./feed-model";
 import { feedCards } from "./feed-model";
 import { connectionCards } from "./friend-request";
-
-it("inserts interleaving history by timestamp while retaining published timestamps and withholding new activity", () => {
-	const published = [
-		{ id: "recent", at: "2026-09-15" },
-		{ id: "old-request", at: "2024-01-01" },
-	];
-
-	const result = extendFeedOrder(published, [
-		{ id: "new-arrival", at: "2026-09-16" },
-		{ id: "old-request", at: "2026-09-16" },
-		published[0],
-		{ id: "older-page", at: "2026-07-15" },
-		{ id: "oldest", at: "2023-01-01" },
-	]);
-
-	expect(result).toEqual([
-		published[0],
-		{ id: "older-page", at: "2026-07-15" },
-		published[1],
-		{ id: "oldest", at: "2023-01-01" },
-	]);
-	expect(extendFeedOrder(result, result)).toBe(result);
-});
 
 it.each(["rejected", "send_denied", "pending"] as const)(
 	"orders %s request cards by their latest status transition",

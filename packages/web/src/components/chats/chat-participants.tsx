@@ -67,9 +67,9 @@ export function ParticipantAvatar({
 			className={cn("relative size-8 shrink-0", className)}
 			title={snapshot ? `${participant.name}: ${presenceLabel(snapshot)}` : participant.name}
 		>
-			<Avatar className="size-8 border-2 border-background">
+			<Avatar className="size-8">
 				{participant.image && <AvatarImage alt={participant.name} src={participant.image} />}
-				<AvatarFallback className="text-[10px]">{getInitials(participant.name)}</AvatarFallback>
+				<AvatarFallback>{getInitials(participant.name)}</AvatarFallback>
 			</Avatar>
 			{snapshot && (
 				<span className="absolute right-0 bottom-0 flex size-3 items-center justify-center rounded-full bg-background">
@@ -117,7 +117,7 @@ function PresenceDot({ snapshot }: { snapshot: PresenceSnapshot | null | undefin
 				"inline-flex size-2 rounded-full border",
 				active && "border-primary bg-primary",
 				online && !active && "border-muted-foreground bg-muted-foreground",
-				unknown && "border-amber-500 bg-amber-500/30",
+				unknown && "border-chart-4 bg-chart-4/30",
 				!online && !unknown && "border-muted-foreground/40 bg-background",
 			)}
 		/>

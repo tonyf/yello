@@ -149,7 +149,7 @@ export class DirectionalStore {
 		const own = this.direction(agentId);
 		// Capture our stream before validating any new receipt against its peer.
 		const tail = await this.tail(own, signal);
-		const key = `yello:directional-activity:v1:${JSON.stringify([this.chatId, this.layout])}` + `:${agentId}`;
+		const key = this.activityKey(agentId);
 		const cached = await this.activityIndex.get(key);
 		signal?.throwIfAborted();
 
@@ -181,6 +181,10 @@ export class DirectionalStore {
 		await this.activityIndex.set(key, checkpoint);
 
 		return checkpoint;
+	}
+
+	private activityKey(agentId: string) {
+		return `yello:directional-activity:v1:${JSON.stringify([this.chatId, this.layout])}:${agentId}`;
 	}
 
 	validateReceipt(
@@ -258,6 +262,36 @@ export class DirectionalStore {
 			),
 		};
 	}
+	private async recentMessages(d: ConversationCursor["directions"][number], limit: number, signal?: AbortSignal) {
+		// A recent history page must not replay the whole stream to build the activity index.
+		// Reuse an existing checkpoint only inside the prefix it has actually inspected.
+		const [tail, checkpoint] = await Promise.all([
+			this.tail(d, signal),
+			this.activityIndex.get(this.activityKey(d.agentId)),
+		]);
+
+		if (BigInt(d.position) > BigInt(tail)) throw new DirectionalError("cursor_beyond_tail");
+		const activity = checkpoint && BigInt(checkpoint.tail) <= BigInt(tail) ? checkpoint : null;
+		let end = positionNumber(d.position);
+		const messages: PositionedRecord[] = [];
+
+		while (end > 0 && messages.length < limit) {
+			if (activity && end <= positionNumber(activity.tail))
+				end = Math.min(end, positionNumber(activity.latestMessagePosition));
+
+			if (!end) break;
+			const start = Math.max(0, end - limit);
+			const chunk: PositionedRecord[] = [];
+
+			for await (const entry of this.scan(d, String(start), String(end), signal))
+				if (entry.record?.type === "chat.message") chunk.push(entry);
+			messages.unshift(...chunk);
+			end = start;
+		}
+
+		return messages.slice(-limit);
+	}
+
 	async historyBefore(limit: number, fromAgentId: string | null, encoded?: string, signal?: AbortSignal) {
 		const cursor = await this.cursor(fromAgentId, encoded, signal);
 
@@ -271,26 +305,11 @@ export class DirectionalStore {
 					return [];
 				}
 
-				// Reuse the read index to skip receipt-only prefixes and trailing control records.
-				const activity = await this.activity(d.agentId, signal);
-
-				if (BigInt(d.position) > BigInt(activity.tail)) throw new DirectionalError("cursor_beyond_tail");
-				let end = Math.min(positionNumber(d.position), positionNumber(activity.latestMessagePosition));
-				const messages: PositionedRecord[] = [];
-
-				while (end > 0 && messages.length < limit) {
-					const start = Math.max(0, end - limit);
-					const chunk: PositionedRecord[] = [];
-
-					for await (const entry of this.scan(d, String(start), String(end), signal))
-						if (entry.record?.type === "chat.message") chunk.push(entry);
-					messages.unshift(...chunk);
-					end = start;
-				}
+				const messages = await this.recentMessages(d, limit, signal);
 
 				if (!messages.length) d.position = "0";
 
-				return messages.slice(-limit);
+				return messages;
 			}),
 		);
 

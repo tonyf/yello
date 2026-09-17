@@ -209,10 +209,7 @@ export function ChatPermissionsButton({ controller }: { controller: ChatPermissi
 						<ShieldCheckIcon data-icon="inline-start" />
 					)}
 					{pendingCount > 0 && (
-						<Badge
-							className="absolute -top-1 -right-1 size-4 justify-center rounded-full p-0 text-[10px] leading-none"
-							variant="destructive"
-						>
+						<Badge className="absolute -top-1 -right-1 size-4 justify-center" variant="destructive">
 							{pendingCount > 9 ? "9+" : pendingCount}
 						</Badge>
 					)}
@@ -234,7 +231,7 @@ export function ChatPermissionsBanner({ controller }: { controller: ChatPermissi
 
 	return (
 		<div className="shrink-0 border-b bg-background px-4 py-2">
-			<Alert className="flex items-center gap-3">
+			<Alert className="flex items-center">
 				<ShieldAlertIcon />
 				<div className="flex-1">
 					<AlertTitle>
@@ -261,7 +258,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 
 	return (
 		<Dialog open={controller.open} onOpenChange={controller.setOpen}>
-			<DialogContent className="scrollbar-subtle sm:max-w-lg">
+			<DialogContent className="sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>Sharing permissions</DialogTitle>
 					<DialogDescription>
@@ -345,7 +342,7 @@ function ChatPermissionsContent({
 		return (
 			<Alert variant="destructive">
 				<AlertTitle>Sharing permissions could not be loaded</AlertTitle>
-				<AlertDescription className="flex flex-col items-start gap-3">
+				<AlertDescription className="flex flex-col items-start">
 					<span>Try again to review requests, policies, and grants.</span>
 					<Button variant="outline" onClick={() => void controller.retry()}>
 						Try again
@@ -393,25 +390,17 @@ function ChatPermissionTabs({
 }) {
 	return (
 		<Tabs className="min-w-0" defaultValue={controller.initialRulesOpen ? "outbound-rules" : "requests"}>
-			<TabsList className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:grid-cols-4 sm:rounded-full">
-				<TabsTrigger className="flex-1 gap-1.5" value="requests">
+			<TabsList className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4">
+				<TabsTrigger className="flex-1" value="requests">
 					Requests
-					{controller.pendingCount > 0 && (
-						<Badge className="text-[10px]" variant="secondary">
-							{controller.pendingCount}
-						</Badge>
-					)}
+					{controller.pendingCount > 0 && <Badge variant="secondary">{controller.pendingCount}</Badge>}
 				</TabsTrigger>
 				<TabsTrigger className="flex-1" value="policy">
 					Policy
 				</TabsTrigger>
-				<TabsTrigger className="flex-1 gap-1.5" value="grants">
+				<TabsTrigger className="flex-1" value="grants">
 					Grants
-					{grants.length > 0 && (
-						<Badge className="text-[10px]" variant="secondary">
-							{grants.length}
-						</Badge>
-					)}
+					{grants.length > 0 && <Badge variant="secondary">{grants.length}</Badge>}
 				</TabsTrigger>
 				<TabsTrigger className="flex-1" value="outbound-rules">
 					Outbound rules
@@ -539,23 +528,21 @@ function RequestsTab({
 					<span className="px-1 text-xs font-medium text-muted-foreground">Past</span>
 					{past.map((req) => (
 						<div className="flex items-center gap-2 rounded-md px-1 py-1 text-sm" key={req.id}>
-							<Badge className="text-xs" variant="outline">
-								{CATEGORY_LABELS[req.category]}
-							</Badge>
+							<Badge variant="outline">{CATEGORY_LABELS[req.category]}</Badge>
 							<code className="truncate font-mono text-xs text-muted-foreground">{req.preview}</code>
 							<span className="ml-auto">
 								{req.status === "approved" ? (
-									<Badge className="text-xs" variant="default">
+									<Badge variant="default">
 										<CheckIcon className="size-3" />
 										Approved
 									</Badge>
 								) : req.status === "denied" ? (
-									<Badge className="text-xs" variant="destructive">
+									<Badge variant="destructive">
 										<XIcon className="size-3" />
 										Denied
 									</Badge>
 								) : (
-									<Badge className="text-xs" variant="outline">
+									<Badge variant="outline">
 										<ClockIcon className="size-3" />
 										Expired
 									</Badge>

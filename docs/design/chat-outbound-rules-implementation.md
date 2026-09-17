@@ -182,3 +182,16 @@ now cover owner and agent quota exhaustion, plus allow-to-redact, deny, and ask
 changes while the history operation is pending. All 109 focused server tests,
 repository type checks, lint, and formatting checks passed. Hosted validation
 for the follow-up commit is recorded on PR #205. No merge or release was made.
+
+The PR then conflicted with concurrent changes on `main`, preventing pull-request
+CI from starting. Integration with `0b40d5a7` preserves the new documentation
+structure and shadcn conventions. The outbound-rules guide now lives under
+Privacy and control, its former URL remains an alias, and paid-plan details are
+carried into the consolidated billing page. Responsive tabs and rule controls
+were checked through Portless at desktop and 390px widths.
+
+Integration validation passed: 127 focused server tests including the updated
+directional store, all 574 web tests, repository type checks, lint/format, and
+CLI, web, and docs builds. The docs check verified 34 canonical pages, 33 aliases,
+and 1,319 internal links, including Markdown exports. The user's existing local
+TypeSafe dependency-range edits are preserved outside these commits.

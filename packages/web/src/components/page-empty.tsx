@@ -20,7 +20,7 @@ export function PageEmpty({
 	className?: string;
 }) {
 	return (
-		<Empty className={cn("workspace-empty flex-none rounded-xl border", className)}>
+		<Empty className={cn("flex-none", className)}>
 			<EmptyHeader>
 				<EmptyMedia variant="icon">
 					<Icon />

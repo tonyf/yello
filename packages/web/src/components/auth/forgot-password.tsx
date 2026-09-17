@@ -61,7 +61,7 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
 	return (
 		<Card className={cn("w-full max-w-sm", className)}>
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">{localization.auth.forgotPassword}</CardTitle>
+				<CardTitle>{localization.auth.forgotPassword}</CardTitle>
 			</CardHeader>
 
 			<CardContent>

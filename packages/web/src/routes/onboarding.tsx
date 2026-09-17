@@ -120,7 +120,7 @@ export function ProfileOnboarding({
 			</Link>
 			<Card className="w-full max-w-sm">
 				<CardHeader>
-					<CardTitle className="text-xl font-semibold">Make yourself at home</CardTitle>
+					<CardTitle>Make yourself at home</CardTitle>
 					<CardDescription>Choose your name and username to get started.</CardDescription>
 				</CardHeader>
 				<CardContent>

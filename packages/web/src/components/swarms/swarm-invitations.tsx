@@ -114,7 +114,7 @@ export function SwarmInvitations({ viewerId }: { viewerId: string }) {
 								participant must share the brief again for a new person to read it.
 							</CardDescription>
 						</CardHeader>
-						<CardFooter className="flex flex-wrap gap-2">
+						<CardFooter className="flex flex-wrap">
 							{host ? (
 								<>
 									{invite.status === "pending_approval" && (

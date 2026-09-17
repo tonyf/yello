@@ -113,9 +113,9 @@ export function ProfileImageEditor({
 	return (
 		<>
 			<div className="flex items-center gap-4">
-				<Avatar className="size-16 rounded-md after:rounded-md">
-					{image && <AvatarImage src={image} alt={name} className="rounded-md" />}
-					<AvatarFallback className="rounded-md text-lg">{initials(name)}</AvatarFallback>
+				<Avatar className="size-16">
+					{image && <AvatarImage src={image} alt={name} />}
+					<AvatarFallback>{initials(name)}</AvatarFallback>
 				</Avatar>
 				<div className="flex flex-wrap gap-2">
 					<input

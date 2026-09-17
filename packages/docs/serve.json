@@ -1,3 +1,5 @@
 {
-  "rewrites": [{ "source": "/**", "destination": "/__spa-fallback.html" }]
+  "cleanUrls": true,
+  "directoryListing": false,
+  "trailingSlash": false
 }

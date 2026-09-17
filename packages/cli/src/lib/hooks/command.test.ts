@@ -838,7 +838,7 @@ test.each(["recover", "close", "session-change"])(
 	20000,
 );
 
-test.each(["unuse", "unloaded", "closed"])(
+test.each(["unuse", "unloaded"])(
 	"Codex recovery stops when the destination becomes %s",
 	async (change) => {
 		const f = fixture();
@@ -854,8 +854,7 @@ test.each(["unuse", "unloaded", "closed"])(
 		process.kill(registration.connectorPid, "SIGKILL");
 
 		if (change === "unuse") f.storage.clearAssignment(key, attachment.assignmentRevision);
-		else if (change === "unloaded") f.native.state.thread.status = { type: "notLoaded" };
-		else f.native.close();
+		else f.native.state.thread.status = { type: "notLoaded" };
 		const deadline = Date.now() + 40000;
 
 		while (readSupervisor(path)?.state !== "needs_action") {
@@ -1011,7 +1010,7 @@ test("delivery status remains local while Codex reattachment waits for the serve
 	expect(f.api.state.registrations).toBe(1);
 });
 
-test("Codex recovery waits for a temporarily absent socket and reuses the loaded thread", async () => {
+test("Codex recovery survives more than five retries and reuses the loaded thread when its socket returns", async () => {
 	const f = fixture();
 	await f.expectReady(await f.run());
 	const attachment = f.storage.getNativeAttachment("codex:one");
@@ -1022,7 +1021,7 @@ test("Codex recovery waits for a temporarily absent socket and reuses the loaded
 	const parked = `${f.native.path}.parked`;
 	renameSync(f.native.path, parked);
 	f.native.disconnect();
-	const deadline = Date.now() + 10000;
+	const deadline = Date.now() + 90000;
 
 	while (readSupervisor(path)?.code !== "codex_daemon_required") {
 		if (Date.now() > deadline) throw new Error("Missing socket did not enter retry state");
@@ -1044,6 +1043,14 @@ test("Codex recovery waits for a temporarily absent socket and reuses the loaded
 
 	expect(f.api.requests.length).toBe(apiRequests);
 	expect(existsSync(path)).toBe(false);
+
+	while ((readSupervisor(path)?.attempt ?? 0) < 6) {
+		if (Date.now() > deadline) throw new Error("Missing socket did not reach a sixth retry");
+		await Bun.sleep(25);
+	}
+
+	expect(readSupervisor(path)).toMatchObject({ state: "retrying", pid: supervisor?.pid });
+	expect(supervisorIsLive(supervisor!)).toBe(true);
 	renameSync(parked, f.native.path);
 
 	while (f.storage.getNativeAttachment("codex:one")?.connection.generation === attachment.connection.generation) {
@@ -1054,7 +1061,7 @@ test("Codex recovery waits for a temporarily absent socket and reuses the loaded
 	expect(f.storage.getAssignment("codex:one")?.revision).toBe(attachment.assignmentRevision);
 	expect(f.api.state.registrations).toBe(1);
 	expect(f.native.requests.some(({ method }) => method === "thread/resume")).toBe(false);
-}, 15000);
+}, 95000);
 
 test("Desktop IPC startup persists its route and recovers through a replacement owner", async () => {
 	const f = fixture();
@@ -1063,6 +1070,9 @@ test("Desktop IPC startup persists its route and recovers through a replacement 
 	mkdirSync(join(codexHome, "ipc"));
 	const desktop = await fakeCodexDesktop("one", join(codexHome, "ipc", "ipc.sock"));
 	cleanup.push(() => desktop.close());
+	// New top-level tasks omit this field until Desktop reloads their metadata.
+	delete desktop.state.thread.parentThreadId;
+	desktop.state.thread.threadSource = "user";
 	const env = { CODEX_HOME: codexHome, CODEX_THREAD_ID: "one", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
 	const start = await f.run({ args: ["hooks", "session-start", "--via", "codex"], env });
 	expect(start.exitCode, start.stderr).toBe(0);

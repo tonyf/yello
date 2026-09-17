@@ -329,6 +329,7 @@ it("skips indexed receipt-only directions while paginating recent messages", asy
 			"owner",
 			Array.from({ length: 1000 }, () => f.receipt("130")),
 		);
+	await f.store.activity(a);
 	const scan = vi.spyOn(f.store, "scan");
 	const first = await f.store.historyBefore(100, null);
 	const second = await f.store.historyBefore(100, null, first.cursor);
@@ -337,8 +338,46 @@ it("skips indexed receipt-only directions while paginating recent messages", asy
 	expect(second.hasMore).toBe(false);
 	expect(new Set([...first.data, ...second.data].map((entry) => entry.position)).size).toBe(130);
 	const receiptReads = scan.mock.calls.filter(([d, start, tail]) => d.agentId === a && start !== tail);
-	// Build the activity index once; neither backward page replays those control records.
-	expect(receiptReads.map(([, start, tail]) => [start, tail])).toEqual([["0", "5000"]]);
+	// Reuse the existing activity index; neither backward page replays those control records.
+	expect(receiptReads).toEqual([]);
+});
+
+it("reads a cold recent page without replaying the full conversation", async () => {
+	const f = setup();
+	await f.store.append(
+		f.store.direction(a),
+		"0",
+		"owner",
+		Array.from({ length: 1000 }, (_, i) => f.message(a, `Message ${i}`)),
+	);
+	const store = new DirectionalStore(f.basin, f.chatId, f.layout, new DirectionalActivityIndex(() => null));
+	const scan = vi.spyOn(store, "scan");
+	const first = await store.historyBefore(50, null);
+	expect(first.data).toHaveLength(50);
+	expect(first.hasMore).toBe(true);
+	expect(scan.mock.calls.map(([, start, end]) => [start, end])).toEqual([["950", "1000"]]);
+	const second = await store.historyBefore(50, null, first.cursor);
+	expect(second.data).toHaveLength(50);
+	expect(new Set([...first.data, ...second.data].map((entry) => entry.position)).size).toBe(100);
+	expect(scan.mock.calls.at(-1)?.slice(1, 3)).toEqual(["900", "950"]);
+});
+
+it("reads new messages beyond a cached receipt-only prefix", async () => {
+	const f = setup();
+	await f.store.append(f.store.direction(b), "0", "owner", [f.message(b, "Peer")]);
+	await f.store.append(
+		f.store.direction(a),
+		"0",
+		"owner",
+		Array.from({ length: 100 }, () => f.receipt("1")),
+	);
+	await f.store.activity(a);
+	await f.store.append(f.store.direction(a), "100", "owner", [f.message(a, "New message")]);
+	const history = await f.store.historyBefore(10, null);
+	expect(history.data.map((entry) => entry.record?.type === "chat.message" && entry.record.message.content)).toEqual(
+		expect.arrayContaining(["Peer", "New message"]),
+	);
+	expect((await f.store.historyBefore(10, null, history.cursor)).hasMore).toBe(false);
 });
 
 it("unchanged activity checks only its own tail and does not replay or rewrite the index", async () => {

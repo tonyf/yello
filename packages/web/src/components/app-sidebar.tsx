@@ -41,12 +41,12 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 
 	return (
 		<Sidebar collapsible="icon" {...props}>
-			<SidebarHeader className="pt-4 pb-0 group-data-[collapsible=icon]:pb-3">
+			<SidebarHeader>
 				<OrgSwitcher />
 			</SidebarHeader>
 
 			<SidebarContent>
-				<SidebarGroup className="pt-0">
+				<SidebarGroup>
 					<SidebarGroupLabel>Workspace</SidebarGroupLabel>
 					<SidebarGroupContent>
 						<SidebarMenu>

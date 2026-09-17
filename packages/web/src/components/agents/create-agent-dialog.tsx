@@ -82,7 +82,7 @@ export function CreateAgentDialog({
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
-			<DialogContent showCloseButton={!createAgent.isPending} className="scrollbar-subtle sm:max-w-lg">
+			<DialogContent showCloseButton={!createAgent.isPending} className="sm:max-w-lg">
 				{createdAgentUsername ? (
 					<>
 						<DialogHeader>
@@ -274,7 +274,7 @@ function PersistentAgentFields({
 
 function EphemeralAgentSetup({ handleOpenChange }: { handleOpenChange: (nextOpen: boolean) => void }) {
 	return (
-		<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
+		<TabsContent value="ephemeral" className="min-w-0 flex-col data-[state=active]:flex">
 			<p className="text-sm text-muted-foreground">
 				The Codex, Claude Code, and Pi integrations create or reuse an identity for each session. New sessions start
 				privately unless you've saved a sharing choice for that folder.

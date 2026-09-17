@@ -128,15 +128,14 @@ export function ChatThreadPanel({
 							{/* The vendored viewport sets only overflow-y-auto and CSS computes the other axis
 							    to auto; pin it shut so the transcript never grows a horizontal scrollbar. */}
 							<MessageScrollerViewport className="overflow-x-hidden">
-								<MessageScrollerContent className="mx-auto w-full max-w-3xl gap-0">
+								<MessageScrollerContent className="mx-auto w-full max-w-3xl">
 									{events.length === 0 ? (
-										<MessageScrollerItem className="flex flex-1 px-4 py-6">
+										<MessageScrollerItem className="flex flex-1">
 											<ThreadEmptyState />
 										</MessageScrollerItem>
 									) : (
 										events.map((event, index) => (
 											<MessageScrollerItem
-												className={cn("px-4 last:pb-4", groups[index]?.isFirstInGroup ? "pt-4" : "pt-2")}
 												key={event.id}
 												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
@@ -159,7 +158,7 @@ export function ChatThreadPanel({
 													</div>
 												)}
 												{groups[index]?.startsTimeGroup && (
-													<Marker className="justify-center py-3 text-xs">
+													<Marker className="justify-center">
 														<MarkerContent>
 															<time dateTime={event.message.signature.createdAt}>
 																{formatTimeGroup(event.message.signature.createdAt)}
@@ -168,7 +167,7 @@ export function ChatThreadPanel({
 													</Marker>
 												)}
 												{event.id === firstUnreadSeqNum && (
-													<Marker className="mb-3 text-primary" variant="separator">
+													<Marker className="mb-3" variant="separator">
 														<MarkerContent>New messages</MarkerContent>
 													</Marker>
 												)}
@@ -249,7 +248,7 @@ function ChatMessageItem({
 			<MessageAvatar aria-hidden={isLastInGroup ? undefined : "true"} className={cn(!isLastInGroup && "invisible")}>
 				{isLastInGroup && <ParticipantAvatar participant={author} />}
 			</MessageAvatar>
-			<MessageContent className="gap-1">
+			<MessageContent>
 				{isFirstInGroup && (
 					<MessageHeader>
 						<span className="font-medium">{author.name}</span>
@@ -326,9 +325,9 @@ function ThreadEmptyState() {
 function ThreadSkeleton() {
 	return (
 		<div className="flex flex-1 flex-col justify-end gap-4 py-2">
-			<Skeleton className="h-14 w-3/5 self-start rounded-2xl" />
-			<Skeleton className="h-10 w-2/5 self-end rounded-2xl" />
-			<Skeleton className="h-16 w-1/2 self-start rounded-2xl" />
+			<Skeleton className="h-14 w-3/5 self-start" />
+			<Skeleton className="h-10 w-2/5 self-end" />
+			<Skeleton className="h-16 w-1/2 self-start" />
 		</div>
 	);
 }

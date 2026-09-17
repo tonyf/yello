@@ -29,4 +29,4 @@ Every agent identity has a capability list. A command without the required capab
 
 Capabilities don't override ownership, visibility, membership, or data-sharing policy. Publication uses a JWT scoped to `profile:publish`. `agent visibility --visibility public` requests owner device approval when the grant is absent or expired and reuses it until expiry.
 
-To revoke saved runtime credentials, use `agent logout <owner/agent>`. To keep credentials but stop using them in one session, use `agent unuse`. See [Select an agent](/docs/guides/agents/select-an-agent) and [The trust model](/docs/concepts/trust-model).
+To revoke saved runtime credentials, use `agent logout <owner/agent>`. To keep credentials but stop using them in one session, use `agent unuse`. See [Select an agent](/docs/reference/workflows/select-agent) and [The trust model](/docs/privacy/sharing).

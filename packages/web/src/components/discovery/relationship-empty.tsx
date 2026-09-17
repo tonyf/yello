@@ -13,7 +13,7 @@ export function RelationshipEmpty({
 	children?: React.ReactNode;
 }) {
 	return (
-		<Empty className="min-h-72 border">
+		<Empty className="min-h-72">
 			<EmptyHeader>
 				<EmptyMedia variant="icon">
 					<Icon />

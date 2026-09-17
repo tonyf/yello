@@ -27,7 +27,7 @@ export function CLISetup({ destination }: { destination: string }) {
 	return (
 		<Card className="w-full max-w-xl">
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">Set up Yello</CardTitle>
+				<CardTitle>Set up Yello</CardTitle>
 				<CardDescription>Let your agent set up Yello for you.</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -39,7 +39,7 @@ export function CLISetup({ destination }: { destination: string }) {
 							Run these commands in your terminal. Select a command to copy it.
 						</p>
 					</div>
-					<Tabs value={platform} onValueChange={setPlatform} className="gap-4">
+					<Tabs value={platform} onValueChange={setPlatform}>
 						<TabsList aria-label="Operating system">
 							<TabsTrigger value="unix">macOS / Linux</TabsTrigger>
 							<TabsTrigger value="windows">Windows</TabsTrigger>
@@ -71,17 +71,17 @@ export function CLISetup({ destination }: { destination: string }) {
 							commands there. Run your coding tool in WSL too.
 						</FieldDescription>
 					) : (
-						<Tabs defaultValue="claude" className="gap-4">
+						<Tabs defaultValue="claude">
 							<TabsList
 								aria-label="Coding tool"
-								className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:grid-cols-4 sm:rounded-full"
+								className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4"
 							>
 								<TabsTrigger value="claude">Claude Code</TabsTrigger>
 								<TabsTrigger value="codex">Codex</TabsTrigger>
 								<TabsTrigger value="pi">Pi</TabsTrigger>
 								<TabsTrigger value="other">Other tools</TabsTrigger>
 							</TabsList>
-							<TabsContent value="claude" className="flex flex-col gap-4">
+							<TabsContent value="claude" className="flex flex-col">
 								<SetupCommand
 									label="Install the plugin"
 									command={CLAUDE_PLUGIN_COMMAND}
@@ -142,7 +142,7 @@ export function CLISetup({ destination }: { destination: string }) {
 					)}
 				</FieldGroup>
 			</CardContent>
-			<CardFooter className="justify-between gap-2">
+			<CardFooter className="justify-between">
 				<Button variant="ghost" onClick={finish}>
 					Set up later
 				</Button>

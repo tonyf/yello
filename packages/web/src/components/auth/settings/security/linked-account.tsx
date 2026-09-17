@@ -11,7 +11,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { FreshSessionPrompt } from "./fresh-session-prompt";
 
 export type LinkedAccountProps = {
@@ -65,9 +64,7 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 	return (
 		<>
 			<Item>
-				<ItemMedia variant="icon" className={cn(!account && "opacity-50")}>
-					{providerIcon ? providerIcon : <Plug />}
-				</ItemMedia>
+				<ItemMedia variant="icon">{providerIcon ? providerIcon : <Plug />}</ItemMedia>
 				<ItemContent>
 					<ItemTitle>{providerName}</ItemTitle>
 					{account && isLoadingInfo ? (

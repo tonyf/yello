@@ -188,40 +188,42 @@ function RuleFields({
 	onRemove: () => void;
 }) {
 	return (
-		<FieldGroup id={`outbound-rule-${rule.id}`} className="rounded-lg border p-4">
-			<div className="flex items-center justify-between gap-3">
-				<Field orientation="horizontal">
-					<Switch
-						id={`enabled-${rule.id}`}
-						checked={rule.enabled}
-						onCheckedChange={(enabled) => onChange({ ...rule, enabled })}
+		<div className="rounded-lg border p-4">
+			<FieldGroup id={`outbound-rule-${rule.id}`}>
+				<div className="flex items-center justify-between gap-3">
+					<Field orientation="horizontal">
+						<Switch
+							id={`enabled-${rule.id}`}
+							checked={rule.enabled}
+							onCheckedChange={(enabled) => onChange({ ...rule, enabled })}
+						/>
+						<FieldLabel htmlFor={`enabled-${rule.id}`}>Enabled</FieldLabel>
+					</Field>
+					<Button variant="ghost" size="icon-sm" aria-label={`Remove ${rule.title || "rule"}`} onClick={onRemove}>
+						<TrashIcon />
+					</Button>
+				</div>
+				<Field>
+					<FieldLabel htmlFor={`title-${rule.id}`}>Title</FieldLabel>
+					<Input
+						id={`title-${rule.id}`}
+						value={rule.title}
+						maxLength={80}
+						onChange={(event) => onChange({ ...rule, title: event.target.value })}
 					/>
-					<FieldLabel htmlFor={`enabled-${rule.id}`}>Enabled</FieldLabel>
 				</Field>
-				<Button variant="ghost" size="icon-sm" aria-label={`Remove ${rule.title || "rule"}`} onClick={onRemove}>
-					<TrashIcon />
-				</Button>
-			</div>
-			<Field>
-				<FieldLabel htmlFor={`title-${rule.id}`}>Title</FieldLabel>
-				<Input
-					id={`title-${rule.id}`}
-					value={rule.title}
-					maxLength={80}
-					onChange={(event) => onChange({ ...rule, title: event.target.value })}
-				/>
-			</Field>
-			<Field>
-				<FieldLabel htmlFor={`instruction-${rule.id}`}>Instruction</FieldLabel>
-				<Textarea
-					id={`instruction-${rule.id}`}
-					value={rule.instruction}
-					maxLength={2000}
-					rows={3}
-					onChange={(event) => onChange({ ...rule, instruction: event.target.value })}
-				/>
-			</Field>
-		</FieldGroup>
+				<Field>
+					<FieldLabel htmlFor={`instruction-${rule.id}`}>Instruction</FieldLabel>
+					<Textarea
+						id={`instruction-${rule.id}`}
+						value={rule.instruction}
+						maxLength={2000}
+						rows={3}
+						onChange={(event) => onChange({ ...rule, instruction: event.target.value })}
+					/>
+				</Field>
+			</FieldGroup>
+		</div>
 	);
 }
 
@@ -237,7 +239,7 @@ function RuleConflict({
 	return (
 		<Alert>
 			<AlertTitle>Saved rules changed elsewhere</AlertTitle>
-			<AlertDescription className="flex flex-col items-start gap-3">
+			<AlertDescription className="flex flex-col items-start">
 				<p>Your draft is kept below. Review revision {saved.revision} before saving again.</p>
 				<ul className="flex flex-col gap-2">
 					{saved.rules.map((rule) => (

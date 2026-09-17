@@ -40,7 +40,7 @@ export function OutboundRuleAccessNotice({
 			<AlertTitle>
 				{unavailable ? "Billing is temporarily unavailable" : "Outbound rules require a paid plan"}
 			</AlertTitle>
-			<AlertDescription className="flex flex-col items-start gap-3">
+			<AlertDescription className="flex flex-col items-start">
 				<p>
 					{unavailable
 						? "Your plan could not be verified. Try again later."

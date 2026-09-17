@@ -87,7 +87,7 @@ function SetPassword({ className }: { className?: string }) {
 			<h2 className="text-sm font-semibold mb-3">{localization.settings.changePassword}</h2>
 
 			<Card className={cn(className)}>
-				<CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<CardContent className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
 					<div>
 						<p className="text-sm font-medium leading-tight">{localization.settings.setPassword}</p>
 
@@ -189,7 +189,7 @@ function ChangePasswordForm({
 
 			<form onSubmit={handleSubmit}>
 				<Card className={cn(className)}>
-					<CardContent className="flex flex-col gap-4">
+					<CardContent className="flex flex-col">
 						<ChangePasswordInput
 							name="currentPassword"
 							label={localization.settings.currentPassword}

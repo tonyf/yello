@@ -82,7 +82,7 @@ Browser verification used the actual components in an isolated fixture preview: 
 
 ## Inline card expansion (2026-09-17)
 
-The follow-up request adds inline expansion to read a card without leaving Activity. The reviewed control is an unframed, centered chevron over a soft fade and blur of the clipped content; masking the preview removes its hard cutoff, while Expand and Collapse remain accessible labels without visible text. Delivery is included in PR #214 alongside the Agents responsive layout. No release or deployment is authorized.
+The follow-up request adds inline expansion to read a card without leaving Activity. The reviewed control is an unframed, centered chevron over a compact 48px fade and blur at the bottom of a 112px preview; masking the preview removes its hard cutoff, while Expand and Collapse remain accessible labels without visible text. Delivery is included in PR #214 alongside the Agents responsive layout. No release or deployment is authorized.
 
 Expand appears when the Markdown exceeds its preview height or the server reports a truncated preview. Short cards have no extra control. Expanded text uses the existing safe Markdown renderer, permits text selection and normal links, and never nests controls inside the source link. Expansion belongs to the feed card identity, so virtualization preserves it when a card leaves and re-enters the rendered range. Collapse keeps focus on its button and returns the card into view. Existing live ordering and source navigation are unchanged.
 

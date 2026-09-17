@@ -44,7 +44,7 @@ export function ExpandableContent({
 	return (
 		<div
 			ref={content}
-			className={cn("pointer-events-none relative mt-3 min-w-0", !expanded && expandable && "min-h-24")}
+			className={cn("pointer-events-none relative mt-3 min-w-0", !expanded && expandable && "min-h-16")}
 		>
 			<div
 				id={contentId}
@@ -52,7 +52,7 @@ export function ExpandableContent({
 					expanded && "pointer-events-auto relative z-10",
 					!expanded &&
 						expandable &&
-						"[mask-image:linear-gradient(to_bottom,black_calc(100%_-_5rem),transparent_calc(100%_-_1.5rem))]",
+						"[mask-image:linear-gradient(to_bottom,black_calc(100%_-_3rem),transparent_calc(100%_-_1rem))]",
 				)}
 			>
 				{expanded ? (
@@ -62,7 +62,7 @@ export function ExpandableContent({
 						<Markdown>{entry.preview}</Markdown>
 					)
 				) : (
-					<Markdown ref={preview} preview>
+					<Markdown ref={preview} preview className="max-h-28">
 						{entry.preview}
 					</Markdown>
 				)}
@@ -71,7 +71,7 @@ export function ExpandableContent({
 				<div
 					className={cn(
 						"pointer-events-none z-10 flex justify-center",
-						expanded ? "relative mt-3" : "absolute inset-x-0 bottom-0 h-20 items-end pb-1",
+						expanded ? "relative mt-2" : "absolute inset-x-0 bottom-0 h-12 items-end",
 					)}
 				>
 					{!expanded && (
@@ -82,7 +82,7 @@ export function ExpandableContent({
 					)}
 					<Button
 						variant="ghost"
-						size="icon"
+						size="icon-sm"
 						className="pointer-events-auto relative"
 						aria-label={expanded ? "Collapse" : "Expand"}
 						aria-expanded={expanded}

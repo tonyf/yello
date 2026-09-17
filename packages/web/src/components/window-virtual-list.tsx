@@ -1,5 +1,6 @@
 import { defaultRangeExtractor, useWindowVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** Uses the page scroll, with measured rows and stable item identities. */
 export function WindowVirtualList<T extends { id: string }>({
@@ -71,12 +72,15 @@ export function WindowVirtualList<T extends { id: string }>({
 		<ul
 			ref={container}
 			aria-label={label}
-			className="relative flex min-w-0 flex-col"
-			style={{
-				gap,
-				height: virtualized ? virtualizer.getTotalSize() : undefined,
-				overflowAnchor: virtualized ? "none" : undefined,
-			}}
+			className="relative flex min-w-0 flex-col gap-(--virtual-gap) h-(--virtual-height) [overflow-anchor:var(--virtual-anchor)]"
+			style={
+				// SAFETY: These CSS custom properties are consumed by the matching utility classes and inherited row padding.
+				{
+					"--virtual-gap": `${gap}px`,
+					"--virtual-height": virtualized ? `${virtualizer.getTotalSize()}px` : "auto",
+					"--virtual-anchor": virtualized ? "none" : "auto",
+				} as CSSProperties
+			}
 		>
 			{virtualized
 				? virtualizer.getVirtualItems().map((row) => {
@@ -89,8 +93,9 @@ export function WindowVirtualList<T extends { id: string }>({
 								aria-setsize={items.length}
 								data-index={row.index}
 								ref={virtualizer.measureElement}
-								className="absolute top-0 left-0 w-full"
-								style={{ transform: `translateY(${row.start - scrollMargin}px)`, paddingBottom: gap }}
+								className="absolute top-0 left-0 w-full translate-y-(--virtual-y) pb-(--virtual-gap)"
+								// SAFETY: The --virtual-y custom property supplies the row offset to the translate utility above.
+								style={{ "--virtual-y": `${row.start - scrollMargin}px` } as CSSProperties}
 								onFocusCapture={() => setFocusedId(item.id)}
 								onBlurCapture={(event) => {
 									if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);

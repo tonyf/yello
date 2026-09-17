@@ -53,6 +53,14 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
+/* External classes supplied by Shiki and Sonner outside Tailwind's generated
+   utilities. Declared here so no-unknown-classes recognizes them; the actual
+   styling comes from those libraries. */
+.shiki-themes,
+.github-light,
+.github-dark {
+}
+
 /*
  * Yello "Agent Pages" palette (docs/landing-page-v3c-mockup.html):
  * warm ink neutrals + directory yellow #F5E000. Dark is the flagship theme;
@@ -60,6 +68,11 @@
  */
 :root {
   --wordmark-foreground: #131210;
+  /* QR codes must stay black-on-white in both themes for scanning, so these
+     live here as runtime variables rather than in @theme (which only emits
+     variables referenced by a Tailwind utility). */
+  --color-qr-bg: #ffffff;
+  --color-qr-fg: #000000;
   --radius: 0.875rem;
   --background: #faf8f2;
   --foreground: #131210;

@@ -15,7 +15,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
-import { cn } from "@/lib/utils";
 
 export function NavUser({
 	user,
@@ -30,7 +29,6 @@ export function NavUser({
 	const { closeMobileSidebar, isMobile } = useSidebar();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const isAdmin = user.role === "admin";
 	const [signingOut, setSigningOut] = useState(false);
 
 	async function handleSignOut() {
@@ -60,27 +58,18 @@ export function NavUser({
 			<SidebarMenuItem>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
-						<SidebarMenuButton
-							size="lg"
-							className={cn(
-								"data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground",
-								isAdmin && "border border-amber-500/30 bg-amber-500/10",
-							)}
-						>
-							<UserView
-								className={isAdmin ? "[&_span:first-child]:text-amber-500" : undefined}
-								user={{ name: user.name, email: user.email, image: user.avatar }}
-							/>
+						<SidebarMenuButton size="lg">
+							<UserView user={{ name: user.name, email: user.email, image: user.avatar }} />
 							<EllipsisVerticalIcon className="ml-auto size-4" />
 						</SidebarMenuButton>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent
-						className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+						className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
 						side={isMobile ? "bottom" : "right"}
 						align="end"
 						sideOffset={4}
 					>
-						<DropdownMenuLabel className="p-0 font-normal">
+						<DropdownMenuLabel>
 							<div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
 								<UserView user={{ name: user.name, email: user.email, image: user.avatar }} />
 							</div>

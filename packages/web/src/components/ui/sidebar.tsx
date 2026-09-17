@@ -11,7 +11,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { customStyle } from "@/lib/css-properties";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
@@ -132,11 +131,14 @@ function SidebarProvider({
 		<SidebarContext.Provider value={contextValue}>
 			<div
 				data-slot="sidebar-wrapper"
-				style={customStyle({
-					"--sidebar-width": SIDEBAR_WIDTH,
-					"--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-					...style,
-				})}
+				style={
+					// SAFETY: CSS custom properties are not in React.CSSProperties; --sidebar-* keys are consumed by w-(--sidebar-*) classes below. Received style is forwarded after defaults.
+					{
+						"--sidebar-width": SIDEBAR_WIDTH,
+						"--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+						...style,
+					} as React.CSSProperties
+				}
 				className={cn("group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar", className)}
 				{...props}
 			>
@@ -182,9 +184,10 @@ function Sidebar({
 					data-slot="sidebar"
 					data-mobile="true"
 					className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
-					style={customStyle({
-						"--sidebar-width": SIDEBAR_WIDTH_MOBILE,
-					})}
+					style={
+						// SAFETY: CSS custom properties are not in React.CSSProperties; --sidebar-width is consumed by w-(--sidebar-width) above.
+						{ "--sidebar-width": SIDEBAR_WIDTH_MOBILE } as React.CSSProperties
+					}
 					side={side}
 				>
 					<SheetHeader className="sr-only">
@@ -573,9 +576,10 @@ function SidebarMenuSkeleton({
 			<Skeleton
 				className="h-4 max-w-(--skeleton-width) flex-1"
 				data-sidebar="menu-skeleton-text"
-				style={customStyle({
-					"--skeleton-width": width,
-				})}
+				style={
+					// SAFETY: CSS custom properties are not in React.CSSProperties; --skeleton-width is consumed by max-w-(--skeleton-width) above.
+					{ "--skeleton-width": width } as React.CSSProperties
+				}
 			/>
 		</div>
 	);

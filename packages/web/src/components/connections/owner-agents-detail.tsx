@@ -149,7 +149,7 @@ function OwnerAgentChatContent({
 		return (
 			<Alert className="mt-8" variant="destructive">
 				<AlertTitle>Your agents could not be loaded</AlertTitle>
-				<AlertDescription className="flex flex-col items-start gap-3">
+				<AlertDescription className="flex flex-col items-start">
 					<span>{error.message || "Try again."}</span>
 					<Button onClick={onRetry} size="sm" variant="outline">
 						Try again

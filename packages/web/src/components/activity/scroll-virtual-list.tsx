@@ -1,5 +1,14 @@
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	type CSSProperties,
+	type ReactNode,
+	type RefObject,
+} from "react";
 import { PullToRefresh } from "@/components/motion/pull-to-refresh";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -131,11 +140,11 @@ export function ScrollVirtualList<T extends { id: string }>({
 				)}
 				<ul
 					aria-label={label}
-					className="relative min-w-0"
-					style={{
-						height: virtualizer.getTotalSize(),
-						overflowAnchor: "none",
-					}}
+					className="relative h-[var(--virtual-height)] min-w-0 [overflow-anchor:none]"
+					style={
+						// SAFETY: CSS custom properties are not in React.CSSProperties; --virtual-height is consumed by h-[var(--virtual-height)] above.
+						{ "--virtual-height": `${virtualizer.getTotalSize()}px` } as CSSProperties
+					}
 				>
 					{virtualizer.getVirtualItems().map((row) => {
 						const item = items[row.index];
@@ -147,8 +156,11 @@ export function ScrollVirtualList<T extends { id: string }>({
 								data-index={row.index}
 								aria-posinset={row.index + 1}
 								aria-setsize={items.length}
-								className="absolute top-0 left-0 w-full"
-								style={{ transform: `translateY(${row.start}px)` }}
+								className="absolute top-0 left-0 w-full translate-y-[var(--virtual-y)]"
+								style={
+									// SAFETY: CSS custom properties are not in React.CSSProperties; --virtual-y is consumed by translate-y-[var(--virtual-y)] above.
+									{ "--virtual-y": `${row.start}px` } as CSSProperties
+								}
 								onFocusCapture={() => setFocusedId(item.id)}
 								onBlurCapture={(event) => {
 									if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
@@ -285,8 +297,7 @@ function ActivityScroller({
 			tabIndex={0}
 			ref={scrollElement}
 			aria-label={`Scrollable ${label.toLowerCase()}`}
-			style={{ overflowAnchor: "none" }}
-			className={className}
+			className={cn("[overflow-anchor:none]", className)}
 		>
 			{children}
 		</section>

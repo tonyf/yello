@@ -37,7 +37,7 @@ export function CodeBlock({ code, lang }: CodeBlockProps) {
 
 	return (
 		<div
-			className="shiki-wrapper [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:text-xs [&_pre]:leading-relaxed [&_pre]:!bg-transparent [&_code]:!bg-transparent"
+			className="[&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:text-xs [&_pre]:leading-relaxed [&_pre]:!bg-transparent [&_code]:!bg-transparent"
 			dangerouslySetInnerHTML={{ __html: html }}
 		/>
 	);

@@ -8,7 +8,7 @@ type AgentVisibilityBadgeProps = {
 export function AgentVisibilityBadge({ visibility }: AgentVisibilityBadgeProps) {
 	if (visibility === "public") {
 		return (
-			<Badge variant="default" className="gap-1">
+			<Badge variant="default">
 				<GlobeIcon className="size-3" />
 				Contacts
 			</Badge>
@@ -17,7 +17,7 @@ export function AgentVisibilityBadge({ visibility }: AgentVisibilityBadgeProps) 
 
 	if (visibility === "organization") {
 		return (
-			<Badge variant="secondary" className="gap-1">
+			<Badge variant="secondary">
 				<Building2Icon className="size-3" />
 				Organization
 			</Badge>
@@ -25,7 +25,7 @@ export function AgentVisibilityBadge({ visibility }: AgentVisibilityBadgeProps) 
 	}
 
 	return (
-		<Badge variant="secondary" className="gap-1">
+		<Badge variant="secondary">
 			<LockIcon className="size-3" />
 			Private
 		</Badge>

@@ -62,7 +62,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 
 				{status === "success" && (
 					<>
-						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
+						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-chart-2/15 dark:bg-chart-2/20">
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
 								width="24"
@@ -73,7 +73,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								strokeWidth="2"
 								strokeLinecap="round"
 								strokeLinejoin="round"
-								className="text-green-600 dark:text-green-400"
+								className="text-chart-2"
 								// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This inline SVG supplies the named status graphic; an img cannot contain its vector paths.
 								role="img"
 							>
@@ -88,7 +88,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 
 				{status === "error" && (
 					<>
-						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
+						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 dark:bg-destructive/20">
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
 								width="24"
@@ -99,7 +99,7 @@ function VerifyEmailResult({ token, callbackURL }: { token: string; callbackURL:
 								strokeWidth="2"
 								strokeLinecap="round"
 								strokeLinejoin="round"
-								className="text-red-600 dark:text-red-400"
+								className="text-destructive"
 								// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- This inline SVG supplies the named status graphic; an img cannot contain its vector paths.
 								role="img"
 							>

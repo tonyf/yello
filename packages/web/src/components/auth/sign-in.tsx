@@ -108,7 +108,7 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 		<Card className={cn("w-full max-w-sm", className)}>
 			<AuthPrompts view="signIn" />
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">{localization.auth.signIn}</CardTitle>
+				<CardTitle>{localization.auth.signIn}</CardTitle>
 			</CardHeader>
 
 			<CardContent>
@@ -120,9 +120,7 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 							)}
 
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card m-0 flex items-center">
-									{localization.auth.or}
-								</FieldSeparator>
+								<FieldSeparator className="m-0 flex items-center">{localization.auth.or}</FieldSeparator>
 							)}
 						</>
 					)}
@@ -224,7 +222,7 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 										<div className="flex items-center gap-3">
 											<Checkbox id="rememberMe" name="rememberMe" disabled={isPending} />
 
-											<FieldLabel htmlFor="rememberMe" className="cursor-pointer text-sm font-normal">
+											<FieldLabel htmlFor="rememberMe" className="cursor-pointer">
 												{localization.auth.rememberMe}
 											</FieldLabel>
 										</div>
@@ -255,9 +253,7 @@ export function SignIn({ className, socialLayout, socialPosition = "bottom" }: S
 					{socialPosition === "bottom" && (
 						<>
 							{showSeparator && (
-								<FieldSeparator className="*:data-[slot=field-separator-content]:bg-card flex items-center">
-									{localization.auth.or}
-								</FieldSeparator>
+								<FieldSeparator className="flex items-center">{localization.auth.or}</FieldSeparator>
 							)}
 
 							{socialProviders && socialProviders.length > 0 && (

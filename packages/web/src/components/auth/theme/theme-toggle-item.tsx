@@ -68,17 +68,17 @@ export function ThemeToggleItem() {
 			<Tabs className="ml-auto" value={theme} onValueChange={setTheme} onKeyDown={handleTabsKeyDown}>
 				<TabsList ref={tabsListRef} className="h-6!">
 					{themes.includes("system") && (
-						<TabsTrigger value="system" className="size-5 p-0" aria-label={localization.system}>
+						<TabsTrigger value="system" size="icon" aria-label={localization.system}>
 							<Monitor className="size-3" />
 						</TabsTrigger>
 					)}
 					{themes.includes("light") && (
-						<TabsTrigger value="light" className="size-5 p-0" aria-label={localization.light}>
+						<TabsTrigger value="light" size="icon" aria-label={localization.light}>
 							<Sun className="size-3" />
 						</TabsTrigger>
 					)}
 					{themes.includes("dark") && (
-						<TabsTrigger value="dark" className="size-5 p-0" aria-label={localization.dark}>
+						<TabsTrigger value="dark" size="icon" aria-label={localization.dark}>
 							<Moon className="size-3" />
 						</TabsTrigger>
 					)}

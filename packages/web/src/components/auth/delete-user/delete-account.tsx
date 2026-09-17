@@ -18,13 +18,12 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { deleteUserPlugin } from "@/lib/auth/delete-user-plugin";
-import { cn } from "@/lib/utils";
 
 export type DeleteAccountProps = {
 	className?: string;
@@ -82,8 +81,8 @@ export function DeleteAccount({ className }: DeleteAccountProps) {
 	};
 
 	return (
-		<Card className={cn("border-destructive", className)}>
-			<CardContent className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+		<Card className={className}>
+			<CardContent className="flex flex-col sm:flex-row sm:items-center sm:justify-between">
 				<div>
 					<p className="text-sm font-medium leading-tight">{deleteUserLocalization.deleteAccount}</p>
 
@@ -91,17 +90,16 @@ export function DeleteAccount({ className }: DeleteAccountProps) {
 				</div>
 
 				<AlertDialog open={confirmOpen} onOpenChange={handleDialogOpenChange}>
-					<AlertDialogTrigger
-						className={cn(buttonVariants({ variant: "destructive", size: "sm" }))}
-						disabled={!accounts}
-					>
-						{deleteUserLocalization.deleteAccount}
+					<AlertDialogTrigger asChild>
+						<Button variant="destructive" size="sm" disabled={!accounts}>
+							{deleteUserLocalization.deleteAccount}
+						</Button>
 					</AlertDialogTrigger>
 
 					<AlertDialogContent>
 						<form onSubmit={handleSubmit} className="flex flex-col gap-6">
 							<AlertDialogHeader>
-								<AlertDialogMedia className="bg-destructive/10 text-destructive dark:bg-destructive/20 dark:text-destructive">
+								<AlertDialogMedia>
 									<TriangleAlert />
 								</AlertDialogMedia>
 

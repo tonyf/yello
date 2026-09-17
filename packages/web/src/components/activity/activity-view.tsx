@@ -27,8 +27,7 @@ export function ActivityView(props: ActivityViewProps) {
 		<TooltipProvider>
 			<div
 				data-activity-view="feed"
-				className="workspace-page mx-auto flex w-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
-				style={{ maxWidth: "96rem" }}
+				className="workspace-page mx-auto flex w-full max-w-[96rem] min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
 			>
 				<header className="shrink-0">
 					<h1 className="display text-2xl">Activity</h1>

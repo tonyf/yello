@@ -170,11 +170,7 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 						<CardTitle>{title}</CardTitle>
 						<CardDescription>{description}</CardDescription>
 					</div>
-					{scope.type === "organization" && (
-						<Badge variant="secondary" className="capitalize">
-							{scope.role}
-						</Badge>
-					)}
+					{scope.type === "organization" && <Badge variant="secondary">{scope.role}</Badge>}
 				</div>
 			</CardHeader>
 			<BillingScopeContent
@@ -200,7 +196,7 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 				handleSelectPlan={handleSelectPlan}
 			/>
 			{canManage && !!customer && currentPlanId !== BILLING_PLAN_IDS.free && !billingUnavailable && (
-				<CardFooter className="border-t px-6 py-4">
+				<CardFooter>
 					<Button variant="outline" size="sm" onClick={handleManageBilling} disabled={openingPortal}>
 						{openingPortal ? <LoaderIcon className="animate-spin" /> : <CreditCardIcon />}
 						Manage billing
@@ -208,7 +204,7 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 				</CardFooter>
 			)}
 			{!canManage && !billingUnavailable && (
-				<CardFooter className="border-t px-6 py-4">
+				<CardFooter>
 					<p className="text-sm text-muted-foreground">Only owners and admins can change this plan.</p>
 				</CardFooter>
 			)}
@@ -260,7 +256,7 @@ function BillingScopeContent({
 	handleSelectPlan: (planId: string) => Promise<void>;
 }) {
 	return (
-		<CardContent className="space-y-6">
+		<CardContent>
 			{billingUnavailable ? (
 				<p className="text-sm text-muted-foreground">
 					Billing details are unavailable. Your plan and limits could not be checked.
@@ -398,7 +394,7 @@ function BillingPlanCard({
 	isPending: boolean;
 }) {
 	return (
-		<Card key={plan.id} className={"highlighted" in plan && plan.highlighted ? "border-primary" : undefined}>
+		<Card key={plan.id}>
 			<CardHeader>
 				<div className="flex items-center justify-between">
 					<CardTitle>{plan.name}</CardTitle>

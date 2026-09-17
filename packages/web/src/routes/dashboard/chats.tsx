@@ -179,7 +179,7 @@ function ChatSelection({
 			viewerId={viewerId}
 		/>
 	) : (
-		<Empty className="h-full rounded-none border-none">
+		<Empty className="h-full">
 			<EmptyHeader>
 				<EmptyMedia variant="icon">
 					<MessageSquareIcon />
@@ -211,11 +211,11 @@ function ChatWorkspacePanels({
 					{/* Each pane scrolls internally — the list has its own overflow-y-auto and the thread
                     has the scroller viewport — so the pane itself must never become a scroll box.
                     The style prop is the library's route to the panel's inner content div. */}
-					<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" style={{ overflow: "hidden" }}>
+					<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" className="overflow-hidden">
 						{list}
 					</ResizablePanel>
 					<ResizableHandle />
-					<ResizablePanel style={{ overflow: "hidden" }}>{thread}</ResizablePanel>
+					<ResizablePanel className="overflow-hidden">{thread}</ResizablePanel>
 				</ResizablePanelGroup>
 			)}
 		</div>

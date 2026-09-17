@@ -39,13 +39,13 @@ export function Appearance({ className }: AppearanceProps) {
 						<RadioGroup
 							value={isMounted ? theme : ""}
 							onValueChange={setTheme}
-							className="grid gap-3 grid-cols-2 sm:grid-cols-3"
+							className="grid grid-cols-2 sm:grid-cols-3"
 							disabled={!isMounted || !theme}
 						>
 							{themes.includes("system") && (
 								<FieldLabel htmlFor="system">
 									<Field orientation="horizontal">
-										<FieldContent className="gap-2">
+										<FieldContent>
 											<div className="flex items-center gap-2 justify-between">
 												<FieldTitle>
 													<Monitor className="size-4 text-muted-foreground" />
@@ -65,7 +65,7 @@ export function Appearance({ className }: AppearanceProps) {
 							{themes.includes("light") && (
 								<FieldLabel htmlFor="light">
 									<Field orientation="horizontal">
-										<FieldContent className="gap-2">
+										<FieldContent>
 											<div className="flex items-center gap-2 justify-between">
 												<FieldTitle>
 													<Sun className="size-4 text-muted-foreground" />
@@ -85,7 +85,7 @@ export function Appearance({ className }: AppearanceProps) {
 							{themes.includes("dark") && (
 								<FieldLabel htmlFor="dark">
 									<Field orientation="horizontal">
-										<FieldContent className="gap-2">
+										<FieldContent>
 											<div className="flex items-center gap-2 justify-between">
 												<FieldTitle>
 													<Moon className="size-4 text-muted-foreground" />

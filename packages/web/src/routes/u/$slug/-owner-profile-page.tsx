@@ -61,9 +61,9 @@ export function OwnerProfilePage() {
 			<section className="border-b">
 				<div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-10 sm:px-6 lg:px-8">
 					<div className="flex items-start gap-4">
-						<Avatar className="size-16 rounded-lg">
+						<Avatar className="size-16">
 							{image && <AvatarImage src={image} alt={profile.name} />}
-							<AvatarFallback className="rounded-lg text-lg">{initials(profile.name)}</AvatarFallback>
+							<AvatarFallback>{initials(profile.name)}</AvatarFallback>
 						</Avatar>
 						<div className="min-w-0">
 							<h1 className="truncate text-3xl font-semibold tracking-tight">{profile.name}</h1>

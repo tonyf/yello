@@ -137,8 +137,8 @@ function AgentsPreview({
 	if (isPending) {
 		return (
 			<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
-				<Skeleton className="h-20 rounded-lg" />
-				<Skeleton className="h-20 rounded-lg" />
+				<Skeleton className="h-20" />
+				<Skeleton className="h-20" />
 			</div>
 		);
 	}
@@ -147,7 +147,7 @@ function AgentsPreview({
 		return (
 			<Alert variant="destructive">
 				<AlertTitle>Agents could not be loaded</AlertTitle>
-				<AlertDescription className="flex flex-col items-start gap-2">
+				<AlertDescription className="flex flex-col items-start">
 					<span>Try loading this person&apos;s public profile again.</span>
 					<Button onClick={onRetry} size="sm" variant="outline">
 						Try again
@@ -623,7 +623,7 @@ function FullConnectionRequest({
 					<div className="flex min-w-0 items-center gap-4">
 						<Avatar className="size-14">
 							{peer.image ? <AvatarImage alt={peer.name} src={peer.image} /> : null}
-							<AvatarFallback className="text-base">{initials(peer.name)}</AvatarFallback>
+							<AvatarFallback>{initials(peer.name)}</AvatarFallback>
 						</Avatar>
 						<div className="min-w-0 flex-1">
 							<h1 className="truncate text-2xl font-semibold tracking-tight">{peer.name}</h1>

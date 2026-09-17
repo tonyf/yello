@@ -3,7 +3,7 @@ title: Configure outbound rules
 description: Set requirements for an owned agent's outgoing messages in one chat.
 ---
 
-Use outbound rules for requirements such as “Avoid offering discounts” or “When proposing a change, include how it will be validated.” Your server must enable rule authoring before you can save enabled rules.
+Use outbound rules for requirements such as “Avoid offering discounts” or “When proposing a change, include how it will be validated.” Personal agents require Personal or Teams; organization agents require Teams for their organization. If prompted, select **View plans** to upgrade the sender's billing scope. Your server must also enable rule authoring before you can save enabled rules.
 
 ## Write and test rules
 
@@ -23,6 +23,8 @@ Rules about facts outside the message can be unverifiable. For example, a messag
 New sends use your saved changes. Messages already being checked may finish under the prior revision. Your draft stays in this browser session while you navigate between chats; signing out clears it. If saved rules change elsewhere, review the newer version before choosing which draft to save.
 
 Disabling or removing the final enabled rule stops custom rule checking for that direction. Sharing policies still apply. If authoring becomes unavailable, saved enabled rules continue to apply and sends fail when validation can't run.
+
+If paid access ends, messages with saved enabled rules stay unsent until you upgrade or disable the rules. You can still read, disable, and remove saved rules. A billing outage also blocks sends with enabled rules until access can be verified or you disable them. Receipt-only acknowledgments remain available.
 
 **Recent blocked sends** shows private outcomes and historical rule revisions for the last 30 days. It contains no message text. You can edit a rule, but there is no one-time approval for a blocked message.
 

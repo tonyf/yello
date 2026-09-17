@@ -4,6 +4,7 @@ import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
 import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
+import { RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
@@ -136,8 +137,8 @@ beforeEach(() => {
 		agentAId: agentId,
 		agentBId: peerId,
 		storage,
-		agentA: { id: agentId, userId },
-		agentB: { id: peerId, userId },
+		agentA: { id: agentId, userId, organizationId: null },
+		agentB: { id: peerId, userId, organizationId: null },
 	});
 	mocks.select.mockReturnValue({
 		from: () => ({
@@ -183,48 +184,60 @@ it("requires fence authority and rejects the removed legacy send shape", async (
 	expect(mocks.append).not.toHaveBeenCalled();
 });
 
-it.each(["outbound_rule_rejected", "outbound_rule_uncertain", "outbound_rule_validation_unavailable"] as const)(
-	"%s appends neither a message nor its receipt",
-	async (error) => {
-		const input = body();
-		mocks.prepare.mockRejectedValueOnce(
-			new OutboundSendRejected(
-				{
-					error,
-					message: "Message not sent.",
-					chatId,
-					senderAgentId: agentId,
-					operationId: input.operationId,
-					evaluationId: crypto.randomUUID(),
-					policyRevision: 1,
-					mutation: "none",
-					retryable: error.endsWith("unavailable"),
-					failedRules: [],
-					nextAction: "contact_owner",
-				},
-				60,
-			),
-		);
-
-		const response = await send({
-			...input,
-			receipt: {
-				peerStreamId: storage.directions[1].streamId,
-				peerGeneration: storage.directions[1].generation,
-				nextPosition: "0",
-				batchId: "rule-test-batch",
+it.each([
+	"outbound_rule_rejected",
+	"outbound_rule_uncertain",
+	"outbound_rule_validation_unavailable",
+	"outbound_rule_plan_required",
+	"outbound_rule_billing_unavailable",
+] as const)("%s appends neither a message nor its receipt", async (error) => {
+	const input = body();
+	mocks.prepare.mockRejectedValueOnce(
+		new OutboundSendRejected(
+			{
+				error,
+				message: "Message not sent.",
+				chatId,
+				senderAgentId: agentId,
+				operationId: input.operationId,
+				evaluationId: crypto.randomUUID(),
+				policyRevision: 1,
+				mutation: "none",
+				retryable: error.endsWith("unavailable"),
+				failedRules: [],
+				nextAction: "contact_owner",
 			},
-		});
+			60,
+		),
+	);
 
-		expect(response.status).toBe(
-			error === "outbound_rule_rejected" ? 403 : error === "outbound_rule_uncertain" ? 422 : 503,
-		);
-		expect(await response.json()).toMatchObject({ error, mutation: "none", operationId: input.operationId });
-		expect(mocks.append).not.toHaveBeenCalled();
-		expect(mocks.persistReveals).not.toHaveBeenCalled();
-		expect(mocks.markDelivered).not.toHaveBeenCalled();
-	},
-);
+	const response = await send({
+		...input,
+		receipt: {
+			peerStreamId: storage.directions[1].streamId,
+			peerGeneration: storage.directions[1].generation,
+			nextPosition: "0",
+			batchId: "rule-test-batch",
+		},
+	});
+
+	expect(response.status).toBe(RULE_ERROR_STATUS[error]);
+	expect(await response.json()).toMatchObject({ error, mutation: "none", operationId: input.operationId });
+	expect(mocks.append).not.toHaveBeenCalled();
+	expect(mocks.persistReveals).not.toHaveBeenCalled();
+	expect(mocks.markDelivered).not.toHaveBeenCalled();
+});
+
+it.each(["A", "B"])("resolves sender %s billing scope from the stored profile", async (side) => {
+	const organizationId = crypto.randomUUID();
+	const sender = { id: agentId, userId, organizationId };
+	const peer = { id: peerId, userId, organizationId: crypto.randomUUID() };
+	const agentA = side === "A" ? sender : peer;
+	const agentB = side === "B" ? sender : peer;
+	mocks.find.mockResolvedValue({ id: chatId, agentAId: agentA.id, agentBId: agentB.id, agentA, agentB, storage });
+	expect((await send(body())).status).toBe(201);
+	expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ ownerId: userId, organizationId }));
+});
 
 it("receipt-only operations do not invoke rule validation", async () => {
 	const { message: _message, ...input } = body();

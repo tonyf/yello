@@ -44,6 +44,16 @@ function printRules(command: string, data: OutboundRuleSet, pretty: boolean, ser
 	if (!pretty) return printSuccess(command, data, { serverUrl, agentId: data.senderAgentId });
 	console.log(`Outbound rules · revision ${data.revision}`);
 
+	if (data.access.status === "upgrade_required")
+		console.log(
+			"Outbound rules require a paid plan for the sender. Upgrade or disable saved rules to send messages.",
+		);
+
+	if (data.access.status === "billing_unavailable")
+		console.log(
+			"Billing could not be verified. Sends with enabled rules remain blocked until access is restored or the rules are disabled.",
+		);
+
 	if (!data.rules.length) console.log("No custom outbound rules.");
 
 	for (const rule of data.rules)

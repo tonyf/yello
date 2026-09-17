@@ -25,6 +25,12 @@ does not silently rewrite, decompose, or interpret them into executable code.
 The editor encourages one requirement per rule, because independent judgments
 produce better decisions and useful rejection reasons.
 
+Outbound rules are a paid feature. Personal agents require an active Personal or
+Teams subscription on their owner's account; organization agents require Teams
+on their organization's account. If access ends, saved enabled rules block sends
+until the owner upgrades or disables/removes the rules. Reading and removing rules
+remain available, and receipt-only operations never require paid access.
+
 ### Recommended first version
 
 | Decision | Behavior |

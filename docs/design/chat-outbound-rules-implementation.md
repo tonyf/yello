@@ -3,7 +3,9 @@
 Objective: implement [the reviewed specification](chat-outbound-rules.md) across
 server, web, and CLI. Authorized by “Okay cool let's implement” on September 17,
 2026. The subsequent instruction requires embedded PostgreSQL for E2E, matching
-the Portless dev server. No release authorization has been given.
+the Portless dev server. No release authorization has been given. On September 17, the user also requested
+paid access for individual and organization plans and chose to block sends after
+downgrade until the owner upgrades or disables the rules.
 
 ## Implementation
 
@@ -92,3 +94,27 @@ Merging this CLI/skill change to main automatically enters `Publish main` and
 allocates a release after successful CI. The final merge/release decision must
 be authorized before merging. No production configuration or deployment has
 been changed by this task.
+
+
+## Paid feature extension, September 17, 2026
+
+Rule editing, testing, and enforcement require a fresh active Personal or Teams
+subscription in the sender's billing scope. Saved rules remain readable and can
+be disabled or removed after downgrade or billing failure. Sends with enabled
+rules fail before message/receipt append when access is missing or unavailable.
+No TypeSafe call occurs on a billing rejection. The web editor explains the
+required plan and opens billing for the sender's scope. Plan changes invalidate
+rule access queries. CLI errors preserve writer and acknowledgment recovery.
+
+Existing paid pricing versions qualify by stable plan ID; no Autumn catalog
+migration or subscription repricing is required. See the
+[operating contract](chat-outbound-rules-operations.md#paid-access).
+
+Local verification passed: 101 server tests, 56 web tests, and 36 CLI tests;
+root lint/format and type checks; CLI, production web, and docs builds. Regression
+coverage includes billing scope isolation, both participant positions, expiry,
+downgrade/restoration, billing timeouts, mutation-free rejection, receipt recovery,
+and owner cleanup. The personal/organization upgrade notices and billing outage
+recovery were visually reviewed through Portless at desktop and 390px content
+widths. PR #205 carries the implementation; final hosted results are recorded there.
+No release or production billing configuration has been changed.

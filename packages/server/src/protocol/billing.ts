@@ -11,6 +11,9 @@ export const BILLING_PLAN_IDS = {
 	org: "org",
 } as const;
 
+/** Plan-level benefit shared by every pricing version, including existing subscribers. */
+export const OUTBOUND_RULE_PLAN_IDS = [BILLING_PLAN_IDS.standard, BILLING_PLAN_IDS.org] as const;
+
 export const BILLING_PLANS = {
 	free: { id: BILLING_PLAN_IDS.free, name: "Free", monthlyPrice: 0, publicAgentLimit: 1 },
 	standard: { id: BILLING_PLAN_IDS.standard, name: "Personal", monthlyPrice: 10, publicAgentLimit: null },

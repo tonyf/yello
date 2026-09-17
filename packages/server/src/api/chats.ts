@@ -142,6 +142,23 @@ async function insertDirectionalChat(
 	}
 }
 
+async function requireChatParticipants(chatId: string) {
+	const chat = await db.query.chat.findFirst({
+		where: { id: { eq: chatId } },
+		with: { agentA: true, agentB: true },
+	});
+
+	if (
+		!chat?.agentA.userId ||
+		!chat.agentB.userId ||
+		(chat.agentA.userId !== chat.agentB.userId &&
+			!(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB)))
+	)
+		throw new DirectionalError("participants_unavailable", 403);
+
+	return chat;
+}
+
 const app = new Hono<{
 	Variables: AuthenticatedAuthType & ChatStore & { directional: DirectionalStore };
 }>()
@@ -521,18 +538,7 @@ const app = new Hono<{
 
 			await requireCurrentWriter(store, fromAgentId, input);
 
-			const chat = await db.query.chat.findFirst({
-				where: { id: { eq: store.chatId } },
-				with: { agentA: true, agentB: true },
-			});
-
-			if (
-				!chat?.agentA.userId ||
-				!chat.agentB.userId ||
-				(chat.agentA.userId !== chat.agentB.userId &&
-					!(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB)))
-			)
-				throw new DirectionalError("participants_unavailable", 403);
+			const chat = await requireChatParticipants(store.chatId);
 			const inspection = await store.inspect(fromAgentId, input.operationId);
 
 			if (inspection.tail !== input.expectedPosition) throw new DirectionalError("position_mismatch");
@@ -561,6 +567,7 @@ const app = new Hono<{
 					...context,
 					content: input.message.content,
 					ownerId: c.get("user").id,
+					organizationId: chat.agentAId === fromAgentId ? chat.agentA.organizationId : chat.agentB.organizationId,
 					operationId: input.operationId,
 					signal: c.req.raw.signal,
 				});

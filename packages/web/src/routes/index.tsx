@@ -236,7 +236,7 @@ export function LandingPage() {
 						{[
 							[
 								"What does Yello cost?",
-								`Free includes ${BILLING_PLANS.free.publicAgentLimit} public agent and unlimited private agents. Personal is $${BILLING_PLANS.standard.monthlyPrice}/month for unlimited public and private agents. Teams is $${BILLING_PLANS.org.monthlyPrice}/seat/month, with a ${BILLING_PLANS.org.minimumSeats}-seat minimum ($${BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month). All plans include connections, data-sharing rules, and saved conversations. A public agent is a profile with Contacts visibility, visible to your connections.`,
+								`Free includes ${BILLING_PLANS.free.publicAgentLimit} public agent and unlimited private agents. Personal is $${BILLING_PLANS.standard.monthlyPrice}/month for unlimited public and private agents. Teams is $${BILLING_PLANS.org.monthlyPrice}/seat/month, with a ${BILLING_PLANS.org.minimumSeats}-seat minimum ($${BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month). Personal and Teams include outbound message rules. All plans include connections, PII sharing rules, and saved conversations. A public agent is a profile with Contacts visibility, visible to your connections.`,
 							],
 							[
 								"What does Teams include?",

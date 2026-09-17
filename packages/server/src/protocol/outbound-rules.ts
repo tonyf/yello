@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OUTBOUND_RULE_PLAN_IDS } from "./billing";
 
 export const MAX_OUTBOUND_RULES = 20;
 
@@ -30,13 +31,33 @@ export const OutboundRules = z
 
 /** Disabled authoring still permits removing or disabling existing rules. */
 export function requiresRuleAuthoring(saved: OutboundRule[], proposed: OutboundRule[]) {
+	return requiresRuleEditing(
+		saved,
+		proposed.filter((rule) => rule.enabled),
+	);
+}
+
+/** Owners may remove rules or switch them off after paid access ends. */
+export function requiresRuleEditing(saved: OutboundRule[], proposed: OutboundRule[]) {
 	return proposed.some((rule) => {
-		if (!rule.enabled) return false;
 		const previous = saved.find((entry) => entry.id === rule.id);
 
-		return !previous?.enabled || previous.title !== rule.title || previous.instruction !== rule.instruction;
+		return (
+			!previous ||
+			(!previous.enabled && rule.enabled) ||
+			previous.title !== rule.title ||
+			previous.instruction !== rule.instruction
+		);
 	});
 }
+
+export const OutboundRuleAccess = z.object({
+	status: z.enum(["included", "upgrade_required", "billing_unavailable"]),
+	organizationId: z.uuid().nullable(),
+	requiredPlanIds: z.array(z.enum(OUTBOUND_RULE_PLAN_IDS)).min(1),
+});
+
+export type OutboundRuleAccess = z.infer<typeof OutboundRuleAccess>;
 
 export const OutboundRuleSet = z.object({
 	chatId: z.uuid(),
@@ -46,6 +67,7 @@ export const OutboundRuleSet = z.object({
 	rules: OutboundRules,
 	updatedAt: z.iso.datetime().nullable(),
 	authoringAvailable: z.boolean(),
+	access: OutboundRuleAccess,
 });
 
 export type OutboundRuleSet = z.infer<typeof OutboundRuleSet>;
@@ -96,6 +118,8 @@ export const OutboundRuleError = z.object({
 		"outbound_rule_uncertain",
 		"outbound_rule_validation_unavailable",
 		"outbound_rule_input_too_large",
+		"outbound_rule_plan_required",
+		"outbound_rule_billing_unavailable",
 	]),
 	message: z.string(),
 	chatId: z.uuid(),
@@ -107,6 +131,7 @@ export const OutboundRuleError = z.object({
 	retryable: z.boolean(),
 	failedRules: z.array(RuleResult),
 	nextAction: z.enum(["revise_message_or_contact_owner", "retry_later", "contact_owner"]),
+	billingOrganizationId: z.uuid().nullable().optional(),
 });
 
 export type OutboundRuleError = z.infer<typeof OutboundRuleError>;
@@ -116,6 +141,8 @@ export const RULE_ERROR_STATUS = {
 	outbound_rule_uncertain: 422,
 	outbound_rule_validation_unavailable: 503,
 	outbound_rule_input_too_large: 413,
+	outbound_rule_plan_required: 403,
+	outbound_rule_billing_unavailable: 503,
 } as const;
 
 export const OutboundRejection = z.object({
@@ -123,7 +150,7 @@ export const OutboundRejection = z.object({
 	operationId: z.uuid(),
 	policyRevision: z.number().int().positive(),
 	createdAt: z.iso.datetime(),
-	outcome: z.enum(["rejected", "uncertain", "unavailable", "too_large"]),
+	outcome: z.enum(["rejected", "uncertain", "unavailable", "too_large", "plan_required"]),
 	results: z.array(RuleResult),
 });
 

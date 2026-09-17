@@ -13,7 +13,8 @@ import { isPermissionAccessError } from "./queries";
 export type RuleDirection = { chatId: string; senderAgentId: string; viewerId: string };
 
 export const ruleKeys = {
-	saved: (chatId: string) => ["outbound-rules", chatId] as const,
+	all: () => ["outbound-rules"] as const,
+	saved: (chatId: string) => [...ruleKeys.all(), chatId] as const,
 	history: (chatId: string) => ["outbound-rejections", chatId] as const,
 	direction: (direction: RuleDirection) =>
 		[...ruleKeys.saved(direction.chatId), direction.senderAgentId, direction.viewerId] as const,

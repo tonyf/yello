@@ -6,7 +6,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ruleKeys } from "@/lib/outbound-rule-queries";
 import { OutboundRulesTab } from "./outbound-rules";
 
-vi.mock("@/lib/auth-client", () => ({ authClient: {} }));
+const billing = vi.hoisted(() => ({ setActive: vi.fn(), refetch: vi.fn(), navigate: vi.fn(), error: vi.fn() }));
+
+vi.mock("@/lib/auth-client", () => ({ authClient: { organization: { setActive: billing.setActive } } }));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => billing.navigate }));
+
+vi.mock("autumn-js/react", () => ({ useCustomer: () => ({ refetch: billing.refetch }) }));
+
+vi.mock("sonner", () => ({ toast: { error: billing.error, success: vi.fn() } }));
 
 const direction = { chatId: crypto.randomUUID(), senderAgentId: crypto.randomUUID(), viewerId: crypto.randomUUID() };
 
@@ -25,6 +33,10 @@ let failSave = false;
 let failLoad = false;
 
 beforeEach(() => {
+	vi.clearAllMocks();
+	billing.setActive.mockResolvedValue({ error: null });
+	billing.refetch.mockResolvedValue(undefined);
+	billing.navigate.mockResolvedValue(undefined);
 	saved = {
 		...direction,
 		recipientAgentId: crypto.randomUUID(),
@@ -32,6 +44,7 @@ beforeEach(() => {
 		rules: [rule],
 		updatedAt: null,
 		authoringAvailable: true,
+		access: { status: "included", organizationId: null, requiredPlanIds: ["standard", "org"] },
 	};
 	client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	requests.length = 0;
@@ -192,4 +205,57 @@ test("an owner can disable one rule while retaining another during an authoring 
 			{ id: second.id, enabled: true },
 		],
 	});
+});
+
+test("Free disables rule creation and testing but lets the owner disable saved rules", async () => {
+	saved = { ...saved, authoringAvailable: false, access: { ...saved.access, status: "upgrade_required" } };
+	mount();
+	await screen.findByText("Outbound rules require a paid plan");
+	expect(screen.getByRole("button", { name: "Add rule" })).toBeDisabled();
+	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "A message" } });
+	expect(screen.getByRole("button", { name: "Test message" })).toBeDisabled();
+	await editTitle("Cannot save a changed rule");
+	expect(screen.getByRole("button", { name: "Save rules" })).toBeDisabled();
+	await editTitle(rule.title);
+	await userEvent.click(screen.getByRole("switch", { name: "Enabled" }));
+	expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
+	await userEvent.click(screen.getByRole("button", { name: "Save rules" }));
+	await waitFor(() => expect(saved.rules[0]?.enabled).toBe(false));
+});
+
+test.each([null, "90000000-0000-4000-8000-000000000001"])(
+	"opens billing in the sender's scope %s",
+	async (organizationId) => {
+		saved = {
+			...saved,
+			authoringAvailable: false,
+			access: { ...saved.access, status: "upgrade_required", organizationId },
+		};
+		mount();
+		await userEvent.click(await screen.findByRole("button", { name: "View plans" }));
+		await waitFor(() => expect(billing.navigate).toHaveBeenCalledWith({ to: "/dashboard/billing" }));
+		expect(billing.setActive).toHaveBeenCalledWith({ organizationId });
+		expect(billing.setActive.mock.invocationCallOrder[0]).toBeLessThan(billing.refetch.mock.invocationCallOrder[0]);
+		expect(billing.refetch.mock.invocationCallOrder[0]).toBeLessThan(billing.navigate.mock.invocationCallOrder[0]);
+	},
+);
+
+test("a failed scope switch keeps the user in the editor", async () => {
+	saved = { ...saved, authoringAvailable: false, access: { ...saved.access, status: "upgrade_required" } };
+	billing.setActive.mockResolvedValue({ error: { message: "Scope is unavailable" } });
+	mount();
+	await userEvent.click(await screen.findByRole("button", { name: "View plans" }));
+	await waitFor(() => expect(billing.error).toHaveBeenCalledWith("Scope is unavailable"));
+	expect(billing.navigate).not.toHaveBeenCalled();
+	expect(billing.refetch).not.toHaveBeenCalled();
+});
+
+test("billing outages explain blocked sends without offering an upgrade", async () => {
+	saved = { ...saved, authoringAvailable: false, access: { ...saved.access, status: "billing_unavailable" } };
+	mount();
+	expect(await screen.findByText("Billing is temporarily unavailable")).toBeVisible();
+	expect(screen.getByText(/Messages governed by your saved rules stay unsent/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "View plans" })).toBeNull();
+	await userEvent.click(screen.getByRole("switch", { name: "Enabled" }));
+	expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
 });

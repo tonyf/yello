@@ -1,6 +1,11 @@
 import { db } from "@server/db";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import { type AuthenticatedAuthType, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import {
+	outboundRuleAccess,
+	requireOutboundRuleAccess,
+	RuleBillingError,
+} from "@server/features/communication-rules/billing";
 import { admitRuleEvaluation } from "@server/features/communication-rules/enforcement";
 import {
 	evaluateRules,
@@ -29,6 +34,7 @@ import {
 	OutboundRuleSet,
 	type RuleEvaluation,
 	requiresRuleAuthoring,
+	requiresRuleEditing,
 	SetOutboundRules,
 } from "@server/protocol/outbound-rules";
 import { Hono } from "hono";
@@ -52,12 +58,20 @@ async function directionFor(chatId: string, senderAgentId: string, userId: strin
 	if (sender.userId !== recipient.userId && !(await canAgentsInteractWithRelationships(sender, recipient)))
 		return null;
 
-	return { chatId, senderAgentId, recipientAgentId: recipient.id, ownerId: userId };
+	return {
+		chatId,
+		senderAgentId,
+		recipientAgentId: recipient.id,
+		ownerId: userId,
+		organizationId: sender.organizationId,
+	};
 }
 
 type RuleDirection = NonNullable<Awaited<ReturnType<typeof directionFor>>>;
 
-function savedResponse(direction: RuleDirection, row: StoredRuleSet | null): OutboundRuleSet {
+async function savedResponse(direction: RuleDirection, row: StoredRuleSet | null): Promise<OutboundRuleSet> {
+	const access = await accessFor(direction);
+
 	return {
 		chatId: direction.chatId,
 		senderAgentId: direction.senderAgentId,
@@ -65,17 +79,23 @@ function savedResponse(direction: RuleDirection, row: StoredRuleSet | null): Out
 		revision: row?.revision ?? 0,
 		rules: row?.rules ?? [],
 		updatedAt: row?.updatedAt.toISOString() ?? null,
-		authoringAvailable: ruleAuthoringAvailable(),
+		authoringAvailable: ruleAuthoringAvailable() && access.status === "included",
+		access,
 	};
 }
 
+function accessFor(direction: RuleDirection) {
+	return outboundRuleAccess({ userId: direction.ownerId, organizationId: direction.organizationId });
+}
+
 async function canEditRules(direction: RuleDirection, input: z.infer<typeof SetOutboundRules>) {
-	if (ruleAuthoringAvailable()) return true;
 	const current = await loadRuleSet(direction.chatId, direction.senderAgentId);
 
 	if (input.expectedRevision !== (current?.revision ?? 0)) throw new RuleRevisionConflict();
 
-	return !requiresRuleAuthoring(current?.rules ?? [], input.rules);
+	if (requiresRuleEditing(current?.rules ?? [], input.rules)) requireOutboundRuleAccess(await accessFor(direction));
+
+	return ruleAuthoringAvailable() || !requiresRuleAuthoring(current?.rules ?? [], input.rules);
 }
 
 async function preview(
@@ -100,7 +120,10 @@ async function preview(
 			includeEvaluationContent: rules.some((rule) => rule.enabled),
 		});
 
-		if (rules.some((rule) => rule.enabled)) await admitRuleEvaluation(direction.ownerId, direction.senderAgentId);
+		if (rules.some((rule) => rule.enabled)) {
+			requireOutboundRuleAccess(await accessFor(direction));
+			await admitRuleEvaluation(direction.ownerId, direction.senderAgentId);
+		}
 
 		const result = await evaluateRules(prepared.evaluationContent ?? prepared.storedContent, rules, signal);
 
@@ -118,6 +141,15 @@ async function preview(
 const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.onError((error, c) => {
+		if (error instanceof RuleBillingError) {
+			if (error.retryable) c.header("Retry-After", "60");
+
+			return c.json(
+				{ error: error.code, message: error.message, access: error.access, retryable: error.retryable },
+				error.status,
+			);
+		}
+
 		if (error instanceof RuleRevisionConflict)
 			return c.json({ error: "outbound_rules_conflict", message: error.message }, 409);
 
@@ -154,7 +186,7 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (!direction) return c.json({ error: "outbound_rules_not_found" }, 404);
 
-			return c.json(savedResponse(direction, await loadRuleSet(chatId, senderAgentId)));
+			return c.json(await savedResponse(direction, await loadRuleSet(chatId, senderAgentId)));
 		},
 	)
 	.put(
@@ -181,7 +213,7 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 
 			return c.json(
-				savedResponse(
+				await savedResponse(
 					direction,
 					await saveRuleSet(chatId, senderAgentId, direction.ownerId, input.expectedRevision, input.rules),
 				),

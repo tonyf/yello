@@ -55,7 +55,9 @@ export const chatOutboundEvaluation = pgTable(
 		policyRevision: integer().notNull(),
 		operationId: uuid().notNull(),
 		contentDigest: text().notNull(),
-		outcome: text().$type<"allowed" | "rejected" | "uncertain" | "unavailable" | "too_large">().notNull(),
+		outcome: text()
+			.$type<"allowed" | "rejected" | "uncertain" | "unavailable" | "too_large" | "plan_required">()
+			.notNull(),
 		results: jsonb().$type<RuleResult[]>().notNull(),
 		requestedModel: text().notNull(),
 		returnedModel: text(),

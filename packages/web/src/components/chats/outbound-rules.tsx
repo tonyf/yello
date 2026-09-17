@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	MAX_OUTBOUND_RULES,
 	requiresRuleAuthoring,
+	requiresRuleEditing,
 	OutboundRules,
 	type OutboundRule,
 	type OutboundRuleSet,
@@ -26,6 +27,7 @@ import {
 	useSaveOutboundRules,
 	useTestOutboundRules,
 } from "@/lib/outbound-rule-queries";
+import { OutboundRuleAvailability } from "./outbound-rule-access";
 
 type RulesProps = RuleDirection & { senderName: string; recipientName: string };
 
@@ -92,7 +94,10 @@ function RulesEditor(props: RulesProps & { saved: OutboundRuleSet }) {
 	const valid = OutboundRules.safeParse(current.rules);
 
 	const canSave =
-		valid.success && !conflict && (saved.authoringAvailable || !requiresRuleAuthoring(saved.rules, current.rules));
+		valid.success &&
+		!conflict &&
+		(saved.authoringAvailable || !requiresRuleAuthoring(saved.rules, current.rules)) &&
+		(saved.access.status === "included" || !requiresRuleEditing(saved.rules, current.rules));
 
 	const replaceRules = (rules: OutboundRule[]) => update({ ...current, rules });
 
@@ -119,15 +124,7 @@ function RulesEditor(props: RulesProps & { saved: OutboundRuleSet }) {
 					and external facts are not included.
 				</p>
 			</div>
-			{!saved.authoringAvailable && (
-				<Alert>
-					<AlertTitle>Rule authoring is unavailable</AlertTitle>
-					<AlertDescription>
-						New rules cannot be enabled yet. Saved enabled rules continue to apply. You can still disable or
-						remove them.
-					</AlertDescription>
-				</Alert>
-			)}
+			<OutboundRuleAvailability saved={saved} />
 			{conflict && (
 				<RuleConflict
 					saved={saved}
@@ -171,7 +168,9 @@ function RulesEditor(props: RulesProps & { saved: OutboundRuleSet }) {
 			<RuleTester
 				direction={props}
 				draft={current}
-				disabled={!valid.success || conflict}
+				disabled={
+					!valid.success || conflict || (saved.access.status !== "included" && current.rules.some(ruleEnabled))
+				}
 				onSample={(sample) => update({ ...current, sample })}
 			/>
 			<RejectionHistory direction={props} senderName={props.senderName} rules={current.rules} />
@@ -400,13 +399,15 @@ function RejectionHistory({
 						</time>
 					</div>
 					<span>
-						{entry.outcome === "unavailable"
-							? "Validation unavailable"
-							: entry.outcome === "too_large"
-								? "Message too large to validate"
-								: entry.outcome === "uncertain"
-									? "Could not verify"
-									: "Blocked"}{" "}
+						{entry.outcome === "plan_required"
+							? "Paid plan required"
+							: entry.outcome === "unavailable"
+								? "Validation unavailable"
+								: entry.outcome === "too_large"
+									? "Message too large to validate"
+									: entry.outcome === "uncertain"
+										? "Could not verify"
+										: "Blocked"}{" "}
 						· No message was sent
 					</span>
 					{entry.results

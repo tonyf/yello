@@ -488,7 +488,11 @@ test("an already presented batch accepts a late ACK after exclusion without rede
 	expect(f.coordinator.nextReadPosition).toBe("1");
 });
 
-test("typed pre-append outage keeps the writer and pending acknowledgment usable", async () => {
+test.each([
+	{ code: "outbound_rule_validation_unavailable", status: 503 },
+	{ code: "outbound_rule_billing_unavailable", status: 503 },
+	{ code: "outbound_rule_plan_required", status: 403 },
+])("$code keeps the writer and pending acknowledgment usable", async ({ code, status }) => {
 	const f = fixture();
 	const attempts: AppendOperation[] = [];
 	let reject = true;
@@ -504,7 +508,7 @@ test("typed pre-append outage keeps the writer and pending acknowledgment usable
 				reject = false;
 
 				const details = {
-					error: "outbound_rule_validation_unavailable",
+					error: code,
 					message: "Validation unavailable",
 					chatId: coordinator.chatId,
 					senderAgentId: f.inspection.own.agentId,
@@ -512,12 +516,19 @@ test("typed pre-append outage keeps the writer and pending acknowledgment usable
 					evaluationId: crypto.randomUUID(),
 					policyRevision: 1,
 					mutation: "none",
-					retryable: true,
+					retryable: status === 503,
 					failedRules: [],
 					nextAction: "retry_later",
 				};
 
-				throw new CliError(details.message, details.error, 503, details, undefined, 60);
+				throw new CliError(
+					details.message,
+					details.error,
+					status,
+					details,
+					undefined,
+					status === 503 ? 60 : undefined,
+				);
 			}
 
 			return {
@@ -535,8 +546,8 @@ test("typed pre-append outage keeps the writer and pending acknowledgment usable
 	await coordinator.tick();
 	const batch = coordinator.batch!;
 	await expect(coordinator.ack(batch.id, batch.handle, "blocked reply")).rejects.toMatchObject({
-		status: 503,
-		retryAfterSeconds: 60,
+		status,
+		retryAfterSeconds: status === 503 ? 60 : undefined,
 	});
 	expect(coordinator.paused).toBe(false);
 	expect(coordinator.status().writer.nextPosition).toBe("0");

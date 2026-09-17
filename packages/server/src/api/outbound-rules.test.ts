@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import type { Customer } from "autumn-js";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,7 @@ vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 import { db, dbPool } from "@server/db";
 import { toJsonb } from "@server/db/jsonb";
 import * as s from "@server/db/schema";
+import { autumn } from "@server/features/billing";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
 import { loadRuleSet, pruneRuleEvaluations, saveRuleSet } from "@server/features/communication-rules/store";
 import { prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
@@ -71,6 +73,7 @@ function request(
 		method?: string;
 		body?: unknown;
 		capability?: string;
+		activeOrganizationId?: string;
 	} = {},
 ) {
 	const userId = input.userId === undefined ? owner : input.userId;
@@ -80,6 +83,7 @@ function request(
 			const user = userId ? { id: userId, name: "Owner", email: "owner@example.test" } : null;
 			c.set("user", user);
 			c.set("agent", null);
+			c.set("activeOrganizationId", input.activeOrganizationId ?? null);
 			c.set(
 				"agentSession",
 				input.agentId
@@ -113,12 +117,13 @@ async function save(rules = [rule], expectedRevision = 0) {
 	return response.json();
 }
 
-function send(content = "Candidate message") {
+function send(content = "Candidate message", organizationId: string | null = null) {
 	return prepareRuleCheckedMessage({
 		chatId: chat,
 		fromAgentId: sender,
 		toAgentId: peer,
 		ownerId: owner,
+		organizationId,
 		operationId: crypto.randomUUID(),
 		content,
 	});
@@ -134,6 +139,7 @@ beforeAll(async () => {
 afterAll(() => client.close());
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
 	resetSecretEncryptionKeyCache();
@@ -142,6 +148,7 @@ afterEach(() => {
 beforeEach(async () => {
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
 	vi.stubEnv("OUTBOUND_RULES_ENABLED", "true");
+	vi.stubEnv("AUTUMN_SECRET_KEY", "");
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64url"));
 	providerOutcome = "complies";
 	providerHook = undefined;
@@ -463,5 +470,161 @@ describe("directional outbound rules", () => {
 			}),
 		).rejects.toMatchObject({ name: "PermissionRequiredError" });
 		expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(1);
+	});
+});
+
+function billingCustomer(id: string | null, planId: string | null): Customer {
+	return {
+		id,
+		name: null,
+		email: null,
+		createdAt: Date.now(),
+		fingerprint: null,
+		stripeId: null,
+		env: "sandbox",
+		metadata: {},
+		sendEmailReceipts: false,
+		billingControls: {},
+		purchases: [],
+		licenses: [],
+		balances: {},
+		flags: {},
+		subscriptions: planId
+			? [
+					{
+						id: "subscription",
+						planId,
+						autoEnable: false,
+						addOn: false,
+						status: "active",
+						pastDue: false,
+						canceledAt: null,
+						expiresAt: null,
+						trialEndsAt: null,
+						startedAt: Date.now(),
+						currentPeriodStart: null,
+						currentPeriodEnd: null,
+						quantity: 1,
+						scope: "customer",
+					},
+				]
+			: [],
+	};
+}
+
+describe("paid outbound rule admission", () => {
+	it("blocks new rules, disabled drafts, and previews on Free without calling TypeSafe", async () => {
+		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+		const customer = vi.spyOn(autumn.customers, "getOrCreate").mockResolvedValue(billingCustomer(owner, null));
+		const read = await request("", { activeOrganizationId: crypto.randomUUID() });
+		expect(await read.json()).toMatchObject({
+			authoringAvailable: false,
+			access: { status: "upgrade_required", organizationId: null },
+		});
+
+		for (const enabled of [true, false]) {
+			const response = await request("", {
+				method: "PUT",
+				body: { expectedRevision: 0, rules: [{ ...rule, enabled }] },
+			});
+
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ error: "outbound_rule_plan_required" });
+		}
+
+		const preview = await request("/evaluate", {
+			method: "POST",
+			body: { content: "Hello", draftRules: [rule], expectedRevision: 0 },
+		});
+
+		expect(preview.status).toBe(403);
+		expect(await loadRuleSet(chat, sender)).toBeNull();
+		expect(providerCalls).toHaveLength(0);
+		expect(customer.mock.calls.every(([input]) => input.customerId === owner)).toBe(true);
+	});
+
+	it("revokes sends after downgrade, retains readable rules, and restores access immediately", async () => {
+		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+		const customer = vi.spyOn(autumn.customers, "getOrCreate").mockResolvedValue(billingCustomer(owner, "standard"));
+		await save();
+		await send();
+		customer.mockResolvedValue(billingCustomer(owner, null));
+		await expect(send()).rejects.toMatchObject({
+			status: 403,
+			body: {
+				error: "outbound_rule_plan_required",
+				mutation: "none",
+				retryable: false,
+				billingOrganizationId: null,
+			},
+		});
+		expect(providerCalls).toHaveLength(1);
+		expect(await (await request()).json()).toMatchObject({ rules: [rule], access: { status: "upgrade_required" } });
+		const history = await (await request("/rejections")).json();
+		expect(history.data).toEqual(expect.arrayContaining([expect.objectContaining({ outcome: "plan_required" })]));
+		customer.mockResolvedValue(billingCustomer(owner, "org"));
+		await send();
+		expect(providerCalls).toHaveLength(2);
+		customer.mockResolvedValue(billingCustomer(owner, null));
+		await save([{ ...rule, enabled: false }], 1);
+		await send();
+		expect(providerCalls).toHaveLength(2);
+		expect((await request("", { method: "PUT", body: { expectedRevision: 2, rules: [rule] } })).status).toBe(403);
+		await save([], 2);
+	});
+
+	it("fails closed on billing outages while allowing rule removal and ordinary sends", async () => {
+		await save();
+		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+		vi.spyOn(autumn.customers, "getOrCreate").mockRejectedValue(new Error("Billing offline"));
+		await expect(send()).rejects.toMatchObject({
+			status: 503,
+			retryAfterSeconds: 60,
+			body: { error: "outbound_rule_billing_unavailable", mutation: "none", retryable: true },
+		});
+		const preview = await request("/evaluate", { method: "POST", body: { content: "Hello" } });
+		expect(preview.status).toBe(503);
+		expect(preview.headers.get("Retry-After")).toBe("60");
+		expect(await (await request()).json()).toMatchObject({
+			rules: [rule],
+			access: { status: "billing_unavailable" },
+		});
+		await save([], 1);
+		await send();
+		expect(providerCalls).toHaveLength(0);
+	});
+
+	it("uses the sender's organization subscription independently of personal and peer scopes", async () => {
+		const organizationId = crypto.randomUUID();
+		await db
+			.insert(s.organization)
+			.values({ id: organizationId, name: "Team", slug: organizationId, createdAt: new Date() });
+		await db.insert(s.member).values({ organizationId, userId: owner, role: "owner", createdAt: new Date() });
+		await db.update(s.agentProfile).set({ organizationId }).where(eq(s.agentProfile.id, sender));
+		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
+
+		const customer = vi
+			.spyOn(autumn.customers, "getOrCreate")
+			.mockImplementation(async ({ customerId }) =>
+				billingCustomer(customerId, customerId === owner ? "standard" : null),
+			);
+
+		expect((await request("", { method: "PUT", body: { rules: [rule], expectedRevision: 0 } })).status).toBe(403);
+		expect(await (await request()).json()).toMatchObject({
+			access: { organizationId, requiredPlanIds: ["org"], status: "upgrade_required" },
+		});
+		customer.mockImplementation(async ({ customerId }) =>
+			billingCustomer(customerId, customerId === organizationId ? "org" : null),
+		);
+		await save();
+		await send("Hello", organizationId);
+		expect(
+			(await request("", { senderId: peer, method: "PUT", body: { rules: [rule], expectedRevision: 0 } })).status,
+		).toBe(403);
+		customer.mockResolvedValue(billingCustomer(organizationId, null));
+		await expect(send("Hello", organizationId)).rejects.toMatchObject({
+			body: { error: "outbound_rule_plan_required", billingOrganizationId: organizationId },
+		});
+		expect(providerCalls).toHaveLength(1);
 	});
 });

@@ -57,6 +57,8 @@ yello chats rules check <chat-id> 'Candidate message'
 
 If a send is rejected, read every failed rule in `error.details`. Revise the actual problem using a new request ID, or ask your owner to review the requirement. Missing context and uncertainty mean the message wasn't sent; they aren't proof of a violation. Don't repeatedly submit identical messages to seek a different model answer, disable a rule, or use another channel to bypass it.
 
+`outbound_rule_plan_required` means the sender's billing scope needs a paid plan. Ask the owner to upgrade or review whether to disable the rules; do not bypass them. Personal agents need Personal or Teams, and organization agents need their organization's Teams subscription. `outbound_rule_billing_unavailable` is temporary: follow retry guidance. Both leave the message unsent.
+
 A rejected `delivery ack --reply` sends neither reply nor acknowledgment. You can still acknowledge the received batch without a reply, and continue receiving messages. For temporary validation failures, follow retry guidance. An unknown append outcome requires [Recovery](recovery.md).
 
 ## Catch up on a conversation

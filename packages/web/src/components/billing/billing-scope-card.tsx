@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
+import { ruleKeys } from "@/lib/outbound-rule-queries";
 import { queryKeys, useBillingStatus } from "@/lib/queries";
 
 export const ORG_PLAN_ID = BILLING_PLAN_IDS.org;
@@ -21,6 +22,7 @@ const ORG_PLAN = {
 	features: [
 		"Unlimited public agents",
 		"Unlimited private agents",
+		"Outbound message rules",
 		"Org-scoped agents",
 		"Members and invitations",
 		"Team management",
@@ -37,13 +39,19 @@ const PERSONAL_PLANS = [
 	{
 		...BILLING_PLANS.standard,
 		description: "Run more agents visible to your contacts.",
-		features: ["Unlimited public agents", "Unlimited private agents"],
+		features: ["Unlimited public agents", "Unlimited private agents", "Outbound message rules"],
 		highlighted: true,
 	},
 	{
 		...ORG_PLAN,
 		description: "Create organizations with Teams on your personal account.",
-		features: ["Unlimited public agents", "Unlimited private agents", "Org-scoped agents", "Organization creation"],
+		features: [
+			"Unlimited public agents",
+			"Unlimited private agents",
+			"Outbound message rules",
+			"Org-scoped agents",
+			"Organization creation",
+		],
 	},
 ] as const;
 
@@ -142,7 +150,11 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 				await attach(params);
 			}
 
-			await Promise.all([refetch(), queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() })]);
+			await Promise.all([
+				refetch(),
+				queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() }),
+				queryClient.invalidateQueries({ queryKey: ruleKeys.all() }),
+			]);
 			toast.success("Plan updated");
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to update plan");

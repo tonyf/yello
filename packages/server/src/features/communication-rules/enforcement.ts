@@ -12,6 +12,7 @@ import { hashPiiValue } from "@server/features/data-sharing/pii";
 import { logger } from "@server/infra/logger";
 import { consumeRateLimit } from "@server/infra/rate-limit";
 import { type OutboundRuleError, RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
+import { outboundRuleAccess, requireOutboundRuleAccess, RuleBillingError } from "./billing";
 import {
 	evaluateRules,
 	type EvaluatedRules,
@@ -27,10 +28,13 @@ type RuleSend = {
 	fromAgentId: string;
 	toAgentId: string;
 	ownerId: string;
+	organizationId: string | null;
 	operationId: string;
 	content: string;
 	signal?: AbortSignal;
 };
+
+type RuleFailure = RuleInputTooLarge | RuleValidationUnavailable | RuleBillingError;
 
 export class OutboundSendRejected extends Error {
 	readonly status;
@@ -75,6 +79,9 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 
 		if (prepared.evaluationContent === undefined) throw new RuleValidationUnavailable("changed_content");
 		content = prepared.evaluationContent;
+		requireOutboundRuleAccess(
+			await outboundRuleAccess({ userId: input.ownerId, organizationId: input.organizationId }),
+		);
 		await admitRuleEvaluation(input.ownerId, input.fromAgentId);
 		evaluation = await evaluateRules(content, snapshot.rules, input.signal);
 
@@ -102,7 +109,9 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 			throw error;
 
 		const failure =
-			error instanceof RuleInputTooLarge || error instanceof RuleValidationUnavailable
+			error instanceof RuleInputTooLarge ||
+			error instanceof RuleValidationUnavailable ||
+			error instanceof RuleBillingError
 				? error
 				: new RuleValidationUnavailable("storage");
 
@@ -142,24 +151,23 @@ function decisionRejection(input: RuleSend, revision: number, evaluationId: stri
 	});
 }
 
-function sendFailure(
-	input: RuleSend,
-	evaluationId: string,
-	revision: number,
-	failure: RuleInputTooLarge | RuleValidationUnavailable,
-) {
-	const retryable = failure instanceof RuleValidationUnavailable && failure.retryable;
+function sendFailure(input: RuleSend, evaluationId: string, revision: number, failure: RuleFailure) {
+	const retryable =
+		(failure instanceof RuleValidationUnavailable || failure instanceof RuleBillingError) && failure.retryable;
 
 	return new OutboundSendRejected(
 		{
 			...baseFailure(input, evaluationId, revision),
 			error:
-				failure instanceof RuleInputTooLarge
-					? "outbound_rule_input_too_large"
-					: "outbound_rule_validation_unavailable",
+				failure instanceof RuleBillingError
+					? failure.code
+					: failure instanceof RuleInputTooLarge
+						? "outbound_rule_input_too_large"
+						: "outbound_rule_validation_unavailable",
 			message: failure.message,
 			retryable,
 			failedRules: [],
+			billingOrganizationId: failure instanceof RuleBillingError ? failure.access.organizationId : undefined,
 			nextAction: retryable
 				? "retry_later"
 				: failure instanceof RuleInputTooLarge
@@ -177,14 +185,16 @@ async function recordEvaluation(
 	content: string,
 	start: number,
 	evaluation?: EvaluatedRules,
-	failure?: RuleInputTooLarge | RuleValidationUnavailable,
+	failure?: RuleFailure,
 ) {
 	const outcome =
-		failure instanceof RuleInputTooLarge
-			? "too_large"
-			: failure
-				? "unavailable"
-				: (evaluation?.outcome ?? "unavailable");
+		failure instanceof RuleBillingError && !failure.retryable
+			? "plan_required"
+			: failure instanceof RuleInputTooLarge
+				? "too_large"
+				: failure
+					? "unavailable"
+					: (evaluation?.outcome ?? "unavailable");
 
 	await db.insert(chatOutboundEvaluation).values({
 		id,

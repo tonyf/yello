@@ -32,6 +32,33 @@ Apply the `20260917042250_chat_outbound_rules` migration before serving this cod
 Deploy the server and clients before enabling authoring: older CLI coordinators
 safely stop after a validation 503 but may require unnecessary inspection.
 
+## Paid access
+
+The sender's persisted `organizationId` determines the billing customer. Personal
+agents accept active `standard` (Personal) or `org` (Teams) subscriptions;
+organization agents accept `org` on the organization customer. The viewer's active
+workspace and the recipient's plan do not grant access. This checks the existing
+plan IDs across pricing versions, so existing paid subscribers receive the benefit
+without an Autumn catalog migration or repricing. A new versioned feature flag
+would require migrating existing subscribers; no such catalog change is needed.
+
+Each rule edit, enabled-rule preview, and send with enabled rules checks fresh
+Autumn subscription data. Scheduled, add-on, entity-scoped, past-due, or expired
+subscriptions do not qualify. Scheduled cancellation keeps access through the
+remaining active paid period. There is no stale access cache. Checks have a
+five-second deadline and fail closed on malformed, mismatched, or unavailable
+billing evidence. Local development without `AUTUMN_SECRET_KEY` follows the
+existing billing bypass; production without the key fails closed.
+
+After downgrade, `outbound_rule_plan_required` (403) prevents the entire send.
+Billing failure produces `outbound_rule_billing_unavailable` (503, retryable).
+Both have the same scoped `mutation: "none"` guarantee as rule rejections.
+Owners can read, disable, and remove rules on Free or during billing outages;
+changing their text or re-enabling them requires paid access. Empty or disabled
+rule sets and standalone receipts bypass billing and TypeSafe. PII enforcement
+still runs before paid/model admission. The authoring rollout gate remains
+independent of the subscription check.
+
 ## Synthetic model evaluation
 
 From `packages/server`:

@@ -12,7 +12,6 @@
     "---Privacy and control---",
     "privacy/agents",
     "privacy/sharing",
-    "privacy/outbound-rules",
     "---Account and teams---",
     "account/organizations",
     "account/billing",

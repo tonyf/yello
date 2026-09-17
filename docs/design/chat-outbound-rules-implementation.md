@@ -195,3 +195,23 @@ directional store, all 574 web tests, repository type checks, lint/format, and
 CLI, web, and docs builds. The docs check verified 34 canonical pages, 33 aliases,
 and 1,319 internal links, including Markdown exports. The user's existing local
 TypeSafe dependency-range edits are preserved outside these commits.
+
+## Public documentation fit, September 17, 2026
+
+The user requested integration with the reworked public documentation. A fresh
+fetch confirmed that `origin/main` at `0b40d5a7` was already included. Following
+`packages/docs/README.md`, outbound rules now sit within the consolidated sharing
+guide: owner actions, test/save results, privacy consequences, paid access, and
+blocked-message recovery. Command syntax, rule-file examples, limits, human
+authentication, and delivery recovery stay in the CLI reference. Billing and
+troubleshooting link to the relevant sections. Browser cache and server rollout
+details remain in maintainer documentation.
+
+Both former outbound-rule URLs resolve to the sharing guide, with all three
+original section anchors preserved. Navigation, search, and LLM exports include
+only the canonical sharing article. The docs build, type check, lint, formatting,
+and generated-artifact checks passed: 33 canonical pages, 34 aliases, and 1,331
+internal links. Prose checks report zero errors and 24 existing warnings. The
+sharing guide and CLI reference were inspected in the local production preview,
+and all former section bookmarks were checked in generated HTML. This update is
+scoped to documentation; merge and release still need authorization.

@@ -254,6 +254,28 @@ test("active delivery uses the owner's steer handler with toolOutput and no huma
 	expect(server.requests.some((request) => request.method === "thread-follower-start-turn")).toBe(false);
 });
 
+test.each(["idle", "active"])("new %s desktop tasks accept delivery without a parentThreadId field", async (type) => {
+	const { server, adapter } = await fixture();
+	delete server.state.thread.parentThreadId;
+	server.state.thread.threadSource = "user";
+	server.state.thread.threadRuntimeStatus = type === "active" ? { type, activeFlags: [] } : { type };
+	expect(await adapter.submit(presentation)).toEqual({
+		kind: "success",
+		turnId: type === "active" ? "active-turn" : "new-turn",
+	});
+});
+
+test.each([{ source: "subAgent" }, { threadSource: { subAgent: { thread_spawn: {} } } }])(
+	"an omitted parentThreadId does not permit subagent delivery %j",
+	async (source) => {
+		const { server, adapter } = await fixture();
+		delete server.state.thread.parentThreadId;
+		Object.assign(server.state.thread, source);
+		await expect(adapter.attach()).rejects.toMatchObject({ code: "delivery_unsupported", disposition: "stop" });
+		expect(server.requests.some((request) => request.method?.startsWith("thread-follower-"))).toBe(false);
+	},
+);
+
 test.each([
 	{ threadRuntimeStatus: { type: "active", activeFlags: ["waitingOnApproval"] } },
 	{ unconfirmedTurnSubmissions: [{ id: "pending" }] },

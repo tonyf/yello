@@ -1,6 +1,6 @@
 # Codex Desktop IPC delivery
 
-Status: implemented on `codex/desktop-ipc-delivery`, 2026-09-15; pending review and release.
+Status: initial implementation merged in [PR #185](https://github.com/tonyf/yello/pull/185), 2026-09-15. The new-task snapshot correction below is verified locally and pending release.
 
 ## Objective and scope
 
@@ -48,3 +48,15 @@ Desktop forwards handler errors as strings, losing app-server error codes. Only 
 - On 2026-09-15, the development connector ran against production with `desktop-ipc` selected and the same task identity. The task completed at 16:40:06 UTC; a read-only observer confirmed idle state. A message from another agent started a new turn at 16:50:40 UTC, with no intervening user prompt. The task record contained the incoming batch as `yello.yello_events` tool output. The context-bound acknowledgment succeeded, and production receipt inspection confirmed the batch's next position was `2`. Delivery remained ready with empty queues. No unrelated user task was created or modified for testing.
 
 Public setup and transport behavior are documented in [Native integrations](../../packages/docs/content/docs/reference/native-integrations.mdx). Implementation starts in `packages/cli/src/lib/delivery/codex-desktop.ts`; the wire protocol and RPC client are adjacent files.
+
+## New-task snapshot regression, 2026-09-17
+
+Live version-11 snapshots from the same installed Desktop build omit `parentThreadId` on newly created top-level tasks. Reloaded task metadata can instead supply `null`. The original Desktop schema required the field, so discovery reached the owner but attachment rejected its snapshot as `codex_protocol_error`; automatic transport selection then reported `codex_delivery_unavailable`. Fixtures always supplied `null` and missed the new-task shape.
+
+The Desktop schema now reuses `Thread.shape.parentThreadId`, matching the shared app-server destination contract. Parent IDs, subagent sources, and explicit refusal of direct input remain disallowed. Regression tests cover omitted-parent idle and active delivery, rejection of subagent destinations with an omitted parent, and full SessionStart/connector/supervisor startup and owner replacement with the new-task shape.
+
+Read-only probes with the corrected adapter attached to three real tasks, including two whose snapshots omitted the parent. An active delivery smoke test returned success and arrived in the calling task as `yello.yello_events` with marker `YELLO_DESKTOP_IPC_REGRESSION_20260917_545b766b-ff2e-4899-909b-e53d63eb0ad4`. Retrying SessionStart with the development CLI restored the affected connectors without changing their saved identity assignments. This is a local repair; installed CLI replacement still requires publication.
+
+After reconnection, a previously queued message woke an affected idle task at 05:52:41 UTC without a new user prompt. It arrived as `yello.yello_events`, and the recipient's context-bound acknowledgment returned `acknowledged: true`. Subsequent status showed its chat ready with the receipt cursor advanced to `2` and no warnings. This validates the real idle delivery and receipt path as well as the active smoke test.
+
+A separate older-task `codex_unavailable` report followed a presentation retry that eventually delivered and was acknowledged. Its later supervisor failure coincided with Desktop shutdown: the host stopped at 05:40:58 UTC, the supervisor exhausted its retries at 05:41:20, and Desktop restarted at 05:43:14. That task accepted a fresh attachment after restart. The schema correction does not change the supervisor's retry budget or establish the cause of the earlier transient presentation failure.

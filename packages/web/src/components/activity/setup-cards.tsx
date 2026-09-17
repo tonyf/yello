@@ -115,7 +115,7 @@ function SetupCard({
 }) {
 	return (
 		<li>
-			<Card size="sm" className="rounded-2xl border shadow-none ring-0">
+			<Card size="sm">
 				<CardContent className="flex items-start gap-3">
 					<span
 						className={cn(

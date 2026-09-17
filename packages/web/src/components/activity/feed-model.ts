@@ -97,18 +97,3 @@ export function feedCards(
 
 	return cards.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }
-
-export type FeedPosition = Pick<FeedCard, "id" | "at">;
-
-/** Merge older pages using frozen published timestamps. New arrivals and updated cards wait for publication. */
-export function extendFeedOrder(published: FeedPosition[], latest: FeedPosition[]) {
-	const current = new Set(latest.map((card) => card.id));
-	const retained = published.filter((card) => current.has(card.id));
-	const known = new Set(published.map((card) => card.id));
-	const newest = published[0]?.at;
-	const older = latest.filter((card) => !known.has(card.id) && (!newest || card.at <= newest));
-
-	if (!older.length && retained.length === published.length) return published;
-
-	return [...retained, ...older].sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
-}

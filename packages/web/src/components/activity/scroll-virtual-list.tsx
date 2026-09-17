@@ -58,6 +58,17 @@ export function ScrollVirtualList<T extends { id: string }>({
 	const localScrollElement = useRef<HTMLElement>(null);
 	const scrollElement = scrollRef ?? localScrollElement;
 	const sentinel = useRef<HTMLDivElement>(null);
+	const [atTop, setAtTop] = useState(true);
+	useLayoutEffect(() => {
+		const element = scrollElement.current;
+
+		if (!element) return;
+		const update = () => setAtTop(element.scrollTop < 1);
+		update();
+		element.addEventListener("scroll", update, { passive: true });
+
+		return () => element.removeEventListener("scroll", update);
+	}, [scrollElement]);
 
 	const automaticLoadingPaused = useLoadOlder(scrollElement, sentinel, items.length, scrollResetKey, {
 		hasMore,
@@ -81,8 +92,8 @@ export function ScrollVirtualList<T extends { id: string }>({
 		getScrollElement: () => scrollElement.current,
 		getItemKey,
 		// TanStack retains the first visible keyed row when history is inserted above it.
-		// Explicit publication/refresh may reposition the feed; appends never follow the footer.
-		anchorTo: preserveScrollPosition && previousReset.current === scrollResetKey ? "end" : "start",
+		// At the top, show arrivals immediately; farther down, keep the reader on their current row.
+		anchorTo: preserveScrollPosition && !atTop && previousReset.current === scrollResetKey ? "end" : "start",
 		followOnAppend: false,
 		estimateSize: () => estimateSize,
 		overscan: 4,

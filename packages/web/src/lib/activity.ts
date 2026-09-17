@@ -19,7 +19,7 @@ const readOptions = {
 	retry: (failures: number, error: Error) => failures < 1 && !(error instanceof ApiError && error.status < 500),
 };
 
-/** The feed is a user-refreshed snapshot. Chat preview updates have a separate query and stream. */
+/** Cursor-paginated snapshots provide history; viewer events and chat tails supply fresh previews. */
 export function useActivity(viewerId: string | undefined, chatsOnly = false, enabled = true) {
 	const qc = useQueryClient();
 	const scope = chatsOnly ? "activity-chats" : "activity";

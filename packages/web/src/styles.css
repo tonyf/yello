@@ -955,7 +955,7 @@ html.dark .yello-landing {
 
 /* The printed card keeps its Yello palette; lighting and depth belong to the live page. */
 
-/* Both Activity views use the shell's remaining height and scroll internally. */
+/* Activity uses the shell's remaining height and scrolls internally. */
 [data-slot="sidebar-wrapper"]:has([data-activity-view]) {
   height: 100dvh;
   overflow: hidden;
@@ -967,7 +967,7 @@ html.dark .yello-landing {
   flex-shrink: 0;
 }
 
-/* Preserve the native gutter while revealing the Live thumb on interaction. */
+/* Preserve the native gutter while revealing the scroll thumb on interaction. */
 .activity-scrollbar {
   scrollbar-color: transparent transparent;
 }

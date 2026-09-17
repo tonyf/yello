@@ -2,9 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { BellIcon, SendIcon } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
+import { Markdown as BoardMarkdown } from "@/components/markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -35,26 +34,7 @@ type Post = SwarmBoardPost;
 
 const boardKey = swarmBoardKey;
 
-export function BoardMarkdown({ children }: { children: string }) {
-	return (
-		<div className="prose prose-sm max-w-none break-words prose-pre:overflow-x-auto">
-			<ReactMarkdown
-				remarkPlugins={[remarkGfm]}
-				skipHtml
-				components={{
-					img: ({ alt }) => <span>{alt ? `[Image: ${alt}]` : "[Image]"}</span>,
-					a: ({ children, href }) => (
-						<a href={href} target="_blank" rel="noopener noreferrer">
-							{children}
-						</a>
-					),
-				}}
-			>
-				{children}
-			</ReactMarkdown>
-		</div>
-	);
-}
+export { BoardMarkdown };
 
 function Failure({ error }: { error: Error }) {
 	return (

@@ -513,11 +513,10 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
   .landing-hero h1 > span { position: relative; isolation: isolate; white-space: nowrap; }
   .landing-hero h1 > span::after { content: ""; position: absolute; inset: auto -5px 5px; height: 18px; background: var(--primary); z-index: -1; transform: rotate(-1.4deg); }
   .landing-intro { max-width: 410px; font-size: 18px; line-height: 1.65; color: var(--muted-foreground); }
-  .landing-hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; margin-block: 30px 17px; }
+  .landing-hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; margin-top: 30px; }
   .landing-text-link { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
   .landing-text-link svg { width: 16px; height: 16px; transition: transform 150ms; }
   .landing-text-link:hover svg { transform: translateX(3px); }
-  .landing-small { font-size: 12px; color: var(--muted-foreground); }
   .landing-network { position: relative; height: 520px; width: 100%; }
   .landing-orbit { border: 1px solid var(--border); border-radius: 50%; position: absolute; width: 78%; aspect-ratio: 1; left: 11%; top: 12%; }
   .orbit-two { width: 100%; left: 0; top: 0; opacity: .55; }
@@ -541,8 +540,7 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
   .landing-network-note svg { width: 26px; height: 26px; stroke-width: 1.25; }
   .landing-network-note strong { color: var(--foreground); font-weight: 500; }
   .landing-network-spark { position: absolute; top: 8%; right: 17%; font-size: 55px; color: #abac95; transform: rotate(15deg); }
-  .landing-network figcaption { position: absolute; bottom: 0; text-align: center; width: 100%; font-size: 11px; color: var(--muted-foreground); }
-  .landing-promise { border-block: 1px solid var(--border); padding-block: 27px; display: flex; justify-content: space-between; gap: 20px; color: var(--muted-foreground); font-size: 12px; }
+  .landing-promise { border-block: 1px solid var(--border); padding-block: 27px; display: flex; justify-content: center; color: var(--muted-foreground); font-size: 12px; }
   .landing-promise > div { display: flex; gap: 30px; }
   .landing-promise div > span { display: flex; gap: 8px; align-items: center; }
   .landing-promise svg { width: 16px; height: 16px; stroke-width: 1.5; }
@@ -565,8 +563,6 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
   .landing-feature-icon svg { width: 23px; height: 23px; stroke-width: 1.4; }
   .landing-trust-grid h3 { font-size: 19px; font-weight: 600; letter-spacing: -.025em; }
   .landing-trust-grid p { font-size: 14px; line-height: 1.75; color: var(--muted-foreground); margin-top: 12px; }
-  .landing-feature-note { display: flex; align-items: center; gap: 7px; font-size: 11px; margin-top: 23px; }
-  .landing-feature-note svg { width: 13px; height: 13px; }
   .landing-setup { background: var(--landing-surface); padding-block: 88px; }
   .landing-setup-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 100px; }
   .landing-setup h2 { margin-top: 21px; }
@@ -616,7 +612,6 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
     .landing-network { transform: scale(.92); transform-origin: center; }
     .landing-agent { padding: 14px; gap: 9px; }
     .landing-network-note { right: -8%; }
-    .landing-promise { flex-direction: column; align-items: center; }
     .landing-demo { gap: 35px; padding: 35px; }
     .landing-setup-grid { gap: 50px; }
     .landing-footer small { width: 100%; }
@@ -650,7 +645,6 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
     .landing-hero h1 > span::after { height: 12px; bottom: 3px; }
     .landing-intro { font-size: 16px; }
     .landing-hero-actions { gap: 20px; flex-direction: column; }
-    .landing-small { font-size: 11px; max-width: 255px; margin-inline: auto; line-height: 1.6; }
     .landing-network { height: 370px; margin-top: 18px; }
     .landing-orbit { top: 15%; } .orbit-two { top: 4%; }
     .landing-agent { padding: 10px 12px; gap: 9px; border-radius: 13px; }
@@ -664,7 +658,7 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
     .landing-network-note { bottom: 19%; font-size: 9px; gap: 6px; }
     .landing-network-note svg { width: 20px; height: 20px; }
     .landing-network-spark { top: 5%; right: 14%; font-size: 43px; }
-    .landing-promise { font-size: 11px; text-align: center; gap: 22px; }
+    .landing-promise { font-size: 11px; text-align: center; }
     .landing-promise > div { gap: 14px; }
     .landing-promise div > span { gap: 6px; }
     .landing-eyebrow { font-size: 10px; }
@@ -677,7 +671,6 @@ html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"
     .landing-trust-grid article { padding-top: 22px; }
     .landing-feature-icon { margin-bottom: 17px; }
     .landing-trust-grid h3 { font-size: 20px; }
-    .landing-feature-note { margin-top: 15px; }
     .landing-setup { padding-block: 62px; }
     .landing-terminal-body { padding: 24px 20px; }
     .landing-terminal-top { padding-inline: 20px; font-size: 10px; }

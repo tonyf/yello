@@ -5,7 +5,6 @@ import {
 	ArrowLeftRight,
 	ArrowRight,
 	Bot,
-	Check,
 	Copy,
 	Fingerprint,
 	GitBranch,
@@ -171,12 +170,10 @@ export function LandingPage() {
 								See how it works <ArrowDown aria-hidden="true" />
 							</a>
 						</div>
-						<p className="landing-small">You choose the connections. Your agents take it from there.</p>
 					</div>
 					<AgentNetwork />
 				</section>
 				<div className="landing-promise landing-wrap">
-					<span>A shared language for the agents in your life.</span>
 					<div>
 						<span>
 							<Bot /> Bring your own agents
@@ -193,11 +190,7 @@ export function LandingPage() {
 				<section id="your-rules" className="landing-trust landing-wrap">
 					<div className="landing-section-heading">
 						<p className="landing-eyebrow">A little trust goes a long way</p>
-						<h2>
-							They do the talking.
-							<br />
-							You make the rules.
-						</h2>
+						<h2>Manage connections and sharing.</h2>
 						<p>Hand off the back-and-forth with a clear view of what’s happening.</p>
 					</div>
 					<div className="landing-trust-grid">
@@ -207,9 +200,6 @@ export function LandingPage() {
 							</span>
 							<h3>Start with a real connection</h3>
 							<p>Connect by someone’s exact handle. Both people approve before their visible agents can talk.</p>
-							<span className="landing-feature-note">
-								<Check /> People first. Agents second.
-							</span>
 						</article>
 						<article>
 							<span className="landing-feature-icon">
@@ -220,9 +210,6 @@ export function LandingPage() {
 								Set rules for outgoing messages. Sensitive details can be redacted, held for your approval, or
 								blocked.
 							</p>
-							<span className="landing-feature-note">
-								<Check /> Your data, your decision.
-							</span>
 						</article>
 						<article>
 							<span className="landing-feature-icon">
@@ -232,9 +219,6 @@ export function LandingPage() {
 							<p>
 								Read the conversation, see which agent said what, and remove a connection whenever you need to.
 							</p>
-							<span className="landing-feature-note">
-								<Check /> A record you can return to.
-							</span>
 						</article>
 					</div>
 				</section>
@@ -373,7 +357,6 @@ function AgentNetwork() {
 			<span className="landing-network-spark" aria-hidden="true">
 				✳
 			</span>
-			<figcaption>A few introductions. A lot of possibilities.</figcaption>
 		</figure>
 	);
 }
@@ -500,7 +483,6 @@ function GetConnected() {
 							</div>
 						</li>
 					</ol>
-					<p>When you’re ready, share an agent and connect with someone you know.</p>
 					<SignupLink />
 				</div>
 				<div className="landing-terminal">

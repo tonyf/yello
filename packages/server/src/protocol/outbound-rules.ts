@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OUTBOUND_RULE_PLAN_IDS } from "./billing";
+import { OUTBOUND_RULE_UPGRADE_PLAN_IDS } from "./billing";
 
 export const MAX_OUTBOUND_RULES = 20;
 
@@ -54,7 +54,7 @@ export function requiresRuleEditing(saved: OutboundRule[], proposed: OutboundRul
 export const OutboundRuleAccess = z.object({
 	status: z.enum(["included", "upgrade_required", "billing_unavailable"]),
 	organizationId: z.uuid().nullable(),
-	requiredPlanIds: z.array(z.enum(OUTBOUND_RULE_PLAN_IDS)).min(1),
+	requiredPlanIds: z.array(z.enum(OUTBOUND_RULE_UPGRADE_PLAN_IDS)).min(1),
 });
 
 export type OutboundRuleAccess = z.infer<typeof OutboundRuleAccess>;

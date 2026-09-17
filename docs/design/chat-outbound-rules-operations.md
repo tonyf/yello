@@ -34,21 +34,25 @@ safely stop after a validation 503 but may require unnecessary inspection.
 
 ## Paid access
 
-The sender's persisted `organizationId` determines the billing customer. Personal
-agents accept active `standard` (Personal) or `org` (Teams) subscriptions;
-organization agents accept `org` on the organization customer. The viewer's active
-workspace and the recipient's plan do not grant access. This checks the existing
-plan IDs across pricing versions, so existing paid subscribers receive the benefit
-without an Autumn catalog migration or repricing. A new versioned feature flag
-would require migrating existing subscribers; no such catalog change is needed.
+The `outbound_rules` boolean feature in `autumn.config.ts` is included in Personal
+and Teams and excluded from Free. `autumn.check` is authoritative for access; the
+application does not interpret subscription status, pricing versions, cancellation,
+or expiry. The sender's persisted `organizationId` determines the billing customer.
+The viewer's active workspace and the recipient's entitlement do not grant access.
+Plan IDs returned to the editor are upgrade suggestions only.
 
 Each rule edit, enabled-rule preview, and send with enabled rules checks fresh
-Autumn subscription data. Scheduled, add-on, entity-scoped, past-due, or expired
-subscriptions do not qualify. Scheduled cancellation keeps access through the
-remaining active paid period. There is no stale access cache. Checks have a
-five-second deadline and fail closed on malformed, mismatched, or unavailable
-billing evidence. Local development without `AUTUMN_SECRET_KEY` follows the
-existing billing bypass; production without the key fails closed.
+feature access. Customer creation and the check share a five-second abort deadline;
+the shared Autumn client disables retries and fail-open responses. Missing or
+mismatched customer/feature evidence and billing outages fail closed. Local
+development without `AUTUMN_SECRET_KEY` follows the existing billing bypass;
+production without the key fails closed.
+
+Publish the updated catalog and add the entitlement to existing paid subscriptions
+before enabling authoring. The publisher creates versions without migrating
+existing customers, so a config change alone does not grant their new entitlement.
+Use the [feature-only rollout procedure](../billing-releases.md#adding-a-paid-feature)
+to preserve their current prices, quantities, and cancellation schedules.
 
 After downgrade, `outbound_rule_plan_required` (403) prevents the entire send.
 Billing failure produces `outbound_rule_billing_unavailable` (503, retryable).

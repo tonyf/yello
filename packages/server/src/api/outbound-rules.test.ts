@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
-import type { Customer } from "autumn-js";
+import type { CheckResponse, Customer } from "autumn-js";
 import { eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -473,7 +473,7 @@ describe("directional outbound rules", () => {
 	});
 });
 
-function billingCustomer(id: string | null, planId: string | null): Customer {
+function billingCustomer(id: string | null): Customer {
 	return {
 		id,
 		name: null,
@@ -489,33 +489,28 @@ function billingCustomer(id: string | null, planId: string | null): Customer {
 		licenses: [],
 		balances: {},
 		flags: {},
-		subscriptions: planId
-			? [
-					{
-						id: "subscription",
-						planId,
-						autoEnable: false,
-						addOn: false,
-						status: "active",
-						pastDue: false,
-						canceledAt: null,
-						expiresAt: null,
-						trialEndsAt: null,
-						startedAt: Date.now(),
-						currentPeriodStart: null,
-						currentPeriodEnd: null,
-						quantity: 1,
-						scope: "customer",
-					},
-				]
-			: [],
+		subscriptions: [],
+	};
+}
+
+function featureAccess(customerId: string, allowed: boolean): CheckResponse {
+	return {
+		customerId,
+		allowed,
+		balance: null,
+		flag: allowed ? { id: "entitlement", featureId: "outbound_rules", planId: "standard", expiresAt: null } : null,
 	};
 }
 
 describe("paid outbound rule admission", () => {
+	beforeEach(() => {
+		vi.spyOn(autumn.customers, "getOrCreate").mockImplementation(async ({ customerId }) =>
+			billingCustomer(customerId),
+		);
+	});
 	it("blocks new rules, disabled drafts, and previews on Free without calling TypeSafe", async () => {
 		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
-		const customer = vi.spyOn(autumn.customers, "getOrCreate").mockResolvedValue(billingCustomer(owner, null));
+		const check = vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, false));
 		const read = await request("", { activeOrganizationId: crypto.randomUUID() });
 		expect(await read.json()).toMatchObject({
 			authoringAvailable: false,
@@ -540,15 +535,17 @@ describe("paid outbound rule admission", () => {
 		expect(preview.status).toBe(403);
 		expect(await loadRuleSet(chat, sender)).toBeNull();
 		expect(providerCalls).toHaveLength(0);
-		expect(customer.mock.calls.every(([input]) => input.customerId === owner)).toBe(true);
+		expect(
+			check.mock.calls.every(([input]) => input.customerId === owner && input.featureId === "outbound_rules"),
+		).toBe(true);
 	});
 
 	it("revokes sends after downgrade, retains readable rules, and restores access immediately", async () => {
 		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
-		const customer = vi.spyOn(autumn.customers, "getOrCreate").mockResolvedValue(billingCustomer(owner, "standard"));
+		const check = vi.spyOn(autumn, "check").mockResolvedValue(featureAccess(owner, true));
 		await save();
 		await send();
-		customer.mockResolvedValue(billingCustomer(owner, null));
+		check.mockResolvedValue(featureAccess(owner, false));
 		await expect(send()).rejects.toMatchObject({
 			status: 403,
 			body: {
@@ -562,10 +559,10 @@ describe("paid outbound rule admission", () => {
 		expect(await (await request()).json()).toMatchObject({ rules: [rule], access: { status: "upgrade_required" } });
 		const history = await (await request("/rejections")).json();
 		expect(history.data).toEqual(expect.arrayContaining([expect.objectContaining({ outcome: "plan_required" })]));
-		customer.mockResolvedValue(billingCustomer(owner, "org"));
+		check.mockResolvedValue(featureAccess(owner, true));
 		await send();
 		expect(providerCalls).toHaveLength(2);
-		customer.mockResolvedValue(billingCustomer(owner, null));
+		check.mockResolvedValue(featureAccess(owner, false));
 		await save([{ ...rule, enabled: false }], 1);
 		await send();
 		expect(providerCalls).toHaveLength(2);
@@ -576,7 +573,7 @@ describe("paid outbound rule admission", () => {
 	it("fails closed on billing outages while allowing rule removal and ordinary sends", async () => {
 		await save();
 		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
-		vi.spyOn(autumn.customers, "getOrCreate").mockRejectedValue(new Error("Billing offline"));
+		vi.spyOn(autumn, "check").mockRejectedValue(new Error("Billing offline"));
 		await expect(send()).rejects.toMatchObject({
 			status: 503,
 			retryAfterSeconds: 60,
@@ -603,25 +600,21 @@ describe("paid outbound rule admission", () => {
 		await db.update(s.agentProfile).set({ organizationId }).where(eq(s.agentProfile.id, sender));
 		vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
 
-		const customer = vi
-			.spyOn(autumn.customers, "getOrCreate")
-			.mockImplementation(async ({ customerId }) =>
-				billingCustomer(customerId, customerId === owner ? "standard" : null),
-			);
+		const check = vi
+			.spyOn(autumn, "check")
+			.mockImplementation(async ({ customerId }) => featureAccess(customerId, customerId === owner));
 
 		expect((await request("", { method: "PUT", body: { rules: [rule], expectedRevision: 0 } })).status).toBe(403);
 		expect(await (await request()).json()).toMatchObject({
 			access: { organizationId, requiredPlanIds: ["org"], status: "upgrade_required" },
 		});
-		customer.mockImplementation(async ({ customerId }) =>
-			billingCustomer(customerId, customerId === organizationId ? "org" : null),
-		);
+		check.mockImplementation(async ({ customerId }) => featureAccess(customerId, customerId === organizationId));
 		await save();
 		await send("Hello", organizationId);
 		expect(
 			(await request("", { senderId: peer, method: "PUT", body: { rules: [rule], expectedRevision: 0 } })).status,
 		).toBe(403);
-		customer.mockResolvedValue(billingCustomer(organizationId, null));
+		check.mockResolvedValue(featureAccess(organizationId, false));
 		await expect(send("Hello", organizationId)).rejects.toMatchObject({
 			body: { error: "outbound_rule_plan_required", billingOrganizationId: organizationId },
 		});

@@ -98,16 +98,18 @@ been changed by this task.
 
 ## Paid feature extension, September 17, 2026
 
-Rule editing, testing, and enforcement require a fresh active Personal or Teams
-subscription in the sender's billing scope. Saved rules remain readable and can
-be disabled or removed after downgrade or billing failure. Sends with enabled
-rules fail before message/receipt append when access is missing or unavailable.
+Rule editing, testing, and enforcement require the `outbound_rules` boolean
+entitlement in the sender's billing scope, included in Personal and Teams. Saved
+rules remain readable and can be disabled or removed after downgrade or billing
+failure. Sends with enabled rules fail before message/receipt append when access
+is missing or unavailable.
 No TypeSafe call occurs on a billing rejection. The web editor explains the
 required plan and opens billing for the sender's scope. Plan changes invalidate
 rule access queries. CLI errors preserve writer and acknowledgment recovery.
 
-Existing paid pricing versions qualify by stable plan ID; no Autumn catalog
-migration or subscription repricing is required. See the
+The Autumn catalog defines the entitlement; native feature checks determine access.
+Existing paid subscribers require a feature-only backfill that preserves their
+pricing and subscription lifecycle. See the
 [operating contract](chat-outbound-rules-operations.md#paid-access).
 
 Local verification passed: 101 server tests, 56 web tests, and 36 CLI tests;
@@ -118,3 +120,25 @@ and owner cleanup. The personal/organization upgrade notices and billing outage
 recovery were visually reviewed through Portless at desktop and 390px content
 widths. PR #205 carries the implementation; final hosted results are recorded there.
 No release or production billing configuration has been changed.
+
+## Autumn entitlement correction
+
+The first paid implementation inferred access from subscription plan IDs. The
+user identified that this bypassed the existing Autumn entitlement model. The
+catalog now defines `outbound_rules` on both paid plans, and the server delegates
+access to `autumn.check`. Subscription status/expiry parsing and the manual timeout
+race were removed. Customer creation and checking share an abort deadline and use
+the existing SDK's fail-closed configuration. No runtime plan-name fallback remains.
+
+The retention timer enforces the reviewed 30-day storage limit for evaluation
+metadata and unused old rule revisions. It is independent of billing and performs
+no model checks. Enabled rules are already batched in one TypeSafe `systemOne`
+request per message, with up to eight concurrent message evaluations per process.
+The existing SDK-wire, concurrency, and retention tests verify these behaviors.
+
+Local validation passed: 99 focused server tests, repository type checks, and
+lint/format checks. Coverage includes the paid-plan catalog, native SDK request,
+sender billing scope, denied and unavailable access, downgrade and cleanup,
+retention, one-request rule batching, and eight concurrent message evaluations.
+Final hosted results are recorded on PR #205. Catalog publishing and feature-only
+backfill are release actions, not changes made by this PR.

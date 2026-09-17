@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const billing = vi.hoisted(() => ({ customer: vi.fn() }));
+const billing = vi.hoisted(() => ({ customer: vi.fn(), check: vi.fn() }));
 
 vi.mock("@server/features/billing", () => ({
-	autumn: { customers: { getOrCreate: billing.customer } },
+	autumn: { customers: { getOrCreate: billing.customer }, check: billing.check },
 	billingConfigured: () => Boolean(process.env.AUTUMN_SECRET_KEY),
 	billingCustomerId: (scope: { userId: string; organizationId: string | null }) =>
 		scope.organizationId ?? scope.userId,
@@ -13,99 +13,93 @@ import { outboundRuleAccess, RULE_BILLING_TIMEOUT_MS } from "./billing";
 
 const personal = { userId: "owner", organizationId: null };
 
-const subscription = {
-	planId: "standard",
-	status: "active",
-	addOn: false,
-	pastDue: false,
-	expiresAt: null as number | null,
-	scope: "customer",
+const granted = {
+	customerId: "owner",
+	allowed: true,
+	flag: { featureId: "outbound_rules", planId: "custom-paid-plan" },
 };
 
 beforeEach(() => {
 	vi.stubEnv("AUTUMN_SECRET_KEY", "synthetic-test-key");
 	vi.stubEnv("NODE_ENV", "production");
-	billing.customer.mockReset().mockResolvedValue({ id: "owner", subscriptions: [subscription] });
+	billing.customer.mockReset().mockResolvedValue({ id: "owner" });
+	billing.check.mockReset().mockResolvedValue(granted);
 });
 
 afterEach(() => {
 	vi.unstubAllEnvs();
-	vi.useRealTimers();
+	vi.restoreAllMocks();
 });
 
-describe("outbound rule paid-plan access", () => {
-	it.each(["standard", "org"])("includes personal %s subscriptions regardless of pricing version", async (planId) => {
-		billing.customer.mockResolvedValue({
-			id: "owner",
-			subscriptions: [{ ...subscription, planId, plan: { version: 1 } }],
-		});
+describe("outbound rule feature access", () => {
+	it("uses Autumn's boolean entitlement without interpreting plan or subscription details", async () => {
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "included", organizationId: null });
 		expect(billing.customer).toHaveBeenCalledWith({ customerId: "owner" }, expect.any(Object));
+		expect(billing.check).toHaveBeenCalledWith(
+			{ customerId: "owner", featureId: "outbound_rules" },
+			expect.any(Object),
+		);
+		expect(billing.customer.mock.invocationCallOrder[0]).toBeLessThan(billing.check.mock.invocationCallOrder[0]);
 	});
 
-	it("uses the organization customer and requires its Teams plan", async () => {
-		const scope = { userId: "owner", organizationId: "organization" };
-		billing.customer.mockResolvedValue({ id: "organization", subscriptions: [{ ...subscription, planId: "org" }] });
-		expect(await outboundRuleAccess(scope)).toMatchObject({ status: "included", requiredPlanIds: ["org"] });
-		expect(billing.customer).toHaveBeenCalledWith({ customerId: "organization" }, expect.any(Object));
-		billing.customer.mockResolvedValue({ id: "organization", subscriptions: [subscription] });
-		expect(await outboundRuleAccess(scope)).toMatchObject({ status: "upgrade_required" });
-	});
-
-	it.each([
-		{ planId: "free" },
-		{ planId: "unknown-paid-plan" },
-		{ status: "scheduled" },
-		{ pastDue: true },
-		{ addOn: true },
-		{ scope: "entity" },
-		{ expiresAt: 1 },
-	])("denies an ineligible subscription %j", async (change) => {
-		billing.customer.mockResolvedValue({ id: "owner", subscriptions: [{ ...subscription, ...change }] });
-		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "upgrade_required" });
-	});
-
-	it("honors the paid period after scheduled cancellation and revokes at expiry", async () => {
-		vi.useFakeTimers();
-		const expiry = Date.now() + 60_000;
-		billing.customer.mockResolvedValue({
-			id: "owner",
-			subscriptions: [{ ...subscription, canceledAt: Date.now(), expiresAt: expiry }],
+	it("checks the organization customer independently of the owner's personal entitlement", async () => {
+		billing.customer.mockResolvedValue({ id: "organization" });
+		billing.check.mockResolvedValue({ customerId: "organization", allowed: false, flag: null });
+		expect(await outboundRuleAccess({ userId: "owner", organizationId: "organization" })).toMatchObject({
+			status: "upgrade_required",
+			requiredPlanIds: ["org"],
 		});
-		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "included" });
-		vi.setSystemTime(expiry);
-		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "upgrade_required" });
+		expect(billing.check).toHaveBeenCalledWith(
+			{ customerId: "organization", featureId: "outbound_rules" },
+			expect.any(Object),
+		);
 	});
 
-	it("checks fresh access after downgrade and restoration", async () => {
+	it("uses fresh feature access after downgrade and restoration", async () => {
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "included" });
-		billing.customer.mockResolvedValueOnce({ id: "owner", subscriptions: [] });
+		billing.check.mockResolvedValueOnce({ customerId: "owner", allowed: false, flag: null });
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "upgrade_required" });
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "included" });
+		expect(billing.check).toHaveBeenCalledTimes(3);
 	});
 
 	it.each([
-		{ id: null, subscriptions: [] },
-		{ id: "someone-else", subscriptions: [subscription] },
-		{ id: "owner" },
-		{ id: "owner", subscriptions: [{ ...subscription, pastDue: "false" }] },
-	])("fails closed on missing or mismatched evidence %j", async (customer) => {
-		billing.customer.mockResolvedValue(customer);
+		{ ...granted, customerId: null },
+		{ ...granted, customerId: "someone-else" },
+		{ ...granted, flag: null },
+		{ ...granted, flag: { featureId: "organization" } },
+	])("fails closed on synthetic or mismatched entitlement evidence %j", async (response) => {
+		billing.check.mockResolvedValue(response);
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "billing_unavailable" });
 	});
 
-	it("reports billing outages without calling them a plan denial", async () => {
-		billing.customer.mockRejectedValue(new Error("Unavailable"));
+	it("never checks another customer's entitlements", async () => {
+		billing.customer.mockResolvedValue({ id: "someone-else" });
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "billing_unavailable" });
+		expect(billing.check).not.toHaveBeenCalled();
 	});
 
-	it("bounds the total wait and aborts a stalled billing request", async () => {
-		vi.useFakeTimers();
-		billing.customer.mockReturnValue(new Promise(() => {}));
+	it.each(["customer", "check"] as const)(
+		"reports %s outages without treating them as a plan denial",
+		async (method) => {
+			billing[method].mockRejectedValue(new Error("Unavailable"));
+			expect(await outboundRuleAccess(personal)).toMatchObject({ status: "billing_unavailable" });
+		},
+	);
+
+	it("shares one deadline across customer creation and the native check", async () => {
+		const controller = new AbortController();
+		const deadline = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+		billing.check.mockImplementation(
+			(_input, { signal }) =>
+				new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
+		);
 		const pending = outboundRuleAccess(personal);
-		await vi.advanceTimersByTimeAsync(RULE_BILLING_TIMEOUT_MS);
+		await vi.waitFor(() => expect(billing.check).toHaveBeenCalledOnce());
+		controller.abort();
 		expect(await pending).toMatchObject({ status: "billing_unavailable" });
-		expect(billing.customer.mock.calls[0]?.[1].signal.aborted).toBe(true);
+		expect(deadline).toHaveBeenCalledWith(RULE_BILLING_TIMEOUT_MS);
+		expect(billing.customer.mock.calls[0]?.[1].signal).toBe(billing.check.mock.calls[0]?.[1].signal);
 	});
 
 	it("allows unconfigured local development while production fails closed", async () => {
@@ -113,6 +107,6 @@ describe("outbound rule paid-plan access", () => {
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "billing_unavailable" });
 		vi.stubEnv("NODE_ENV", "development");
 		expect(await outboundRuleAccess(personal)).toMatchObject({ status: "included" });
-		expect(billing.customer).not.toHaveBeenCalled();
+		expect(billing.check).not.toHaveBeenCalled();
 	});
 });

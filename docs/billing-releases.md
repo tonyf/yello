@@ -32,3 +32,48 @@ Sandbox remains separate. Run `bun run --cwd packages/server billing` with a san
 
 See Autumn's [production guide](https://docs.useautumn.com/documentation/getting-started/deploy)
 and [plan versioning guide](https://docs.useautumn.com/documentation/customers/versioning).
+
+## Adding a paid feature
+
+`outbound_rules` is a boolean feature included in Personal (`standard`) and Teams
+(`org`). Free does not include it. Access uses Autumn's native feature check.
+Catalog publication and existing-subscriber rollout are separate operations:
+creating a plan version does not grant its new features to previous subscribers.
+
+For the outbound-rules release:
+
+1. Publish the checked-in catalog through the authorized release workflow.
+2. Inventory existing `standard` and `org` subscriptions across pricing versions,
+   including scheduled subscriptions. Inspect each subscription's expanded plan;
+   skip subscriptions whose items already contain `outbound_rules`.
+3. Preview an Autumn **Update Subscription** operation targeting each exact
+   subscription ID and its current version. Add only the boolean feature:
+
+   ```typescript
+   const change = {
+     customerId,
+     subscriptionId,
+     version: currentPlanVersion,
+     customize: { addItems: [{ featureId: "outbound_rules" }] },
+     noBillingChanges: true,
+     prorationBehavior: "none" as const,
+   };
+   await autumn.billing.previewUpdate(change);
+   // Apply only after confirming the preview adds just this feature and preserves
+   // prices, seat quantities, discounts, renewal dates, and cancellation schedules:
+   await autumn.billing.update(change);
+   ```
+
+4. Verify the subscription retains its price, seat quantities, discounts, renewal
+   date, and cancellation schedule. For active subscribers, verify
+   `autumn.check({ customerId, featureId: "outbound_rules" }).allowed` is true.
+   A scheduled subscription's entitlement must not activate before that subscription.
+5. Enable outbound-rule authoring only after catalog and subscriber verification.
+
+Do not move subscribers to the latest pricing version to grant this feature, and
+do not issue permanent standalone flags: the feature must expire with the paid
+subscription. A denied or unavailable check never falls back to a plan-name test.
+
+This procedure is prepared for release; this PR does not publish the catalog or
+modify live subscriptions. See Autumn's [feature checks](https://docs.useautumn.com/documentation/customers/check)
+and [subscription updates](https://docs.useautumn.com/api-reference/billing/billingUpdate).

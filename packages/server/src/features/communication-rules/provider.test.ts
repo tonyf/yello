@@ -163,9 +163,11 @@ it("bounds concurrent requests and frees every slot after cancellation", async (
 	const client = createRuleClient({ apiKey: "synthetic-test-key", fetch });
 	const pending = Array.from({ length: 8 }, () => evaluateRules("candidate", [rule], lifetime.signal, client));
 	const done = Promise.allSettled(pending);
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(8));
 	await expect(evaluateRules("candidate", [rule], lifetime.signal, client)).rejects.toMatchObject({
 		reason: "capacity",
 	});
+	expect(fetch).toHaveBeenCalledTimes(8);
 	lifetime.abort();
 	expect((await done).every((result) => result.status === "rejected")).toBe(true);
 	const ready = provider({ [rule.id]: answer() });

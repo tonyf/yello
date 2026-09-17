@@ -21,6 +21,7 @@ export const user = pgTable("user", {
 	username: text("username").unique(),
 	displayUsername: text("display_username"),
 	bio: text("bio"),
+	cliLoggedInAt: timestamp("cli_logged_in_at"),
 });
 
 export const session = pgTable(

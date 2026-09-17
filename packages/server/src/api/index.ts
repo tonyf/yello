@@ -12,6 +12,7 @@ import media from "./media";
 import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
+import { setup } from "./setup";
 import swarmBoard from "./swarm-board";
 import swarmEvents from "./swarm-events";
 import swarmInvitations from "./swarm-invitations";
@@ -24,6 +25,7 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/activity", activity)
+	.route("/setup", setup)
 	.route("/agents", agents)
 	.route("/billing", billing)
 	.route("/profiles", profiles)

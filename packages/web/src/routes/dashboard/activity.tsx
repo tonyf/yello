@@ -8,6 +8,7 @@ import { useActivityContacts } from "@/lib/activity-contacts";
 import { mergeAuthorizedChatUpdates, useActivityEvents } from "@/lib/activity-events";
 import { ApiError } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
+import { useSetupStatus } from "@/lib/setup";
 
 export const Route = createFileRoute("/dashboard/activity")({
 	validateSearch: () => ({}),
@@ -29,6 +30,7 @@ function ActivityPage() {
 		[],
 	);
 
+	const setup = useSetupStatus(viewerId);
 	const query = useActivity(viewerId);
 	const accessLost = query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
 
@@ -47,6 +49,14 @@ function ActivityPage() {
 	return (
 		<ActivityView
 			key={viewerId ?? "signed-out"}
+			setup={{
+				status: setup.data,
+				isPending: setup.isPending,
+				isError: setup.isError,
+				isFetching: setup.isFetching,
+				onRefresh: setup.refetch,
+				viewerId,
+			}}
 			friends={contacts.friends}
 			activeChatIds={updates.activeChatIds}
 			chatUpdates={chatUpdates}

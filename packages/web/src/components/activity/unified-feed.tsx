@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import { MessageCircleIcon, UsersRoundIcon } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, type ReactNode } from "react";
 import { ActivityAvatar } from "@/components/activity/activity-feed";
 import { Markdown } from "@/components/markdown";
 import { type ActivityEntry } from "@/lib/activity";
@@ -16,6 +16,8 @@ export { feedCards } from "./feed-model";
 import { feedCards, type FeedCard } from "./feed-model";
 
 type Card = FeedCard;
+
+type FeedRow = Card | { id: "setup-checklist"; kind: "setup" };
 
 function ago(at: string) {
 	return formatDistanceToNowStrict(new Date(at), { addSuffix: true });
@@ -131,7 +133,9 @@ export function UnifiedFeed({
 	chatUpdates = [],
 	deniedChatIds = [],
 	onVisibleChatsChange,
+	setupContent,
 }: {
+	setupContent?: ReactNode;
 	entries: ActivityEntry[];
 	requests: SharingRequest[];
 	roots?: ActivityEntry[];
@@ -150,16 +154,18 @@ export function UnifiedFeed({
 	);
 
 	const visibleCards = useCallback(
-		(cards: Card[]) =>
+		(cards: FeedRow[]) =>
 			onVisibleChatsChange?.(cards.flatMap((card) => (card.kind === "chat" ? [card.source.id] : []))),
 		[onVisibleChatsChange],
 	);
 
+	const rows: FeedRow[] = setupContent ? [{ id: "setup-checklist", kind: "setup" }, ...cards] : cards;
+
 	return (
 		<div className="relative flex h-full min-h-0 min-w-0 flex-col">
-			{cards.length || hasMore || onRefresh ? (
+			{rows.length || hasMore || onRefresh ? (
 				<ScrollVirtualList
-					items={cards}
+					items={rows}
 					preserveScrollPosition
 					scrollResetKey={String(refreshVersion)}
 					onVisibleItemsChange={visibleCards}
@@ -173,28 +179,32 @@ export function UnifiedFeed({
 					onLoadMore={onLoadMore}
 					onRefresh={onRefresh}
 					renderItem={(card) =>
-						card.kind === "friend" ? (
-							<FriendRequestCard request={card.friend} />
-						) : card.kind === "request" ? (
-							<SharingRequestCard request={card.request} />
-						) : card.kind === "chat" ? (
-							<ChatCard card={card} active={activeChatIds.includes(card.source.id)} />
-						) : (
-							<Link
-								to="/dashboard/swarms/$swarmId"
-								params={{ swarmId: card.source.id }}
-								search={{ post: card.root.parentId ?? card.root.id }}
-								aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
-								className="group block w-full overflow-hidden rounded-2xl border bg-card p-4 text-left transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring"
-							>
-								<BoardCard card={card} />
-							</Link>
-						)
+						card.kind === "setup" ? setupContent : <FeedItem card={card} activeChatIds={activeChatIds} />
 					}
 				/>
 			) : (
 				<p className="rounded-2xl border p-5 text-sm text-muted-foreground">No activity yet.</p>
 			)}
 		</div>
+	);
+}
+
+function FeedItem({ card, activeChatIds }: { card: Card; activeChatIds: string[] }) {
+	return card.kind === "friend" ? (
+		<FriendRequestCard request={card.friend} />
+	) : card.kind === "request" ? (
+		<SharingRequestCard request={card.request} />
+	) : card.kind === "chat" ? (
+		<ChatCard card={card} active={activeChatIds.includes(card.source.id)} />
+	) : (
+		<Link
+			to="/dashboard/swarms/$swarmId"
+			params={{ swarmId: card.source.id }}
+			search={{ post: card.root.parentId ?? card.root.id }}
+			aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
+			className="group block w-full overflow-hidden rounded-2xl border bg-card p-4 text-left transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring"
+		>
+			<BoardCard card={card} />
+		</Link>
 	);
 }

@@ -3,12 +3,15 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { partialActivity, type ActivityData, type ActivityEntry } from "@/lib/activity";
+import { isSetupComplete } from "@/lib/setup";
 import { ActivityHighlights } from "./activity-highlights";
 import type { FriendRequest } from "./friend-request";
 import type { ActivityListActions } from "./scroll-virtual-list";
+import { ActivitySetupCards, type SetupChecklistProps } from "./setup-cards";
 import { UnifiedFeed } from "./unified-feed";
 
 export type ActivityViewProps = {
+	setup?: SetupChecklistProps;
 	data: ActivityData | undefined;
 	chatUpdates?: ActivityEntry[];
 	deniedChatIds?: string[];
@@ -58,6 +61,7 @@ export function ActivityView(props: ActivityViewProps) {
 					{props.isPending && !data && <ActivityLoading />}
 					{data && (
 						<UnifiedFeed
+							setupContent={setupContent(props)}
 							entries={data.entries}
 							chatUpdates={props.chatUpdates}
 							deniedChatIds={props.deniedChatIds}
@@ -96,4 +100,15 @@ function ActivityLoading() {
 			<Skeleton className="h-32" />
 		</div>
 	);
+}
+
+function setupContent(props: ActivityViewProps) {
+	if (!props.setup || !props.data || props.isPending || props.isError || partialActivity(props.data)) return;
+
+	if (props.setup.status && isSetupComplete(props.setup.status)) return;
+
+	const empty =
+		!props.data.entries.length && !props.data.attention.requests.length && !props.friends.length && !props.hasMore;
+
+	if (empty || props.setup.status) return <ActivitySetupCards {...props.setup} />;
 }

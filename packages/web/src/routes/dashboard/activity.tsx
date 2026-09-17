@@ -48,8 +48,6 @@ function ActivityPage() {
 		<ActivityView
 			key={viewerId ?? "signed-out"}
 			friends={contacts.friends}
-			liveConnected={events.connected || updates.connected}
-			liveError={events.isError || updates.isError}
 			activeChatIds={updates.activeChatIds}
 			chatUpdates={chatUpdates}
 			deniedChatIds={[...events.denied, ...updates.denied]}

@@ -187,17 +187,7 @@ describe("reviewed Activity feed", () => {
 		expect(within(feed()).queryByText("Build passed")).not.toBeInTheDocument();
 		expect(within(feed()).getAllByRole("listitem")[0]).toHaveTextContent("New conversation");
 	});
-	it("reports the feed connection state independently of snapshot failures", () => {
-		const view = renderView();
-		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Connecting");
-		view.rerender(<ActivityView {...view.props} liveConnected />);
-		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Live");
-		view.rerender(<ActivityView {...view.props} liveConnected liveError />);
-		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Reconnecting");
-		view.rerender(<ActivityView {...view.props} isError liveConnected />);
-		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Live");
-		expect(feed()).toBeInTheDocument();
-	});
+
 	it("renders Markdown in chat and swarm previews while keeping card navigation valid", () => {
 		const markdown =
 			"## Review ready\n\n**Build passed** with `bun test`.\n\n- Check layout\n- Ship the fix\n\n[Details](https://example.test)\n\n![tracking](https://example.test/pixel)\n\n<script>alert(1)</script>";

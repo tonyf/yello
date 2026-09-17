@@ -3,7 +3,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { partialActivity, type ActivityData, type ActivityEntry } from "@/lib/activity";
-import { cn } from "@/lib/utils";
 import { ActivityHighlights } from "./activity-highlights";
 import type { FriendRequest } from "./friend-request";
 import type { ActivityListActions } from "./scroll-virtual-list";
@@ -17,15 +16,12 @@ export type ActivityViewProps = {
 	isPending: boolean;
 	isError: boolean;
 	activeChatIds?: string[];
-	liveConnected?: boolean;
-	liveError?: boolean;
 	refreshVersion?: number;
 	friends: FriendRequest[];
 } & ActivityListActions;
 
 export function ActivityView(props: ActivityViewProps) {
 	const { data } = props;
-	const status = props.liveError ? "Reconnecting" : props.liveConnected ? "Live" : "Connecting";
 
 	return (
 		<TooltipProvider>
@@ -34,28 +30,8 @@ export function ActivityView(props: ActivityViewProps) {
 				className="workspace-page mx-auto flex w-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden lg:gap-5"
 				style={{ maxWidth: "96rem" }}
 			>
-				<header className="flex shrink-0 items-center justify-between gap-3">
+				<header className="shrink-0">
 					<h1 className="display text-2xl">Activity</h1>
-					<output
-						aria-label="Live updates"
-						className="inline-flex items-center gap-2 text-xs text-muted-foreground"
-						title={
-							props.liveError
-								? "Live updates interrupted. Reconnecting automatically."
-								: "New messages appear at the top of your feed."
-						}
-					>
-						<span
-							aria-hidden="true"
-							className={cn(
-								"size-1.5 rounded-full",
-								props.liveConnected && !props.liveError
-									? "bg-chart-2 motion-safe:animate-pulse"
-									: "bg-muted-foreground",
-							)}
-						/>
-						{status}
-					</output>
 				</header>
 				{props.isError && (
 					<Alert variant="destructive" className="shrink-0">

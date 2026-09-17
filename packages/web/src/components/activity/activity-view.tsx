@@ -54,7 +54,7 @@ export function ActivityView(props: ActivityViewProps) {
 						</AlertDescription>
 					</Alert>
 				)}
-				<div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+				<div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]">
 					{props.isPending && !data && <ActivityLoading />}
 					{data && (
 						<UnifiedFeed

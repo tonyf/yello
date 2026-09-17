@@ -44,7 +44,7 @@ export function ActivityHighlights({
 	];
 
 	return (
-		<aside aria-label="Activity highlights" className="scrollbar-subtle hidden min-h-0 overflow-y-auto xl:block">
+		<aside aria-label="Activity highlights" className="scrollbar-subtle hidden min-h-0 overflow-y-auto lg:block">
 			<section className="rounded-2xl border bg-card p-5">
 				<h2 className="font-medium">At a glance</h2>
 				<p className="mt-1 text-xs text-muted-foreground">In your loaded activity</p>

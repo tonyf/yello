@@ -426,3 +426,130 @@ it("pauses automatic history reads when another message page adds no grouped car
 	intersect();
 	expect(loadMore).toHaveBeenCalledTimes(4);
 });
+
+describe("inline Activity expansion", () => {
+	it("loads full chat text on demand, retains navigation, and collapses back to the preview", async () => {
+		const user = userEvent.setup();
+
+		const fetch = vi
+			.fn()
+			.mockResolvedValue(
+				Response.json({ content: "**Full message** past the cutoff. [Reference](https://example.test/reference)" }),
+			);
+
+		vi.stubGlobal("fetch", fetch);
+		renderView({
+			data: {
+				...data,
+				entries: [{ ...data.entries[1], preview: "Short preview", truncated: true }],
+				attention: { requests: [], hasMore: false },
+			},
+		});
+		expect(fetch).not.toHaveBeenCalled();
+		const expand = within(feed()).getByRole("button", { name: "Expand" });
+		expect(expand).toHaveAttribute("aria-expanded", "false");
+		expect(expand.closest("a")).toBeNull();
+		await user.click(expand);
+		expect(await within(feed()).findByText("Full message")).toBeInTheDocument();
+		expect(String(fetch.mock.calls[0][0])).toContain("/api/activity/chats/chat-1/message?entryId=msg-1");
+		expect(within(feed()).getByRole("link", { name: "Reference" })).toHaveAttribute(
+			"href",
+			"https://example.test/reference",
+		);
+		expect(within(feed()).getByRole("link", { name: /View conversation/ })).toHaveAttribute(
+			"href",
+			"/dashboard/chats?chat=chat-1",
+		);
+		const collapse = within(feed()).getByRole("button", { name: "Collapse" });
+		expect(collapse).toHaveAttribute("aria-expanded", "true");
+		expect(document.getElementById(collapse.getAttribute("aria-controls")!)).toHaveTextContent("Full message");
+		await user.click(collapse);
+		expect(within(feed()).getByText("Short preview")).toBeInTheDocument();
+		expect(within(feed()).queryByText("Full message")).not.toBeInTheDocument();
+		expect(within(feed()).getByRole("button", { name: "Expand" })).toHaveFocus();
+	});
+
+	it("expands swarm text through the existing post endpoint without nesting a button or link in the card link", async () => {
+		const user = userEvent.setup();
+
+		const fetch = vi
+			.fn()
+			.mockResolvedValue(
+				Response.json({ post: { body: "Full swarm post with [reference](https://example.test)" } }),
+			);
+
+		vi.stubGlobal("fetch", fetch);
+
+		const view = renderView({
+			data: {
+				...data,
+				entries: [{ ...data.entries[0], truncated: true }],
+				attention: { requests: [], hasMore: false },
+			},
+		});
+
+		await user.click(within(feed()).getByRole("button", { name: "Expand" }));
+		expect(await within(feed()).findByText(/Full swarm post/)).toBeInTheDocument();
+		expect(String(fetch.mock.calls[0][0])).toContain("/api/swarms/swarm-1/posts/post-1");
+		expect(view.container.querySelector("a a, a button")).toBeNull();
+		expect(within(feed()).getByRole("link", { name: /Open swarm post/ })).toHaveAttribute(
+			"href",
+			"/dashboard/swarms/swarm-1?post=post-1",
+		);
+	});
+
+	it("keeps previews on a failed read and retries explicitly", async () => {
+		const user = userEvent.setup();
+
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(Response.json({ error: "Unavailable" }, { status: 503 }))
+			.mockResolvedValueOnce(Response.json({ content: "Recovered full text" }));
+
+		vi.stubGlobal("fetch", fetch);
+		renderView({
+			data: {
+				...data,
+				entries: [{ ...data.entries[1], preview: "Retained preview", truncated: true }],
+				attention: { requests: [], hasMore: false },
+			},
+		});
+		await user.click(within(feed()).getByRole("button", { name: "Expand" }));
+		expect(await within(feed()).findByRole("alert")).toHaveTextContent("Full text could not be loaded.");
+		expect(within(feed()).getByText("Retained preview")).toBeInTheDocument();
+		await user.click(within(feed()).getByRole("button", { name: "Try again" }));
+		expect(await within(feed()).findByText("Recovered full text")).toBeInTheDocument();
+	});
+
+	it("only offers expansion when the preview is clipped, and does not fetch text already present", async () => {
+		const user = userEvent.setup();
+		const fetch = vi.fn();
+		vi.stubGlobal("fetch", fetch);
+		const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(0);
+
+		const view = renderView({
+			data: { ...data, entries: [data.entries[1]], attention: { requests: [], hasMore: false } },
+		});
+
+		expect(within(feed()).queryByRole("button", { name: "Expand" })).not.toBeInTheDocument();
+		height.mockReturnValue(300);
+		view.rerender(
+			<ActivityView
+				{...view.props}
+				chatUpdates={[
+					{
+						...data.entries[1],
+						id: "multiline",
+						preview: "## More lines\n\n- one\n- two\n- three",
+						occurredAt: "2026-09-15T14:00:00.000Z",
+					},
+				]}
+			/>,
+		);
+		await user.click(within(feed()).getByRole("button", { name: "Expand" }));
+		expect(within(feed()).getByRole("heading", { name: "More lines" })).toBeInTheDocument();
+		expect(fetch).not.toHaveBeenCalled();
+		await user.click(within(feed()).getByRole("button", { name: "Collapse" }));
+		expect(within(feed()).getByRole("button", { name: "Expand" })).toHaveAttribute("aria-expanded", "false");
+	});
+});

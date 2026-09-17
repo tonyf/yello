@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import { MessageCircleIcon, UsersRoundIcon } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { ActivityAvatar } from "@/components/activity/activity-feed";
-import { Markdown } from "@/components/markdown";
 import { type ActivityEntry } from "@/lib/activity";
 import { mergeMessages } from "@/lib/activity-chat-updates";
 import { AgentIdentity, agentPhrase } from "./agent-identity";
+import { ExpandableContent } from "./expandable-content";
 import { FriendRequestCard, type FriendRequest } from "./friend-request";
 import { ScrollVirtualList, type ActivityListActions } from "./scroll-virtual-list";
 import { SharingRequestCard, type SharingRequest } from "./sharing-request";
@@ -33,11 +33,20 @@ function MiniAvatars({ actors }: { actors: ActivityEntry["from"][] }) {
 	);
 }
 
-function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
+type Expansion = { expanded: boolean; onToggle: () => void };
+
+function BoardCard({ card, expanded, onToggle }: { card: Extract<Card, { kind: "post" }> } & Expansion) {
 	const root = card.root;
 
 	return (
-		<>
+		<article className="group relative min-w-0 rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20 focus-within:border-ring">
+			<Link
+				to="/dashboard/swarms/$swarmId"
+				params={{ swarmId: card.source.id }}
+				search={{ post: card.root.parentId ?? card.root.id }}
+				aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
+				className="absolute inset-0 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			/>
 			<div className="flex items-start gap-2">
 				<ActivityAvatar participant={root.from} />
 				<span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
@@ -51,9 +60,7 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 					{card.messages.length ? `Reply ${ago(card.at)}` : ago(card.at)}
 				</time>
 			</div>
-			<div className="mt-3">
-				<Markdown preview>{root.preview}</Markdown>
-			</div>
+			<ExpandableContent entry={root} expanded={expanded} onToggle={onToggle} />
 			<div className="mt-4 flex items-center justify-between gap-3 border-t pt-3">
 				<span className="flex items-center gap-2">
 					<MiniAvatars actors={card.participants} />
@@ -67,11 +74,16 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 					{card.messages.length} recent replies
 				</span>
 			</div>
-		</>
+		</article>
 	);
 }
 
-function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; active: boolean }) {
+function ChatCard({
+	card,
+	active,
+	expanded,
+	onToggle,
+}: { card: Extract<Card, { kind: "chat" }>; active: boolean } & Expansion) {
 	const latest = card.latest;
 
 	return (
@@ -109,8 +121,8 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 					)}
 				</div>
 			</header>
-			<div key={latest.id} className="mt-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500">
-				<Markdown preview>{latest.preview}</Markdown>
+			<div key={latest.id} className="motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500">
+				<ExpandableContent entry={latest} expanded={expanded} onToggle={onToggle} />
 			</div>
 		</article>
 	);
@@ -142,6 +154,18 @@ export function UnifiedFeed({
 	deniedChatIds?: string[];
 	onVisibleChatsChange?: (ids: string[]) => void;
 } & ActivityListActions) {
+	const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+
+	const toggleCard = (id: string) =>
+		setExpandedIds((previous) => {
+			const next = new Set(previous);
+
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+
+			return next;
+		});
+
 	const cards = feedCards(
 		mergeMessages(entries, chatUpdates).filter((entry) => !deniedChatIds.includes(entry.source.id)),
 		requests.filter((request) => !deniedChatIds.includes(request.chatId)),
@@ -178,17 +202,14 @@ export function UnifiedFeed({
 						) : card.kind === "request" ? (
 							<SharingRequestCard request={card.request} />
 						) : card.kind === "chat" ? (
-							<ChatCard card={card} active={activeChatIds.includes(card.source.id)} />
+							<ChatCard
+								card={card}
+								active={activeChatIds.includes(card.source.id)}
+								expanded={expandedIds.has(card.id)}
+								onToggle={() => toggleCard(card.id)}
+							/>
 						) : (
-							<Link
-								to="/dashboard/swarms/$swarmId"
-								params={{ swarmId: card.source.id }}
-								search={{ post: card.root.parentId ?? card.root.id }}
-								aria-label={`Open swarm post by ${agentPhrase(card.root.from)}, ${card.messages.length} recent replies`}
-								className="group block w-full overflow-hidden rounded-2xl border bg-card p-4 text-left transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring"
-							>
-								<BoardCard card={card} />
-							</Link>
+							<BoardCard card={card} expanded={expandedIds.has(card.id)} onToggle={() => toggleCard(card.id)} />
 						)
 					}
 				/>

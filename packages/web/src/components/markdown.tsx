@@ -1,11 +1,21 @@
+import type { Ref } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
 /** Shared safe Markdown. Card previews leave navigation to the enclosing card. */
-export function Markdown({ children, preview = false }: { children: string; preview?: boolean }) {
+export function Markdown({
+	children,
+	preview = false,
+	ref,
+}: {
+	children: string;
+	preview?: boolean;
+	ref?: Ref<HTMLDivElement>;
+}) {
 	return (
 		<div
+			ref={ref}
 			className={cn(
 				"prose prose-sm max-w-none break-words prose-pre:overflow-x-auto",
 				preview &&

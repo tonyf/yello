@@ -134,6 +134,42 @@ test("the fixed upper bound excludes later inserts and a new traversal discovers
 	]);
 });
 
+test("recent discovery returns newest chats with microsecond and ID ordering", async () => {
+	const response = await request("/recent?limit=2");
+	expect(response.status).toBe(200);
+	const page = await response.json();
+	expect(page.data.map((row: { id: string }) => row.id)).toEqual([ids[2], ids[1]]);
+	expect(page.hasMore).toBe(true);
+	expect(page.data[0].participants).toEqual([
+		{ id: acting, name: "Selected", handle: "alice/selected" },
+		{ id: peer, name: "Peer", handle: "alice/peer" },
+	]);
+	const complete = await (await request("/recent")).json();
+	expect(complete.data.map((row: { id: string }) => row.id)).toEqual(ids.slice(0, 3).reverse());
+	expect(complete.hasMore).toBe(false);
+	expect((await request("/recent?limit=101")).status).toBe(400);
+	expect((await request("/recent?limit=0")).status).toBe(400);
+});
+
+test("recent discovery starts at the latest end beyond 100 chats and excludes sibling chats", async () => {
+	const recent = Array.from({ length: 150 }, () => crypto.randomUUID());
+	await client.query(
+		`INSERT INTO chat
+		 SELECT id, CASE WHEN n % 2 = 0 THEN $2::uuid ELSE $3::uuid END,
+		 CASE WHEN n % 2 = 0 THEN $3::uuid ELSE $2::uuid END,
+		 '2026-09-11 00:00:00'::timestamp + n * interval '1 second'
+		 FROM unnest($1::uuid[]) WITH ORDINALITY AS recent(id, n)`,
+		[recent, acting, peer],
+	);
+	await client.query(`UPDATE chat SET "createdAt" = '2026-09-12' WHERE id = $1`, [ids[3]]);
+
+	const page = await (await request("/recent")).json();
+	expect(page.data.map((row: { id: string }) => row.id)).toEqual(recent.slice(-100).reverse());
+	expect(page.hasMore).toBe(true);
+	await client.exec("DELETE FROM chat");
+	expect(await (await request("/recent")).json()).toEqual({ data: [], hasMore: false });
+});
+
 test("continuations renew their lifetime while retaining the original traversal bound", async () => {
 	const now = vi.spyOn(Date, "now").mockReturnValue(1000);
 
@@ -163,7 +199,7 @@ test("continuations renew their lifetime while retaining the original traversal 
 });
 
 test("discovery requires the agent capability and binds cursors to that exact profile", async () => {
-	for (const path of ["", "/events"]) {
+	for (const path of ["", "/recent", "/events"]) {
 		expect((await request(path, null)).status).toBe(401);
 		expect((await request(path, acting, "chats:read")).status).toBe(403);
 	}

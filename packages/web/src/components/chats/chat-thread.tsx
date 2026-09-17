@@ -124,7 +124,7 @@ export function ChatThreadPanel({
 										events.map((event, index) => (
 											<MessageScrollerItem
 												key={event.id}
-												className={cn("px-4 last:pb-4", index === 0 ? "pt-4" : "pt-2")}
+												className={cn("px-4 last:pb-4", groups[index]?.isFirstInGroup ? "pt-4" : "pt-2")}
 												messageId={String(event.id)}
 												// Open settles this row (and its divider) near the top; with no unread,
 												// or when everything from here down fits in view, it falls back to "end".

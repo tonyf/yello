@@ -17,8 +17,14 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: { user: { id: "viewer" } } }) } }));
 
-vi.mock("@/lib/activity-chat-updates", () => ({
+vi.mock("@/lib/activity-chat-updates", async (original) => ({
+	...(await original<typeof import("@/lib/activity-chat-updates")>()),
 	useActivityChatUpdates: () => ({ entries: [], activeChatIds: [], denied: [] }),
+}));
+
+vi.mock("@/lib/activity-events", async (original) => ({
+	...(await original<typeof import("@/lib/activity-events")>()),
+	useActivityEvents: () => ({ entries: [], denied: [] }),
 }));
 
 vi.mock("@/lib/activity-contacts", () => ({

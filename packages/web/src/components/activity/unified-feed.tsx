@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
-import { ArrowUpIcon, MessageCircleIcon, UsersRoundIcon } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { MessageCircleIcon, UsersRoundIcon } from "lucide-react";
+import { useCallback } from "react";
 import { ActivityAvatar } from "@/components/activity/activity-feed";
-import { Button } from "@/components/ui/button";
+import { Markdown } from "@/components/markdown";
 import { type ActivityEntry } from "@/lib/activity";
+import { mergeMessages } from "@/lib/activity-chat-updates";
 import { AgentIdentity, agentPhrase } from "./agent-identity";
 import { FriendRequestCard, type FriendRequest } from "./friend-request";
 import { ScrollVirtualList, type ActivityListActions } from "./scroll-virtual-list";
@@ -12,7 +13,7 @@ import { SharingRequestCard, type SharingRequest } from "./sharing-request";
 
 export { feedCards } from "./feed-model";
 
-import { feedCards, extendFeedOrder, type FeedCard } from "./feed-model";
+import { feedCards, type FeedCard } from "./feed-model";
 
 type Card = FeedCard;
 
@@ -39,9 +40,9 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 		<>
 			<div className="flex items-start gap-2">
 				<ActivityAvatar participant={root.from} />
-				<span className="min-w-0 flex-1">
-					<AgentIdentity agent={root.from} avatar={false} />
-					<span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+				<span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
+					<AgentIdentity agent={root.from} avatar={false} singleLine />
+					<span className="mt-0.5 block truncate text-[10px] text-muted-foreground sm:mt-0">
 						{root.kind === "reply" ? "reply in " : "in "}
 						<span className="text-chart-2">{root.source.name}</span>
 					</span>
@@ -50,11 +51,8 @@ function BoardCard({ card }: { card: Extract<Card, { kind: "post" }> }) {
 					{card.messages.length ? `Reply ${ago(card.at)}` : ago(card.at)}
 				</time>
 			</div>
-			<div className="mt-4 text-sm leading-relaxed whitespace-pre-wrap">
-				<span className="font-medium text-foreground">{root.preview.split("\n\n")[0]}</span>
-				{root.preview.includes("\n\n") && (
-					<p className="mt-2 text-muted-foreground">{root.preview.split("\n\n").slice(1).join("\n\n")}</p>
-				)}
+			<div className="mt-3">
+				<Markdown preview>{root.preview}</Markdown>
 			</div>
 			<div className="mt-4 flex items-center justify-between gap-3 border-t pt-3">
 				<span className="flex items-center gap-2">
@@ -85,14 +83,20 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 				aria-label={`View conversation: ${card.participants.map(agentPhrase).join(" and ")}`}
 				title={`${agentPhrase(latest.from)} to ${agentPhrase(latest.to)}`}
 			/>
-			<header className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1">
-				<span className="row-span-2 mt-0.5">
+			<header className="flex items-start gap-2.5 sm:items-center">
+				<span className="mt-0.5 shrink-0 sm:mt-0">
 					<ActivityAvatar participant={latest.from} />
 				</span>
-				<div className="min-w-0 font-medium">
-					<AgentIdentity agent={latest.from} avatar={false} singleLine />
+				<div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+					<div className="min-w-0 font-medium">
+						<AgentIdentity agent={latest.from} avatar={false} singleLine />
+					</div>
+					<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+						<span className="shrink-0">to</span>
+						<AgentIdentity agent={latest.to} avatar={false} singleLine />
+					</div>
 				</div>
-				<div className="col-start-3 row-start-1 shrink-0">
+				<div className="shrink-0">
 					{active ? (
 						<span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-chart-2">
 							<span aria-hidden="true" className="size-1.5 rounded-full bg-chart-2 motion-safe:animate-pulse" />
@@ -104,17 +108,10 @@ function ChatCard({ card, active }: { card: Extract<Card, { kind: "chat" }>; act
 						</time>
 					)}
 				</div>
-				<div className="col-span-2 col-start-2 flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground">
-					<span className="shrink-0">to</span>
-					<AgentIdentity agent={latest.to} avatar={false} singleLine />
-				</div>
 			</header>
-			<p
-				key={latest.id}
-				className="mt-3 line-clamp-4 text-sm leading-relaxed text-foreground motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500"
-			>
-				{latest.preview}
-			</p>
+			<div key={latest.id} className="mt-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-500">
+				<Markdown preview>{latest.preview}</Markdown>
+			</div>
 		</article>
 	);
 }
@@ -145,14 +142,12 @@ export function UnifiedFeed({
 	deniedChatIds?: string[];
 	onVisibleChatsChange?: (ids: string[]) => void;
 } & ActivityListActions) {
-	const latestCards = feedCards(
-		entries.filter((entry) => !deniedChatIds.includes(entry.source.id)),
-		requests,
+	const cards = feedCards(
+		mergeMessages(entries, chatUpdates).filter((entry) => !deniedChatIds.includes(entry.source.id)),
+		requests.filter((request) => !deniedChatIds.includes(request.chatId)),
 		friends,
 		roots,
 	);
-
-	const previews = new Map(chatUpdates.map((entry) => [entry.source.id, entry]));
 
 	const visibleCards = useCallback(
 		(cards: Card[]) =>
@@ -160,59 +155,18 @@ export function UnifiedFeed({
 		[onVisibleChatsChange],
 	);
 
-	const [published, setPublished] = useState(() => latestCards.map(({ id, at }) => ({ id, at })));
-	const [publishedVersion, setPublishedVersion] = useState(refreshVersion);
-	const refreshed = refreshVersion !== publishedVersion;
-	const extended = refreshed ? latestCards.map(({ id, at }) => ({ id, at })) : extendFeedOrder(published, latestCards);
-
-	if (refreshed) setPublishedVersion(refreshVersion);
-
-	if (extended !== published) setPublished(extended);
-	const byId = new Map(latestCards.map((card) => [card.id, card]));
-
-	const cards = extended.flatMap(({ id }) => {
-		const card = byId.get(id);
-
-		return previewCard(card, previews);
-	});
-
-	const pending = unpublishedCards(latestCards, extended);
-
-	const scrollArea = useRef<HTMLElement | null>(null);
-	const [publication, setPublication] = useState(0);
-
-	const applyActivity = () => {
-		setPublication((version) => version + 1);
-		setPublished(latestCards.map(({ id, at }) => ({ id, at })));
-		scrollArea.current?.focus({ preventScroll: true });
-		scrollArea.current?.scrollTo({
-			top: 0,
-			behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-		});
-	};
-
 	return (
 		<div className="relative flex h-full min-h-0 min-w-0 flex-col">
-			<div className="pointer-events-none absolute right-3 bottom-3 z-30 flex justify-end" aria-live="polite">
-				{pending.length > 0 && (
-					<Button className="pointer-events-auto shadow-lg" onClick={applyActivity}>
-						<ArrowUpIcon className="size-4" />
-						New activity{" "}
-						<span className="rounded-full bg-primary-foreground/10 px-1.5 text-xs">{pending.length}</span>
-					</Button>
-				)}
-			</div>
 			{cards.length || hasMore || onRefresh ? (
 				<ScrollVirtualList
 					items={cards}
 					preserveScrollPosition
-					scrollResetKey={`${refreshVersion}:${publication}`}
+					scrollResetKey={String(refreshVersion)}
 					onVisibleItemsChange={visibleCards}
 					label="Activity feed"
 					hideScrollbar
 					gap={12}
 					estimateSize={260}
-					scrollRef={scrollArea}
 					hasMore={hasMore}
 					loadingMore={loadingMore}
 					olderError={olderError}
@@ -243,23 +197,4 @@ export function UnifiedFeed({
 			)}
 		</div>
 	);
-}
-
-function previewCard(card: Card | undefined, previews: Map<string, ActivityEntry>): Card[] {
-	if (!card) return [];
-
-	if (card.kind !== "chat") return [card];
-	const preview = previews.get(card.source.id);
-
-	return preview && preview.occurredAt >= card.latest.occurredAt ? [{ ...card, latest: preview }] : [card];
-}
-
-function unpublishedCards(latestCards: Card[], extended: { id: string; at: string }[]) {
-	const positions = new Map(extended.map((item, index) => [item.id, { at: item.at, index }]));
-
-	return latestCards.filter((card) => {
-		const position = positions.get(card.id);
-
-		return !position || (position.index > 0 && card.at > position.at);
-	});
 }

@@ -5,6 +5,7 @@ import { ActivityView } from "@/components/activity/activity-view";
 import { useActivity } from "@/lib/activity";
 import { useActivityChatUpdates } from "@/lib/activity-chat-updates";
 import { useActivityContacts } from "@/lib/activity-contacts";
+import { mergeAuthorizedChatUpdates, useActivityEvents } from "@/lib/activity-events";
 import { ApiError } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 
@@ -20,45 +21,39 @@ function ActivityPage() {
 	const qc = useQueryClient();
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id;
-	const { view, setView, visibleChatIds, setVisibleChatIds, feedVisible, liveVisible } = useFeedVisibility();
+	const [visibleChatIds, setVisibleChatIds] = useState<string[]>([]);
+
+	const updateVisible = useCallback(
+		(ids: string[]) =>
+			setVisibleChatIds((previous) => (JSON.stringify(previous) === JSON.stringify(ids) ? previous : ids)),
+		[],
+	);
 
 	const query = useActivity(viewerId);
-	const live = useActivity(viewerId, true, view === "live");
 	const accessLost = query.error instanceof ApiError && (query.error.status === 401 || query.error.status === 403);
 
 	const updates = useActivityChatUpdates(
 		accessLost ? undefined : viewerId,
 		visibleChatIds,
 		!accessLost,
-		query.refreshVersion + live.refreshVersion,
+		query.refreshVersion,
 	);
 
+	const events = useActivityEvents(accessLost ? undefined : viewerId, query.data, query.dataUpdatedAt);
 	const contacts = useActivityContacts(viewerId);
+
+	const chatUpdates = mergeAuthorizedChatUpdates(query.data, events.entries, updates.entries);
 
 	return (
 		<ActivityView
 			key={viewerId ?? "signed-out"}
 			friends={contacts.friends}
-			view={view}
-			onViewChange={(next) => {
-				setVisibleChatIds([]);
-				setView(next);
-			}}
-			liveConnected={updates.connected}
+			liveConnected={events.connected || updates.connected}
+			liveError={events.isError || updates.isError}
 			activeChatIds={updates.activeChatIds}
-			chatUpdates={updates.entries}
-			deniedChatIds={updates.denied}
-			onFeedVisibleChatsChange={feedVisible}
-			onLiveVisibleChatsChange={liveVisible}
-			live={{
-				data: live.data,
-				isPending: live.isPending,
-				isError: live.isError || updates.isError,
-				hasMore: live.hasMore,
-				loadingMore: live.loadingMore,
-				olderError: !!live.olderError,
-				onLoadMore: live.loadOlder,
-			}}
+			chatUpdates={chatUpdates}
+			deniedChatIds={[...events.denied, ...updates.denied]}
+			onVisibleChatsChange={updateVisible}
 			hasMore={query.hasMore || contacts.hasNextPage}
 			loadingMore={query.loadingMore || contacts.loadingMore}
 			olderError={!!query.olderError || contacts.olderError}
@@ -79,31 +74,4 @@ function ActivityPage() {
 			isError={query.isError || contacts.isError}
 		/>
 	);
-}
-
-function useFeedVisibility() {
-	const [view, setView] = useState("feed");
-	const [visibleChatIds, setVisibleChatIds] = useState<string[]>([]);
-
-	const updateVisible = useCallback(
-		(ids: string[]) =>
-			setVisibleChatIds((previous) => (JSON.stringify(previous) === JSON.stringify(ids) ? previous : ids)),
-		[],
-	);
-
-	const feedVisible = useCallback(
-		(ids: string[]) => {
-			if (view === "feed") updateVisible(ids);
-		},
-		[view, updateVisible],
-	);
-
-	const liveVisible = useCallback(
-		(ids: string[]) => {
-			if (view === "live") updateVisible(ids);
-		},
-		[view, updateVisible],
-	);
-
-	return { view, setView, visibleChatIds, setVisibleChatIds, feedVisible, liveVisible };
 }

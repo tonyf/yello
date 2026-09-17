@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
-import type { ActivityData } from "@/lib/activity";
+import { Markdown } from "@/components/markdown";
+import type { ActivityData, ActivityEntry } from "@/lib/activity";
+import { mergeMessages } from "@/lib/activity-chat-updates";
 import { agentPhrase } from "./agent-identity";
 import { feedCards } from "./feed-model";
 import type { FriendRequest } from "./friend-request";
@@ -8,14 +10,16 @@ import type { FriendRequest } from "./friend-request";
 /** Summarize the loaded feed without making another request or implying account-wide totals. */
 export function ActivityHighlights({
 	data,
+	chatUpdates = [],
 	friends,
 	deniedChatIds = [],
 }: {
 	data: ActivityData;
+	chatUpdates?: ActivityEntry[];
 	friends: FriendRequest[];
 	deniedChatIds?: string[];
 }) {
-	const entries = data.entries.filter((entry) => !deniedChatIds.includes(entry.source.id));
+	const entries = mergeMessages(data.entries, chatUpdates).filter((entry) => !deniedChatIds.includes(entry.source.id));
 	const requests = data.attention.requests.filter((request) => !deniedChatIds.includes(request.chatId));
 	const cards = feedCards(entries, requests, friends, data.threadRoots);
 	const posts = cards.filter((card) => card.kind === "post");
@@ -113,12 +117,14 @@ export function ActivityHighlights({
 									search={{ post: card.root.parentId ?? card.root.id }}
 									className={highlightLink}
 								>
-									<span className="min-w-0">
+									<div className="min-w-0">
 										<span className="block text-xs font-medium text-muted-foreground">
 											{card.source.name}
 										</span>
-										<span className="mt-1 line-clamp-2 text-sm leading-relaxed">{card.root.preview}</span>
-									</span>
+										<div className="mt-1 max-h-16 overflow-hidden">
+											<Markdown preview>{card.root.preview}</Markdown>
+										</div>
+									</div>
 									<ArrowUpRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
 								</Link>
 							</li>

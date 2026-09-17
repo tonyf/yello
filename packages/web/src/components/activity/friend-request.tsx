@@ -157,7 +157,7 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 								.join("")}
 						</AvatarFallback>
 					</Avatar>
-					<div className="min-w-0">
+					<div className="min-w-0 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-2">
 						<p className="break-words text-base font-medium">{request.peer.name}</p>
 						{request.peer.username && (
 							<p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">

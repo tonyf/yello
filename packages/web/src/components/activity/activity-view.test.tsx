@@ -147,10 +147,9 @@ describe("reviewed Activity feed", () => {
 		);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-		expect(screen.getByRole("tab", { name: "Feed" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.queryByRole("tab")).not.toBeInTheDocument();
 	});
-	it("updates the latest chat message and its sender in place, then reorders only on New activity", async () => {
-		const user = userEvent.setup();
+	it("moves the latest streamed chat message to the top automatically", () => {
 		const view = renderView({ data: { ...data, attention: { requests: [], hasMore: false } } });
 
 		const message = {
@@ -162,25 +161,21 @@ describe("reviewed Activity feed", () => {
 			occurredAt: "2026-09-15T13:01:00.000Z",
 		};
 
-		view.rerender(
-			<ActivityView {...view.props} data={{ ...view.props.data!, entries: [message, ...data.entries] }} />,
-		);
-		expect(within(feed()).getAllByRole("listitem")[0]).toHaveTextContent("Shared milestone");
-		expect(within(feed()).getAllByRole("listitem")[1]).toHaveTextContent("Review is complete");
+		view.rerender(<ActivityView {...view.props} chatUpdates={[message]} />);
+		expect(within(feed()).getAllByRole("listitem")[0]).toHaveTextContent("Review is complete");
+		expect(within(feed()).getAllByRole("listitem")[1]).toHaveTextContent("Shared milestone");
 		expect(within(feed()).queryByText("Build passed")).not.toBeInTheDocument();
 		expect(within(feed()).getByRole("link", { name: /View conversation/ })).toHaveAttribute(
 			"title",
 			"peer/reviewer to owner/coordinator",
 		);
-		await user.click(screen.getByRole("button", { name: /New activity/ }));
-		expect(within(feed()).getAllByRole("listitem")[0]).toHaveTextContent("Review is complete");
-		expect(screen.getByRole("region", { name: "Scrollable activity feed" })).toHaveFocus();
+		expect(screen.queryByRole("button", { name: /New activity/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Scrollable activity feed" }).scrollTop).toBe(0);
 	});
-	it("adds genuinely new conversations only when requested and immediately removes revoked sources", async () => {
-		const user = userEvent.setup();
+	it("inserts a new conversation absent from the snapshot and immediately removes revoked sources", () => {
 		const view = renderView({ data: { ...data, attention: { requests: [], hasMore: false } } });
 
-		const newMessage = {
+		const message = {
 			...data.entries[1],
 			id: "new-source",
 			source: { id: "chat-2", name: "New chat", kind: "chat" as const },
@@ -188,39 +183,43 @@ describe("reviewed Activity feed", () => {
 			occurredAt: "2026-09-15T13:02:00.000Z",
 		};
 
-		view.rerender(
-			<ActivityView {...view.props} data={{ ...view.props.data!, entries: [newMessage, data.entries[0]] }} />,
-		);
+		view.rerender(<ActivityView {...view.props} chatUpdates={[message]} deniedChatIds={["chat-1"]} />);
 		expect(within(feed()).queryByText("Build passed")).not.toBeInTheDocument();
-		expect(within(feed()).queryByText("New conversation")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: /New activity/ }));
-		expect(within(feed()).getByText("New conversation")).toBeInTheDocument();
+		expect(within(feed()).getAllByRole("listitem")[0]).toHaveTextContent("New conversation");
 	});
-	it("switches to the per-message stream and reports the real connection state", async () => {
-		const user = userEvent.setup();
+	it("reports the feed connection state independently of snapshot failures", () => {
 		const view = renderView();
-		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Waiting for active chats");
-		await user.click(screen.getByRole("tab", { name: "Live" }));
-		const hiddenFeed = view.container.querySelector('[role="tabpanel"][data-state="inactive"]');
-		expect(hiddenFeed).toHaveStyle({ opacity: "0" });
-		expect(screen.queryByRole("list", { name: "Activity feed" })).not.toBeInTheDocument();
-		expect(within(screen.getByRole("list", { name: "Live messages" })).getAllByRole("link")).toHaveLength(1);
-		expect(
-			within(screen.getByRole("list", { name: "Live messages" })).queryByText("Shared milestone"),
-		).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Connecting");
 		view.rerender(<ActivityView {...view.props} liveConnected />);
-		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Streaming visible active chats");
-		await user.click(screen.getByRole("tab", { name: "Feed" }));
-		expect(view.container.querySelector('[role="tabpanel"][data-state="inactive"]')).toHaveStyle({ opacity: "0" });
+		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Live");
+		view.rerender(<ActivityView {...view.props} liveConnected liveError />);
+		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Reconnecting");
+		view.rerender(<ActivityView {...view.props} isError liveConnected />);
+		expect(screen.getByRole("status", { name: "Live updates" })).toHaveTextContent("Live");
 		expect(feed()).toBeInTheDocument();
 	});
-	it("reports Live errors while Feed is selected, independently of feed failures", () => {
-		const view = renderView({ liveConnected: true, live: { data, isPending: false, isError: true } });
-		expect(screen.getByRole("tab", { name: "Feed" })).toHaveAttribute("aria-selected", "true");
-		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Live updates interrupted");
-		view.rerender(<ActivityView {...view.props} isError live={{ data, isPending: false, isError: false }} />);
-		expect(screen.getByRole("tab", { name: "Live" })).toHaveAttribute("title", "Streaming visible active chats");
+	it("renders Markdown in chat and swarm previews while keeping card navigation valid", () => {
+		const markdown =
+			"## Review ready\n\n**Build passed** with `bun test`.\n\n- Check layout\n- Ship the fix\n\n[Details](https://example.test)\n\n![tracking](https://example.test/pixel)\n\n<script>alert(1)</script>";
+
+		const view = renderView({
+			data: {
+				...data,
+				attention: { requests: [], hasMore: false },
+				entries: data.entries.map((entry) => ({ ...entry, preview: markdown })),
+			},
+		});
+
+		expect(within(feed()).getAllByRole("heading", { name: "Review ready" })).toHaveLength(2);
+		expect(feed().querySelectorAll("strong")).toHaveLength(2);
+		expect(feed().querySelectorAll("code")).toHaveLength(2);
+		expect(within(feed()).getAllByText("Check layout")).toHaveLength(2);
+		expect(view.container.querySelector("script, img, a a")).toBeNull();
+		expect(feed().querySelector('a[href="https://example.test"]')).toBeNull();
+		expect(within(feed()).getByRole("link", { name: /View conversation/ })).toHaveAttribute(
+			"href",
+			"/dashboard/chats?chat=chat-1",
+		);
 	});
 	it("links a swarm reply card to its root post", () => {
 		renderView({
@@ -309,41 +308,50 @@ describe("reviewed Activity feed", () => {
 		expect(loadMore).toHaveBeenCalledOnce();
 		expect(within(feed()).getAllByRole("listitem").length).toBeLessThan(30);
 	});
-	it("keeps the visible card at the same viewport offset when history is inserted above it", () => {
-		const entries = Array.from({ length: 20 }, (_, i) => ({
-			...data.entries[1],
-			id: `message-${i}`,
-			source: { id: `chat-${i}`, kind: "chat" as const, name: `Chat ${i}` },
-			occurredAt: new Date(Date.UTC(2026, 8, 15 - i)).toISOString(),
-			preview: `Card ${i}`,
-		}));
+	it.each(["history", "live"])(
+		"keeps the visible card at the same viewport offset after %s inserts above it",
+		(mode) => {
+			const entries = Array.from({ length: 20 }, (_, i) => ({
+				...data.entries[1],
+				id: `message-${i}`,
+				source: { id: `chat-${i}`, kind: "chat" as const, name: `Chat ${i}` },
+				occurredAt: new Date(Date.UTC(2026, 8, 15 - i)).toISOString(),
+				preview: `Card ${i}`,
+			}));
 
-		const snapshot = { ...data, entries, attention: { requests: [], hasMore: false } };
-		const view = renderView({ data: snapshot });
-		const scroller = screen.getByRole("region", { name: "Scrollable activity feed" });
-		act(() => {
-			scroller.scrollTop = 600;
-			scroller.dispatchEvent(new Event("scroll"));
-		});
-		const row = within(feed()).getByText("Card 5").closest("li")!;
-		const previousTop = Number(row.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroller.scrollTop;
-		const scrollTo = vi.mocked(scroller.scrollTo);
-		scrollTo.mockClear();
+			const snapshot = { ...data, entries, attention: { requests: [], hasMore: false } };
+			const view = renderView({ data: snapshot });
+			const scroller = screen.getByRole("region", { name: "Scrollable activity feed" });
+			act(() => {
+				scroller.scrollTop = 600;
+				scroller.dispatchEvent(new Event("scroll"));
+			});
+			const row = within(feed()).getByText("Card 5").closest("li")!;
+			const previousTop = Number(row.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroller.scrollTop;
+			const scrollTo = vi.mocked(scroller.scrollTo);
+			scrollTo.mockClear();
 
-		const inserted = {
-			...entries[1],
-			id: "interleaving",
-			source: { id: "extra-chat", kind: "chat" as const, name: "Older chat" },
-			occurredAt: "2026-09-13T12:00:00.000Z",
-			preview: "Inserted history",
-		};
+			const inserted = {
+				...entries[1],
+				id: "interleaving",
+				source: { id: "extra-chat", kind: "chat" as const, name: "Older chat" },
+				occurredAt: mode === "live" ? "2026-09-16T12:00:00.000Z" : "2026-09-13T12:00:00.000Z",
+				preview: "Inserted history",
+			};
 
-		view.rerender(<ActivityView {...view.props} data={{ ...snapshot, entries: [...entries, inserted] }} />);
-		const scroll = scrollTo.mock.calls.at(-1)![0] as ScrollToOptions;
-		expect(scroll.top).toBeGreaterThan(600);
-		const nextRow = within(feed()).getByText("Card 5").closest("li")!;
-		expect(Number(nextRow.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroll.top!).toBe(previousTop);
-	});
+			view.rerender(
+				<ActivityView
+					{...view.props}
+					data={{ ...snapshot, entries: mode === "history" ? [...entries, inserted] : entries }}
+					chatUpdates={mode === "live" ? [inserted] : []}
+				/>,
+			);
+			const scroll = scrollTo.mock.calls.at(-1)![0] as ScrollToOptions;
+			expect(scroll.top).toBeGreaterThan(600);
+			const nextRow = within(feed()).getByText("Card 5").closest("li")!;
+			expect(Number(nextRow.style.transform.match(/translateY\((.*?)px\)/)![1]) - scroll.top!).toBe(previousTop);
+		},
+	);
 	it.each(["rejected", "send_denied"] as const)(
 		"links %s requests directly to their past-request history",
 		(status) => {
@@ -371,9 +379,7 @@ describe("reviewed Activity feed", () => {
 	);
 	it("shows loading and partial failures honestly", () => {
 		const view = renderView({ data: undefined, isPending: true });
-		expect(
-			within(screen.getByRole("tabpanel", { name: "Feed" })).getByLabelText("Loading activity"),
-		).toBeInTheDocument();
+		expect(screen.getByLabelText("Loading activity")).toBeInTheDocument();
 		view.rerender(
 			<ActivityView
 				{...view.props}
@@ -385,17 +391,6 @@ describe("reviewed Activity feed", () => {
 		expect(screen.getByText("Activity is unavailable")).toBeInTheDocument();
 		expect(screen.getByText("Partial activity")).toBeInTheDocument();
 	});
-});
-
-it("shows a clean Live connection error inside the table without pull-to-refresh", () => {
-	renderView({ view: "live", live: { data: undefined, isPending: false, isError: true } });
-	const table = screen.getByRole("region", { name: "Live message stream" });
-	expect(within(table).getByText("Time")).toBeInTheDocument();
-	expect(within(table).getByText("From")).toBeInTheDocument();
-	expect(within(table).getByRole("alert")).toHaveTextContent("Connection interrupted");
-	expect(within(table).queryByText("Pull to refresh")).not.toBeInTheDocument();
-	expect(within(table).queryByRole("button")).not.toBeInTheDocument();
-	expect(screen.queryByText("Activity is unavailable")).not.toBeInTheDocument();
 });
 
 it("pauses automatic history reads when another message page adds no grouped cards", async () => {

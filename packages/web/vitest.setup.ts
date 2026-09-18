@@ -1,3 +1,4 @@
+import { setTimeout as nextTimerTurn } from "node:timers/promises";
 import type { TestingLibraryMatchers } from "@testing-library/jest-dom/matchers";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { cleanup } from "@testing-library/react";
@@ -12,8 +13,13 @@ declare module "vitest" {
 	interface AsymmetricMatchersContaining extends TestingLibraryMatchers<unknown, unknown> {}
 }
 
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
+
+	// Radix defers focus-scope teardown with a zero-delay timer. Finish it while
+	// this jsdom's event constructors still match its detached portal elements.
+	if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+	await nextTimerTurn(0);
 });
 
 // jsdom is missing a few APIs that Radix UI primitives rely on.

@@ -82,7 +82,10 @@ export function CreateAgentDialog({
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
-			<DialogContent showCloseButton={!createAgent.isPending} className="sm:max-w-lg">
+			<DialogContent
+				showCloseButton={!createAgent.isPending}
+				className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg"
+			>
 				{createdAgentUsername ? (
 					<>
 						<DialogHeader>

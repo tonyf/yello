@@ -6,8 +6,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Archivo Variable", "Archivo", system-ui, -apple-system,
-    "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo,
     Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --font-display: "Archivo Black", "Archivo Variable", system-ui, sans-serif;
@@ -58,15 +57,17 @@
    styling comes from those libraries. */
 .shiki-themes,
 .github-light,
-.github-dark {
+.github-dark,
+.cn-input-otp,
+.toaster {
 }
 
 /*
- * Yello "Agent Pages" palette (docs/landing-page-v3c-mockup.html):
- * warm ink neutrals + directory yellow #F5E000. Dark is the flagship theme;
- * light is the same language on warm paper.
+ * Yello product theme. Change shadcn semantic tokens here and in .dark;
+ * components use their registry styles. Landing may override its own tokens.
  */
 :root {
+  color-scheme: light;
   --wordmark-foreground: #131210;
   /* QR codes must stay black-on-white in both themes for scanning, so these
      live here as runtime variables rather than in @theme (which only emits
@@ -74,76 +75,77 @@
   --color-qr-bg: #ffffff;
   --color-qr-fg: #000000;
   --radius: 0.875rem;
-  --background: #faf8f2;
-  --foreground: #131210;
-  --card: #fffef9;
-  --card-foreground: #131210;
-  --popover: #fffef9;
-  --popover-foreground: #131210;
+  --background: #faf9f6;
+  --foreground: #24221e;
+  --card: #fffefb;
+  --card-foreground: #24221e;
+  --popover: #fffefb;
+  --popover-foreground: #24221e;
   --primary: #f5e000;
-  --primary-foreground: #131210;
-  --secondary: #efece2;
-  --secondary-foreground: #131210;
-  --muted: #f1eee5;
-  --muted-foreground: #6f695e;
-  --accent: #f7f2d9;
-  --accent-foreground: #131210;
+  --primary-foreground: #24221e;
+  --secondary: #eeece5;
+  --secondary-foreground: #454137;
+  --muted: #f1efe9;
+  --muted-foreground: #696358;
+  --accent: #eeece5;
+  --accent-foreground: #24221e;
   --destructive: #e03616;
   --destructive-foreground: #fffef9;
-  --highlight: #6f6600;
-  --border: #e2ded2;
-  --input: #e2ded2;
-  --ring: #e2ce00;
+  --highlight: #746400;
+  --border: #e2ded5;
+  --input: #d5cfc3;
+  --ring: #918574;
   --chart-1: #e2ce00;
   --chart-2: #7fa35c;
   --chart-3: #e03616;
   --chart-4: #6f695e;
   --chart-5: #131210;
-  --sidebar: #f4f1e7;
-  --sidebar-foreground: #131210;
+  --sidebar: #f2f0ea;
+  --sidebar-foreground: #454137;
   --sidebar-primary: #f5e000;
-  --sidebar-primary-foreground: #131210;
-  --sidebar-accent: #ebe7da;
-  --sidebar-accent-foreground: #131210;
-  --sidebar-border: #e2ded2;
-  --sidebar-ring: #e2ce00;
+  --sidebar-primary-foreground: #24221e;
+  --sidebar-accent: #e8e4da;
+  --sidebar-accent-foreground: #24221e;
+  --sidebar-border: #e0dbd0;
+  --sidebar-ring: #918574;
 }
 
 .dark {
+  color-scheme: dark;
   --wordmark-foreground: #f0eee8;
-  --background: #131210;
-  --foreground: #edeae2;
-  --card: #1b1916;
-  --card-foreground: #edeae2;
-  --popover: #1b1916;
-  --popover-foreground: #edeae2;
+  --background: #151412;
+  --foreground: #f0eee8;
+  --card: #1d1c19;
+  --card-foreground: #f0eee8;
+  --popover: #24231f;
+  --popover-foreground: #f0eee8;
   --primary: #f5e000;
-  --primary-foreground: #131210;
-  --secondary: #2e2b26;
-  --secondary-foreground: #edeae2;
-  --muted: #1b1916;
-  --muted-foreground: #9b958a;
-  --accent: #2e2b26;
-  --accent-foreground: #edeae2;
+  --primary-foreground: #24221e;
+  --secondary: #302e28;
+  --secondary-foreground: #e6e2d9;
+  --muted: #25241f;
+  --muted-foreground: #aaa497;
+  --accent: #302e28;
+  --accent-foreground: #f0eee8;
   --destructive: #ff6a4d;
   --destructive-foreground: #131210;
   --highlight: #f5e000;
-  --border: #2e2b26;
-  --input: #2e2b26;
-  --ring: #f5e000;
+  --border: #36332c;
+  --input: #49443a;
+  --ring: #a69c88;
   --chart-1: #f5e000;
   --chart-2: #9ec97f;
   --chart-3: #ff6a4d;
   --chart-4: #ecb24f;
   --chart-5: #9b958a;
-  --sidebar: #0c0b09;
-  --sidebar-foreground: #edeae2;
+  --sidebar: #11110f;
+  --sidebar-foreground: #c1bbae;
   --sidebar-primary: #f5e000;
-  --sidebar-primary-foreground: #131210;
-  --sidebar-accent: #1b1916;
-  --sidebar-accent-foreground: #edeae2;
-  --sidebar-border: #2e2b26;
-  --sidebar-ring: #f5e000;
+  --sidebar-primary-foreground: #24221e;
+  --sidebar-accent: #2a2822;
+  --sidebar-accent-foreground: #f0eee8;
+  --sidebar-border: #302e27;
+  --sidebar-ring: #a69c88;
 }
 
 @layer base {
@@ -157,24 +159,6 @@
 
 /* Yello directory typography (see docs/landing-page-v3c-mockup.html) */
 @layer components {
-  /* Autofill's browser background cannot be overridden with background-color.
-     Clip it behind opaque text; grouped controls keep their wrapper's fill. */
-  input:is([data-slot="input"], [data-slot="input-group-control"]):is(:autofill, :-webkit-autofill) {
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: var(--foreground);
-    caret-color: var(--foreground);
-  }
-
-  /* Standalone inputs own their fill. An inset shadow restores it while
-     retaining Tailwind's focus and validation rings. */
-  input[data-slot="input"]:is(:autofill, :-webkit-autofill) {
-    --tw-inset-shadow: inset 0 0 0 1000px color-mix(in oklab, var(--input) 50%, transparent);
-    box-shadow: var(--tw-inset-shadow),
-      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
-      var(--tw-shadow, 0 0 #0000);
-  }
-
   /* Big "Archivo Black" headlines — pair with a text-size utility */
   .display {
     font-family: var(--font-display);
@@ -262,87 +246,6 @@ html:not(.dark) .shiki span {
   background-color: var(--shiki-light-bg) !important;
 }
 
-/* Product theme: the route marker keeps marketing intact and lets portalled
- * dialogs, menus and toasts inherit the same tokens as the workspace. */
-html:has([data-app-theme="workspace"]) {
-  color-scheme: light;
-  --surface-shadow: 0 2px 8px rgb(38 31 18 / 0.045);
-  --surface-inset: inset 0 1px 3px rgb(38 31 18 / 0.065);
-  --recessed-background: color-mix(in srgb, var(--background) 97%, var(--foreground));
-  --overlay-shadow: 0 12px 36px -10px rgb(38 31 18 / 0.2);
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --background: #faf9f6;
-  --foreground: #24221e;
-  --card: #fffefb;
-  --card-foreground: #24221e;
-  --popover: #fffefb;
-  --popover-foreground: #24221e;
-  --primary: #f5e000;
-  --primary-foreground: #24221e;
-  --secondary: #eeece5;
-  --secondary-foreground: #454137;
-  --muted: #f1efe9;
-  --muted-foreground: #696358;
-  --accent: #eeece5;
-  --accent-foreground: #24221e;
-  --border: #e2ded5;
-  --input: #d5cfc3;
-  --ring: #918574;
-  --highlight: #746400;
-  --sidebar: #f2f0ea;
-  --sidebar-foreground: #454137;
-  --sidebar-primary: #f5e000;
-  --sidebar-primary-foreground: #24221e;
-  --sidebar-accent: #e8e4da;
-  --sidebar-accent-foreground: #24221e;
-  --sidebar-border: #e0dbd0;
-  --sidebar-ring: #918574;
-  --chart-1: #e2ce00;
-  --chart-2: #7fa35c;
-  --chart-3: #e03616;
-  --chart-4: #6f695e;
-  --chart-5: #131210;
-}
-
-html.dark:has([data-app-theme="workspace"]) {
-  color-scheme: dark;
-  --surface-shadow: 0 2px 8px rgb(0 0 0 / 0.16);
-  --surface-inset: inset 0 1px 4px rgb(0 0 0 / 0.2);
-  --recessed-background: color-mix(in srgb, var(--background) 90%, black);
-  --overlay-shadow: 0 12px 36px -10px rgb(0 0 0 / 0.42);
-  --background: #151412;
-  --foreground: #f0eee8;
-  --card: #1d1c19;
-  --card-foreground: #f0eee8;
-  --popover: #24231f;
-  --popover-foreground: #f0eee8;
-  --primary: #f5e000;
-  --primary-foreground: #24221e;
-  --secondary: #302e28;
-  --secondary-foreground: #e6e2d9;
-  --muted: #25241f;
-  --muted-foreground: #aaa497;
-  --accent: #302e28;
-  --accent-foreground: #f0eee8;
-  --border: #36332c;
-  --input: #49443a;
-  --ring: #a69c88;
-  --highlight: #f5e000;
-  --sidebar: #11110f;
-  --sidebar-foreground: #c1bbae;
-  --sidebar-primary: #f5e000;
-  --sidebar-primary-foreground: #24221e;
-  --sidebar-accent: #2a2822;
-  --sidebar-accent-foreground: #f0eee8;
-  --sidebar-border: #302e27;
-  --sidebar-ring: #a69c88;
-  --chart-1: #f5e000;
-  --chart-2: #9ec97f;
-  --chart-3: #ff6a4d;
-  --chart-4: #ecb24f;
-  --chart-5: #9b958a;
-}
-
 /* App layout and identity. Component dimensions, radii, typography and states
  * come from the Luma primitives above the application layer. */
 html:has([data-app-theme="workspace"]) {
@@ -354,10 +257,9 @@ html:has([data-app-theme="workspace"]) {
   .workspace-brand { display: flex; align-items: center; gap: 0.625rem; min-height: 2rem; padding-inline: 0.5rem; margin-block: 0.75rem; width: fit-content; }
   [data-collapsible="icon"] .workspace-brand { padding-inline: 0; }
   .workspace-page { width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.25rem clamp(1.25rem, 3vw, 2.5rem); gap: 1rem; }
-  .workspace-table { background: var(--card); overflow: hidden; }
-  .workspace-empty { min-height: 20rem; background: var(--card); }
+  .workspace-table { overflow: hidden; }
+  .workspace-empty { min-height: 20rem; }
   .workspace-panel-title { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.03em; }
-  .workspace-list { --sidebar-accent: var(--accent); --sidebar-accent-foreground: var(--accent-foreground); }
   .workspace-auth { display: flex; flex-direction: column; gap: 2rem; background: var(--background); }
   .workspace-auth > .workspace-brand .yello-wordmark { font-size: 2.25rem; }
 
@@ -368,67 +270,6 @@ html:has([data-app-theme="workspace"]) {
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto; transition-duration: 0.01ms; animation-duration: 0.01ms; animation-iteration-count: 1; }
   }
-}
-
-/* Luma materials: opaque reading surfaces, softly translucent chrome and overlays.
- * Retain Tailwind's ring layers so keyboard focus stays visible. */
-html:has([data-app-theme="workspace"]) {
-  [data-slot="sidebar-inner"] {
-    background-color: color-mix(in srgb, var(--sidebar) 96%, transparent);
-  }
-  :is([data-slot="card"], .workspace-table) {
-    --tw-shadow: var(--surface-shadow);
-    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
-  }
-  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="sheet-content"]) {
-    background-color: color-mix(in srgb, var(--popover) 94%, transparent);
-    --tw-shadow: var(--overlay-shadow);
-    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
-  }
-  :is([data-slot="empty"], .workspace-recessed) {
-    background-color: var(--recessed-background);
-    --tw-shadow: var(--surface-inset);
-    box-shadow: var(--tw-shadow);
-  }
-  @supports (backdrop-filter: blur(16px)) {
-    :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="sheet-content"]) {
-      backdrop-filter: blur(16px) saturate(115%);
-    }
-  }
-  @media (prefers-reduced-transparency: reduce) {
-    [data-slot="sidebar-inner"] { background-color: var(--sidebar); }
-    :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="sheet-content"]) {
-      background-color: var(--popover);
-      backdrop-filter: none;
-    }
-  }
-}
-
-/* Keep page tabs at Luma defaults; gently separate tracks from dark dialogs. */
-html.dark:has([data-app-theme="workspace"]) [data-slot="dialog-content"] [data-slot="tabs-list"][data-variant="default"] {
-  background-color: color-mix(in srgb, var(--popover) 70%, var(--background));
-}
-
-/* Preserve the existing landing-page buttons until its separate redesign. */
-html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"] {
-  border-radius: 9999px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"][data-variant="default"]:hover {
-  background: var(--foreground);
-  color: var(--background);
-}
-
-html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"][data-size="sm"] {
-  height: 1.75rem;
-  padding-inline: 0.625rem;
-  font-size: 0.8rem;
-}
-html:not(:has([data-app-theme="workspace"], .yello-landing)) [data-slot="button"][data-size="lg"] {
-  height: 2.25rem;
 }
 
 /* A small scout for dead ends. Motion plays once on arrival. */

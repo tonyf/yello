@@ -50,7 +50,8 @@ export function useSignInContinuation() {
 	const twoFactorPath = plugins.find((plugin) => plugin.id === TWO_FACTOR_PLUGIN_ID)?.viewPaths?.auth?.twoFactor;
 
 	return useCallback(
-		(data: z.infer<typeof SignInResult>) => {
+		(result: unknown) => {
+			const data = SignInResult.parse(result);
 			if (twoFactorPath && isTwoFactorRedirect(data)) {
 				storeTwoFactorMethods(parseTwoFactorMethods(data.twoFactorMethods));
 

@@ -1,13 +1,12 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
-import type * as React from "react";
+import * as React from "react";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
 function ItemGroup({ className, ...props }: React.ComponentProps<"div">) {
 	return (
 		<div
-			// oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Item groups can contain separators as well as items.
 			role="list"
 			data-slot="item-group"
 			className={cn(
@@ -35,7 +34,7 @@ const itemVariants = cva(
 				muted: "border-transparent bg-muted/50",
 			},
 			size: {
-				default: "gap-3.5 px-3.5 py-3",
+				default: "gap-3.5 px-4 py-3.5",
 				sm: "gap-3.5 px-3.5 py-3",
 				xs: "gap-2.5 px-3 py-2.5 in-data-[slot=dropdown-menu-content]:p-0",
 			},
@@ -55,7 +54,6 @@ function Item({
 	...props
 }: React.ComponentProps<"div"> & VariantProps<typeof itemVariants> & { asChild?: boolean }) {
 	const Comp = asChild ? Slot.Root : "div";
-
 	return (
 		<Comp
 			data-slot="item"

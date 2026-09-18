@@ -1,17 +1,23 @@
 "use client";
 
-import { type AuthSocialProvider, getProviderId, getProviderName, isSessionNotFreshError } from "@better-auth-ui/core";
+import {
+	type AuthSocialProvider,
+	getAuthErrorMessage,
+	getProviderId,
+	getProviderName,
+	isReauthenticationRequiredError,
+} from "@better-auth-ui/core";
 import { renderProviderIcon, useAccountInfo, useAuth, useLinkSocial, useUnlinkAccount } from "@better-auth-ui/react";
 import type { Account } from "better-auth";
 import { Link2, Link2Off, Plug } from "lucide-react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { FreshSessionPrompt } from "./fresh-session-prompt";
+import { cn } from "@/lib/utils";
+import { ReauthenticationAction } from "../../reauthentication";
 
 export type LinkedAccountProps = {
 	account?: Account;
@@ -39,18 +45,23 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 	const { mutate: linkSocial, isPending: isLinking } = useLinkSocial(authClient);
 
 	const unlinkAccount = useUnlinkAccount(authClient, {
+		meta: { errorPresentation: "inline" },
+		onError: (error) => {
+			if (!isReauthenticationRequiredError(error)) {
+				const message = getAuthErrorMessage(error, localization);
+				if (message) {
+					console.error("[Better Auth UI]", error);
+					toast.error(message);
+				}
+			}
+		},
 		onSuccess: () => toast.success(localization.settings.accountUnlinked),
 	});
 
 	const providerId = getProviderId(provider);
 	const providerIcon = renderProviderIcon(provider);
 	const providerName = getProviderName(provider);
-
-	const accountData = z
-		.object({ login: z.string().optional(), username: z.string().optional() })
-		.optional()
-		.catch(undefined)
-		.parse(accountInfo?.data);
+	const accountData = accountInfo?.data as { login?: string; username?: string } | undefined;
 
 	const displayName =
 		accountData?.login ||
@@ -59,12 +70,14 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 		accountInfo?.user?.name ||
 		account?.accountId;
 
-	const needsFreshSession = isSessionNotFreshError(unlinkAccount.error);
+	const needsReauthentication = isReauthenticationRequiredError(unlinkAccount.error);
 
 	return (
 		<>
 			<Item>
-				<ItemMedia variant="icon">{providerIcon ? providerIcon : <Plug />}</ItemMedia>
+				<ItemMedia variant="icon" className={cn(!account && "opacity-50")}>
+					{providerIcon ? providerIcon : <Plug />}
+				</ItemMedia>
 				<ItemContent>
 					<ItemTitle>{providerName}</ItemTitle>
 					{account && isLoadingInfo ? (
@@ -75,89 +88,53 @@ export function LinkedAccount({ account, canUnlink = true, provider }: LinkedAcc
 						</ItemDescription>
 					)}
 				</ItemContent>
-				<AccountActions
-					account={account}
-					unlinkAccount={unlinkAccount}
-					canUnlink={canUnlink}
-					localization={localization}
-					providerName={providerName}
-					linkSocial={linkSocial}
-					providerId={providerId}
-					baseURL={baseURL}
-					isLinking={isLinking}
-				/>
+				<ItemActions>
+					{account ? (
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => unlinkAccount.mutate({ accountId: account.id })}
+							disabled={unlinkAccount.isPending || !canUnlink}
+							title={canUnlink ? undefined : localization.settings.lastAccountUnlinkingDisabled}
+							aria-label={localization.settings.unlinkProvider.replace("{{provider}}", providerName)}
+						>
+							{unlinkAccount.isPending ? <Spinner /> : <Link2Off />}
+							{localization.settings.unlinkProvider.replace("{{provider}}", "").trim()}
+						</Button>
+					) : (
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() =>
+								linkSocial({
+									provider: providerId,
+									callbackURL: `${baseURL}${window.location.pathname}`,
+								})
+							}
+							disabled={isLinking}
+							aria-label={localization.settings.linkProvider.replace("{{provider}}", providerName)}
+						>
+							{isLinking ? <Spinner /> : <Link2 />}
+							{localization.settings.link}
+						</Button>
+					)}
+				</ItemActions>
 			</Item>
 			{account && (
 				<Dialog
-					open={needsFreshSession}
+					open={needsReauthentication}
 					onOpenChange={(nextOpen) => {
 						if (!nextOpen) unlinkAccount.reset();
 					}}
 				>
 					<DialogContent>
 						<DialogHeader>
-							<DialogTitle className="sr-only">{localization.settings.freshSessionTitle}</DialogTitle>
+							<DialogTitle className="sr-only">{localization.settings.reauthenticationTitle}</DialogTitle>
 						</DialogHeader>
-						<FreshSessionPrompt onFresh={() => unlinkAccount.mutate({ accountId: account.id })} />
+						<ReauthenticationAction showTitle={false} />
 					</DialogContent>
 				</Dialog>
 			)}
 		</>
-	);
-}
-
-function AccountActions({
-	account,
-	unlinkAccount,
-	canUnlink,
-	localization,
-	providerName,
-	linkSocial,
-	providerId,
-	baseURL,
-	isLinking,
-}: {
-	account: Account | undefined;
-	unlinkAccount: ReturnType<typeof useUnlinkAccount>;
-	canUnlink: boolean;
-	localization: ReturnType<typeof useAuth>["localization"];
-	providerName: string;
-	linkSocial: ReturnType<typeof useLinkSocial>["mutate"];
-	providerId: string;
-	baseURL: string;
-	isLinking: boolean;
-}) {
-	return (
-		<ItemActions>
-			{account ? (
-				<Button
-					variant="outline"
-					size="sm"
-					onClick={() => unlinkAccount.mutate({ accountId: account.id })}
-					disabled={unlinkAccount.isPending || !canUnlink}
-					title={canUnlink ? undefined : localization.settings.lastAccountUnlinkingDisabled}
-					aria-label={localization.settings.unlinkProvider.replace("{{provider}}", providerName)}
-				>
-					{unlinkAccount.isPending ? <Spinner /> : <Link2Off />}
-					{localization.settings.unlinkProvider.replace("{{provider}}", "").trim()}
-				</Button>
-			) : (
-				<Button
-					variant="outline"
-					size="sm"
-					onClick={() =>
-						linkSocial({
-							provider: providerId,
-							callbackURL: `${baseURL}${window.location.pathname}`,
-						})
-					}
-					disabled={isLinking}
-					aria-label={localization.settings.linkProvider.replace("{{provider}}", providerName)}
-				>
-					{isLinking ? <Spinner /> : <Link2 />}
-					{localization.settings.link}
-				</Button>
-			)}
-		</ItemActions>
 	);
 }

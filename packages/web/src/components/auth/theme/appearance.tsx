@@ -1,7 +1,8 @@
-import { useAuthPlugin } from "@better-auth-ui/react";
+"use client";
+
+import { ThemePreviewDark, ThemePreviewLight, ThemePreviewSystem, useAuthPlugin } from "@better-auth-ui/react";
 import { Monitor, Moon, Sun } from "lucide-react";
-import { ThemePreview } from "@/components/auth/theme/theme-preview";
-import { useIsHydrated } from "@/components/auth/use-is-hydrated";
+import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -25,7 +26,8 @@ export function Appearance({ className }: AppearanceProps) {
 	const { useTheme, localization } = useAuthPlugin(themePlugin);
 	const { theme, setTheme, themes = [] } = useTheme();
 
-	const isMounted = useIsHydrated();
+	const [isMounted, setIsMounted] = useState(false);
+	useEffect(() => setIsMounted(true), []);
 
 	return (
 		<div>
@@ -39,13 +41,13 @@ export function Appearance({ className }: AppearanceProps) {
 						<RadioGroup
 							value={isMounted ? theme : ""}
 							onValueChange={setTheme}
-							className="grid grid-cols-2 sm:grid-cols-3"
+							className="grid gap-3 grid-cols-2 sm:grid-cols-3"
 							disabled={!isMounted || !theme}
 						>
 							{themes.includes("system") && (
 								<FieldLabel htmlFor="system">
 									<Field orientation="horizontal">
-										<FieldContent>
+										<FieldContent className="gap-2">
 											<div className="flex items-center gap-2 justify-between">
 												<FieldTitle>
 													<Monitor className="size-4 text-muted-foreground" />
@@ -56,7 +58,7 @@ export function Appearance({ className }: AppearanceProps) {
 												<RadioGroupItem value="system" id="system" />
 											</div>
 
-											<ThemePreview theme="system" />
+											<ThemePreviewSystem className="w-full" />
 										</FieldContent>
 									</Field>
 								</FieldLabel>
@@ -65,7 +67,7 @@ export function Appearance({ className }: AppearanceProps) {
 							{themes.includes("light") && (
 								<FieldLabel htmlFor="light">
 									<Field orientation="horizontal">
-										<FieldContent>
+										<FieldContent className="gap-2">
 											<div className="flex items-center gap-2 justify-between">
 												<FieldTitle>
 													<Sun className="size-4 text-muted-foreground" />
@@ -76,7 +78,7 @@ export function Appearance({ className }: AppearanceProps) {
 												<RadioGroupItem value="light" id="light" />
 											</div>
 
-											<ThemePreview theme="light" />
+											<ThemePreviewLight className="w-full" />
 										</FieldContent>
 									</Field>
 								</FieldLabel>
@@ -85,7 +87,7 @@ export function Appearance({ className }: AppearanceProps) {
 							{themes.includes("dark") && (
 								<FieldLabel htmlFor="dark">
 									<Field orientation="horizontal">
-										<FieldContent>
+										<FieldContent className="gap-2">
 											<div className="flex items-center gap-2 justify-between">
 												<FieldTitle>
 													<Moon className="size-4 text-muted-foreground" />
@@ -96,7 +98,7 @@ export function Appearance({ className }: AppearanceProps) {
 												<RadioGroupItem value="dark" id="dark" />
 											</div>
 
-											<ThemePreview theme="dark" />
+											<ThemePreviewDark className="w-full" />
 										</FieldContent>
 									</Field>
 								</FieldLabel>

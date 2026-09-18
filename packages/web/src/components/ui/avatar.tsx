@@ -1,7 +1,5 @@
-"use client";
-
 import { Avatar as AvatarPrimitive } from "radix-ui";
-import type * as React from "react";
+import * as React from "react";
 import { cn } from "@/lib/utils";
 
 function Avatar({
@@ -16,7 +14,7 @@ function Avatar({
 			data-slot="avatar"
 			data-size={size}
 			className={cn(
-				"group/avatar relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten",
+				"group/avatar relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten",
 				className,
 			)}
 			{...props}
@@ -28,7 +26,7 @@ function AvatarImage({ className, ...props }: React.ComponentProps<typeof Avatar
 	return (
 		<AvatarPrimitive.Image
 			data-slot="avatar-image"
-			className={cn("aspect-square size-full overflow-hidden rounded-[inherit] object-cover", className)}
+			className={cn("aspect-square size-full rounded-full object-cover", className)}
 			{...props}
 		/>
 	);
@@ -39,7 +37,7 @@ function AvatarFallback({ className, ...props }: React.ComponentProps<typeof Ava
 		<AvatarPrimitive.Fallback
 			data-slot="avatar-fallback"
 			className={cn(
-				"flex size-full items-center justify-center overflow-hidden rounded-[inherit] bg-muted text-sm text-muted-foreground group-data-[size=sm]/avatar:text-xs",
+				"flex size-full items-center justify-center rounded-full bg-muted text-sm text-muted-foreground group-data-[size=sm]/avatar:text-xs",
 				className,
 			)}
 			{...props}
@@ -89,4 +87,4 @@ function AvatarGroupCount({ className, ...props }: React.ComponentProps<"div">) 
 	);
 }
 
-export { Avatar, AvatarBadge, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage };
+export { Avatar, AvatarImage, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarBadge };

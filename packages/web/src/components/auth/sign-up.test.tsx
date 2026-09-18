@@ -42,7 +42,7 @@ vi.mock("@better-auth-ui/react", () => ({
 		emailAndPassword: {
 			enabled: true,
 			confirmPassword: true,
-			name: true,
+			name: false,
 			minPasswordLength: 8,
 			maxPasswordLength: 128,
 			requireEmailVerification: mocks.requireEmailVerification,
@@ -53,7 +53,7 @@ vi.mock("@better-auth-ui/react", () => ({
 				type: "string",
 				label: "Username",
 				required: true,
-				signUp: "above",
+				signUp: false,
 				validate: mocks.validateUsername,
 			},
 		],
@@ -85,7 +85,7 @@ vi.mock("@better-auth-ui/react", () => ({
 	useSignUpEmail: (_client: unknown, callbacks: MutationCallbacks) => {
 		mocks.callbacks = callbacks;
 
-		return { mutate: mocks.signUp, isPending: mocks.pending };
+		return { mutateAsync: mocks.signUp, isPending: mocks.pending };
 	},
 }));
 
@@ -140,7 +140,7 @@ describe("credential-only sign-up", () => {
 		await credentials(user, "Different-password-47");
 		await user.click(screen.getByRole("button", { name: /Sign Up/ }));
 		expect(screen.getByText("Passwords do not match.")).toBeVisible();
-		expect(screen.getByLabelText("Confirm password", { exact: true })).toHaveFocus();
+		await waitFor(() => expect(screen.getByLabelText("Confirm password", { exact: true })).toHaveFocus());
 		expect(screen.getByLabelText("Password", { exact: true })).toHaveValue("Private-test-password-47");
 		expect(mocks.signUp).not.toHaveBeenCalled();
 	});

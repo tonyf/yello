@@ -131,7 +131,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
 				<Button
 					type="button"
 					variant="ghost"
-					className="h-auto w-auto"
+					className="p-0 h-auto w-auto rounded-full"
 					disabled={isPending}
 					onClick={() => fileInputRef.current?.click()}
 				>
@@ -164,7 +164,7 @@ export function ChangeAvatar({ className }: ChangeAvatarProps) {
 						<DialogDescription>Choose the square area that will appear across Yello.</DialogDescription>
 					</DialogHeader>
 					{sourceUrl && (
-						<div className="flex max-h-[60vh] justify-center overflow-auto rounded-md bg-muted p-2">
+						<div className="flex max-h-[60vh] justify-center overflow-auto">
 							<ReactCrop crop={crop} onChange={setCrop} aspect={1} keepSelection>
 								<img
 									ref={imageRef}

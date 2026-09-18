@@ -1,8 +1,8 @@
 import { CopyIcon } from "lucide-react";
 import { useId } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Item } from "@/components/ui/item";
 import { AGENT_ONBOARDING_URL, SETUP_GUIDE_URL } from "@/lib/setup-commands";
 
 export function AgentSetupLink() {
@@ -20,18 +20,12 @@ export function AgentSetupLink() {
 	return (
 		<Field>
 			<FieldLabel htmlFor={id}>Paste this link in your agent chat</FieldLabel>
-			<Button
-				id={id}
-				type="button"
-				variant="outline"
-				size="block"
-				aria-label="Copy agent setup link"
-				className="w-full justify-between text-left whitespace-normal"
-				onClick={() => void copy()}
-			>
-				<span className="min-w-0 tracking-normal break-all normal-case select-text">{AGENT_ONBOARDING_URL}</span>
-				<CopyIcon aria-hidden="true" data-icon="inline-end" className="shrink-0" />
-			</Button>
+			<Item variant="outline" asChild>
+				<button id={id} type="button" aria-label="Copy agent setup link" onClick={() => void copy()}>
+					<span className="min-w-0 flex-1 text-left break-all select-text">{AGENT_ONBOARDING_URL}</span>
+					<CopyIcon aria-hidden="true" data-icon="inline-end" className="size-4 shrink-0" />
+				</button>
+			</Item>
 			<FieldDescription>
 				Your agent will handle setup. <a href={SETUP_GUIDE_URL}>Or, setup manually</a>
 			</FieldDescription>

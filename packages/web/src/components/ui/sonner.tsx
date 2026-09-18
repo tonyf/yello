@@ -1,15 +1,16 @@
-import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon } from "lucide-react";
-import { useTheme } from "next-themes";
+"use client";
+
+import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
-import { z } from "zod";
+import { useTheme } from "@/components/ui/theme-provider";
 
 const Toaster = ({ ...props }: ToasterProps) => {
 	const { theme = "system" } = useTheme();
 
 	return (
 		<Sonner
-			theme={z.enum(["dark", "light", "system"]).catch("system").parse(theme)}
-			className="group"
+			theme={theme}
+			className="toaster group"
 			icons={{
 				success: <CircleCheckIcon className="size-4" />,
 				info: <InfoIcon className="size-4" />,
@@ -18,7 +19,6 @@ const Toaster = ({ ...props }: ToasterProps) => {
 				loading: <Loader2Icon className="size-4 animate-spin" />,
 			}}
 			style={
-				// SAFETY: CSS custom properties are not in React.CSSProperties; --normal-* and --border-radius are consumed by Sonner internally.
 				{
 					"--normal-bg": "var(--popover)",
 					"--normal-text": "var(--popover-foreground)",

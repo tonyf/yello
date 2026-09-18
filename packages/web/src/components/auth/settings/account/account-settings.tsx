@@ -1,3 +1,5 @@
+"use client";
+
 import { useAuth } from "@better-auth-ui/react";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
@@ -28,7 +30,6 @@ export function AccountSettings({ className, ...props }: AccountSettingsProps & 
 
 	const ChangeEmailOverride = plugins.find((plugin) => plugin.cardOverrides?.account?.changeEmail)?.cardOverrides
 		?.account?.changeEmail;
-
 	const ChangeEmailCard = ChangeEmailOverride ?? ChangeEmail;
 
 	// A plugin that replaces the card brings its own way to confirm the change,
@@ -36,7 +37,7 @@ export function AccountSettings({ className, ...props }: AccountSettingsProps & 
 	const showChangeEmail = emailAndPassword?.enabled || hasMagicLink || Boolean(ChangeEmailOverride);
 
 	return (
-		<div className={cn("flex w-full flex-col gap-4 md:gap-5", className)} {...props}>
+		<div className={cn("flex w-full flex-col gap-4 md:gap-6", className)} {...props}>
 			<UserProfile />
 			{showChangeEmail && <ChangeEmailCard />}
 			{plugins.flatMap(

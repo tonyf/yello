@@ -1,6 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
-import type * as React from "react";
+import * as React from "react";
 import { cn } from "@/lib/utils";
 
 const markerVariants = cva(
@@ -62,4 +62,4 @@ function MarkerContent({ className, ...props }: React.ComponentProps<"span">) {
 	);
 }
 
-export { Marker, MarkerContent, MarkerIcon, markerVariants };
+export { Marker, MarkerIcon, MarkerContent, markerVariants };

@@ -72,6 +72,14 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 			queryClient={queryClient}
 			additionalFields={[
 				{
+					name: "username",
+					type: "string",
+					label: "Username",
+					required: true,
+					profile: true,
+					signUp: false,
+				},
+				{
 					name: "bio",
 					type: "string",
 					inputType: "textarea",
@@ -97,7 +105,7 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 				confirmPassword: true,
 				forgotPassword: true,
 				minPasswordLength: 8,
-				name: true,
+				name: false,
 				requireEmailVerification: true,
 			}}
 			plugins={[

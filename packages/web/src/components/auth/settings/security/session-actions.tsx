@@ -1,3 +1,5 @@
+"use client";
+
 import { useAuth, useRevokeOtherSessions, useRevokeSessions } from "@better-auth-ui/react";
 import { LogOut } from "lucide-react";
 import { useState } from "react";
@@ -27,7 +29,6 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 			setAction(null);
 		},
 	});
-
 	const revokeSessions = useRevokeSessions(authClient, {
 		onSuccess: () =>
 			navigate({
@@ -59,7 +60,7 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 			<AlertDialog open={action !== null} onOpenChange={(open) => !open && !isPending && setAction(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogMedia>
+						<AlertDialogMedia className="bg-destructive/10 text-destructive dark:bg-destructive/20 dark:text-destructive">
 							<LogOut />
 						</AlertDialogMedia>
 						<AlertDialogTitle>

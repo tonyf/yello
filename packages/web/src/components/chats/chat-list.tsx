@@ -49,7 +49,7 @@ export function ChatList({
 		: chats;
 
 	return (
-		<div className="workspace-list flex h-full min-h-0 flex-col bg-background">
+		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex flex-col gap-3 border-b p-5">
 				<div className="flex items-center justify-between gap-2 px-1">
 					<h1 className="workspace-panel-title">Chats</h1>

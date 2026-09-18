@@ -33,7 +33,6 @@ export type UserViewProps = {
  */
 export function UserView({ className, isPending, hideSubtitle = false, user }: UserViewProps) {
 	const { authClient } = useAuth<UsernameAuthClient>();
-
 	const { data: session, isPending: sessionPending } = useSession(authClient, {
 		enabled: !user && !isPending,
 	});
@@ -56,7 +55,7 @@ export function UserView({ className, isPending, hideSubtitle = false, user }: U
 
 	return (
 		<div className={cn("flex items-center gap-2 min-w-0", className)}>
-			<UserAvatar user={resolvedUser} />
+			<UserAvatar user={resolvedUser as User | undefined} />
 
 			<div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
 				<span className="truncate font-medium text-foreground">

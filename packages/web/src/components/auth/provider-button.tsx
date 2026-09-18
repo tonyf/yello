@@ -1,10 +1,12 @@
+"use client";
+
 import {
 	type AuthSocialProvider,
 	type AuthView,
-	type OAuthPopupAuthClient,
 	authMutationKeys,
 	getProviderId,
 	getProviderName,
+	type OAuthPopupAuthClient,
 } from "@better-auth-ui/core";
 import {
 	renderProviderIcon,
@@ -48,9 +50,7 @@ export function ProviderButton({
 	const { mutate: signInSocial, isPending: signInSocialPending } = useSignInSocial(authClient, {
 		onError: resetFetchOptions,
 	});
-
 	const { mutate: signInPopup, isPending: signInPopupPending } = useSignInOAuthPopup(
-		// SAFETY: This mutation runs only in popup mode, whose auth provider contract requires the popup client plugin.
 		authClient as OAuthPopupAuthClient,
 		{
 			onError: resetFetchOptions,
@@ -63,11 +63,9 @@ export function ProviderButton({
 	const signInMutating = useIsMutating({
 		mutationKey: authMutationKeys.signIn.all,
 	});
-
 	const signUpMutating = useIsMutating({
 		mutationKey: authMutationKeys.signUp.all,
 	});
-
 	const isPending = signInMutating + signUpMutating > 0;
 
 	const handleSignIn = () => {
@@ -80,7 +78,6 @@ export function ProviderButton({
 				},
 				{ onSuccess: () => navigate({ to: redirectTo }) },
 			);
-
 			return;
 		}
 

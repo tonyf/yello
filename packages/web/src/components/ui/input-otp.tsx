@@ -1,3 +1,5 @@
+"use client";
+
 import { OTPInput, OTPInputContext } from "input-otp";
 import { MinusIcon } from "lucide-react";
 import * as React from "react";
@@ -13,7 +15,7 @@ function InputOTP({
 	return (
 		<OTPInput
 			data-slot="input-otp"
-			containerClassName={cn("flex items-center content-center has-disabled:opacity-50", containerClassName)}
+			containerClassName={cn("cn-input-otp flex items-center has-disabled:opacity-50", containerClassName)}
 			spellCheck={false}
 			className={cn("disabled:cursor-not-allowed", className)}
 			{...props}
@@ -64,12 +66,12 @@ function InputOTPSlot({
 	);
 }
 
-function InputOTPSeparator({ className, ...props }: React.ComponentProps<"div">) {
+function InputOTPSeparator({ ...props }: React.ComponentProps<"div">) {
 	return (
 		<div
 			data-slot="input-otp-separator"
-			className={cn("flex items-center [&_svg:not([class*='size-'])]:size-4", className)}
-			aria-hidden="true"
+			className="flex items-center [&_svg:not([class*='size-'])]:size-4"
+			role="separator"
 			{...props}
 		>
 			<MinusIcon />
@@ -77,4 +79,4 @@ function InputOTPSeparator({ className, ...props }: React.ComponentProps<"div">)
 	);
 }
 
-export { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot };
+export { InputOTP, InputOTPGroup, InputOTPSlot, InputOTPSeparator };

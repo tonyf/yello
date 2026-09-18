@@ -1,11 +1,13 @@
 import {
 	authMutationKeys,
 	authQueryKeys,
+	getAuthErrorCode,
+	getAuthErrorMessage,
 	getAuthErrorPresentation,
 	isPasswordCompromisedError,
-	isSessionNotFreshError,
 } from "@better-auth-ui/core";
 import { oneTapMutationKeys } from "@better-auth-ui/core/plugins/one-tap";
+import { useAuth } from "@better-auth-ui/react";
 import { matchMutation, matchQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -30,6 +32,7 @@ export function getSignUpErrorMessage(error: z.infer<typeof AuthFailure>): strin
 }
 
 export function ErrorToaster() {
+	const { localization } = useAuth();
 	const queryClient = useQueryClient();
 
 	useEffect(() => {
@@ -40,19 +43,14 @@ export function ErrorToaster() {
 			previousQueryOnError?.(error, query);
 
 			if (!matchQuery({ queryKey: authQueryKeys.all }, query)) return;
-
 			if (getAuthErrorPresentation(query.meta) !== "toast") return;
 
-			if (isSessionNotFreshError(error)) return;
-
-			const parsed = AuthFailure.safeParse(error);
-
-			if (!parsed.success) return;
-			const err = parsed.data;
-
-			if (err?.error?.code === "EMAIL_NOT_VERIFIED") return;
-
-			if (err?.error) toast.error(err.error.message);
+			if (getAuthErrorCode(error) === "EMAIL_NOT_VERIFIED") return;
+			const message = getAuthErrorMessage(error, localization);
+			if (message) {
+				console.error("[Better Auth UI]", error);
+				toast.error(message);
+			}
 		};
 
 		const mutationCache = queryClient.getMutationCache();
@@ -64,39 +62,33 @@ export function ErrorToaster() {
 			if (!matchMutation({ mutationKey: authMutationKeys.all }, mutation)) {
 				return;
 			}
-
 			if (getAuthErrorPresentation(mutation.meta) !== "toast") return;
-
-			if (isSessionNotFreshError(error)) return;
-
 			// Every form that sets a new password renders this one against the
 			// password field, so a toast would just repeat it.
 			if (isPasswordCompromisedError(error)) return;
 
-			const parsed = AuthFailure.safeParse(error);
-
-			if (!parsed.success) return;
-			const err = parsed.data;
-
 			if (
-				err.error?.code === "EMAIL_NOT_VERIFIED" &&
+				getAuthErrorCode(error) === "EMAIL_NOT_VERIFIED" &&
 				!matchMutation({ mutationKey: oneTapMutationKeys.prompt }, mutation)
 			) {
 				return;
 			}
-
-			const message = matchMutation({ mutationKey: authMutationKeys.signUp.all }, mutation)
-				? getSignUpErrorMessage(err)
-				: err.error?.message || err.message;
-
-			toast.error(message);
+			const parsed = AuthFailure.safeParse(error);
+			const message =
+				matchMutation({ mutationKey: authMutationKeys.signUp.all }, mutation) && parsed.success
+					? getSignUpErrorMessage(parsed.data)
+					: getAuthErrorMessage(error, localization, mutation.options.mutationKey);
+			if (message) {
+				console.error("[Better Auth UI]", error);
+				toast.error(message);
+			}
 		};
 
 		return () => {
 			queryCache.config.onError = previousQueryOnError;
 			mutationCache.config.onError = previousMutationOnError;
 		};
-	}, [queryClient]);
+	}, [queryClient, localization]);
 
 	return null;
 }

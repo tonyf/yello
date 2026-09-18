@@ -12,10 +12,7 @@ export type UserAvatarProps = {
 	fallback?: ReactNode;
 	isPending?: boolean;
 	/** @remarks `User` */
-	user?: Partial<Pick<User, "name" | "email" | "image">> & {
-		username?: string | null;
-		displayUsername?: string | null;
-	};
+	user?: User & { username?: string | null; displayUsername?: string | null };
 };
 
 /**
@@ -31,13 +28,12 @@ export type UserAvatarProps = {
  */
 export function UserAvatar({ className, user, isPending, fallback }: UserAvatarProps) {
 	const { authClient } = useAuth<UsernameAuthClient>();
-
 	const { data: session, isPending: sessionPending } = useSession(authClient, {
 		enabled: !user && !isPending,
 	});
 
 	if ((isPending || sessionPending) && !user) {
-		return <Skeleton className={cn("size-8", className)} />;
+		return <Skeleton className={cn("size-8 rounded-full", className)} />;
 	}
 
 	const resolvedUser = user ?? session?.user;
@@ -45,13 +41,15 @@ export function UserAvatar({ className, user, isPending, fallback }: UserAvatarP
 	const initials = (resolvedUser?.username || resolvedUser?.name || resolvedUser?.email)?.slice(0, 2).toUpperCase();
 
 	return (
-		<Avatar className={cn("size-8", className)}>
+		<Avatar className={cn("size-8 bg-muted text-foreground text-sm rounded-full", className)}>
 			<AvatarImage
 				src={resolvedUser?.image ?? undefined}
 				alt={resolvedUser?.displayUsername || resolvedUser?.name || resolvedUser?.email}
 			/>
 
-			<AvatarFallback>{fallback || initials || <User2 className="size-4" />}</AvatarFallback>
+			<AvatarFallback className="text-muted-foreground!">
+				{fallback || initials || <User2 className="size-4" />}
+			</AvatarFallback>
 		</Avatar>
 	);
 }

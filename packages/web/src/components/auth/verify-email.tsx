@@ -33,8 +33,12 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 	const { authClient, basePaths, baseURL, localization, redirectTo, viewPaths, Link } = useAuth();
 
 	const isHydrated = useIsHydrated();
-	const email = isHydrated ? (sessionStorage.getItem("better-auth-ui.verify-email") ?? "") : "";
+	const [email, setEmail] = useState((isHydrated && sessionStorage.getItem("better-auth-ui.verify-email")) || "");
 	const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
+
+	useEffect(() => {
+		setEmail(sessionStorage.getItem("better-auth-ui.verify-email") ?? "");
+	}, []);
 
 	useEffect(() => {
 		if (cooldown <= 0 || !email) return;
@@ -58,7 +62,7 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 	return (
 		<Card className={cn("w-full max-w-sm", className)}>
 			<CardHeader>
-				<CardTitle>{localization.auth.verifyEmail}</CardTitle>
+				<CardTitle className="text-xl font-semibold">{localization.auth.verifyEmail}</CardTitle>
 			</CardHeader>
 
 			<CardContent>

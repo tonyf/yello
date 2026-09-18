@@ -4,6 +4,7 @@ import { Fragment } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Item, ItemContent, ItemGroup, ItemMedia, ItemSeparator } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { LinkedAccount } from "./linked-account";
 
 export type LinkedAccountsProps = {
@@ -53,9 +54,9 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
 		<div>
 			<h2 className="text-sm font-semibold mb-3">{localization.settings.linkedAccounts}</h2>
 
-			<Card className={className}>
-				<CardContent>
-					<ItemGroup>
+			<Card className={cn("p-0", className)}>
+				<CardContent className="p-0">
+					<ItemGroup className="gap-0">
 						{isPending
 							? socialProviders?.map((provider, index) => (
 									<Fragment key={getProviderId(provider)}>
@@ -80,7 +81,7 @@ function AccountRowSkeleton() {
 	return (
 		<Item>
 			<ItemMedia>
-				<Skeleton className="size-10" />
+				<Skeleton className="size-10 rounded-md" />
 			</ItemMedia>
 			<ItemContent>
 				<Skeleton className="h-4 w-20" />

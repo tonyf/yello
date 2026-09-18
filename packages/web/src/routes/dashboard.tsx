@@ -15,7 +15,7 @@ function DashboardLayout() {
 	return (
 		<SidebarProvider>
 			<AppSidebar />
-			<SidebarInset>
+			<SidebarInset className="min-w-0">
 				<header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-4 md:hidden">
 					<SidebarTrigger className="-ml-2 size-11" />
 					<Wordmark />

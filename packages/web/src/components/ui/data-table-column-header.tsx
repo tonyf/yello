@@ -28,7 +28,7 @@ export function DataTableColumnHeader<TData, TValue>({
 		<div className={cn("flex items-center gap-2", className)}>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<Button variant="ghost" size="sm" className="-ml-3 h-8 data-[state=open]:bg-accent">
+					<Button variant="ghost" size="sm" className="-ml-3">
 						<span>{title}</span>
 						{column.getIsSorted() === "desc" ? (
 							<ArrowDownIcon />

@@ -1,5 +1,3 @@
-"use client";
-
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftIcon } from "lucide-react";
 import { Slot } from "radix-ui";
@@ -14,15 +12,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
-
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-
 const SIDEBAR_WIDTH = "16rem";
-
 const SIDEBAR_WIDTH_MOBILE = "18rem";
-
 const SIDEBAR_WIDTH_ICON = "3rem";
-
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
 type SidebarContextProps = {
@@ -40,7 +33,6 @@ const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 
 function useSidebar() {
 	const context = React.useContext(SidebarContext);
-
 	if (!context) {
 		throw new Error("useSidebar must be used within a SidebarProvider.");
 	}
@@ -63,7 +55,6 @@ function SidebarProvider({
 }) {
 	const isMobile = useIsMobile();
 	const [openMobile, setOpenMobile] = React.useState(false);
-
 	const closeMobileSidebar = React.useCallback(() => {
 		if (isMobile) setOpenMobile(false);
 	}, [isMobile]);
@@ -72,11 +63,9 @@ function SidebarProvider({
 	// We use openProp and setOpenProp for control from outside the component.
 	const [_open, _setOpen] = React.useState(defaultOpen);
 	const open = openProp ?? _open;
-
 	const setOpen = React.useCallback(
 		(value: boolean | ((value: boolean) => boolean)) => {
-			const openState = value instanceof Function ? value(open) : value;
-
+			const openState = typeof value === "function" ? value(open) : value;
 			if (setOpenProp) {
 				setOpenProp(openState);
 			} else {
@@ -84,7 +73,6 @@ function SidebarProvider({
 			}
 
 			// This sets the cookie to keep the sidebar state.
-			// oxlint-disable-next-line unicorn/no-document-cookie -- this client-only preference supports browsers without the Cookie Store API.
 			document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
 		},
 		[setOpenProp, open],
@@ -93,7 +81,7 @@ function SidebarProvider({
 	// Helper to toggle the sidebar.
 	const toggleSidebar = React.useCallback(() => {
 		return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
-	}, [isMobile, setOpen]);
+	}, [isMobile, setOpen, setOpenMobile]);
 
 	// Adds a keyboard shortcut to toggle the sidebar.
 	React.useEffect(() => {
@@ -105,7 +93,6 @@ function SidebarProvider({
 		};
 
 		window.addEventListener("keydown", handleKeyDown);
-
 		return () => window.removeEventListener("keydown", handleKeyDown);
 	}, [toggleSidebar]);
 
@@ -124,7 +111,7 @@ function SidebarProvider({
 			closeMobileSidebar,
 			toggleSidebar,
 		}),
-		[state, open, setOpen, isMobile, openMobile, closeMobileSidebar, toggleSidebar],
+		[state, open, setOpen, isMobile, openMobile, setOpenMobile, closeMobileSidebar, toggleSidebar],
 	);
 
 	return (
@@ -132,7 +119,6 @@ function SidebarProvider({
 			<div
 				data-slot="sidebar-wrapper"
 				style={
-					// SAFETY: CSS custom properties are not in React.CSSProperties; --sidebar-* keys are consumed by w-(--sidebar-*) classes below. Received style is forwarded after defaults.
 					{
 						"--sidebar-width": SIDEBAR_WIDTH,
 						"--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
@@ -185,8 +171,9 @@ function Sidebar({
 					data-mobile="true"
 					className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
 					style={
-						// SAFETY: CSS custom properties are not in React.CSSProperties; --sidebar-width is consumed by w-(--sidebar-width) above.
-						{ "--sidebar-width": SIDEBAR_WIDTH_MOBILE } as React.CSSProperties
+						{
+							"--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+						} as React.CSSProperties
 					}
 					side={side}
 				>
@@ -298,9 +285,7 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
 		<main
 			data-slot="sidebar-inset"
 			className={cn(
-				// min-w-0: as a flex item the inset would otherwise floor at its content's min-content
-				// width and push the whole app past the window on content-heavy pages.
-				"relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-2xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2 min-w-0",
+				"relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-2xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
 				className,
 			)}
 			{...props}
@@ -335,7 +320,7 @@ function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
 		<div
 			data-slot="sidebar-footer"
 			data-sidebar="footer"
-			className={cn("flex flex-col gap-2 p-2 [--radius:var(--radius-xl)]", className)}
+			className={cn("flex flex-col gap-2 p-2", className)}
 			{...props}
 		/>
 	);
@@ -457,7 +442,7 @@ const sidebarMenuButtonVariants = cva(
 			variant: {
 				default: "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
 				outline:
-					"bg-background shadow-[0_0_0_1px_hsl(var(--sidebar-border))] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_hsl(var(--sidebar-accent))]",
+					"bg-background shadow-[0_0_0_1px_var(--sidebar-border)] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_var(--sidebar-accent)]",
 			},
 			size: {
 				default: "h-9 text-sm",
@@ -503,12 +488,16 @@ function SidebarMenuButton({
 		return button;
 	}
 
-	const tooltipProps = tooltip instanceof Object ? tooltip : { children: tooltip };
+	if (typeof tooltip === "string") {
+		tooltip = {
+			children: tooltip,
+		};
+	}
 
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>{button}</TooltipTrigger>
-			<TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile} {...tooltipProps} />
+			<TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile} {...tooltip} />
 		</Tooltip>
 	);
 }
@@ -577,8 +566,9 @@ function SidebarMenuSkeleton({
 				className="h-4 max-w-(--skeleton-width) flex-1"
 				data-sidebar="menu-skeleton-text"
 				style={
-					// SAFETY: CSS custom properties are not in React.CSSProperties; --skeleton-width is consumed by max-w-(--skeleton-width) above.
-					{ "--skeleton-width": width } as React.CSSProperties
+					{
+						"--skeleton-width": width,
+					} as React.CSSProperties
 				}
 			/>
 		</div>

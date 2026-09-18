@@ -1,5 +1,3 @@
-"use client";
-
 import { useAuthPlugin } from "@better-auth-ui/react";
 import { Monitor, Moon, PaletteIcon, Sun } from "lucide-react";
 import { useRef } from "react";
@@ -30,22 +28,17 @@ export function ThemeToggleItem() {
 	const handleTabsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
 
-		const target = event.target;
-
-		if (!(target instanceof HTMLElement)) return;
-
+		const target = event.target as HTMLElement;
 		if (target.getAttribute("role") !== "tab") return;
 
 		const wrapper = target.closest<HTMLElement>('[role="menuitem"]');
 		const content = wrapper?.closest<HTMLElement>('[data-slot="dropdown-menu-content"]');
-
 		if (!wrapper || !content) return;
 
 		const items = Array.from(content.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
 		const currentIndex = items.indexOf(wrapper);
 		const nextIndex = event.key === "ArrowDown" ? currentIndex + 1 : currentIndex - 1;
 		const next = items[nextIndex];
-
 		if (!next) return;
 
 		event.preventDefault();
@@ -68,17 +61,17 @@ export function ThemeToggleItem() {
 			<Tabs className="ml-auto" value={theme} onValueChange={setTheme} onKeyDown={handleTabsKeyDown}>
 				<TabsList ref={tabsListRef} className="h-6!">
 					{themes.includes("system") && (
-						<TabsTrigger value="system" size="icon" aria-label={localization.system}>
+						<TabsTrigger value="system" className="size-5 p-0" aria-label={localization.system}>
 							<Monitor className="size-3" />
 						</TabsTrigger>
 					)}
 					{themes.includes("light") && (
-						<TabsTrigger value="light" size="icon" aria-label={localization.light}>
+						<TabsTrigger value="light" className="size-5 p-0" aria-label={localization.light}>
 							<Sun className="size-3" />
 						</TabsTrigger>
 					)}
 					{themes.includes("dark") && (
-						<TabsTrigger value="dark" size="icon" aria-label={localization.dark}>
+						<TabsTrigger value="dark" className="size-5 p-0" aria-label={localization.dark}>
 							<Moon className="size-3" />
 						</TabsTrigger>
 					)}

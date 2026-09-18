@@ -62,7 +62,6 @@ export function Auth({ className, path, socialLayout, socialPosition, view }: Au
 		throw new Error("[Better Auth UI] Either `view` or `path` must be provided");
 	}
 
-	// SAFETY: The auth provider supplies the built-in AuthViewPaths contract; its keys are AuthView names.
 	const authView = view || (Object.keys(viewPaths.auth) as AuthView[]).find((key) => viewPaths.auth[key] === path);
 
 	// When email + password auth is disabled, password-only views (signUp,
@@ -88,11 +87,20 @@ export function Auth({ className, path, socialLayout, socialPosition, view }: Au
 	//    including over built-in views. Resolves the view key from `view`,
 	//    then `authView` (built-in path match), then plugin-introduced paths
 	//    (e.g. `magicLink` → `/auth/magic-link`).
-	const pluginMatch = resolvePluginAuthView(plugins, view, authView, path);
-	const PluginView = pluginMatch?.plugin.views?.auth?.[pluginMatch.view];
+	for (const plugin of plugins) {
+		const pluginAuthPaths = plugin.viewPaths?.auth;
 
-	if (PluginView)
+		const pluginView =
+			view ??
+			authView ??
+			(pluginAuthPaths && Object.keys(pluginAuthPaths).find((key) => pluginAuthPaths[key] === path));
+		if (!pluginView) continue;
+
+		const PluginView = plugin.views?.auth?.[pluginView];
+		if (!PluginView) continue;
+
 		return <PluginView className={className} socialLayout={socialLayout} socialPosition={socialPosition} />;
+	}
 
 	// 2. Plugin fallbacks — only when the built-in `signIn` isn't viable
 	//    (password auth is off). Used by `magicLinkPlugin` to render the
@@ -114,30 +122,4 @@ export function Auth({ className, path, socialLayout, socialPosition, view }: Au
 	}
 
 	return <AuthView className={className} socialLayout={socialLayout} socialPosition={socialPosition} />;
-}
-
-function resolvePluginAuthView(
-	plugins: ReturnType<typeof useAuth>["plugins"],
-	view: AuthProps["view"],
-	authView: AuthView | undefined,
-	path: string | undefined,
-) {
-	for (const plugin of plugins) {
-		const pluginAuthPaths = plugin.viewPaths?.auth;
-
-		const pluginView =
-			view ??
-			authView ??
-			(pluginAuthPaths && Object.keys(pluginAuthPaths).find((key) => pluginAuthPaths[key] === path));
-
-		if (!pluginView) continue;
-
-		const PluginView = plugin.views?.auth?.[pluginView];
-
-		if (!PluginView) continue;
-
-		return { plugin, view: pluginView };
-	}
-
-	return undefined;
 }

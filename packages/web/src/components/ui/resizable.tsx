@@ -1,3 +1,5 @@
+"use client";
+
 import * as ResizablePrimitive from "react-resizable-panels";
 import { cn } from "@/lib/utils";
 
@@ -5,13 +7,7 @@ function ResizablePanelGroup({ className, ...props }: ResizablePrimitive.GroupPr
 	return (
 		<ResizablePrimitive.Group
 			data-slot="resizable-panel-group"
-			// The panel's outer div keeps inline overflow:visible, so its min-width:auto floors it at its
-			// content's min-content width and a pair of panels can exceed the group. That div is unreachable
-			// via props — className and style are routed to an inner div — hence the descendant selector.
-			className={cn(
-				"flex h-full w-full aria-[orientation=vertical]:flex-col [&_[data-slot=resizable-panel]]:min-w-0",
-				className,
-			)}
+			className={cn("flex h-full w-full aria-[orientation=vertical]:flex-col", className)}
 			{...props}
 		/>
 	);

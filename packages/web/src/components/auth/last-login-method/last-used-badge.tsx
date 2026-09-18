@@ -1,5 +1,3 @@
-"use client";
-
 import { useLastLoginMethod } from "@better-auth-ui/react";
 import { Badge } from "@/components/ui/badge";
 
@@ -25,7 +23,9 @@ export function LastUsedBadge({ method, compact, floating }: LastUsedBadgeProps)
 	return (
 		<Badge
 			className={
-				floating ? "pointer-events-none absolute top-0 right-0 z-10 translate-x-1/4 -translate-y-1/2" : undefined
+				floating
+					? "pointer-events-none absolute top-0 right-0 z-10 translate-x-1/4 -translate-y-1/2 shadow-sm"
+					: undefined
 			}
 			variant="secondary"
 		>

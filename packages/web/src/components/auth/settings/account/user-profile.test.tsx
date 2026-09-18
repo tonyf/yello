@@ -30,8 +30,11 @@ vi.mock("@better-auth-ui/react", () => ({
 	useAuth: () => ({
 		additionalFields: [{ name: "username", type: "string", label: "Username", required: true }],
 		authClient: {},
+		avatar: { enabled: true },
+		profile: { name: true },
 		localization: {
-			auth: { name: "Name" },
+			auth: { name: "Name", fieldRequired: "Required" },
+			errors: { default: "Unable to save." },
 			settings: {
 				profileUpdatedSuccess: "Profile updated",
 				saveChanges: "Save changes",
@@ -45,13 +48,15 @@ vi.mock("@better-auth-ui/react", () => ({
 
 		return {
 			isPending,
-			mutate: (values: unknown) => {
+			mutateAsync: async (values: unknown) => {
 				setPending(true);
-				void mocks
-					.updateUser(values)
-					.then(options.onSuccess)
-					.catch(() => {})
-					.finally(() => setPending(false));
+
+				try {
+					await mocks.updateUser(values);
+					options.onSuccess();
+				} finally {
+					setPending(false);
+				}
 			},
 		};
 	},

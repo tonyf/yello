@@ -73,7 +73,7 @@ export function PeopleList({
 	const query = search.trim();
 
 	return (
-		<div className="workspace-list flex h-full min-h-0 flex-col bg-background">
+		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex flex-col gap-3 border-b p-4">
 				<div className="flex items-center justify-between gap-2">
 					<h1 className="workspace-panel-title">Connections</h1>
@@ -233,7 +233,7 @@ function PeopleResults({
 
 function PeopleEmptyState({ query, onAddContact }: { query: string; onAddContact: () => void }) {
 	return (
-		<div className="workspace-recessed flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
+		<div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
 			<p className="text-sm text-muted-foreground">{query ? "No matching connections" : "Nobody here yet"}</p>
 			{query ? <p className="mt-1 text-xs text-muted-foreground">Try another handle.</p> : null}
 			{!query ? (

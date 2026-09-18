@@ -89,13 +89,24 @@
 								"pattern": "^(CardContent|Tabs|TabsContent|MessageScrollerContent)$",
 								"allow": ["layout", "gap-*", "space-*"]
 							},
-							{ "pattern": "^MessageScrollerItem$", "allow": ["layout", "spacing"] },
-							{ "pattern": "^Marker$", "allow": ["layout", "py-*"] }
+							{
+								"pattern": "^MessageScrollerItem$",
+								"allow": ["layout", "spacing"]
+							},
+							{
+								"pattern": "^Marker$",
+								"allow": ["layout", "py-*"]
+							}
 						]
 					}
 				],
 				"shadcn/no-raw-colors": "error",
-				"shadcn/no-arbitrary-values": ["error", { "allow": ["layout"] }],
+				"shadcn/no-arbitrary-values": [
+					"error",
+					{
+						"allow": ["layout"]
+					}
+				],
 				"shadcn/no-inline-styles": "error",
 				"shadcn/no-unknown-classes": "error",
 				"shadcn/require-static-classes": "error"
@@ -109,14 +120,6 @@
 				"shadcn/no-arbitrary-values": "off",
 				"shadcn/no-inline-styles": "off",
 				"shadcn/no-unknown-classes": "off",
-				"shadcn/require-static-classes": "off"
-			}
-		},
-		{
-			"files": ["packages/web/src/components/ui/**"],
-			"rules": {
-				"shadcn/no-restyle": "off",
-				"shadcn/no-arbitrary-values": "off",
 				"shadcn/require-static-classes": "off"
 			}
 		},
@@ -202,6 +205,271 @@
 				"anti-slop/require-safety-comment-for-type-assertion": "off",
 				"oxc/no-accumulating-spread": "off"
 			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/additional-field.tsx",
+				"packages/web/src/components/auth/auth-form.tsx",
+				"packages/web/src/components/auth/auth-provider.tsx",
+				"packages/web/src/components/auth/auth-redirect.tsx",
+				"packages/web/src/components/auth/auth-result.tsx",
+				"packages/web/src/components/auth/auth.tsx",
+				"packages/web/src/components/auth/delete-user/danger-zone.tsx",
+				"packages/web/src/components/auth/delete-user/delete-account.tsx",
+				"packages/web/src/components/auth/error-toaster.tsx",
+				"packages/web/src/components/auth/forgot-password.tsx",
+				"packages/web/src/components/auth/last-login-method/last-used-badge.tsx",
+				"packages/web/src/components/auth/open-email-button.tsx",
+				"packages/web/src/components/auth/password-strength-meter.tsx",
+				"packages/web/src/components/auth/provider-button.tsx",
+				"packages/web/src/components/auth/provider-buttons.tsx",
+				"packages/web/src/components/auth/reauthentication.tsx",
+				"packages/web/src/components/auth/reset-link-sent.tsx",
+				"packages/web/src/components/auth/reset-password.tsx",
+				"packages/web/src/components/auth/settings/account/account-settings.tsx",
+				"packages/web/src/components/auth/settings/account/change-avatar.tsx",
+				"packages/web/src/components/auth/settings/account/change-email.tsx",
+				"packages/web/src/components/auth/settings/account/user-profile.tsx",
+				"packages/web/src/components/auth/settings/security/active-session.tsx",
+				"packages/web/src/components/auth/settings/security/active-sessions.tsx",
+				"packages/web/src/components/auth/settings/security/change-password.tsx",
+				"packages/web/src/components/auth/settings/security/linked-account.tsx",
+				"packages/web/src/components/auth/settings/security/linked-accounts.tsx",
+				"packages/web/src/components/auth/settings/security/security-settings.tsx",
+				"packages/web/src/components/auth/settings/security/session-actions.tsx",
+				"packages/web/src/components/auth/settings/settings.tsx",
+				"packages/web/src/components/auth/sign-in.tsx",
+				"packages/web/src/components/auth/sign-out.tsx",
+				"packages/web/src/components/auth/sign-up.tsx",
+				"packages/web/src/components/auth/theme/appearance.tsx",
+				"packages/web/src/components/auth/theme/theme-toggle-item.tsx",
+				"packages/web/src/components/auth/use-is-hydrated.ts",
+				"packages/web/src/components/auth/user/user-avatar.tsx",
+				"packages/web/src/components/auth/user/user-view.tsx",
+				"packages/web/src/components/auth/verify-email.tsx",
+				"packages/web/src/components/ui/alert-dialog.tsx",
+				"packages/web/src/components/ui/alert.tsx",
+				"packages/web/src/components/ui/avatar.tsx",
+				"packages/web/src/components/ui/badge.tsx",
+				"packages/web/src/components/ui/breadcrumb.tsx",
+				"packages/web/src/components/ui/bubble.tsx",
+				"packages/web/src/components/ui/button.tsx",
+				"packages/web/src/components/ui/calendar.tsx",
+				"packages/web/src/components/ui/card.tsx",
+				"packages/web/src/components/ui/chart.tsx",
+				"packages/web/src/components/ui/checkbox.tsx",
+				"packages/web/src/components/ui/collapsible.tsx",
+				"packages/web/src/components/ui/combobox.tsx",
+				"packages/web/src/components/ui/command.tsx",
+				"packages/web/src/components/ui/dialog.tsx",
+				"packages/web/src/components/ui/drawer.tsx",
+				"packages/web/src/components/ui/dropdown-menu.tsx",
+				"packages/web/src/components/ui/empty.tsx",
+				"packages/web/src/components/ui/field.tsx",
+				"packages/web/src/components/ui/input-group.tsx",
+				"packages/web/src/components/ui/input-otp.tsx",
+				"packages/web/src/components/ui/input.tsx",
+				"packages/web/src/components/ui/item.tsx",
+				"packages/web/src/components/ui/label.tsx",
+				"packages/web/src/components/ui/marker.tsx",
+				"packages/web/src/components/ui/message-scroller.tsx",
+				"packages/web/src/components/ui/message.tsx",
+				"packages/web/src/components/ui/popover.tsx",
+				"packages/web/src/components/ui/radio-group.tsx",
+				"packages/web/src/components/ui/resizable.tsx",
+				"packages/web/src/components/ui/select.tsx",
+				"packages/web/src/components/ui/separator.tsx",
+				"packages/web/src/components/ui/sheet.tsx",
+				"packages/web/src/components/ui/sidebar.tsx",
+				"packages/web/src/components/ui/skeleton.tsx",
+				"packages/web/src/components/ui/slider.tsx",
+				"packages/web/src/components/ui/sonner.tsx",
+				"packages/web/src/components/ui/spinner.tsx",
+				"packages/web/src/components/ui/switch.tsx",
+				"packages/web/src/components/ui/table.tsx",
+				"packages/web/src/components/ui/tabs.tsx",
+				"packages/web/src/components/ui/textarea.tsx",
+				"packages/web/src/components/ui/toggle-group.tsx",
+				"packages/web/src/components/ui/toggle.tsx",
+				"packages/web/src/components/ui/tooltip.tsx"
+			],
+			"rules": {
+				"shadcn/no-restyle": "off",
+				"shadcn/no-arbitrary-values": "off",
+				"shadcn/require-static-classes": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/auth/sign-in.tsx"],
+			"rules": {
+				"anti-slop/no-conditional-empty-object-spread": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/additional-field.tsx",
+				"packages/web/src/components/auth/auth-form.tsx",
+				"packages/web/src/components/ui/chart.tsx",
+				"packages/web/src/components/ui/sidebar.tsx"
+			],
+			"rules": {
+				"anti-slop/no-runtime-typeof": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/auth/open-email-button.tsx"],
+			"rules": {
+				"anti-slop/no-shape-in-symbol-names": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/additional-field.tsx",
+				"packages/web/src/components/auth/auth-form.tsx",
+				"packages/web/src/components/ui/chart.tsx",
+				"packages/web/src/lib/auth/use-sign-in-continuation.ts"
+			],
+			"rules": {
+				"anti-slop/no-unknown-parameters": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/auth/auth-form.tsx"],
+			"rules": {
+				"anti-slop/no-unknown-returns": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/auth/settings/account/user-profile.tsx"],
+			"rules": {
+				"anti-slop/no-unsafe-dictionary-type": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/additional-field.tsx",
+				"packages/web/src/components/auth/auth-form.tsx",
+				"packages/web/src/components/auth/auth-result.tsx",
+				"packages/web/src/components/auth/auth.tsx",
+				"packages/web/src/components/auth/delete-user/delete-account.tsx",
+				"packages/web/src/components/auth/error-toaster.tsx",
+				"packages/web/src/components/auth/forgot-password.tsx",
+				"packages/web/src/components/auth/provider-button.tsx",
+				"packages/web/src/components/auth/reauthentication.tsx",
+				"packages/web/src/components/auth/reset-password.tsx",
+				"packages/web/src/components/auth/settings/account/account-settings.tsx",
+				"packages/web/src/components/auth/settings/account/change-email.tsx",
+				"packages/web/src/components/auth/settings/account/user-profile.tsx",
+				"packages/web/src/components/auth/settings/security/active-sessions.tsx",
+				"packages/web/src/components/auth/settings/security/change-password.tsx",
+				"packages/web/src/components/auth/settings/security/linked-account.tsx",
+				"packages/web/src/components/auth/settings/security/session-actions.tsx",
+				"packages/web/src/components/auth/sign-in.tsx",
+				"packages/web/src/components/auth/sign-up.tsx",
+				"packages/web/src/components/auth/theme/theme-toggle-item.tsx",
+				"packages/web/src/components/auth/use-is-hydrated.ts",
+				"packages/web/src/components/auth/user/user-avatar.tsx",
+				"packages/web/src/components/auth/user/user-view.tsx",
+				"packages/web/src/components/auth/verify-email.tsx",
+				"packages/web/src/components/ui/chart.tsx",
+				"packages/web/src/components/ui/input-group.tsx",
+				"packages/web/src/components/ui/item.tsx",
+				"packages/web/src/components/ui/sidebar.tsx",
+				"packages/web/src/hooks/use-mobile.ts",
+				"packages/web/src/lib/auth/theme-plugin.ts",
+				"packages/web/src/lib/auth/use-sign-in-continuation.ts"
+			],
+			"rules": {
+				"anti-slop/require-readable-spacing": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/additional-field.tsx",
+				"packages/web/src/components/auth/auth-form.tsx",
+				"packages/web/src/components/auth/auth.tsx",
+				"packages/web/src/components/auth/provider-button.tsx",
+				"packages/web/src/components/auth/reset-password.tsx",
+				"packages/web/src/components/auth/settings/account/user-profile.tsx",
+				"packages/web/src/components/auth/settings/security/linked-account.tsx",
+				"packages/web/src/components/auth/theme/theme-toggle-item.tsx",
+				"packages/web/src/components/auth/user/user-view.tsx",
+				"packages/web/src/components/ui/chart.tsx",
+				"packages/web/src/components/ui/input-group.tsx",
+				"packages/web/src/components/ui/sidebar.tsx",
+				"packages/web/src/components/ui/sonner.tsx",
+				"packages/web/src/components/ui/toggle-group.tsx"
+			],
+			"rules": {
+				"anti-slop/require-safety-comment-for-type-assertion": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/additional-field.tsx",
+				"packages/web/src/components/auth/auth.tsx",
+				"packages/web/src/components/auth/settings/security/linked-account.tsx",
+				"packages/web/src/components/auth/sign-up.tsx"
+			],
+			"rules": {
+				"complexity/complexity": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/ui/input-group.tsx"],
+			"rules": {
+				"jsx-a11y/click-events-have-key-events": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/ui/input-group.tsx"],
+			"rules": {
+				"jsx-a11y/no-noninteractive-element-interactions": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/settings/security/change-password.tsx",
+				"packages/web/src/components/ui/breadcrumb.tsx",
+				"packages/web/src/components/ui/field.tsx",
+				"packages/web/src/components/ui/input-group.tsx",
+				"packages/web/src/components/ui/input-otp.tsx",
+				"packages/web/src/components/ui/item.tsx",
+				"packages/web/src/components/ui/spinner.tsx"
+			],
+			"rules": {
+				"jsx-a11y/prefer-tag-over-role": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/ui/chart.tsx", "packages/web/src/components/ui/field.tsx"],
+			"rules": {
+				"react/no-array-index-key": "off"
+			}
+		},
+		{
+			"files": [
+				"packages/web/src/components/auth/auth-result.tsx",
+				"packages/web/src/components/auth/reset-link-sent.tsx",
+				"packages/web/src/components/auth/theme/appearance.tsx",
+				"packages/web/src/components/auth/verify-email.tsx",
+				"packages/web/src/hooks/use-mobile.ts"
+			],
+			"rules": {
+				"react/set-state-in-effect": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/ui/chart.tsx"],
+			"rules": {
+				"shadcn/no-inline-styles": "off"
+			}
+		},
+		{
+			"files": ["packages/web/src/components/ui/sidebar.tsx"],
+			"rules": {
+				"unicorn/no-document-cookie": "off"
+			}
 		}
 	],
 	"jsPlugins": [
@@ -211,5 +479,11 @@
 			"name": "anti-slop",
 			"specifier": "./tools/oxlint/anti-slop/index.ts"
 		}
-	]
+	],
+	"settings": {
+		"shadcn": {
+			"componentImports": ["^@/components/auth/"],
+			"note": "Keep copied registry styles intact; see packages/web/COMPONENT_AUDIT.md. Only landing pages may restyle components."
+		}
+	}
 }

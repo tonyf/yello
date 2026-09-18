@@ -49,6 +49,9 @@ vi.mock("@better-auth-ui/react", () => ({
 				showPassword: "Show password",
 				hidePassword: "Hide password",
 				fieldRequired: "Required",
+				tooShort: "Use at least {{min}} characters.",
+				tooLong: "Use at most {{max}} characters.",
+				invalidEmail: "Enter a valid email.",
 			},
 		},
 	}),
@@ -56,7 +59,7 @@ vi.mock("@better-auth-ui/react", () => ({
 	useSignInEmail: (_client: unknown, callbacks: Callbacks) => {
 		mocks.callbacks = callbacks;
 
-		return { mutate: mocks.signIn, isPending: mocks.pending };
+		return { mutateAsync: mocks.signIn, isPending: mocks.pending };
 	},
 }));
 

@@ -1,9 +1,9 @@
 import { CopyIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { TokenSpan, useCodeTokens } from "@/components/ui/code-block";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Item } from "@/components/ui/item";
 
 export function SetupCommand({
 	label,
@@ -31,25 +31,19 @@ export function SetupCommand({
 	return (
 		<Field>
 			<FieldLabel htmlFor={id}>{label}</FieldLabel>
-			<Button
-				id={id}
-				type="button"
-				variant="outline"
-				size="block"
-				aria-label={`Copy ${label.toLowerCase()}`}
-				className="w-full justify-between text-left whitespace-normal"
-				onClick={() => void copy()}
-			>
-				<code className="shiki shiki-themes github-light github-dark min-w-0 tracking-normal whitespace-pre-wrap break-all font-mono normal-case select-text">
-					{tokens
-						? tokens.flatMap((line, index) => [
-								index > 0 ? "\n" : null,
-								...line.map((token) => <TokenSpan key={token.offset} token={token} />),
-							])
-						: command}
-				</code>
-				<CopyIcon aria-hidden="true" className="shrink-0" />
-			</Button>
+			<Item variant="outline" asChild>
+				<button id={id} type="button" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => void copy()}>
+					<code className="shiki shiki-themes github-light github-dark min-w-0 flex-1 text-left whitespace-pre-wrap break-all font-mono select-text">
+						{tokens
+							? tokens.flatMap((line, index) => [
+									index > 0 ? "\n" : null,
+									...line.map((token) => <TokenSpan key={token.offset} token={token} />),
+								])
+							: command}
+					</code>
+					<CopyIcon aria-hidden="true" className="size-4 shrink-0" />
+				</button>
+			</Item>
 			{description && <FieldDescription>{description}</FieldDescription>}
 		</Field>
 	);

@@ -69,7 +69,9 @@ export function ActiveSession({ activeSession }: ActiveSessionProps) {
 				{isCurrentSession ? (
 					<Badge variant="secondary">{localization.settings.currentSession}</Badge>
 				) : (
-					activeSession.createdAt && <ItemDescription>{timeAgo(activeSession.createdAt)}</ItemDescription>
+					activeSession.createdAt && (
+						<ItemDescription className="capitalize">{timeAgo(activeSession.createdAt)}</ItemDescription>
+					)
 				)}
 			</ItemContent>
 			<ItemActions>

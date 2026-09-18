@@ -1,6 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
+import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { betterAuth } from "better-auth";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -16,7 +18,14 @@ vi.mock("@server/db", async () => {
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { requireLegalAcceptance } from "@server/features/auth/legal-middleware";
-import { LEGAL_VERSION, legalDocumentDigest, legalDocuments } from "@server/features/legal";
+import { recordSignupLegalAcceptance, validateSignupLegalAcceptance } from "@server/features/auth/signup-legal";
+import {
+	hasAcceptedTerms,
+	legalScope,
+	LEGAL_VERSION,
+	legalDocumentDigest,
+	legalDocuments,
+} from "@server/features/legal";
 import { legal } from "./legal";
 
 const client = dbPool as unknown as PGlite;
@@ -59,6 +68,32 @@ function accept(server = app(), body = requestBody) {
 	});
 }
 
+function signup(legalAcceptance?: unknown) {
+	const auth = betterAuth({
+		baseURL: "http://localhost:3000",
+		secret: "test-secret-at-least-thirty-two-characters-long",
+		database: drizzleAdapter(db, { provider: "pg", schema: s }),
+		advanced: { database: { generateId: () => crypto.randomUUID() } },
+		emailAndPassword: { enabled: true, requireEmailVerification: true },
+		databaseHooks: {
+			user: { create: { before: validateSignupLegalAcceptance, after: recordSignupLegalAcceptance } },
+		},
+	});
+
+	return auth.handler(
+		new Request("http://localhost:3000/api/auth/sign-up/email", {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+			body: JSON.stringify({
+				name: "",
+				email: "signup@example.test",
+				password: "Test-password-123!",
+				legalAcceptance,
+			}),
+		}),
+	);
+}
+
 beforeAll(async () => {
 	const directory = new URL("../../drizzle/", import.meta.url);
 
@@ -90,6 +125,64 @@ it("offers drafts without making them binding or blocking current users", async 
 	expect((await app().request("/chat")).status).toBe(200);
 	expect((await accept()).status).toBe(409);
 	expect(await db.select().from(s.legalAcceptance)).toHaveLength(0);
+});
+
+it("provides public signup metadata for only the two v1 documents", async () => {
+	expect(await (await app(null).request("/legal/version")).json()).toEqual({
+		version: LEGAL_VERSION,
+		documentDigest: legalDocumentDigest,
+		published: true,
+	});
+	expect((await app(null).request("/legal/documents/dpa")).status).toBe(400);
+});
+
+it("records signup assent through Better Auth before email verification without a second acceptance step", async () => {
+	const response = await signup({ version: LEGAL_VERSION, documentDigest: legalDocumentDigest });
+	expect(response.status).toBe(200);
+	const { user } = await response.json();
+	const [record] = await db.select().from(s.legalAcceptance);
+	expect(record).toMatchObject({
+		scopeId: user.id,
+		userId: user.id,
+		action: "sign_up_and_agree_to_terms",
+		documentDigest: legalDocumentDigest,
+	});
+	expect(record.acceptedAt).toBeInstanceOf(Date);
+	expect(await hasAcceptedTerms(legalScope(user.id))).toBe(true);
+});
+
+it("rejects stale signup terms before creating an account", async () => {
+	const response = await signup({ version: LEGAL_VERSION, documentDigest: "outdated" });
+	expect(response.status).toBe(409);
+	expect(await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } })).toBeUndefined();
+	expect(await db.select().from(s.legalAcceptance)).toHaveLength(0);
+});
+
+it("does not infer assent from an older signup client or unpublished text", async () => {
+	const response = await signup();
+	expect(response.status).toBe(200);
+	const { user } = await response.json();
+	expect(await hasAcceptedTerms(legalScope(user.id))).toBe(false);
+	await db.delete(s.user);
+	vi.stubEnv("YELLO_LEGAL_VERSION", "");
+	expect((await signup({ version: LEGAL_VERSION, documentDigest: legalDocumentDigest })).status).toBe(200);
+	expect(await db.select().from(s.legalAcceptance)).toHaveLength(0);
+});
+
+it("keeps the acceptance gate closed if saving signup evidence fails", async () => {
+	await client.exec(`CREATE FUNCTION fail_legal_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'evidence store unavailable'; END; $$;
+		CREATE TRIGGER reject_legal_record BEFORE INSERT ON legal_acceptance FOR EACH ROW EXECUTE FUNCTION fail_legal_record();`);
+
+	try {
+		expect(
+			(await signup({ version: LEGAL_VERSION, documentDigest: legalDocumentDigest })).status,
+		).toBeGreaterThanOrEqual(400);
+		const user = await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } });
+		expect(user).toBeDefined();
+		expect(await hasAcceptedTerms(legalScope(user!.id))).toBe(false);
+	} finally {
+		await client.exec("DROP TRIGGER reject_legal_record ON legal_acceptance; DROP FUNCTION fail_legal_record();");
+	}
 });
 
 it("blocks new and existing users until their own affirmative act is recorded", async () => {

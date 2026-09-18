@@ -23,13 +23,17 @@ import { billingPlugin } from "./billing-plugin";
 import { recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
+import { recordSignupLegalAcceptance, validateSignupLegalAcceptance } from "./signup-legal";
 
 export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	database: seatAwareAdapter(),
-	databaseHooks: { session: { create: { after: recordCliLogin } } },
+	databaseHooks: {
+		session: { create: { after: recordCliLogin } },
+		user: { create: { before: validateSignupLegalAcceptance, after: recordSignupLegalAcceptance } },
+	},
 	advanced: {
 		database: {
 			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.

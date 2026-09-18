@@ -27,6 +27,9 @@ export const legal = new Hono<{ Variables: AuthType }>()
 		c.header("Cache-Control", "no-store");
 		await next();
 	})
+	.get("/version", (c) =>
+		c.json({ version: LEGAL_VERSION, documentDigest: legalDocumentDigest, published: legalPublished() }),
+	)
 	.get("/documents/:document", sValidator("param", z.object({ document: z.enum(LEGAL_DOCUMENT_NAMES) })), (c) =>
 		c.json({
 			version: LEGAL_VERSION,

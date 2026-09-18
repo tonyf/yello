@@ -52,8 +52,7 @@ export function LegalAcceptance({
 				<CardContent className="space-y-6">
 					<p className="text-sm text-muted-foreground">
 						Please review the Terms and Privacy Policy before continuing
-						{status.organizationName ? ` for ${status.organizationName}` : ""}. The Terms include the Data
-						Processing Addendum for covered business use.
+						{status.organizationName ? ` for ${status.organizationName}` : ""}.
 					</p>
 					<div className="flex flex-wrap gap-4 text-sm underline underline-offset-4">
 						<a href="/legal/terms" target="_blank" rel="noreferrer">
@@ -61,9 +60,6 @@ export function LegalAcceptance({
 						</a>
 						<a href="/legal/privacy" target="_blank" rel="noreferrer">
 							Privacy Policy
-						</a>
-						<a href="/legal/dpa" target="_blank" rel="noreferrer">
-							Data Processing Addendum
 						</a>
 					</div>
 					{status.canAccept ? (

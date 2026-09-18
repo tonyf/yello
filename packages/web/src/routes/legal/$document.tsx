@@ -5,7 +5,7 @@ import { api, parseApiResponse } from "@/lib/api-client";
 
 export const Route = createFileRoute("/legal/$document")({
 	loader: async ({ params }) => {
-		const document = z.enum(["terms", "privacy", "dpa"]).safeParse(params.document);
+		const document = z.enum(["terms", "privacy"]).safeParse(params.document);
 
 		if (!document.success) throw notFound();
 
@@ -26,9 +26,6 @@ function LegalDocument() {
 				</Link>
 				<Link to="/legal/$document" params={{ document: "privacy" }}>
 					Privacy
-				</Link>
-				<Link to="/legal/$document" params={{ document: "dpa" }}>
-					Data processing
 				</Link>
 			</nav>
 			{!document.published && (

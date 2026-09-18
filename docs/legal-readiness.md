@@ -2,103 +2,92 @@
 
 ## Objective and authorization
 
-On September 18, 2026, the owner requested review of the supplied Yello Terms of
-Service and Privacy Policy, then authorized fixing all findings. Scope includes
-document revisions, supporting product corrections, validation, and a reviewable
-PR. A release still requires explicit authorization. Do not publish unresolved
-legal facts or represent this work as counsel approval.
+On September 18, 2026, the owner requested a review of the supplied Terms and
+Privacy Policy, then authorized fixing the findings. After reviewing the first
+revision, the owner explicitly requested a simple v1 SaaS package: no no-training
+promise, no public DPA, agreement at signup, existing Stripe/Autumn billing,
+standard liability/dispute/security/copyright terms, a short deletion spec for
+later implementation, and a review of all application vendors.
 
-## Established decisions
+The current two-document package and `docs/legal/publication-review.md` supersede
+the earlier four-document package. The original and earlier Word files remain
+untouched. Scope includes document revisions, supporting product corrections,
+validation, commits and a reviewable PR. Legal publication and any release remain
+separate; do not claim counsel approval or verified production behavior from a
+passing source test.
 
-- The operator is Dream3D, Inc., a Delaware corporation, at 169 Madison Ave,
-  #2302, New York, NY 10016 (owner confirmation in this task, September 18).
-- Use support@yello.sh for privacy, legal, and support requests; New York law
-  and New York County courts (owner confirmation in this task, September 18).
-- PostHog provides user tracking for signed-up or signed-in users; Sentry
-  provides error tracking (owner confirmation in this task, September 18).
-  Do not describe analytics as merely a future feature. The live project-setting
-  changes are recorded below; identifiers, payloads, consent, and retention still
-  need checking.
-- Preserve the deliberately strengthened business-customer indemnity outside
-  the ordinary customer cap, while preserving Yello's cap and fault exclusions
-  (prior task “Draft Legal Documents,” September 18).
-- Preserve agent-lifetime transcript retention: deleting either profile or
-  retiring an ephemeral profile removes its chats for both owners. Connection
-  removal alone does not delete them. The current product documentation and
-  database cascades establish this behavior; the supplied legal drafts are stale.
-- Model providers selected by Yello are its service providers, distinct from
-  independently selected user or recipient hosts. TypeSafe receives evaluated
-  message text and rule instructions, including authorized revealed values.
-- Basic human identity is readable by authenticated callers who know a handle;
-  agent visibility remains subject to relationship and organization controls.
+## Confirmed decisions
 
-## Verified starting state
+- Dream3D, Inc., a Delaware corporation, 169 Madison Ave, #2302, New York,
+  NY 10016; support@yello.sh for support, privacy and legal matters.
+- New York law and New York County courts. Retain the deliberate business
+  indemnity and Yello's ordinary liability cap with its fault exclusions.
+- PostHog analytics for signed-up/in users and Sentry error monitoring. No blanket
+  no-training commitment. TypeSafe receives evaluated text and rule instructions.
+- Deleting either agent profile or retiring an ephemeral profile deletes its
+  Yello chats for both owners. Disconnecting or closing a terminal does not.
+- Human profile identity is available to authenticated callers who know the
+  handle; agent visibility is narrower. Image URLs themselves are public.
+- Use the existing billing providers. New deletion requirements beyond the
+  previously implemented fixes are specified, not implemented in this revision.
 
-September 18, 2026: clean checkout and origin/main at 7678b4b9. Work branch:
-codex/legal-readiness. Installed locked workspace dependencies without changing
-the lockfile. Source review found no signup terms assent record, inconsistent
-external-storage cleanup after database cascades, and unverified billing-account
-closure cancellation. Source findings are not production behavior tests.
+## Current implementation
 
-The main publish workflow can cut a CLI release when release inputs change and
-deploys production pricing. Recheck its input classifier before merging.
+Branch `codex/legal-readiness`, draft PR 216, started from main `7678b4b9`.
 
-## Remaining facts and checks
+The branch adds durable S2 deletion jobs at the database-cascade boundary, with
+bounded retries and shutdown handling. Account and organization closure cancels
+renewal for the exact billing scope and verifies provider state before deleting
+credentials; a closure marker blocks new purchases. Last organization owners
+must transfer or close their organization. These earlier fixes are retained.
 
-- Launch jurisdictions remain unconfirmed. Keep conditional regional rights;
-  do not represent the service as restricted to U.S. customers.
-- Actual vendor contracts, telemetry rights, storage/support countries,
-  restricted-transfer safeguards, provider retention, and authorized staff access.
-- Complete live billing-provider configuration, sandbox closure, notices, and
-  refund-operation checks; the code validation below does not establish them.
-- Resolve the DPA, DMCA, and provider commitments listed in the publication memo.
-  Do not claim external legal registration or counsel signoff occurred.
+Only Terms and Privacy are served and hashed. Once published, the signup form
+shows "By signing up, you agree" beside linked terms and sends their version and
+digest. Better Auth rejects stale text before account creation and records a
+successful signup afterward. If recording fails, the existing acceptance gate
+remains closed. Existing users, older clients and organization representatives
+retain an explicit acceptance path. Account maintenance stays accessible.
 
-## Implemented and checked on September 18
+The current Word review copies are in
+`/Users/tonyf/Downloads/Yello_Legal_v1_2026-09-18`. Canonical text is in
+`packages/server/legal/2026-09-18`. The simple deletion target is
+`docs/legal/deletion-spec.md`; vendor evidence is in `docs/legal/vendor-inventory.md`.
 
-- Database cascade deletion now enqueues durable S2 stream cleanup in the same
-  transaction. A bounded worker retries failures and leaves jobs intact through
-  rollback and shutdown. It preserves the existing profile-lifetime chat policy.
-- Immutable legal text lives in `packages/server/legal/2026-09-18`. Public draft
-  pages, a human acceptance flow, and server-side version/digest/time evidence
-  cover personal and organization scopes. Agent API use and new purchases are
-  gated after publication. Organization acceptance requires an owner/admin's
-  explicit authority. Account maintenance remains available when terms are declined.
-- Better Auth account and organization deletion now cancels renewal for the exact
-  billing scope and verifies provider state before deletion. A durable closure
-  marker blocks new purchases. Last organization owners must transfer ownership
-  or close the organization first. Provider failures leave login credentials intact.
-- Both package lint/format checks and typechecks passed. Forty focused server
-  tests and 22 web tests passed, including the real Better Auth deletion failure
-  path and migration-backed cascade/rollback/retry tests. Production web build
-  passed. Browser layout review used the production bundle and synthetic local
-  API responses; it was not a live billing or production account test.
-- Revised Terms, Privacy Policy, DPA, and publication memo are saved separately
-  from the originals in the owner's Downloads/Yello_Legal_Revised_2026-09-18
-  folder. Key document changes have inline review comments. All pages were
-  rendered for layout inspection.
-- Live PostHog project 599013 inspection found replay enabled at 100% with normal
-  input masking. Replay, web autocapture, and dead-click capture were disabled;
-  total-privacy masking was saved. The organization's internal training switch
-  remains on, and the signed-in user cannot change organization settings. The
-  third-party AI-services switch was off. The all-time events view showed sample
-  data, so historical payloads and tracking after sign-in remain unverified.
+## Operational observations on September 18
 
-## Deployment and publication sequence
+Railway production was still running `7678b4b9`; no application deployment,
+migration, billing mutation, historical purge, or legal publication occurred.
+The main publish workflow can cut a CLI release when release inputs change, so
+its classifier must be rechecked before any merge.
 
-Apply migrations before starting the new server. `YELLO_LEGAL_VERSION` must remain
-unset while the documents are drafts. Setting it to `2026-09-18` activates the
-matching text, acceptance collection, and enforcement together; an unknown value
-fails startup. Before activation, finish the checks in `docs/legal/publication-review.md`.
-If the publication date changes, use a new version directory and update the
-version constant and effective dates before obtaining any acceptance. Never edit
-an already accepted version in place. Deploy web and server together.
+The only live changes were to Yello PostHog project 599013: replay, web autocapture
+and dead-click capture disabled, total-privacy masking saved. Organization
+internal model development remained enabled. Real payloads and consent timing
+were not verified. Current production CSP allows same-origin and the configured
+Sentry ingestion endpoint, blocking ordinary browser fetches to PostHog and
+Better Auth's remote host; server-side tracking and historical receipt remain
+unproven. The owner-confirmed analytics use is distinct from source verification.
 
-No production migration, application deployment, historical-data purge, billing
-mutation, DMCA registration, or legal publication occurred in this task. The
-PostHog project privacy settings above are the only live operational changes.
-The new cleanup queue cannot establish whether old orphaned streams exist; that
-requires a read-only inventory followed by a reviewed reconciliation. Open
-checkout links, provider-scheduled changes, recurring-payment consent, reminders,
-and refund operations still need sandbox evidence. Actual vendor contracts,
-transfer arrangements, telemetry payloads, and launch territories remain open.
+Cloudflare R2 is configured for avatars; Railway hosts app/DB/Redis; S2 stores
+chat streams. OpenAI and turbopuffer credentials/helpers have no active caller
+in the inspected source. The separately configured Stripe key is test-mode;
+its empty portal configuration list does not establish the configuration of
+Autumn's connected live Stripe account.
+
+## Validation and publication
+
+The preceding revision passed all hosted CI. The v1 simplification passed all
+617 local server tests (69 infrastructure-dependent skips) and 633 web tests,
+both package lint/format checks and typechecks, and the production web build.
+All four Terms pages and three Privacy pages were rendered and visually checked.
+The production bundle's signup layout was checked with synthetic local API
+responses; this was not a production account or live billing test. Hosted results
+for the final commit are recorded in PR 216.
+
+Keep `YELLO_LEGAL_VERSION` unset while reviewing. Setting it to the matching
+version activates acceptance and enforcement. Use a new version/date if the
+publication date changes; never edit text after acceptance. Deploy web/server
+with migrations before activating. Confirm actual provider/tracking, billing,
+and any required regional processing arrangements against the short review
+note. A public DPA is omitted, but legally required processing agreements and
+transfer safeguards still must exist before the corresponding processing.

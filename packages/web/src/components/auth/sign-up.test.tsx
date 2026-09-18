@@ -19,11 +19,15 @@ const mocks = vi.hoisted(() => ({
 	callbacks: undefined as MutationCallbacks | undefined,
 	requireEmailVerification: true,
 	pending: false,
+	legalVersion: { version: "2026-09-18", documentDigest: "current-digest", published: true } as
+		| { version: string; documentDigest: string; published: boolean }
+		| undefined,
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-query")>()),
 	useIsMutating: () => 0,
+	useQuery: () => ({ data: mocks.legalVersion, isError: false }),
 }));
 
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
@@ -96,6 +100,7 @@ beforeEach(() => {
 	sessionStorage.clear();
 	mocks.requireEmailVerification = true;
 	mocks.pending = false;
+	mocks.legalVersion = { version: "2026-09-18", documentDigest: "current-digest", published: true };
 	mocks.validateUsername.mockResolvedValue(undefined);
 });
 
@@ -125,6 +130,7 @@ describe("credential-only sign-up", () => {
 			callbackURL: "/dashboard/agents",
 			email: "alice@example.com",
 			password: "Private-test-password-47",
+			legalAcceptance: { version: "2026-09-18", documentDigest: "current-digest" },
 			fetchOptions: {},
 		});
 		expect(mocks.validateUsername).not.toHaveBeenCalled();
@@ -133,6 +139,28 @@ describe("credential-only sign-up", () => {
 		expect(sessionStorage.getItem("better-auth-ui.verify-email")).toBe("alice@example.com");
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/auth/verify-email?redirectTo=%2Fdashboard%2Fagents" });
 		expect(onSuccess).not.toHaveBeenCalled();
+	});
+	test("ties signup to conspicuous terms links without an extra checkbox", () => {
+		render(<SignUp />);
+		expect(screen.getByText(/By signing up, you agree to our/)).toBeVisible();
+		expect(screen.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/legal/terms");
+		expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/legal/privacy");
+		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+	});
+	test("does not record assent to unpublished drafts", async () => {
+		mocks.legalVersion = { version: "2026-09-18", documentDigest: "current-digest", published: false };
+		const user = userEvent.setup();
+		render(<SignUp />);
+		expect(screen.queryByText(/By signing up, you agree/)).not.toBeInTheDocument();
+		await credentials(user);
+		await user.click(screen.getByRole("button", { name: /Sign Up/ }));
+		await waitFor(() => expect(mocks.signUp).toHaveBeenCalledOnce());
+		expect(mocks.signUp.mock.calls[0][0].legalAcceptance).toBeUndefined();
+	});
+	test("waits for the current documents before allowing signup", () => {
+		mocks.legalVersion = undefined;
+		render(<SignUp />);
+		expect(screen.getByRole("button", { name: /Sign Up/ })).toBeDisabled();
 	});
 	test("shows mismatch inline and retains credentials for correction", async () => {
 		const user = userEvent.setup();

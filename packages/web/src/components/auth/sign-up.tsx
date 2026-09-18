@@ -11,13 +11,14 @@ import {
 	validateStringLength,
 } from "@better-auth-ui/core";
 import { AuthPrompts, useAuth, useFetchOptions, useSignUpEmail } from "@better-auth-ui/react";
-import { useIsMutating } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { loadLegalVersion } from "@/lib/auth/legal";
 import { cn } from "@/lib/utils";
 import { getAuthAdditionalFieldValidators, isAuthFormFieldInvalid, useAuthForm } from "./auth-form";
 import { PasswordStrengthMeter } from "./password-strength-meter";
@@ -66,6 +67,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 	} = useAuth();
 
 	const { fetchOptions, resetFetchOptions } = useFetchOptions();
+	const legal = useQuery({ queryKey: ["legal", "version"], queryFn: loadLegalVersion });
 
 	const { mutateAsync: signUpEmail, isPending: signUpEmailPending } = useSignUpEmail(authClient, {
 		onError: (error) => {
@@ -117,15 +119,20 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 			password: "",
 		},
 		onSubmit: async ({ value }) => {
+			if (!legal.data) return;
 			try {
-				await signUpEmail({
+				const signupValues = {
 					name: emailAndPassword?.name === false ? "" : value.name,
 					email: value.email.trim(),
 					callbackURL: redirectTo,
 					password: value.password,
 					...getAdditionalFieldSubmitValues(signUpFields, value.additionalFields),
+					legalAcceptance: legal.data.published
+						? { version: legal.data.version, documentDigest: legal.data.documentDigest }
+						: undefined,
 					fetchOptions,
-				});
+				};
+				await signUpEmail(signupValues);
 			} catch {
 				// The mutation reports the error through its configured handler.
 			}
@@ -443,7 +450,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 									{Captcha && <div className="flex justify-center">{Captcha}</div>}
 
 									<p className="text-sm text-muted-foreground">
-										Read our{" "}
+										{legal.data?.published ? "By signing up, you agree to our " : "Read our "}
 										<a
 											href="/legal/terms"
 											target="_blank"
@@ -452,7 +459,7 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 										>
 											Terms of Service
 										</a>{" "}
-										and{" "}
+										{legal.data?.published ? "and acknowledge our " : "and "}
 										<a
 											href="/legal/privacy"
 											target="_blank"
@@ -463,9 +470,18 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 										</a>
 										.
 									</p>
+									{legal.isError && (
+										<p role="alert" className="text-sm text-destructive">
+											Unable to load the terms.{" "}
+											<button type="button" className="underline" onClick={() => legal.refetch()}>
+												Try again
+											</button>
+											.
+										</p>
+									)}
 
 									<div className="flex flex-col gap-3">
-										<form.AuthFormSubmitButton disabled={isPending}>
+										<form.AuthFormSubmitButton disabled={isPending || !legal.data}>
 											{localization.auth.signUp}
 										</form.AuthFormSubmitButton>
 

@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 
 export const LEGAL_VERSION = "2026-09-18";
 
-export const LEGAL_DOCUMENT_NAMES = ["terms", "privacy", "dpa"] as const;
+export const LEGAL_DOCUMENT_NAMES = ["terms", "privacy"] as const;
 
 export type LegalDocumentName = (typeof LEGAL_DOCUMENT_NAMES)[number];
 
@@ -60,10 +60,14 @@ export async function hasAcceptedTerms(scope: LegalScope) {
 	return record?.digest === legalDocumentDigest;
 }
 
-export async function recordTermsAcceptance(scope: LegalScope, userId: string) {
+export async function recordTermsAcceptance(
+	scope: LegalScope,
+	userId: string,
+	action = "accept_terms_and_acknowledge_privacy",
+) {
 	await db
 		.insert(legalAcceptance)
-		.values({ ...scope, userId, version: LEGAL_VERSION, documentDigest: legalDocumentDigest })
+		.values({ ...scope, userId, version: LEGAL_VERSION, documentDigest: legalDocumentDigest, action })
 		.onConflictDoNothing();
 
 	// A changed document may never silently replace the evidence of an old act.

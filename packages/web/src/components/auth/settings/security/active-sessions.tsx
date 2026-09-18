@@ -1,7 +1,7 @@
 import { isReauthenticationRequiredError } from "@better-auth-ui/core";
 import { useAuth, useListSessions, useSession } from "@better-auth-ui/react";
 import { Fragment } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Item, ItemContent, ItemGroup, ItemMedia, ItemSeparator } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -36,10 +36,13 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
 
 	return (
 		<div>
-			<h2 className="text-sm font-semibold mb-3">{localization.settings.activeSessions}</h2>
-
-			<Card className={cn("gap-0 p-0", className)}>
-				<CardContent className="p-0">
+			<Card className={cn(className)}>
+				<CardHeader>
+					<CardTitle>
+						<h2>{localization.settings.activeSessions}</h2>
+					</CardTitle>
+				</CardHeader>
+				<CardContent>
 					{isReauthenticationRequiredError(error) ? (
 						<ReauthenticationAction />
 					) : error ? (
@@ -47,10 +50,10 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
 					) : isPending ? (
 						<SessionRowSkeleton />
 					) : (
-						<ItemGroup className="gap-0!">
+						<ItemGroup>
 							{activeSessions?.map((activeSession, index) => (
 								<Fragment key={activeSession.id}>
-									{index > 0 && <ItemSeparator className="my-0!" />}
+									{index > 0 && <ItemSeparator />}
 									<ActiveSession activeSession={activeSession} />
 								</Fragment>
 							))}

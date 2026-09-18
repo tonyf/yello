@@ -27,7 +27,7 @@ export function OutboundRuleAccessNotice({
 
 			if (result.error) throw new Error(result.error.message ?? "Billing scope could not be selected.");
 			await refetch();
-			await navigate({ to: "/dashboard/billing" });
+			await navigate({ to: "/dashboard/settings/$view", params: { view: "billing" } });
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Billing could not be opened.");
 		} finally {

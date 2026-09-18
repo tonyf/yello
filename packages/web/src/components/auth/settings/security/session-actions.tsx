@@ -15,6 +15,7 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { CardFooter } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 
 type PendingAction = "other" | "all";
@@ -42,7 +43,7 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 
 	return (
 		<>
-			<div className="flex flex-wrap justify-end gap-2 border-t p-4">
+			<CardFooter className="flex-wrap gap-2">
 				<Button
 					disabled={!props.hasOtherSessions || isPending}
 					onClick={() => setAction("other")}
@@ -55,7 +56,7 @@ export function SessionActions(props: { hasOtherSessions: boolean }) {
 				<Button disabled={isPending} onClick={() => setAction("all")} size="sm" type="button" variant="destructive">
 					{localization.settings.signOutEverywhere}
 				</Button>
-			</div>
+			</CardFooter>
 
 			<AlertDialog open={action !== null} onOpenChange={(open) => !open && !isPending && setAction(null)}>
 				<AlertDialogContent>

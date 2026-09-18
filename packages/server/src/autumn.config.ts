@@ -31,7 +31,7 @@ export const free = plan({
 	id: BILLING_PLANS.free.id,
 	name: BILLING_PLANS.free.name,
 	autoEnable: true,
-	items: [item({ featureId: agents.id, included: BILLING_PLANS.free.publicAgentLimit })],
+	items: [item({ featureId: agents.id, unlimited: true })],
 });
 
 export const standard = plan({

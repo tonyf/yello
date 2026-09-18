@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import config, { free, org, outboundRules, standard } from "./autumn.config";
 
 describe("outbound rules entitlement catalog", () => {
+	it("grants unlimited public agents on every plan, including Free", () => {
+		for (const plan of [free, standard, org]) {
+			expect(plan.items).toContainEqual({ featureId: "agents", unlimited: true });
+		}
+
+		expect(free.price).toBeUndefined();
+	});
+
 	it("includes outbound rules in both paid plans and excludes Free", () => {
 		expect(outboundRules).toMatchObject({ id: "outbound_rules", type: "boolean" });
 		expect(config.features).toContain(outboundRules);

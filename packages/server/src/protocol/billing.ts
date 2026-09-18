@@ -16,7 +16,7 @@ export const BILLING_PLAN_IDS = {
 export const OUTBOUND_RULE_UPGRADE_PLAN_IDS = [BILLING_PLAN_IDS.standard, BILLING_PLAN_IDS.org] as const;
 
 export const BILLING_PLANS = {
-	free: { id: BILLING_PLAN_IDS.free, name: "Free", monthlyPrice: 0, publicAgentLimit: 1 },
+	free: { id: BILLING_PLAN_IDS.free, name: "Free", monthlyPrice: 0, publicAgentLimit: null },
 	standard: { id: BILLING_PLAN_IDS.standard, name: "Personal", monthlyPrice: 10, publicAgentLimit: null },
 	// Keep the existing provider ID so subscription references remain stable.
 	org: { id: BILLING_PLAN_IDS.org, name: "Teams", monthlyPrice: 10, minimumSeats: 3, publicAgentLimit: null },

@@ -6,7 +6,7 @@ import { CreateOrganizationDialog } from "@/components/organizations/create-orga
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
 import { useMeScopes } from "@/lib/queries";
 
@@ -22,17 +22,11 @@ export function OrganizationSettings() {
 
 	return (
 		<Card>
-			<CardHeader className="flex-col items-start justify-between sm:flex-row">
-				<div>
-					<CardTitle>Your organizations</CardTitle>
-					<CardDescription>Open an organization to manage its members, teams, and billing.</CardDescription>
-				</div>
-				<CreateOrganizationDialog open={createOpen} onOpenChange={setCreateOpen}>
-					<Button size="sm">
-						<PlusIcon data-icon="inline-start" />
-						Create organization
-					</Button>
-				</CreateOrganizationDialog>
+			<CardHeader>
+				<CardTitle>
+					<h2>Your organizations</h2>
+				</CardTitle>
+				<CardDescription>Open an organization to manage its members, teams, and billing.</CardDescription>
 			</CardHeader>
 			<CardContent>
 				{isPending ? (
@@ -70,6 +64,14 @@ export function OrganizationSettings() {
 					</div>
 				)}
 			</CardContent>
+			<CardFooter>
+				<CreateOrganizationDialog open={createOpen} onOpenChange={setCreateOpen}>
+					<Button size="sm">
+						<PlusIcon data-icon="inline-start" />
+						Create organization
+					</Button>
+				</CreateOrganizationDialog>
+			</CardFooter>
 		</Card>
 	);
 }

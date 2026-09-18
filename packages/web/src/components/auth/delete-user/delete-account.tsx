@@ -18,7 +18,7 @@ import {
 	AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { deleteUserPlugin } from "@/lib/auth/delete-user-plugin";
@@ -84,7 +84,12 @@ export function DeleteAccount({ className }: DeleteAccountProps) {
 	};
 
 	return (
-		<Card className={cn("border-destructive", className)}>
+		<Card className={cn(className)}>
+			<CardHeader>
+				<CardTitle>
+					<h2>{localization.settings.dangerZone}</h2>
+				</CardTitle>
+			</CardHeader>
 			<CardContent className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
 				<div>
 					<p className="text-sm font-medium leading-tight">{deleteUserLocalization.deleteAccount}</p>

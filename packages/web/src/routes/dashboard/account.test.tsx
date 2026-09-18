@@ -128,7 +128,7 @@ describe("CreateOrganizationDialog", () => {
 			expect(refetchCustomerMock.mock.invocationCallOrder[0]).toBeLessThan(
 				navigateMock.mock.invocationCallOrder[0] ?? 0,
 			);
-			expect(navigateMock).toHaveBeenCalledWith({ to: "/dashboard/billing" });
+			expect(navigateMock).toHaveBeenCalledWith({ to: "/dashboard/settings/$view", params: { view: "billing" } });
 			expect(createOrgMock).not.toHaveBeenCalled();
 		},
 	);

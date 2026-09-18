@@ -30,6 +30,20 @@ retries catalog synchronization. Inspect the **Publish production pricing** job 
 Sandbox remains separate. Run `bun run --cwd packages/server billing` with a sandbox
 `AUTUMN_SECRET_KEY` configured to publish there.
 
+## Free public-agent allowance
+
+Every plan now grants unlimited public agents. The Autumn item must explicitly use
+`unlimited: true`; `included: null` does not express that entitlement.
+
+Publishing the catalog creates a new Free version. Existing Free subscriptions
+must also be updated; otherwise their old one-agent allowance remains active.
+Inventory active Free subscriptions and preview an update to the published Free
+version, targeting each exact subscription ID with `noBillingChanges: true` and
+`prorationBehavior: "none"`. Apply only when the preview has zero immediate and
+recurring charges and changes only the Free allowance. Preserve other features,
+cancellation schedules, and paid subscriptions. Verify both the customer balance
+and a fresh `agents` feature check report unlimited access afterward.
+
 See Autumn's [production guide](https://docs.useautumn.com/documentation/getting-started/deploy)
 and [plan versioning guide](https://docs.useautumn.com/documentation/customers/versioning).
 

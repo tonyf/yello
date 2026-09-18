@@ -1,17 +1,14 @@
 import { useCustomer } from "autumn-js/react";
-import { LoaderIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import type { Scope } from "@/components/agents/types";
-import { BillingCard, hasBillingRole } from "@/components/billing/billing-scope-card";
-import { PageHeader } from "@/components/page-header";
-import { Card, CardContent } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
+import { BillingCard, BillingSkeleton, hasBillingRole } from "@/components/billing/billing-scope-card";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { authClient } from "@/lib/auth-client";
 import { useMeScopes } from "@/lib/queries";
 
-export function BillingPage() {
+export function BillingSettings() {
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const { data: scopesData, isPending: scopesPending } = useMeScopes(session?.user.id);
 	const { refetch } = useCustomer();
@@ -48,22 +45,20 @@ export function BillingPage() {
 	}
 
 	return (
-		<div className="workspace-page flex flex-1 flex-col gap-6">
-			<PageHeader title="Billing" description="Review your plan, usage, and payment details." />
-
+		<div className="grid min-w-0 gap-6">
 			{isPending ? (
-				<Card>
-					<CardContent className="flex items-center justify-center">
-						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
-					</CardContent>
-				</Card>
+				<BillingSkeleton />
 			) : (
-				<div className="grid max-w-4xl gap-6">
+				<div className="grid min-w-0 gap-6">
 					{orgScopes.length > 0 && (
-						<div className="flex max-w-xs flex-col gap-2">
-							<Label htmlFor="billing-scope">Billing scope</Label>
+						<Field className="max-w-xs">
+							<FieldLabel htmlFor="billing-scope">Billing scope</FieldLabel>
 							<Select value={scopeId} onValueChange={(value) => void handleScopeChange(value)}>
-								<SelectTrigger id="billing-scope" disabled={switching}>
+								<SelectTrigger
+									id="billing-scope"
+									aria-describedby="billing-scope-description"
+									disabled={switching}
+								>
 									<SelectValue placeholder="Choose scope" />
 								</SelectTrigger>
 								<SelectContent>
@@ -77,15 +72,13 @@ export function BillingPage() {
 									</SelectGroup>
 								</SelectContent>
 							</Select>
-							<p className="text-xs text-muted-foreground">Changing this also switches your active workspace.</p>
-						</div>
+							<FieldDescription id="billing-scope-description">
+								Changing this also switches your active workspace.
+							</FieldDescription>
+						</Field>
 					)}
 					{switching ? (
-						<Card>
-							<CardContent className="flex items-center justify-center">
-								<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
-							</CardContent>
-						</Card>
+						<BillingSkeleton />
 					) : (
 						<BillingCard key={scopeId} scope={scope} canManage={hasBillingRole(scope)} />
 					)}

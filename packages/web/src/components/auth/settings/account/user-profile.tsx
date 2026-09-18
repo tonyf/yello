@@ -9,8 +9,8 @@ import { useAuth, useUpdateUser } from "@better-auth-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { authClient as appAuthClient } from "@/lib/auth-client";
@@ -79,85 +79,90 @@ export function UserProfile({ className }: UserProfileProps) {
 
 	return (
 		<div>
-			<h2 className="text-sm font-semibold mb-3">{localization.settings.userProfile}</h2>
-
 			<form.AppForm>
 				<form.AuthFormRoot>
 					<Card className={cn(className)}>
-						<CardContent className="flex flex-col gap-6">
-							<ChangeAvatar />
+						<CardHeader>
+							<CardTitle>
+								<h2>{localization.settings.userProfile}</h2>
+							</CardTitle>
+						</CardHeader>
+						<CardContent>
+							<FieldGroup>
+								<ChangeAvatar />
 
-							{profile.name && (
-								<form.AppField
-									name="name"
-									validators={{
-										onChange: ({ value }) =>
-											validateStringLength(value, {
-												requiredMessage: localization.auth.fieldRequired,
-												trim: true,
-											}),
-									}}
-								>
-									{(field) => {
-										const isInvalid = isAuthFormFieldInvalid(field.state.meta);
+								{profile.name && (
+									<form.AppField
+										name="name"
+										validators={{
+											onChange: ({ value }) =>
+												validateStringLength(value, {
+													requiredMessage: localization.auth.fieldRequired,
+													trim: true,
+												}),
+										}}
+									>
+										{(field) => {
+											const isInvalid = isAuthFormFieldInvalid(field.state.meta);
+
+											return (
+												<Field data-invalid={isInvalid}>
+													<FieldLabel htmlFor="name">{localization.auth.name}</FieldLabel>
+
+													{session ? (
+														<Input
+															id="name"
+															name={field.name}
+															autoComplete="name"
+															placeholder={localization.auth.name}
+															disabled={isPending}
+															value={field.state.value}
+															onBlur={field.handleBlur}
+															onChange={(event) => field.handleChange(event.target.value)}
+															aria-invalid={isInvalid}
+														/>
+													) : (
+														<Skeleton>
+															<Input className="invisible" />
+														</Skeleton>
+													)}
+
+													<field.AuthFormFieldError />
+												</Field>
+											);
+										}}
+									</form.AppField>
+								)}
+
+								{profileFields.map((configuredField) => {
+									if (!session) {
+										if (configuredField.inputType === "hidden") {
+											return null;
+										}
 
 										return (
-											<Field data-invalid={isInvalid}>
-												<FieldLabel htmlFor="name">{localization.auth.name}</FieldLabel>
-
-												{session ? (
-													<Input
-														id="name"
-														name={field.name}
-														autoComplete="name"
-														placeholder={localization.auth.name}
-														disabled={isPending}
-														value={field.state.value}
-														onBlur={field.handleBlur}
-														onChange={(event) => field.handleChange(event.target.value)}
-														aria-invalid={isInvalid}
-													/>
-												) : (
-													<Skeleton>
-														<Input className="invisible" />
-													</Skeleton>
-												)}
-
-												<field.AuthFormFieldError />
-											</Field>
+											<Skeleton key={configuredField.name}>
+												<Input className="invisible" />
+											</Skeleton>
 										);
-									}}
-								</form.AppField>
-							)}
-
-							{profileFields.map((configuredField) => {
-								if (!session) {
-									if (configuredField.inputType === "hidden") {
-										return null;
 									}
 
 									return (
-										<Skeleton key={configuredField.name}>
-											<Input className="invisible" />
-										</Skeleton>
+										<form.AppField
+											key={configuredField.name}
+											name={`additionalFields.${configuredField.name}`}
+											validators={getAuthAdditionalFieldValidators(
+												configuredField,
+												localization.auth.fieldRequired,
+											)}
+										>
+											{(field) => (
+												<field.AuthFormAdditionalField field={configuredField} isPending={isPending} />
+											)}
+										</form.AppField>
 									);
-								}
-
-								return (
-									<form.AppField
-										key={configuredField.name}
-										name={`additionalFields.${configuredField.name}`}
-										validators={getAuthAdditionalFieldValidators(
-											configuredField,
-											localization.auth.fieldRequired,
-										)}
-									>
-										{(field) => (
-											<field.AuthFormAdditionalField field={configuredField} isPending={isPending} />
-										)}
-									</form.AppField>
-								);
-							})}
+								})}
+							</FieldGroup>
 						</CardContent>
 
 						{hasProfileFields && (

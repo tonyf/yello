@@ -3,7 +3,7 @@
 import { ThemePreviewDark, ThemePreviewLight, ThemePreviewSystem, useAuthPlugin } from "@better-auth-ui/react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Field, FieldContent, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { themePlugin } from "@/lib/auth/theme-plugin";
@@ -31,9 +31,12 @@ export function Appearance({ className }: AppearanceProps) {
 
 	return (
 		<div>
-			<h2 className="text-sm font-semibold mb-3">{localization.appearance}</h2>
-
 			<Card className={cn(className)}>
+				<CardHeader>
+					<CardTitle>
+						<h2>{localization.appearance}</h2>
+					</CardTitle>
+				</CardHeader>
 				<CardContent>
 					<Field>
 						<FieldLabel>{localization.theme}</FieldLabel>

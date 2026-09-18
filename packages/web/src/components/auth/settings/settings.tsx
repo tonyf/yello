@@ -2,15 +2,16 @@
 
 import type { SettingsView } from "@better-auth-ui/core";
 import { useAuth, useAuthenticate } from "@better-auth-ui/react";
-import { Building2Icon, Shield, User2 } from "lucide-react";
+import { Building2Icon, CreditCardIcon, Shield, User2 } from "lucide-react";
 import { useMemo } from "react";
+import { BillingSettings } from "@/components/billing/billing-settings";
 import { OrganizationSettings } from "@/components/organizations/organization-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { AccountSettings } from "./account/account-settings";
 import { SecuritySettings } from "./security/security-settings";
 
-export type AppSettingsView = SettingsView | "organizations";
+export type AppSettingsView = SettingsView | "organizations" | "billing";
 
 export type SettingsProps = {
 	className?: string;
@@ -105,6 +106,15 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 						Organizations
 					</TabsTrigger>
 
+					<TabsTrigger
+						value="billing"
+						className="gap-1"
+						onClick={() => navigate({ to: `${basePaths.settings}/billing` })}
+					>
+						<CreditCardIcon className="text-muted-foreground" />
+						Billing
+					</TabsTrigger>
+
 					{plugins.flatMap(
 						(plugin) =>
 							plugin.settingsTabs?.map((settingsTab) => (
@@ -136,6 +146,10 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 			<TabsContent value="organizations" tabIndex={-1}>
 				<OrganizationSettings />
+			</TabsContent>
+
+			<TabsContent value="billing" tabIndex={-1}>
+				<BillingSettings />
 			</TabsContent>
 
 			{plugins.flatMap((plugin) =>

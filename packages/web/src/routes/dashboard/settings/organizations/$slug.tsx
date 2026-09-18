@@ -16,7 +16,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import type { OrganizationTeam, Scope } from "@/components/agents/types";
-import { BillingCard, ORG_PLAN_ID, useEnsureActiveOrganization } from "@/components/billing/billing-scope-card";
+import {
+	BillingCard,
+	BillingSkeleton,
+	ORG_PLAN_ID,
+	useEnsureActiveOrganization,
+} from "@/components/billing/billing-scope-card";
 import {
 	hasOrganizationRole,
 	organizationRoles,
@@ -256,15 +261,7 @@ function OrgOverviewCard({ organization }: { organization: OrgDetails }) {
 function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canManage: boolean }) {
 	const ready = useEnsureActiveOrganization(scope.id);
 
-	if (!ready) {
-		return (
-			<Card>
-				<CardContent className="flex items-center justify-center">
-					<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
-				</CardContent>
-			</Card>
-		);
-	}
+	if (!ready) return <BillingSkeleton />;
 
 	return <BillingCard scope={scope} canManage={canManage} />;
 }

@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
 import { CheckCircleIcon, LoaderIcon, XCircleIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -124,7 +123,7 @@ export function CreateOrganizationDialog({
 			if (error) throw new Error(error.message ?? "Could not switch to personal billing");
 			await refetchCustomer({ throwOnError: true });
 			await queryClient.invalidateQueries({ queryKey: queryKeys.billing.all() });
-			await router.navigate({ to: "/dashboard/billing" });
+			await router.navigate({ to: "/dashboard/settings/$view", params: { view: "billing" } });
 			onOpenChange(false);
 		} catch (error) {
 			setCreateError(error instanceof Error ? error.message : "Could not open personal billing");
@@ -152,12 +151,6 @@ export function CreateOrganizationDialog({
 					<DialogTitle>Create organization</DialogTitle>
 					<DialogDescription>Create a workspace for your team, its agents, and shared billing.</DialogDescription>
 				</DialogHeader>
-				<p className="text-sm text-muted-foreground">
-					Creating an organization requires Teams on your personal account. Teams costs $
-					{BILLING_PLANS.org.monthlyPrice}/seat/month, with a {BILLING_PLANS.org.minimumSeats}-seat minimum ($
-					{BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month). Each organization has its own
-					paid subscription.
-				</p>
 				{!canCreate && (
 					<OrganizationCreationAccess
 						access={access}
@@ -304,7 +297,7 @@ function OrganizationCreationAccess({
 					</>
 				) : (
 					<>
-						<p>Upgrade your personal account to Teams to create an organization.</p>
+						<p>Upgrade to Teams to create an organization.</p>
 						<Button type="button" onClick={() => void openPersonalBilling()} disabled={openingBilling}>
 							View personal plans
 						</Button>

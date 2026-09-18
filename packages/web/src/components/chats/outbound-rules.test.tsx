@@ -282,7 +282,12 @@ test.each([null, "90000000-0000-4000-8000-000000000001"])(
 		};
 		mount();
 		await userEvent.click(await screen.findByRole("button", { name: "View plans" }));
-		await waitFor(() => expect(billing.navigate).toHaveBeenCalledWith({ to: "/dashboard/billing" }));
+		await waitFor(() =>
+			expect(billing.navigate).toHaveBeenCalledWith({
+				to: "/dashboard/settings/$view",
+				params: { view: "billing" },
+			}),
+		);
 		expect(billing.setActive).toHaveBeenCalledWith({ organizationId });
 		expect(billing.setActive.mock.invocationCallOrder[0]).toBeLessThan(billing.refetch.mock.invocationCallOrder[0]);
 		expect(billing.refetch.mock.invocationCallOrder[0]).toBeLessThan(billing.navigate.mock.invocationCallOrder[0]);

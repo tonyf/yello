@@ -1,15 +1,26 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { BILLING_FEATURE_IDS, BILLING_PLAN_IDS, BILLING_PLANS } from "@yellobook/server/billing";
 import { useCustomer } from "autumn-js/react";
-import { CheckIcon, CreditCardIcon, LoaderIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { CheckIcon, CreditCardIcon } from "lucide-react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import type { Scope } from "@/components/agents/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+	Card,
+	CardAction,
+	CardContent,
+	CardDescription,
+	CardFooter,
+	CardHeader,
+	CardTitle,
+} from "@/components/ui/card";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import { ruleKeys } from "@/lib/outbound-rule-queries";
 import { queryKeys, useBillingStatus } from "@/lib/queries";
@@ -34,24 +45,18 @@ const PERSONAL_PLANS = [
 	{
 		...BILLING_PLANS.free,
 		description: "Start with public and private agents.",
-		features: [`${BILLING_PLANS.free.publicAgentLimit} public agent`, "Unlimited private agents"],
+		features: [`${BILLING_PLANS.free.publicAgentLimit ?? "Unlimited"} public agents`, "Unlimited private agents"],
 	},
 	{
 		...BILLING_PLANS.standard,
-		description: "Run more agents visible to your contacts.",
+		description: "Run public agents securely.",
 		features: ["Unlimited public agents", "Unlimited private agents", "Outbound message rules"],
 		highlighted: true,
 	},
 	{
 		...ORG_PLAN,
-		description: "Create organizations with Teams on your personal account.",
-		features: [
-			"Unlimited public agents",
-			"Unlimited private agents",
-			"Outbound message rules",
-			"Org-scoped agents",
-			"Organization creation",
-		],
+		description: "For creating and managing teams.",
+		features: ["Unlimited public agents", "Unlimited private agents", "Outbound message rules", "Org-scoped agents"],
 	},
 ] as const;
 
@@ -108,17 +113,9 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 	const billingStatus = useBillingStatus(session?.user.id, scope.type === "organization" ? scope.id : null);
 	const status = billingStatus.data;
 
-	const publicAgentUsage = describePublicAgentUsage(billingStatus);
-
-	const title = scope.type === "personal" ? "Personal" : scope.name;
-
-	const description =
-		scope.type === "personal" ? "Your personal billing scope" : `@${scope.slug} organization billing`;
-
 	const { data: customer, isLoading, error, attach, updateSubscription, openCustomerPortal, refetch } = useCustomer();
 	const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 	const [openingPortal, setOpeningPortal] = useState(false);
-	const seatInputId = useId();
 	const [seatCount, setSeatCount] = useState<string | null>(null);
 	const purchasedSeats = customer?.balances?.[BILLING_FEATURE_IDS.seats]?.granted ?? 0;
 	const minimumSeats = Math.max(BILLING_PLANS.org.minimumSeats, status?.organizationMembers ?? 0);
@@ -174,204 +171,165 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 		}
 	}
 
+	if (billingUnavailable) {
+		return (
+			<Alert variant="destructive">
+				<AlertTitle>Billing unavailable</AlertTitle>
+				<AlertDescription>
+					Billing details are unavailable. Your plan and limits could not be checked.
+				</AlertDescription>
+			</Alert>
+		);
+	}
+
+	if (isLoading || !customer) return <BillingSkeleton />;
+
+	const planName = billingPlanName(currentPlanId, subscription?.plan?.name);
+
 	return (
-		<Card>
-			<CardHeader>
-				<div className="flex items-start justify-between gap-4">
-					<div className="space-y-1.5">
-						<CardTitle>{title}</CardTitle>
-						<CardDescription>{description}</CardDescription>
-					</div>
-					{scope.type === "organization" && <Badge variant="secondary">{scope.role}</Badge>}
-				</div>
-			</CardHeader>
-			<BillingScopeContent
-				billingUnavailable={billingUnavailable}
-				isLoading={isLoading}
-				customer={customer}
-				currentPlanId={currentPlanId}
-				subscription={subscription}
-				publicAgentUsage={publicAgentUsage}
-				billingStatus={billingStatus}
-				status={status}
+		<div className="grid min-w-0 gap-6">
+			<BillingSubscriptionCard
 				scope={scope}
+				planName={planName}
+				billingStatus={billingStatus}
 				purchasedSeats={purchasedSeats}
-				canManage={canManage}
-				plans={plans}
-				pendingPlanId={pendingPlanId}
-				validSeats={validSeats}
-				seatInputId={seatInputId}
-				minimumSeats={minimumSeats}
-				seatCount={seatCount}
-				setSeatCount={setSeatCount}
-				seats={seats}
-				handleSelectPlan={handleSelectPlan}
-			/>
-			{canManage && !!customer && currentPlanId !== BILLING_PLAN_IDS.free && !billingUnavailable && (
-				<CardFooter>
-					<Button variant="outline" size="sm" onClick={handleManageBilling} disabled={openingPortal}>
-						{openingPortal ? <LoaderIcon className="animate-spin" /> : <CreditCardIcon />}
-						Manage billing
-					</Button>
-				</CardFooter>
+			>
+				{canManage && currentPlanId !== BILLING_PLAN_IDS.free && (
+					<CardFooter>
+						<Button
+							variant="outline"
+							onClick={handleManageBilling}
+							disabled={openingPortal}
+							aria-busy={openingPortal}
+						>
+							{openingPortal ? <Spinner aria-hidden="true" /> : <CreditCardIcon />}
+							Manage billing
+						</Button>
+					</CardFooter>
+				)}
+				{!canManage && (
+					<CardFooter>
+						<p className="text-sm text-muted-foreground">Only owners and admins can change this plan.</p>
+					</CardFooter>
+				)}
+			</BillingSubscriptionCard>
+			{canManage && (
+				<section aria-label="Plans" className="grid min-w-0 gap-6">
+					<h2 className="text-base font-medium">Plans</h2>
+					<div className={scope.type === "organization" ? "grid gap-6" : "grid gap-6 lg:grid-cols-3"}>
+						{plans.map((plan) => {
+							const isCurrent = currentPlanId === plan.id;
+							const isTeams = plan.id === ORG_PLAN_ID;
+							const seatsChanged = seats !== purchasedSeats;
+
+							return (
+								<BillingPlanCard
+									key={plan.id}
+									plan={plan}
+									isCurrent={isCurrent}
+									isPending={pendingPlanId === plan.id}
+									disabled={
+										pendingPlanId !== null ||
+										(isTeams ? !validSeats || (isCurrent && !seatsChanged) : isCurrent)
+									}
+									actionLabel={
+										isCurrent ? (isTeams && seatsChanged ? "Update seats" : "Current plan") : "Choose plan"
+									}
+									onSelect={() => void handleSelectPlan(plan.id)}
+								>
+									{isTeams && (
+										<BillingSeatField
+											value={seatCount ?? String(Math.max(minimumSeats, purchasedSeats))}
+											minimumSeats={minimumSeats}
+											validSeats={validSeats}
+											disabled={pendingPlanId !== null}
+											onValueChange={setSeatCount}
+										/>
+									)}
+								</BillingPlanCard>
+							);
+						})}
+					</div>
+				</section>
 			)}
-			{!canManage && !billingUnavailable && (
-				<CardFooter>
-					<p className="text-sm text-muted-foreground">Only owners and admins can change this plan.</p>
-				</CardFooter>
-			)}
+		</div>
+	);
+}
+
+export function BillingSkeleton() {
+	return (
+		<Card aria-busy="true" aria-label="Loading billing">
+			<CardHeader>
+				<Skeleton className="h-5 w-32" />
+				<Skeleton className="h-4 w-48" />
+			</CardHeader>
 		</Card>
 	);
 }
 
-function BillingScopeContent({
-	billingUnavailable,
-	isLoading,
-	customer,
-	currentPlanId,
-	subscription,
-	publicAgentUsage,
-	billingStatus,
-	status,
+function BillingSubscriptionCard({
 	scope,
+	planName,
+	billingStatus,
 	purchasedSeats,
-	canManage,
-	plans,
-	pendingPlanId,
-	validSeats,
-	seatInputId,
-	minimumSeats,
-	seatCount,
-	setSeatCount,
-	seats,
-	handleSelectPlan,
+	children,
 }: {
-	billingUnavailable: boolean;
-	isLoading: boolean;
-	customer: ReturnType<typeof useCustomer>["data"];
-	currentPlanId: string | null;
-	subscription: NonNullable<ReturnType<typeof useCustomer>["data"]>["subscriptions"][number] | null | undefined;
-	publicAgentUsage: string;
-	billingStatus: ReturnType<typeof useBillingStatus>;
-	status: ReturnType<typeof useBillingStatus>["data"];
 	scope: Scope;
+	planName: string | null;
+	billingStatus: ReturnType<typeof useBillingStatus>;
 	purchasedSeats: number;
-	canManage: boolean;
-	plans: readonly ((typeof PERSONAL_PLANS)[number] | typeof ORG_PLAN)[];
-	pendingPlanId: string | null;
-	validSeats: boolean;
-	seatInputId: string;
-	minimumSeats: number;
-	seatCount: string | null;
-	setSeatCount: (value: string) => void;
-	seats: number;
-	handleSelectPlan: (planId: string) => Promise<void>;
+	children: ReactNode;
 }) {
-	return (
-		<CardContent className="space-y-6">
-			{billingUnavailable ? (
-				<p className="text-sm text-muted-foreground">
-					Billing details are unavailable. Your plan and limits could not be checked.
-				</p>
-			) : isLoading || !customer ? (
-				<div className="flex items-center justify-center py-6">
-					<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
-				</div>
-			) : (
-				<>
-					<BillingUsageSummary
-						currentPlanId={currentPlanId}
-						subscription={subscription}
-						publicAgentUsage={publicAgentUsage}
-						billingStatus={billingStatus}
-						status={status}
-					/>
+	const members = billingStatus.data?.organizationMembers;
 
-					<p className="text-sm text-muted-foreground">
-						Every plan includes connections, data-sharing rules, and saved conversations. You can join an
-						organization when invited on any plan. Creating an organization requires Teams on your personal
-						account.
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>
+					<h2>{planName} plan</h2>
+				</CardTitle>
+				<CardDescription>
+					<BillingUsageSummary billingStatus={billingStatus} />
+				</CardDescription>
+				{scope.type === "organization" && (
+					<CardAction>
+						<Badge variant="secondary">{scope.role}</Badge>
+					</CardAction>
+				)}
+			</CardHeader>
+			{scope.type === "organization" && (
+				<CardContent className="grid gap-1">
+					<p>
+						{scope.name} · @{scope.slug}
 					</p>
-					{scope.type === "organization" && status?.organizationMembers != null && (
+					{members != null && (
 						<p className="text-sm text-muted-foreground">
-							{status.organizationMembers} {status.organizationMembers === 1 ? "member" : "members"} ·{" "}
-							{purchasedSeats} purchased seats. Each member needs a seat.
+							{members} {members === 1 ? "member" : "members"} · {purchasedSeats} purchased seats
 						</p>
 					)}
-					{canManage && (
-						<div className={scope.type === "organization" ? "grid gap-4" : "grid gap-4 md:grid-cols-3"}>
-							{plans.map((plan) => {
-								const isCurrent = currentPlanId === plan.id;
-								const isPending = pendingPlanId === plan.id;
-
-								return (
-									<BillingPlanCard
-										key={plan.id}
-										plan={plan}
-										isCurrent={isCurrent}
-										validSeats={validSeats}
-										seatInputId={seatInputId}
-										minimumSeats={minimumSeats}
-										seatCount={seatCount}
-										purchasedSeats={purchasedSeats}
-										setSeatCount={setSeatCount}
-										pendingPlanId={pendingPlanId}
-										seats={seats}
-										scope={scope}
-										handleSelectPlan={handleSelectPlan}
-										isPending={isPending}
-									/>
-								);
-							})}
-						</div>
-					)}
-				</>
+				</CardContent>
 			)}
-		</CardContent>
+			{children}
+		</Card>
 	);
 }
 
-function BillingUsageSummary({
-	currentPlanId,
-	subscription,
-	publicAgentUsage,
-	billingStatus,
-	status,
-}: {
-	currentPlanId: string | null;
-	subscription: NonNullable<ReturnType<typeof useCustomer>["data"]>["subscriptions"][number] | null | undefined;
-	publicAgentUsage: string;
-	billingStatus: ReturnType<typeof useBillingStatus>;
-	status: ReturnType<typeof useBillingStatus>["data"];
-}) {
+function BillingUsageSummary({ billingStatus }: { billingStatus: ReturnType<typeof useBillingStatus> }) {
 	return (
-		<div className="flex flex-wrap items-center gap-x-8 gap-y-4">
-			<div>
-				<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Plan</p>
-				<p className="text-lg font-semibold capitalize">
-					{Object.values(BILLING_PLANS).find((plan) => plan.id === currentPlanId)?.name ??
-						subscription?.plan?.name ??
-						currentPlanId}
-				</p>
-			</div>
-			<div>
-				<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Public agents</p>
-				<p className="text-lg font-semibold">{publicAgentUsage}</p>
-				<p className="text-xs text-muted-foreground">
-					Public agents used / allowance. These are profiles with Contacts visibility, including persistent
-					profiles. Private agents are unlimited.
-				</p>
-				{(billingStatus.isError || status?.available === false) && (
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={billingStatus.isFetching}
-						onClick={() => void billingStatus.refetch()}
-					>
-						Refresh usage
-					</Button>
-				)}
-			</div>
+		<div className="flex flex-wrap items-center gap-2">
+			<p>{describePublicAgentUsage(billingStatus)}</p>
+			{(billingStatus.isError || billingStatus.data?.available === false) && (
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={billingStatus.isFetching}
+					aria-busy={billingStatus.isFetching}
+					onClick={() => void billingStatus.refetch()}
+				>
+					{billingStatus.isFetching && <Spinner aria-hidden="true" />}
+					Refresh usage
+				</Button>
+			)}
 		</div>
 	);
 }
@@ -379,99 +337,58 @@ function BillingUsageSummary({
 function BillingPlanCard({
 	plan,
 	isCurrent,
-	validSeats,
-	seatInputId,
-	minimumSeats,
-	seatCount,
-	purchasedSeats,
-	setSeatCount,
-	pendingPlanId,
-	seats,
-	scope,
-	handleSelectPlan,
 	isPending,
+	disabled,
+	actionLabel,
+	onSelect,
+	children,
 }: {
 	plan: (typeof PERSONAL_PLANS)[number] | typeof ORG_PLAN;
 	isCurrent: boolean;
-	validSeats: boolean;
-	seatInputId: string;
-	minimumSeats: number;
-	seatCount: string | null;
-	purchasedSeats: number;
-	setSeatCount: (value: string) => void;
-	pendingPlanId: string | null;
-	seats: number;
-	scope: Scope;
-	handleSelectPlan: (planId: string) => Promise<void>;
 	isPending: boolean;
+	disabled: boolean;
+	actionLabel: string;
+	onSelect: () => void;
+	children: ReactNode;
 }) {
 	return (
-		<Card key={plan.id}>
+		<Card>
 			<CardHeader>
-				<div className="flex items-center justify-between">
-					<CardTitle>{plan.name}</CardTitle>
-					{isCurrent && <Badge>Current</Badge>}
-				</div>
-				<div className="flex items-baseline gap-1">
-					<span className="text-2xl font-semibold">${plan.monthlyPrice}</span>
-					<span className="text-sm text-muted-foreground">{plan.id === ORG_PLAN_ID ? "/seat/mo" : "/mo"}</span>
-				</div>
-				<CardDescription>{plan.description}</CardDescription>
-				{plan.id === ORG_PLAN_ID && (
-					<p className="text-sm text-muted-foreground">
-						{BILLING_PLANS.org.minimumSeats} seats minimum · $
-						{BILLING_PLANS.org.monthlyPrice * BILLING_PLANS.org.minimumSeats}/month minimum
-					</p>
+				<CardTitle>
+					<h3>{plan.name}</h3>
+				</CardTitle>
+				<CardDescription className="col-span-full lg:min-h-10">{plan.description}</CardDescription>
+				{isCurrent && (
+					<CardAction className="row-span-1">
+						<Badge variant="secondary">Current</Badge>
+					</CardAction>
 				)}
 			</CardHeader>
-			<CardContent>
-				<ul className="space-y-2 text-sm">
+			<CardContent className="flex flex-1 flex-col gap-4">
+				<p className="flex flex-wrap items-baseline gap-1">
+					<span className="text-2xl font-semibold">${plan.monthlyPrice}</span>
+					<span className="text-sm text-muted-foreground">{plan.id === ORG_PLAN_ID ? "/seat/mo" : "/mo"}</span>
+				</p>
+				<ul className="grid gap-2 text-sm">
 					{plan.features.map((feature) => (
-						<li key={feature} className="flex items-center gap-2">
-							<CheckIcon className="size-4 text-primary" />
+						<li key={feature} className="flex items-start gap-2">
+							<CheckIcon aria-hidden="true" className="size-4 shrink-0" />
 							{feature}
 						</li>
 					))}
 				</ul>
-				{plan.id === ORG_PLAN_ID && (
-					<p className="mt-3 text-sm text-muted-foreground">
-						Org-scoped agents are visible only to members of their organization.
-					</p>
-				)}
-				{plan.id === ORG_PLAN_ID && (
-					<BillingSeatField
-						validSeats={validSeats}
-						seatInputId={seatInputId}
-						minimumSeats={minimumSeats}
-						seatCount={seatCount}
-						purchasedSeats={purchasedSeats}
-						setSeatCount={setSeatCount}
-						pendingPlanId={pendingPlanId}
-						seats={seats}
-					/>
-				)}
-				{scope.type === "personal" && plan.id === ORG_PLAN_ID && (
-					<p className="mt-3 text-sm text-muted-foreground">
-						Each organization has its own subscription, billed separately from your personal account.
-					</p>
-				)}
+				{children}
 			</CardContent>
-			<CardFooter className="mt-auto">
+			<CardFooter>
 				<Button
 					className="w-full"
 					variant={"highlighted" in plan && plan.highlighted ? "default" : "outline"}
-					disabled={
-						pendingPlanId !== null ||
-						(plan.id === ORG_PLAN_ID ? !validSeats || (isCurrent && seats === purchasedSeats) : isCurrent)
-					}
-					onClick={() => handleSelectPlan(plan.id)}
+					disabled={disabled}
+					aria-busy={isPending}
+					onClick={onSelect}
 				>
-					{isPending && <LoaderIcon className="animate-spin" />}
-					{isCurrent
-						? plan.id === ORG_PLAN_ID && seats !== purchasedSeats
-							? "Update seats"
-							: "Current plan"
-						: "Choose plan"}
+					{isPending && <Spinner aria-hidden="true" />}
+					{actionLabel}
 				</Button>
 			</CardFooter>
 		</Card>
@@ -479,62 +396,65 @@ function BillingPlanCard({
 }
 
 function BillingSeatField({
-	validSeats,
-	seatInputId,
+	value,
 	minimumSeats,
-	seatCount,
-	purchasedSeats,
-	setSeatCount,
-	pendingPlanId,
-	seats,
+	validSeats,
+	disabled,
+	onValueChange,
 }: {
-	validSeats: boolean;
-	seatInputId: string;
+	value: string;
 	minimumSeats: number;
-	seatCount: string | null;
-	purchasedSeats: number;
-	setSeatCount: (value: string) => void;
-	pendingPlanId: string | null;
-	seats: number;
+	validSeats: boolean;
+	disabled: boolean;
+	onValueChange: (value: string) => void;
 }) {
+	const id = useId();
+
 	return (
-		<FieldGroup className="mt-4">
-			<Field data-invalid={!validSeats}>
-				<FieldLabel htmlFor={seatInputId}>Seats</FieldLabel>
-				<Input
-					id={seatInputId}
-					type="number"
-					min={minimumSeats}
-					step={1}
-					value={seatCount ?? String(Math.max(minimumSeats, purchasedSeats))}
-					onChange={(event) => setSeatCount(event.target.value)}
-					aria-invalid={!validSeats}
-					aria-describedby={`${seatInputId}-description`}
-					disabled={pendingPlanId !== null}
-				/>
-				<FieldDescription id={`${seatInputId}-description`}>
-					{validSeats
-						? `$${seats * BILLING_PLANS.org.monthlyPrice}/month for ${seats} seats`
-						: `Enter a whole number of at least ${minimumSeats} seats.`}
-				</FieldDescription>
-			</Field>
-		</FieldGroup>
+		<Field data-invalid={!validSeats}>
+			<FieldLabel htmlFor={id}>Seats</FieldLabel>
+			<Input
+				id={id}
+				type="number"
+				min={minimumSeats}
+				step={1}
+				value={value}
+				onChange={(event) => onValueChange(event.target.value)}
+				aria-invalid={!validSeats}
+				aria-describedby={`${id}-description`}
+				disabled={disabled}
+			/>
+			<FieldDescription id={`${id}-description`}>
+				{validSeats
+					? `$${Number(value) * BILLING_PLANS.org.monthlyPrice}/month for ${value} seats. Min ${BILLING_PLANS.org.minimumSeats} seats.`
+					: `Enter a whole number of at least ${minimumSeats} seats.`}
+			</FieldDescription>
+		</Field>
 	);
 }
 
 function describePublicAgentUsage({ data: status, isError }: ReturnType<typeof useBillingStatus>) {
-	if (isError) return "Unavailable";
+	if (isError) return "Usage unavailable";
 
-	if (!status) return "Loading…";
+	if (!status) return "Loading usage…";
 
-	if (!status.available) return `${status.publicAgents.used} / Unavailable`;
-	const limit = status.publicAgents.unlimited ? "Unlimited" : (status.publicAgents.limit ?? "Unavailable");
+	const used = `${status.publicAgents.used} public ${status.publicAgents.used === 1 ? "agent" : "agents"}`;
 
-	return `${status.publicAgents.used} / ${limit}`;
+	if (!status.available) return `${used} · Allowance unavailable`;
+
+	if (status.publicAgents.unlimited) return `${used} · Unlimited included`;
+
+	if (status.publicAgents.limit === null) return `${used} · Allowance unavailable`;
+
+	return `${status.publicAgents.used} of ${status.publicAgents.limit} public agents`;
 }
 
 function primarySubscription(customer: ReturnType<typeof useCustomer>["data"]) {
 	if (!customer) return null;
 
 	return customer.subscriptions.find((sub) => !sub.addOn) ?? customer.subscriptions[0];
+}
+
+function billingPlanName(planId: string | null, providerName: string | undefined) {
+	return Object.values(BILLING_PLANS).find((plan) => plan.id === planId)?.name ?? providerName ?? planId;
 }

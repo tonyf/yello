@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
-import { CircleUserRoundIcon, CreditCardIcon, EllipsisVerticalIcon, LogOutIcon } from "lucide-react";
+import { CircleUserRoundIcon, EllipsisVerticalIcon, LogOutIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { UserView } from "@/components/auth/user/user-view";
@@ -80,12 +80,6 @@ export function NavUser({
 								<Link onClick={closeMobileSidebar} to="/dashboard/settings/$view" params={{ view: "account" }}>
 									<CircleUserRoundIcon />
 									Settings
-								</Link>
-							</DropdownMenuItem>
-							<DropdownMenuItem asChild>
-								<Link onClick={closeMobileSidebar} to="/dashboard/billing">
-									<CreditCardIcon />
-									Billing
 								</Link>
 							</DropdownMenuItem>
 						</DropdownMenuGroup>

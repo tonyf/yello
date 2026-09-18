@@ -1,7 +1,7 @@
 import { getProviderId } from "@better-auth-ui/core";
 import { useAuth, useListAccounts } from "@better-auth-ui/react";
 import { Fragment } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Item, ItemContent, ItemGroup, ItemMedia, ItemSeparator } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -52,11 +52,14 @@ export function LinkedAccounts({ className }: LinkedAccountsProps) {
 
 	return (
 		<div>
-			<h2 className="text-sm font-semibold mb-3">{localization.settings.linkedAccounts}</h2>
-
-			<Card className={cn("p-0", className)}>
-				<CardContent className="p-0">
-					<ItemGroup className="gap-0">
+			<Card className={cn(className)}>
+				<CardHeader>
+					<CardTitle>
+						<h2>{localization.settings.linkedAccounts}</h2>
+					</CardTitle>
+				</CardHeader>
+				<CardContent>
+					<ItemGroup>
 						{isPending
 							? socialProviders?.map((provider, index) => (
 									<Fragment key={getProviderId(provider)}>

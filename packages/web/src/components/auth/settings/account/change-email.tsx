@@ -4,8 +4,8 @@ import { getViewURL, validateEmailAddress } from "@better-auth-ui/core";
 import { useAuth, useChangeEmail, useSession } from "@better-auth-ui/react";
 import { useEffect } from "react";
 import { toast } from "sonner";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -47,51 +47,56 @@ export function ChangeEmail({ className }: ChangeEmailProps) {
 
 	return (
 		<div>
-			<h2 className="text-sm font-semibold mb-3">{localization.settings.changeEmail}</h2>
-
 			<form.AppForm>
 				<form.AuthFormRoot>
 					<Card className={cn(className)}>
-						<CardContent className="flex flex-col gap-6">
-							<form.AppField
-								name="email"
-								validators={{
-									onChange: ({ value }) =>
-										validateEmailAddress(value, {
-											invalidMessage: localization.auth.invalidEmail,
-											requiredMessage: localization.auth.fieldRequired,
-										}),
-								}}
-							>
-								{(field) => {
-									const isInvalid = isAuthFormFieldInvalid(field.state.meta);
-									return (
-										<Field data-invalid={isInvalid}>
-											<FieldLabel htmlFor="email">{localization.auth.email}</FieldLabel>
-											{session ? (
-												<Input
-													id="email"
-													name={field.name}
-													type="email"
-													autoComplete="email"
-													value={field.state.value}
-													onBlur={field.handleBlur}
-													onChange={(event) => field.handleChange(event.target.value)}
-													placeholder={localization.auth.emailPlaceholder}
-													disabled={isPending}
-													required
-													aria-invalid={isInvalid}
-												/>
-											) : (
-												<Skeleton>
-													<Input className="invisible" />
-												</Skeleton>
-											)}
-											<field.AuthFormFieldError />
-										</Field>
-									);
-								}}
-							</form.AppField>
+						<CardHeader>
+							<CardTitle>
+								<h2>{localization.settings.changeEmail}</h2>
+							</CardTitle>
+						</CardHeader>
+						<CardContent>
+							<FieldGroup>
+								<form.AppField
+									name="email"
+									validators={{
+										onChange: ({ value }) =>
+											validateEmailAddress(value, {
+												invalidMessage: localization.auth.invalidEmail,
+												requiredMessage: localization.auth.fieldRequired,
+											}),
+									}}
+								>
+									{(field) => {
+										const isInvalid = isAuthFormFieldInvalid(field.state.meta);
+										return (
+											<Field data-invalid={isInvalid}>
+												<FieldLabel htmlFor="email">{localization.auth.email}</FieldLabel>
+												{session ? (
+													<Input
+														id="email"
+														name={field.name}
+														type="email"
+														autoComplete="email"
+														value={field.state.value}
+														onBlur={field.handleBlur}
+														onChange={(event) => field.handleChange(event.target.value)}
+														placeholder={localization.auth.emailPlaceholder}
+														disabled={isPending}
+														required
+														aria-invalid={isInvalid}
+													/>
+												) : (
+													<Skeleton>
+														<Input className="invisible" />
+													</Skeleton>
+												)}
+												<field.AuthFormFieldError />
+											</Field>
+										);
+									}}
+								</form.AppField>
+							</FieldGroup>
 						</CardContent>
 
 						<CardFooter>

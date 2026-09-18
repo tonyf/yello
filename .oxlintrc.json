@@ -113,7 +113,7 @@
 			}
 		},
 		{
-			"files": ["packages/web/src/routes/index.tsx", "packages/web/src/components/landing/**"],
+			"files": ["packages/web/src/routes/-landing-page.tsx", "packages/web/src/components/landing/**"],
 			"rules": {
 				"shadcn/no-restyle": "off",
 				"shadcn/no-raw-colors": "off",

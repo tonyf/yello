@@ -47,7 +47,9 @@ vi.mock("@/lib/queries", () => ({
 	useWithdrawConnectionRequest: () => ({ mutate: mocks.withdraw, isPending: false }),
 }));
 
-const { ConnectionRequestCard } = await import("./connection-requests");
+const { ConnectionRequestCard } = await import("@/components/connections/connection-request-card");
+
+await import("./connection-requests");
 
 const legacyRoute = mocks.routeOptions;
 

@@ -12,7 +12,7 @@ vi.mock("@/components/ui/theme-provider", () => ({
 	useTheme: () => ({ theme: "light", setTheme: vi.fn() }),
 }));
 
-const { LandingPage } = await import("@/routes/index");
+const { LandingPage } = await import("@/routes/-landing-page");
 
 describe("landing relationship copy", () => {
 	test("keeps the onboarding handoff available alongside Windows setup", async () => {

@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { DeviceAuthorizePage } from "@/routes/device/authorize";
+import { DeviceAuthorizePage } from "@/routes/device/-authorize-page";
 
 const mocks = vi.hoisted(() => {
 	const device = Object.assign(vi.fn(), { approve: vi.fn(), deny: vi.fn() });
@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => () => ({
+	getRouteApi: () => ({
 		useSearch: () => mocks.search,
 		useRouteContext: () => ({ session: mocks.session }),
 	}),

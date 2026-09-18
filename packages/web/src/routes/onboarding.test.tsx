@@ -16,7 +16,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 
 vi.mock("@/components/wordmark", () => ({ Wordmark: () => <span>Yello</span> }));
 
-import { ProfileOnboarding } from "./onboarding";
+import { ProfileOnboarding } from "./-onboarding-page";
 
 beforeEach(() => {
 	vi.clearAllMocks();

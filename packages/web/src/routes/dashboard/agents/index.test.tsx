@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { AgentsTable } from "@/components/agents/agents-table";
 import type { Agent } from "@/components/agents/types";
-import { AgentsPage } from "./index";
+import { AgentsPage } from "./-agents-page";
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: object) => ({

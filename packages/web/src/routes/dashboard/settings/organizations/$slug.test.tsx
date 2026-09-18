@@ -8,14 +8,14 @@ import {
 	OrgDangerZone,
 	OrgMembersCard,
 	OrgTeamsCard,
-} from "@/routes/dashboard/settings/organizations/$slug";
+} from "@/routes/dashboard/settings/organizations/-organization-settings-page";
 
 const { updateAgentMock } = vi.hoisted(() => ({
 	updateAgentMock: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => () => ({}),
+	getRouteApi: () => ({}),
 	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
 	useRouter: () => ({ navigate: vi.fn() }),
 }));

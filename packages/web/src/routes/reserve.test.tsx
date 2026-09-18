@@ -18,8 +18,8 @@ vi.mock("@tanstack/react-router", async (original) => ({
 vi.mock("@/components/auth/password-strength-meter", () => ({ PasswordStrengthMeter: () => null }));
 
 import { ReservationError } from "@/lib/auth/username-reservations";
-import { ReserveUsernamePage } from "./reserve";
-import { ReservedSignupPage } from "./reserve_.signup";
+import { ReserveUsernamePage } from "./-reserve-page";
+import { ReservedSignupPage } from "./-reserved-signup-page";
 
 beforeEach(() => {
 	vi.clearAllMocks();

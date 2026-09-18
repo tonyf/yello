@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { EditableAgent } from "@/components/agents/edit-agent-dialog";
-import { AgentDetailPage } from "./$agentId";
+import { AgentDetailPage } from "./-agent-detail-page";
 
 const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => () => ({ useParams: () => ({ agentId: "agent-1" }) }),
+	getRouteApi: () => ({ useParams: () => ({ agentId: "agent-1" }) }),
 	useNavigate: () => mocks.navigate,
 	Link: ({ children, to }: { children: React.ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));

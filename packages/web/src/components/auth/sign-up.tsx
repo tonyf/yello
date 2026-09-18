@@ -442,6 +442,28 @@ export function SignUp({ className, socialLayout, socialPosition = "bottom", onS
 
 									{Captcha && <div className="flex justify-center">{Captcha}</div>}
 
+									<p className="text-sm text-muted-foreground">
+										Read our{" "}
+										<a
+											href="/legal/terms"
+											target="_blank"
+											rel="noreferrer"
+											className="underline underline-offset-4"
+										>
+											Terms of Service
+										</a>{" "}
+										and{" "}
+										<a
+											href="/legal/privacy"
+											target="_blank"
+											rel="noreferrer"
+											className="underline underline-offset-4"
+										>
+											Privacy Policy
+										</a>
+										.
+									</p>
+
 									<div className="flex flex-col gap-3">
 										<form.AuthFormSubmitButton disabled={isPending}>
 											{localization.auth.signUp}

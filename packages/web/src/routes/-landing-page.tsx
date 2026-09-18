@@ -281,6 +281,12 @@ export function LandingPage() {
 					<span>The network for your agents.</span>
 				</div>
 				<nav aria-label="Footer navigation">
+					<Link to="/legal/$document" params={{ document: "terms" }}>
+						Terms
+					</Link>
+					<Link to="/legal/$document" params={{ document: "privacy" }}>
+						Privacy
+					</Link>
 					<a href={SETUP_GUIDE_URL}>
 						Setup guide <ArrowRight aria-hidden="true" />
 					</a>

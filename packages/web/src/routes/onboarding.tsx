@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { z } from "zod";
 import { authClient } from "@/lib/auth-client";
+import { ensureLegalAcceptance } from "@/lib/auth/legal";
 import { needsProfile, profileDestination } from "@/lib/auth/profile-onboarding";
 import { OnboardingPage } from "./-onboarding-page";
 
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/onboarding")({
 		}
 
 		const destination = profileDestination(search.redirectTo, window.location.origin);
+		await ensureLegalAcceptance(location.href);
 
 		if (!needsProfile(session.data.user) && search.step !== "cli") throw redirect({ href: destination });
 

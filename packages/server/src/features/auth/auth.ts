@@ -1,3 +1,4 @@
+import { closeBillingScope, prepareUserBillingClosure } from "@server/features/billing-closure";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -83,6 +84,9 @@ export const auth = betterAuth({
 			validateClient: (clientId) => clientId === "yello-cli",
 		}),
 		organization({
+			organizationHooks: {
+				beforeDeleteOrganization: async ({ organization }) => closeBillingScope(organization.id, "organization"),
+			},
 			teams: { enabled: true, defaultTeam: { enabled: false } },
 			sendInvitationEmail: async (data) => {
 				const inviterName = data.inviter.user.name || data.organization.name;
@@ -113,7 +117,10 @@ export const auth = betterAuth({
 			sendDeleteAccountVerification: async ({ user, url }) => {
 				await sendDeleteAccountVerificationEmail(user.email, url);
 			},
-			beforeDelete: captureDeletedUserAvatars,
+			beforeDelete: async (user) => {
+				await prepareUserBillingClosure(user.id);
+				await captureDeletedUserAvatars(user);
+			},
 			afterDelete: cleanupDeletedUserAvatars,
 		},
 	},

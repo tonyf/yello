@@ -38,7 +38,7 @@ vendor terms; they do not prove Yello executed a particular customer agreement.
   `features/avatars/storage.ts`, and `api/media.ts`.
 - `packages/server/src/features/auth/{auth,avatar,billing-plugin}.ts` and
   `packages/server/src/features/billing.ts`.
-- `packages/server/src/features/outbound-rules/provider.ts` and data-sharing enforcement.
+- `packages/server/src/features/communication-rules/provider.ts` and data-sharing enforcement.
 - `packages/web/src/lib/auth-client.ts`, installed `@better-auth/infra` client,
   and `packages/server/src/http/middleware.ts`.
 - Web, CLI and server Sentry instrumentation; Railway service/configuration reads.

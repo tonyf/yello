@@ -607,3 +607,61 @@ it("returns a recognizable error when a Live history cursor expires", async () =
 		clock.mockRestore();
 	}
 });
+
+describe("expanded Activity messages", () => {
+	function entryId(position = 0, direction = layout.directions[0]) {
+		return `${direction.streamId}:${direction.generation}:${String(position).padStart(20, "0")}`;
+	}
+
+	function path(id = entryId(), chat = chatId) {
+		return `/chats/${chat}/message?${new URLSearchParams({ entryId: id })}`;
+	}
+
+	it("reads exactly the selected message beyond the preview limit without changing redactions", async () => {
+		const content = "[REDACTED] " + "full message content ".repeat(60);
+		append(layout.directions[0], content);
+		append(layout.directions[0], "Newer message");
+		const response = await request(path());
+		expect(response.status).toBe(200);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toEqual({ content });
+		expect(storage.read).toHaveBeenCalledTimes(1);
+		expect(storage.read).toHaveBeenCalledWith(
+			layout.directions[0].streamId,
+			{ start: { from: { seqNum: 0 }, clamp: false }, stop: { limits: { count: 1 } } },
+			{ signal: expect.any(AbortSignal) },
+		);
+	});
+
+	it("requires a human owner and rejects another chat or generation before storage reads", async () => {
+		append();
+		expect((await request(path(), "anonymous")).status).toBe(401);
+		expect((await request(path(), "agent")).status).toBe(401);
+		expect((await request(path(), "human", outsider)).status).toBe(404);
+		expect((await request(path(entryId(), hiddenChat))).status).toBe(404);
+		expect(
+			(await request(path(entryId().replaceAll(layout.directions[0].generation, crypto.randomUUID())))).status,
+		).toBe(404);
+		expect(storage.read).not.toHaveBeenCalled();
+	});
+
+	it("rejects invalid positions, missing records, and control records", async () => {
+		append(layout.directions[0], "", minutesAgo(1), true);
+		expect((await request(path(entryId().replace(/0{20}$/, "invalid")))).status).toBe(400);
+		expect((await request(path(entryId().replace(/0{20}$/, "99999999999999999999")))).status).toBe(400);
+		expect((await request(path(entryId(1)))).status).toBe(404);
+		expect(storage.read).not.toHaveBeenCalled();
+		expect((await request(path())).status).toBe(404);
+	});
+
+	it("rechecks ownership after the full message read", async () => {
+		append();
+		const read = storage.read.getMockImplementation()!;
+		storage.read.mockImplementationOnce(async (...args) => {
+			await db.update(s.agentProfile).set({ userId: bob }).where(eq(s.agentProfile.id, a));
+
+			return read(...args);
+		});
+		expect((await request(path())).status).toBe(404);
+	});
+});

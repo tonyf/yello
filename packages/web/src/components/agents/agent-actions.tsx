@@ -12,17 +12,31 @@ import { authClient } from "@/lib/auth-client";
 import { DeleteAgentDialog } from "./delete-agent-dialog";
 import { EditAgentDialog, type EditableAgent } from "./edit-agent-dialog";
 
-export function AgentActions({ agent, onDeleted }: { agent: EditableAgent; onDeleted?: () => void }) {
+export function AgentActions({
+	agent,
+	onDeleted,
+	onRestoreFocus,
+}: {
+	agent: EditableAgent;
+	onDeleted?: () => void;
+	onRestoreFocus?: () => void;
+}) {
 	const { data: session } = authClient.useSession();
 	const [action, setAction] = useState<"edit" | "delete" | null>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
-	const restoreFocus = () => trigger.current?.focus();
+	const restoreFocus = onRestoreFocus ?? (() => trigger.current?.focus());
 
 	return (
 		<>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<Button ref={trigger} variant="ghost" size="icon-sm" aria-label={`Actions for ${agent.name}`}>
+					<Button
+						ref={trigger}
+						data-agent-actions={agent.agentId}
+						variant="ghost"
+						size="icon-sm"
+						aria-label={`Actions for ${agent.name}`}
+					>
 						<MoreHorizontalIcon />
 					</Button>
 				</DropdownMenuTrigger>
@@ -30,6 +44,10 @@ export function AgentActions({ agent, onDeleted }: { agent: EditableAgent; onDel
 					align="end"
 					onCloseAutoFocus={(event) => {
 						if (action) event.preventDefault();
+						else if (onRestoreFocus) {
+							event.preventDefault();
+							restoreFocus();
+						}
 					}}
 				>
 					<DropdownMenuGroup>

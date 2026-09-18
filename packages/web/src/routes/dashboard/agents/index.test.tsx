@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { AgentsTable } from "@/components/agents/agents-table";
 import type { Agent } from "@/components/agents/types";
@@ -65,15 +65,16 @@ const agents: Agent[] = [
 describe("agents table", () => {
 	test("renders raw owned profiles with handles, descriptions, kinds, and visibility", () => {
 		render(<AgentsTable agents={agents} ownerHandle="tony" />);
-		expect(screen.getByText("Scout").closest("tr")).toHaveTextContent("tony/scout");
-		expect(screen.getByText("Ops Bot")).toBeInTheDocument();
-		expect(screen.getByText("Personal scout")).toBeInTheDocument();
-		expect(screen.getByText("persistent")).toBeInTheDocument();
-		expect(screen.getByText("ephemeral")).toBeInTheDocument();
-		expect(screen.getByText("Contacts")).toBeInTheDocument();
-		expect(screen.getByText("Private")).toBeInTheDocument();
-		expect(screen.getByText("Never")).toBeInTheDocument();
-		expect(screen.getByText("persistent").closest("tr")?.querySelector("time")).toHaveAttribute(
+		const table = within(screen.getByRole("table"));
+		expect(table.getByText("Scout").closest("tr")).toHaveTextContent("tony/scout");
+		expect(table.getByText("Ops Bot")).toBeInTheDocument();
+		expect(table.getByText("Personal scout")).toBeInTheDocument();
+		expect(table.getByText("persistent")).toBeInTheDocument();
+		expect(table.getByText("ephemeral")).toBeInTheDocument();
+		expect(table.getByText("Contacts")).toBeInTheDocument();
+		expect(table.getByText("Private")).toBeInTheDocument();
+		expect(table.getByText("Never")).toBeInTheDocument();
+		expect(table.getByText("persistent").closest("tr")?.querySelector("time")).toHaveAttribute(
 			"datetime",
 			"2026-09-01T18:45:00.000Z",
 		);
@@ -98,12 +99,12 @@ test("filters inventory by lifecycle and full handle, then recovers from no resu
 	render(<AgentsPage />);
 	fireEvent.click(screen.getByRole("button", { name: /Ephemeral/ }));
 	expect(screen.queryByText("Scout")).not.toBeInTheDocument();
-	expect(screen.getByText("Ops Bot")).toBeInTheDocument();
+	expect(within(screen.getByRole("table")).getByText("Ops Bot")).toBeInTheDocument();
 	fireEvent.change(screen.getByRole("textbox", { name: "Search agents" }), { target: { value: "tony/scout" } });
 	expect(screen.getByRole("heading", { name: "No matching agents" })).toBeInTheDocument();
 	fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
 	fireEvent.change(screen.getByRole("textbox", { name: "Search agents" }), { target: { value: "TONY/SCOUT" } });
-	expect(screen.getByText("Scout")).toBeInTheDocument();
+	expect(within(screen.getByRole("table")).getByText("Scout")).toBeInTheDocument();
 	expect(screen.queryByText("Ops Bot")).not.toBeInTheDocument();
 	inventory.value = { data: [], isPending: false };
 });

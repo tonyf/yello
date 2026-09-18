@@ -1,17 +1,38 @@
 import { viewerActivity } from "@server/features/activity";
+import { chatActivityMessage } from "@server/features/activity/chat-message";
 import { chatPreviews, prepareChatSubscription, pipeChatSubscription } from "@server/features/activity/chat-previews";
 import { requireHuman, type AuthenticatedAuthType } from "@server/features/auth";
 import { asDirectionalError } from "@server/features/chat/directional-store";
 import { abortable } from "@server/infra/abort";
 import { rateLimit } from "@server/infra/rate-limit";
 import { ActivityChatBatch, ActivityChatSnapshot, ActivityChatSubscription } from "@server/schemas/activity";
-import { ActivityQuery, ActivityResponse } from "@server/schemas/activity";
+import { ActivityMessageQuery, ActivityQuery, ActivityResponse } from "@server/schemas/activity";
+import { ChatIdParam } from "@server/schemas/chats";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import { streamSSE } from "hono/streaming";
 
 export const activity = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireHuman)
+	.get(
+		"/chats/:chatId/message",
+		rateLimit({ name: "viewer-activity-message", limit: 120, windowSeconds: 60 }),
+		describeRoute({ description: "Read the full message behind an authorized Activity card." }),
+		validator("param", ChatIdParam),
+		validator("query", ActivityMessageQuery),
+		async (c) => {
+			const result = await chatActivityMessage(
+				c.get("user").id,
+				c.req.valid("param").chatId,
+				c.req.valid("query").entryId,
+				c.req.raw.signal,
+			);
+
+			c.header("Cache-Control", "no-store");
+
+			return c.json(result);
+		},
+	)
 	.get(
 		"/",
 		rateLimit({ name: "viewer-activity", limit: 60, windowSeconds: 60 }),

@@ -5,6 +5,8 @@ export const ActivityQuery = z.object({
 	limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
+export const ActivityMessageQuery = z.object({ entryId: z.string().min(1).max(1024) });
+
 export const Participant = z.object({
 	id: z.string().nullable(),
 	name: z.string(),

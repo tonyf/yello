@@ -81,6 +81,15 @@ export function resolvePortlessUrl(rawUrl: string) {
 	url.hostname = "127.0.0.1";
 	url.port = String(route.port);
 
+	// The Portless proxy terminates TLS; backends serve plain HTTP/WS on
+	// loopback. Downgrade so direct loopback clients (Bun S3, fetch) don't
+	// attempt a TLS handshake against a plaintext server.
+	if (url.protocol === "https:") {
+		url.protocol = "http:";
+	} else if (url.protocol === "wss:") {
+		url.protocol = "ws:";
+	}
+
 	return url.toString();
 }
 

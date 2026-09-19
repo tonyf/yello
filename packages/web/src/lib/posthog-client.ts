@@ -1,7 +1,5 @@
 import { PostHog } from "posthog-js";
 
-export { PostHogProvider } from "@posthog/react";
-
 export function createPostHog(token: string, host: string, userId: string, isSignedIn: () => boolean) {
 	const client = new PostHog();
 	client.init(token, {

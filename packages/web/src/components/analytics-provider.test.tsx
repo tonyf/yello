@@ -10,11 +10,9 @@ vi.stubGlobal("fetch", authFetch);
 
 const { authClient } = await import("@/lib/auth-client");
 
-const { AnalyticsProvider } = await import("./analytics-provider");
+const { AnalyticsProvider, usePostHog } = await import("./analytics-provider");
 
 const { PostHog } = await import("posthog-js");
-
-const { usePostHog } = await import("@posthog/react");
 
 const sessionStore = authClient.$store.atoms.session;
 
@@ -51,7 +49,7 @@ function CaptureButton() {
 	const posthog = usePostHog();
 
 	return (
-		<button type="button" onClick={() => posthog.capture("custom_button_clicked")}>
+		<button type="button" onClick={() => posthog?.capture("custom_button_clicked")}>
 			Capture
 		</button>
 	);
@@ -122,6 +120,25 @@ describe("authenticated PostHog lifecycle", () => {
 		expect(init).not.toHaveBeenCalled();
 	});
 
+	it("waits for revalidation before initializing from retained user data", async () => {
+		const response = Promise.withResolvers<Response>();
+		authFetch.mockImplementation(() => response.promise);
+		setSession(sessionFor("alice"));
+		sessionStore.set({ ...sessionStore.get(), isRefetching: true });
+		render(
+			<AnalyticsProvider>
+				<p>Dashboard</p>
+			</AnalyticsProvider>,
+		);
+		act(() => {
+			void sessionStore.get().refetch();
+		});
+		await act(() => vi.dynamicImportSettled());
+		expect(init).not.toHaveBeenCalled();
+		await act(() => response.resolve(Response.json(sessionFor("alice"))));
+		expect((await initializedClient()).get_distinct_id()).toBe("alice");
+	});
+
 	it("uses the signed-in user ID from the first event and keeps ordinary session refreshes on the same client", async () => {
 		setSession(sessionFor("alice"));
 		render(
@@ -174,7 +191,7 @@ describe("authenticated PostHog lifecycle", () => {
 		expect(capture).toHaveBeenCalledWith("custom_button_clicked");
 	});
 
-	it("clears the auth session on successful logout before a caller can navigate", async () => {
+	it("pauses events during revalidation without replacing the signed-in client", async () => {
 		setSession(sessionFor("alice"));
 		render(
 			<AnalyticsProvider>
@@ -182,12 +199,87 @@ describe("authenticated PostHog lifecycle", () => {
 			</AnalyticsProvider>,
 		);
 		const client = await initializedClient();
-		authFetch.mockImplementation(async () => Response.json({ success: true }));
+
+		await act(() => sessionStore.set({ ...sessionStore.get(), isRefetching: true }));
+		expect(client.capture("unconfirmed_session")).toBeUndefined();
+		await act(() => sessionStore.set({ ...sessionStore.get(), isRefetching: false }));
+		expect(client.capture("confirmed_session")?.properties.distinct_id).toBe("alice");
+		expect(init).toHaveBeenCalledTimes(1);
+		expect(shutdown).not.toHaveBeenCalled();
+	});
+
+	it("preserves the current page while analytics loads and when the session ends", async () => {
+		setSession(sessionFor("alice"));
+		render(
+			<AnalyticsProvider>
+				<input aria-label="Draft" />
+			</AnalyticsProvider>,
+		);
+		const input = screen.getByRole("textbox");
+
+		await initializedClient();
+		expect(screen.getByRole("textbox")).toBe(input);
+		await act(() => setSession(null));
+		expect(screen.getByRole("textbox")).toBe(input);
+	});
+
+	it.each([
+		["sign-out", (onSuccess: () => void) => authClient.signOut({ fetchOptions: { onSuccess } })],
+		["revoke all sessions", (onSuccess: () => void) => authClient.revokeSessions({ fetchOptions: { onSuccess } })],
+		[
+			"revoke the current session",
+			(onSuccess: () => void) => authClient.revokeSession({ token: "token-alice", fetchOptions: { onSuccess } }),
+		],
+		[
+			"delete the account",
+			(onSuccess: () => void) => authClient.deleteUser({ token: "verified", fetchOptions: { onSuccess } }),
+		],
+	])("clears the auth session after %s before a caller can navigate", async (_action, mutate) => {
+		setSession(sessionFor("alice"));
+		render(
+			<AnalyticsProvider>
+				<p>Dashboard</p>
+			</AnalyticsProvider>,
+		);
+		const client = await initializedClient();
+		authFetch.mockImplementation(async (url) =>
+			String(url).endsWith("/get-session")
+				? Response.json(null)
+				: Response.json({ success: true, status: true, message: "User deleted" }),
+		);
 		await act(async () => {
-			await authClient.signOut();
-			expect(sessionStore.get().data).toBeNull();
-			expect(client.is_capturing()).toBe(false);
+			await mutate(() => {
+				expect(sessionStore.get().data).toBeNull();
+				expect(client.is_capturing()).toBe(false);
+				expect(client.capture("$pageview")).toBeUndefined();
+			});
 		});
+	});
+
+	it.each([
+		["revoke other sessions", () => authClient.revokeOtherSessions()],
+		["revoke another device", () => authClient.revokeSession({ token: "another-token" })],
+		["request an account deletion email", () => authClient.deleteUser({})],
+	])("keeps the current session after %s", async (_action, mutate) => {
+		setSession(sessionFor("alice"));
+		render(
+			<AnalyticsProvider>
+				<p>Dashboard</p>
+			</AnalyticsProvider>,
+		);
+		const client = await initializedClient();
+
+		authFetch.mockImplementation(async (url) =>
+			String(url).endsWith("/get-session")
+				? Response.json(sessionStore.get().data)
+				: Response.json({ success: true, status: true, message: "Verification email sent" }),
+		);
+		await act(async () => {
+			await mutate();
+			expect(sessionStore.get().data?.user.id).toBe("alice");
+			expect(client.capture("still_signed_in")?.properties.distinct_id).toBe("alice");
+		});
+		expect(shutdown).not.toHaveBeenCalled();
 	});
 
 	it("creates a fresh identity when another account signs in", async () => {
@@ -206,7 +298,31 @@ describe("authenticated PostHog lifecycle", () => {
 		expect(alice.capture("late_alice_event")).toBeUndefined();
 	});
 
-	it("keeps the signed-in client when logout fails", async () => {
+	it("handles sign-out and sign-in even when React batches them into one render", async () => {
+		setSession(sessionFor("alice"));
+		render(
+			<AnalyticsProvider>
+				<p>Dashboard</p>
+			</AnalyticsProvider>,
+		);
+		const previous = await initializedClient();
+
+		await act(() => {
+			setSession(null);
+			setSession(sessionFor("alice"));
+		});
+		await waitFor(() => expect(init).toHaveBeenCalledTimes(2));
+		const current = await initializedClient();
+
+		expect(current).not.toBe(previous);
+		expect(previous.is_capturing()).toBe(false);
+		expect(current.capture("signed_in_again")?.properties.distinct_id).toBe("alice");
+	});
+
+	it.each([
+		["sign-out", () => authClient.signOut()],
+		["revoke-sessions", () => authClient.revokeSessions()],
+	])("keeps the signed-in client when %s fails", async (endpoint, mutate) => {
 		setSession(sessionFor("alice"));
 		render(
 			<AnalyticsProvider>
@@ -216,12 +332,12 @@ describe("authenticated PostHog lifecycle", () => {
 		const client = await initializedClient();
 
 		authFetch.mockImplementation(async (url) =>
-			String(url).endsWith("/sign-out")
+			String(url).endsWith(`/${endpoint}`)
 				? Response.json({ message: "Unavailable" }, { status: 503 })
 				: Response.json(sessionStore.get().data),
 		);
 		await act(async () => {
-			const result = await authClient.signOut();
+			const result = await mutate();
 			expect(result.error).toBeTruthy();
 		});
 		expect(client.capture("still_signed_in")?.properties.distinct_id).toBe("alice");

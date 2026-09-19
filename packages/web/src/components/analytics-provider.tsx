@@ -1,10 +1,16 @@
-import type { PostHogProvider } from "@posthog/react";
 import { captureException } from "@sentry/react";
 import type { PostHog } from "posthog-js";
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
 
-type Analytics = { client: PostHog; Provider: typeof PostHogProvider; userId: string };
+type Analytics = { client: PostHog; userId: string };
+
+const AnalyticsContext = createContext<PostHog | undefined>(undefined);
+
+/** Absent until a signed-in user's SDK is ready; callers use optional capture. */
+export function usePostHog() {
+	return useContext(AnalyticsContext);
+}
 
 function currentUserId() {
 	const { data, error, isPending } = authClient.$store.atoms.session.get();
@@ -12,6 +18,88 @@ function currentUserId() {
 	if (error || isPending || !data || !(new Date(data.session.expiresAt).getTime() > Date.now())) return undefined;
 
 	return data.user.id;
+}
+
+function observeAnalytics(token: string, host: string, onChange: (analytics: Analytics | undefined) => void) {
+	let trackedUserId: string | undefined;
+	let generation = 0;
+	let stopClient: (() => void) | undefined;
+	let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const stop = () => {
+		generation++;
+		clearTimeout(expiryTimer);
+		stopClient?.();
+		stopClient = undefined;
+		trackedUserId = undefined;
+		onChange(undefined);
+	};
+
+	const start = (userId: string) => {
+		trackedUserId = userId;
+		const startedGeneration = generation;
+
+		void import("@/lib/posthog-client")
+			.then(({ createPostHog, stopPostHog }) => {
+				// Ignore imports belonging to a session that ended or Strict Mode cleanup.
+				if (startedGeneration !== generation) return;
+
+				if (currentUserId() !== userId || authClient.$store.atoms.session.get().isRefetching) {
+					trackedUserId = undefined;
+
+					return;
+				}
+
+				const client = createPostHog(
+					token,
+					host,
+					userId,
+					() =>
+						startedGeneration === generation &&
+						!authClient.$store.atoms.session.get().isRefetching &&
+						currentUserId() === userId,
+				);
+
+				stopClient = () => stopPostHog(client);
+				onChange({ client, userId });
+			})
+			.catch((error) => {
+				if (startedGeneration === generation) trackedUserId = undefined;
+				captureException(error);
+			});
+	};
+
+	const update = () => {
+		const userId = currentUserId();
+		const { data, isRefetching } = authClient.$store.atoms.session.get();
+
+		if (!userId) {
+			stop();
+
+			return;
+		}
+
+		if (userId !== trackedUserId) {
+			stop();
+
+			// Retained user data must not initialize analytics before revalidation.
+			if (isRefetching) return;
+
+			start(userId);
+		}
+
+		clearTimeout(expiryTimer);
+
+		if (data) expiryTimer = setTimeout(stop, new Date(data.session.expiresAt).getTime() - Date.now());
+	};
+
+	// Observe synchronously, including transitions React may batch into one render.
+	const unsubscribe = authClient.$store.atoms.session.subscribe(update);
+
+	return () => {
+		unsubscribe();
+		stop();
+	};
 }
 
 /** PostHog is loaded and initialized only after Better Auth confirms a live session. */
@@ -23,62 +111,13 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 	const host = import.meta.env.VITE_POSTHOG_HOST;
 
 	useEffect(() => {
-		if (!userId || !token || !host) return;
+		if (!token || !host) return;
 
-		let disposed = false;
-		let client: PostHog | undefined;
-		let stopClient: (() => void) | undefined;
-		let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+		return observeAnalytics(token, host, setAnalytics);
+	}, [token, host]);
 
-		const stop = () => {
-			if (disposed) return;
+	const client = analytics?.userId === userId && token && host ? analytics?.client : undefined;
 
-			disposed = true;
-			clearTimeout(expiryTimer);
-
-			stopClient?.();
-			setAnalytics((current) => (current?.client === client ? undefined : current));
-		};
-
-		const checkSession = () => {
-			clearTimeout(expiryTimer);
-
-			if (currentUserId() !== userId) {
-				stop();
-
-				return;
-			}
-
-			const session = authClient.$store.atoms.session.get().data?.session;
-
-			if (session) expiryTimer = setTimeout(stop, new Date(session.expiresAt).getTime() - Date.now());
-		};
-
-		// This synchronous listener closes the gap before React commits a sign-out.
-		const unsubscribe = authClient.$store.atoms.session.listen(checkSession);
-		checkSession();
-
-		void import("@/lib/posthog-client")
-			.then(({ createPostHog, stopPostHog, PostHogProvider: Provider }) => {
-				// Sign-out or Strict Mode cleanup may happen while the chunk is loading.
-				if (disposed || currentUserId() !== userId) return;
-
-				const signedInClient = createPostHog(token, host, userId, () => !disposed && currentUserId() === userId);
-				client = signedInClient;
-				stopClient = () => stopPostHog(signedInClient);
-				setAnalytics({ client, Provider, userId });
-			})
-			.catch(captureException);
-
-		return () => {
-			unsubscribe();
-			stop();
-		};
-	}, [userId, token, host]);
-
-	if (!analytics || analytics.userId !== userId || !token || !host) return children;
-
-	const { Provider, client } = analytics;
-
-	return <Provider client={client}>{children}</Provider>;
+	// Keep this context in place even when empty so analytics never remounts pages.
+	return <AnalyticsContext value={client}>{children}</AnalyticsContext>;
 }

@@ -32,10 +32,13 @@ pageviews and interactions with the `2026-05-30` defaults. Identity is held in
 memory; signing out, losing the session, expiry, or switching accounts stops
 capture and clears that identity. Anonymous visitors never initialize PostHog.
 
-Signed-in components can capture custom events with `usePostHog` from
-`@posthog/react`. Keep SDK initialization in the provider so public routes cannot
-start anonymous tracking. The server CSP allows PostHog Cloud; a self-hosted
-ingestion host would also need to be allowed there.
+Components can capture custom events with `usePostHog` from
+`@/components/analytics-provider`: call `posthog?.capture("event_name", properties)`.
+The hook returns no client before authenticated initialization or after sign-out.
+This small React context stays mounted while the SDK loads or stops, preserving
+page state. Keep SDK initialization in the provider so public routes cannot start
+anonymous tracking. The server CSP allows PostHog Cloud; a self-hosted ingestion
+host would also need to be allowed there.
 
 ## `cn` build tables
 

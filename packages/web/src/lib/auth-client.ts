@@ -18,15 +18,33 @@ export const authClient = createAuthClient({
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
 	fetchOptions: {
-		onSuccess: ({ request }) => {
-			if (new URL(request.url, window.location.origin).pathname.endsWith("/sign-out")) clearSignedOutSession();
+		onResponse: async ({ request, response }) => {
+			if (!response.ok) return;
+
+			const path = new URL(request.url, window.location.origin).pathname;
+			let sessionEnded = path.endsWith("/sign-out") || path.endsWith("/revoke-sessions");
+
+			if (path.endsWith("/revoke-session")) {
+				// SAFETY: A successful revoke-session response requires a string token;
+				// Better Fetch serialized that validated request body as JSON.
+				const { token } = JSON.parse(request.body) as { token: string };
+				sessionEnded = token === authClient.$store.atoms.session.get().data?.session.token;
+			}
+
+			if (path.endsWith("/delete-user")) {
+				// Requesting the verification email does not delete the account yet.
+				const result: { message?: string } = await response.clone().json();
+				sessionEnded = result.message === "User deleted";
+			}
+
+			if (sessionEnded) clearSignedOutSession();
 		},
 	},
 });
 
 function clearSignedOutSession(): void {
-	// Better Auth refetches asynchronously after logout. Clear the known-invalid
-	// session immediately so analytics stops before the caller navigates away.
+	// Better Auth refetches asynchronously after session mutations. Clear a
+	// known-invalid session before success callbacks can navigate or capture events.
 	const session = authClient.$store.atoms.session;
 	session.set({ ...session.get(), data: null, error: null, isPending: false });
 }

@@ -282,6 +282,14 @@ verification remain the delivery checks for this follow-up. The change is
 limited to web code, regression tests, and this task record; it does not change
 CLI release inputs.
 
+PR #217 review found another consumer of the live-only ID list in the delete
+confirmation dialog. Its eligibility check now uses retained participant
+ownership, consistent with the list and thread buttons and the server. A route
+regression reproduced the incorrect shared-chat refusal, then verified the
+confirmation, cancellation, and deletion flow for an expired owned participant.
+Shared chats remain unavailable for deletion, and presence remains limited to
+live agents. The 33 affected route, participant, list, and sharing tests passed.
+
 ## Quota rejection and history, September 17, 2026
 
 [Review comment 4042022527](https://github.com/tonyf/yello/pull/205#discussion_r4042022527)

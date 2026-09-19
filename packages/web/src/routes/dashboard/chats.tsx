@@ -142,8 +142,8 @@ function ChatsPage() {
 			<DeleteChatDialog
 				canDelete={
 					chatToDelete !== null &&
-					directory.ownedIds.includes(chatToDelete.agentAId) &&
-					directory.ownedIds.includes(chatToDelete.agentBId)
+					directory.byId.get(chatToDelete.agentAId)?.owned === true &&
+					directory.byId.get(chatToDelete.agentBId)?.owned === true
 				}
 				chat={chatToDelete}
 				onClose={() => setChatToDelete(null)}

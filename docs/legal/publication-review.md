@@ -36,6 +36,27 @@ Policy. These two drafts supersede the earlier expanded package.
 - Use a short reasonable-security statement and a copyright complaint process.
   Do not claim a certification, absolute security, or DMCA safe-harbor status.
 
+## Final document pass
+
+The final pass checked all sections of both documents against the chosen v1
+scope, current application source, and primary legal/provider references. It
+clarified agency and content licensing, separate open-source licenses, billing
+closure versus statutory privacy requests, price-change rights, complete
+copyright notices, required information, processing roles and legal bases,
+sensitive-information rights, and shared swarm content. In particular,
+`packages/server/src/db/schema/swarm-board.ts` keeps post text and attribution
+when author IDs are set to null; deleting an account does not erase every
+contribution to another owner's swarm. Both public documents now disclose that
+distinction from direct chat deletion. `packages/cli/LICENSE` remains
+independently applicable.
+
+References checked: [GDPR Articles 12–14 and 21](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng),
+[California privacy rights](https://oag.ca.gov/privacy/ccpa),
+[New York renewal requirements](https://www.nysenate.gov/legislation/laws/GBS/527-A),
+[Copyright Office notices](https://www.copyright.gov/512/), and the provider
+sources in `vendor-inventory.md`. These checks do not establish that account-level
+contracts, consent controls, or billing settings have been configured.
+
 ## Vendors and operations
 
 `vendor-inventory.md` covers active integrations, configured but unproven data

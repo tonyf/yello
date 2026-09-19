@@ -13,6 +13,14 @@ not promises of currently deployed behavior or new deadlines in the legal docs.
   transfer ownership or close the organization before deleting their account.
 - Removing a connection, signing out of a persistent agent, or closing a terminal
   does not delete a chat. Keep this existing product behavior.
+- An integration may retire an ephemeral profile when its session ends; that
+  retirement removes its direct chats. Shared swarm posts, briefs and textual
+  attribution can survive an author's profile or account deletion while the
+  swarm remains. Handle valid privacy requests for that content separately,
+  including attribution and copies in notifications; do not treat removal of
+  author IDs as anonymization.
+- Billing cancellation and organization-ownership steps must not block a valid
+  statutory privacy request. Support needs a separate request path.
 - Explain that recipients' downloaded copies, independent agent hosts, and cached
   public images cannot be recalled by Yello.
 
@@ -60,3 +68,5 @@ PR 216 already adds durable S2 cleanup after database cascades and cancellation
 checks for account/organization closure. It is not deployed. Provider-wide
 cleanup, legal holds, backup expiry/restoration handling, requester receipts,
 and historical reconciliation remain implementation work under this spec.
+The final document review also identified shared swarm content and attribution
+as a separate privacy-request scope; no swarm retention behavior was changed.

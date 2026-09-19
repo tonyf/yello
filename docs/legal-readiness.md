@@ -15,6 +15,16 @@ now assigns responsibility for authorized agents' autonomous and unexpected
 actions and disclaims responsibility for independent agent conduct and
 interactions, preserving Yello's own obligations and nonwaivable liability.
 
+The final full pass reviewed both documents against those decisions, relevant
+source behavior, and current primary legal and provider references. It clarified
+shared swarm content and attribution that survive author deletion, separate
+software licenses, the content license for agent submissions, complete copyright
+notices, price changes, and privacy requests independent of billing closure.
+The Privacy Policy now distinguishes required information, controller/processor
+roles, purpose-specific legal bases, sensitive-information rights, and provider
+telemetry uses without assuming all telemetry is de-identified. No new product
+or provider behavior was implemented in this final document pass.
+
 The current two-document package and `docs/legal/publication-review.md` supersede
 the earlier four-document package. The original and earlier Word files remain
 untouched. Scope includes document revisions, supporting product corrections,
@@ -94,6 +104,12 @@ The subsequent agent-responsibility edit changes only legal text and review
 notes. All 10 legal API and signup-acceptance tests passed with the revised
 document digest. The updated four-page Terms review copy was rendered, visually
 checked, and matched against the canonical text; the Privacy copy is unchanged.
+
+The full final pass again passed all 10 legal API/signup-acceptance tests with
+both documents' revised digest. Both Word copies match their canonical text and
+are four pages each. Hosted CI also completed successfully for the preceding
+agent-responsibility commit `8f9f540a` (run 35411441895); the final pass's hosted
+result is recorded in PR 216.
 
 Keep `YELLO_LEGAL_VERSION` unset while reviewing. Setting it to the matching
 version activates acceptance and enforcement. Use a new version/date if the

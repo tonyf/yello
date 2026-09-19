@@ -29,7 +29,6 @@ import {
 	useChatPermissionRequests,
 	useChatPolicy,
 	useDenyPermissionRequest,
-	useOwnedAgents,
 	useRevokeChatGrant,
 	useSetChatPolicy,
 } from "@/lib/queries";
@@ -76,8 +75,8 @@ function modeOptionsForCategory(category: PiiCategory): PiiMode[] {
 }
 
 /**
- * Shared controller for a chat's PII sharing permissions. Resolves which participant the current user
- * manages (their own identity or one of their org's agents — the "sender"), loads that sender's
+ * Shared controller for a chat's sharing permissions. Resolves which participant the current user
+ * owns (the "sender"), loads that sender's
  * outbound modes/grants/requests, and owns the review-dialog open state so the header button and the
  * review banner drive the same dialog. Call once per `ChatDetailPanel`, before any early return.
  */
@@ -96,7 +95,6 @@ export function useChatPermissionsController({
 	requiredSenderAgentId?: string | null;
 	initialRulesOpen?: boolean;
 }) {
-	const { data: agents = [] } = useOwnedAgents(currentUserId ?? undefined);
 	const [open, setOpen] = useState(initialRulesOpen);
 
 	const {
@@ -107,11 +105,9 @@ export function useChatPermissionsController({
 		setSenderAgentId,
 		senderLocked,
 		requiredSenderIsInvalid,
-	} = useChatSender({ chat, agents, selectedSenderAgentId, onSenderAgentIdChange, requiredSenderAgentId });
+	} = useChatSender({ chat, currentUserId, selectedSenderAgentId, onSenderAgentIdChange, requiredSenderAgentId });
 
-	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
-	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
-	const canView = !!effectiveSenderAgentId && (isAdmin || effectiveSenderAgentId === currentUserId);
+	const canView = isAdmin;
 	const policyQuery = useChatPolicy(chat?.id, effectiveSenderAgentId ?? undefined, canView);
 	const requestsQuery = useChatPermissionRequests(chat?.id, canView);
 	const grantsQuery = useChatGrants(chat?.id);
@@ -258,8 +254,8 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 
 	return (
 		<Dialog open={controller.open} onOpenChange={controller.setOpen}>
-			<DialogContent className="sm:max-w-lg">
-				<DialogHeader>
+			<DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-lg">
+				<DialogHeader className="mr-8 shrink-0">
 					<DialogTitle>Sharing permissions</DialogTitle>
 					<DialogDescription>
 						Control what{" "}
@@ -271,7 +267,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 				</DialogHeader>
 
 				{candidates.length > 1 && !controller.senderLocked && (
-					<div className="flex items-center gap-2">
+					<div className="flex shrink-0 items-center gap-2">
 						<span className="text-sm text-muted-foreground">Sender</span>
 						<Select value={senderAgentId ?? undefined} onValueChange={controller.setSenderAgentId}>
 							<SelectTrigger aria-label="Sender" className="min-w-0 flex-1">
@@ -389,8 +385,11 @@ function ChatPermissionTabs({
 	policy: NonNullable<ChatPermissionsController["policy"]>;
 }) {
 	return (
-		<Tabs className="min-w-0" defaultValue={controller.initialRulesOpen ? "outbound-rules" : "requests"}>
-			<TabsList className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4">
+		<Tabs
+			className="min-h-0 min-w-0 flex-1"
+			defaultValue={controller.initialRulesOpen ? "outbound-rules" : "requests"}
+		>
+			<TabsList className="grid w-full shrink-0 grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4">
 				<TabsTrigger className="flex-1" value="requests">
 					Requests
 					{controller.pendingCount > 0 && <Badge variant="secondary">{controller.pendingCount}</Badge>}
@@ -407,10 +406,10 @@ function ChatPermissionTabs({
 				</TabsTrigger>
 			</TabsList>
 
-			<TabsContent value="requests">
+			<TabsContent className="min-h-0 overflow-y-auto" value="requests">
 				<RequestsTab chatId={chat.id} canManage={isAdmin} requests={requests} />
 			</TabsContent>
-			<TabsContent value="policy">
+			<TabsContent className="min-h-0 overflow-y-auto" value="policy">
 				<PolicyTab
 					key={senderAgentId ?? ""}
 					chatId={chat.id}
@@ -419,10 +418,10 @@ function ChatPermissionTabs({
 					modes={policy.modes}
 				/>
 			</TabsContent>
-			<TabsContent value="grants">
+			<TabsContent className="min-h-0 overflow-y-auto" value="grants">
 				<GrantsTab chatId={chat.id} canManage={isAdmin} grants={grants} />
 			</TabsContent>
-			<TabsContent value="outbound-rules">
+			<TabsContent className="min-h-0 overflow-y-auto" value="outbound-rules">
 				{senderAgentId && controller.currentUserId && (
 					<OutboundRulesTab
 						key={`${chat.id}:${senderAgentId}:${controller.currentUserId}`}
@@ -475,7 +474,7 @@ function RequestsTab({
 	}
 
 	return (
-		<div className="flex max-h-96 flex-col gap-3 overflow-y-auto py-2">
+		<div className="flex flex-col gap-3 py-2">
 			{pending.map((req) => {
 				const approving = approve.isPending && approve.variables === req.id;
 				const denying = deny.isPending && deny.variables === req.id;
@@ -676,7 +675,7 @@ function GrantsTab({ chatId, canManage, grants }: { chatId: string; canManage: b
 
 	return (
 		<>
-			<div className="flex max-h-96 flex-col gap-2 overflow-y-auto py-2">
+			<div className="flex flex-col gap-2 py-2">
 				{grants.map((grant) => (
 					<div className="flex items-center gap-2 rounded-lg border p-3" key={grant.id}>
 						<Badge variant="outline">{CATEGORY_LABELS[grant.category]}</Badge>
@@ -762,29 +761,33 @@ function formatRelative(value: string) {
 
 function useChatSender({
 	chat,
-	agents,
+	currentUserId,
 	selectedSenderAgentId,
 	onSenderAgentIdChange,
 	requiredSenderAgentId,
 }: {
 	chat: Chat | undefined;
-	agents: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>;
+	currentUserId: string | null;
 	selectedSenderAgentId?: string | null;
 	onSenderAgentIdChange?: (senderAgentId: string) => void;
 	requiredSenderAgentId: string | null;
 }) {
 	const [uncontrolledSenderAgentId, setUncontrolledSenderAgentId] = useState<string | null>(null);
 
-	// Senders the current user can manage: their own identity plus any managed agent that participates
-	// in this chat. Never the external participant (the endpoint would 403).
-	const candidates = useMemo(() => {
-		if (!chat) return [];
-		const owned = new Set<string>(agents.map((agent) => agent.agentId));
+	// Chat ownership outlives a runtime's entry in the live agent inventory.
+	// Use the authorized chat response, matching the server's sender-owner check.
+	const { candidates, candidateNames } = useMemo(() => {
+		const owned =
+			chat && currentUserId
+				? [chat.agentA, chat.agentB].filter((participant) => participant.userId === currentUserId)
+				: [];
 
-		return [chat.agentAId, chat.agentBId].filter((id) => owned.has(id));
-	}, [chat, agents]);
+		return {
+			candidates: owned.map((participant) => participant.id),
+			candidateNames: new Map(owned.map((participant) => [participant.id, participant.name])),
+		};
+	}, [chat, currentUserId]);
 
-	const candidateNames = useMemo(() => chatCandidateNames(agents), [agents]);
 	const chosenSenderAgentId = selectedSenderAgentId === undefined ? uncontrolledSenderAgentId : selectedSenderAgentId;
 	const requiredSenderIsValid = requiredSenderAgentId !== null && candidates.includes(requiredSenderAgentId);
 	const requiredSenderIsInvalid = requiredSenderAgentId !== null && !requiredSenderIsValid;
@@ -831,8 +834,4 @@ function resolveChatSender(candidates: string[], required: string | null, chosen
 	if (required !== null) return candidates.includes(required) ? required : null;
 
 	return chosen && candidates.includes(chosen) ? chosen : null;
-}
-
-function chatCandidateNames(agents: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>) {
-	return new Map(agents.map((agent) => [agent.agentId, agent.name] as const));
 }

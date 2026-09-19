@@ -60,9 +60,8 @@ contracts, consent controls, or billing settings have been configured.
 ## Vendors and operations
 
 `vendor-inventory.md` covers active integrations, configured but unproven data
-flows, inactive code, and distribution services. It corrects the earlier missing
-Cloudflare and Better Auth entries. In particular, profile-image links are public,
-TypeSafe receives evaluated content, and analytics/error payload exclusions are
+flows, inactive code, and distribution services. In particular, profile-image
+links are public, TypeSafe receives evaluated content, and analytics/error payload exclusions are
 not assumed. OpenAI and turbopuffer keys and helper code do not establish current
 use. PostHog's internal-development setting no longer conflicts with a blanket
 no-training promise; consent and accurate collection disclosure still matter.

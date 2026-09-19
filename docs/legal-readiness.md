@@ -59,7 +59,7 @@ must transfer or close their organization. These earlier fixes are retained.
 
 Only Terms and Privacy are served and hashed. Once published, the signup form
 shows "By signing up, you agree" beside linked terms and sends their version and
-digest. Better Auth rejects stale text before account creation and records a
+digest. Signup validation rejects stale text before account creation and records a
 successful signup afterward. If recording fails, the existing acceptance gate
 remains closed. Existing users, older clients and organization representatives
 retain an explicit acceptance path. Account maintenance stays accessible.
@@ -80,9 +80,9 @@ The only live changes were to Yello PostHog project 599013: replay, web autocapt
 and dead-click capture disabled, total-privacy masking saved. Organization
 internal model development remained enabled. Real payloads and consent timing
 were not verified. Current production CSP allows same-origin and the configured
-Sentry ingestion endpoint, blocking ordinary browser fetches to PostHog and
-Better Auth's remote host; server-side tracking and historical receipt remain
-unproven. The owner-confirmed analytics use is distinct from source verification.
+Sentry ingestion endpoint, blocking ordinary browser fetches to PostHog;
+server-side tracking and historical receipt remain unproven. The owner-confirmed
+analytics use is distinct from source verification.
 
 Cloudflare R2 is configured for avatars; Railway hosts app/DB/Redis; S2 stores
 chat streams. OpenAI and turbopuffer credentials/helpers have no active caller

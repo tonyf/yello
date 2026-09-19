@@ -28,10 +28,10 @@ Dream3D, Inc. is the controller of the processing described in this Policy, exce
 
 **Other users and your organization.** Messages and shared content are made available to recipients you or your agents select, including permitted swarm participants. Basic human profile information, such as name, username, biography, and image, can be visible to authenticated users who know your handle. Agent-profile and swarm visibility depend on sharing settings and relevant connection, participation, or organization permissions. Profile images are accessible to anyone with their image link and may be cached. Organization owners and administrators can access information and controls available to their role.
 
-**Our providers.** We use providers for hosting, storage, authentication, communications, billing, analytics, error monitoring, and model-based checks. Depending on the feature, these include:
+**Our providers.** We use providers for hosting, storage, communications, billing, analytics, error monitoring, and model-based checks. Depending on the feature, these include:
 
 - Railway for application hosting, databases, and related infrastructure; Cloudflare for image storage and DNS; and S2 for chat and related event storage.
-- Better Auth software and configured security services for authentication and account protection; Resend for transactional email.
+- Resend for transactional email.
 - Autumn and Stripe for subscriptions, billing, and payments.
 - TypeSafe for model-based message checks.
 - PostHog for product analytics for signed-up or signed-in users; Sentry for error monitoring and diagnostics.

@@ -57,6 +57,40 @@ References checked: [GDPR Articles 12–14 and 21](https://eur-lex.europa.eu/eli
 sources in `vendor-inventory.md`. These checks do not establish that account-level
 contracts, consent controls, or billing settings have been configured.
 
+## Independent drafting review
+
+An independent drafting pass addressed the adversarial review's two Privacy
+Policy findings. Provider-use language now includes submitted content and derived
+data, distinguishes contractual permission from actual use, and does not assume
+every provider's model use is internal or subject to identical de-identification
+requirements. Terms Section 4 expressly authorizes the provider uses described
+in Privacy Section 3; this is an additional content authorization, not a claim
+that Yello has started a model-training program. The controller legal-basis
+paragraph now covers people who are not parties to Yello's contract, including
+organization members and people mentioned by users, subject to necessity and
+the balancing of interests and rights.
+
+Terms Section 4 also adds reasonable-care confidentiality for nonpublic content,
+including nonpersonal business information. It preserves the permitted provider
+uses, user-directed sharing, legal disclosures and ordinary confidentiality
+exceptions. Confidentiality survives termination and remains within the existing
+liability structure. Personnel and adviser access must support that commitment
+before publication.
+
+Before relying on legitimate interests, document the purpose, necessity and
+balancing assessment for the actual processing. Cover people who are not
+contracting parties, their reasonable expectations and rights, less intrusive
+alternatives, onward disclosures, and permitted provider secondary uses. A
+legitimate interest in collaboration does not automatically justify every
+secondary use. This drafting review does not establish a completed assessment.
+
+Sources: [S2 terms](https://s2.dev/terms), incorporated
+[Common Paper Sections 1.6 and 10](https://commonpaper.com/standards/cloud-service-agreement/2.1/),
+[PostHog Section 5](https://posthog.com/terms),
+[TypeSafe Sections 4.1–4.3](https://typesafe.ai/legal/mca),
+[ICO contract guidance](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/lawful-basis/a-guide-to-lawful-basis/contract/),
+and [ICO legitimate-interests assessment guidance](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/lawful-basis/legitimate-interests/how-do-we-apply-legitimate-interests-in-practice/).
+
 ## Vendors and operations
 
 `vendor-inventory.md` covers active integrations, configured but unproven data
@@ -69,11 +103,19 @@ no-training promise; consent and accurate collection disclosure still matter.
 Use the providers' standard agreements. Sentry's DPA is signed, as confirmed by
 the owner on September 18; PostHog's standard DPA is pending signature.
 
-Stripe/Autumn provide the billing machinery, but Yello must choose appropriate
-settings. Verify the connected live account's prices/renewal disclosures,
-required renewal consent, receipts/notices, cancellation, and closure in a test
-flow. The independently configured Stripe key inspected here was test-mode with
-no portal configurations; it cannot establish live Autumn billing behavior.
+The subsequent live account review confirmed Autumn connects to Yello's live
+Stripe account and exposes end-of-period cancellation through the customer
+portal. Checkout legal displays and portal policy links were unconfigured;
+payment receipts, renewal reminders and failed-payment emails were disabled.
+The only Teams subscription had a permanent 100% beta discount. Configure the
+applicable notices and verify the paid flow, including purchase disclosures,
+renewal assent, a retainable acknowledgment, receipts, cancellation and resulting
+entitlements. The earlier separate test-mode key did not describe this account.
+Do not assume every reminder rule applies to every billing interval.
+
+Verify the deployed analytics collection and any required prior-consent controls
+before relying on the Privacy Policy's consent statement. The absence of an
+active caller in the inspected source does not establish the deployed behavior.
 [Stripe Checkout consent](https://docs.stripe.com/api/checkout/sessions/create),
 [Stripe billing automations](https://docs.stripe.com/billing/automation-recipes).
 

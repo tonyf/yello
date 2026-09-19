@@ -25,6 +25,15 @@ roles, purpose-specific legal bases, sensitive-information rights, and provider
 telemetry uses without assuming all telemetry is de-identified. No new product
 or provider behavior was implemented in this final document pass.
 
+The owner then requested an adversarial subagent review and an independent
+drafting subagent to address its findings. The revision clarifies permitted
+provider uses of submitted content and derived data, adds a matching Terms
+authorization, covers people outside the relevant contract in the controller
+legal-basis paragraph, and adds bounded confidentiality for nonpublic content.
+Actual legitimate-interests assessments, confidentiality access arrangements,
+analytics-consent verification and paid billing checks remain operating work;
+the drafting pass does not certify those activities as completed.
+
 The current two-document package and `docs/legal/publication-review.md` supersede
 the earlier four-document package. The original and earlier Word files remain
 untouched. Scope includes document revisions, supporting product corrections,
@@ -112,6 +121,14 @@ both documents' revised digest. Both Word copies match their canonical text and
 are four pages each. Hosted CI also completed successfully for the preceding
 agent-responsibility commit `8f9f540a` (run 35411441895); the final pass's hosted
 result is recorded in PR 216.
+
+The independent drafting revision passed all 10 legal API/signup-acceptance
+tests. Each Word copy has 48 paragraphs matching the canonical text and four
+rendered pages, all visually checked. The independent reviewer confirmed the
+provider authorization, confidentiality, retention and controller/processor
+provisions are consistent as unpublished drafts. The preceding commit
+`e617a140` passed all hosted CI (run 35418454977); the new result is recorded in
+PR 216.
 
 Keep `YELLO_LEGAL_VERSION` unset while reviewing. Setting it to the matching
 version activates acceptance and enforcement. Use a new version/date if the

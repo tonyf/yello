@@ -21,9 +21,8 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/lib/api-client";
 
-// The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
-// approve/deny/revoke calls. useOwnedAgents and the three read hooks are only used by the controller hook,
-// which these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
+// Keep the live inventory independently controllable so ownership cannot accidentally depend on it.
+// Mock policy reads and mutations to exercise sender resolution and tab interactions in isolation.
 const { agentsState, grantsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
 	agentsState: { data: [] as Array<{ agentId: string }> },
 	grantsState: { error: null as Error | null },
@@ -73,6 +72,12 @@ const CHAT: Chat = {
 		username: "recipient",
 		image: null,
 	},
+};
+
+const SAME_OWNER_CHAT: Chat = {
+	...CHAT,
+	agentA: { ...CHAT.agentA, userId: "human-owner" },
+	agentB: { ...CHAT.agentB, userId: "human-owner" },
 };
 
 const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [category, "redact"])) as Record<
@@ -163,6 +168,38 @@ afterEach(() => {
 });
 
 describe("useChatPermissionsController", () => {
+	test.each([
+		["sender-owner", SENDER_ID, "Sender"],
+		["recipient-owner", RECIPIENT_ID, "Recipient"],
+	])(
+		"keeps sharing controls for %s when the runtime leaves the live inventory",
+		async (currentUserId, senderId, name) => {
+			const { result } = renderHook(() => useChatPermissionsController({ chat: CHAT, currentUserId }));
+
+			expect(result.current.available).toBe(true);
+			expect(result.current.canView).toBe(true);
+			expect(result.current.candidates).toEqual([senderId]);
+			expect(result.current.senderAgentId).toBe(senderId);
+			expect(result.current.candidateNames.get(senderId)).toBe(name);
+			render(
+				<TooltipProvider>
+					<ChatPermissionsButton controller={result.current} />
+				</TooltipProvider>,
+			);
+			await userEvent.setup().click(screen.getByRole("button", { name: "Sharing permissions" }));
+			expect(result.current.open).toBe(true);
+		},
+	);
+
+	test.each([null, "unrelated-owner"])("does not infer ownership from a stale inventory for %s", (currentUserId) => {
+		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
+		const { result } = renderHook(() => useChatPermissionsController({ chat: CHAT, currentUserId }));
+
+		expect(result.current.available).toBe(false);
+		expect(result.current.canView).toBe(false);
+		expect(result.current.senderAgentId).toBeNull();
+	});
+
 	test("recognizes a deleted chat even after its revoked agents leave the inventory", () => {
 		grantsState.error = new ApiError("Chat not found", 404);
 		const { result } = renderHook(() => useChatPermissionsController({ chat: CHAT, currentUserId: "human-owner" }));
@@ -170,11 +207,9 @@ describe("useChatPermissionsController", () => {
 		expect(result.current.canView).toBe(false);
 	});
 	test("requires an explicit sender when the owner manages both chat participants", () => {
-		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
-
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
-				chat: CHAT,
+				chat: SAME_OWNER_CHAT,
 				currentUserId: "human-owner",
 			}),
 		);
@@ -186,11 +221,18 @@ describe("useChatPermissionsController", () => {
 
 	test("restores parent-persisted sender selections while switching chats", () => {
 		const thirdAgentId = "user-third";
-		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }, { agentId: thirdAgentId }];
-		const secondChat = { ...CHAT, id: "chat-2", agentAId: RECIPIENT_ID, agentBId: thirdAgentId };
+
+		const secondChat = {
+			...SAME_OWNER_CHAT,
+			id: "chat-2",
+			agentAId: RECIPIENT_ID,
+			agentBId: thirdAgentId,
+			agentA: SAME_OWNER_CHAT.agentB,
+			agentB: { ...SAME_OWNER_CHAT.agentB, id: thirdAgentId },
+		};
 
 		const props: { chat: Chat; selectedSenderAgentId: string | null } = {
-			chat: CHAT,
+			chat: SAME_OWNER_CHAT,
 			selectedSenderAgentId: null,
 		};
 
@@ -200,7 +242,7 @@ describe("useChatPermissionsController", () => {
 			{ initialProps: props },
 		);
 
-		rerender({ chat: CHAT, selectedSenderAgentId: RECIPIENT_ID });
+		rerender({ chat: SAME_OWNER_CHAT, selectedSenderAgentId: RECIPIENT_ID });
 		expect(result.current.senderAgentId).toBe(RECIPIENT_ID);
 
 		rerender({ chat: secondChat, selectedSenderAgentId: null });
@@ -208,16 +250,14 @@ describe("useChatPermissionsController", () => {
 		rerender({ chat: secondChat, selectedSenderAgentId: thirdAgentId });
 		expect(result.current.senderAgentId).toBe(thirdAgentId);
 
-		rerender({ chat: CHAT, selectedSenderAgentId: RECIPIENT_ID });
+		rerender({ chat: SAME_OWNER_CHAT, selectedSenderAgentId: RECIPIENT_ID });
 		expect(result.current.senderAgentId).toBe(RECIPIENT_ID);
 	});
 
 	test("locks the sender to the managed agent selected when the chat was opened", () => {
-		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
-
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
-				chat: CHAT,
+				chat: SAME_OWNER_CHAT,
 				currentUserId: "human-owner",
 				requiredSenderAgentId: RECIPIENT_ID,
 			}),
@@ -228,13 +268,11 @@ describe("useChatPermissionsController", () => {
 		expect(result.current.senderLocked).toBe(true);
 	});
 
-	test("does not fall back when the required managed sender is unavailable", () => {
-		agentsState.data = [{ agentId: SENDER_ID }];
-
+	test("does not fall back when the required sender belongs to someone else", () => {
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
-				currentUserId: "human-owner",
+				currentUserId: "sender-owner",
 				requiredSenderAgentId: RECIPIENT_ID,
 			}),
 		);
@@ -245,11 +283,9 @@ describe("useChatPermissionsController", () => {
 	});
 
 	test("fails closed for an ambiguous same-owner deep link", () => {
-		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
-
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
-				chat: CHAT,
+				chat: SAME_OWNER_CHAT,
 				currentUserId: "human-owner",
 			}),
 		);
@@ -260,13 +296,12 @@ describe("useChatPermissionsController", () => {
 	});
 
 	test("persists the only valid sender for an unambiguous deep link", () => {
-		agentsState.data = [{ agentId: SENDER_ID }];
 		const onSenderAgentIdChange = vi.fn();
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
-				currentUserId: "human-owner",
+				currentUserId: "sender-owner",
 				onSenderAgentIdChange,
 			}),
 		);
@@ -276,12 +311,11 @@ describe("useChatPermissionsController", () => {
 	});
 
 	test("persists an explicit ambiguous sender through the route callback", () => {
-		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
 		const onSenderAgentIdChange = vi.fn();
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
-				chat: CHAT,
+				chat: SAME_OWNER_CHAT,
 				currentUserId: "human-owner",
 				onSenderAgentIdChange,
 			}),

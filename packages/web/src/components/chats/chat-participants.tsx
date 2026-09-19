@@ -13,7 +13,7 @@ export type ChatParticipant = {
 
 export type ChatParticipantDirectory = {
 	byId: Map<string, ChatParticipant>;
-	/** Owned agents that participate in at least one visible chat; the only ids presence may observe. */
+	/** Live owned agents in visible chats; the only ids presence may observe. */
 	ownedIds: string[];
 };
 
@@ -33,7 +33,6 @@ export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: st
 		.sort();
 
 	const byId = new Map<string, ChatParticipant>();
-	const ownedAgentIds = new Set(agents.map((agent) => agent.agentId));
 
 	for (const chat of chats) {
 		for (const participant of [chat.agentA, chat.agentB]) {
@@ -41,7 +40,7 @@ export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: st
 				name: participant.name,
 				image: participant.image,
 				handle: participant.username,
-				owned: ownedAgentIds.has(participant.id),
+				owned: participant.userId === viewerId,
 			});
 		}
 	}

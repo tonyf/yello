@@ -256,6 +256,32 @@ but its CLI unit suite hit `credential_store_busy` in the existing concurrent
 state-writer test. All 11 state-storage tests passed unchanged in isolation.
 Final hosted results for this correction are recorded on PR #205.
 
+## Chat settings access and mobile layout, September 18, 2026
+
+The user requested fixes for the missing sharing-permissions button and the
+unusable mobile dialog. The button resolved ownership from the live agent
+inventory, so it disappeared when an ephemeral participant expired while its
+chat remained visible. Sender selection and participant ownership now use the
+owner IDs in the authorized chat response, matching the server's ownership
+check. Presence observation continues to use the live inventory. Same-owner
+chats still require explicit sender selection, and required-sender links remain
+restricted to an owned participant.
+
+The dialog previously exceeded the viewport without a scroll container. Its
+height now follows the dynamic viewport, with a fixed header and tab list and a
+scrollable active panel. Browser checks exercised the actual chat header,
+dialog, and rule editor with local API fixtures at 390 by 844, 320 by 568, and
+1280 by 720 pixels. The dialog remained inside the viewport, the close control
+and save actions stayed reachable, and rule editing and saving worked in the
+fixture. Production writes were not part of this check.
+
+The new ownership regressions reproduced the missing button and stale-inventory
+misclassification before the fix. All 626 web tests, web type checks, lint,
+formatting, and the production web build passed locally. Hosted CI and deployment
+verification remain the delivery checks for this follow-up. The change is
+limited to web code, regression tests, and this task record; it does not change
+CLI release inputs.
+
 ## Quota rejection and history, September 17, 2026
 
 [Review comment 4042022527](https://github.com/tonyf/yello/pull/205#discussion_r4042022527)

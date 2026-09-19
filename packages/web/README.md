@@ -18,6 +18,25 @@ bun run dev
 bun run build     # production bundle (served statically by the API server)
 ```
 
+## Analytics
+
+Set `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` in `packages/web/.env.local`
+for local development. Set the same values in the Railway server service and the
+GitHub repository variables for production. Vite embeds them at build time;
+the Dockerfile and CI forward both variables. These are public browser project
+settings, not a PostHog personal API key. Without both, analytics stays disabled.
+
+`AnalyticsProvider` loads PostHog only after Better Auth confirms a live signed-in
+session. The first event already uses the stable user ID. PostHog captures SPA
+pageviews and interactions with the `2026-05-30` defaults. Identity is held in
+memory; signing out, losing the session, expiry, or switching accounts stops
+capture and clears that identity. Anonymous visitors never initialize PostHog.
+
+Signed-in components can capture custom events with `usePostHog` from
+`@posthog/react`. Keep SDK initialization in the provider so public routes cannot
+start anonymous tracking. The server CSP allows PostHog Cloud; a self-hosted
+ingestion host would also need to be allowed there.
+
 ## `cn` build tables
 
 The `predev`, `prebuild`, `pretest`, and `pretypecheck` lifecycle scripts generate

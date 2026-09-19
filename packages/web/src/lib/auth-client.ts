@@ -17,7 +17,19 @@ export const authClient = createAuthClient({
 		sentinelClient(),
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
+	fetchOptions: {
+		onSuccess: ({ request }) => {
+			if (new URL(request.url, window.location.origin).pathname.endsWith("/sign-out")) clearSignedOutSession();
+		},
+	},
 });
+
+function clearSignedOutSession(): void {
+	// Better Auth refetches asynchronously after logout. Clear the known-invalid
+	// session immediately so analytics stops before the caller navigates away.
+	const session = authClient.$store.atoms.session;
+	session.set({ ...session.get(), data: null, error: null, isPending: false });
+}
 
 /**
  * Session as a TanStack Query, for route guards. `authClient.getSession()` makes a

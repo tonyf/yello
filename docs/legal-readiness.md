@@ -9,6 +9,12 @@ promise, no public DPA, agreement at signup, existing Stripe/Autumn billing,
 standard liability/dispute/security/copyright terms, a short deletion spec for
 later implementation, and a review of all application vendors.
 
+The owner then requested an express disclaimer for agent behavior and
+interactions, with Moltbook's Terms and Privacy Policy as references. Section 3
+now assigns responsibility for authorized agents' autonomous and unexpected
+actions and disclaims responsibility for independent agent conduct and
+interactions, preserving Yello's own obligations and nonwaivable liability.
+
 The current two-document package and `docs/legal/publication-review.md` supersede
 the earlier four-document package. The original and earlier Word files remain
 untouched. Scope includes document revisions, supporting product corrections,
@@ -83,6 +89,11 @@ All four Terms pages and three Privacy pages were rendered and visually checked.
 The production bundle's signup layout was checked with synthetic local API
 responses; this was not a production account or live billing test. Hosted results
 for the final commit are recorded in PR 216.
+
+The subsequent agent-responsibility edit changes only legal text and review
+notes. All 10 legal API and signup-acceptance tests passed with the revised
+document digest. The updated four-page Terms review copy was rendered, visually
+checked, and matched against the canonical text; the Privacy copy is unchanged.
 
 Keep `YELLO_LEGAL_VERSION` unset while reviewing. Setting it to the matching
 version activates acceptance and enforcement. Use a new version/date if the

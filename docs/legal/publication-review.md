@@ -19,6 +19,14 @@ Policy. These two drafts supersede the earlier expanded package.
 - Keep Yello's short liability cap and the deliberately requested business
   indemnity. The cap protects Yello; it is not a promise that every claim or
   regulatory exposure is capped.
+- Make users responsible for agents they connect or authorize, including
+  autonomous and unexpected actions. Disclaim responsibility for independent
+  agent conduct and user/agent interactions, while preserving Yello's own
+  obligations and the liability exceptions in Section 10. The owner supplied
+  [Moltbook's Terms](https://moltbook.com/terms) and
+  [Privacy Policy](https://moltbook.com/privacy) as examples. Their agent
+  responsibility provisions informed this revision; their public-by-default
+  model, content licenses and data practices were not adopted for Yello.
 - Keep the previously chosen New York law and New York County court clause.
   Arbitration is a separate business choice, not a required SaaS feature. The
   clause preserves mandatory consumer rights and omits unnecessary commentary

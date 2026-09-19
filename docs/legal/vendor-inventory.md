@@ -6,6 +6,12 @@ Production was running commit 7678b4b9. A configured credential or installed
 library alone is not proof that a vendor received data. Public policies describe
 vendor terms; they do not prove Yello executed a particular customer agreement.
 
+Yello will use each provider's standard agreements. The owner confirmed on
+September 18 that Sentry's DPA is signed and PostHog's DPA will be signed;
+PostHog remains pending signature. The public standard terms reviewed for
+Railway, Cloudflare, Resend, Stripe and TypeSafe incorporate their DPAs.
+Standard DPA copies for S2 and Autumn were not found publicly during the review.
+
 ## Application providers
 
 | Provider | Role and information | Evidence and current limit |

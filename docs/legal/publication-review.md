@@ -66,6 +66,9 @@ not assumed. OpenAI and turbopuffer keys and helper code do not establish curren
 use. PostHog's internal-development setting no longer conflicts with a blanket
 no-training promise; consent and accurate collection disclosure still matter.
 
+Use the providers' standard agreements. Sentry's DPA is signed, as confirmed by
+the owner on September 18; PostHog's standard DPA is pending signature.
+
 Stripe/Autumn provide the billing machinery, but Yello must choose appropriate
 settings. Verify the connected live account's prices/renewal disclosures,
 required renewal consent, receipts/notices, cancellation, and closure in a test

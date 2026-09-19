@@ -46,6 +46,8 @@ passing source test.
   handle; agent visibility is narrower. Image URLs themselves are public.
 - Use the existing billing providers. New deletion requirements beyond the
   previously implemented fixes are specified, not implemented in this revision.
+- Use standard agreements for all providers. The owner confirmed Sentry's DPA
+  is signed and PostHog's DPA will be signed; PostHog remains pending signature.
 
 ## Current implementation
 

@@ -8,7 +8,7 @@ import { peerBriefingContext, type PeerBriefing } from "./peer-briefing";
 export type StartupResult = {
 	state: "ready" | "pending" | "needs_action" | "skipped";
 	failure?: StartupRecord["failure"];
-	transport?: "app-server" | "desktop-ipc" | "channel" | "pi-extension";
+	transport?: "app-server" | "desktop-ipc" | "channel" | "pi-extension" | "hermes-plugin";
 	handle?: string;
 	serverUrl?: string;
 	action?: string;
@@ -40,7 +40,7 @@ function startupWarning(result: StartupResult) {
 	return undefined;
 }
 
-export function piStartupContext(result: StartupResult) {
+export function extensionStartupContext(result: StartupResult) {
 	return startupWarning(result) ?? sessionContext(result);
 }
 
@@ -132,6 +132,7 @@ const ACTIONS = new Map<string, string>(
 			"Public-agent capacity could not be verified. Resume this thread to retry its saved attempt.",
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
 		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
+		hermes_plugin_required: "Load the Yello Hermes plugin, then run /yello-reconnect in this terminal session.",
 		claude_channel_required:
 			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
 		codex_delivery_unavailable: CODEX_DELIVERY_UNAVAILABLE.message,

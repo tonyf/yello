@@ -8,7 +8,7 @@ import type { NativeAttachment } from "./attachment";
 /** A Claude channel starts unbound (null context) and binds when its session's hook or CLI attaches. */
 export const NativeRegistration = z.object({
 	version: z.literal(2),
-	via: z.enum(["codex", "claude", "pi"]),
+	via: z.enum(["codex", "claude", "pi", "hermes"]),
 	contextKey: z.string().nullable(),
 	hostPid: z.number().int().optional(),
 	connectorPid: z.number().int().positive().optional(),

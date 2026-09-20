@@ -80,8 +80,12 @@ def main(source_sha):
                     for host in [".claude-plugin", ".codex-plugin"]]
     package = json.loads(package_path.read_text())
     plugins = [(path, json.loads(path.read_text())) for path in plugin_paths]
+    hermes_path = Path("packages/cli/skill/plugin.yaml")
+    hermes_text = hermes_path.read_text()
+    hermes_version = re.search(r'^version: "([^"]+)"$', hermes_text, re.MULTILINE)
     current = package["version"]
-    if any(plugin["version"] != current for _, plugin in plugins):
+    if (any(plugin["version"] != current for _, plugin in plugins)
+            or not hermes_version or hermes_version[1] != current):
         raise ValueError("CLI and plugin versions must match")
     highest = max([stable_version(current), *[stable_version(tag[5:]) for tag in tags]])
     version = f"{highest[0]}.{highest[1]}.{highest[2] + 1}"
@@ -105,7 +109,9 @@ def main(source_sha):
             raise ValueError(f"Missing version in {path}")
         path.write_text(text)
     lock_path.write_text(lock)
-    git("add", "--", str(package_path), *map(str, plugin_paths), str(lock_path))
+    hermes_path.write_text(re.sub(r'^version: "[^"]+"$', f'version: "{version}"',
+                                  hermes_text, count=1, flags=re.MULTILINE))
+    git("add", "--", str(package_path), *map(str, plugin_paths), str(hermes_path), str(lock_path))
     git("-c", "user.name=github-actions[bot]", "-c",
         "user.email=41898282+github-actions[bot]@users.noreply.github.com",
         "-c", "core.hooksPath=/dev/null", "commit", "-m", f"Release CLI {version}", "-m", marker)

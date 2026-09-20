@@ -11,6 +11,7 @@ import {
 	type CodexPushAdapter,
 } from "@/lib/delivery/codex-host";
 import type { DeliveryFailure } from "@/lib/delivery/errors";
+import { HermesAdapter } from "@/lib/delivery/hermes";
 import { PiAdapter } from "@/lib/delivery/pi";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { DeliveryStream } from "@/lib/delivery/stream";
@@ -25,14 +26,14 @@ import { ConnectorDelivery } from "./connector-delivery";
 import { monitorFileChanges } from "./file-change-monitor";
 import { claimNativeContext } from "./native-owner";
 import { claudeHostRecordPath, readClaudeHostRecord } from "./native-paths";
-import { piStartupContext } from "./output";
+import { extensionStartupContext } from "./output";
 import { type NativeRegistration, readRegistration } from "./registration";
 import { claimRegistration, rotatedAuthority, updateRegistration } from "./registration-file";
 import { sessionStartup } from "./startup";
 
 export type ConnectorOptions =
 	| { via: "claude"; serverUrl: string; registration: string; hostPid: number }
-	| { via: "pi"; serverUrl: string; registration: string; hostPid: number; contextKey: string; cwd: string }
+	| { via: "pi" | "hermes"; serverUrl: string; registration: string; hostPid: number; contextKey: string; cwd: string }
 	| {
 			via: "codex";
 			serverUrl: string;
@@ -74,7 +75,7 @@ class NativeConnector {
 	private readonly stopped = new Promise<void>((resolve) => {
 		this.finish = resolve;
 	});
-	private readonly adapter: CodexPushAdapter | ClaudeAdapter | PiAdapter;
+	private readonly adapter: CodexPushAdapter | ClaudeAdapter | PiAdapter | HermesAdapter;
 	private readonly stream?: DeliveryStream;
 	private unwatchStream?: () => void;
 	private readonly registration: NativeRegistration;
@@ -116,19 +117,7 @@ class NativeConnector {
 
 		// Claude Code's Monitor tool subscribes to this loopback stream; the channel stays as the fallback path.
 		if (options.via === "claude") this.stream = new DeliveryStream(() => this.delivery.streamContext());
-		this.adapter =
-			options.via === "codex"
-				? codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected)
-				: options.via === "pi"
-					? new PiAdapter(options.contextKey, this.stop)
-					: new ClaudeAdapter(
-							{
-								read: (input) => this.delivery.nativeRequest("read", input),
-								acknowledge: (input) => this.delivery.nativeRequest("ack", input),
-								closed: this.stop,
-							},
-							this.stream,
-						);
+		this.adapter = this.createAdapter(options);
 		const storage = new FileAgentStorage();
 		this.stateFile = storage.file;
 		this.binding = new ConnectorBinding(storage, this.registration, options.registration);
@@ -141,6 +130,24 @@ class NativeConnector {
 			this.stream,
 		);
 	}
+	private createAdapter(options: ConnectorOptions) {
+		if (options.via === "codex")
+			return codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected);
+
+		if (options.via === "pi") return new PiAdapter(options.contextKey, this.stop);
+
+		if (options.via === "hermes") return new HermesAdapter(options.contextKey, this.stop);
+
+		return new ClaudeAdapter(
+			{
+				read: (input) => this.delivery.nativeRequest("read", input),
+				acknowledge: (input) => this.delivery.nativeRequest("ack", input),
+				closed: this.stop,
+			},
+			this.stream,
+		);
+	}
+
 	private disconnected = (failure: DeliveryFailure) => {
 		this.outcome = failure.disposition === "retry" ? { kind: "retry" } : { kind: "failed", code: failure.code };
 		this.stop();
@@ -162,6 +169,10 @@ class NativeConnector {
 				this.delivery.invalidate(error);
 				// A socket armed under the previous identity must not receive the next identity's batches.
 				this.stream?.revoke();
+
+				// Hermes stages input until its session hook runs. Closing drops any unread input and
+				// obsolete startup identity; /yello-reconnect attaches the newly selected identity.
+				if (this.adapter instanceof HermesAdapter) this.stop();
 			},
 			clear: () => this.binding.clear(),
 			rotate: () => {
@@ -273,15 +284,19 @@ class NativeConnector {
 		}
 	}
 
-	private async startPi() {
-		if (!(this.adapter instanceof PiAdapter) || this.options.via !== "pi") return;
+	private async startExtension() {
+		if (
+			!(this.adapter instanceof PiAdapter || this.adapter instanceof HermesAdapter) ||
+			(this.options.via !== "pi" && this.options.via !== "hermes")
+		)
+			return;
 		this.adapter.attach();
-		const { contextKey, cwd } = this.options;
+		const { contextKey, cwd, via } = this.options;
 		const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(30000)]);
-		const context = { harness: "pi" as const, key: contextKey, sessionId: contextKey.slice(3) };
-		const result = await requestScope.run(signal, () => sessionStartup(context, "pi", undefined, signal, cwd));
+		const context = { harness: via, key: contextKey, sessionId: contextKey.slice(via.length + 1) };
+		const result = await requestScope.run(signal, () => sessionStartup(context, via, undefined, signal, cwd));
 
-		if (!this.closed) await this.adapter.context(piStartupContext(result), result.state);
+		if (!this.closed) await this.adapter.context(extensionStartupContext(result), result.state);
 	}
 
 	async run(transport?: Transport) {
@@ -325,7 +340,7 @@ class NativeConnector {
 			this.releaseRegistration = await claimRegistration(this.options.registration, this.registration);
 			this.registered = true;
 
-			await this.startPi();
+			await this.startExtension();
 
 			if (this.adapter instanceof ClaudeAdapter) {
 				void this.trySelfBind();

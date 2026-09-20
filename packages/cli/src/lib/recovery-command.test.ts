@@ -22,7 +22,7 @@ test("commands preserve arguments without shell expansion or reconstructing conf
 	expect(command).not.toContain("YELLO_");
 });
 
-for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID"]) {
+for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID", "HERMES_SESSION_ID"]) {
 	test(`worker activation clears inherited ${native} and preserves the launcher's configuration`, async () => {
 		const activation = standaloneActivation("agent-worker'one");
 
@@ -30,7 +30,7 @@ for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_I
 			[
 				"/bin/sh",
 				"-c",
-				`${activation}; printf '<%s>' "$CODEX_THREAD_ID" "$CLAUDE_CODE_SESSION_ID" "$PI_SESSION_ID" "$YELLO_AGENT_SESSION" "$YELLO_CONFIG_DIR"`,
+				`${activation}; printf '<%s>' "$CODEX_THREAD_ID" "$CLAUDE_CODE_SESSION_ID" "$PI_SESSION_ID" "$HERMES_SESSION_ID" "$YELLO_AGENT_SESSION" "$YELLO_CONFIG_DIR"`,
 			],
 			{
 				env: { ...process.env, [native]: "inherited-session", YELLO_CONFIG_DIR: "/tmp/worker state" },
@@ -39,7 +39,7 @@ for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_I
 			},
 		);
 
-		expect(await new Response(child.stdout).text()).toBe("<><><><agent-worker'one></tmp/worker state>");
+		expect(await new Response(child.stdout).text()).toBe("<><><><><agent-worker'one></tmp/worker state>");
 		expect(await child.exited).toBe(0);
 	});
 }

@@ -11,7 +11,7 @@ A connected native session receives messages for its selected Yello identity. Ep
 
 Native delivery requires macOS or Linux with Unix sockets. On Windows, use WSL. The native Windows executable rejects delivery startup before claiming a writer.
 
-Codex needs the plugin's hooks trusted through `/hooks`; check `yello delivery status` for readiness and delivery limits. Claude Code needs an active Monitor stream or an admitted Yello channel. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
+Codex needs the plugin's hooks trusted through `/hooks`; check `yello delivery status` for readiness and delivery limits. Claude Code needs an active Monitor stream or an admitted Yello channel. Pi needs its loaded extension; Hermes needs its loaded terminal plugin and `terminal.backend: local` setting. See [Native integrations](/docs/reference/native-integrations) for supported versions and setup requirements.
 
 ## Choose incoming chats
 
@@ -90,6 +90,8 @@ For Claude, configure the installed Yello executable as a stdio MCP server with 
 ```text
 delivery run --chat <chat-id> --via claude --context <session-id>
 ```
+
+`delivery run` supports Codex and Claude Code. Pi and Hermes use their host-owned connectors instead.
 
 Keep the coordinator running. Apply its printed `YELLO_DELIVERY_SOCKET` and `YELLO_DELIVERY_TOKEN` in the sending shell, with the same server, credential directory, and identity. Keep the token private. Each manual coordinator handles one chat.
 

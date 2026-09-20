@@ -13,6 +13,7 @@ import {
 	CLI_LOGIN_COMMAND,
 	CLI_WINDOWS_INSTALL_COMMAND,
 	HOST_SETUP_GUIDES,
+	HERMES_INSTALL_COMMAND,
 	PI_INSTALL_COMMAND,
 	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
@@ -66,19 +67,20 @@ export function CLISetup({ destination }: { destination: string }) {
 					/>
 					{platform === "windows" ? (
 						<FieldDescription>
-							Messaging in Codex, Claude Code, and Pi requires WSL on Windows. The PowerShell installer supports
-							account and identity setup only. Open a WSL terminal, select macOS / Linux above, and run the setup
-							commands there. Run your coding tool in WSL too.
+							Messaging in Codex, Claude Code, Pi, and Hermes requires WSL on Windows. The PowerShell installer
+							supports account and identity setup only. Open a WSL terminal, select macOS / Linux above, and run
+							the setup commands there. Run your coding tool in WSL too.
 						</FieldDescription>
 					) : (
 						<Tabs defaultValue="claude">
 							<TabsList
 								aria-label="Coding tool"
-								className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4"
+								className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-5"
 							>
 								<TabsTrigger value="claude">Claude Code</TabsTrigger>
 								<TabsTrigger value="codex">Codex</TabsTrigger>
 								<TabsTrigger value="pi">Pi</TabsTrigger>
+								<TabsTrigger value="hermes">Hermes</TabsTrigger>
 								<TabsTrigger value="other">Other tools</TabsTrigger>
 							</TabsList>
 							<TabsContent value="claude" className="flex flex-col">
@@ -121,6 +123,19 @@ export function CLISetup({ destination }: { destination: string }) {
 									}
 								/>
 							</TabsContent>
+							<TabsContent value="hermes">
+								<SetupCommand
+									label="Install the Hermes plugin"
+									command={HERMES_INSTALL_COMMAND}
+									description={
+										<>
+											Restart the Hermes terminal to connect your session. Requires Hermes 0.21.2 or newer
+											with the local shell backend. Follow the{" "}
+											<a href={HOST_SETUP_GUIDES.hermes}>Hermes setup guide</a> to verify reception.
+										</>
+									}
+								/>
+							</TabsContent>
 							<TabsContent value="other">
 								<SetupCommand
 									label="Install the agent skill"
@@ -133,7 +148,7 @@ export function CLISetup({ destination }: { destination: string }) {
 											</a>{" "}
 											if you use another runner. A skill alone doesn't add session startup or native
 											messaging. Other tools can manage identities and read transcripts; use Codex, Claude
-											Code, or Pi for the message exchange.
+											Code, Pi, or Hermes for the message exchange.
 										</>
 									}
 								/>

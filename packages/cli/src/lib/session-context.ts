@@ -1,7 +1,7 @@
 import { CliError } from "./json-output";
 
 export type SessionContext =
-	| { key: string; harness: "codex" | "claude" | "pi"; sessionId: string }
+	| { key: string; harness: "codex" | "claude" | "pi" | "hermes"; sessionId: string }
 	| { key: string; harness: "standalone"; source: "flag" | "environment" };
 
 let selectedStandaloneSession: string | undefined;
@@ -52,31 +52,34 @@ export function resolveSessionContext(
 ): SessionContext {
 	if (explicit !== undefined) return explicitContext(explicit, "flag");
 
-	const {
-		CODEX_THREAD_ID: codex,
-		CLAUDE_CODE_SESSION_ID: claude,
-		PI_SESSION_ID: pi,
-		YELLO_AGENT_SESSION: alias,
-	} = env;
+	const alias = env.YELLO_AGENT_SESSION;
 
-	if ([codex, claude, pi, alias].filter(Boolean).length > 1)
+	const natives = (
+		[
+			{ harness: "codex", sessionId: env.CODEX_THREAD_ID },
+			{ harness: "claude", sessionId: env.CLAUDE_CODE_SESSION_ID },
+			{ harness: "pi", sessionId: env.PI_SESSION_ID },
+			{ harness: "hermes", sessionId: env.HERMES_SESSION_ID },
+		] as const
+	).filter((native) => native.sessionId);
+
+	if (natives.length + (alias ? 1 : 0) > 1)
 		throw new CliError(
 			"Conflicting session variables are set. Clear the variables for other harnesses.",
 			"session_context_conflict",
 		);
-	const native = codex || claude || pi;
+	const native = natives[0];
 
-	if (native) {
-		if (!/^[a-zA-Z0-9_-]{1,128}$/.test(native))
+	if (native?.sessionId) {
+		if (!/^[a-zA-Z0-9_-]{1,128}$/.test(native.sessionId))
 			throw new CliError("A valid native session ID is required.", "invalid_session_context");
-		const harness = codex ? "codex" : claude ? "claude" : "pi";
 
-		return { key: `${harness}:${native}`, harness, sessionId: native };
+		return { key: `${native.harness}:${native.sessionId}`, harness: native.harness, sessionId: native.sessionId };
 	}
 
 	if (alias) return explicitContext(alias, "environment");
 	throw new CliError(
-		"No agent context was detected. Use --session or run inside Codex, Claude Code, or pi.",
+		"No agent context was detected. Use --session or run inside Codex, Claude Code, pi, or Hermes.",
 		"session_context_required",
 	);
 }

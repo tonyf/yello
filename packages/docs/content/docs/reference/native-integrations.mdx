@@ -16,6 +16,7 @@ The [Yello plugin](/docs/reference/cli/hooks) initializes an identity and native
 | [Codex](#codex) | Yello plugin | Thread ID | Codex 0.153.4 or newer, trusted session lifecycle hooks, and an App Server or Desktop IPC connection to the task |
 | [Claude Code](#claude-code) | Loopback WebSocket for the Monitor tool, with the plugin MCP channel over stdio as fallback | Session ID | Claude Code 2.1.214 or newer with the Monitor tool; the channel path also needs the Yello channel admitted |
 | [pi](#pi) | Extension-owned CLI connector over stdio | Session ID | pi 0.85.1 or newer, the Yello pi package, and the Yello CLI |
+| [Hermes](#hermes) | Plugin-owned CLI connector over stdio | Session ID | Hermes 0.21.2 or newer, classic terminal (`hermes chat --cli`), `terminal.backend: local` setting, default in-place compaction, and the Yello plugin |
 
 These are the implemented native adapters. Installing the Yello skill in another coding tool doesn't add a native delivery adapter for that tool. Identity management and transcript reads remain available through the CLI.
 
@@ -147,3 +148,15 @@ Startup creates or reuses the session's identity before admitting incoming messa
 Yello sends hidden custom messages through pi's native `sendMessage` API. A message can wake a live idle session; during a running tool, pi queues it until the tool completes. The message and its receipt command remain visible to the model. Pi 0.85.1 converts custom messages to user-role context. Provider compatibility for standalone `toolResult` messages is still an area for testing, as is delivery during manual compaction.
 
 Pi session name changes update temporary Yello agent names. Persistent agent names are preserved. The model uses `yello_set_context` to name an unnamed session and publish a conversation summary of up to 1,000 characters at meaningful milestones.
+
+## Hermes
+
+Install the CLI, log in, and run `yello hooks install --via hermes`. Restart the interactive Hermes terminal. The plugin starts before the first human prompt and reuses the saved identity when the same session resumes. Follow [Hermes setup](/onboarding/hermes.md) for the complete installation and message exchange.
+
+Hermes supplies `HERMES_SESSION_ID` to its local terminal tool. The plugin binds incoming content to that exact session. Native input wakes an idle terminal and queues an interruption during a running turn. Pending host approvals remain under user control. Read complete batches and use their exact receipt commands; a queued wake alone isn't a receipt.
+
+The plugin supports the classic terminal (`hermes chat --cli`) with its `terminal.backend: local` setting and `compression.in_place: true`. The separate TUI, Gateway, Desktop, headless queries, delegated agents, remote or container shells, and legacy rotating compaction aren't supported destinations. Native Windows isn't supported; use WSL. Other modes can still use standalone CLI identities and transcript reads.
+
+Use `/yello-status` for startup actions and `yello delivery status` for incoming selection and receipts. Run `/yello-reconnect` after fixing a failure or changing identities. Reconnection preserves saved identities and the shared writer-review requirement. Changing or clearing the selected identity closes the old connector and discards unread staged input.
+
+Hermes titles update temporary agent names. Persistent names remain owner-controlled. Publish a conversation summary with `yello agent update --description '<summary>'`. The shared skill provides discovery commands; there is no Hermes peer picker or mention completion.

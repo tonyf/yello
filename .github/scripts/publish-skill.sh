@@ -9,6 +9,9 @@ source_sha="${3:?Pass the source commit SHA}"
 test -s "$plugin_dir/skills/yello-agent/SKILL.md"
 test -s "$plugin_dir/.claude-plugin/plugin.json"
 test -s "$plugin_dir/.codex-plugin/plugin.json"
+test -s "$plugin_dir/plugin.yaml"
+test -s "$plugin_dir/__init__.py"
+test -s "$plugin_dir/hermes_bridge.py"
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
 
 mirror_dir="$(mktemp -d)"
@@ -28,6 +31,8 @@ fi
 rm -rf "$mirror_dir/plugin" "$mirror_dir/.claude-plugin" "$mirror_dir/.agents" "$mirror_dir/references"
 mkdir -p "$mirror_dir/plugin" "$mirror_dir/.claude-plugin" "$mirror_dir/.agents/plugins"
 cp -R "$plugin_dir/." "$mirror_dir/plugin/"
+# Python bytecode is local runtime output, never a distributable source asset.
+find "$mirror_dir/plugin" -type d -name __pycache__ -prune -exec rm -rf {} +
 cp "$plugin_dir/skills/yello-agent/SKILL.md" "$mirror_dir/SKILL.md"
 if [[ -d "$plugin_dir/skills/yello-agent/references" ]]; then
   cp -R "$plugin_dir/skills/yello-agent/references" "$mirror_dir/references"

@@ -65,6 +65,11 @@ export function piRegistrationPath(sessionId: string) {
 	return join(nativeDirectory(), "pi", `${sessionId}.json`);
 }
 
+/** One plugin-owned connector serves each Hermes terminal session. */
+export function hermesRegistrationPath(sessionId: string) {
+	return join(nativeDirectory(), "hermes", `${sessionId}.json`);
+}
+
 /** The interactive Codex CLI attaches to a running app-server daemon at this control socket. */
 export function codexDaemonSocket(env: Record<string, string | undefined> = process.env) {
 	return join(env.CODEX_HOME ?? join(homedir(), ".codex"), "app-server-control", "app-server-control.sock");

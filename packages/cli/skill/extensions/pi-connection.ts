@@ -6,7 +6,13 @@ import type { PiConnectorEvent, PiSessionInfo } from "./pi-protocol";
 export const yelloWrapper = fileURLToPath(new URL("../scripts/yello", import.meta.url));
 
 export function sessionEnvironment(sessionId: string) {
-	return { CODEX_THREAD_ID: "", CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "", PI_SESSION_ID: sessionId };
+	return {
+		CODEX_THREAD_ID: "",
+		CLAUDE_CODE_SESSION_ID: "",
+		HERMES_SESSION_ID: "",
+		YELLO_AGENT_SESSION: "",
+		PI_SESSION_ID: sessionId,
+	};
 }
 
 /** One pipe per live pi session. Yello's connector owns network retries, batching, and receipts. */

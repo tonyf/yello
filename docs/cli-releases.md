@@ -50,7 +50,7 @@ skill. Failed CI runs, pull requests, and commits superseded on
 
 The release version is one patch above the highest stable `cli-vX.Y.Z` tag or the CLI package
 version, whichever is greater. With a `0.3.0` baseline and no higher tag, the next release is `0.3.1`.
-Update the CLI package manifest, both host plugin manifests, and the CLI workspace entry in
+Update the CLI package manifest, the Codex, Claude, and Hermes plugin manifests, and the CLI workspace entry in
 `bun.lock` together to a higher minor or major baseline when needed; automatic releases continue
 with the next patch in that series. CI tests release preparation against the checked-in metadata
 to catch version drift before publishing.

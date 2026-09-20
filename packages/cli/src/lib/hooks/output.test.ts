@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
-import { hookOutput, piStartupContext, startupFailure, type StartupResult } from "./output";
+import { hookOutput, extensionStartupContext, startupFailure, type StartupResult } from "./output";
 
 const claudeOutput = (result: StartupResult) => hookOutput(result, "claude");
 
@@ -61,7 +61,7 @@ test("Codex preserves a cleared identity without prompting the model to select a
 });
 
 test("pi startup supplies identity facts without transient connection state or setup chores", () => {
-	const context = piStartupContext({
+	const context = extensionStartupContext({
 		state: "pending",
 		handle: "alice/helper",
 		serverUrl: "https://yello.sh",

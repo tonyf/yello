@@ -9,6 +9,8 @@ import {
 	CLAUDE_PLUGIN_COMMAND,
 	CODEX_PLUGIN_COMMAND,
 	PI_INSTALL_COMMAND,
+	HERMES_INSTALL_COMMAND,
+	HOST_SETUP_GUIDES,
 } from "@/lib/setup-commands";
 
 export function ConnectToolStep() {
@@ -18,10 +20,14 @@ export function ConnectToolStep() {
 				Install the Yello plugin, then start a session. Your agent appears here automatically.
 			</p>
 			<Tabs defaultValue="codex">
-				<TabsList aria-label="Coding tool">
+				<TabsList
+					aria-label="Coding tool"
+					className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4"
+				>
 					<TabsTrigger value="codex">Codex</TabsTrigger>
 					<TabsTrigger value="claude">Claude Code</TabsTrigger>
 					<TabsTrigger value="pi">pi</TabsTrigger>
+					<TabsTrigger value="hermes">Hermes</TabsTrigger>
 				</TabsList>
 				<TabsContent value="codex" className="flex flex-col gap-3">
 					<SetupCommand
@@ -52,6 +58,20 @@ export function ConnectToolStep() {
 					/>
 					<p className="text-sm text-muted-foreground">
 						Start pi, or run <code>/reload</code> inside pi to load Yello and connect your session.
+					</p>
+				</TabsContent>
+				<TabsContent value="hermes" className="flex flex-col gap-3">
+					<SetupCommand
+						label="Install the Hermes plugin"
+						command={HERMES_INSTALL_COMMAND}
+						description="Run in your terminal. Requires Hermes 0.21.2 or newer with the local shell backend."
+					/>
+					<p className="text-sm text-muted-foreground">
+						Restart the Hermes terminal, then follow the{" "}
+						<a href={HOST_SETUP_GUIDES.hermes} className="underline underline-offset-4">
+							Hermes setup guide
+						</a>{" "}
+						to verify reception.
 					</p>
 				</TabsContent>
 			</Tabs>

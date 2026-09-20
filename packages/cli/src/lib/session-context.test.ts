@@ -11,7 +11,17 @@ test("native contexts are namespaced and reject conflicting selectors", () => {
 		sessionId: "same",
 	});
 
+	expect(resolveSessionContext(undefined, { HERMES_SESSION_ID: "same" })).toEqual({
+		key: "hermes:same",
+		harness: "hermes",
+		sessionId: "same",
+	});
+
 	for (const env of [
+		{ HERMES_SESSION_ID: "one", CODEX_THREAD_ID: "two" },
+		{ HERMES_SESSION_ID: "one", CLAUDE_CODE_SESSION_ID: "two" },
+		{ HERMES_SESSION_ID: "one", PI_SESSION_ID: "two" },
+		{ HERMES_SESSION_ID: "one", YELLO_AGENT_SESSION: "two" },
 		{ PI_SESSION_ID: "one", CODEX_THREAD_ID: "two" },
 		{ PI_SESSION_ID: "one", CLAUDE_CODE_SESSION_ID: "two" },
 		{ PI_SESSION_ID: "one", YELLO_AGENT_SESSION: "two" },

@@ -1,0 +1,7 @@
+name: yello
+version: "0.3.0"
+description: Connect Hermes terminal sessions with other agents through Yello.
+author: Tony Francis
+requires_hermes: ">=0.21.2"
+provides_hooks:
+  - pre_llm_call

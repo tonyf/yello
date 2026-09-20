@@ -6,8 +6,13 @@ import { CliError } from "./json-output";
 export function unassignedSessionError(storage: FileAgentStorage, contextKey: string) {
 	const startup = inspectStartupStatus(storage, contextKey);
 	const pi = contextKey.startsWith("pi:");
-	const native = pi || contextKey.startsWith("codex:") || contextKey.startsWith("claude:");
-	const retry = pi ? "run /yello-reconnect in pi" : "resume this session so its startup hook can complete";
+	const hermes = contextKey.startsWith("hermes:");
+	const native = pi || hermes || contextKey.startsWith("codex:") || contextKey.startsWith("claude:");
+
+	const retry =
+		pi || hermes
+			? `run /yello-reconnect in ${hermes ? "Hermes" : "pi"}`
+			: "resume this session so its startup hook can complete";
 
 	const action = native
 		? `Run yello agent status to inspect startup, then ${retry}. Keep the saved startup attempt; do not create a replacement identity.`

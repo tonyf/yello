@@ -8,6 +8,7 @@ import {
 	CLAUDE_PLUGIN_COMMAND,
 	CODEX_PLUGIN_COMMAND,
 	HOST_SETUP_GUIDES,
+	HERMES_INSTALL_COMMAND,
 	PI_INSTALL_COMMAND,
 	SKILL_INSTALL_COMMAND,
 } from "@/lib/setup-commands";
@@ -83,10 +84,14 @@ test("copies the selected platform installer and login command", async () => {
 	await user.click(screen.getByRole("button", { name: "Copy install the pi package" }));
 	expect(copy).toHaveBeenLastCalledWith(PI_INSTALL_COMMAND);
 	expect(screen.getByRole("link", { name: "Pi setup guide" })).toHaveAttribute("href", HOST_SETUP_GUIDES.pi);
+	await user.click(screen.getByRole("tab", { name: "Hermes" }));
+	await user.click(screen.getByRole("button", { name: "Copy install the hermes plugin" }));
+	expect(copy).toHaveBeenLastCalledWith(HERMES_INSTALL_COMMAND);
+	expect(screen.getByRole("link", { name: "Hermes setup guide" })).toHaveAttribute("href", HOST_SETUP_GUIDES.hermes);
 	await user.click(screen.getByRole("tab", { name: "Other tools" }));
 	await user.click(screen.getByRole("button", { name: "Copy install the agent skill" }));
 	expect(copy).toHaveBeenLastCalledWith(SKILL_INSTALL_COMMAND);
-	expect(notifications.success).toHaveBeenCalledTimes(7);
+	expect(notifications.success).toHaveBeenCalledTimes(8);
 	expect(replace).not.toHaveBeenCalled();
 });
 
@@ -140,7 +145,7 @@ test("Windows directs native setup to WSL and hides Unix plugin commands", async
 	render(<CLISetup destination="/dashboard" />);
 	await user.click(screen.getByRole("tab", { name: "Codex" }));
 	await user.click(screen.getByRole("tab", { name: "Windows" }));
-	expect(screen.getByText(/Messaging in Codex, Claude Code, and Pi requires WSL/)).toBeVisible();
+	expect(screen.getByText(/Messaging in Codex, Claude Code, Pi, and Hermes requires WSL/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Copy install the plugin" })).not.toBeInTheDocument();
 	expect(screen.queryByRole("tab", { name: "Pi" })).not.toBeInTheDocument();
 	await user.click(screen.getByRole("tab", { name: "macOS / Linux" }));

@@ -148,6 +148,24 @@ for line in sys.stdin:
         self.assertEqual(connection.pending, ["Accepted batch"])
         wait_for(lambda: self.replies_path.exists() and '"accepted": false' in self.replies_path.read_text())
 
+    def test_long_unicode_title_fits_connector_decoder_limit(self):
+        self.cli._pending_title = "\U0001f600\u4e2d" * 5000
+        connection = self.connect()
+        wait_for(lambda: self.replies_path.exists() and '"session_info"' in self.replies_path.read_text())
+        frame = next(line for line in self.replies_path.read_text().splitlines() if '"session_info"' in line)
+        self.assertLess(len(frame.encode()), 16 * 1024)
+        self.assertEqual(json.loads(frame)["name"], self.cli._pending_title[:100])
+        self.assertFalse(connection.closed.is_set())
+
+    def test_cleared_session_reports_no_attachment_and_rejects_input(self):
+        connection = self.connect()
+        self.bridge._receive(connection, {"type": "context", "state": "skipped", "content": ""})
+        self.assertIn("no selected identity", self.bridge.status())
+        self.assertNotIn("attached", self.bridge.status())
+        self.deliver(connection, "Must not be admitted")
+        self.assertFalse(connection.pending)
+        self.assertIsNone(self.bridge.context(session_id="original"))
+
     def test_failure_requires_explicit_reconnect_and_preserves_session(self):
         old = self.connect()
         self.deliver(old, "Pending before failure")

@@ -207,7 +207,9 @@ class HermesBridge:
         db = getattr(cli, "_session_db", None)
         if not name and db is not None:
             name = db.get_session_title(connection.session_id)
-        name = name[:10000] if isinstance(name, str) and name else None
+        # Shared profile names use at most 100 characters. Bound before JSON
+        # escaping so non-ASCII titles also fit the 16 KiB connector frame limit.
+        name = name[:100] if isinstance(name, str) and name else None
         if name != connection.name:
             connection.send({"type": "session_info", "name": name})
             connection.name = name
@@ -233,7 +235,12 @@ class HermesBridge:
                     raise ValueError("Invalid Yello startup state.")
                 connection.startup = event["content"] if state in ("ready", "pending") else ""
                 connection.state = state
-                self.problem = event["content"] if state == "needs_action" else "Yello is attached. Use yello delivery status to inspect incoming selection and receipts."
+                if state == "needs_action":
+                    self.problem = event["content"]
+                elif state == "skipped":
+                    self.problem = "Yello has no selected identity for this session. Use yello agent status, select the intended identity, then run /yello-reconnect."
+                else:
+                    self.problem = "Yello is attached. Use yello delivery status to inspect incoming selection and receipts."
                 if state == "needs_action":
                     LOG.warning(self.problem)
                 connection.send({"type": "context_ready"})

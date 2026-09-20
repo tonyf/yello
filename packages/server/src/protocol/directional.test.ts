@@ -4,9 +4,9 @@ import { DirectionalStreamError, directionalEvents } from "./directional";
 test("errored stream cancellation preserves the read failure and releases its lock", async () => {
 	const failure = new Error("Deadline exceeded");
 	const abort = new AbortController();
-	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	let controller!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
 
-	const body = new ReadableStream<Uint8Array>({
+	const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
 		start(value) {
 			controller = value;
 		},
@@ -20,7 +20,7 @@ test("errored stream cancellation preserves the read failure and releases its lo
 });
 
 test("cleanup rejection does not replace the protocol error", async () => {
-	const body = new ReadableStream<Uint8Array>({
+	const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
 		start(controller) {
 			controller.enqueue(new TextEncoder().encode('event: error\ndata: {"error":"history_gap"}\n\n'));
 		},

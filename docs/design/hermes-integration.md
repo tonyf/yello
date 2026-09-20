@@ -50,6 +50,11 @@ is used for compatibility testing; the user's installed checkout has unrelated c
 - The adapter waits for startup admission and correlated presentation responses.
   Disconnect or timeout after a write is uncertain. A host response means only
   queued presentation; explicit context-bound Yello ACKs remain necessary.
+- Retained input has a 2 MiB decoded-text budget and a separate wire cap that
+  allows JSON's worst-case escaping. Approved sharing-token substitution can
+  expand a valid API request before delivery; its outer JSON frame can exceed
+  1 MiB even when the stored record does not. Over-budget decoded input is
+  explicitly rejected without dropping earlier input or closing the connector.
 - Changing the selected identity closes the connector and drops staged input.
   `/yello-reconnect` reattaches the selected identity. It never bypasses writer
   review, creates a replacement for a failed attempt, or acknowledges input.
@@ -79,8 +84,8 @@ without conflicts.
 | Level | Evidence | State |
 | --- | --- | --- |
 | Automated adapter boundary | Startup admission, host rejection, uncertain output, cancellation, stale session replies, authority revalidation | Pass |
-| Automated Python boundary | First idle startup, busy staging, session/subagent isolation, bounded buffers, reconnect, title bounds, cleared state, shutdown, unsupported modes | 12 tests pass |
-| Actual host compatibility | Actual PluginManager, shared skill, middleware, input, monitor/modal handling, idle-to-busy race, abort repair, unload; original bridge fails approval and abort regressions | 17 tests pass on macOS and Linux, including the 12 boundary tests |
+| Automated Python boundary | First idle startup, busy staging, session/subagent isolation, JSON expansion through the child pipe, bounded buffers, reconnect, title bounds, cleared state, shutdown, unsupported modes | 13 tests pass |
+| Actual host compatibility | Actual PluginManager, shared skill, middleware, input, monitor/modal handling, idle-to-busy race, abort repair, unload; original bridge fails approval, abort, and frame-size regressions | 18 tests pass on macOS and Linux, including the 13 boundary tests |
 | Shared startup | Pi/Hermes provisioning once, resume, native status, metadata, persistent selection, missing login | Pass |
 | Shared SSE cleanup | Read and protocol failures survive cleanup; cancellation does not cause a second unhandled rejection; reader lock released | 4 protocol tests pass |
 | Publishing | Native manifest alignment, mirrored assets, removed-file cleanup; packed npm artifact contains Python entry, bridge, wrapper, skill and references without bytecode | 5 publishing tests and artifact inspection pass |

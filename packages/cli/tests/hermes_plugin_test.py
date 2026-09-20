@@ -48,6 +48,10 @@ print(json.dumps({'type':'context','contextKey':'hermes:'+session,'state':'pendi
 for line in sys.stdin:
     with open(os.environ['YELLO_HERMES_TEST_REPLIES'], 'a') as out:
         out.write(line)
+    command = json.loads(line)
+    if command['type'] == 'test_delivery':
+        command['type'] = 'delivery'
+        print(json.dumps(command, ensure_ascii=False), flush=True)
 """)
         executable.chmod(0o755)
         self.env_path = directory / "environment.json"
@@ -144,9 +148,39 @@ for line in sys.stdin:
     def test_bounded_buffer_rejects_without_losing_admitted_input(self):
         connection = self.connect()
         self.deliver(connection, "Accepted batch")
-        self.deliver(connection, "x" * bridge_module.MAX_FRAME)
+        self.deliver(connection, "x" * bridge_module.MAX_PENDING_BYTES)
         self.assertEqual(connection.pending, ["Accepted batch"])
         wait_for(lambda: self.replies_path.exists() and '"accepted": false' in self.replies_path.read_text())
+
+    def test_json_expansion_crosses_pipe_without_stopping_delivery(self):
+        connection = self.connect()
+        grant = "[[pii:00000000-0000-4000-8000-000000000000]]"
+        # A permitted repeated email is replaced by a sharing token after the
+        # request-size check. Its record fits 1 MiB, but the native JSON wrapper
+        # adds another level of escaping. Exercise the real child pipe reader.
+        stored = (grant + " ") * 20500 + "\u0001" * 19000
+        envelope = json.dumps({"messages": [{"content": stored}]}, ensure_ascii=False)
+        event = {"type": "test_delivery", "id": str(uuid.uuid4()), "content": envelope}
+        self.assertLess(len(envelope.encode()), 1024 * 1024)
+        self.assertGreater(len(json.dumps(event).encode()), 1024 * 1024)
+        connection.send(event)
+        wait_for(lambda: connection.pending or connection.closed.is_set())
+        self.assertFalse(connection.closed.is_set())
+        self.assertEqual(connection.pending, [envelope])
+        wait_for(lambda: '"accepted": true' in self.replies_path.read_text())
+
+        # A complete, framed but over-budget payload is rejected without losing
+        # admitted input or closing the connector. It can deliver again after
+        # the model consumes the pending batch.
+        connection.send({"type": "test_delivery", "id": str(uuid.uuid4()),
+                         "content": "x" * (bridge_module.MAX_PENDING_BYTES + 1)})
+        wait_for(lambda: '"accepted": false' in self.replies_path.read_text())
+        self.assertFalse(connection.closed.is_set())
+        self.assertEqual(connection.pending, [envelope])
+        self.assertIn(envelope, self.bridge.context(session_id="original")["context"])
+        connection.send({"type": "test_delivery", "id": str(uuid.uuid4()), "content": "Next batch"})
+        wait_for(lambda: connection.pending == ["Next batch"])
+        self.assertFalse(connection.closed.is_set())
 
     def test_long_unicode_title_fits_connector_decoder_limit(self):
         self.cli._pending_title = "\U0001f600\u4e2d" * 5000

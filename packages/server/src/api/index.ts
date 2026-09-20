@@ -1,13 +1,16 @@
 import { type AuthType, setupAuth } from "@server/features/auth";
 import { handleAuthRequest } from "@server/features/auth/auth-handler";
+import { requireLegalAcceptance } from "@server/features/auth/legal-middleware";
 import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
 import { openAPIRouteHandler } from "hono-openapi";
 import { activity } from "./activity";
 import agents from "./agents";
+import { analytics } from "./analytics";
 import billing from "./billing";
 import chats from "./chats";
 import connections from "./connections";
+import { legal } from "./legal";
 import media from "./media";
 import outboundRules from "./outbound-rules";
 import permissions from "./permissions";
@@ -24,11 +27,14 @@ const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/username-reservations", usernameReservations)
 	.all("/auth/*", (c) => handleAuthRequest(c.req.raw))
 	.use("*", setupAuth)
+	.route("/legal", legal)
+	.route("/billing", billing)
+	.route("/analytics", analytics)
+	.use("*", requireLegalAcceptance)
 	.route("/media", media)
 	.route("/activity", activity)
 	.route("/setup", setup)
 	.route("/agents", agents)
-	.route("/billing", billing)
 	.route("/profiles", profiles)
 	.route("/connections", connections)
 	.route("/chats", chats)

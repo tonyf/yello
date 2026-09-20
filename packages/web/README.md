@@ -20,25 +20,25 @@ bun run build     # production bundle (served statically by the API server)
 
 ## Analytics
 
-Set `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` in `packages/web/.env.local`
-for local development. Set the same values in the Railway server service and the
-GitHub repository variables for production. Vite embeds them at build time;
-the Dockerfile and CI forward both variables. These are public browser project
-settings, not a PostHog personal API key. Without both, analytics stays disabled.
+Product analytics is optional and off by default. `AnalyticsProvider` loads each
+signed-in person's account preference from Yello. A nonblocking dashboard card
+offers equally prominent Allow analytics and No thanks choices. The persistent
+control is Settings → Privacy. Consent is separate from Terms acceptance.
 
-`AnalyticsProvider` loads PostHog only after Better Auth confirms a live signed-in
-session. The first event already uses the stable user ID. PostHog captures SPA
-pageviews and interactions with the `2026-05-30` defaults. Identity is held in
-memory; signing out, losing the session, expiry, or switching accounts stops
-capture and clears that identity. Anonymous visitors never initialize PostHog.
+The browser sends only allowlisted page categories to `/api/analytics/capture`
+after consent. The server checks the current grant before forwarding to PostHog.
+It does not forward browser headers, URLs, query strings, account details, or
+user-authored content. There is no browser PostHog SDK, autocapture, replay,
+feature-flag request, or analytics cookie. Anonymous visitors do not collect.
 
-Components can capture custom events with `usePostHog` from
-`@/components/analytics-provider`: call `posthog?.capture("event_name", properties)`.
-The hook returns no client before authenticated initialization or after sign-out.
-This small React context stays mounted while the SDK loads or stops, preserving
-page state. Keep SDK initialization in the provider so public routes cannot start
-anonymous tracking. The server CSP allows PostHog Cloud; a self-hosted ingestion
-host would also need to be allowed there.
+A pending withdrawal is retained in necessary browser preference storage so a
+failed save does not restart collection after reload or in another tab.
+Preferences refresh on focus and across tabs. Server enforcement also covers
+other devices immediately after a withdrawal commits. Never buffer or replay
+pre-consent events. Add future event types to the shared strict schema in
+`packages/server/src/protocol/analytics.ts`; arbitrary event properties are not
+supported. See [server analytics setup](../server/README.md#product-analytics)
+for provider credentials and deletion processing.
 
 ## `cn` build tables
 

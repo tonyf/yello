@@ -26,7 +26,9 @@ export const Route = createRootRoute({
 
 function RootComponent() {
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
-	const isMarketingPage = pathname === "/" || pathname === "/about";
+
+	const isMarketingPage =
+		pathname === "/" || pathname === "/about" || pathname === "/legal/terms" || pathname === "/legal/privacy";
 
 	return (
 		<QueryClientProvider client={queryClient}>

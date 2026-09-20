@@ -1,0 +1,340 @@
+import { readdir, readFile } from "node:fs/promises";
+import type { PGlite } from "@electric-sql/pglite";
+import type { AuthType } from "@server/features/auth/middleware";
+import { eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@server/db", async () => {
+	const { PGlite } = await import("@electric-sql/pglite");
+	const { drizzle } = await import("drizzle-orm/pglite");
+	const client = new PGlite();
+
+	return { db: drizzle({ client }), dbPool: client };
+});
+
+vi.mock("@server/infra/logger", () => ({ logger: { warn: vi.fn(), error: vi.fn() } }));
+
+import { db, dbPool } from "@server/db";
+import * as s from "@server/db/schema";
+import { processAnalyticsDeletions } from "@server/features/analytics-deletion";
+import { ANALYTICS_CONSENT_TEXT, ANALYTICS_CONSENT_VERSION } from "@server/protocol/analytics";
+import { analytics } from "./analytics";
+
+const client = dbPool as unknown as PGlite;
+
+const owner = "10000000-0000-4000-8000-000000000001";
+
+const peer = "10000000-0000-4000-8000-000000000002";
+
+const transport = vi.fn<typeof fetch>();
+
+function app(userId: string | null = owner, agent = false) {
+	return new Hono<{ Variables: AuthType }>()
+		.use("*", async (c, next) => {
+			c.set("user", userId ? { id: userId, email: "owner@example.test", name: "Owner" } : null);
+			c.set("agentSession", agent ? ({ userId, agent: { id: "runtime" } } as AuthType["agentSession"]) : null);
+			c.set("agent", null);
+			c.set("activeOrganizationId", null);
+			await next();
+		})
+		.route("/analytics", analytics);
+}
+
+async function choose(choice: "granted" | "denied", revision: string | null = null, userId = owner) {
+	return app(userId).request("/analytics/preference", {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ userId, choice, revision, version: ANALYTICS_CONSENT_VERSION }),
+	});
+}
+
+function capture(
+	revision: string,
+	userId: string | null = owner,
+	data: unknown = { event: "page_view", page: "chats" },
+) {
+	return app(userId).request("/analytics/capture", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ userId: userId ?? owner, revision, data }),
+	});
+}
+
+beforeAll(async () => {
+	const directory = new URL("../../drizzle/", import.meta.url);
+
+	for (const folder of (await readdir(directory)).sort())
+		await client.exec(await readFile(new URL(`${folder}/migration.sql`, directory), "utf8"));
+}, 30_000);
+
+beforeEach(async () => {
+	vi.stubEnv("POSTHOG_API_KEY", "phc_test");
+	vi.stubEnv("POSTHOG_HOST", "https://us.i.posthog.com");
+	vi.stubEnv("POSTHOG_API_HOST", "https://us.posthog.com");
+	vi.stubEnv("POSTHOG_PROJECT_ID", "123");
+	vi.stubEnv("POSTHOG_PERSONAL_API_KEY", "test_private_key");
+	vi.stubGlobal("fetch", transport);
+	transport.mockReset().mockResolvedValue(
+		Response.json(
+			{
+				persons_found: 1,
+				persons_deleted: 0,
+				persons_queued_for_deletion: 1,
+				events_queued_for_deletion: true,
+				recordings_queued_for_deletion: true,
+				deletion_errors: [],
+			},
+			{ status: 202 },
+		),
+	);
+	await db.delete(s.user);
+	await db.delete(s.analyticsDeletion);
+	await db
+		.insert(s.user)
+		.values([owner, peer].map((id) => ({ id, name: "Owner", email: `${id}@example.test`, createdAt: new Date() })));
+});
+
+afterAll(async () => {
+	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
+	await client.close();
+});
+
+it("defaults existing accounts to unknown without collecting or inventing consent", async () => {
+	const response = await app().request(`/analytics/preference?userId=${owner}`);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(await response.json()).toMatchObject({ choice: "unknown", revision: null, updatedAt: null, available: true });
+	expect(await (await capture(crypto.randomUUID())).json()).toEqual({ captured: false });
+	expect(transport).not.toHaveBeenCalled();
+	expect(await db.select().from(s.analyticsConsentRecord)).toHaveLength(0);
+});
+
+it("requires a human session and cannot act on another account", async () => {
+	for (const server of [app(null), app(owner, true)]) {
+		expect((await server.request(`/analytics/preference?userId=${owner}`)).status).toBe(401);
+		expect((await server.request("/analytics/preference", { method: "PUT" })).status).toBe(401);
+	}
+
+	const granted = await (await choose("granted")).json();
+	expect(await (await capture(granted.revision, peer)).json()).toEqual({ captured: false });
+	expect((await capture(granted.revision, null)).status).toBe(401);
+	expect(transport).not.toHaveBeenCalled();
+});
+
+it("records the exact wording, version and time independently of contract assent", async () => {
+	const response = await choose("granted");
+	expect(response.status).toBe(200);
+	const granted = await response.json();
+	const [record] = await db.select().from(s.analyticsConsentRecord);
+	expect(record).toMatchObject({
+		userId: owner,
+		revision: granted.revision,
+		choice: "granted",
+		version: ANALYTICS_CONSENT_VERSION,
+		wording: ANALYTICS_CONSENT_TEXT,
+	});
+	expect(record.createdAt).toBeInstanceOf(Date);
+	expect(await db.select().from(s.legalAcceptance)).toHaveLength(0);
+	expect((await app(peer).request(`/analytics/preference?userId=${peer}`)).status).toBe(200);
+});
+
+it("forwards only the approved event fields using a server-owned grant identity", async () => {
+	const granted = await (await choose("granted")).json();
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: true });
+	const [url, options] = transport.mock.calls[0];
+	expect(String(url)).toBe("https://us.i.posthog.com/i/v0/e/");
+	const body = JSON.parse(String(options?.body));
+	const [preference] = await db.select().from(s.analyticsPreference);
+	expect(body).toEqual({
+		api_key: "phc_test",
+		distinct_id: preference.distinctId,
+		event: "$pageview",
+		timestamp: expect.any(String),
+		properties: { page: "chats", $geoip_disable: true },
+	});
+	expect(body.distinct_id).not.toBe(owner);
+});
+
+it.each([
+	{ event: "page_view", page: "chats", message: "private content" },
+	{ event: "page_view", page: "/chats?token=secret" },
+	{ event: "$identify", page: "chats" },
+])("rejects unapproved properties and event names: %j", async (data) => {
+	const granted = await (await choose("granted")).json();
+	expect((await capture(granted.revision, owner, data)).status).toBe(400);
+	expect(transport).not.toHaveBeenCalled();
+});
+
+it("withdraws for all devices, keeps an audit record, and durably queues old and legacy IDs", async () => {
+	const granted = await (await choose("granted")).json();
+	const [before] = await db.select().from(s.analyticsPreference);
+	const denied = await (await choose("denied", granted.revision)).json();
+	expect(denied.choice).toBe("denied");
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
+	expect(transport).not.toHaveBeenCalled();
+	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId).sort()).toEqual(
+		[owner, before.distinctId].sort(),
+	);
+	expect(await db.select().from(s.analyticsConsentRecord)).toHaveLength(2);
+});
+
+it("rejects stale choices so an older open device cannot undo a withdrawal", async () => {
+	const granted = await (await choose("granted")).json();
+	await choose("denied", granted.revision);
+	expect((await choose("granted", granted.revision)).status).toBe(409);
+	expect((await (await app().request(`/analytics/preference?userId=${owner}`)).json()).choice).toBe("denied");
+});
+
+it("rotates the grant identity on a later opt-in without cancelling pending deletion", async () => {
+	const granted = await (await choose("granted")).json();
+	const [before] = await db.select().from(s.analyticsPreference);
+	const denied = await (await choose("denied", granted.revision)).json();
+	const regranted = await (await choose("granted", denied.revision)).json();
+	const [after] = await db.select().from(s.analyticsPreference);
+	expect(after.distinctId).not.toBe(before.distinctId);
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
+	expect(await (await capture(regranted.revision)).json()).toEqual({ captured: true });
+	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId)).toContain(before.distinctId);
+});
+
+it("keeps collection off if provider deletion is not configured, but still permits refusal", async () => {
+	vi.stubEnv("POSTHOG_PERSONAL_API_KEY", "");
+	expect((await (await app().request(`/analytics/preference?userId=${owner}`)).json()).available).toBe(false);
+	expect((await choose("granted")).status).toBe(503);
+	expect((await choose("denied")).status).toBe(200);
+	expect(transport).not.toHaveBeenCalled();
+});
+
+it("survives account deletion and retries provider failures without discarding the job", async () => {
+	await choose("granted");
+	const [preference] = await db.select().from(s.analyticsPreference);
+	await db.delete(s.user).where(eq(s.user.id, owner));
+	expect(await db.select().from(s.analyticsPreference)).toHaveLength(0);
+	expect(await db.select().from(s.analyticsConsentRecord)).toHaveLength(0);
+	await db.update(s.analyticsDeletion).set({ nextAttemptAt: new Date(0) });
+	transport.mockResolvedValue(Response.json({ error: "unavailable" }, { status: 503 }));
+	expect(await processAnalyticsDeletions()).toBe(2);
+	expect((await db.select().from(s.analyticsDeletion)).every((job) => job.attempts === 1)).toBe(true);
+	await db.update(s.analyticsDeletion).set({ nextAttemptAt: new Date(0) });
+	transport.mockImplementation(async () =>
+		Response.json(
+			{
+				persons_found: 1,
+				persons_deleted: 0,
+				persons_queued_for_deletion: 1,
+				events_queued_for_deletion: true,
+				recordings_queued_for_deletion: true,
+				deletion_errors: [],
+			},
+			{ status: 202 },
+		),
+	);
+	expect(await processAnalyticsDeletions()).toBe(2);
+	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(0);
+	const bodies = transport.mock.calls.slice(-2).map(([, options]) => JSON.parse(String(options?.body)));
+	expect(bodies).toContainEqual({
+		distinct_ids: [preference.distinctId],
+		delete_events: true,
+		delete_recordings: true,
+	});
+});
+
+it("does not treat an incomplete provider response as successful deletion", async () => {
+	await choose("denied");
+	transport.mockImplementation(async () =>
+		Response.json(
+			{
+				persons_found: 1,
+				persons_deleted: 0,
+				persons_queued_for_deletion: 1,
+				events_queued_for_deletion: false,
+				recordings_queued_for_deletion: true,
+				deletion_errors: [],
+			},
+			{ status: 202 },
+		),
+	);
+	await processAnalyticsDeletions();
+	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(1);
+});
+
+it("waits for an already-started send before committing a withdrawal", async () => {
+	const granted = await (await choose("granted")).json();
+	let finish!: (response: Response) => void;
+	transport.mockImplementationOnce(
+		() =>
+			new Promise<Response>((resolve) => {
+				finish = resolve;
+			}),
+	);
+	const sending = capture(granted.revision);
+	await vi.waitFor(() => expect(transport).toHaveBeenCalledOnce());
+	let withdrawn = false;
+
+	const withdrawing = choose("denied", granted.revision).then((response) => {
+		withdrawn = true;
+
+		return response;
+	});
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(withdrawn).toBe(false);
+	finish(Response.json({ status: 1 }));
+	await sending;
+	expect((await withdrawing).status).toBe(200);
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
+	expect(transport).toHaveBeenCalledOnce();
+});
+
+it("rejects an expected account mismatch even when both revisions are null", async () => {
+	const response = await app(peer).request("/analytics/preference", {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ userId: owner, choice: "granted", revision: null, version: ANALYTICS_CONSENT_VERSION }),
+	});
+
+	expect(response.status).toBe(409);
+	expect(await db.select().from(s.analyticsPreference)).toHaveLength(0);
+	expect((await app(peer).request(`/analytics/preference?userId=${owner}`)).status).toBe(409);
+});
+
+it("retains unmatched deletions for explicit review after bounded retries", async () => {
+	await choose("denied");
+	transport.mockImplementation(async () =>
+		Response.json(
+			{
+				persons_found: 0,
+				persons_deleted: 0,
+				persons_queued_for_deletion: 0,
+				events_queued_for_deletion: false,
+				recordings_queued_for_deletion: false,
+				deletion_errors: [],
+			},
+			{ status: 202 },
+		),
+	);
+
+	for (let attempt = 0; attempt < 5; attempt++) {
+		await db.update(s.analyticsDeletion).set({ nextAttemptAt: new Date(0) });
+		expect(await processAnalyticsDeletions()).toBe(1);
+	}
+
+	expect(await db.select().from(s.analyticsDeletion)).toEqual([
+		expect.objectContaining({ distinctId: owner, attempts: 5, status: "needs_review" }),
+	]);
+	expect(await processAnalyticsDeletions()).toBe(0);
+	expect(transport).toHaveBeenCalledTimes(5);
+});
+
+it("does not queue analytics erasure for a rolled-back account deletion", async () => {
+	await choose("granted");
+	await expect(
+		db.transaction(async (tx) => {
+			await tx.delete(s.user).where(eq(s.user.id, owner));
+			throw new Error("rollback");
+		}),
+	).rejects.toThrow("rollback");
+	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(0);
+	expect(await db.select().from(s.analyticsPreference)).toHaveLength(1);
+});

@@ -56,13 +56,13 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 				return new Response("not found", { status: 404 });
 			},
 		});
-	});
+	}, 60_000);
 
 	afterAll(async () => {
 		server?.stop(true);
 
 		if (root) await rm(root, { recursive: true, force: true });
-	});
+	}, 30_000);
 
 	async function run(args: string[], input = "", cli?: string) {
 		const entry = cli ? [cli] : [process.execPath, resolve(import.meta.dir, "../dist/index.js")];

@@ -54,7 +54,8 @@ complete result when the process exits unsuccessfully.
 
 `--threshold` defaults to 0.5. `--threads` defaults to at most four CPU threads.
 `--timeout` defaults to 120 seconds per model load or classification. No background process
-or listening socket remains after the command exits. Privacy commands disable Sentry.
+or listening socket remains after the command exits. The native helper watches its owning
+CLI process and exits if that process is forcibly terminated. Privacy commands disable Sentry.
 
 For an offline installation, supply the pinned GGUF and compatible helper already on disk:
 
@@ -102,4 +103,12 @@ passed with names, emails, secrets, phone numbers, Unicode, empty inputs, and tr
 Packaged CLI F16 and npm helper download/offline reuse tests passed. The CLI suite passed with
 855 passing tests, 14 skipped, and no failures. Typecheck, lint, formatting, and publishing tests
 passed. Hosted builds exposed an upstream missing cstdint include on musl and unconditional GCC
-warning flags on MSVC; the build applies scoped portability fixes. Cross-platform CI remains pending.
+warning flags on MSVC; the build applies scoped portability fixes.
+
+2026-09-20: all eight native helpers now compile. Packaged F16 inference and npm helper download/
+offline reuse passed on both macOS targets, both glibc Linux targets, and Windows x64; both musl
+targets passed packaged F16 inference. Windows ARM64 reached npm archive extraction, where its
+test hook needed more than the default five seconds. Review also reproduced an orphaned helper
+after forced CLI termination; a native parent-lifetime guard and real-model cancellation test
+now cover that failure. Final hosted validation and review are tracked in
+[PR #220](https://github.com/tonyf/yello/pull/220).

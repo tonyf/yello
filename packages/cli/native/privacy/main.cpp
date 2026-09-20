@@ -5,13 +5,41 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <thread>
+#include <chrono>
 #ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace {
 using context = std::unique_ptr<pf_ctx, decltype(&pf_free)>;
+
+// The CLI can be killed without running its finally block. Bind this helper to
+// its owner before loading weights so cancellation cannot leave inference running.
+void watch_parent(unsigned long parent_pid) {
+#ifdef _WIN32
+    HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(parent_pid));
+    if (!parent) throw std::runtime_error("parent unavailable");
+    std::thread([parent] {
+        WaitForSingleObject(parent, INFINITE);
+        CloseHandle(parent);
+        std::_Exit(0);
+    }).detach();
+#else
+    if (static_cast<unsigned long>(getppid()) != parent_pid)
+        throw std::runtime_error("parent unavailable");
+    std::thread([parent_pid] {
+        while (static_cast<unsigned long>(getppid()) == parent_pid)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::_Exit(0);
+    }).detach();
+#endif
+}
 
 void classify(pf_ctx * ctx, const std::string & text, float threshold) {
     pf_entity * raw = nullptr;
@@ -45,17 +73,21 @@ int main(int argc, char ** argv) {
         std::cout << "yello-privacy 1 " << PF_REVISION << '\n';
         return 0;
     }
-    if (argc != 4) {
-        std::cerr << "usage: yello-privacy MODEL THRESHOLD THREADS\n";
+    if (argc != 5) {
+        std::cerr << "usage: yello-privacy MODEL THRESHOLD THREADS PARENT_PID\n";
         return 2;
     }
     char * threshold_end = nullptr;
     const float threshold = std::strtof(argv[2], &threshold_end);
     char * threads_end = nullptr;
     const long threads = std::strtol(argv[3], &threads_end, 10);
+    char * parent_end = nullptr;
+    const unsigned long parent_pid = std::strtoul(argv[4], &parent_end, 10);
     if (!*argv[2] || *threshold_end || !std::isfinite(threshold) || threshold < 0 || threshold > 1 ||
-        !*argv[3] || *threads_end || threads < 1 || threads > 256) return 2;
+        !*argv[3] || *threads_end || threads < 1 || threads > 256 ||
+        !*argv[4] || *parent_end || !parent_pid || parent_pid > 0x7fffffffUL) return 2;
     try {
+        watch_parent(parent_pid);
         context ctx(pf_load(argv[1], "cpu", static_cast<int>(threads)), pf_free);
         if (!ctx || pf_last_error(ctx.get())) throw std::runtime_error("model load failed");
         std::cout << "{\"protocol\":1,\"ready\":true}\n" << std::flush;

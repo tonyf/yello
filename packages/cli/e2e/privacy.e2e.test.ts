@@ -11,6 +11,7 @@ const cliPath = process.env.YELLO_PRIVACY_CLI;
 
 describe.skipIf(!model)("real local privacy inference", () => {
 	let config: string;
+	let runtime: string;
 	const entry = cliPath ? [cliPath] : [process.execPath, resolve(import.meta.dir, "../src/index.ts")];
 
 	async function run(args: string[], input = "") {
@@ -45,6 +46,7 @@ describe.skipIf(!model)("real local privacy inference", () => {
 		if (native) args.push("--runtime", native);
 		const result = await run(args);
 		expect(result.code, result.stderr + result.stdout).toBe(0);
+		runtime = JSON.parse(result.stdout).data.runtimePath;
 	}, 180_000);
 
 	afterAll(async () => {
@@ -80,5 +82,79 @@ describe.skipIf(!model)("real local privacy inference", () => {
 	test("default text output preserves newline and --categories is respected", async () => {
 		const result = await run(["redact", "--categories", "email"], "Contact John Doe at jdoe@example.com.\n");
 		expect(result).toEqual({ code: 0, stderr: "", stdout: "Contact John Doe at [redacted email].\n" });
+	}, 120_000);
+
+	test("native inference stops when its owner is forcibly terminated", async () => {
+		const owner = Bun.spawn(
+			[
+				process.execPath,
+				"-e",
+				`
+				const helper = Bun.spawn([process.env.PRIVACY_TEST_RUNTIME, process.env.PRIVACY_TEST_MODEL, "0.5", "1", String(process.pid)], {
+					stdin: "pipe", stdout: "pipe", stderr: "ignore",
+				});
+				const reader = helper.stdout.getReader();
+				let ready = "";
+				while (!ready.includes("\\n")) {
+					const next = await reader.read();
+					if (next.done) process.exit(1);
+					ready += new TextDecoder().decode(next.value);
+				}
+				if (!JSON.parse(ready).ready) process.exit(1);
+				const text = Buffer.from("Contact John Doe at jdoe@example.com. ".repeat(2000));
+				const header = Buffer.alloc(4);
+				header.writeUInt32LE(text.length);
+				helper.stdin.write(header);
+				helper.stdin.write(text);
+				await helper.stdin.flush();
+				await Bun.sleep(300);
+				if (helper.exitCode !== null) process.exit(1);
+				console.log(helper.pid);
+				await helper.exited;
+				`,
+			],
+			{
+				env: { ...process.env, PRIVACY_TEST_RUNTIME: runtime, PRIVACY_TEST_MODEL: model! },
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+
+		let helperPid: number | undefined;
+
+		function helperAlive() {
+			try {
+				process.kill(helperPid!, 0);
+			} catch {
+				return false;
+			}
+
+			if (process.platform === "win32") return true;
+
+			const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(helperPid)])
+				.stdout.toString()
+				.trim();
+
+			return state !== "" && !state.startsWith("Z");
+		}
+
+		try {
+			const reader = owner.stdout.getReader();
+			const message = await reader.read();
+			helperPid = Number(new TextDecoder().decode(message.value).trim());
+			expect(helperPid).toBeGreaterThan(0);
+			expect(helperAlive()).toBe(true);
+			owner.kill("SIGKILL");
+			await owner.exited;
+			const deadline = Date.now() + 5_000;
+
+			while (helperAlive() && Date.now() < deadline) await Bun.sleep(50);
+			expect(helperAlive()).toBe(false);
+		} finally {
+			owner.kill();
+			await owner.exited;
+
+			if (helperPid && helperAlive()) process.kill(helperPid, "SIGKILL");
+		}
 	}, 120_000);
 });

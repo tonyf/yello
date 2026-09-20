@@ -19,7 +19,7 @@ export class PrivacyWorker {
 		threads: number,
 		private readonly timeoutMs: number,
 	) {
-		this.process = Bun.spawn([runtime, model, String(threshold), String(threads)], {
+		this.process = Bun.spawn([runtime, model, String(threshold), String(threads), String(process.pid)], {
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "ignore",

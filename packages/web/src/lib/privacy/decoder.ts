@@ -105,6 +105,12 @@ function trimmedSpan(
 	end: number,
 	bytes: Uint8Array,
 ): PiiSpan | undefined {
+	// BPE can split a multibyte character. Match native token offsets by
+	// widening selected pieces to whole UTF-8 characters before trimming.
+	while (start > 0 && (bytes[start] & 0xc0) === 0x80) start--;
+
+	while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end++;
+
 	// The byte-level tokenizer includes leading whitespace in token pieces.
 	while (start < end && bytes[start] <= 32) start++;
 

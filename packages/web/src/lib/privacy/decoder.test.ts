@@ -1,9 +1,32 @@
 import { ByteLevelDecoder } from "@huggingface/tokenizers";
+import { readPiiReport } from "@yellobook/privacy";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import { MODEL_LABELS } from "@yellobook/privacy/model";
 import { expect, test } from "vitest";
 import { decodePiiLogits, tokenByteOffsets } from "./decoder";
 
 const labels = ["O", ...MODEL_LABELS.flatMap((label) => ["B", "I", "E", "S"].map((tag) => `${tag}-${label}`))];
+
+test.each(["é", "😊"])("widens a detected byte inside %s to a valid whole-character report", async (text) => {
+	const bytes = new TextEncoder().encode(text);
+	const offsets: [number, number][] = [...bytes].map((_, i) => [i, i + 1]);
+
+	for (let selected = 0; selected < bytes.length; selected++) {
+		const logits = new Float32Array(bytes.length * labels.length).fill(-10);
+
+		for (let token = 0; token < bytes.length; token++) {
+			const label = token === selected ? "S-private_person" : "O";
+			logits[token * labels.length + labels.indexOf(label)] = 10;
+		}
+
+		const spans = decodePiiLogits(logits, labels, offsets, bytes);
+		expect(spans).toEqual([{ category: "person", start: 0, end: bytes.length }]);
+		const report = await createPiiReport(text, spans);
+		expect(await readPiiReport(text, report)).toEqual([
+			{ category: "person", start: 0, end: bytes.length, value: text },
+		]);
+	}
+});
 
 test("reconstructs exact bytes from real byte-decoder values, including split Unicode and repeated text", () => {
 	const decoder = new ByteLevelDecoder({ type: "ByteLevel" });

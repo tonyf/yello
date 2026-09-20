@@ -1,5 +1,7 @@
 import { db } from "@server/db";
 import { autumn } from "@server/features/billing";
+import { requireOpenBillingScope } from "@server/features/billing-closure";
+import { hasAcceptedTerms, legalScope } from "@server/features/legal";
 import { requireSeatPurchase } from "@server/features/organization-seats";
 import { BILLING_FEATURE_IDS, BILLING_PLAN_IDS, BILLING_PLANS } from "@server/protocol/billing";
 import { autumn as autumnPlugin } from "autumn-js/better-auth";
@@ -35,6 +37,11 @@ export function billingPlugin() {
 			if ("agentSession" in ctx.context && ctx.context.agentSession)
 				throw new APIError("FORBIDDEN", { message: "Human account required" });
 			const organizationId = session.session.activeOrganizationId;
+
+			if (!(await hasAcceptedTerms(legalScope(session.user.id, organizationId))))
+				throw new APIError("FORBIDDEN", {
+					message: "Review the current Terms at /legal/accept before purchasing.",
+				});
 			const params = { ...ctx.body, customerId: organizationId ?? session.user.id };
 			const seats = params.featureQuantities?.[0]?.quantity;
 
@@ -47,10 +54,12 @@ export function billingPlugin() {
 			const purchase = () =>
 				operation === "attach" ? autumn.billing.attach(params) : autumn.billing.update(params);
 
-			if (!organizationId) return ctx.json(await purchase());
-
 			return ctx.json(
 				await db.transaction(async (tx) => {
+					await requireOpenBillingScope(tx, params.customerId);
+
+					if (!organizationId) return purchase();
+
 					const membership = await tx.query.member.findFirst({
 						where: { userId: { eq: session.user.id }, organizationId: { eq: organizationId } },
 					});

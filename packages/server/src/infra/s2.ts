@@ -37,18 +37,21 @@ export function getS2Basin() {
 }
 
 /** Delete every generation belonging to a deleted chat. */
-export async function deleteChatStreams(chatId: string, basin = getS2Basin()) {
-	for await (const stream of basin.streams.listAll({ prefix: `chats/${chatId}/` }))
-		await deleteStreamIfPresent(basin, stream.name);
+export async function deleteChatStreams(chatId: string, basin = getS2Basin(), signal?: AbortSignal) {
+	const timeout = AbortSignal.timeout(5_000);
+	const options = { signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+
+	for await (const stream of basin.streams.listAll({ prefix: `chats/${chatId}/` }, options))
+		await deleteStreamIfPresent(basin, stream.name, options);
 }
 
 export function isMissingS2Stream(cause: unknown) {
 	return cause instanceof S2Error && cause.status === 404;
 }
 
-async function deleteStreamIfPresent(basin: S2Basin, stream: string) {
+async function deleteStreamIfPresent(basin: S2Basin, stream: string, options: { signal: AbortSignal }) {
 	try {
-		await basin.streams.delete({ stream });
+		await basin.streams.delete({ stream }, options);
 	} catch (error) {
 		if (!isMissingS2Stream(error)) {
 			throw error;

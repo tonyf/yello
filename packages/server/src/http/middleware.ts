@@ -21,12 +21,7 @@ function isAvatarUpload(method: string, path: string) {
 function contentSecurityPolicy({ docsHydration = false }: { docsHydration?: boolean } = {}) {
 	return {
 		defaultSrc: ["'self'"],
-		scriptSrc: [
-			"'self'",
-			"'wasm-unsafe-eval'",
-			"https://*.posthog.com",
-			...(docsHydration ? ["'unsafe-inline'"] : []),
-		],
+		scriptSrc: ["'self'", "'wasm-unsafe-eval'", ...(docsHydration ? ["'unsafe-inline'"] : [])],
 		workerSrc: ["'self'", "blob:", "data:"],
 		// Radix/shadcn components set inline style attributes.
 		styleSrc: ["'self'", "'unsafe-inline'"],
@@ -35,7 +30,6 @@ function contentSecurityPolicy({ docsHydration = false }: { docsHydration?: bool
 		connectSrc: [
 			"'self'",
 			"https://o4512043556339712.ingest.us.sentry.io",
-			"https://*.posthog.com",
 			"https://huggingface.co",
 			"https://*.hf.co",
 		],

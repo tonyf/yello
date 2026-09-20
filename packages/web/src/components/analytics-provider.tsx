@@ -1,123 +1,218 @@
-import { captureException } from "@sentry/react";
-import type { PostHog } from "posthog-js";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
+import { ANALYTICS_CONSENT_VERSION, type AnalyticsPreference } from "@yellobook/server/analytics";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { z } from "zod";
+import {
+	analyticsPageForPath,
+	analyticsPreferenceKey,
+	analyticsUserId,
+	fetchAnalyticsPreference,
+} from "@/lib/analytics";
+import {
+	analyticsWithdrawalPending,
+	analyticsWithdrawalMarkers,
+	markAnalyticsWithdrawal,
+	clearAnalyticsWithdrawals,
+	useAnalyticsWithdrawalPending,
+} from "@/lib/analytics-withdrawal";
+import { api, parseApiResponse } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 
-type Analytics = { client: PostHog; userId: string };
+type AnalyticsConsent = {
+	preference: AnalyticsPreference | undefined;
+	loading: boolean;
+	withdrawalPending: boolean;
+	saving: boolean;
+	error: string | undefined;
+	choose: (choice: "granted" | "denied") => Promise<void>;
+	reload: () => void;
+};
 
-const AnalyticsContext = createContext<PostHog | undefined>(undefined);
+const AnalyticsContext = createContext<AnalyticsConsent | undefined>(undefined);
 
-/** Absent until a signed-in user's SDK is ready; callers use optional capture. */
-export function usePostHog() {
-	return useContext(AnalyticsContext);
+export function useAnalyticsConsent() {
+	const consent = useContext(AnalyticsContext);
+
+	if (!consent) throw new Error("Analytics consent requires AnalyticsProvider");
+
+	return consent;
 }
 
-function currentUserId() {
-	const { data, error, isPending } = authClient.$store.atoms.session.get();
+function preferenceErrorMessage(
+	saveFailed: boolean,
+	withdrawalPending: boolean,
+	saving: boolean,
+	loading: boolean,
+	loadFailed: boolean,
+) {
+	if (saveFailed) return "Couldn't save your preference. Analytics stays off in this browser. Try saving again.";
 
-	if (error || isPending || !data || !(new Date(data.session.expiresAt).getTime() > Date.now())) return undefined;
+	if (withdrawalPending && !saving && !loading)
+		return "Your request to turn analytics off still needs to be saved for your account. Analytics is off in this browser.";
 
-	return data.user.id;
+	if (loadFailed) return "Couldn't load your analytics preference. Analytics is off until it can be checked.";
+
+	return undefined;
 }
 
-function observeAnalytics(token: string, host: string, onChange: (analytics: Analytics | undefined) => void) {
-	let trackedUserId: string | undefined;
-	let generation = 0;
-	let stopClient: (() => void) | undefined;
-	let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+export function AnalyticsProvider({ children }: { children: ReactNode }) {
+	authClient.useSession();
+	const userId = analyticsUserId();
+	const queryClient = useQueryClient();
+	const pathname = useRouterState({ select: (state) => state.location.pathname });
 
-	const stop = () => {
-		generation++;
-		clearTimeout(expiryTimer);
-		stopClient?.();
-		stopClient = undefined;
-		trackedUserId = undefined;
-		onChange(undefined);
-	};
+	const preference = useQuery({
+		queryKey: analyticsPreferenceKey(userId),
+		queryFn: ({ signal }) => fetchAnalyticsPreference(userId, signal),
+		enabled: Boolean(userId),
+		staleTime: 0,
+		refetchOnWindowFocus: true,
+		refetchInterval: 30_000,
+	});
 
-	const start = (userId: string) => {
-		trackedUserId = userId;
-		const startedGeneration = generation;
+	const [saving, setSaving] = useState(false);
+	const [failedChoice, setFailedChoice] = useState<{ userId: string; choice: "granted" | "denied" }>();
+	const withdrawalPending = useAnalyticsWithdrawalPending(userId);
+	const lastPage = useRef<string | undefined>(undefined);
+	const channel = useRef<BroadcastChannel | undefined>(undefined);
 
-		void import("@/lib/posthog-client")
-			.then(({ createPostHog, stopPostHog }) => {
-				// Ignore imports belonging to a session that ended or Strict Mode cleanup.
-				if (startedGeneration !== generation) return;
+	useEffect(() => {
+		if (typeof BroadcastChannel === "undefined") return;
+		const updates = new BroadcastChannel("yello-analytics-preference");
+		channel.current = updates;
+		updates.onmessage = (message: MessageEvent<unknown>) => {
+			const owner = z.string().safeParse(message.data).data;
 
-				if (currentUserId() !== userId || authClient.$store.atoms.session.get().isRefetching) {
-					trackedUserId = undefined;
+			if (!owner || owner !== analyticsUserId()) return;
+			const key = analyticsPreferenceKey(owner);
+			// A message can invalidate consent but never grant it.
+			queryClient.setQueryData<AnalyticsPreference>(
+				key,
+				(previous) => previous && { ...previous, choice: "unknown" },
+			);
+			void queryClient.cancelQueries({ queryKey: key }).then(() => queryClient.invalidateQueries({ queryKey: key }));
+		};
 
-					return;
-				}
+		return () => {
+			updates.close();
+			channel.current = undefined;
+		};
+	}, [queryClient]);
 
-				const client = createPostHog(
-					token,
-					host,
-					userId,
-					() =>
-						startedGeneration === generation &&
-						!authClient.$store.atoms.session.get().isRefetching &&
-						currentUserId() === userId,
-				);
+	async function choose(choice: "granted" | "denied") {
+		const owner = analyticsUserId();
+		const previous = queryClient.getQueryData<AnalyticsPreference>(analyticsPreferenceKey(owner));
 
-				stopClient = () => stopPostHog(client);
-				onChange({ client, userId });
-			})
-			.catch((error) => {
-				if (startedGeneration === generation) trackedUserId = undefined;
-				captureException(error);
-			});
-	};
+		if (!owner || !previous || previous.userId !== owner || saving) return;
 
-	const update = () => {
-		const userId = currentUserId();
-		const { data, isRefetching } = authClient.$store.atoms.session.get();
+		const markers = analyticsWithdrawalMarkers(owner);
 
-		if (!userId) {
-			stop();
+		if (choice === "denied") markers.push(markAnalyticsWithdrawal(owner));
+		setSaving(true);
+		setFailedChoice(undefined);
+		channel.current?.postMessage(owner);
+		await queryClient.cancelQueries({ queryKey: analyticsPreferenceKey(owner) });
+
+		if (analyticsUserId() !== owner) {
+			setSaving(false);
 
 			return;
 		}
 
-		if (userId !== trackedUserId) {
-			stop();
+		try {
+			const saved = await parseApiResponse(
+				api.analytics.preference.$put({
+					json: { userId: owner, choice, version: ANALYTICS_CONSENT_VERSION, revision: previous.revision },
+				}),
+			);
 
-			// Retained user data must not initialize analytics before revalidation.
-			if (isRefetching) return;
-
-			start(userId);
+			queryClient.setQueryData(analyticsPreferenceKey(owner), saved);
+			clearAnalyticsWithdrawals(markers);
+			channel.current?.postMessage(owner);
+		} catch {
+			setFailedChoice({ userId: owner, choice });
+		} finally {
+			setSaving(false);
 		}
+	}
 
-		clearTimeout(expiryTimer);
-
-		if (data) expiryTimer = setTimeout(stop, new Date(data.session.expiresAt).getTime() - Date.now());
-	};
-
-	// Observe synchronously, including transitions React may batch into one render.
-	const unsubscribe = authClient.$store.atoms.session.subscribe(update);
-
-	return () => {
-		unsubscribe();
-		stop();
-	};
-}
-
-/** PostHog is loaded and initialized only after Better Auth confirms a live session. */
-export function AnalyticsProvider({ children }: { children: ReactNode }) {
-	authClient.useSession();
-	const userId = currentUserId();
-	const [analytics, setAnalytics] = useState<Analytics>();
-	const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN;
-	const host = import.meta.env.VITE_POSTHOG_HOST;
+	const choice = preference.data?.choice;
+	const revision = preference.data?.revision;
+	const available = preference.data?.available;
+	const preferenceError = preference.isError;
+	const saveFailed = Boolean(failedChoice && failedChoice.userId === userId);
 
 	useEffect(() => {
-		if (!token || !host) return;
+		const page = analyticsPageForPath(pathname);
 
-		return observeAnalytics(token, host, setAnalytics);
-	}, [token, host]);
+		if (
+			!userId ||
+			!page ||
+			!available ||
+			choice !== "granted" ||
+			!revision ||
+			preferenceError ||
+			saving ||
+			saveFailed ||
+			withdrawalPending ||
+			analyticsWithdrawalPending(userId) ||
+			analyticsUserId() !== userId
+		)
+			return;
+		const visit = `${authClient.$store.atoms.session.get().data?.session.id}:${revision}:${pathname}`;
 
-	const client = analytics?.userId === userId && token && host ? analytics?.client : undefined;
+		if (lastPage.current === visit) return;
+		lastPage.current = visit;
+		const controller = new AbortController();
+		// Capture only the current page after consent; never replay earlier visits.
+		void api.analytics.capture
+			.$post(
+				{ json: { userId, revision, data: { event: "page_view", page } } },
+				{ init: { signal: controller.signal } },
+			)
+			.catch(() => {
+				// Optional analytics is best effort; failed events are never retried.
+			});
 
-	// Keep this context in place even when empty so analytics never remounts pages.
-	return <AnalyticsContext value={client}>{children}</AnalyticsContext>;
+		const unsubscribe = authClient.$store.atoms.session.subscribe(() => {
+			if (analyticsUserId() !== userId) controller.abort();
+		});
+
+		return () => {
+			controller.abort();
+			unsubscribe();
+		};
+	}, [pathname, userId, choice, revision, available, preferenceError, saving, saveFailed, withdrawalPending]);
+
+	return (
+		<AnalyticsContext
+			value={{
+				preference: userId ? preference.data : undefined,
+				loading: preference.isPending,
+				withdrawalPending,
+				saving,
+				error: preferenceErrorMessage(
+					saveFailed,
+					withdrawalPending,
+					saving,
+					preference.isPending,
+					preference.isError,
+				),
+				choose,
+				reload: () => {
+					const owner = analyticsUserId();
+					void preference.refetch().then((result) => {
+						if (result.isError || !owner || owner !== analyticsUserId()) return;
+
+						if (analyticsWithdrawalPending(owner)) return choose("denied");
+
+						if (failedChoice && failedChoice.userId === owner) return choose(failedChoice.choice);
+					});
+				},
+			}}
+		>
+			{children}
+		</AnalyticsContext>
+	);
 }

@@ -2,8 +2,9 @@
 
 import type { SettingsView } from "@better-auth-ui/core";
 import { useAuth, useAuthenticate } from "@better-auth-ui/react";
-import { Building2Icon, CreditCardIcon, Shield, User2 } from "lucide-react";
+import { Building2Icon, CreditCardIcon, Shield, User2, LockKeyhole } from "lucide-react";
 import { useMemo } from "react";
+import { PrivacySettings } from "@/components/analytics-consent";
 import { BillingSettings } from "@/components/billing/billing-settings";
 import { OrganizationSettings } from "@/components/organizations/organization-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { AccountSettings } from "./account/account-settings";
 import { SecuritySettings } from "./security/security-settings";
 
-export type AppSettingsView = SettingsView | "organizations" | "billing";
+export type AppSettingsView = SettingsView | "organizations" | "billing" | "privacy";
 
 export type SettingsProps = {
 	className?: string;
@@ -93,6 +94,14 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 					</TabsTrigger>
 
 					<TabsTrigger
+						value="privacy"
+						className="gap-1"
+						onClick={() => navigate({ to: `${basePaths.settings}/privacy` })}
+					>
+						<LockKeyhole className="text-muted-foreground" />
+						Privacy
+					</TabsTrigger>
+					<TabsTrigger
 						value="organizations"
 						className="gap-1"
 
@@ -150,6 +159,9 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
 
 			<TabsContent value="billing" tabIndex={-1}>
 				<BillingSettings />
+			</TabsContent>
+			<TabsContent value="privacy" tabIndex={-1}>
+				<PrivacySettings />
 			</TabsContent>
 
 			{plugins.flatMap((plugin) =>

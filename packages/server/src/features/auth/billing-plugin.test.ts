@@ -7,6 +7,18 @@ const mocks = vi.hoisted(() => ({
 	update: vi.fn(),
 	portal: vi.fn(),
 	seats: vi.fn(),
+	openScope: vi.fn(),
+	accepted: vi.fn(),
+}));
+
+vi.mock("@server/features/billing-closure", () => ({ requireOpenBillingScope: mocks.openScope }));
+
+vi.mock("@server/features/legal", () => ({
+	hasAcceptedTerms: mocks.accepted,
+	legalScope: (userId: string, organizationId?: string) => ({
+		scopeId: organizationId ?? userId,
+		scopeType: organizationId ? "organization" : "user",
+	}),
 }));
 
 vi.mock("better-auth/api", async (original) => ({
@@ -36,6 +48,7 @@ const context = {} as never;
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	mocks.accepted.mockResolvedValue(true);
 	mocks.session.mockResolvedValue({ user: { id: "user-1" }, session: { activeOrganizationId: "org-1" } });
 	mocks.member.mockResolvedValue({ role: "owner" });
 	mocks.purchase.mockResolvedValue({ checkoutUrl: null });
@@ -43,6 +56,18 @@ beforeEach(() => {
 });
 
 describe("authorized seat purchases", () => {
+	it("requires assent for the actual purchasing scope", async () => {
+		mocks.accepted.mockResolvedValue(false);
+		await expect(endpoints.attach({ body, context })).rejects.toMatchObject({ status: "FORBIDDEN" });
+		expect(mocks.accepted).toHaveBeenCalledWith({ scopeId: "org-1", scopeType: "organization" });
+		expect(mocks.purchase).not.toHaveBeenCalled();
+	});
+	it("blocks new purchases after closure begins", async () => {
+		mocks.openScope.mockRejectedValue(new Error("Account closure is pending"));
+		await expect(endpoints.attach({ body, context })).rejects.toThrow("Account closure is pending");
+		expect(mocks.openScope).toHaveBeenCalledWith(expect.anything(), "org-1");
+		expect(mocks.purchase).not.toHaveBeenCalled();
+	});
 	it.each(["attach", "updateSubscription"] as const)(
 		"checks the member count before %s and derives customer from session",
 		async (operation) => {

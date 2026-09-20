@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
@@ -9,11 +9,13 @@ export function Markdown({
 	preview = false,
 	ref,
 	className,
+	headings,
 }: {
 	children: string;
 	preview?: boolean;
 	ref?: Ref<HTMLDivElement>;
 	className?: string;
+	headings?: Pick<Components, "h1" | "h2" | "h3">;
 }) {
 	return (
 		<div
@@ -29,6 +31,7 @@ export function Markdown({
 				remarkPlugins={[remarkGfm]}
 				skipHtml
 				components={{
+					...headings,
 					img: ({ alt }) => <span>{alt ? `[Image: ${alt}]` : "[Image]"}</span>,
 					a: ({ children, href }) =>
 						preview ? (

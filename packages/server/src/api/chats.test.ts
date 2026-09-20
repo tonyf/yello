@@ -317,9 +317,14 @@ it("deletes directional streams and private rule events after deleting the chat"
 		yield { name: historyStream };
 	});
 	expect((await app.request(`/${chatId}`, { method: "DELETE" })).status).toBe(200);
-	expect(mocks.listStreams).toHaveBeenCalledWith({ prefix: `chats/${chatId}/` });
+	const options = mocks.listStreams.mock.calls[0]?.[1];
+	expect(options).toEqual({ signal: expect.any(AbortSignal) });
+	expect(mocks.listStreams).toHaveBeenCalledWith({ prefix: `chats/${chatId}/` }, options);
 	expect(mocks.remove).toHaveBeenCalledTimes(3);
-	expect(mocks.remove).toHaveBeenCalledWith({ stream: historyStream });
+
+	for (const stream of [...storage.directions.map((direction) => direction.streamId), historyStream])
+		expect(mocks.remove).toHaveBeenCalledWith({ stream }, options);
+
 	expect(mocks.deleted.mock.invocationCallOrder[0]).toBeLessThan(mocks.remove.mock.invocationCallOrder[0] ?? 0);
 });
 

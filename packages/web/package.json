@@ -65,7 +65,6 @@
 		"motion": "^12.43.0",
 		"next-themes": "^0.4.6",
 		"onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
-		"posthog-js": "^1.433.0",
 		"radix-ui": "^1.6.7",
 		"react": "19.2.8",
 		"react-day-picker": "^10.0.1",

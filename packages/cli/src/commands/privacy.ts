@@ -8,6 +8,13 @@ import { readPrivacyInput, readPrivacyJsonl } from "@/lib/privacy/input";
 import { PrivacyCategory, redactSpans } from "@/lib/privacy/redaction";
 import { PrivacyWorker } from "@/lib/privacy/worker";
 
+const timeoutArg = {
+	type: "number" as const,
+	default: 120,
+	parse: boundedNumber("timeout", { min: 1, max: 3600, integer: true }),
+	description: "Timeout in seconds for model loading or one classification",
+};
+
 const setup = define({
 	name: "setup",
 	description: "Install the local privacy runtime and download verified model weights",
@@ -20,11 +27,12 @@ const setup = define({
 		},
 		model: { type: "string", description: "Use an existing pinned GGUF file instead of downloading it" },
 		runtime: { type: "string", description: "Use an existing compatible yello-privacy executable" },
+		timeout: timeoutArg,
 		pretty: prettyArg,
 	},
 	run: async ({ values }) => {
 		const precision = values.precision === "q8" ? "q8" : "f16";
-		const result = await setupPrivacy(precision, values.model, values.runtime);
+		const result = await setupPrivacy(precision, values.model, values.runtime, values.timeout * 1000);
 
 		if (values.pretty)
 			console.log(`Local privacy filtering is ready (${precision}). Run yello privacy redact < input.txt`);
@@ -87,12 +95,7 @@ $ yello privacy redact --jsonl < messages.jsonl`,
 			parse: boundedNumber("threads", { min: 1, max: 256, integer: true }),
 			description: "CPU worker threads",
 		},
-		timeout: {
-			type: "number",
-			default: 120,
-			parse: boundedNumber("timeout", { min: 1, max: 3600, integer: true }),
-			description: "Timeout in seconds for model loading or one classification",
-		},
+		timeout: timeoutArg,
 	},
 	run: async ({ values }) => {
 		const categories = selectedCategories(values.categories);

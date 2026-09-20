@@ -29,6 +29,7 @@ Setup installs the matching helper if it is not bundled, downloads the F16 model
 checks SHA-256, and runs a local inference check before saving settings. `--precision q8`
 selects the smaller 1.64 GB model. Quantization changes some predictions; use F16 unless the
 size reduction is needed. There is no claim that Q8 preserves detection accuracy.
+Downloads continue while bytes arrive and time out after a minute without progress.
 
 Setup is the only command that downloads assets. Redact fails if setup is incomplete,
 inference fails, or the model/helper is missing. It does not send input to a server or fall
@@ -53,7 +54,8 @@ valid, and the failing record produces no result. Do not use partial stream outp
 complete result when the process exits unsuccessfully.
 
 `--threshold` defaults to 0.5. `--threads` defaults to at most four CPU threads.
-`--timeout` defaults to 120 seconds per model load or classification. No background process
+For both setup and redact, `--timeout` defaults to 120 seconds per model load or classification;
+use a larger value (up to 3600) on slower machines. No background process
 or listening socket remains after the command exits. The native helper watches its owning
 CLI process and exits if that process is forcibly terminated. Privacy commands disable Sentry.
 
@@ -112,3 +114,9 @@ test hook needed more than the default five seconds. Review also reproduced an o
 after forced CLI termination; a native parent-lifetime guard and real-model cancellation test
 now cover that failure. Final hosted validation and review are tracked in
 [PR #220](https://github.com/tonyf/yello/pull/220).
+
+2026-09-20: commit `00675c27` passed packaged F16 inference on all eight targets, including
+Windows ARM64; the full native tests also passed forced-owner-termination cleanup. The next
+review fixes replace the total download deadline with an inactivity timeout, expose setup's
+inference timeout, and preserve Windows Unicode model paths. Slow/stalled download tests and
+local F16 inference using Unicode paths pass; the PR tracks the final hosted checks.

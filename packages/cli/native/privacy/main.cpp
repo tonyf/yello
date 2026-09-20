@@ -7,6 +7,7 @@
 #include <memory>
 #include <thread>
 #include <chrono>
+#include <vector>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -64,7 +65,7 @@ void classify(pf_ctx * ctx, const std::string & text, float threshold) {
 }
 } // namespace
 
-int main(int argc, char ** argv) {
+int run(int argc, char ** argv) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -100,3 +101,32 @@ int main(int argc, char ** argv) {
         return 1;
     }
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t ** wide_argv) {
+    // ggml_fopen expects UTF-8 and uses _wfopen internally on Windows. The CRT's
+    // narrow main would already have lost characters outside the ANSI code page.
+    try {
+        std::vector<std::string> arguments;
+        for (int i = 0; i < argc; ++i) {
+            const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                wide_argv[i], -1, nullptr, 0, nullptr, nullptr);
+            if (!size) throw std::runtime_error("invalid argument");
+            std::string value(size, '\0');
+            if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                wide_argv[i], -1, value.data(), size, nullptr, nullptr))
+                throw std::runtime_error("invalid argument");
+            value.resize(size - 1);
+            arguments.push_back(std::move(value));
+        }
+        std::vector<char *> argv;
+        for (auto & argument : arguments) argv.push_back(argument.data());
+        return run(argc, argv.data());
+    } catch (...) {
+        std::cerr << "Invalid privacy runtime arguments.\n";
+        return 2;
+    }
+}
+#else
+int main(int argc, char ** argv) { return run(argc, argv); }
+#endif

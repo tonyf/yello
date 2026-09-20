@@ -117,6 +117,7 @@ test("missing models, malformed input and bad flags never emit input or telemetr
 			[ready, "secret-sentinel", ["redact", "--jsonl"]],
 			[ready, new Uint8Array([0xc3]), ["redact"]],
 			[ready, "secret-sentinel", ["redact", "--threshold", "2"]],
+			[ready, "", ["setup", "--timeout", "0"]],
 		] as const) {
 			const result = await run(path, input, [...args], env);
 			expect(result.code).toBe(1);
@@ -148,7 +149,18 @@ test("setup with a wrong local model preserves existing settings and performs no
 	const before = await readFile(join(path, "privacy/settings.json"), "utf8");
 	const invalid = join(path, "wrong-model");
 	await writeFile(invalid, "not a model");
-	const result = await run(path, "", ["setup", "--model", invalid, "--runtime", runtime, "--no-pretty"]);
+
+	const result = await run(path, "", [
+		"setup",
+		"--model",
+		invalid,
+		"--runtime",
+		runtime,
+		"--timeout",
+		"300",
+		"--no-pretty",
+	]);
+
 	expect(result.code).toBe(1);
 	expect(JSON.parse(result.stderr).error.code).toBe("privacy_checksum_mismatch");
 	expect(await readFile(join(path, "privacy/settings.json"), "utf8")).toBe(before);

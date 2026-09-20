@@ -172,20 +172,30 @@ export async function privacyStatus(verify = false) {
 	return { ready: runtimeAvailable && modelAvailable, runtimeAvailable, modelAvailable, runtimePath, settings };
 }
 
-export async function setupPrivacy(precision: PrivacyPrecision, localModel?: string, localRuntime?: string) {
+export async function setupPrivacy(
+	precision: PrivacyPrecision,
+	localModel?: string,
+	localRuntime?: string,
+	timeoutMs = 120_000,
+) {
 	const release = acquireProcessLease(
 		join(privacyDirectory(), "setup.lock"),
 		new CliError("Another privacy setup is running.", "privacy_setup_in_progress"),
 	);
 
 	try {
-		return await prepareAssets(precision, localModel, localRuntime);
+		return await prepareAssets(precision, localModel, localRuntime, timeoutMs);
 	} finally {
 		release();
 	}
 }
 
-async function prepareAssets(precision: PrivacyPrecision, localModel?: string, localRuntime?: string) {
+async function prepareAssets(
+	precision: PrivacyPrecision,
+	localModel: string | undefined,
+	localRuntime: string | undefined,
+	timeoutMs: number,
+) {
 	let runtimePath = await findPrivacyRuntime(localRuntime);
 
 	if (!(await runtimeReady(runtimePath))) {
@@ -227,7 +237,7 @@ async function prepareAssets(precision: PrivacyPrecision, localModel?: string, l
 		modelBytes: model.bytes,
 	};
 
-	const worker = new PrivacyWorker(runtimePath, modelPath, 0.5, 1, 120_000);
+	const worker = new PrivacyWorker(runtimePath, modelPath, 0.5, 1, timeoutMs);
 
 	try {
 		await worker.ready();

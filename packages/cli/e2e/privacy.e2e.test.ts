@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, link, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -12,6 +12,7 @@ const cliPath = process.env.YELLO_PRIVACY_CLI;
 describe.skipIf(!model)("real local privacy inference", () => {
 	let config: string;
 	let runtime: string;
+	let localModel: string;
 	const entry = cliPath ? [cliPath] : [process.execPath, resolve(import.meta.dir, "../src/index.ts")];
 
 	async function run(args: string[], input = "") {
@@ -32,12 +33,17 @@ describe.skipIf(!model)("real local privacy inference", () => {
 	}
 
 	beforeAll(async () => {
-		config = await mkdtemp(join(tmpdir(), "privacy-real-"));
+		config = await mkdtemp(join(tmpdir(), "privacy-real-模型-"));
+		localModel = join(config, "modèle-模型-🔒.gguf");
+		await link(model!, localModel).catch(async (error: NodeJS.ErrnoException) => {
+			if (error.code !== "EXDEV") throw error;
+			await copyFile(model!, localModel);
+		});
 
 		const args = [
 			"setup",
 			"--model",
-			model!,
+			localModel,
 			"--precision",
 			process.env.YELLO_PRIVACY_PRECISION ?? "f16",
 			"--no-pretty",
@@ -114,7 +120,7 @@ describe.skipIf(!model)("real local privacy inference", () => {
 				`,
 			],
 			{
-				env: { ...process.env, PRIVACY_TEST_RUNTIME: runtime, PRIVACY_TEST_MODEL: model! },
+				env: { ...process.env, PRIVACY_TEST_RUNTIME: runtime, PRIVACY_TEST_MODEL: localModel },
 				stdout: "pipe",
 				stderr: "pipe",
 			},

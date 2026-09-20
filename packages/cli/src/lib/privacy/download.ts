@@ -27,14 +27,24 @@ export async function downloadVerified(
 	sha256: string,
 	maxBytes: number,
 	progress?: (bytes: number) => void,
+	idleTimeoutMs = 60_000,
 ) {
 	await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
 	const partial = `${destination}.${crypto.randomUUID()}.partial`;
 	const abort = new AbortController();
-	const timeout = setTimeout(() => abort.abort(), 60 * 60_000);
+	let timeout = setTimeout(() => abort.abort(), idleTimeoutMs);
+	let previousBytes = 0;
 
 	try {
-		await downloadToFile(url, partial, sha256, maxBytes, abort.signal, progress);
+		await downloadToFile(url, partial, sha256, maxBytes, abort.signal, (bytes) => {
+			if (bytes > previousBytes) {
+				clearTimeout(timeout);
+				timeout = setTimeout(() => abort.abort(), idleTimeoutMs);
+				previousBytes = bytes;
+			}
+
+			progress?.(bytes);
+		});
 		await rename(partial, destination);
 	} catch (error) {
 		if (error instanceof CliError) throw error;

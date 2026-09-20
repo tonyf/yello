@@ -16,7 +16,7 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 	let server: ReturnType<typeof Bun.serve>;
 
 	beforeAll(async () => {
-		root = await mkdtemp(join(tmpdir(), "privacy-npm-"));
+		root = await mkdtemp(join(tmpdir(), "privacy-npm-模型-"));
 		const extension = process.platform === "win32" ? "zip" : "tar.gz";
 		const name = `yello-privacy-v${CLI_VERSION}-${privacyTarget()}.${extension}`;
 		const archive = resolve(import.meta.dir, "../dist/release", name);

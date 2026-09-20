@@ -33,6 +33,50 @@ test("streams and activates verified assets", async () => {
 	expect(await readdir(f.root)).toEqual(["model.gguf"]);
 });
 
+test("keeps a slow progressing download alive beyond the idle deadline", async () => {
+	const f = await fixture(() => {
+		let offset = 0;
+		let cancelled = false;
+
+		return new Response(
+			new ReadableStream({
+				async pull(controller) {
+					await Bun.sleep(40);
+
+					if (cancelled) return;
+					controller.enqueue(Buffer.from(content[offset++]!));
+
+					if (offset === content.length) controller.close();
+				},
+				cancel() {
+					cancelled = true;
+				},
+			}),
+		);
+	});
+
+	await downloadVerified(f.url, f.path, digest, content.length, undefined, 150);
+	expect(await verifyFile(f.path, digest, content.length)).toBe(true);
+});
+
+test("stalled downloads time out and preserve the previous asset", async () => {
+	const f = await fixture(
+		() =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(Buffer.from(content.slice(0, 5)));
+					},
+				}),
+			),
+	);
+
+	await writeFile(f.path, "previous");
+	await expect(downloadVerified(f.url, f.path, digest, content.length, undefined, 150)).rejects.toThrow();
+	expect(await readFile(f.path, "utf8")).toBe("previous");
+	expect(await readdir(f.root)).toEqual(["model.gguf"]);
+});
+
 test.each(["checksum", "oversize", "http", "truncated"])(
 	"%s failures preserve the previous model and remove staging files",
 	async (failure) => {

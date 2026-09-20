@@ -15,6 +15,7 @@ import re
 import subprocess
 import threading
 import time
+import uuid
 
 
 LOG = logging.getLogger(__name__)
@@ -219,7 +220,11 @@ class HermesBridge:
             # inject_message chooses the interrupt queue while busy, dismissing
             # approval dialogs. The idle queue stays safe even if a turn starts
             # between this check and put: the wake waits for the next input turn.
-            cli._pending_input.put(WAKE)
+            # Hermes repairs consecutive user turns after an abort, then locates
+            # current context by input text. Identical wakes can match an older
+            # turn and lose this batch's context. A fresh, content-free marker
+            # lets its fallback select the current merged input instead.
+            cli._pending_input.put(f"{WAKE}\nNotification: {uuid.uuid4()}")
             connection.wake_queued = True
 
     def _receive(self, connection, event):

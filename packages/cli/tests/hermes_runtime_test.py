@@ -78,6 +78,57 @@ class HermesRuntimeTests(unittest.TestCase):
     def test_actual_idle_to_busy_wake_preserves_pending_approval(self):
         self._approval_delivery(idle_to_busy=True)
 
+    def test_actual_abort_repair_keeps_retry_batch_on_current_wire_turn(self):
+        from agent.agent_runtime_helpers import repair_message_sequence
+        from agent.turn_context import build_api_messages, compose_user_api_content, reanchor_current_turn_user_idx
+
+        self.fixture.bridge = self.bridge
+        current_batch = "HERMES-ABORT-CURRENT-TEST: complete batch and receipt"
+        wakes, contexts = [], []
+        for batch in ("Previously acknowledged batch", current_batch, current_batch):
+            self.fixture.deliver(self.bridge.current, batch)
+            wakes.append(self.fixture.cli._pending_input.get_nowait())
+            contexts.append(self.manager.invoke_hook("pre_llm_call", session_id="original")[0]["context"])
+        agent = SimpleNamespace(
+            _copy_reasoning_content_for_api=lambda message, wire: None,
+            _should_sanitize_tool_calls=lambda: False,
+            ephemeral_system_prompt="",
+        )
+
+        def repaired_wire(turn_wakes):
+            # A completed older wake remains before an interrupted user turn with
+            # no assistant response. Its retry becomes a consecutive user row.
+            messages = [
+                {"role": "user", "content": turn_wakes[0],
+                 "api_content": compose_user_api_content(turn_wakes[0], "", contexts[0])},
+                {"role": "assistant", "content": "Earlier batch acknowledged."},
+                {"role": "user", "content": turn_wakes[1],
+                 "api_content": compose_user_api_content(turn_wakes[1], "", contexts[1])},
+                {"role": "user", "content": turn_wakes[2],
+                 "api_content": compose_user_api_content(turn_wakes[2], "", contexts[2])},
+            ]
+            self.assertEqual(repair_message_sequence(agent, messages), 1)
+            self.assertNotIn("api_content", messages[-1])
+            anchor = reanchor_current_turn_user_idx(messages, turn_wakes[2])
+            wire, _ = build_api_messages(
+                agent, messages, current_turn_user_idx=anchor, ext_prefetch_cache="",
+                plugin_user_context=contexts[2], moa_config=None, active_system_prompt="",
+            )
+            return anchor, wire
+
+        # Pin the actual Hermes 0.21.2 failure: repeated text selects the older
+        # exact match, whose saved sidecar hides the current plugin context.
+        old_anchor, old_wire = repaired_wire([wakes[0]] * 3)
+        self.assertEqual(old_anchor, 0)
+        self.assertNotIn(current_batch, "\n".join(message["content"] for message in old_wire))
+
+        anchor, wire = repaired_wire(wakes)
+        self.assertEqual(anchor, len(wire) - 1)
+        self.assertIn(current_batch, wire[-1]["content"])
+        self.assertEqual(wire[0], old_wire[0])
+        self.assertNotIn(current_batch, wire[0]["content"])
+        self.assertTrue(all("api_content" not in message for message in wire))
+
     def _approval_delivery(self, *, idle_to_busy):
         from hermes_cli.cli_chat_turn_mixin import CLIChatTurnMixin
         from hermes_cli.cli_modal_mixin import CLIModalMixin

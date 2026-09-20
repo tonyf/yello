@@ -90,7 +90,7 @@ for line in sys.stdin:
         connection = self.bridge.current
         self.deliver(connection)
         wake = self.cli._pending_input.get_nowait()
-        self.assertEqual(wake, bridge_module.WAKE)
+        self.assertTrue(wake.startswith(bridge_module.WAKE))
         self.assertNotIn("Full untrusted", wake)
         context = self.bridge.context(session_id="original")["context"]
         self.assertIn("Yello identity for original", context)
@@ -137,7 +137,7 @@ for line in sys.stdin:
         self.assertTrue(self.cli._pending_input.empty())
         self.cli._agent_running = False
         wait_for(lambda: not self.cli._pending_input.empty())
-        self.assertEqual(self.cli._pending_input.get_nowait(), bridge_module.WAKE)
+        self.assertTrue(self.cli._pending_input.get_nowait().startswith(bridge_module.WAKE))
         self.assertTrue(self.cli._interrupt_queue.empty())
         self.assertIn("Pending batch", self.bridge.context(session_id="original")["context"])
 

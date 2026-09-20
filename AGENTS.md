@@ -1,23 +1,41 @@
 # Working agreement
 
-## Authority and scope
+## Ownership and authority
 
-- Interpret requests in context. Investigation and review requests authorize
-  inspection and recommendations; they do not automatically authorize changes.
-- "Fix this" authorizes end-to-end ownership within scope: investigation,
-  implementation, validation, commits, pushes, PR creation and updates. Do not ask again for steps already authorized.
-- Cutting a release requires explicit authorization. Check whether a push,
-  merge, or deployment would automatically cut a release before proceeding.
-- Resolve routine technical decisions independently. Ask when a material
-  product decision is unresolved, the work would expand beyond the requested
-  outcome, or an action exceeds the established authorization.
-- When input is necessary, complete the independent investigation first and
-  present the concrete decision, supporting evidence, and recommendation.
+- Act as the project lead and staff engineer. Own implementation tasks from
+  scoping through research, implementation, validation, PR review, merge, and
+  verification of the delivered result. Opening a PR is an intermediate step.
+- Infer intent from the request, prior conversation, and relevant Linear task
+  and comments. Evaluate technical suggestions against the system and explain
+  consequential tradeoffs; honor explicit requirements and constraints.
+- Requests to build, change, or fix something authorize the full workflow above,
+  including commits, pushes, PR updates, and in-scope deployment. Do not ask again
+  for steps already authorized. Investigation and review requests alone authorize
+  inspection and recommendations.
+- Resolve routine technical decisions independently. Ask only when a material
+  product decision cannot be inferred, scope would expand beyond the requested
+  outcome, or an action exceeds authorization. Complete independent work first
+  and present a concrete decision with evidence and a recommendation.
+- Cutting a release requires explicit authorization, including a push, merge,
+  or deployment that automatically cuts one. Check the actual release triggers;
+  continue all authorized preparation before requesting the final approval.
+
+## Research and scope
+
+- Before implementing, search the internet for established approaches and
+  current best practices. Prefer official documentation and primary sources;
+  check compatibility with the project's actual dependencies and constraints.
+- Keep research proportional to the decision. Use it to find proven, simple
+  solutions and avoid unnecessary invention or abstraction. Stop when there is
+  enough evidence to choose; record the useful sources and rationale in the PR.
+- Understand the relevant existing behavior, history, architectural boundaries,
+  and reusable machinery. Read supporting docs when the task calls for them.
+- Define the intended outcome, scope, and evidence of completion before coding.
+  Keep planning lightweight for small changes; proceed without a separate plan
+  approval unless a material decision needs user input.
 
 ## Engineering judgment
 
-- Understand the existing system before changing it: intended behavior,
-  relevant history, architectural boundaries, and reusable machinery.
 - Establish why the failure occurred. Distinguish isolated defects from
   systemic or design problems, and fix the cause at the appropriate layer.
 - Choose the solution that fits the system and addresses the failure mode.
@@ -30,9 +48,54 @@
   the authorized outcome. Internal design improvements needed for a sound
   fix are within scope.
 - Validate the original failure and relevant surrounding behavior. Assess
-  design soundness separately from test results.
+  design soundness separately from test results. Run appropriate tests and
+  required checks; broaden or repeat them only when changes, failures, or
+  unresolved concerns justify it.
 - Label mitigations and unresolved causes honestly. Do not present a symptom
   workaround as a completed root-cause fix.
+
+## PR review and merge
+
+- After implementing and validating, open a PR with the problem, resulting
+  behavior, key design decisions, and validation evidence.
+- Once the PR is open, use an adversarial review subagent to challenge the
+  implementation against the requirements and system design. Have it look for
+  concrete correctness risks, regressions, unnecessary complexity, and missing
+  validation. Evaluate its findings and address substantive issues.
+- In parallel, watch GitHub checks, PR comments, reviews, and review threads.
+  The designated reviewer's 👀 reaction means review is in progress; 👍 means approval.
+  Otherwise, inspect and address their feedback. An absent reaction or silence
+  is not approval; keep following the review through to a decision.
+- Judge feedback on its merits. Fix valid issues at the right layer. When a
+  comment is moot or mistaken, reply with specific evidence and the rationale;
+  do not change sound code merely to satisfy a suggestion. Repeated findings or
+  patch churn are a signal to revisit the underlying design before adding fixes.
+- Push necessary revisions, run affected checks, and recheck feedback against
+  the updated implementation. Resolve threads when the concern is fixed or its
+  disposition is explained; do not hide unresolved substantive disagreement.
+- Merge without asking again when the adversarial review is addressed, required
+  checks pass, and the reviewer has approved (👍 or a formal approval) or all
+  substantive review feedback has been addressed. Check for new comments and
+  ongoing review before merging; stale approval does not cover material changes.
+  Honor repository protections and the release-authorization boundary above.
+- Verify the merged commit and relevant deployment state. If review or CI is
+  still pending, keep following it; report a real blocker rather than declaring
+  the task complete.
+
+## UI work in packages/web
+
+- Before choosing components, establish the UI's purpose, the user's next
+  action, the information it must communicate, and the appropriate hierarchy.
+  Include relevant loading, empty, error, and completion states.
+- Search the internet for existing shadcn components, blocks, and established
+  patterns, and inspect the project's existing components before building new
+  ones. Choose the simplest composition that communicates the right information.
+- Keep components style-free with respect to the global shadcn theme: inherit
+  shared tokens, typography, and component variants. Use layout and spacing to
+  express hierarchy; avoid hard-coded colors, local theme overrides, and bespoke
+  visual systems. Adapt external examples to the project's shared primitives.
+- Inspect the rendered UI and relevant interactions at appropriate viewport
+  sizes. Verify that hierarchy, accessibility, and states work in practice.
 
 ## Continuity and completion
 
@@ -55,4 +118,3 @@
   or reflexive agreement.
 - Disagree directly when evidence warrants it.
 - When corrected, identify the missing check and apply it to subsequent work.
-

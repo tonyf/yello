@@ -75,17 +75,23 @@ jobs:
           # Keep these identical to Railway's build variables so uploaded maps match its bundles.
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
           VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
+          VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.VITE_POSTHOG_PROJECT_TOKEN }}
+          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
         run: bun run build
 
       - name: Build server deployment image
         env:
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
           VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
+          VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.VITE_POSTHOG_PROJECT_TOKEN }}
+          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
         run: >-
           docker build --tag "yello-ci:${GITHUB_SHA}"
           --build-arg "VITE_APP_VERSION=${GITHUB_SHA}"
           --build-arg VITE_SERVER_URL
-          --build-arg VITE_SIGNUP_INVITE_REQUIRED .
+          --build-arg VITE_SIGNUP_INVITE_REQUIRED
+          --build-arg VITE_POSTHOG_PROJECT_TOKEN
+          --build-arg VITE_POSTHOG_HOST .
 
       - name: Upload web and server Sentry artifacts
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

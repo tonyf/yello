@@ -41,6 +41,10 @@
 		"./chat-discovery": {
 			"types": "./src/protocol/chat-discovery.ts",
 			"default": "./src/protocol/chat-discovery.ts"
+		},
+		"./analytics": {
+			"types": "./src/protocol/analytics.ts",
+			"default": "./src/protocol/analytics.ts"
 		}
 	},
 	"scripts": {
@@ -63,7 +67,8 @@
 		"billing": "bunx atmn push --config src/autumn.config.ts",
 		"format:check": "oxfmt --check .",
 		"lint:fix": "oxlint --fix .",
-		"check": "bun run lint && bun run format:check"
+		"check": "bun run lint && bun run format:check",
+		"test:analytics:postgres": "ANALYTICS_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/analytics.postgres.test.ts"
 	},
 	"dependencies": {
 		"@better-auth-ui/react": "^1.7.12",

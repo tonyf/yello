@@ -1,22 +1,50 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { StrictMode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { AnalyticsPreference } from "@yellobook/server/analytics";
+import { ANALYTICS_CONSENT_VERSION } from "@yellobook/server/analytics";
+import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "@/lib/auth-client";
 
-// Install the transport before Better Auth captures fetch at client creation.
-const authFetch = vi.fn<typeof fetch>();
+const router = vi.hoisted(() => ({ pathname: "/dashboard/chats" }));
 
-vi.stubGlobal("fetch", authFetch);
+vi.mock("@tanstack/react-router", () => ({
+	useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => string }) =>
+		select({ location: { pathname: router.pathname } }),
+	Link: ({ children }: { children: ReactNode }) => <a href="/legal/privacy">{children}</a>,
+}));
+
+const transport = vi.fn<typeof fetch>();
+
+vi.stubGlobal("fetch", transport);
 
 const { authClient } = await import("@/lib/auth-client");
 
-const { AnalyticsProvider, usePostHog } = await import("./analytics-provider");
+const { analyticsPreferenceKey } = await import("@/lib/analytics");
 
-const { PostHog } = await import("posthog-js");
+const { AnalyticsProvider } = await import("./analytics-provider");
+
+const { AnalyticsConsentPrompt, PrivacySettings } = await import("./analytics-consent");
 
 const sessionStore = authClient.$store.atoms.session;
 
 const initialSessionState = sessionStore.get();
+
+const preferences = new Map<string, AnalyticsPreference>();
+
+const storedPreferences = new Map<string, string>();
+
+const alice = "10000000-0000-4000-8000-000000000001";
+
+const bob = "10000000-0000-4000-8000-000000000002";
+
+let queryClient: QueryClient;
+
+let failSave = false;
+
+let failLoad = false;
+
+let sent: unknown[];
 
 function sessionFor(userId: string, lifetime = 60_000): Session {
 	const now = new Date();
@@ -25,7 +53,7 @@ function sessionFor(userId: string, lifetime = 60_000): Session {
 		user: {
 			id: userId,
 			name: userId,
-			email: `${userId}@example.com`,
+			email: `${userId}@example.test`,
 			emailVerified: true,
 			createdAt: now,
 			updatedAt: now,
@@ -45,376 +73,373 @@ function setSession(data: Session | null, isPending = false) {
 	sessionStore.set({ ...initialSessionState, data, isPending });
 }
 
-function CaptureButton() {
-	const posthog = usePostHog();
+function unknown(userId = alice): AnalyticsPreference {
+	return {
+		userId,
+		choice: "unknown",
+		revision: null,
+		version: ANALYTICS_CONSENT_VERSION,
+		updatedAt: null,
+		available: true,
+	};
+}
 
+function grant(): AnalyticsPreference {
+	return { ...unknown(), choice: "granted", revision: crypto.randomUUID(), updatedAt: new Date().toISOString() };
+}
+
+function view(settings = false) {
 	return (
-		<button type="button" onClick={() => posthog?.capture("custom_button_clicked")}>
-			Capture
-		</button>
+		<QueryClientProvider client={queryClient}>
+			<AnalyticsProvider>
+				<p>Product remains available</p>
+				{settings ? <PrivacySettings /> : <AnalyticsConsentPrompt />}
+			</AnalyticsProvider>
+		</QueryClientProvider>
 	);
 }
 
-describe("authenticated PostHog lifecycle", () => {
-	const init = vi.spyOn(PostHog.prototype, "init");
-	// Exercise the real SDK's initialization, capture, reset, and queues while
-	// intercepting its final transport so tests never send analytics.
-	const requests = vi.spyOn(PostHog.prototype, "_send_request").mockImplementation(() => {});
-	const shutdown = vi.spyOn(PostHog.prototype, "shutdown");
-
-	beforeEach(() => {
-		vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "phc_test");
-		vi.stubEnv("VITE_POSTHOG_HOST", "https://us.i.posthog.com");
-		init.mockClear();
-		requests.mockClear();
-		shutdown.mockClear();
-		authFetch.mockReset().mockImplementation(async () => Response.json(sessionStore.get().data));
-		setSession(null);
-	});
-
-	afterEach(() => {
-		cleanup();
-		vi.unstubAllEnvs();
-		vi.useRealTimers();
-	});
-
-	afterAll(() => {
-		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
-	});
-
-	async function initializedClient() {
-		await waitFor(() => expect(init).toHaveBeenCalled());
-		const client = init.mock.contexts.at(-1);
-
-		if (!(client instanceof PostHog)) throw new Error("Expected an initialized PostHog client");
-
-		return client;
+class TestChannel {
+	static instances: TestChannel[] = [];
+	onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+	constructor(readonly name: string) {
+		TestChannel.instances.push(this);
 	}
+	postMessage(data: unknown) {
+		for (const peer of TestChannel.instances)
+			if (peer !== this && peer.name === this.name) peer.onmessage?.({ data } as MessageEvent<unknown>);
+	}
+	close() {
+		TestChannel.instances = TestChannel.instances.filter((entry) => entry !== this);
+	}
+}
 
-	it.each([false, true])(
-		"does not initialize or send requests for an anonymous visitor (pending=%s)",
-		async (pending) => {
-			setSession(null, pending);
-			render(
-				<AnalyticsProvider>
-					<p>Public page</p>
-				</AnalyticsProvider>,
-			);
-			await act(() => vi.dynamicImportSettled());
-			expect(screen.getByText("Public page")).toBeInTheDocument();
-			expect(init).not.toHaveBeenCalled();
-			expect(requests).not.toHaveBeenCalled();
+beforeEach(() => {
+	sent = [];
+	failSave = false;
+	failLoad = false;
+	preferences.clear();
+	storedPreferences.clear();
+	vi.stubGlobal("localStorage", {
+		get length() {
+			return storedPreferences.size;
 		},
-	);
+		key: (index: number) => [...storedPreferences.keys()][index] ?? null,
+		getItem: (key: string) => storedPreferences.get(key) ?? null,
+		setItem: (key: string, value: string) => storedPreferences.set(key, value),
+		removeItem: (key: string) => storedPreferences.delete(key),
+	});
+	TestChannel.instances = [];
+	vi.stubGlobal("BroadcastChannel", TestChannel);
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	router.pathname = "/dashboard/chats";
+	setSession(null);
+	transport.mockReset().mockImplementation(async (input, options) => {
+		const path = new URL(String(input), "http://localhost").pathname;
+		const owner = sessionStore.get().data?.user.id;
 
-	it("stays disabled without complete project configuration", async () => {
-		vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "");
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		await act(() => vi.dynamicImportSettled());
-		expect(init).not.toHaveBeenCalled();
+		if (path.endsWith("/sign-out")) return Response.json({ success: true });
+
+		if (path.endsWith("/get-session")) return Response.json(sessionStore.get().data);
+
+		if (path.endsWith("/analytics/preference")) {
+			if (!owner) return Response.json({ error: "Unauthorized" }, { status: 401 });
+
+			if (options?.method === "PUT") {
+				if (failSave) return Response.json({ error: "Unavailable" }, { status: 503 });
+				const body = JSON.parse(String(options.body));
+
+				const saved: AnalyticsPreference = {
+					...unknown(owner),
+					choice: body.choice,
+					revision: crypto.randomUUID(),
+					updatedAt: new Date().toISOString(),
+				};
+
+				preferences.set(owner, saved);
+
+				return Response.json(saved);
+			}
+
+			if (failLoad) return Response.json({ error: "Unavailable" }, { status: 503 });
+
+			return Response.json(preferences.get(owner) ?? unknown(owner));
+		}
+
+		if (path.endsWith("/analytics/capture")) {
+			sent.push(JSON.parse(String(options?.body)));
+
+			return Response.json({ captured: true });
+		}
+
+		return Response.json({});
+	});
+});
+
+afterEach(() => {
+	cleanup();
+	queryClient.clear();
+});
+
+afterAll(() => {
+	vi.unstubAllGlobals();
+});
+
+describe("optional product analytics", () => {
+	it.each([false, true])("never requests analytics for a signed-out visitor (pending=%s)", async (pending) => {
+		setSession(null, pending);
+		render(view());
+		await act(async () => {});
+		expect(screen.getByText("Product remains available")).toBeVisible();
+		expect(transport.mock.calls.filter(([url]) => String(url).includes("/analytics/"))).toHaveLength(0);
 	});
 
-	it("waits for revalidation before initializing from retained user data", async () => {
-		const response = Promise.withResolvers<Response>();
-		authFetch.mockImplementation(() => response.promise);
-		setSession(sessionFor("alice"));
-		sessionStore.set({ ...sessionStore.get(), isRefetching: true });
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		act(() => {
-			void sessionStore.get().refetch();
+	it("offers equally styled choices without collecting before consent", async () => {
+		setSession(sessionFor(alice));
+		render(view());
+		const allow = await screen.findByRole("button", { name: "Allow analytics" });
+		expect(allow.className).toBe(screen.getByRole("button", { name: "No thanks" }).className);
+		expect(screen.getByText("Product remains available")).toBeVisible();
+		expect(sent).toHaveLength(0);
+	});
+
+	it("saves explicit consent before sending only the current page", async () => {
+		setSession(sessionFor(alice));
+		const rendered = render(view());
+		await screen.findByRole("button", { name: "Allow analytics" });
+		router.pathname = "/dashboard/agents/private-agent-id?secret=hidden#token";
+		rendered.rerender(view());
+		expect(sent).toHaveLength(0);
+		fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+		await waitFor(() => expect(sent).toHaveLength(1));
+		expect(preferences.get(alice)?.choice).toBe("granted");
+		expect(sent[0]).toEqual({
+			userId: alice,
+			revision: preferences.get(alice)?.revision,
+			data: { event: "page_view", page: "agent" },
 		});
-		await act(() => vi.dynamicImportSettled());
-		expect(init).not.toHaveBeenCalled();
-		await act(() => response.resolve(Response.json(sessionFor("alice"))));
-		expect((await initializedClient()).get_distinct_id()).toBe("alice");
+		expect(screen.queryByRole("button", { name: "Allow analytics" })).not.toBeInTheDocument();
+		expect(transport.mock.calls.every(([url]) => !String(url).includes("posthog.com"))).toBe(true);
 	});
 
-	it("uses the signed-in user ID from the first event and keeps ordinary session refreshes on the same client", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-		expect(client.capture("button_clicked")?.properties.distinct_id).toBe("alice");
-		expect(client.capture("$pageview")?.properties.$is_identified).toBe(true);
-		await act(() => setSession(sessionFor("alice")));
-		expect(init).toHaveBeenCalledTimes(1);
-		expect(shutdown).not.toHaveBeenCalled();
+	it("persists refusal without prompting again on another page", async () => {
+		setSession(sessionFor(alice));
+		const rendered = render(view());
+		fireEvent.click(await screen.findByRole("button", { name: "No thanks" }));
+		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
+		router.pathname = "/dashboard/activity";
+		rendered.rerender(view());
+		expect(screen.queryByRole("button", { name: "Allow analytics" })).not.toBeInTheDocument();
+		expect(sent).toHaveLength(0);
 	});
 
-	it("stops synchronously when the session disappears and rejects later manual and automatic events", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<button type="button">Public action</button>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-		await act(() => {
-			setSession(null);
-			expect(client.is_capturing()).toBe(false);
-			expect(client.capture("after_logout")).toBeUndefined();
-		});
-
-		expect(shutdown).toHaveBeenCalledTimes(1);
-		const sent = requests.mock.calls.length;
-		screen.getByRole("button").click();
-		window.history.pushState({}, "", "/public");
-		await act(() => vi.dynamicImportSettled());
-		expect(requests).toHaveBeenCalledTimes(sent);
-		expect(client.get_distinct_id()).not.toBe("alice");
+	it("stops on withdrawal and offers the persistent personal setting", async () => {
+		preferences.set(alice, grant());
+		setSession(sessionFor(alice));
+		const rendered = render(view(true));
+		await waitFor(() => expect(sent).toHaveLength(1));
+		fireEvent.click(screen.getByRole("switch", { name: "Allow product analytics" }));
+		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
+		router.pathname = "/dashboard/activity";
+		rendered.rerender(view(true));
+		expect(sent).toHaveLength(1);
+		expect(screen.getByRole("switch")).not.toBeChecked();
+		expect(screen.getByText("Off for your account.")).toBeVisible();
 	});
 
-	it("provides the authenticated client to usePostHog", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<CaptureButton />
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-		const capture = vi.spyOn(client, "capture");
-
-		screen.getByRole("button", { name: "Capture" }).click();
-		expect(capture).toHaveBeenCalledWith("custom_button_clicked");
+	it("fails closed on load errors and unavailable provider configuration", async () => {
+		setSession(sessionFor(alice));
+		failLoad = true;
+		render(view(true));
+		await screen.findByRole("alert");
+		expect(sent).toHaveLength(0);
+		failLoad = false;
+		preferences.set(alice, { ...grant(), available: false });
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await screen.findByText("Product analytics is currently unavailable.");
+		expect(sent).toHaveLength(0);
 	});
 
-	it("pauses events during revalidation without replacing the signed-in client", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-
-		await act(() => sessionStore.set({ ...sessionStore.get(), isRefetching: true }));
-		expect(client.capture("unconfirmed_session")).toBeUndefined();
-		await act(() => sessionStore.set({ ...sessionStore.get(), isRefetching: false }));
-		expect(client.capture("confirmed_session")?.properties.distinct_id).toBe("alice");
-		expect(init).toHaveBeenCalledTimes(1);
-		expect(shutdown).not.toHaveBeenCalled();
+	it("keeps a failed withdrawal off locally and lets the user retry the same choice", async () => {
+		preferences.set(alice, grant());
+		setSession(sessionFor(alice));
+		const rendered = render(view(true));
+		await waitFor(() => expect(sent).toHaveLength(1));
+		failSave = true;
+		fireEvent.click(screen.getByRole("switch"));
+		await screen.findByRole("alert");
+		router.pathname = "/dashboard/activity";
+		rendered.rerender(view(true));
+		expect(sent).toHaveLength(1);
+		expect(screen.getByText(/Your account preference could not be confirmed/)).toBeVisible();
+		failSave = false;
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
+		expect(sent).toHaveLength(1);
 	});
 
-	it("preserves the current page while analytics loads and when the session ends", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<input aria-label="Draft" />
-			</AnalyticsProvider>,
-		);
-		const input = screen.getByRole("textbox");
-
-		await initializedClient();
-		expect(screen.getByRole("textbox")).toBe(input);
-		await act(() => setSession(null));
-		expect(screen.getByRole("textbox")).toBe(input);
+	it("does not transfer consent to another signed-in account", async () => {
+		preferences.set(alice, grant());
+		setSession(sessionFor(alice));
+		render(view());
+		await waitFor(() => expect(sent).toHaveLength(1));
+		await act(async () => setSession(sessionFor(bob)));
+		await screen.findByRole("button", { name: "Allow analytics" });
+		expect(sent).toHaveLength(1);
 	});
 
-	it.each([
-		["sign-out", (onSuccess: () => void) => authClient.signOut({ fetchOptions: { onSuccess } })],
-		["revoke all sessions", (onSuccess: () => void) => authClient.revokeSessions({ fetchOptions: { onSuccess } })],
-		[
-			"revoke the current session",
-			(onSuccess: () => void) => authClient.revokeSession({ token: "token-alice", fetchOptions: { onSuccess } }),
-		],
-		[
-			"delete the account",
-			(onSuccess: () => void) => authClient.deleteUser({ token: "verified", fetchOptions: { onSuccess } }),
-		],
-	])("clears the auth session after %s before a caller can navigate", async (_action, mutate) => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-		authFetch.mockImplementation(async (url) =>
-			String(url).endsWith("/get-session")
-				? Response.json(null)
-				: Response.json({ success: true, status: true, message: "User deleted" }),
-		);
+	it.each(["logout", "expiry", "revalidation"])("stops on %s", async (transition) => {
+		preferences.set(alice, grant());
+		setSession(sessionFor(alice));
+		const rendered = render(view());
+		await waitFor(() => expect(sent).toHaveLength(1));
 		await act(async () => {
-			await mutate(() => {
-				expect(sessionStore.get().data).toBeNull();
-				expect(client.is_capturing()).toBe(false);
-				expect(client.capture("$pageview")).toBeUndefined();
+			if (transition === "logout") await authClient.signOut();
+
+			if (transition === "expiry") setSession(sessionFor(alice, -1));
+
+			if (transition === "revalidation") sessionStore.set({ ...sessionStore.get(), isRefetching: true });
+		});
+		router.pathname = "/dashboard/agents";
+		rendered.rerender(view());
+		expect(sent).toHaveLength(1);
+	});
+
+	it("refreshes cross-tab changes from the server and never trusts a message as consent", async () => {
+		preferences.set(alice, grant());
+		setSession(sessionFor(alice));
+		const rendered = render(view(true));
+		await waitFor(() => expect(sent).toHaveLength(1));
+		preferences.set(alice, { ...grant(), choice: "denied" });
+		const otherTab = new TestChannel("yello-analytics-preference");
+		await act(async () => otherTab.postMessage(alice));
+		await screen.findByText("Off for your account.");
+		router.pathname = "/dashboard/agents";
+		rendered.rerender(view(true));
+		expect(sent).toHaveLength(1);
+		await act(async () => otherTab.postMessage({ userId: alice, choice: "granted" }));
+		expect(sent).toHaveLength(1);
+	});
+
+	it("does not recapture the page when the same preference refreshes", async () => {
+		preferences.set(alice, grant());
+		setSession(sessionFor(alice));
+		render(view());
+		await waitFor(() => expect(sent).toHaveLength(1));
+		await act(async () => {
+			await queryClient.invalidateQueries({ queryKey: analyticsPreferenceKey(alice) });
+		});
+		expect(sent).toHaveLength(1);
+	});
+});
+
+it("does not submit an account's consent after the session changes during cancellation", async () => {
+	setSession(sessionFor(alice));
+	render(view());
+	await screen.findByRole("button", { name: "Allow analytics" });
+
+	const cancellation = vi.spyOn(queryClient, "cancelQueries").mockImplementationOnce(async () => {
+		setSession(sessionFor(bob));
+	});
+
+	fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+	await waitFor(() => expect(cancellation).toHaveBeenCalled());
+	await act(async () => {});
+	expect(preferences.get(alice)).toBeUndefined();
+	expect(preferences.get(bob)).toBeUndefined();
+	expect(transport.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(0);
+	cancellation.mockRestore();
+});
+
+it("retains a failed withdrawal across a complete provider remount", async () => {
+	preferences.set(alice, grant());
+	setSession(sessionFor(alice));
+	render(view(true));
+	await waitFor(() => expect(sent).toHaveLength(1));
+	failSave = true;
+	fireEvent.click(screen.getByRole("switch"));
+	await screen.findByRole("alert");
+	cleanup();
+	queryClient.clear();
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	sent = [];
+	render(view(true));
+	await screen.findByRole("alert");
+	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+	expect(preferences.get(alice)?.choice).toBe("granted");
+	expect(screen.getByRole("switch")).not.toBeChecked();
+	expect(sent).toHaveLength(0);
+	failSave = false;
+	fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+	await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
+	expect(sent).toHaveLength(0);
+});
+
+it("honors another tab's pending withdrawal while the server still holds the old grant", async () => {
+	preferences.set(alice, grant());
+	setSession(sessionFor(alice));
+	const rendered = render(view(true));
+	await waitFor(() => expect(sent).toHaveLength(1));
+	await act(async () => {
+		localStorage.setItem(`yello:analytics-withdrawal:${alice}:other-tab`, "pending");
+		window.dispatchEvent(
+			new StorageEvent("storage", { key: `yello:analytics-withdrawal:${alice}:other-tab`, newValue: "pending" }),
+		);
+		new TestChannel("yello-analytics-preference").postMessage(alice);
+	});
+	await screen.findByRole("alert");
+	router.pathname = "/dashboard/activity";
+	rendered.rerender(view(true));
+	expect(sent).toHaveLength(1);
+	expect(screen.getByRole("switch")).not.toBeChecked();
+});
+
+it("preserves a newer refusal when an older opt-in response arrives", async () => {
+	setSession(sessionFor(alice));
+	render(view());
+	await screen.findByRole("button", { name: "Allow analytics" });
+	const originalTransport = transport.getMockImplementation()!;
+	let finishGrant: (() => void) | undefined;
+	transport.mockImplementation(async (input, options) => {
+		const response = await originalTransport(input, options);
+
+		if (options?.method === "PUT") {
+			await new Promise<void>((resolve) => {
+				finishGrant = resolve;
 			});
-		});
+		}
+
+		return response;
 	});
-
-	it.each([
-		["revoke other sessions", () => authClient.revokeOtherSessions()],
-		["revoke another device", () => authClient.revokeSession({ token: "another-token" })],
-		["request an account deletion email", () => authClient.deleteUser({})],
-	])("keeps the current session after %s", async (_action, mutate) => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-
-		authFetch.mockImplementation(async (url) =>
-			String(url).endsWith("/get-session")
-				? Response.json(sessionStore.get().data)
-				: Response.json({ success: true, status: true, message: "Verification email sent" }),
-		);
-		await act(async () => {
-			await mutate();
-			expect(sessionStore.get().data?.user.id).toBe("alice");
-			expect(client.capture("still_signed_in")?.properties.distinct_id).toBe("alice");
-		});
-		expect(shutdown).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+	await waitFor(() => expect(finishGrant).toBeDefined());
+	// A second tab sees the committed grant, but its newer withdrawal cannot save.
+	const marker = `yello:analytics-withdrawal:${alice}:newer-refusal`;
+	await act(async () => {
+		localStorage.setItem(marker, "pending");
+		window.dispatchEvent(new StorageEvent("storage", { key: marker, newValue: "pending" }));
+		finishGrant!();
 	});
+	await screen.findByRole("alert");
+	expect(localStorage.getItem(marker)).toBe("pending");
+	expect(sent).toHaveLength(0);
+	cleanup();
+	queryClient.clear();
+	render(view(true));
+	await screen.findByRole("alert");
+	expect(sent).toHaveLength(0);
+});
 
-	it("creates a fresh identity when another account signs in", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const alice = await initializedClient();
-		await act(() => setSession(sessionFor("bob")));
-		await waitFor(() => expect(init).toHaveBeenCalledTimes(2));
-		const bob = await initializedClient();
-		expect(bob).not.toBe(alice);
-		expect(bob.capture("button_clicked")?.properties.distinct_id).toBe("bob");
-		expect(alice.capture("late_alice_event")).toBeUndefined();
-	});
-
-	it("handles sign-out and sign-in even when React batches them into one render", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const previous = await initializedClient();
-
-		await act(() => {
-			setSession(null);
-			setSession(sessionFor("alice"));
-		});
-		await waitFor(() => expect(init).toHaveBeenCalledTimes(2));
-		const current = await initializedClient();
-
-		expect(current).not.toBe(previous);
-		expect(previous.is_capturing()).toBe(false);
-		expect(current.capture("signed_in_again")?.properties.distinct_id).toBe("alice");
-	});
-
-	it.each([
-		["sign-out", () => authClient.signOut()],
-		["revoke-sessions", () => authClient.revokeSessions()],
-	])("keeps the signed-in client when %s fails", async (endpoint, mutate) => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-
-		authFetch.mockImplementation(async (url) =>
-			String(url).endsWith(`/${endpoint}`)
-				? Response.json({ message: "Unavailable" }, { status: 503 })
-				: Response.json(sessionStore.get().data),
-		);
-		await act(async () => {
-			const result = await mutate();
-			expect(result.error).toBeTruthy();
-		});
-		expect(client.capture("still_signed_in")?.properties.distinct_id).toBe("alice");
-	});
-
-	it("stops on a session error even when Better Auth retains stale user data", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-
-		await act(() =>
-			sessionStore.set({
-				...sessionStore.get(),
-				error: { message: "Session unavailable", status: 503, statusText: "Service Unavailable" },
-			}),
-		);
-		expect(client.is_capturing()).toBe(false);
-	});
-
-	it("stops at session expiry even without another auth response", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		const client = await initializedClient();
-		vi.useFakeTimers();
-		await act(() => setSession(sessionFor("alice", 100)));
-		await act(() => vi.advanceTimersByTimeAsync(101));
-		expect(client.is_capturing()).toBe(false);
-		expect(client.capture("expired_session")).toBeUndefined();
-	});
-
-	it("does not initialize an already expired session", async () => {
-		setSession(sessionFor("alice", -1));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		await act(() => vi.dynamicImportSettled());
-		expect(init).not.toHaveBeenCalled();
-	});
-
-	it("does not revive analytics after signing out while the SDK chunk is loading", async () => {
-		setSession(sessionFor("alice"));
-		render(
-			<AnalyticsProvider>
-				<p>Dashboard</p>
-			</AnalyticsProvider>,
-		);
-		act(() => setSession(null));
-		await act(() => vi.dynamicImportSettled());
-		expect(init).not.toHaveBeenCalled();
-	});
-
-	it("initializes once under Strict Mode and stops on unmount", async () => {
-		setSession(sessionFor("alice"));
-
-		const view = render(
-			<StrictMode>
-				<AnalyticsProvider>
-					<p>Dashboard</p>
-				</AnalyticsProvider>
-			</StrictMode>,
-		);
-
-		const client = await initializedClient();
-
-		expect(init).toHaveBeenCalledTimes(1);
-		view.unmount();
-		expect(client.is_capturing()).toBe(false);
-		expect(shutdown).toHaveBeenCalledTimes(1);
-	});
+it("does not clear a newer refusal using an old denied preference in the cache", async () => {
+	setSession(sessionFor(alice));
+	queryClient.setQueryData(analyticsPreferenceKey(alice), { ...grant(), choice: "denied" });
+	preferences.set(alice, grant());
+	const marker = `yello:analytics-withdrawal:${alice}:newer-refusal`;
+	localStorage.setItem(marker, "pending");
+	render(view(true));
+	await screen.findByRole("alert");
+	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+	expect(localStorage.getItem(marker)).toBe("pending");
+	expect(screen.getByRole("switch")).not.toBeChecked();
+	expect(sent).toHaveLength(0);
 });

@@ -148,3 +148,60 @@ with migrations before activating. Confirm actual provider/tracking, billing,
 and any required regional processing arrangements against the short review
 note. A public DPA is omitted, but legally required processing agreements and
 transfer safeguards still must exist before the corresponding processing.
+
+## Optional analytics implementation — September 20, 2026
+
+The owner authorized implementing the proposed global opt-in flow. The branch was
+merged with current `origin/main` before changing the authenticated PostHog code.
+No legal text, effective date, provider agreement or live consent was changed.
+
+Consent is a personal account preference with explicit wording/version/time and
+separate choice history. A nonblocking dashboard prompt and Settings → Privacy
+provide opt-in, refusal and withdrawal. Account-bound requests and revision checks
+prevent another session or account switch from overwriting a choice. A pending
+withdrawal stays in necessary local preference storage across reloads/tabs until
+saved; unavailable browser storage can only preserve that safeguard for the page
+lifetime. A failed save is visible and retryable.
+
+The prior browser SDK had no custom callers. It is replaced with a first-party
+endpoint that permits only named page categories and checks the current consent
+on every send. Browser URLs, query strings, IDs, account fields, content, replay,
+autocapture and feature flags are excluded. PostHog is removed from the browser
+bundle and CSP. The capture request holds the consent row lock until forwarding
+returns; new opt-ins rotate the provider identity so a delayed erasure cannot
+affect the next grant.
+
+Withdrawal/account deletion enqueue provider erasure in the same transaction.
+The worker validates PostHog's person/event/recording deletion response and retries
+failures. PostHog's capture acknowledgment precedes asynchronous person creation;
+a no-match deletion response does not prove event erasure. After bounded retries,
+those records remain `needs_review` with an error log. They are never reported as
+completed deletions. Provider-wide erasure of other systems remains separate.
+
+The adversarial implementation reviewer identified account-switch ownership,
+reload persistence after failed withdrawal, and no-match deletion handling. All
+three were addressed with regression coverage. A follow-up review caught delayed
+opt-in responses clearing newer cross-tab refusals. Each refusal now has its own
+storage marker; successful saves clear only markers observed when that choice
+began. Both that race and stale cached preferences have regression tests, and
+the reviewer cleared the final implementation. A PostgreSQL test using independent
+connections is included in the existing hosted E2E job; the local Docker daemon
+is unavailable, so hosted execution is required for that locking evidence.
+
+Production Railway currently has a capture token and the older Vite build
+settings, but no deletion-capable personal API key. Collection and new opt-ins
+remain disabled until the runtime configuration in `packages/server/README.md` is
+complete. Before activation, verify synthetic provider ingestion/deletion and
+retire the old browser integration's capture credential or otherwise prevent
+already-open old clients from continuing to ingest without consent. PostHog DPA
+signature remains an operational prerequisite from the preceding review.
+
+Validation and hosted results for the final implementation are recorded in PR 216.
+
+The final local pass passed 634 server tests (71 infrastructure-dependent skips),
+658 web tests before the last race correction, and all 19 focused analytics web
+tests after that correction. Server/web lint, formatting, typechecks and the
+production web build passed. A synthetic local preview verified off by default,
+explicit opt-in, withdrawal, refusal across reload, and mobile layouts; this does
+not establish live PostHog ingestion or erasure. The current release classifier
+found no CLI release inputs changed since `cli-v0.3.15` (source `4498a1b7`).

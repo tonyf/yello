@@ -15,9 +15,7 @@ it("allows Sentry and PostHog without allowing arbitrary connections or scripts"
 		.map((directive) => directive.trim())
 		.find((directive) => directive.startsWith("connect-src "));
 
-	expect(connectSources).toBe(
-		"connect-src 'self' https://o4512043556339712.ingest.us.sentry.io https://*.posthog.com",
-	);
-	expect(response.headers.get("content-security-policy")).toContain("script-src 'self' https://*.posthog.com;");
+	expect(connectSources).toBe("connect-src 'self' https://o4512043556339712.ingest.us.sentry.io");
+	expect(response.headers.get("content-security-policy")).toContain("script-src 'self';");
 	expect(response.headers.get("content-security-policy")).toContain("worker-src 'self' blob: data:;");
 });

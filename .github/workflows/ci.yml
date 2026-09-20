@@ -75,23 +75,17 @@ jobs:
           # Keep these identical to Railway's build variables so uploaded maps match its bundles.
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
           VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
-          VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.VITE_POSTHOG_PROJECT_TOKEN }}
-          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
         run: bun run build
 
       - name: Build server deployment image
         env:
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
           VITE_SIGNUP_INVITE_REQUIRED: ${{ vars.VITE_SIGNUP_INVITE_REQUIRED }}
-          VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.VITE_POSTHOG_PROJECT_TOKEN }}
-          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
         run: >-
           docker build --tag "yello-ci:${GITHUB_SHA}"
           --build-arg "VITE_APP_VERSION=${GITHUB_SHA}"
           --build-arg VITE_SERVER_URL
-          --build-arg VITE_SIGNUP_INVITE_REQUIRED
-          --build-arg VITE_POSTHOG_PROJECT_TOKEN
-          --build-arg VITE_POSTHOG_HOST .
+          --build-arg VITE_SIGNUP_INVITE_REQUIRED .
 
       - name: Upload web and server Sentry artifacts
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -182,6 +176,16 @@ jobs:
           bun -e 'const db = new Bun.SQL(process.env.PG_ADMIN_URL); await db`CREATE DATABASE yello_agent_bind_test`; await db.close();'
           bun run --cwd packages/server db:migrate
           bun run --cwd packages/server test:owned-agents:postgres
+
+      - name: Check analytics consent concurrency
+        env:
+          PG_ADMIN_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_analytics_test
+          ANALYTICS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_analytics_test
+        run: |
+          bun -e 'const db = new Bun.SQL(process.env.PG_ADMIN_URL); await db`CREATE DATABASE yello_analytics_test`; await db.close();'
+          bun run --cwd packages/server db:migrate
+          bun run --cwd packages/server test:analytics:postgres
 
       - name: Check registration quota and device approval
         env:

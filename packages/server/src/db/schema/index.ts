@@ -33,3 +33,5 @@ export * from "./username";
 export * from "./legal";
 
 export * from "./billing-closure";
+
+export * from "./analytics";

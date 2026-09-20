@@ -12,8 +12,9 @@ Set these runtime variables on the server service (not the web build):
 | `POSTHOG_API_HOST` | Management API origin, `https://us.posthog.com` for Yello |
 | `POSTHOG_PERSONAL_API_KEY` | Server-only personal API key restricted to the project with `person:write` |
 
-Collection and new opt-ins stay disabled unless all five are configured. Refusal
-and withdrawal remain available. Do not expose the personal key through a Vite
+Collection stays disabled unless all five are configured. People can save
+either preference while collection is unavailable; consent alone does not enable
+collection. Refusal and withdrawal remain available. Do not expose the personal key through a Vite
 variable, browser response, log, or checked-in configuration. The old
 `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` build variables are unused.
 

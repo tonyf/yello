@@ -23,7 +23,10 @@ bun run build     # production bundle (served statically by the API server)
 Product analytics is optional and off by default. `AnalyticsProvider` loads each
 signed-in person's account preference from Yello. A nonblocking dashboard card
 offers equally prominent Allow analytics and No thanks choices. The persistent
-control is Settings → Privacy. Consent is separate from Terms acceptance.
+control is Settings → Privacy. Consent is separate from Terms acceptance. The
+setting remains editable when collection is unavailable. Account-check failures
+and paused requests show a retryable error; Retry refreshes an unconfirmed session
+before fetching that account's preference.
 
 The browser sends only allowlisted page categories to `/api/analytics/capture`
 after consent. The server checks the current grant before forwarding to PostHog.

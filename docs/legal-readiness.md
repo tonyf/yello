@@ -205,3 +205,22 @@ production web build passed. A synthetic local preview verified off by default,
 explicit opt-in, withdrawal, refusal across reload, and mobile layouts; this does
 not establish live PostHog ingestion or erasure. The current release classifier
 found no CLI release inputs changed since `cli-v0.3.15` (source `4498a1b7`).
+
+## Privacy settings recovery — September 20, 2026
+
+The owner reported an indefinitely loading preference, a disabled switch, and
+redundant copy. A failed account check disabled the preference query, but its
+`isPending` flag still appeared as loading. The fix distinguishes active loading
+from an unconfirmed session or a request paused offline, and Retry refreshes the
+session before retrieving the account-bound preference.
+
+Saving consent is now separate from provider availability. Either choice can be
+saved before collection is configured; collection remains off until all required
+runtime configuration exists. The switch is beside one heading, with shorter
+wording and no duplicate on/off status. The new wording is recorded as version
+`2026-09-20.1`; prior refusals remain refused after wording revisions. Existing
+capture authentication, version, revision and withdrawal safeguards remain.
+
+Validation and delivery evidence are recorded in the follow-up PR. PostHog
+credential creation still awaits the owner's approval; no provider settings or
+legal acceptance are authorized by this UI correction.

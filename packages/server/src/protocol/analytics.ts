@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-export const ANALYTICS_CONSENT_VERSION = "2026-09-20";
+export const ANALYTICS_CONSENT_VERSION = "2026-09-20.1";
 
 export const ANALYTICS_CONSENT_TEXT =
-	"Allow Yello to send PostHog information about the pages and features you use, linked to your account, to help us improve the product. This is optional. You can change your choice in Settings.";
+	"Share the pages and features you use with PostHog to help improve Yello. Usage is linked to your account and excludes messages, prompts, and rules.";
 
 export const analyticsPage = z.enum([
 	"home",

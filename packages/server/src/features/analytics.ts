@@ -15,7 +15,10 @@ export async function getAnalyticsPreference(userId: string): Promise<AnalyticsP
 
 	return {
 		userId,
-		choice: preference?.version === ANALYTICS_CONSENT_VERSION ? preference.choice : "unknown",
+		choice:
+			preference?.choice === "denied" || preference?.version === ANALYTICS_CONSENT_VERSION
+				? preference.choice
+				: "unknown",
 		revision: preference?.revision ?? null,
 		version: ANALYTICS_CONSENT_VERSION,
 		updatedAt: preference?.updatedAt.toISOString() ?? null,
@@ -34,8 +37,6 @@ export async function setAnalyticsPreference(
 	if (input.version !== ANALYTICS_CONSENT_VERSION)
 		throw new HTTPException(409, { message: "Reload the current analytics preference" });
 
-	if (input.choice === "granted" && !postHogConfiguration())
-		throw new HTTPException(503, { message: "Analytics is currently unavailable" });
 	await db.transaction(async (tx) => {
 		// Also serialize the first choice, when no preference row exists yet.
 		await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AnalyticsPreference } from "@yellobook/server/analytics";
 import { ANALYTICS_CONSENT_VERSION } from "@yellobook/server/analytics";
@@ -179,6 +179,21 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	queryClient.clear();
+	onlineManager.setOnline(true);
+});
+
+it("shows an actionable error while the preference request is paused offline", async () => {
+	setSession(sessionFor(alice));
+	onlineManager.setOnline(false);
+	render(view(true));
+	await screen.findByRole("alert");
+	expect(screen.queryByText("Loading your preference…")).not.toBeInTheDocument();
+	expect(screen.getByRole("switch")).toBeDisabled();
+	expect(sent).toHaveLength(0);
+	await act(async () => onlineManager.setOnline(true));
+	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	expect(sent).toHaveLength(0);
 });
 
 afterAll(() => {
@@ -238,13 +253,13 @@ describe("optional product analytics", () => {
 		setSession(sessionFor(alice));
 		const rendered = render(view(true));
 		await waitFor(() => expect(sent).toHaveLength(1));
-		fireEvent.click(screen.getByRole("switch", { name: "Allow product analytics" }));
+		fireEvent.click(screen.getByRole("switch", { name: "Product analytics" }));
 		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
 		router.pathname = "/dashboard/activity";
 		rendered.rerender(view(true));
 		expect(sent).toHaveLength(1);
 		expect(screen.getByRole("switch")).not.toBeChecked();
-		expect(screen.getByText("Off for your account.")).toBeVisible();
+		expect(screen.queryByText("Off for your account.")).not.toBeInTheDocument();
 	});
 
 	it("fails closed on load errors and unavailable provider configuration", async () => {
@@ -256,7 +271,7 @@ describe("optional product analytics", () => {
 		failLoad = false;
 		preferences.set(alice, { ...grant(), available: false });
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-		await screen.findByText("Product analytics is currently unavailable.");
+		await screen.findByText("Your choice is saved. Collection is currently paused.");
 		expect(sent).toHaveLength(0);
 	});
 
@@ -271,7 +286,7 @@ describe("optional product analytics", () => {
 		router.pathname = "/dashboard/activity";
 		rendered.rerender(view(true));
 		expect(sent).toHaveLength(1);
-		expect(screen.getByText(/Your account preference could not be confirmed/)).toBeVisible();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save your preference");
 		failSave = false;
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
@@ -313,7 +328,7 @@ describe("optional product analytics", () => {
 		preferences.set(alice, { ...grant(), choice: "denied" });
 		const otherTab = new TestChannel("yello-analytics-preference");
 		await act(async () => otherTab.postMessage(alice));
-		await screen.findByText("Off for your account.");
+		await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
 		router.pathname = "/dashboard/agents";
 		rendered.rerender(view(true));
 		expect(sent).toHaveLength(1);
@@ -441,5 +456,59 @@ it("does not clear a newer refusal using an old denied preference in the cache",
 	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
 	expect(localStorage.getItem(marker)).toBe("pending");
 	expect(screen.getByRole("switch")).not.toBeChecked();
+	expect(sent).toHaveLength(0);
+});
+
+it("reports a failed account check and retries the session before loading its preference", async () => {
+	setSession(sessionFor(alice));
+	render(view(true));
+	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+	await act(async () => {
+		sessionStore.set({
+			...sessionStore.get(),
+			error: { message: "Failed to fetch", status: 0, statusText: "Network error" },
+			isPending: false,
+			isRefetching: false,
+		});
+	});
+	await screen.findByRole("alert");
+	expect(screen.queryByText("Loading your preference…")).not.toBeInTheDocument();
+	expect(screen.getByRole("switch")).toBeDisabled();
+	expect(sent).toHaveLength(0);
+	const requestsBeforeRetry = transport.mock.calls.length;
+	fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	const retried = transport.mock.calls.slice(requestsBeforeRetry).map(([url]) => String(url));
+	expect(retried.some((url) => url.endsWith("/get-session"))).toBe(true);
+	expect(retried.some((url) => url.includes(`/analytics/preference?userId=${alice}`))).toBe(true);
+	expect(sent).toHaveLength(0);
+});
+
+it("lets the account choose analytics while collection is unavailable", async () => {
+	preferences.set(alice, { ...unknown(), available: false });
+	setSession(sessionFor(alice));
+	const originalTransport = transport.getMockImplementation()!;
+	transport.mockImplementation(async (input, options) => {
+		const response = await originalTransport(input, options);
+
+		if (String(input).includes("/analytics/preference")) {
+			const preference = { ...(await response.json()), available: false };
+			preferences.set(alice, preference);
+
+			return Response.json(preference);
+		}
+
+		return response;
+	});
+	render(view(true));
+	await waitFor(() => expect(screen.getByRole("switch", { name: "Product analytics" })).toBeEnabled());
+	fireEvent.click(screen.getByRole("switch"));
+	await screen.findByText("Your choice is saved. Collection is currently paused.");
+	expect(screen.getByRole("switch")).toBeChecked();
+	expect(preferences.get(alice)?.choice).toBe("granted");
+	expect(sent).toHaveLength(0);
+	fireEvent.click(screen.getByRole("switch"));
+	await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
 	expect(sent).toHaveLength(0);
 });

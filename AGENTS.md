@@ -78,11 +78,12 @@
 - Push necessary revisions, run affected checks, and recheck feedback against
   the updated implementation. Resolve threads when the concern is fixed or its
   disposition is explained; do not hide unresolved substantive disagreement.
-- Merge without asking again when the adversarial review is addressed, required
-  checks pass, and the reviewer has approved (👍 or a formal approval) or all
-  substantive review feedback has been addressed. Check for new comments and
-  ongoing review before merging; stale approval does not cover material changes.
-  Honor repository protections and the release-authorization boundary above.
+- Merge without asking again when required checks pass, adversarial findings are
+  addressed, and the GitHub reviewer has completed a review: either approval
+  (👍 or a formal approval) or every substantive finding has been addressed.
+  Check for new comments and wait for active reviews before merging. Material
+  revisions need fresh review. Honor repository protections and the
+  release-authorization boundary above.
 - Verify the merged commit and relevant deployment state. If review or CI is
   still pending, keep following it; report a real blocker rather than declaring
   the task complete.

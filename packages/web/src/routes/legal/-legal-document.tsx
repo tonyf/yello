@@ -3,7 +3,7 @@ import { ChevronDown } from "lucide-react";
 import { LandingFooter, LandingHeader } from "@/components/landing/site-chrome";
 import { Markdown } from "@/components/markdown";
 
-type LegalDocument = { markdown: string; published: boolean };
+type LegalDocument = { markdown: string };
 
 type Section = { id: string; number: string; title: string; line: number };
 
@@ -71,9 +71,6 @@ export function LegalDocumentPage({ document, name }: { document: LegalDocument;
 						</div>
 					</aside>
 					<article className="legal-article" aria-labelledby="document-title">
-						{!document.published && (
-							<output className="legal-draft">Draft for review. This version is not yet in effect.</output>
-						)}
 						<details className="legal-mobile-contents">
 							<summary>
 								On this page <ChevronDown aria-hidden="true" />

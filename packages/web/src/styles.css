@@ -799,7 +799,6 @@ html.dark .yello-landing {
   .legal-contact p { color: var(--muted-foreground); }
   .legal-contact a { text-decoration: underline; text-underline-offset: 4px; }
   .legal-article { min-width: 0; }
-  .legal-draft { display: block; border-left: 3px solid var(--primary); padding-left: 14px; margin-bottom: 26px; color: var(--muted-foreground); font-size: 13px; line-height: 1.6; }
   .legal-mobile-contents { display: none; }
   .legal-prose { font-size: 16px; line-height: 1.85; }
   .legal-prose h1 { font-size: clamp(40px, 4.4vw, 62px); line-height: 1.08; letter-spacing: -.055em; font-weight: 650; text-wrap: balance; margin: 0 0 22px; }

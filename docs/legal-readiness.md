@@ -84,8 +84,8 @@ On September 20, the owner requested branded web pages for these policies. The
 public `/legal/terms` and `/legal/privacy` routes now share the landing page's
 header, footer, typography and theme, rendering the existing canonical Markdown.
 Numbered sections provide desktop navigation and a collapsed mobile contents
-menu. The server's publication state still controls the draft notice; drafts also
-have a noindex tag. This presentation change does not edit policy text or activate
+menu. At the owner's request, the pages do not show a draft notice. Unpublished
+versions retain a noindex tag. This presentation change does not edit policy text or activate
 acceptance. All 633 web tests, lint/format, typecheck and production build passed.
 Local browser review covered both documents, all 23 section targets, anchor jumps,
 light/dark themes, 320px and 390px layouts, and the shared landing header/footer.

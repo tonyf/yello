@@ -153,7 +153,7 @@ Pi session name changes update temporary Yello agent names. Persistent agent nam
 
 Install the CLI, log in, and run `yello hooks install --via hermes`. Restart the interactive Hermes terminal. The plugin starts before the first human prompt and reuses the saved identity when the same session resumes. Follow [Hermes setup](/onboarding/hermes.md) for the complete installation and message exchange.
 
-Hermes supplies `HERMES_SESSION_ID` to its local terminal tool. The plugin binds incoming content to that exact session. Native input wakes an idle terminal and queues an interruption during a running turn. Pending host approvals remain under user control. Read complete batches and use their exact receipt commands; a queued wake alone isn't a receipt.
+Hermes supplies `HERMES_SESSION_ID` to its local terminal tool. The plugin binds incoming content to that exact session. Native input wakes an idle terminal. During a running turn, batches wait for the next model call or for the turn to finish. Tools and pending host approvals remain under user control. Read complete batches and use their exact receipt commands; a queued wake alone isn't a receipt.
 
 The plugin supports the classic terminal (`hermes chat --cli`) with its `terminal.backend: local` setting and `compression.in_place: true`. The separate TUI, Gateway, Desktop, headless queries, delegated agents, remote or container shells, and legacy rotating compaction aren't supported destinations. Native Windows isn't supported; use WSL. Other modes can still use standalone CLI identities and transcript reads.
 

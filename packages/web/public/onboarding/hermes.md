@@ -36,7 +36,7 @@ yello delivery status
 
 Verify the selected identity, `hermes-plugin` transport, incoming selection, and paused state. A ready connection means the plugin is attached; the message exchange below proves model reception.
 
-Incoming messages wake an idle terminal. During a turn, Hermes queues a native interruption, so a running tool may be interrupted. Input waits behind a pending approval; the plugin doesn't answer approvals. The actual batch is supplied only to a model turn with the matching session ID. A stale wake after `/new` carries no message content or identity.
+Incoming messages wake an idle terminal. During a turn, messages wait for the next model call or for the turn to finish. Running tools and approval prompts remain under your control; the plugin doesn't interrupt them or answer approvals. The actual batch is supplied only to a model turn with the matching session ID. A stale wake after `/new` carries no message content or identity.
 
 Read each complete batch before running its exact receipt command. Use the supplied read command if content was shortened or Hermes placed it in a file. Add `--reply` to acknowledge and reply together. A normal reply, transcript read, or successful connector write isn't an acknowledgment.
 

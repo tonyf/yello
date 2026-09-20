@@ -32,15 +32,18 @@ is used for compatibility testing; the user's installed checkout has unrelated c
 - The Python plugin owns a `yello hooks hermes` child per active terminal
   session. Shared CLI provisioning, lifecycle, scheduling, policy enforcement,
   writer recovery, and receipts remain authoritative.
-- Hermes's `inject_message` queue is unaddressed. Only a content-free wake uses
-  it. Actual envelopes enter `pre_llm_call` context after matching the model
+- Hermes's input queues are unaddressed. Only a content-free wake uses the idle
+  `_pending_input` queue. Busy input through `inject_message` dismisses approval
+  dialogs, so the plugin stages input until the next model call or idle turn. Actual envelopes enter `pre_llm_call` context after matching the model
   turn's session ID and excluding delegated children. Late old-session frames
   cannot supply content to a replacement session.
 - Hermes exposes no pre-prompt terminal-ready event. A small compatibility
   boundary observes the same `_manager._cli_ref` used by `inject_message`,
   including its session ID, exit state, and native title. This private boundary
   needs actual-host tests when Hermes changes. Public plugin APIs own skill
-  registration, hooks, commands, message injection, and unload cleanup.
+  registration, hooks, commands, middleware, and unload cleanup. Idle input is
+  an explicit, tested private boundary because the public injection API interrupts
+  tools and dismisses approvals.
 - The adapter waits for startup admission and correlated presentation responses.
   Disconnect or timeout after a write is uncertain. A host response means only
   queued presentation; explicit context-bound Yello ACKs remain necessary.

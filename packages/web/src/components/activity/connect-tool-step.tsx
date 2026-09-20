@@ -67,7 +67,7 @@ export function ConnectToolStep() {
 						description="Run in your terminal. Requires Hermes 0.21.2 or newer with the local shell backend."
 					/>
 					<p className="text-sm text-muted-foreground">
-						Restart the Hermes terminal, then follow the{" "}
+						Start <code>hermes chat --cli</code>, then follow the{" "}
 						<a href={HOST_SETUP_GUIDES.hermes} className="underline underline-offset-4">
 							Hermes setup guide
 						</a>{" "}

@@ -129,8 +129,8 @@ export function CLISetup({ destination }: { destination: string }) {
 									command={HERMES_INSTALL_COMMAND}
 									description={
 										<>
-											Restart the Hermes terminal to connect your session. Requires Hermes 0.21.2 or newer
-											with the local shell backend. Follow the{" "}
+											Start <code>hermes chat --cli</code> to connect your session. Requires Hermes 0.21.2 or
+											newer with the local shell backend. Follow the{" "}
 											<a href={HOST_SETUP_GUIDES.hermes}>Hermes setup guide</a> to verify reception.
 										</>
 									}

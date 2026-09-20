@@ -22,15 +22,6 @@ SPEC.loader.exec_module(bridge_module)
 class HostContext:
     def __init__(self, cli):
         self._manager = SimpleNamespace(_cli_ref=cli)
-        self.accept = True
-
-    def inject_message(self, content):
-        if not self.accept:
-            return False
-        cli = self._manager._cli_ref
-        target = cli._interrupt_queue if cli._agent_running else cli._pending_input
-        target.put(content)
-        return True
 
 
 def wait_for(predicate):
@@ -109,12 +100,12 @@ for line in sys.stdin:
         self.assertEqual(env["HERMES_SESSION_ID"], "original")
         self.assertTrue(all(env[key] is None for key in env if key != "HERMES_SESSION_ID"))
 
-    def test_busy_turn_uses_native_interrupt_and_batches_wakes(self):
+    def test_busy_turn_stages_batches_without_interrupting_tools_or_approvals(self):
         connection = self.connect()
         self.cli._agent_running = True
         self.deliver(connection, "Batch one")
         self.deliver(connection, "Batch two")
-        self.assertEqual(self.cli._interrupt_queue.qsize(), 1)
+        self.assertTrue(self.cli._interrupt_queue.empty())
         self.assertTrue(self.cli._pending_input.empty())
         context = self.bridge.context(session_id="original")["context"]
         self.assertIn("Batch one", context)
@@ -138,14 +129,17 @@ for line in sys.stdin:
         self.assertNotIn("Late old frame", context)
         self.assertIs(current, self.bridge.current)
 
-    def test_host_rejection_does_not_leave_a_batch_to_read(self):
+    def test_busy_batch_wakes_after_turn_finishes(self):
         connection = self.connect()
-        self.ctx.accept = False
-        self.deliver(connection, "Rejected batch")
-        self.assertFalse(connection.pending)
-        self.assertFalse(connection.wake_queued)
-        self.assertNotIn("Rejected batch", self.bridge.context(session_id="original")["context"])
-        wait_for(lambda: self.replies_path.exists() and '"accepted": false' in self.replies_path.read_text())
+        self.bridge.start()
+        self.cli._agent_running = True
+        self.deliver(connection, "Pending batch")
+        self.assertTrue(self.cli._pending_input.empty())
+        self.cli._agent_running = False
+        wait_for(lambda: not self.cli._pending_input.empty())
+        self.assertEqual(self.cli._pending_input.get_nowait(), bridge_module.WAKE)
+        self.assertTrue(self.cli._interrupt_queue.empty())
+        self.assertIn("Pending batch", self.bridge.context(session_id="original")["context"])
 
     def test_bounded_buffer_rejects_without_losing_admitted_input(self):
         connection = self.connect()
@@ -172,6 +166,17 @@ for line in sys.stdin:
         self.assertTrue(connection.closed.is_set())
         self.assertIsNotNone(connection.process.poll())
         self.assertIsNone(self.bridge._sync())
+
+    def test_observation_failure_can_reconnect_without_reloading_plugin(self):
+        old = self.connect()
+        with patch.object(self.bridge, "_name", side_effect=BrokenPipeError("connector exited")):
+            self.bridge.start()
+            wait_for(lambda: old.closed.is_set())
+        self.assertFalse(self.bridge.stopped.is_set())
+        self.assertIn("reconnect", self.bridge.status())
+        self.bridge.reconnect()
+        self.assertIsNot(self.bridge.current, old)
+        self.assertFalse(self.bridge.current.closed.is_set())
 
     def test_effective_terminal_environment_takes_precedence(self):
         with patch.dict(os.environ, {"TERMINAL_ENV": "docker"}):

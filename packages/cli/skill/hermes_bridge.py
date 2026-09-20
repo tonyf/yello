@@ -1,8 +1,8 @@
 """Hermes terminal admission and session-scoped input over a private child pipe.
 
-Hermes exposes inject_message but no terminal-ready event or addressed CLI input.
-The small host lookup below observes the same CLI reference used by inject_message.
-Only a content-free wake enters that unscoped queue. A pre_llm_call hook supplies
+Hermes exposes no terminal-ready event or addressed CLI input. The host lookup
+observes the same CLI reference used by inject_message. Only a content-free wake
+enters the idle input queue; interrupt input dismisses approval dialogs. A hook supplies
 the envelope after checking the actual model turn's session, excluding children.
 """
 
@@ -194,9 +194,13 @@ class HermesBridge:
                             cli = self._host()
                             if cli and cli.session_id == connection.session_id:
                                 self._name(cli, connection)
-            except Exception:
+                                self._wake(cli, connection)
+            except Exception as error:
                 LOG.exception("Yello session observation failed; use /yello-reconnect after fixing the host.")
-                self.close()
+                with self.lock:
+                    self.problem = f"Yello session observation failed: {error}. Run /yello-reconnect."
+                    if self.current:
+                        self._failed(self.current, self.problem)
 
     def _name(self, cli, connection):
         name = getattr(cli, "_pending_title", None)
@@ -207,6 +211,14 @@ class HermesBridge:
         if name != connection.name:
             connection.send({"type": "session_info", "name": name})
             connection.name = name
+
+    def _wake(self, cli, connection):
+        if connection.pending and not connection.wake_queued and not getattr(cli, "_agent_running", False):
+            # inject_message chooses the interrupt queue while busy, dismissing
+            # approval dialogs. The idle queue stays safe even if a turn starts
+            # between this check and put: the wake waits for the next input turn.
+            cli._pending_input.put(WAKE)
+            connection.wake_queued = True
 
     def _receive(self, connection, event):
         with self.lock:
@@ -237,14 +249,7 @@ class HermesBridge:
                 if admitted:
                     connection.pending.append(content)
                     connection.pending_bytes += size
-                    if not connection.wake_queued:
-                        # The session hook, not this unaddressed queue, carries the actual batch.
-                        admitted = self.ctx.inject_message(WAKE)
-                        if admitted:
-                            connection.wake_queued = True
-                        else:
-                            connection.pending.pop()
-                            connection.pending_bytes -= size
+                    self._wake(cli, connection)
                 connection.send({"type": "presented", "id": request_id, "accepted": bool(admitted)})
             else:
                 raise ValueError("Unknown Yello connector event.")

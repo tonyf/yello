@@ -4,10 +4,14 @@ YELLO_HERMES_SOURCE must point at a Hermes 0.21.2 checkout; run with its Python 
 The connector and CLI object are fixtures. This is host compatibility, not live acceptance.
 """
 
+import logging
 import os
 from pathlib import Path
+import queue
 import shutil
 import sys
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -54,7 +58,8 @@ class HermesRuntimeTests(unittest.TestCase):
         self.assertIn("Real Hermes idle queue", context[0]["context"])
         self.fixture.cli._agent_running = True
         self.fixture.deliver(connection, "Real Hermes busy queue")
-        self.assertIn("pending input", self.fixture.cli._interrupt_queue.get_nowait())
+        self.assertTrue(self.fixture.cli._interrupt_queue.empty())
+        self.assertTrue(self.fixture.cli._pending_input.empty())
         self.assertEqual(self.manager.invoke_hook("pre_llm_call", session_id="child", parent_session_id="original"), [])
         self.fixture.cli.session_id = "replacement"
         context = self.manager.invoke_hook("pre_llm_call", session_id="replacement")
@@ -66,6 +71,98 @@ class HermesRuntimeTests(unittest.TestCase):
         self.assertTrue(current.closed.is_set())
         self.assertIsNotNone(current.process.poll())
         self.assertIsNone(self.manager.find_plugin_skill("yello:yello-agent"))
+
+    def test_actual_pending_approval_survives_yello_delivery(self):
+        self._approval_delivery(idle_to_busy=False)
+
+    def test_actual_idle_to_busy_wake_preserves_pending_approval(self):
+        self._approval_delivery(idle_to_busy=True)
+
+    def _approval_delivery(self, *, idle_to_busy):
+        from hermes_cli.cli_chat_turn_mixin import CLIChatTurnMixin
+        from hermes_cli.cli_modal_mixin import CLIModalMixin
+
+        cli = self.fixture.cli
+        self.fixture.bridge = self.bridge
+        approval_responses = queue.Queue()
+        approval = {"response_queue": approval_responses}
+        cli._agent_running = not idle_to_busy
+        cli._approval_state = None if idle_to_busy else approval
+        cli._voice_mode = cli._clarify_freetext = False
+        cli._clarify_state = cli._sudo_state = cli._secret_state = None
+        cli._invalidate = lambda **kwargs: None
+        cli._clear_active_overlays_for_interrupt = lambda: CLIModalMixin._clear_active_overlays_for_interrupt(cli)
+        cli.agent = SimpleNamespace(_active_children=[], _interrupt_requested=False)
+        cli.agent.interrupt = lambda message: setattr(cli.agent, "_interrupt_requested", True)
+        verdicts, monitor_results, monitor_errors = [], [], []
+        monitor_polled = threading.Event()
+        finished = threading.Event()
+        original_get = cli._interrupt_queue.get
+        polls = 0
+
+        def get_interrupt(*args, **kwargs):
+            nonlocal polls
+            polls += 1
+            if polls >= 2:
+                monitor_polled.set()
+            return original_get(*args, **kwargs)
+
+        worker = threading.Thread(target=lambda: verdicts.append(approval_responses.get(timeout=3)))
+
+        def monitor():
+            try:
+                monitor_results.append(CLIChatTurnMixin._chat_monitor_agent_thread(
+                    cli, SimpleNamespace(stop_event=None), worker))
+            except Exception as error:
+                monitor_errors.append(error)
+            finally:
+                finished.set()
+
+        original_put = cli._pending_input.put
+
+        def start_turn_before_enqueue(message):
+            # A tool opens approval after Yello observes idle but before the wake is queued.
+            cli._agent_running = True
+            cli._approval_state = approval
+            original_put(message)
+
+        # Only the monitor's lazy logging/home imports are substituted. Its interrupt
+        # routing and modal cleanup are the real pinned Hermes implementations.
+        cli_globals = SimpleNamespace(_hermes_home=self.home, logger=logging.getLogger(__name__))
+        monitor_thread = threading.Thread(target=monitor)
+        with patch.dict(sys.modules, {"cli": cli_globals}), patch.object(cli._interrupt_queue, "get", get_interrupt):
+            worker.start()
+            try:
+                if idle_to_busy:
+                    with patch.object(cli._pending_input, "put", start_turn_before_enqueue):
+                        self.fixture.deliver(self.bridge.current, "Batch behind user approval")
+                else:
+                    self.fixture.deliver(self.bridge.current, "Batch behind user approval")
+                monitor_thread.start()
+                wait_for(lambda: monitor_polled.is_set() or finished.is_set())
+                self.assertFalse(monitor_errors, monitor_errors)
+                self.assertIs(cli._approval_state, approval)
+                self.assertEqual(verdicts, [])
+                self.assertFalse(cli.agent._interrupt_requested)
+                self.assertTrue(cli._interrupt_queue.empty())
+                # The user, not peer traffic, answers the pending approval.
+                approval_responses.put("once")
+            finally:
+                if worker.is_alive():
+                    approval_responses.put("once")
+                worker.join(timeout=3)
+                if monitor_thread.ident is not None:
+                    monitor_thread.join(timeout=3)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(monitor_thread.is_alive())
+        self.assertEqual(verdicts, ["once"])
+        self.assertEqual(monitor_results, [None])
+        cli._approval_state = None
+        cli._agent_running = False
+        wait_for(lambda: not cli._pending_input.empty())
+        self.assertIn("pending input", cli._pending_input.get_nowait())
+        context = self.manager.invoke_hook("pre_llm_call", session_id="original")
+        self.assertIn("Batch behind user approval", context[0]["context"])
 
     def test_actual_middleware_scopes_tools_despite_background_identity_changes(self):
         from gateway.session_context import get_session_env, scoped_current_session_id

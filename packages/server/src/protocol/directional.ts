@@ -126,7 +126,9 @@ export async function* directionalEvents(
 	let buffer = "";
 
 	const abort = () => {
-		void reader.cancel();
+		// An already errored fetch body rejects cancel too. The read below owns
+		// that error; cancellation must not create an unhandled second rejection.
+		void reader.cancel().catch(() => {});
 	};
 
 	signal.addEventListener("abort", abort, { once: true });
@@ -152,7 +154,7 @@ export async function* directionalEvents(
 		}
 	} finally {
 		signal.removeEventListener("abort", abort);
-		await reader.cancel();
+		await reader.cancel().catch(() => {});
 		reader.releaseLock();
 	}
 }

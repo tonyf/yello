@@ -68,15 +68,15 @@ Verified locally on 2026-09-20:
 - Shared report validation covers content hashes, invalid versions and boundaries,
   repeated values, overlapping categories, Unicode, BOM preservation, malformed
   Unicode rejection, Luhn validation, and opaque reveal tokens.
-- Server suite: 604 passing tests on the pre-integration branch, including token
+- Server suite: 647 passing tests after integration with main, including token
   authorization/revocation.
   Tests cover every supported category/mode, invalid reports before side effects,
   grants, preview behavior, concurrent policy changes, and absence of server scans.
-- Web suite: 672 passing tests on the pre-integration branch. The expanded
-  browser worker, decoder, and session suite has 24 passing tests.
+- Web suite: 687 passing tests after integration with main, including 24 browser
+  worker, decoder, windowing, and session tests.
   Cancellation or inference failure retains drafts and makes no content API request.
-- CLI suite: 862 passing tests on the pre-integration branch. The expanded
-  delivery cancellation and connector regression suite has 83 passing tests.
+- CLI suite: 867 passing tests after integration with main, including the expanded
+  delivery cancellation and connector regression suite.
 - Real CLI/server E2E: 772 assertions against PostgreSQL, Redis, S2, auth, and HTTP.
   Its helper fixture exercises the report transport independently of model quality.
 - Real macOS ARM64 F16 inference: four tests pass, including automatic report
@@ -89,18 +89,19 @@ Verified locally on 2026-09-20:
   inspected; cancellation preserves the candidate. The reproduced reveal-token
   false positive is absent after the fix.
 - Root typecheck, lint/format, build, docs link checks, publishing script tests,
-  and storage tests passed before the final token-only refinements; affected checks
-  are rerun before the PR. No user configuration or production data was changed.
+  and storage tests pass on the integrated implementation. No user configuration
+  or production data was changed.
 
 Adversarial review found and prompted fixes for split Unicode token boundaries,
 browser session changes during model work, cancellation propagation through manual
 IPC and Claude tool calls, and slow progressing browser downloads. GitHub review
 also prompted the Railway watch path and corrected workspace API documentation.
-The final integrated branch is being revalidated against current main.
+The adversarial reviewer approved the integrated implementation at `88671ce6`,
+independently reproducing the corrected cancellation and Unicode behavior.
 
-Remaining: final integrated checks, eight-target native runtime checks, fresh
-review of revisions, and explicit approval for the merge that automatically cuts a
-release.
+Current hosted-check and GitHub-review status is tracked in
+[PR #223](https://github.com/tonyf/yello/pull/223). Merge remains gated on those
+checks and explicit approval for the automatically triggered release.
 
 ## Research
 

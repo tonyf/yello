@@ -39,8 +39,8 @@ A missing, stale, or HTML response stops promotion.
 
 After a successful push build on `main`, `publish-main.yml` compares the tested commit with the
 source commit of the most recent CLI release tag. It increments the version only when CLI source,
-the bundled skill, the CLI package manifest, build script, TypeScript configuration, license, or
-pinned Bun runtime changed. CLI tests, web/server changes, general docs, and publishing-workflow
+the bundled skill, shared privacy source or package metadata, the CLI package manifest, build
+script, TypeScript configuration, license, or pinned Bun runtime changed. CLI tests, web/server changes, general docs, and publishing-workflow
 changes alone don't create a release. This comparison includes changes accumulated across pushes
 whose CI failed or was cancelled. The first release is always eligible.
 

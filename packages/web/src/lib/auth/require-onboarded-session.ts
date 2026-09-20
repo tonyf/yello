@@ -1,6 +1,7 @@
 import { redirect } from "@tanstack/react-router";
 import { sessionQueryOptions } from "@/lib/auth-client";
 import { queryClient } from "@/lib/query-client";
+import { ensureLegalAcceptance, isAccountMaintenance } from "./legal";
 import { needsProfile, onboardingURL } from "./profile-onboarding";
 
 /** Shared guard for every protected page, including all dashboard descendants. */
@@ -17,7 +18,9 @@ export async function requireOnboardedSession(returnTo: string) {
 		throw redirect({ href: `/auth/redirect?redirectTo=${encodeURIComponent(returnTo)}` });
 	}
 
-	if (needsProfile(session.data.user)) {
+	await ensureLegalAcceptance(returnTo);
+
+	if (!isAccountMaintenance(returnTo) && needsProfile(session.data.user)) {
 		throw redirect({ href: onboardingURL(returnTo) });
 	}
 

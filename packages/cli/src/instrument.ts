@@ -3,6 +3,8 @@ import { sentrySourceFilename } from "./lib/sentry-frames";
 import { CLI_VERSION } from "./lib/version";
 
 Sentry.init({
+	// Privacy commands operate entirely locally, including their error paths.
+	enabled: process.argv[2] !== "privacy",
 	dsn:
 		process.env.YELLO_SENTRY_DSN ??
 		"https://ddb09c6ef7d6073ed9a0f6be1062c08b@o4512043556339712.ingest.us.sentry.io/4512043571281920",

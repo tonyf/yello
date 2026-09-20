@@ -66,8 +66,13 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 			);
 			chmodSync(join(payloadDir, "yello"), 0o755);
 			writeFileSync(join(payloadDir, "LICENSE"), "test license\n");
+			mkdirSync(join(payloadDir, "privacy", "licenses"), { recursive: true });
+			writeFileSync(join(payloadDir, "privacy", "yello-privacy"), `#!/bin/sh\nprintf '${releaseVersion}\\n'\n`, {
+				mode: 0o755,
+			});
+			writeFileSync(join(payloadDir, "privacy", "licenses", "MIT.txt"), "runtime license");
 
-			const tar = Bun.spawnSync(["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE"], {
+			const tar = Bun.spawnSync(["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE", "privacy"], {
 				cwd: payloadDir,
 			});
 
@@ -109,6 +114,9 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 		const active = Bun.spawnSync([join(home, ".local", "bin", "yello"), "--version"]);
 		expect(active.exitCode).toBe(0);
 		expect(active.stdout.toString().trim()).toBe("1.2.4");
+		const helper = join(home, ".local", "share", "yello", "current", "privacy", "yello-privacy");
+		expect(Bun.spawnSync([helper]).stdout.toString().trim()).toBe("1.2.4");
+		expect(readFileSync(join(helper, "..", "licenses", "MIT.txt"), "utf8")).toBe("runtime license");
 
 		const configDir = join(home, ".config", "yello");
 		mkdirSync(configDir, { recursive: true });

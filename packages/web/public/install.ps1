@@ -213,12 +213,20 @@ try {
         if (Test-Path -LiteralPath $releaseBinary -PathType Leaf) {
             $existingVersion = (& $releaseBinary --version 2>$null | Select-Object -Last 1) -replace '^.*\s', '' -replace '^v', ''
             $reuseRelease = $LASTEXITCODE -eq 0 -and $existingVersion -ceq $Version
+            $privacyPayload = Join-Path $extractDir "privacy"
+            if (Test-Path -LiteralPath $privacyPayload) {
+                $reuseRelease = $reuseRelease -and (Test-Path -LiteralPath (Join-Path $releaseDir "privacy\yello-privacy.exe"))
+            }
         }
         if (-not $reuseRelease) {
             $stagingDir = Join-Path $releasesDir ".staging-$Version-$target-$PID"
             New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
             Copy-Item -LiteralPath $downloadedBinary -Destination (Join-Path $stagingDir "yello.exe")
             Copy-Item -LiteralPath (Join-Path $extractDir "LICENSE") -Destination (Join-Path $stagingDir "LICENSE")
+            $privacyPayload = Join-Path $extractDir "privacy"
+            if (Test-Path -LiteralPath $privacyPayload) {
+                Copy-Item -LiteralPath $privacyPayload -Destination (Join-Path $stagingDir "privacy") -Recurse
+            }
             if (Test-Path -LiteralPath $releaseDir) { Remove-Item -LiteralPath $releaseDir -Recurse -Force }
             Move-Item -LiteralPath $stagingDir -Destination $releaseDir
         }

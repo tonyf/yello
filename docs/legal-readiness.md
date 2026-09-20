@@ -80,6 +80,17 @@ The current Word review copies are in
 `packages/server/legal/2026-09-18`. The simple deletion target is
 `docs/legal/deletion-spec.md`; vendor evidence is in `docs/legal/vendor-inventory.md`.
 
+On September 20, the owner requested branded web pages for these policies. The
+public `/legal/terms` and `/legal/privacy` routes now share the landing page's
+header, footer, typography and theme, rendering the existing canonical Markdown.
+Numbered sections provide desktop navigation and a collapsed mobile contents
+menu. The server's publication state still controls the draft notice; drafts also
+have a noindex tag. This presentation change does not edit policy text or activate
+acceptance. All 633 web tests, lint/format, typecheck and production build passed.
+Local browser review covered both documents, all 23 section targets, anchor jumps,
+light/dark themes, 320px and 390px layouts, and the shared landing header/footer.
+The preview uses local API fixtures with the actual policy Markdown.
+
 ## Operational observations on September 18
 
 Railway production was still running `7678b4b9`; no application deployment,

@@ -45,6 +45,8 @@ if(MSVC)
     list(REMOVE_ITEM pf_options -Wall -Wextra)
     set_property(TARGET pf PROPERTY COMPILE_OPTIONS ${pf_options})
     target_compile_options(pf PRIVATE /W4)
+    # model.cpp uses M_PI, which the Windows CRT exposes under this opt-in.
+    target_compile_definitions(pf PRIVATE _USE_MATH_DEFINES)
 endif()
 
 add_executable(yello-privacy main.cpp)

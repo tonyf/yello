@@ -56,7 +56,7 @@ function cachedRuntimeDirectory() {
 	return join(privacyDirectory(), "runtimes", CLI_VERSION, privacyTarget());
 }
 
-export function findPrivacyRuntime(override?: string) {
+export async function findPrivacyRuntime(override?: string) {
 	if (override) return resolve(override);
 
 	if (CLI_DISTRIBUTION === "npm") return join(cachedRuntimeDirectory(), privacyRuntimeName());
@@ -68,7 +68,7 @@ export function findPrivacyRuntime(override?: string) {
 
 	const bundled = join(directory, privacyRuntimeName());
 
-	return existsSync(bundled) ? bundled : join(cachedRuntimeDirectory(), privacyRuntimeName());
+	return (await runtimeReady(bundled)) ? bundled : join(cachedRuntimeDirectory(), privacyRuntimeName());
 }
 
 export async function runtimeReady(path: string) {
@@ -157,7 +157,7 @@ async function installRuntime() {
 
 export async function privacyStatus(verify = false) {
 	const settings = await readPrivacySettings();
-	const runtimePath = findPrivacyRuntime(settings?.runtimePath);
+	const runtimePath = await findPrivacyRuntime(settings?.runtimePath);
 	const runtimeAvailable = await runtimeReady(runtimePath);
 	let modelAvailable = false;
 
@@ -186,7 +186,7 @@ export async function setupPrivacy(precision: PrivacyPrecision, localModel?: str
 }
 
 async function prepareAssets(precision: PrivacyPrecision, localModel?: string, localRuntime?: string) {
-	let runtimePath = findPrivacyRuntime(localRuntime);
+	let runtimePath = await findPrivacyRuntime(localRuntime);
 
 	if (!(await runtimeReady(runtimePath))) {
 		if (localRuntime)

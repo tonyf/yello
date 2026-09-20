@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { privacyTarget } from "@/lib/privacy/platform";
@@ -11,6 +11,7 @@ const enabled = process.env.YELLO_PRIVACY_NPM_E2E === "1";
 
 describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 	let root: string;
+	let standalone: string;
 	const requests: string[] = [];
 	let server: ReturnType<typeof Bun.serve>;
 
@@ -20,6 +21,28 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 		const name = `yello-privacy-v${CLI_VERSION}-${privacyTarget()}.${extension}`;
 		const archive = resolve(import.meta.dir, "../dist/release", name);
 		const checksums = await readFile(`${archive}.sha256`, "utf8");
+		const cliArchive = resolve(import.meta.dir, "../dist/release", name.replace("yello-privacy-v", "yello-v"));
+		const extract = join(root, "standalone");
+		await mkdir(extract);
+
+		const command =
+			process.platform === "win32"
+				? [
+						"powershell.exe",
+						"-NoProfile",
+						"-Command",
+						"Expand-Archive -LiteralPath $env:PRIVACY_TEST_ARCHIVE -DestinationPath $env:PRIVACY_TEST_EXTRACT",
+					]
+				: ["tar", "-xzf", cliArchive, "-C", extract];
+
+		const unpack = Bun.spawn(command, {
+			env: { ...process.env, PRIVACY_TEST_ARCHIVE: cliArchive, PRIVACY_TEST_EXTRACT: extract },
+			stdout: "ignore",
+			stderr: "inherit",
+		});
+
+		expect(await unpack.exited).toBe(0);
+		standalone = join(extract, process.platform === "win32" ? "yello.exe" : "yello");
 		server = Bun.serve({
 			port: 0,
 			async fetch(request) {
@@ -41,8 +64,10 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 		if (root) await rm(root, { recursive: true, force: true });
 	});
 
-	async function run(args: string[], input = "") {
-		const proc = Bun.spawn([process.execPath, resolve(import.meta.dir, "../dist/index.js"), "privacy", ...args], {
+	async function run(args: string[], input = "", cli?: string) {
+		const entry = cli ? [cli] : [process.execPath, resolve(import.meta.dir, "../dist/index.js")];
+
+		const proc = Bun.spawn([...entry, "privacy", ...args], {
 			env: {
 				...process.env,
 				YELLO_CONFIG_DIR: root,
@@ -73,5 +98,12 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 		const repeat = await run(["setup", "--model", model!, "--no-pretty"]);
 		expect(repeat.code, repeat.stderr).toBe(0);
 		expect(requests).toHaveLength(2);
+		// A damaged bundled helper must not shadow a healthy, verified cache.
+		await writeFile(
+			join(root, "standalone/privacy", process.platform === "win32" ? "yello-privacy.exe" : "yello-privacy"),
+			"corrupt binary",
+		);
+		const repaired = await run(["redact"], "Contact John Doe at jdoe@example.com.\n", standalone);
+		expect(repaired).toEqual({ code: 0, stderr: "", stdout: "Contact [redacted person] at [redacted email].\n" });
 	}, 180_000);
 });

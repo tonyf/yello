@@ -27,6 +27,8 @@ export async function buildPrivacy(target: PrivacyTarget) {
 		"-DCMAKE_BUILD_TYPE=Release",
 		`-DCMAKE_INSTALL_PREFIX=${output}`,
 		...(process.platform === "win32" ? ["-A", process.arch === "arm64" ? "ARM64" : "x64"] : []),
+		// GGML's ARM kernels require Clang; its Windows ARM build rejects MSVC.
+		...(process.platform === "win32" && process.arch === "arm64" ? ["-T", "ClangCL"] : []),
 	]);
 	await run(["cmake", "--build", build, "--config", "Release", "--parallel", "4"]);
 	await run(["ctest", "--test-dir", build, "-C", "Release", "--output-on-failure"]);

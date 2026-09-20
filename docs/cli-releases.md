@@ -154,7 +154,7 @@ the helper for its exact CLI version when a bundled one is unavailable.
 
 The helper's CPU build disables host-native ISA selection, GPU backends, and OpenMP. macOS
 builds target macOS 13+. Linux glibc builds use Ubuntu 22.04 (glibc 2.35); musl builds use Alpine
-3.22. Native Windows builds use the static MSVC runtime. A separate pull-request workflow builds
+3.22. Windows builds use the static MSVC runtime, with the ClangCL compiler on ARM64. A separate pull-request workflow builds
 all eight targets and exercises their packaged CLI with the pinned F16 model, without publishing.
 
 Model weights are downloaded separately from an immutable Hugging Face revision, verified by

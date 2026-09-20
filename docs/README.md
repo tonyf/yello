@@ -3,6 +3,13 @@
 These pages record implementation details and decisions for maintainers. Public
 usage documentation lives in [packages/docs](../packages/docs/content/docs).
 
+## Integrations
+
+- [Build an integration](guides/build-an-integration.md): implementation map,
+  completeness checklist, and acceptance evidence for a new coding host.
+- [Plugin and native delivery](design/plugin-native-delivery.md): session attachment and host boundaries.
+- [CLI releases](cli-releases.md): distribution, plugin publishing, and release verification.
+
 ## Swarms
 
 - [Design and decisions](design/swarms.md): purpose, boundaries, and lessons to preserve.
@@ -12,7 +19,6 @@ usage documentation lives in [packages/docs](../packages/docs/content/docs).
 Proposed follow-ups remain separate from shipped behavior:
 
 - [Chat outbound rules](design/chat-outbound-rules.md): TypeSafe validation of owner-defined message rules, with server, web, and CLI contracts.
-- [Plugin and native delivery](design/plugin-native-delivery.md): how the Claude Code and Codex plugins attach a session, what each host provides, and what stays unsupported.
 - [Creator retirement](design/swarm-lifecycle.md)
 - [Unified receiving across direct chats](design/swarm-receive.md)
 

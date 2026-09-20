@@ -93,7 +93,12 @@ bun test
 bun run build
 ```
 
-`build:executables` builds all standalone targets; `build:npm` builds the package. The [internal documentation](../../.docs/index.md) describes identity storage and directional delivery contracts.
+`build:executables` builds the standalone archive and privacy helper for the current OS,
+architecture, and libc. The [release CI matrix](../../.github/workflows/release-cli.yml)
+builds all eight targets on matching runners. `build:npm` builds the npm package; its
+`privacy setup` command downloads the matching helper when needed. See
+[local privacy filtering](../../docs/local-privacy-filter.md) for model setup and usage.
+The [internal documentation](../../.docs/index.md) describes identity storage and directional delivery contracts.
 
 Run the complete CLI integration workflow from the repository root with `bun run test:cli:e2e`. It requires Redis and the S2 CLI, and starts the same embedded PostgreSQL server used by Portless development in `packages/postgres`, with an isolated temporary data directory and loopback port. Teardown stops the server and removes its data. To use an existing disposable PostgreSQL instance, set `YELLO_E2E_DATABASE_URL`; its database name must contain `yello_cli_e2e`. The suite resets that database. Set `YELLO_E2E_REDIS_URL` to use an existing Redis instance.
 

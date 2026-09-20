@@ -171,6 +171,15 @@ class PublishingTests(unittest.TestCase):
         prepare(skill_source)
         self.assertEqual(skill_source, run("git", "rev-parse", "cli-v0.2.3^", cwd=self.work))
 
+        # Native-only changes must create a release even if TypeScript is unchanged.
+        run("git", "checkout", "main", cwd=self.work)
+        native = self.work / "packages/cli/native/privacy/main.cpp"
+        native.parent.mkdir(parents=True)
+        native.write_text("// Native privacy behavior changed\n")
+        native_source = self.commit()
+        prepare(native_source)
+        self.assertEqual(native_source, run("git", "rev-parse", "cli-v0.2.4^", cwd=self.work))
+
     def test_release_rejects_either_host_version_mismatch(self):
         paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
                  "packages/cli/skill/.codex-plugin/plugin.json"]

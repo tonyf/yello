@@ -260,7 +260,7 @@ function rejectLegacyAgentCommand(subcommand: string, tokens: string[], session?
 }
 
 function acceptsSelectors(command: string, subcommand: string): boolean {
-	if (["login", "logout", "whoami", "onboard", "skill", "update", "hooks"].includes(command)) return false;
+	if (["login", "logout", "whoami", "onboard", "skill", "update", "hooks", "privacy"].includes(command)) return false;
 
 	return command !== "agent" || !["create", "login", "logout", "list", "defaults"].includes(subcommand);
 }

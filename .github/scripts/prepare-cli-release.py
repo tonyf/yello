@@ -13,6 +13,8 @@ import sys
 RELEASE_PATHS = [
     "packages/cli/src", "packages/cli/skill", "packages/cli/package.json",
     "packages/cli/tsconfig.json", "packages/cli/scripts/build-executables.ts",
+    "packages/cli/scripts/build-privacy.ts", "packages/cli/native/privacy",
+    ".github/actions/build-privacy",
     "packages/cli/LICENSE", ".bun-version",
     ":(exclude)packages/cli/**/*.test.ts",
 ]

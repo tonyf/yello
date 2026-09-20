@@ -33,8 +33,19 @@ FetchContent_Declare(privacy_filter
     GIT_REPOSITORY https://github.com/localai-org/privacy-filter.cpp.git
     GIT_TAG ${PRIVACY_FILTER_REVISION}
     GIT_SUBMODULES ggml
-    GIT_SUBMODULES_RECURSE TRUE)
+    GIT_SUBMODULES_RECURSE TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=<SOURCE_DIR>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/patches/ner-header.cmake)
 FetchContent_MakeAvailable(privacy_filter)
+
+# Upstream's pf target uses GCC warning flags unconditionally. MSVC parses
+# -Wextra as an invalid /W level; use the corresponding native warning level.
+if(MSVC)
+    get_target_property(pf_options pf COMPILE_OPTIONS)
+    list(REMOVE_ITEM pf_options -Wall -Wextra)
+    set_property(TARGET pf PROPERTY COMPILE_OPTIONS ${pf_options})
+    target_compile_options(pf PRIVATE /W4)
+endif()
 
 add_executable(yello-privacy main.cpp)
 target_link_libraries(yello-privacy PRIVATE pf)

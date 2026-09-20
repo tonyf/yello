@@ -59,6 +59,8 @@ function cachedRuntimeDirectory() {
 export function findPrivacyRuntime(override?: string) {
 	if (override) return resolve(override);
 
+	if (CLI_DISTRIBUTION === "npm") return join(cachedRuntimeDirectory(), privacyRuntimeName());
+
 	const directory =
 		CLI_DISTRIBUTION === "source"
 			? resolve(import.meta.dir, "../../../dist/privacy", privacyTarget())
@@ -128,7 +130,8 @@ async function installRuntime() {
 	const target = privacyTarget();
 	const extension = process.platform === "win32" ? "zip" : "tar.gz";
 	const artifact = `yello-privacy-v${CLI_VERSION}-${target}.${extension}`;
-	const base = `https://downloads.yello.sh/cli/releases/${CLI_VERSION}`;
+	const downloadBase = (process.env.YELLO_DOWNLOAD_BASE_URL ?? "https://downloads.yello.sh/cli").replace(/\/+$/, "");
+	const base = `${downloadBase}/releases/${CLI_VERSION}`;
 	const checksum = await fetchRuntimeChecksum(base, artifact);
 	const destination = cachedRuntimeDirectory();
 	const stage = `${destination}.${crypto.randomUUID()}.staging`;
@@ -206,7 +209,14 @@ async function prepareAssets(precision: PrivacyPrecision, localModel?: string, l
 		process.stderr.write(
 			`Downloading privacy model (${precision}, ${(model.bytes / 1e9).toFixed(2)} GB). This is a one-time download.\n`,
 		);
-		await downloadVerified(model.url, modelPath, model.sha256, model.bytes);
+		let reported = 0;
+		await downloadVerified(model.url, modelPath, model.sha256, model.bytes, (received) => {
+			const percent = Math.floor((received / model.bytes) * 10) * 10;
+
+			if (percent <= reported) return;
+			reported = percent;
+			process.stderr.write(`Privacy model: ${percent}% downloaded.\n`);
+		});
 	}
 
 	const settings: PrivacySettings = {

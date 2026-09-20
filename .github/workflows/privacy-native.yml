@@ -9,7 +9,7 @@ on:
       - "packages/cli/src/instrument.ts"
       - "packages/cli/src/index.ts"
       - "packages/cli/scripts/build-*.ts"
-      - "packages/cli/e2e/privacy.e2e.test.ts"
+      - "packages/cli/e2e/privacy*.e2e.test.ts"
       - "packages/web/public/install.*"
       - ".github/actions/build-privacy/**"
       - ".github/workflows/privacy-native.yml"
@@ -57,8 +57,24 @@ jobs:
             import { PRIVACY_MODELS } from "./packages/cli/src/lib/privacy/manifest";
             import { downloadVerified } from "./packages/cli/src/lib/privacy/download";
             const model = PRIVACY_MODELS.f16;
-            await downloadVerified(model.url, "packages/cli/dist/privacy-model.gguf", model.sha256, model.bytes);
+            let reported = 0;
+            await downloadVerified(model.url, "packages/cli/dist/privacy-model.gguf", model.sha256, model.bytes, (received) => {
+              const percent = Math.floor(received / model.bytes * 10) * 10;
+              if (percent > reported) { reported = percent; console.log(`Model download: ${percent}%`); }
+            });
           '
+
+      - name: Build the npm distribution
+        if: ${{ !endsWith(matrix.target, '-musl') }}
+        run: bun run --cwd packages/cli build:npm
+
+      - name: Verify npm setup downloads and offline reuse
+        if: ${{ !endsWith(matrix.target, '-musl') }}
+        shell: bash
+        run: |
+          model_path="$(bun -e 'console.log(require("path").resolve("packages/cli/dist/privacy-model.gguf"))')"
+          YELLO_PRIVACY_NPM_E2E=1 YELLO_PRIVACY_MODEL="$model_path" \
+            bun test packages/cli/e2e/privacy-npm.e2e.test.ts
 
       - name: Exercise packaged CLI and real model on macOS and glibc Linux
         if: ${{ !startsWith(matrix.target, 'windows-') && !endsWith(matrix.target, '-musl') }}

@@ -13,6 +13,7 @@ runs:
       env:
         PRIVACY_TARGET: ${{ inputs.target }}
       run: |
+        mkdir -p "packages/cli/dist/privacy/$PRIVACY_TARGET"
         if [[ "$PRIVACY_TARGET" == *-musl ]]; then
           image=alpine:3.22
           install='apk add --no-cache build-base cmake git linux-headers'
@@ -20,7 +21,8 @@ runs:
           image=ubuntu:22.04
           install='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake git ca-certificates'
         fi
-        docker run --rm -v "$PWD:/work" -w /work -e PRIVACY_TARGET -e PRIVACY_INSTALL="$install" "$image" sh -ec '
+        docker run --rm -v "$PWD:/work" -w /work -e PRIVACY_TARGET -e PRIVACY_INSTALL="$install" \
+          -e PRIVACY_UID="$(id -u)" -e PRIVACY_GID="$(id -g)" "$image" sh -ec '
           sh -ec "$PRIVACY_INSTALL"
           cmake -S packages/cli/native/privacy -B /tmp/privacy-build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -29,6 +31,7 @@ runs:
           ctest --test-dir /tmp/privacy-build --output-on-failure
           cmake --install /tmp/privacy-build --component privacy
           packages/cli/dist/privacy/$PRIVACY_TARGET/yello-privacy --version
+          chown -R "$PRIVACY_UID:$PRIVACY_GID" /work/packages/cli/dist/privacy/$PRIVACY_TARGET
         '
         echo "YELLO_PRIVACY_BUILD_DIR=$PWD/packages/cli/dist/privacy/$PRIVACY_TARGET" >> "$GITHUB_ENV"
 

@@ -70,6 +70,7 @@ Normal inference does not rehash gigabytes on each invocation.
 Settings, downloaded models, and npm helper caches are under `privacy/` in Yello's config
 directory (`~/.config/yello`, or `YELLO_CONFIG_DIR`). They survive CLI updates/uninstall.
 Local model/runtime overrides remain at their supplied paths. There is no transcript storage.
+`YELLO_DOWNLOAD_BASE_URL` selects a release mirror for helper downloads, matching the installer.
 
 ## Development and verification
 
@@ -98,4 +99,7 @@ failure handling, and package installation are acceptance gates for this change.
 
 2026-09-20: macOS ARM64 helper compiled and protocol tests passed. Source-command F16 inference
 passed with names, emails, secrets, phone numbers, Unicode, empty inputs, and trailing newlines.
-Focused TypeScript tests passed. Cross-platform CI and final packaged verification remain pending.
+Packaged CLI F16 and npm helper download/offline reuse tests passed. The CLI suite passed with
+855 passing tests, 14 skipped, and no failures. Typecheck, lint, formatting, and publishing tests
+passed. Hosted builds exposed an upstream missing cstdint include on musl and unconditional GCC
+warning flags on MSVC; the build applies scoped portability fixes. Cross-platform CI remains pending.

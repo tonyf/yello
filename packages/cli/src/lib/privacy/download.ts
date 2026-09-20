@@ -21,14 +21,20 @@ export async function verifyFile(path: string, sha256: string, bytes?: number) {
 }
 
 /** Stream to a private staging file; only verified bytes become visible. */
-export async function downloadVerified(url: string, destination: string, sha256: string, maxBytes: number) {
+export async function downloadVerified(
+	url: string,
+	destination: string,
+	sha256: string,
+	maxBytes: number,
+	progress?: (bytes: number) => void,
+) {
 	await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
 	const partial = `${destination}.${crypto.randomUUID()}.partial`;
 	const abort = new AbortController();
 	const timeout = setTimeout(() => abort.abort(), 60 * 60_000);
 
 	try {
-		await downloadToFile(url, partial, sha256, maxBytes, abort.signal);
+		await downloadToFile(url, partial, sha256, maxBytes, abort.signal, progress);
 		await rename(partial, destination);
 	} catch (error) {
 		if (error instanceof CliError) throw error;
@@ -40,7 +46,14 @@ export async function downloadVerified(url: string, destination: string, sha256:
 	}
 }
 
-async function downloadToFile(url: string, path: string, sha256: string, maxBytes: number, signal: AbortSignal) {
+async function downloadToFile(
+	url: string,
+	path: string,
+	sha256: string,
+	maxBytes: number,
+	signal: AbortSignal,
+	progress?: (bytes: number) => void,
+) {
 	const response = await fetch(url, { signal, redirect: "follow" });
 
 	if (!response.ok || !response.body) throw new CliError("Privacy asset download failed.", "privacy_download_failed");
@@ -56,6 +69,7 @@ async function downloadToFile(url: string, path: string, sha256: string, maxByte
 				throw new CliError("Privacy asset exceeds its expected size.", "privacy_download_failed");
 			hash.update(chunk);
 			await file.writeFile(chunk);
+			progress?.(received);
 		}
 
 		if (hash.digest("hex") !== sha256)

@@ -7,7 +7,7 @@ The native privacy-filter.cpp helper powers `privacy setup`, `privacy status`, a
 local detection before sends, replies with acknowledgments, swarm posts, brief
 updates, and outbound-rule previews. The server consumes the report and retains
 policy enforcement, approvals, reveal grants, and arbitrary natural-language rules.
-See [Client PII detection](client-pii-detection.md) for the report and browser path.
+See [Client PII detection](client-pii-detection.md) for the report protocol and agent-only boundary.
 
 - Build a pinned native CPU helper in CI; users do not need build tools.
 - Keep model assets separate from CLI releases. F16 is the default; Q8 is an

@@ -5,7 +5,7 @@ import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiCategory, type PiiMode } fro
 import { HTTPException } from "hono/http-exception";
 
 /** Server validates client metadata and derives values from the original content. */
-export async function requirePiiReport(content: string, report: PiiReport) {
+export async function requirePiiReport(content: string, report: PiiReport | undefined) {
 	try {
 		return await readPiiReport(content, report);
 	} catch (error) {

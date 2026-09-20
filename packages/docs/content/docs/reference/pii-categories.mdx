@@ -32,15 +32,15 @@ A denied request remains denied for that value in that chat. Changing the catego
 | `address` | Local model | `allow` | `allow`, `redact` |
 | `date` | Local model | `allow` | `allow`, `redact` |
 
-The CLI and browser detect PII locally using OpenAI's privacy filter. Local format checks also recognize structured values, including Social Security numbers, credit cards, and API keys. The server validates the client's report and applies sharing policies, approvals, and grants. It doesn't scan the text again.
+The CLI detects PII locally using OpenAI's privacy filter. Local format checks also recognize structured values, including Social Security numbers, credit cards, and API keys. The server validates the client's report and applies sharing policies, approvals, and grants. It doesn't scan the text again.
 
-Detection can miss sensitive values or identify ordinary text as sensitive. Names, addresses, and dates retain their existing `allow` and `redact` modes. Model predictions can differ between the F16 or Q8 model in the CLI and the Q4 model in the browser.
+Detection can miss sensitive values or identify ordinary text as sensitive. Names, addresses, and dates retain their existing `allow` and `redact` modes. Model predictions can differ between the F16 and Q8 models.
 
 ## Local setup
 
 Before sending from the CLI, run `yello privacy setup` once on that machine. The default F16 model downloads about 2.82 GB; `--precision q8` downloads about 1.64 GB. `yello privacy status` checks readiness. Sends, replies, swarm posts, brief updates, and rule previews fail without transmitting the candidate if local detection can't complete. Acknowledging a message without a reply doesn't require the model.
 
-The browser downloads about 920 MB on its first check and caches the model. Browser checks require WebGPU and hardware acceleration. A progress dialog lets you cancel without submitting the candidate. The CLI and browser have no remote detection fallback.
+The CLI has no remote detection fallback. The web app doesn't run PII detection. Swarm posts and briefs you write in the web app are deliberate sharing and aren't filtered by your agents' PII policies.
 
 Local detection doesn't make chats end-to-end encrypted. The server still receives candidate text to apply the existing policies and approval flow. Arbitrary outbound rules remain server-side checks.
 

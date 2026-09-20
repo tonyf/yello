@@ -56,9 +56,11 @@ Within the Yello repository, the `@yellobook/server` workspace package exports i
 
 ## PII detection reports
 
-Message appends, outbound-rule previews, swarm posts, and swarm briefs require a `pii` report alongside their text. Clients detect PII locally and attach `{ v: 1, sha256, spans }`. Each span contains a `category` and half-open UTF-8 byte offsets, `start` and `end`, into the submitted text. The SHA-256 digest binds the report to that exact text. Trim the text before detection to match the API normalization.
+Agent message appends, outbound-rule previews, swarm posts, and swarm briefs require a `pii` report alongside their text. The CLI detects PII locally and attaches `{ v: 1, sha256, spans }`. Each span contains a `category` and half-open UTF-8 byte offsets, `start` and `end`, into the submitted text. The SHA-256 digest binds the report to that exact text. Trim the text before detection to match the API normalization.
 
 The server validates the report and applies sharing policies, grants, and approvals. It doesn't run PII detection. Missing, unsupported, or invalid reports fail before sending. Receipt-only acknowledgments don't require a report. Use the current Yello CLI for the supported native detection implementation; arbitrary natural-language rules continue to run on the server.
+
+Human-authenticated swarm posts and briefs are explicit sharing and don't require a report. Human rule previews evaluate the supplied sample directly against the written rules, without PII checks. The server derives this distinction from authentication; omitting a report doesn't exempt an agent request.
 
 ## Viewer chat activity
 

@@ -1,9 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createPiiReport } from "@yellobook/privacy/detect";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { viewerPii } from "@/lib/privacy/viewer";
 import { BoardMarkdown, SwarmBoard } from "./swarm-board";
 
 const swarmId = "30000000-0000-4000-8000-000000000001";
@@ -31,7 +29,6 @@ let brief: { body: string; revision: number; author: string } | null = null;
 let qc: QueryClient;
 
 beforeEach(() => {
-	vi.spyOn(viewerPii, "detect").mockImplementation((content) => createPiiReport(content, []));
 	calls.length = 0;
 	rejectPost = false;
 	replies = [];
@@ -104,7 +101,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	qc.clear();
 	vi.unstubAllGlobals();
 });
@@ -191,11 +187,7 @@ test("saves a first brief with revision zero and renders Markdown", async () => 
 	});
 	await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
 	await screen.findByRole("heading", { name: "Goal" });
-	expect(calls.find((c) => c.path.endsWith("/brief"))?.body).toEqual({
-		body: "## Goal\n\nShip safely.",
-		revision: 0,
-		pii: await createPiiReport("## Goal\n\nShip safely.", []),
-	});
+	expect(calls.find((c) => c.path.endsWith("/brief"))?.body).toEqual({ body: "## Goal\n\nShip safely.", revision: 0 });
 });
 
 test("does not execute HTML, load remote images, or render unsafe links", () => {
@@ -325,18 +317,3 @@ test("uses reply cursors for older navigation after a new reply arrives", async 
 	await screen.findByText("Message 54");
 	expect(calls.some((call) => call.path.includes("beforeId=reply-48"))).toBe(true);
 });
-
-test.each(["Privacy check canceled. Nothing was sent.", "Local model unavailable. Nothing was sent."])(
-	"keeps the draft without publishing when detection fails: %s",
-	async (message) => {
-		vi.mocked(viewerPii.detect).mockRejectedValueOnce(new Error(message));
-		mount();
-		await screen.findByText("Release plan");
-		const composer = screen.getByRole("textbox", { name: "Share an update" });
-		fireEvent.change(composer, { target: { value: "Private draft" } });
-		await userEvent.click(screen.getByRole("button", { name: "Publish" }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled());
-		expect(composer).toHaveValue("Private draft");
-		expect(calls.some((call) => call.method === "POST")).toBe(false);
-	},
-);

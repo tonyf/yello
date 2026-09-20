@@ -149,7 +149,14 @@ async function request(
 ) {
 	let body = input.body;
 
-	if (body && typeof body === "object" && "content" in body && typeof body.content === "string" && !("pii" in body))
+	if (
+		input.agentId &&
+		body &&
+		typeof body === "object" &&
+		"content" in body &&
+		typeof body.content === "string" &&
+		!("pii" in body)
+	)
 		body = { ...body, pii: await createPiiReport(body.content.trim(), []) };
 
 	const userId = input.userId === undefined ? owner : input.userId;
@@ -374,7 +381,7 @@ describe("directional outbound rules", () => {
 		await expect(send()).resolves.toHaveProperty("storedContent");
 	});
 
-	it("tests drafts without saving or writing a sharing request", async () => {
+	it("tests human drafts directly without a PII report, saving or sharing requests", async () => {
 		await db
 			.insert(s.chatPolicy)
 			.values({ chatId: chat, senderAgentId: sender, policy: toJsonb({ pii: { email: "ask" } }) });
@@ -383,17 +390,37 @@ describe("directional outbound rules", () => {
 			method: "POST",
 			body: {
 				content: "Email private@example.test",
-				pii: await createPiiReport("Email private@example.test", []),
 				draftRules: [rule],
 				expectedRevision: 0,
 			},
 		});
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ outcome: "sharing_required", saved: false });
+		expect(await response.json()).toMatchObject({ outcome: "allowed", saved: false });
 		expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(0);
 		expect(await db.select().from(s.chatOutboundRuleSet)).toHaveLength(0);
+		expect(providerCalls).toHaveLength(1);
+		expect(providerCalls[0].state.message.recipientVisibleText).toBe("Email private@example.test");
+	});
+
+	it("checks agent previews against sharing policy before remote rule evaluation", async () => {
+		await save();
+		await db.insert(s.chatPolicy).values({
+			chatId: chat,
+			senderAgentId: sender,
+			policy: toJsonb({ pii: { email: "ask" } }),
+		});
+
+		const response = await request("/evaluate", {
+			agentId: sender,
+			method: "POST",
+			body: { content: "Email private@example.test" },
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ outcome: "sharing_required", saved: true });
 		expect(providerCalls).toHaveLength(0);
+		expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(0);
 	});
 
 	it("evaluates the redacted recipient view and stores no rejected text", async () => {
@@ -735,7 +762,7 @@ describe("directional outbound rules", () => {
 		];
 
 		for (const pii of cases) {
-			const response = await request("/evaluate", { method: "POST", body: { content, pii } });
+			const response = await request("/evaluate", { agentId: sender, method: "POST", body: { content, pii } });
 			expect(response.status).toBe(400);
 		}
 

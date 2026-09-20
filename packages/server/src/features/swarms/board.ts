@@ -61,15 +61,15 @@ export async function boardAuthor(tx: Database, caller: BoardCaller) {
 	return `${owner?.username}/${agent?.username}`;
 }
 
-/** Apply every recipient owner's directional policy before storing any shared text. */
+/** Enforce audience access for everyone and directional sharing policies for agents. */
 export async function boardContent(
 	tx: Database,
 	body: string,
-	report: PiiReport,
+	report: PiiReport | undefined,
 	caller: BoardCaller,
 	audience: string[],
 ) {
-	const spans = await requirePiiReport(body, report);
+	const spans = caller.agentId ? await requirePiiReport(body, report) : [];
 	const peers = audience.filter((id) => id !== caller.userId);
 
 	if (!peers.length) return body;
@@ -87,6 +87,9 @@ export async function boardContent(
 		);
 	}
 
+	// Human-written content is deliberate sharing. Only agents require local PII checks.
+	if (!caller.agentId) return body;
+
 	const preferences = await tx
 		.select()
 		.from(s.connectionPreference)
@@ -97,7 +100,7 @@ export async function boardContent(
 	for (const peer of peers) {
 		const policy = preferences.find((p) => p.peerUserId === peer)?.policy ?? null;
 
-		const modes = boardPolicyModes(spans, caller, policy);
+		const modes = boardPolicyModes(spans, policy);
 
 		for (const category of PII_CATEGORIES) if (modes[category] === "redact") redact.add(category);
 	}
@@ -139,12 +142,8 @@ export async function notifyBoard(
 	return rows.flatMap((r) => (r.recipientAgentId ? [{ userId: r.recipientUserId, agentId: r.recipientAgentId }] : []));
 }
 
-function boardPolicyModes(
-	spans: ReportedPiiSpan[],
-	caller: BoardCaller,
-	policy: typeof s.connectionPreference.$inferSelect.policy | null,
-) {
-	if (caller.agentId && policy?.rules?.communication?.instructions?.text.trim()) {
+function boardPolicyModes(spans: ReportedPiiSpan[], policy: typeof s.connectionPreference.$inferSelect.policy | null) {
+	if (policy?.rules?.communication?.instructions?.text.trim()) {
 		boardError(
 			409,
 			"swarm_review_required",
@@ -154,7 +153,7 @@ function boardPolicyModes(
 
 	const modes = resolveCategoryModes(null, policy);
 
-	if (caller.agentId && MODEL_ONLY_PII_CATEGORIES.some((category) => modes[category] === "redact")) {
+	if (MODEL_ONLY_PII_CATEGORIES.some((category) => modes[category] === "redact")) {
 		boardError(
 			409,
 			"swarm_review_required",

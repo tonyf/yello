@@ -39,7 +39,7 @@ export async function contentDigest(content: string) {
 }
 
 /** Validate metadata only. This module contains no PII detection or model code. */
-export async function readPiiReport(content: string, report: PiiReport): Promise<ReportedPiiSpan[]> {
+export async function readPiiReport(content: string, report: PiiReport | undefined): Promise<ReportedPiiSpan[]> {
 	const parsed = PiiReport.safeParse(report);
 
 	if (!parsed.success || parsed.data.sha256 !== (await contentDigest(content))) throw new InvalidPiiReport();

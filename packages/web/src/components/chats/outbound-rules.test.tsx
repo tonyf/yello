@@ -1,11 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createPiiReport } from "@yellobook/privacy/detect";
 import type { OutboundRuleSet } from "@yellobook/server/outbound-rules";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ruleKeys } from "@/lib/outbound-rule-queries";
-import { viewerPii } from "@/lib/privacy/viewer";
 import { OutboundRulesTab } from "./outbound-rules";
 
 const billing = vi.hoisted(() => ({ setActive: vi.fn(), refetch: vi.fn(), navigate: vi.fn(), error: vi.fn() }));
@@ -35,7 +33,6 @@ let failSave = false;
 let failLoad = false;
 
 beforeEach(() => {
-	vi.spyOn(viewerPii, "detect").mockImplementation((content) => createPiiReport(content, []));
 	vi.clearAllMocks();
 	billing.setActive.mockResolvedValue({ error: null });
 	billing.refetch.mockResolvedValue(undefined);
@@ -93,7 +90,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	cleanup();
 	client.clear();
 	vi.unstubAllGlobals();
@@ -151,14 +147,15 @@ test("tests the draft only on click and marks results stale without publishing",
 	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "I can offer a discount." } });
 	expect(requests.every((request) => request.method === "GET")).toBe(true);
 	await userEvent.click(screen.getByRole("button", { name: "Test message" }));
-	expect(await screen.findByText("No message would be sent.")).toBeVisible();
+	expect(await screen.findByText("Rules did not pass.")).toBeVisible();
 	expect(screen.getByText("Blocked")).toBeVisible();
 	expect(requests.find((request) => request.url.endsWith("/evaluate"))?.body).toMatchObject({
 		content: "I can offer a discount.",
-		pii: await createPiiReport("I can offer a discount.", []),
 		draftRules: [{ title: "My pricing rule" }],
 		expectedRevision: 1,
 	});
+	expect(requests.find((request) => request.url.endsWith("/evaluate"))?.body).not.toHaveProperty("pii");
+	expect(screen.getByText(/Agent PII checks run in the CLI/)).toBeVisible();
 	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "Revised message" } });
 	expect(await screen.findByText(/Result is out of date/)).toBeVisible();
 	expect(requests.filter((request) => request.method === "POST")).toHaveLength(1);
@@ -317,15 +314,4 @@ test("billing outages explain blocked sends without offering an upgrade", async 
 	expect(screen.queryByRole("button", { name: "View plans" })).toBeNull();
 	await userEvent.click(screen.getByRole("switch", { name: "Enabled" }));
 	expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
-});
-
-test("does not upload a preview candidate when local detection fails", async () => {
-	vi.mocked(viewerPii.detect).mockRejectedValueOnce(new Error("Privacy check canceled. Nothing was sent."));
-	mount();
-	await screen.findByLabelText("Title");
-	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "Private candidate" } });
-	await userEvent.click(screen.getByRole("button", { name: "Test message" }));
-	await waitFor(() => expect(screen.getByRole("button", { name: "Test message" })).toBeEnabled());
-	expect(screen.getByLabelText("Test a message")).toHaveValue("Private candidate");
-	expect(requests.some((request) => request.url.endsWith("/evaluate"))).toBe(false);
 });

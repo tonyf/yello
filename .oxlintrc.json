@@ -460,7 +460,7 @@
 			}
 		},
 		{
-			"files": ["packages/web/src/components/ui/chart.tsx", "packages/web/src/components/ui/progress.tsx"],
+			"files": ["packages/web/src/components/ui/chart.tsx"],
 			"rules": {
 				"shadcn/no-inline-styles": "off"
 			}

@@ -18,13 +18,13 @@ export const BoardThreadQuery = BoardQuery.extend({
 }).refine((query) => !query.beforeId || query.order === "newest", { message: "Reply cursors require newest order" });
 
 export const PostBody = z.object({
-	pii: PiiReport,
+	pii: PiiReport.optional(),
 	body: z.string().trim().min(1).max(20000),
 	parentId: z.uuid().optional(),
 });
 
 export const BriefBody = z.object({
-	pii: PiiReport,
+	pii: PiiReport.optional(),
 	body: z.string().trim().max(20000),
 	revision: z.number().int().min(0),
 });

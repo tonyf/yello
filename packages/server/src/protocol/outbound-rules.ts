@@ -73,7 +73,7 @@ export const SetOutboundRules = z.strictObject({
 export const EvaluateOutboundRules = z
 	.strictObject({
 		content: z.string().trim().min(1).max(262144),
-		pii: PiiReport,
+		pii: PiiReport.optional(),
 		draftRules: OutboundRules.optional(),
 		expectedRevision: z.number().int().nonnegative().optional(),
 	})

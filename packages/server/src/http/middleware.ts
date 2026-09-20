@@ -21,18 +21,13 @@ function isAvatarUpload(method: string, path: string) {
 function contentSecurityPolicy({ docsHydration = false }: { docsHydration?: boolean } = {}) {
 	return {
 		defaultSrc: ["'self'"],
-		scriptSrc: ["'self'", "'wasm-unsafe-eval'", ...(docsHydration ? ["'unsafe-inline'"] : [])],
+		scriptSrc: ["'self'", ...(docsHydration ? ["'unsafe-inline'"] : [])],
 		workerSrc: ["'self'", "blob:", "data:"],
 		// Radix/shadcn components set inline style attributes.
 		styleSrc: ["'self'", "'unsafe-inline'"],
 		imgSrc: ["'self'", "blob:", "data:", "https:"],
 		fontSrc: ["'self'", "data:"],
-		connectSrc: [
-			"'self'",
-			"https://o4512043556339712.ingest.us.sentry.io",
-			"https://huggingface.co",
-			"https://*.hf.co",
-		],
+		connectSrc: ["'self'", "https://o4512043556339712.ingest.us.sentry.io"],
 		frameAncestors: ["'self'"],
 	};
 }

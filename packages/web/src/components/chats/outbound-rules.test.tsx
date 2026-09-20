@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import type { OutboundRuleSet } from "@yellobook/server/outbound-rules";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ruleKeys } from "@/lib/outbound-rule-queries";
+import { browserPii } from "@/lib/privacy/client";
 import { OutboundRulesTab } from "./outbound-rules";
 
 const billing = vi.hoisted(() => ({ setActive: vi.fn(), refetch: vi.fn(), navigate: vi.fn(), error: vi.fn() }));
@@ -33,6 +35,7 @@ let failSave = false;
 let failLoad = false;
 
 beforeEach(() => {
+	vi.spyOn(browserPii, "detect").mockImplementation((content) => createPiiReport(content, []));
 	vi.clearAllMocks();
 	billing.setActive.mockResolvedValue({ error: null });
 	billing.refetch.mockResolvedValue(undefined);
@@ -90,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	cleanup();
 	client.clear();
 	vi.unstubAllGlobals();
@@ -151,6 +155,7 @@ test("tests the draft only on click and marks results stale without publishing",
 	expect(screen.getByText("Blocked")).toBeVisible();
 	expect(requests.find((request) => request.url.endsWith("/evaluate"))?.body).toMatchObject({
 		content: "I can offer a discount.",
+		pii: await createPiiReport("I can offer a discount.", []),
 		draftRules: [{ title: "My pricing rule" }],
 		expectedRevision: 1,
 	});
@@ -312,4 +317,15 @@ test("billing outages explain blocked sends without offering an upgrade", async 
 	expect(screen.queryByRole("button", { name: "View plans" })).toBeNull();
 	await userEvent.click(screen.getByRole("switch", { name: "Enabled" }));
 	expect(screen.getByRole("button", { name: "Save rules" })).toBeEnabled();
+});
+
+test("does not upload a preview candidate when local detection fails", async () => {
+	vi.mocked(browserPii.detect).mockRejectedValueOnce(new Error("Privacy check canceled. Nothing was sent."));
+	mount();
+	await screen.findByLabelText("Title");
+	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "Private candidate" } });
+	await userEvent.click(screen.getByRole("button", { name: "Test message" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Test message" })).toBeEnabled());
+	expect(screen.getByLabelText("Test a message")).toHaveValue("Private candidate");
+	expect(requests.some((request) => request.url.endsWith("/evaluate"))).toBe(false);
 });

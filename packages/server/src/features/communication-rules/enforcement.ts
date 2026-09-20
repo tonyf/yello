@@ -9,6 +9,8 @@ import { hashPiiValue } from "@server/features/data-sharing/pii";
 import { logger } from "@server/infra/logger";
 import { consumeRateLimit } from "@server/infra/rate-limit";
 import { type OutboundRuleError, RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
+import type { PiiReport } from "@yellobook/privacy";
+import { HTTPException } from "hono/http-exception";
 import { outboundRuleAccess, requireOutboundRuleAccess, RuleBillingError } from "./billing";
 import { appendRuleEvaluation, RuleHistoryUnavailable } from "./history";
 import {
@@ -29,6 +31,7 @@ type RuleSend = {
 	organizationId: string | null;
 	operationId: string;
 	content: string;
+	pii: PiiReport;
 	signal?: AbortSignal;
 };
 
@@ -98,6 +101,7 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 		return current;
 	} catch (error) {
 		if (
+			error instanceof HTTPException ||
 			error instanceof OutboundSendRejected ||
 			error instanceof PermissionRequiredError ||
 			error instanceof PermissionDeniedError ||

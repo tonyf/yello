@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { S2Error } from "@s2-dev/streamstore";
 import { addDiscoveryListener, type DiscoveryInvalidation } from "@server/features/chat-discovery/fanout";
 import { discoveryEvents } from "@server/features/chat-discovery/stream";
@@ -171,7 +172,11 @@ function body() {
 		generation: storage.directions[0].generation,
 		expectedPosition: "0",
 		operationId: crypto.randomUUID(),
-		message: { content: "hello", clientMessageId: crypto.randomUUID() },
+		message: {
+			content: "hello",
+			clientMessageId: crypto.randomUUID(),
+			pii: { v: 1, sha256: createHash("sha256").update("hello").digest("hex"), spans: [] },
+		},
 	};
 }
 
@@ -781,4 +786,13 @@ it("committed messages notify both participants, while receipts and failed appen
 	} finally {
 		remove();
 	}
+});
+
+it("requires a client report before appending a message", async () => {
+	const input = body();
+	const { pii: _pii, ...message } = input.message;
+	const response = await send({ ...input, message });
+	expect(response.status).toBe(400);
+	expect(mocks.prepare).not.toHaveBeenCalled();
+	expect(mocks.append).not.toHaveBeenCalled();
 });

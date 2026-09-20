@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { WindowVirtualList } from "@/components/window-virtual-list";
 import { api, parseApiResponse } from "@/lib/api-client";
+import { browserPii } from "@/lib/privacy/client";
 import {
 	cacheSwarmReply,
 	type SwarmBoardData,
@@ -263,8 +264,12 @@ function PostCard({
 	const replies = usePostReplies(key, swarmId, rootId, beforeId, expanded, page);
 
 	const publish = useMutation({
-		mutationFn: (body: string) =>
-			parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId } })),
+		mutationFn: async (body: string) => {
+			body = body.trim();
+			const pii = await browserPii.detect(body);
+
+			return parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId, pii } }));
+		},
 		onSuccess: (data) => {
 			onState({ page: 1, cursors: [], expanded: false });
 			cacheSwarmReply(qc, boardKey(swarmId, viewerId), data.post);
@@ -499,8 +504,12 @@ function Brief({
 	const id = useId();
 
 	const save = useMutation({
-		mutationFn: (input: { body: string; revision: number }) =>
-			parseApiResponse(endpoint.brief.$put({ param: { swarmId }, json: input })),
+		mutationFn: async (input: { body: string; revision: number }) => {
+			const body = input.body.trim();
+			const pii = await browserPii.detect(body);
+
+			return parseApiResponse(endpoint.brief.$put({ param: { swarmId }, json: { ...input, body, pii } }));
+		},
 		onSuccess: (data) => {
 			setDraft(null);
 			qc.setQueryData<Board>([...boardKey(swarmId, viewerId), "head"], (current) =>
@@ -615,7 +624,12 @@ export function SwarmBoard({
 	const selected = useSelectedBoardPost(key, swarmId, selectedPost, tab);
 
 	const publish = useMutation({
-		mutationFn: (body: string) => parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body } })),
+		mutationFn: async (body: string) => {
+			body = body.trim();
+			const pii = await browserPii.detect(body);
+
+			return parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, pii } }));
+		},
 		onSuccess: (data) => {
 			board.resetHistory();
 			void qc.invalidateQueries({ queryKey: [...key, "head"], exact: true });

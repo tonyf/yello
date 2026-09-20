@@ -3,8 +3,9 @@ import * as s from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
-import { detectPiiSpans, resolveCategoryModes, sanitizeChatMessageContent } from "@server/features/data-sharing/pii";
-import { MODEL_ONLY_PII_CATEGORIES, PII_CATEGORIES, type PiiCategory } from "@server/protocol/pii";
+import { requirePiiReport, resolveCategoryModes } from "@server/features/data-sharing/pii";
+import { redactPiiSpans, type PiiReport, type ReportedPiiSpan } from "@yellobook/privacy";
+import { MODEL_ONLY_PII_CATEGORIES, PII_CATEGORIES, type PiiCategory } from "@yellobook/privacy/policy";
 import { and, eq, inArray } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 
@@ -61,7 +62,14 @@ export async function boardAuthor(tx: Database, caller: BoardCaller) {
 }
 
 /** Apply every recipient owner's directional policy before storing any shared text. */
-export async function boardContent(tx: Database, body: string, caller: BoardCaller, audience: string[]) {
+export async function boardContent(
+	tx: Database,
+	body: string,
+	report: PiiReport,
+	caller: BoardCaller,
+	audience: string[],
+) {
+	const spans = await requirePiiReport(body, report);
 	const peers = audience.filter((id) => id !== caller.userId);
 
 	if (!peers.length) return body;
@@ -89,12 +97,12 @@ export async function boardContent(tx: Database, body: string, caller: BoardCall
 	for (const peer of peers) {
 		const policy = preferences.find((p) => p.peerUserId === peer)?.policy ?? null;
 
-		const modes = boardPolicyModes(body, caller, policy);
+		const modes = boardPolicyModes(spans, caller, policy);
 
 		for (const category of PII_CATEGORIES) if (modes[category] === "redact") redact.add(category);
 	}
 
-	return sanitizeChatMessageContent(body, [...redact]).sanitizedContent;
+	return redactPiiSpans(body, spans, [...redact]);
 }
 
 export async function notifyBoard(
@@ -132,7 +140,7 @@ export async function notifyBoard(
 }
 
 function boardPolicyModes(
-	body: string,
+	spans: ReportedPiiSpan[],
 	caller: BoardCaller,
 	policy: typeof s.connectionPreference.$inferSelect.policy | null,
 ) {
@@ -156,7 +164,7 @@ function boardPolicyModes(
 
 	const blocked = PII_CATEGORIES.filter((category) => modes[category] === "deny" || modes[category] === "ask");
 
-	if (detectPiiSpans(body, blocked).length) {
+	if (spans.some((span) => blocked.includes(span.category))) {
 		boardError(
 			409,
 			"swarm_sharing_restricted",

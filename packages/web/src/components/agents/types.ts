@@ -4,7 +4,7 @@ import {
 	PII_CATEGORIES,
 	type PiiCategory,
 	type PiiMode,
-} from "@yellobook/server/pii";
+} from "@yellobook/privacy/policy";
 import type {
 	AgentLifecycle as RpcAgentLifecycle,
 	AgentProfileResponse,

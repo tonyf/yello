@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import { extractPiiRevealTokenIds } from "./pii";
+import { describe, expect, test } from "bun:test";
+import { extractPiiRevealTokenIds } from "./policy";
 
 describe("PII protocol", () => {
 	test("extracts distinct reveal token ids", () => {

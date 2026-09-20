@@ -2,6 +2,9 @@ import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import { S2Error, type AppendInput, type ReadRecord } from "@s2-dev/streamstore";
 import type { AuthType } from "@server/features/auth/middleware";
+import { REDACTION_LABELS } from "@yellobook/privacy";
+import { createPiiReport } from "@yellobook/privacy/detect";
+import { PII_CATEGORIES, piiModesForCategory } from "@yellobook/privacy/policy";
 import type { CheckResponse, Customer } from "autumn-js";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -132,7 +135,7 @@ function resetHistory() {
 		);
 }
 
-function request(
+async function request(
 	suffix = "",
 	input: {
 		userId?: string | null;
@@ -144,6 +147,11 @@ function request(
 		activeOrganizationId?: string;
 	} = {},
 ) {
+	let body = input.body;
+
+	if (body && typeof body === "object" && "content" in body && typeof body.content === "string" && !("pii" in body))
+		body = { ...body, pii: await createPiiReport(body.content.trim(), []) };
+
 	const userId = input.userId === undefined ? owner : input.userId;
 
 	return new Hono<{ Variables: AuthType }>()
@@ -174,7 +182,7 @@ function request(
 		.request(`/chats/${chat}/outbound-rules/${input.senderId ?? sender}${suffix}`, {
 			method: input.method ?? "GET",
 			headers: { "content-type": "application/json" },
-			body: input.body === undefined ? undefined : JSON.stringify(input.body),
+			body: input.body === undefined ? undefined : JSON.stringify(body),
 		});
 }
 
@@ -185,7 +193,7 @@ async function save(rules = [rule], expectedRevision = 0) {
 	return response.json();
 }
 
-function send(content = "Candidate message", organizationId: string | null = null) {
+async function send(content = "Candidate message", organizationId: string | null = null) {
 	return prepareRuleCheckedMessage({
 		chatId: chat,
 		fromAgentId: sender,
@@ -194,6 +202,7 @@ function send(content = "Candidate message", organizationId: string | null = nul
 		organizationId,
 		operationId: crypto.randomUUID(),
 		content,
+		pii: await createPiiReport(content, []),
 	});
 }
 
@@ -372,7 +381,12 @@ describe("directional outbound rules", () => {
 
 		const response = await request("/evaluate", {
 			method: "POST",
-			body: { content: "Email private@example.test", draftRules: [rule], expectedRevision: 0 },
+			body: {
+				content: "Email private@example.test",
+				pii: await createPiiReport("Email private@example.test", []),
+				draftRules: [rule],
+				expectedRevision: 0,
+			},
 		});
 
 		expect(response.status).toBe(200);
@@ -418,6 +432,42 @@ describe("directional outbound rules", () => {
 		await db.update(s.chatShareGrant).set({ encryptedValue: null }).where(eq(s.chatShareGrant.id, id));
 		await expect(send("Email private@example.test")).rejects.toBeInstanceOf(OutboundSendRejected);
 		expect((await db.select().from(s.chatShareGrant))[0].encryptedValue).toBeNull();
+	});
+
+	it("preserves grant handling when the local model labels a reveal identifier as secret", async () => {
+		const id = "9ae4f378-3fb3-414a-86b5-612345670001";
+		const content = `Email [[pii:${id}]]`;
+		const pii = await createPiiReport(content, [{ category: "secret", start: 12, end: 48 }]);
+		await db
+			.insert(s.chatPolicy)
+			.values({ chatId: chat, senderAgentId: sender, policy: toJsonb({ pii: { email: "ask" } }) });
+		await db.insert(s.chatShareGrant).values({
+			id,
+			chatId: chat,
+			fromAgentId: sender,
+			toAgentId: peer,
+			category: "email",
+			valueHash: await hashPiiValue("email", "private@example.test"),
+			encryptedValue: await encryptSecret("private@example.test"),
+		});
+
+		const prepare = () =>
+			prepareOutboundMessage({
+				chatId: chat,
+				fromAgentId: sender,
+				toAgentId: peer,
+				content,
+				pii,
+				includeEvaluationContent: true,
+			});
+
+		expect(await prepare()).toMatchObject({
+			storedContent: content,
+			evaluationContent: "Email private@example.test",
+		});
+		await db.update(s.chatShareGrant).set({ revokedAt: new Date() }).where(eq(s.chatShareGrant.id, id));
+		expect((await prepare()).evaluationContent).not.toContain("private@example.test");
+		expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(0);
 	});
 
 	it("does not expand revoked or cross-direction tokens", async () => {
@@ -646,6 +696,69 @@ describe("directional outbound rules", () => {
 		expect(history.append).not.toHaveBeenCalled();
 	});
 
+	it.each(PII_CATEGORIES)("preserves every supported policy mode for client-reported %s", async (category) => {
+		const content = "Private value";
+		const pii = await createPiiReport(content, [{ category, start: 0, end: content.length }]);
+
+		const prepare = () =>
+			prepareOutboundMessage({ chatId: chat, fromAgentId: sender, toAgentId: peer, content, pii });
+
+		for (const mode of piiModesForCategory(category)) {
+			await db.delete(s.chatPolicy);
+			await db
+				.insert(s.chatPolicy)
+				.values({ chatId: chat, senderAgentId: sender, policy: toJsonb({ pii: { [category]: mode } }) });
+
+			if (mode === "allow") expect((await prepare()).storedContent).toBe(content);
+			else if (mode === "redact") expect((await prepare()).storedContent).toBe(REDACTION_LABELS[category]);
+			else
+				await expect(prepare()).rejects.toMatchObject({
+					name: mode === "deny" ? "PermissionDeniedError" : "PermissionRequiredError",
+				});
+		}
+
+		expect(await db.select().from(s.chatPermissionRequest)).toMatchObject(
+			piiModesForCategory(category).includes("ask") ? [{ category }] : [],
+		);
+	});
+
+	it("rejects invalid and missing reports before preview side effects or remote rule evaluation", async () => {
+		await save();
+		const content = "Email private@example.test";
+		const report = await createPiiReport(content, []);
+
+		const cases = [
+			undefined,
+			{ ...report, v: 2 },
+			{ ...report, sha256: "0".repeat(64) },
+			{ ...report, spans: [{ category: "email", start: 0, end: 999 }] },
+		];
+
+		for (const pii of cases) {
+			const response = await request("/evaluate", { method: "POST", body: { content, pii } });
+			expect(response.status).toBe(400);
+		}
+
+		expect(providerCalls).toHaveLength(0);
+		expect(historyRecords()).toHaveLength(0);
+		expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(0);
+	});
+
+	it("does not detect unreported values on the server", async () => {
+		const content = "Email private@example.test";
+		const detected = await createPiiReport(content, []);
+
+		const result = await prepareOutboundMessage({
+			chatId: chat,
+			fromAgentId: sender,
+			toAgentId: peer,
+			content,
+			pii: { ...detected, spans: [] },
+		});
+
+		expect(result.storedContent).toBe(content);
+	});
+
 	it("preserves the normal PII approval path for real sends", async () => {
 		await db
 			.insert(s.chatPolicy)
@@ -656,6 +769,7 @@ describe("directional outbound rules", () => {
 				fromAgentId: sender,
 				toAgentId: peer,
 				content: "Email private@example.test",
+				pii: await createPiiReport("Email private@example.test", []),
 			}),
 		).rejects.toMatchObject({ name: "PermissionRequiredError" });
 		expect(await db.select().from(s.chatPermissionRequest)).toHaveLength(1);

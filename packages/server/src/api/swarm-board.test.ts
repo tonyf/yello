@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,10 +50,15 @@ const group = "30000000-0000-4000-8000-000000000001";
 
 const runtimeId = (agentId: string) => agentId.replace(/^2/, "4");
 
-function request(
+async function request(
 	path: string,
 	input: { userId?: string | null; agentId?: string; capability?: string; method?: string; body?: unknown } = {},
 ) {
+	let body = input.body;
+
+	if (body && typeof body === "object" && "body" in body && typeof body.body === "string" && !("pii" in body))
+		body = { ...body, pii: await createPiiReport(body.body.trim(), []) };
+
 	const userId = input.userId === undefined ? alice : input.userId;
 
 	return new Hono<{ Variables: AuthType }>()
@@ -86,7 +92,7 @@ function request(
 			method: input.method ?? "GET",
 			...(input.body === undefined
 				? {}
-				: { headers: { "content-type": "application/json" }, body: JSON.stringify(input.body) }),
+				: { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
 		});
 }
 

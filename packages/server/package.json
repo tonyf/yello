@@ -18,10 +18,6 @@
 			"types": "./src/protocol/chat.ts",
 			"default": "./src/protocol/chat.ts"
 		},
-		"./pii": {
-			"types": "./src/protocol/pii.ts",
-			"default": "./src/protocol/pii.ts"
-		},
 		"./outbound-rules": {
 			"types": "./src/protocol/outbound-rules.ts",
 			"default": "./src/protocol/outbound-rules.ts"
@@ -91,7 +87,8 @@
 		"react-dom": "^19.2.8",
 		"react-email": "^6.0.0",
 		"resend": "^6.21.0",
-		"zod": "^4.5.2"
+		"zod": "^4.5.2",
+		"@yellobook/privacy": "workspace:*"
 	},
 	"devDependencies": {
 		"@auth/agent": "0.6.2",

@@ -1,18 +1,18 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { decryptSecret } from "@server/infra/secret-encryption";
+import type { ConnectionPolicy } from "@server/schemas/connection-requests";
+import type { ChatPolicy } from "@server/schemas/permissions";
+import { redactPiiSpans, REDACTION_LABELS, type PiiReport, type ReportedPiiSpan } from "@yellobook/privacy";
 import {
 	createPiiRevealTokenPattern,
 	extractPiiRevealTokenIds,
 	PII_CATEGORIES,
 	type PiiCategory,
-} from "@server/protocol/pii";
-import type { ConnectionPolicy } from "@server/schemas/connection-requests";
-import type { ChatPolicy } from "@server/schemas/permissions";
+} from "@yellobook/privacy/policy";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getSenderGrantCiphertext, grantRevealIsPending } from "./grant-reveals";
-import { detectPiiSpans, hashPiiValue, resolveCategoryModes, sanitizeChatMessageContent } from "./pii";
-import { REDACTION_LABELS } from "./pii-detection";
+import { hashPiiValue, maskPiiValue, requirePiiReport, resolveCategoryModes } from "./pii";
 import { createPermissionRequest, resetPermissionRequest } from "./requests";
 
 const PII_CATEGORY_SET = new Set<string>(PII_CATEGORIES);
@@ -23,7 +23,8 @@ type SendContext = {
 	toAgentId: string;
 };
 
-type HashedSpan = ReturnType<typeof detectPiiSpans>[number] & {
+type HashedSpan = ReportedPiiSpan & {
+	maskedPreview: string;
 	valueHash: string;
 };
 
@@ -91,18 +92,26 @@ function extractTokenGrantIds(content: string) {
 	return extractPiiRevealTokenIds(content);
 }
 
-async function hashDetectedSpans(content: string): Promise<HashedSpan[]> {
+async function hashReportedSpans(spans: ReportedPiiSpan[]): Promise<HashedSpan[]> {
+	const unique = new Map(spans.map((span) => [`${span.category}:${span.value}`, span]));
+
 	return Promise.all(
-		detectPiiSpans(content).map(async (span) => ({
+		[...unique.values()].map(async (span) => ({
+			maskedPreview: maskPiiValue(span.category, span.value),
 			...span,
 			valueHash: await hashPiiValue(span.category, span.value),
 		})),
 	);
 }
 
-async function loadState(content: string, context: SendContext, transaction?: DbTransaction) {
+async function loadState(
+	content: string,
+	reported: ReportedPiiSpan[],
+	context: SendContext,
+	transaction?: DbTransaction,
+) {
 	const database = transaction ?? db;
-	const spans = await hashDetectedSpans(content);
+	const spans = await hashReportedSpans(reported);
 	const tokenGrantIds = extractTokenGrantIds(content);
 
 	const valueHashes = [...new Set(spans.map((span) => span.valueHash))];
@@ -280,11 +289,13 @@ function evaluateTokens(
 
 function renderContent(
 	content: string,
+	reported: ReportedPiiSpan[],
 	redactCategories: PiiCategory[],
 	granted: GrantedSpan[],
 	tokenReplacements: Map<string, string>,
 ) {
-	let { sanitizedContent, redactionsApplied } = sanitizeChatMessageContent(content, redactCategories);
+	let sanitizedContent = redactPiiSpans(content, reported, redactCategories);
+	let redactionsApplied = sanitizedContent !== content;
 
 	for (const [grantId, replacement] of tokenReplacements) {
 		sanitizedContent = sanitizedContent.split(`[[pii:${grantId}]]`).join(replacement);
@@ -309,6 +320,7 @@ function renderContent(
 export async function enforceOutboundPii(
 	input: {
 		content: string;
+		pii: PiiReport;
 		chatPolicy: ChatPolicy | null;
 		connectionPolicy: ConnectionPolicy | null;
 		context: SendContext;
@@ -319,7 +331,8 @@ export async function enforceOutboundPii(
 ) {
 	const modes = resolveCategoryModes(input.chatPolicy, input.connectionPolicy);
 
-	const state = await loadState(input.content, input.context, transaction);
+	const reported = await requirePiiReport(input.content, input.pii);
+	const state = await loadState(input.content, reported, input.context, transaction);
 
 	const spans = evaluateSpans(state.spans, state.grants, state.requests, modes);
 
@@ -345,6 +358,7 @@ export async function enforceOutboundPii(
 
 	const rendered = renderContent(
 		input.content,
+		reported,
 		PII_CATEGORIES.filter((category) => modes[category] === "redact"),
 		spans.granted,
 		tokens.replacements,
@@ -385,6 +399,7 @@ export async function prepareOutboundMessage(
 		fromAgentId: string;
 		toAgentId: string;
 		content: string;
+		pii: PiiReport;
 		preview?: boolean;
 		includeEvaluationContent?: boolean;
 	},
@@ -446,6 +461,7 @@ export async function prepareOutboundMessage(
 	const result = await enforceOutboundPii(
 		{
 			content: input.content,
+			pii: input.pii,
 			preview: input.preview,
 			includeEvaluationContent: input.includeEvaluationContent,
 			chatPolicy: chatPolicy?.policy ?? null,

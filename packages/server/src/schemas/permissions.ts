@@ -4,7 +4,7 @@ import {
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory,
-} from "@server/protocol/pii";
+} from "@yellobook/privacy/policy";
 import { z } from "zod";
 
 const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";

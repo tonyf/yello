@@ -29,14 +29,14 @@ export class PrivacyWorker {
 		this.reader = this.process.stdout.getReader();
 	}
 
-	async ready() {
-		const line = await this.timed(() => this.readLine());
+	async ready(signal?: AbortSignal) {
+		const line = await this.timed(() => this.readLine(), signal);
 
 		if (line !== `{"protocol":${PRIVACY_PROTOCOL},"ready":true}`)
 			throw new CliError("Privacy runtime could not load the model.", "privacy_not_ready");
 	}
 
-	async classify(text: string) {
+	async classify(text: string, signal?: AbortSignal) {
 		if (this.closed || this.busy)
 			throw new CliError("Privacy worker is unavailable or busy.", "privacy_worker_unavailable");
 		const bytes = Buffer.from(text, "utf8");
@@ -57,7 +57,7 @@ export class PrivacyWorker {
 				if (!result.success) throw new Error("Invalid result");
 
 				return result.data;
-			});
+			}, signal);
 		} catch (error) {
 			if (error instanceof CliError) throw error;
 			throw new CliError("Privacy runtime failed; no text was emitted for this input.", "privacy_inference_failed");
@@ -66,21 +66,36 @@ export class PrivacyWorker {
 		}
 	}
 
-	private async timed<T>(operation: () => Promise<T>) {
-		let timer: ReturnType<typeof setTimeout> | undefined;
+	private async timed<T>(operation: () => Promise<T>, signal?: AbortSignal) {
+		if (signal?.aborted)
+			throw new CliError("Local privacy detection canceled; no content was sent.", "privacy_canceled");
+		const canceled = Promise.withResolvers<never>();
 
-		const timeout = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => {
-				this.process.kill();
-				reject(new CliError("Local privacy inference timed out.", "privacy_timeout"));
-			}, this.timeoutMs);
-		});
+		const abort = () => {
+			this.process.kill();
+			canceled.reject(new CliError("Local privacy detection canceled; no content was sent.", "privacy_canceled"));
+		};
+
+		signal?.addEventListener("abort", abort, { once: true });
+
+		const timer = setTimeout(() => {
+			this.process.kill();
+			canceled.reject(new CliError("Local privacy inference timed out.", "privacy_timeout"));
+		}, this.timeoutMs);
 
 		try {
-			return await Promise.race([operation(), timeout]);
+			return await Promise.race([operation(), canceled.promise]);
+		} catch (error) {
+			await this.close();
+			throw error;
 		} finally {
 			clearTimeout(timer);
+			signal?.removeEventListener("abort", abort);
 		}
+	}
+
+	stop() {
+		this.process.kill();
 	}
 
 	private async readLine(): Promise<string> {
@@ -106,10 +121,12 @@ export class PrivacyWorker {
 	}
 
 	async close() {
-		if (this.closed) return;
-		this.closed = true;
-		this.process.kill();
-		await this.reader.cancel().catch(() => undefined);
+		if (!this.closed) {
+			this.closed = true;
+			this.process.kill();
+			await this.reader.cancel().catch(() => undefined);
+		}
+
 		await this.process.exited;
 	}
 }

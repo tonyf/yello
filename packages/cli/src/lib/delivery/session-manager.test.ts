@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import type { DiscoveryChat, DiscoveryEvent } from "@yellobook/server/chat-discovery";
 import {
 	newDirectionalLayout,
@@ -87,6 +88,7 @@ function fixture(kind: "ephemeral" | "persistent" = "ephemeral", overrides: Part
 	};
 
 	const api = {
+		detectPii: (content: string) => createPiiReport(content, []),
 		async discoveryPage() {
 			pages++;
 

@@ -3,6 +3,7 @@ name: Local privacy runtime
 on:
   pull_request:
     paths:
+      - "packages/privacy/**"
       - "packages/cli/native/privacy/**"
       - "packages/cli/src/lib/privacy/**"
       - "packages/cli/src/commands/privacy*"

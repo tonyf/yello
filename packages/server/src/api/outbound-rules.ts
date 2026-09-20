@@ -121,6 +121,7 @@ async function preview(
 			fromAgentId: direction.senderAgentId,
 			toAgentId: direction.recipientAgentId,
 			content: input.content,
+			pii: input.pii,
 			preview: true,
 			includeEvaluationContent: rules.some((rule) => rule.enabled),
 		});

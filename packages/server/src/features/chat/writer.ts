@@ -2,7 +2,7 @@ import { db } from "@server/db";
 import { chatShareGrant, chatWriter } from "@server/db/schema";
 import { markGrantRevealsDelivered } from "@server/features/data-sharing/grant-reveals";
 import type { WriterProof } from "@server/protocol/directional";
-import { extractPiiRevealTokenIds } from "@server/protocol/pii";
+import { extractPiiRevealTokenIds } from "@yellobook/privacy/policy";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { DirectionalError, type DirectionalStore } from "./directional-store";
 

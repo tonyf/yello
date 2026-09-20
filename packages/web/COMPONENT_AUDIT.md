@@ -141,3 +141,5 @@ Lint exceptions are limited to explicit registry files and upstream implementati
 The implementation passed frozen-lockfile installation, web typecheck, lint, formatting, all 620 tests across 88 files in the shared working tree, and the production package build. The isolated commit also passed all 610 tests across 88 files, excluding concurrent billing edits. Tests cover auth, onboarding, CLI continuation, profile editing, avatar handling, dialogs, and reauthentication.
 
 In-app browser checks verified root-token propagation to controls, dialogs, menus, and toasts; Escape dismissal and trigger focus; light controls and signup at 375 px width. Desktop auth and landing were also inspected. Temporary fixtures were removed. Authenticated settings were covered by component tests rather than live account mutations. No release or deployment was performed.
+
+The Progress primitive uses the current registry implementation, including its dynamic indicator transform. Its inline-style exception is limited to that registry file; privacy progress uses the shared theme and standard Dialog, Spinner, and Button primitives.

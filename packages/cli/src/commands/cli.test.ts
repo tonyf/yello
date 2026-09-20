@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
@@ -2809,6 +2810,7 @@ for (const failure of ["request_timeout", "append_requires_inspection", "message
 			async () => {},
 			{ via: "codex", ready: async () => true, submit: async () => ({ kind: "success" }), close: async () => {} },
 			"yello delivery",
+			(content) => createPiiReport(content, []),
 		);
 
 		const socket = join(fixtureDir(), "ipc.sock");

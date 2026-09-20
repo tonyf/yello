@@ -8,6 +8,7 @@ import {
 } from "@yellobook/server/outbound-rules";
 import type { z } from "zod";
 import { api, parseApiResponse } from "./api-client";
+import { browserPii } from "./privacy/client";
 import { isPermissionAccessError } from "./queries";
 
 export type RuleDirection = { chatId: string; senderAgentId: string; viewerId: string };
@@ -51,8 +52,14 @@ export function useSaveOutboundRules(direction: RuleDirection) {
 
 export function useTestOutboundRules(direction: RuleDirection) {
 	return useMutation({
-		mutationFn: async (json: z.infer<typeof EvaluateOutboundRules>) =>
-			RuleEvaluation.parse(await parseApiResponse(endpoint.evaluate.$post({ param: direction, json }))),
+		mutationFn: async (input: Omit<z.infer<typeof EvaluateOutboundRules>, "pii">) => {
+			const content = input.content.trim();
+			const pii = await browserPii.detect(content);
+
+			return RuleEvaluation.parse(
+				await parseApiResponse(endpoint.evaluate.$post({ param: direction, json: { ...input, content, pii } })),
+			);
+		},
 	});
 }
 

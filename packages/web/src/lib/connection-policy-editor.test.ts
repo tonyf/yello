@@ -1,4 +1,4 @@
-import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
+import { DEFAULT_PII_MODES } from "@yellobook/privacy/policy";
 import { describe, expect, test } from "vitest";
 import { connectionPolicyModes } from "./connection-policy-editor";
 

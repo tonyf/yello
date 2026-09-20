@@ -124,7 +124,7 @@
 			}
 		},
 		{
-			"files": ["packages/server/**", "packages/web/**", "packages/cli/**", "packages/s3/**"],
+			"files": ["packages/server/**", "packages/web/**", "packages/cli/**", "packages/privacy/**", "packages/s3/**"],
 			"rules": {
 				"typescript/no-explicit-any": "error",
 				"typescript/no-non-null-assertion": "error",
@@ -460,7 +460,7 @@
 			}
 		},
 		{
-			"files": ["packages/web/src/components/ui/chart.tsx"],
+			"files": ["packages/web/src/components/ui/chart.tsx", "packages/web/src/components/ui/progress.tsx"],
 			"rules": {
 				"shadcn/no-inline-styles": "off"
 			}

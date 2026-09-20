@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFile, link, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { readPiiReport } from "@yellobook/privacy";
+import { LocalPiiDetector } from "../src/lib/privacy/detect";
+import { PrivacyWorker } from "../src/lib/privacy/worker";
 
 const model = process.env.YELLO_PRIVACY_MODEL;
 
@@ -89,6 +92,36 @@ describe.skipIf(!model)("real local privacy inference", () => {
 		const result = await run(["redact", "--categories", "email"], "Contact John Doe at jdoe@example.com.\n");
 		expect(result).toEqual({ code: 0, stderr: "", stdout: "Contact John Doe at [redacted email].\n" });
 	}, 120_000);
+
+	test("automatic detection combines real model spans with local format checks", async () => {
+		let starts = 0;
+
+		const detector = new LocalPiiDetector(async (signal) => {
+			starts++;
+			const worker = new PrivacyWorker(runtime, localModel, 0.5, 1, 25_000);
+			await worker.ready(signal);
+
+			return worker;
+		});
+
+		try {
+			const text = "Contact John Doe at jdoe@example.com.";
+			const report = await detector.detect(text);
+			expect(await readPiiReport(text, report)).toEqual([
+				{ category: "person", start: 8, end: 16, value: "John Doe" },
+				{ category: "email", start: 20, end: 36, value: "jdoe@example.com" },
+			]);
+			const card = "Card 4242 4242 4242 4242";
+			expect((await readPiiReport(card, await detector.detect(card))).map((span) => span.category)).toContain(
+				"credit_card",
+			);
+			const token = "My email is [[pii:9ae4f378-3fb3-414a-86b5-612345670001]].";
+			expect((await detector.detect(token)).spans).toEqual([]);
+			expect(starts).toBe(1);
+		} finally {
+			await detector.close();
+		}
+	}, 60_000);
 
 	test("native inference stops when its owner is forcibly terminated", async () => {
 		const owner = Bun.spawn(

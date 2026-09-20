@@ -1,10 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import {
 	type AppendOperation,
 	newDirectionalLayout,
 	type PositionedRecord,
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
+import type { PiiDetector } from "@/lib/privacy/detect";
 import { CodexAdapter } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
@@ -12,7 +14,10 @@ import { fakeCodexServer } from "./fixtures/fake-codex-server";
 import type { NativeAdapter } from "./offer";
 import { present } from "./runner";
 
-function fixture(validateWriter: () => Promise<void> = async () => {}) {
+function fixture(
+	validateWriter: () => Promise<void> = async () => {},
+	detect: PiiDetector = (content) => createPiiReport(content, []),
+) {
 	const chatId = crypto.randomUUID(),
 		layout = newDirectionalLayout(chatId, crypto.randomUUID(), crypto.randomUUID()),
 		[own, peer] = layout.directions;
@@ -53,6 +58,7 @@ function fixture(validateWriter: () => Promise<void> = async () => {}) {
 		validateWriter,
 		adapter,
 		"yello delivery",
+		detect,
 		() => now,
 	);
 
@@ -172,6 +178,7 @@ describe("ephemeral native delivery coordinator", () => {
 			async () => {},
 			f.adapter,
 			"yello delivery",
+			(content) => createPiiReport(content, []),
 		);
 
 		await expect(c.send("one")).rejects.toThrow();
@@ -301,6 +308,7 @@ test("serialized body size and server 413 errors leave the writer usable", async
 		async () => {},
 		f.adapter,
 		"yello delivery",
+		(content) => createPiiReport(content, []),
 	);
 
 	await expect(coordinator.send("rejected by body limit")).rejects.toMatchObject({ status: 413 });
@@ -437,6 +445,7 @@ test("ownership handed off during Codex's forced readiness refresh prevents nati
 			},
 			adapter,
 			"yello delivery",
+			(content) => createPiiReport(content, []),
 			() => 1000,
 		);
 
@@ -540,6 +549,7 @@ test.each([
 		async () => {},
 		f.adapter,
 		"yello delivery",
+		(content) => createPiiReport(content, []),
 	);
 
 	for (let i = 0; i < 20; i++) coordinator.accept(f.entry(i));
@@ -597,6 +607,7 @@ test.each(["generic", "missing guarantee", "wrong operation", "wrong sender", "w
 			async () => {},
 			f.adapter,
 			"yello delivery",
+			(content) => createPiiReport(content, []),
 		);
 
 		await expect(coordinator.send("message")).rejects.toMatchObject({ code: "delivery_outcome_unknown" });
@@ -604,3 +615,64 @@ test.each(["generic", "missing guarantee", "wrong operation", "wrong sender", "w
 		expect(coordinator.uncertain?.expectedPosition).toBe("0");
 	},
 );
+
+test("local inference failure preserves a reply receipt and never becomes an uncertain append", async () => {
+	let calls = 0;
+
+	const f = fixture(undefined, async () => {
+		calls++;
+		throw new CliError("Model unavailable", "privacy_not_ready");
+	});
+
+	f.coordinator.accept(f.entry(0));
+	f.advance(300);
+	await f.coordinator.tick();
+	const batch = f.coordinator.batch!;
+	await expect(f.coordinator.ack(batch.id, batch.handle, "private reply")).rejects.toMatchObject({
+		code: "privacy_not_ready",
+	});
+	expect(f.writes).toHaveLength(0);
+	expect(f.coordinator.batch?.id).toBe(batch.id);
+	expect(f.coordinator.status().watermark).toBe("0");
+	expect(f.coordinator.paused).toBe(false);
+	expect(f.coordinator.uncertain).toBeUndefined();
+	await f.coordinator.ack(batch.id, batch.handle);
+	expect(calls).toBe(1);
+	expect(f.writes).toHaveLength(1);
+	expect(f.writes[0].message).toBeUndefined();
+});
+
+test("cancellation after local detection cannot append or acknowledge", async () => {
+	const cancel = new AbortController();
+
+	const f = fixture(undefined, async (content) => {
+		const report = await createPiiReport(content, []);
+		cancel.abort();
+
+		return report;
+	});
+
+	await expect(f.coordinator.send("candidate", crypto.randomUUID(), cancel.signal)).rejects.toMatchObject({
+		code: "delivery_suspended",
+	});
+	expect(f.writes).toHaveLength(0);
+	expect(f.coordinator.paused).toBe(false);
+	expect(f.coordinator.uncertain).toBeUndefined();
+});
+
+test("the report is bound to canonical content and a completed retry does not scan again", async () => {
+	let calls = 0;
+
+	const f = fixture(undefined, async (content) => {
+		calls++;
+
+		return createPiiReport(content, []);
+	});
+
+	const request = crypto.randomUUID();
+	await f.coordinator.send("  😊 a@example.com \n", request);
+	await f.coordinator.send("  😊 a@example.com \n", request);
+	expect(calls).toBe(1);
+	expect(f.writes[0].message?.content).toBe("😊 a@example.com");
+	expect(f.writes[0].message?.pii.spans).toContainEqual({ category: "email", start: 5, end: 18 });
+});

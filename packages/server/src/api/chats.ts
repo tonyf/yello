@@ -566,6 +566,7 @@ const app = new Hono<{
 				const prepared = await prepareRuleCheckedMessage({
 					...context,
 					content: input.message.content,
+					pii: input.message.pii,
 					ownerId: c.get("user").id,
 					organizationId: chat.agentAId === fromAgentId ? chat.agentA.organizationId : chat.agentB.organizationId,
 					operationId: input.operationId,

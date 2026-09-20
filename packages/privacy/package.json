@@ -1,0 +1,23 @@
+{
+	"name": "@yellobook/privacy",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/protocol.ts",
+		"./policy": "./src/policy.ts",
+		"./detect": "./src/detect.ts",
+		"./model": "./src/model.ts"
+	},
+	"scripts": {
+		"lint": "oxlint .",
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"zod": "^4.5.2"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.0",
+		"typescript": "^5.9.3"
+	}
+}

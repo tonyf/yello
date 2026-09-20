@@ -12,6 +12,7 @@ import { SERVER } from "@/components/agents/types";
 import { AnalyticsProvider } from "@/components/analytics-provider";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { NotFoundPage } from "@/components/not-found";
+import { PrivacyProgress } from "@/components/privacy-progress";
 import { ThemeProvider, useTheme } from "@/components/ui/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
@@ -41,6 +42,7 @@ function RootComponent() {
 							<TooltipProvider>
 								<div className="contents" data-app-theme={isMarketingPage ? undefined : "workspace"}>
 									<Outlet />
+									<PrivacyProgress />
 								</div>
 							</TooltipProvider>
 						</AnalyticsProvider>

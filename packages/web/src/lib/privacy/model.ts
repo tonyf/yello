@@ -35,7 +35,11 @@ export async function loadPrivacyModel(progress: (value: PrivacyProgress) => voi
 
 	const progress_callback = (event: import("@huggingface/transformers").ProgressInfo) => {
 		if (event.status === "progress" && event.file.endsWith(".onnx_data"))
-			progress({ stage: "downloading", percent: Math.floor(Math.min(100, Math.max(0, event.progress))) });
+			progress({
+				stage: "downloading",
+				percent: Math.floor(Math.min(100, Math.max(0, event.progress))),
+				downloadedBytes: event.loaded,
+			});
 
 		if (event.status === "done" && event.file.endsWith(".onnx_data")) progress({ stage: "loading" });
 	};

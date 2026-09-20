@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { WindowVirtualList } from "@/components/window-virtual-list";
 import { api, parseApiResponse } from "@/lib/api-client";
-import { browserPii } from "@/lib/privacy/client";
+import { viewerPii } from "@/lib/privacy/viewer";
 import {
 	cacheSwarmReply,
 	type SwarmBoardData,
@@ -266,7 +266,7 @@ function PostCard({
 	const publish = useMutation({
 		mutationFn: async (body: string) => {
 			body = body.trim();
-			const pii = await browserPii.detect(body);
+			const pii = await viewerPii.detect(body, viewerId);
 
 			return parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, parentId: rootId, pii } }));
 		},
@@ -506,7 +506,7 @@ function Brief({
 	const save = useMutation({
 		mutationFn: async (input: { body: string; revision: number }) => {
 			const body = input.body.trim();
-			const pii = await browserPii.detect(body);
+			const pii = await viewerPii.detect(body, viewerId);
 
 			return parseApiResponse(endpoint.brief.$put({ param: { swarmId }, json: { ...input, body, pii } }));
 		},
@@ -626,7 +626,7 @@ export function SwarmBoard({
 	const publish = useMutation({
 		mutationFn: async (body: string) => {
 			body = body.trim();
-			const pii = await browserPii.detect(body);
+			const pii = await viewerPii.detect(body, viewerId);
 
 			return parseApiResponse(endpoint.posts.$post({ param: { swarmId }, json: { body, pii } }));
 		},

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { createPiiReport } from "@yellobook/privacy/detect";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { browserPii } from "@/lib/privacy/client";
+import { viewerPii } from "@/lib/privacy/viewer";
 import { BoardMarkdown, SwarmBoard } from "./swarm-board";
 
 const swarmId = "30000000-0000-4000-8000-000000000001";
@@ -31,7 +31,7 @@ let brief: { body: string; revision: number; author: string } | null = null;
 let qc: QueryClient;
 
 beforeEach(() => {
-	vi.spyOn(browserPii, "detect").mockImplementation((content) => createPiiReport(content, []));
+	vi.spyOn(viewerPii, "detect").mockImplementation((content) => createPiiReport(content, []));
 	calls.length = 0;
 	rejectPost = false;
 	replies = [];
@@ -329,7 +329,7 @@ test("uses reply cursors for older navigation after a new reply arrives", async 
 test.each(["Privacy check canceled. Nothing was sent.", "Local model unavailable. Nothing was sent."])(
 	"keeps the draft without publishing when detection fails: %s",
 	async (message) => {
-		vi.mocked(browserPii.detect).mockRejectedValueOnce(new Error(message));
+		vi.mocked(viewerPii.detect).mockRejectedValueOnce(new Error(message));
 		mount();
 		await screen.findByText("Release plan");
 		const composer = screen.getByRole("textbox", { name: "Share an update" });

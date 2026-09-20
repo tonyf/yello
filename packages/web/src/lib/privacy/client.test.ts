@@ -70,3 +70,38 @@ test("bounds inference independently of model download time", async () => {
 	await rejected;
 	expect(f.terminate).toHaveBeenCalledTimes(1);
 });
+
+test("a session abort stops the worker and cannot complete a pending report", async () => {
+	const f = fixture();
+	const controller = new AbortController();
+	const pending = f.detector.detect("private draft", controller.signal);
+	const rejected = expect(pending).rejects.toThrow("session changed");
+	controller.abort();
+	await rejected;
+	expect(f.terminate).toHaveBeenCalledTimes(1);
+	expect(f.detector.getSnapshot()).toEqual({ active: false });
+});
+
+test("a slow progressing download outlives ten minutes but stalls still fail", async () => {
+	vi.useFakeTimers();
+	const f = fixture();
+	const pending = f.detector.detect("candidate");
+	const rejected = expect(pending).rejects.toThrow("download stalled");
+	const { id } = f.messages[0];
+
+	for (let minute = 0; minute < 15; minute++) {
+		await f.reply({
+			type: "progress",
+			id,
+			progress: { stage: "downloading", percent: minute, downloadedBytes: minute + 1 },
+		});
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(f.terminate).not.toHaveBeenCalled();
+	}
+
+	// Repeated callbacks with unchanged bytes do not disguise a stalled transfer.
+	await f.reply({ type: "progress", id, progress: { stage: "downloading", percent: 14, downloadedBytes: 15 } });
+	await vi.advanceTimersByTimeAsync(60_000);
+	await rejected;
+	expect(f.terminate).toHaveBeenCalledTimes(1);
+});

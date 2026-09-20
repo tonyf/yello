@@ -6,6 +6,7 @@ export const PrivacyRequest = z.strictObject({ id: z.uuid(), content: z.string()
 export const PrivacyProgress = z.object({
 	stage: z.enum(["loading", "downloading", "checking"]),
 	percent: z.number().min(0).max(100).optional(),
+	downloadedBytes: z.number().int().nonnegative().optional(),
 });
 
 export type PrivacyProgress = z.infer<typeof PrivacyProgress>;

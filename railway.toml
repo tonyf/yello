@@ -10,6 +10,7 @@ watchPatterns = [
 	"package.json",
 	"patches/**",
 	"packages/docs/**",
+	"packages/privacy/**",
 	"packages/server/**",
 	"packages/web/**",
 	"railway.toml",

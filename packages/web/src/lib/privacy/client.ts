@@ -46,7 +46,9 @@ export class BrowserPiiDetector {
 		this.stopWorker();
 	};
 
-	detect = async (content: string): Promise<PiiReport> => {
+	detect = async (content: string, signal?: AbortSignal): Promise<PiiReport> => {
+		signal?.throwIfAborted();
+
 		if (this.active) throw new Error("Another privacy check is in progress. Wait for it to finish.");
 		clearTimeout(this.idle);
 		const id = crypto.randomUUID();
@@ -54,9 +56,12 @@ export class BrowserPiiDetector {
 		const worker = this.worker;
 
 		return new Promise<PiiReport>((resolve, reject) => {
+			const abort = () => finish(undefined, new Error("Your session changed. Try again. Nothing was sent."));
+
 			const finish = (report?: PiiReport, error?: Error) => {
 				if (this.active?.id !== id) return;
 				clearTimeout(this.timer);
+				signal?.removeEventListener("abort", abort);
 				this.active = undefined;
 				this.update(IDLE);
 
@@ -69,12 +74,17 @@ export class BrowserPiiDetector {
 				}
 			};
 
+			const deadline = (duration: number, message: string) => {
+				clearTimeout(this.timer);
+				this.timer = setTimeout(() => finish(undefined, new Error(message)), duration);
+			};
+
+			let downloadedBytes = -1;
+
 			this.active = { id, reject: (error) => finish(undefined, error) };
+			signal?.addEventListener("abort", abort, { once: true });
 			this.update({ active: true, stage: "loading" });
-			this.timer = setTimeout(
-				() => finish(undefined, new Error("The privacy model took too long to load. Try again. Nothing was sent.")),
-				600_000,
-			);
+			deadline(600_000, "The privacy model took too long to load. Try again. Nothing was sent.");
 			worker.onerror = (event) => {
 				event.preventDefault();
 				finish(
@@ -83,6 +93,26 @@ export class BrowserPiiDetector {
 						"Local privacy detection is unavailable in this browser. Try again in an up-to-date browser. Nothing was sent.",
 					),
 				);
+			};
+
+			const reportProgress = (progress: PrivacyProgress) => {
+				if (
+					progress.stage === "downloading" &&
+					progress.downloadedBytes !== undefined &&
+					progress.downloadedBytes > downloadedBytes
+				) {
+					downloadedBytes = progress.downloadedBytes;
+					deadline(120_000, "The privacy model download stalled. Try again. Nothing was sent.");
+				}
+
+				if (progress.stage === "loading" && this.snapshot.active && this.snapshot.stage === "downloading")
+					deadline(600_000, "The privacy model took too long to load. Try again. Nothing was sent.");
+
+				if (progress.stage === "checking" && (!this.snapshot.active || this.snapshot.stage !== "checking")) {
+					deadline(30_000, "The privacy check timed out. Shorten the text and try again. Nothing was sent.");
+				}
+
+				this.update({ active: true, ...progress });
 			};
 
 			worker.onmessage = async (event: MessageEvent<unknown>) => {
@@ -99,22 +129,7 @@ export class BrowserPiiDetector {
 				if (message.id !== id || this.active?.id !== id) return;
 
 				if (message.type === "progress") {
-					if (
-						message.progress.stage === "checking" &&
-						(!this.snapshot.active || this.snapshot.stage !== "checking")
-					) {
-						clearTimeout(this.timer);
-						this.timer = setTimeout(
-							() =>
-								finish(
-									undefined,
-									new Error("The privacy check timed out. Shorten the text and try again. Nothing was sent."),
-								),
-							30_000,
-						);
-					}
-
-					this.update({ active: true, ...message.progress });
+					reportProgress(message.progress);
 				} else if (message.type === "error") finish(undefined, new Error(message.message));
 				else {
 					try {

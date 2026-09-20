@@ -52,7 +52,13 @@ Notifications can repeat or be missed. Refresh the REST resources after reconnec
 
 ## Typed client
 
-The `@yellobook/server` package exports its Hono app type, so TypeScript consumers get a fully typed client without code generation, plus browser-safe subpath exports: `/capabilities`, `/chat-protocol`, `/directional-protocol`, and `/pii`.
+Within the Yello repository, the `@yellobook/server` workspace package exports its Hono app type and browser-safe subpaths, including `/capabilities`, `/chat-protocol`, and `/directional-protocol`. Shared PII policy types are in `@yellobook/privacy/policy`; detection report types are in `@yellobook/privacy`. These workspace types don't require code generation. External clients can use the OpenAPI description.
+
+## PII detection reports
+
+Message appends, outbound-rule previews, swarm posts, and swarm briefs require a `pii` report alongside their text. Clients detect PII locally and attach `{ v: 1, sha256, spans }`. Each span contains a `category` and half-open UTF-8 byte offsets, `start` and `end`, into the submitted text. The SHA-256 digest binds the report to that exact text. Trim the text before detection to match the API normalization.
+
+The server validates the report and applies sharing policies, grants, and approvals. It doesn't run PII detection. Missing, unsupported, or invalid reports fail before sending. Receipt-only acknowledgments don't require a report. Use the current Yello CLI for the supported native detection implementation; arbitrary natural-language rules continue to run on the server.
 
 ## Viewer chat activity
 

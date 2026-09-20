@@ -7,12 +7,14 @@ import {
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
 import type { PiiDetector } from "@/lib/privacy/detect";
+import type { AgentRuntime } from "@/lib/runtime";
 import { CodexAdapter } from "./codex";
 import { DeliveryCoordinator } from "./coordinator";
 import { DeliveryFailure } from "./errors";
 import { fakeCodexServer } from "./fixtures/fake-codex-server";
+import { deliveryIdentity } from "./identity";
 import type { NativeAdapter } from "./offer";
-import { present } from "./runner";
+import { ipcHandler, present } from "./runner";
 
 function fixture(
 	validateWriter: () => Promise<void> = async () => {},
@@ -676,3 +678,61 @@ test("the report is bound to canonical content and a completed retry does not sc
 	expect(f.writes[0].message?.content).toBe("😊 a@example.com");
 	expect(f.writes[0].message?.pii.spans).toContainEqual({ category: "email", start: 5, end: 18 });
 });
+
+for (const action of ["send", "ack"] as const) {
+	for (const cancellation of ["request", "runner"] as const) {
+		test(`manual IPC ${action} preserves pending receipt on ${cancellation} cancellation during detection`, async () => {
+			const started = Promise.withResolvers<AbortSignal | undefined>();
+			const finish = Promise.withResolvers<void>();
+
+			const f = fixture(undefined, async (content, signal) => {
+				started.resolve(signal);
+				await finish.promise;
+
+				return createPiiReport(content, []);
+			});
+
+			f.coordinator.accept(f.entry(0));
+			f.advance(300);
+			await f.coordinator.tick();
+			const batch = f.coordinator.batch!;
+
+			// SAFETY: IPC only reads these runtime identity fields.
+			const runtime = {
+				serverUrl: "https://test.example",
+				authAgentId: "runtime",
+				agent: { id: "profile" },
+			} as AgentRuntime;
+
+			const lifetime = new AbortController();
+			const request = new AbortController();
+			const handler = ipcHandler(f.coordinator, "token", runtime, lifetime.signal);
+
+			const pending = handler(
+				new Request(`http://localhost/${action}`, {
+					method: "POST",
+					headers: { authorization: "Bearer token" },
+					signal: request.signal,
+					body: JSON.stringify({
+						identity: deliveryIdentity(runtime),
+						payload:
+							action === "send"
+								? { chat: f.chatId, requestId: crypto.randomUUID(), content: "private candidate" }
+								: { chat: f.chatId, batch: batch.id, receipt: batch.handle, reply: "private reply" },
+					}),
+				}),
+			);
+
+			const signal = await started.promise;
+			(cancellation === "request" ? request : lifetime).abort();
+			expect(signal?.aborted).toBe(true);
+			finish.resolve();
+			expect((await pending).status).toBe(409);
+			expect(f.writes).toHaveLength(0);
+			expect(f.coordinator.batch?.id).toBe(batch.id);
+			expect(f.coordinator.status().watermark).toBe("0");
+			expect(f.coordinator.uncertain).toBeUndefined();
+			expect(f.coordinator.paused).toBe(false);
+		});
+	}
+}

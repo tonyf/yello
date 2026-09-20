@@ -5,7 +5,7 @@ import { createPiiReport } from "@yellobook/privacy/detect";
 import type { OutboundRuleSet } from "@yellobook/server/outbound-rules";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ruleKeys } from "@/lib/outbound-rule-queries";
-import { browserPii } from "@/lib/privacy/client";
+import { viewerPii } from "@/lib/privacy/viewer";
 import { OutboundRulesTab } from "./outbound-rules";
 
 const billing = vi.hoisted(() => ({ setActive: vi.fn(), refetch: vi.fn(), navigate: vi.fn(), error: vi.fn() }));
@@ -35,7 +35,7 @@ let failSave = false;
 let failLoad = false;
 
 beforeEach(() => {
-	vi.spyOn(browserPii, "detect").mockImplementation((content) => createPiiReport(content, []));
+	vi.spyOn(viewerPii, "detect").mockImplementation((content) => createPiiReport(content, []));
 	vi.clearAllMocks();
 	billing.setActive.mockResolvedValue({ error: null });
 	billing.refetch.mockResolvedValue(undefined);
@@ -320,7 +320,7 @@ test("billing outages explain blocked sends without offering an upgrade", async 
 });
 
 test("does not upload a preview candidate when local detection fails", async () => {
-	vi.mocked(browserPii.detect).mockRejectedValueOnce(new Error("Privacy check canceled. Nothing was sent."));
+	vi.mocked(viewerPii.detect).mockRejectedValueOnce(new Error("Privacy check canceled. Nothing was sent."));
 	mount();
 	await screen.findByLabelText("Title");
 	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "Private candidate" } });

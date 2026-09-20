@@ -44,8 +44,11 @@ Neither quantization nor these smoke tests establish accuracy equivalence to F16
 Browser byte-level tokenization reconstructs exact UTF-8 offsets; constrained BIOES
 Viterbi decoding preserves coherent spans. Overlapping 4096-token windows retain a
 1024-token attention halo and cover the complete input. Nothing is silently truncated.
-The browser bounds loading to ten minutes and inference to thirty seconds, and
-terminates the worker on cancellation, errors, or two idle minutes.
+The browser allows a progressing download to continue, rejects transfers with no
+new bytes for two minutes, bounds initialization to ten minutes and inference to
+thirty seconds, and terminates the worker on cancellation, errors, or two idle
+minutes. Checks bind to the initiating viewer and session; a fresh session check
+before the content request prevents a draft crossing a sign-out or account change.
 
 Local format checks retain all eight previous deterministic categories. The three
 model-only categories retain their allow/redact restriction and existing defaults.
@@ -65,14 +68,15 @@ Verified locally on 2026-09-20:
 - Shared report validation covers content hashes, invalid versions and boundaries,
   repeated values, overlapping categories, Unicode, BOM preservation, malformed
   Unicode rejection, Luhn validation, and opaque reveal tokens.
-- Server suite: 603 passing tests before the final token regression; the final
-  47-test outbound-rule suite additionally verifies token authorization/revocation.
+- Server suite: 604 passing tests on the pre-integration branch, including token
+  authorization/revocation.
   Tests cover every supported category/mode, invalid reports before side effects,
   grants, preview behavior, concurrent policy changes, and absence of server scans.
-- Web suite: 670 passing tests, plus the current 14-test browser worker/decoder suite.
+- Web suite: 672 passing tests on the pre-integration branch. The expanded
+  browser worker, decoder, and session suite has 24 passing tests.
   Cancellation or inference failure retains drafts and makes no content API request.
-- CLI coordinator, native worker, and skill tests: 47 passing; fake-clock scheduling
-  and lifecycle tests: 52 passing. Full CLI suite rerun is tracked in the PR.
+- CLI suite: 862 passing tests on the pre-integration branch. The expanded
+  delivery cancellation and connector regression suite has 83 passing tests.
 - Real CLI/server E2E: 772 assertions against PostgreSQL, Redis, S2, auth, and HTTP.
   Its helper fixture exercises the report transport independently of model quality.
 - Real macOS ARM64 F16 inference: four tests pass, including automatic report
@@ -88,8 +92,15 @@ Verified locally on 2026-09-20:
   and storage tests passed before the final token-only refinements; affected checks
   are rerun before the PR. No user configuration or production data was changed.
 
-Remaining: final CI, eight-target native runtime checks, adversarial PR review,
-GitHub review, and explicit approval for the merge that automatically cuts a release.
+Adversarial review found and prompted fixes for split Unicode token boundaries,
+browser session changes during model work, cancellation propagation through manual
+IPC and Claude tool calls, and slow progressing browser downloads. GitHub review
+also prompted the Railway watch path and corrected workspace API documentation.
+The final integrated branch is being revalidated against current main.
+
+Remaining: final integrated checks, eight-target native runtime checks, fresh
+review of revisions, and explicit approval for the merge that automatically cuts a
+release.
 
 ## Research
 

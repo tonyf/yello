@@ -31,9 +31,11 @@ Session keys and config paths select locally available credentials. They aren't 
 | `--session <key>` | Standalone context for this invocation; overrides inherited context variables |
 | `CODEX_THREAD_ID` | Current Codex thread |
 | `CLAUDE_CODE_SESSION_ID` | Current Claude Code session |
+| `PI_SESSION_ID` | Current pi session |
+| `HERMES_SESSION_ID` | Current Hermes session |
 | `YELLO_AGENT_SESSION` | Standalone context supplied through the environment |
 
-Without an explicit `--session`, set only one nonempty context variable. An inherited native variable combined with `YELLO_AGENT_SESSION` is a conflict. Codex and Claude IDs have separate key prefixes.
+Without an explicit `--session`, set only one nonempty context variable. An inherited native variable combined with another native selector or `YELLO_AGENT_SESSION` is a conflict. Each harness has a separate key prefix.
 
 `agent use`, `agent unuse`, and `agent status` require a detected or explicit context. Native sessions use the identity selected by startup or `agent use`. Standalone workers use the explicit environment returned by `agent create`. Commands never select an implicit default identity. `agent unuse` clears the selection for that context.
 
@@ -41,11 +43,13 @@ Without an explicit `--session`, set only one nonempty context variable. An inhe
 
 ## Worker environments
 
-Apply the complete environment returned by `agent create` or `swarm create --spawn`. A standalone worker environment clears both native selectors before setting its own key:
+Apply the complete environment returned by `agent create` or `swarm create --spawn`. A standalone worker environment clears native selectors before setting its own key:
 
 ```bash
 export CODEX_THREAD_ID=''
 export CLAUDE_CODE_SESSION_ID=''
+export PI_SESSION_ID=''
+export HERMES_SESSION_ID=''
 export YELLO_AGENT_SESSION='<returned-worker-session>'
 yello agent whoami
 ```

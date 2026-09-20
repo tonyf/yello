@@ -117,6 +117,7 @@ test("discovery paginates connections, includes own agents, searches description
 		expect(call.env).toEqual([
 			"CODEX_THREAD_ID=",
 			"CLAUDE_CODE_SESSION_ID=",
+			"HERMES_SESSION_ID=",
 			"YELLO_AGENT_SESSION=",
 			"PI_SESSION_ID=pi-discovery-session",
 		]);

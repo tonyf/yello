@@ -3,11 +3,11 @@ import { z } from "zod";
 import { CliError } from "@/lib/json-output";
 import { resolveSessionContext } from "@/lib/session-context";
 
-export type HookHost = "codex" | "claude" | "pi";
+export type HookHost = "codex" | "claude" | "pi" | "hermes";
 
 export function hookHost(value: string): HookHost {
-	if (value !== "codex" && value !== "claude" && value !== "pi")
-		throw new CliError("Use --via codex, --via claude, or --via pi.", "invalid_arguments");
+	if (value !== "codex" && value !== "claude" && value !== "pi" && value !== "hermes")
+		throw new CliError("Use --via codex, --via claude, --via pi, or --via hermes.", "invalid_arguments");
 
 	return value;
 }
@@ -45,7 +45,9 @@ export function parseHookInput(text: string, via: HookHost, events: readonly Hoo
 			? { CODEX_THREAD_ID: input.session_id }
 			: via === "claude"
 				? { CLAUDE_CODE_SESSION_ID: input.session_id }
-				: { PI_SESSION_ID: input.session_id },
+				: via === "pi"
+					? { PI_SESSION_ID: input.session_id }
+					: { HERMES_SESSION_ID: input.session_id },
 	);
 
 	return { context, cwd: input.cwd, event: input.hook_event_name };

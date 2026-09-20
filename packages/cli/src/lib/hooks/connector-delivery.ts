@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { FileAgentStorage } from "@/lib/agent-storage";
 import { cliCommand } from "@/lib/current-cli";
 import { requireCodexEndpoint, isCodexPushAdapter } from "@/lib/delivery/codex-host";
+import { HermesAdapter } from "@/lib/delivery/hermes";
 import { assertDeliveryIdentity, deliveryIdentity } from "@/lib/delivery/identity";
 import type { NativeAdapter } from "@/lib/delivery/offer";
 import { PiAdapter } from "@/lib/delivery/pi";
@@ -23,7 +24,7 @@ const Status = z.strictObject({ chat: z.uuid().optional(), offset: z.number().in
 
 const Recover = z.strictObject({ chat: z.uuid(), owner: z.string().min(1), tail: z.string().regex(/^\d+$/) });
 
-export type NativeTransport = "app-server" | "desktop-ipc" | "channel" | "pi-extension";
+export type NativeTransport = "app-server" | "desktop-ipc" | "channel" | "pi-extension" | "hermes-plugin";
 
 export function nativeTransport(
 	registration: Pick<NativeRegistration, "via" | "nativeSocket" | "desktopSocket">,
@@ -31,6 +32,8 @@ export function nativeTransport(
 	if (registration.via === "claude") return "channel";
 
 	if (registration.via === "pi") return "pi-extension";
+
+	if (registration.via === "hermes") return "hermes-plugin";
 
 	if (registration.nativeSocket) return "app-server";
 
@@ -206,7 +209,9 @@ export class ConnectorDelivery {
 			});
 
 			const profile =
-				(isCodexPushAdapter(this.adapter) || this.adapter instanceof PiAdapter) &&
+				(isCodexPushAdapter(this.adapter) ||
+					this.adapter instanceof PiAdapter ||
+					this.adapter instanceof HermesAdapter) &&
 				runtime.agent.kind === "ephemeral"
 					? new ProfileNameSync(this.adapter, runtime, () => {
 							assertCurrent();

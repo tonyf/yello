@@ -5,7 +5,7 @@ import { runConnector } from "@/lib/hooks/connector";
 import { hookSessionEnd } from "@/lib/hooks/deliver";
 import { hookHost, parseHookInput, readHookInput } from "@/lib/hooks/input";
 import { installHook, uninstallHook, PLUGIN_MARKETPLACE } from "@/lib/hooks/install";
-import { claudeRegistrationPath, piRegistrationPath } from "@/lib/hooks/native-paths";
+import { claudeRegistrationPath, piRegistrationPath, hermesRegistrationPath } from "@/lib/hooks/native-paths";
 import { promptCheck } from "@/lib/hooks/prompt-check";
 import { hookOutput, sessionStartup } from "@/lib/hooks/startup";
 import { CliError, errorDocument, printSuccess } from "@/lib/json-output";
@@ -13,7 +13,11 @@ import { requestScope } from "@/lib/request";
 import { getServerUrl } from "@/lib/runtime";
 import { resolveSessionContext } from "@/lib/session-context";
 
-const viaArg = { type: "string" as const, required: true as const, description: "Coding tool: codex, claude, or pi" };
+const viaArg = {
+	type: "string" as const,
+	required: true as const,
+	description: "Coding tool: codex, claude, pi, or hermes",
+};
 
 const start = define({
 	name: "session-start",
@@ -65,11 +69,11 @@ const install = define({
 	name: "install",
 	description: "Install the Yello plugin through the coding tool's plugin commands",
 	args: {
-		via: { ...viaArg, description: "Coding tool: codex, claude, pi, or all" },
+		via: { ...viaArg, description: "Coding tool: codex, claude, pi, hermes, or all" },
 		marketplace: { type: "string", default: PLUGIN_MARKETPLACE, description: "Marketplace repository or path" },
 	},
 	run: ({ values }) => {
-		const hosts = values.via === "all" ? (["codex", "claude", "pi"] as const) : [hookHost(values.via)];
+		const hosts = values.via === "all" ? (["codex", "claude", "pi", "hermes"] as const) : [hookHost(values.via)];
 
 		const results = hosts.map((host) => {
 			try {
@@ -107,7 +111,7 @@ const uninstall = define({
 	name: "uninstall",
 	description: "Uninstall the Yello plugin through the coding tool's plugin commands",
 	args: {
-		via: { ...viaArg, description: "Coding tool: codex, claude, pi, or all" },
+		via: { ...viaArg, description: "Coding tool: codex, claude, pi, hermes, or all" },
 		marketplace: {
 			type: "string",
 			default: PLUGIN_MARKETPLACE,
@@ -115,7 +119,7 @@ const uninstall = define({
 		},
 	},
 	run: ({ values }) => {
-		const hosts = values.via === "all" ? (["codex", "claude", "pi"] as const) : [hookHost(values.via)];
+		const hosts = values.via === "all" ? (["codex", "claude", "pi", "hermes"] as const) : [hookHost(values.via)];
 
 		const results = hosts.map((host) => {
 			try {
@@ -162,6 +166,23 @@ const pi = define({
 			contextKey: context.key,
 			serverUrl: getServerUrl(),
 			registration: piRegistrationPath(values.context),
+			hostPid: process.ppid,
+			cwd: process.cwd(),
+		});
+	},
+});
+
+const hermes = define({
+	name: "hermes",
+	description: "Run the connector owned by the Yello Hermes terminal plugin",
+	args: { context: { type: "string", required: true, description: "Hermes session ID" } },
+	run: async ({ values }) => {
+		const context = resolveSessionContext(undefined, { HERMES_SESSION_ID: values.context });
+		await runConnector({
+			via: "hermes",
+			contextKey: context.key,
+			serverUrl: getServerUrl(),
+			registration: hermesRegistrationPath(values.context),
 			hostPid: process.ppid,
 			cwd: process.cwd(),
 		});
@@ -244,5 +265,5 @@ const end = define({
 export default defineGroup({
 	name: "hooks",
 	description: "Native session startup and host integration",
-	commands: [install, uninstall, start, check, deliver, end, channel, connect, pi],
+	commands: [install, uninstall, start, check, deliver, end, channel, connect, pi, hermes],
 });

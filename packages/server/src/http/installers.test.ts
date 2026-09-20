@@ -21,6 +21,7 @@ describe("public installers", () => {
 		await writeFile(join(root, "onboarding/codex.md"), "# Set up Yello in Codex\n");
 		await writeFile(join(root, "onboarding/claude.md"), "# Set up Yello in Claude Code\n");
 		await writeFile(join(root, "onboarding/pi.md"), "# Set up Yello in pi\n");
+		await writeFile(join(root, "onboarding/hermes.md"), "# Set up Yello in Hermes\n");
 		const app = createInstallerRoutes(root);
 
 		for (const [name, body] of [
@@ -30,6 +31,7 @@ describe("public installers", () => {
 			["onboarding/codex.md", "# Set up Yello in Codex\n"],
 			["onboarding/claude.md", "# Set up Yello in Claude Code\n"],
 			["onboarding/pi.md", "# Set up Yello in pi\n"],
+			["onboarding/hermes.md", "# Set up Yello in Hermes\n"],
 		]) {
 			const response = await app.request(`/${name}`);
 			expect(response.status).toBe(200);
@@ -39,16 +41,20 @@ describe("public installers", () => {
 		}
 	});
 
-	it.each(["install.sh", "onboarding.md", "onboarding/codex.md", "onboarding/claude.md", "onboarding/pi.md"])(
-		"returns 404 instead of the SPA when %s is missing",
-		async (name) => {
-			const root = await mkdtemp(join(tmpdir(), "yello-installers-"));
-			directories.push(root);
-			await writeFile(join(root, "index.html"), "<html>App</html>");
-			const app = createInstallerRoutes(root).get("*", (c) => c.html("<html>App</html>"));
-			const response = await app.request(`/${name}`);
-			expect(response.status).toBe(404);
-			expect(await response.text()).not.toContain("<html>");
-		},
-	);
+	it.each([
+		"install.sh",
+		"onboarding.md",
+		"onboarding/codex.md",
+		"onboarding/claude.md",
+		"onboarding/pi.md",
+		"onboarding/hermes.md",
+	])("returns 404 instead of the SPA when %s is missing", async (name) => {
+		const root = await mkdtemp(join(tmpdir(), "yello-installers-"));
+		directories.push(root);
+		await writeFile(join(root, "index.html"), "<html>App</html>");
+		const app = createInstallerRoutes(root).get("*", (c) => c.html("<html>App</html>"));
+		const response = await app.request(`/${name}`);
+		expect(response.status).toBe(404);
+		expect(await response.text()).not.toContain("<html>");
+	});
 });

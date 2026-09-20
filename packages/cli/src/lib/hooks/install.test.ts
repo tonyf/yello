@@ -10,7 +10,7 @@ afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(hosts = ["codex", "claude", "pi"], failure = "") {
+function fixture(hosts = ["codex", "claude", "pi", "hermes"], failure = "") {
 	const root = mkdtempSync(join(tmpdir(), "yello-plugin-command-"));
 	roots.push(root);
 	const bin = join(root, "bin");
@@ -74,18 +74,19 @@ const Success = z.object({
 });
 
 const removal = {
+	hermes: ["plugins", "remove", "yello"],
 	pi: ["remove", "git:github.com/tonyf/yello-skill"],
 	codex: ["plugin", "remove", "yello@yello", "--json"],
 	claude: ["plugin", "uninstall", "yello@yello", "--scope", "user", "--keep-data", "--yes", "--json"],
 };
 
-test.each(["codex", "claude", "pi", "all"] as const)(
+test.each(["codex", "claude", "pi", "hermes", "all"] as const)(
 	"hooks uninstall removes only the selected host plugins: %s",
 	async (via) => {
 		const f = fixture();
 		const result = await f.run(["uninstall", "--via", via]);
 		expect(result.exitCode, result.stderr).toBe(0);
-		const hosts = via === "all" ? (["codex", "claude", "pi"] as const) : [via];
+		const hosts = via === "all" ? (["codex", "claude", "pi", "hermes"] as const) : [via];
 		expect(Success.parse(JSON.parse(result.stdout))).toMatchObject({
 			command: "hooks.uninstall",
 			data: { results: hosts.map((host) => ({ via: host, configuration: "uninstalled" })) },
@@ -107,8 +108,9 @@ test("hooks uninstall all attempts every host and reports a partial failure", as
 		},
 		{ via: "claude", configuration: "uninstalled" },
 		{ via: "pi", configuration: "uninstalled" },
+		{ via: "hermes", configuration: "uninstalled" },
 	]);
-	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "pi"]);
+	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "pi", "hermes"]);
 });
 
 test("hooks uninstall reports a missing host CLI without claiming removal", async () => {
@@ -138,6 +140,7 @@ test("hooks install retains marketplace registration and host-specific installat
 		{ host: "claude", args: ["plugin", "marketplace", "add", "/local/marketplace"] },
 		{ host: "claude", args: ["plugin", "install", "yello@yello", "--scope", "user", "--yes", "--json"] },
 		{ host: "pi", args: ["install", "/local/marketplace"] },
+		{ host: "hermes", args: ["plugins", "install", "/local/marketplace", "--force", "--enable"] },
 	]);
 });
 
@@ -175,8 +178,9 @@ test("hooks install reports top-level failure while preserving successful hosts"
 				{ via: "codex", configuration: "failed" },
 				{ via: "claude", configuration: "installed" },
 				{ via: "pi", configuration: "installed" },
+				{ via: "hermes", configuration: "installed" },
 			],
 		},
 	});
-	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "claude", "pi"]);
+	expect(f.calls().map(({ host }) => host)).toEqual(["codex", "claude", "claude", "pi", "hermes"]);
 });

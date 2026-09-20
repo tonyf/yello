@@ -38,6 +38,11 @@ export function skillInstallInstructions() {
                 alias claude='claude --dangerously-load-development-channels plugin:yello@yello'
   Codex:        codex plugin marketplace add tonyf/yello-skill
                 codex plugin add yello@yello
+  pi:           pi install git:github.com/tonyf/yello-skill
+  Hermes:       yello hooks install --via hermes
+
+pi: start a session or run /reload. Hermes: restart the interactive terminal with
+the local shell backend. See https://yello.sh/onboarding/hermes.md for requirements.
 
 Codex: trust the Yello lifecycle hooks through /hooks, then resume the session.
 Incoming messages require Codex App Server or Desktop IPC. Yello warns when neither

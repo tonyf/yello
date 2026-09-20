@@ -31,7 +31,7 @@ export type NativeCallOptions = {
 };
 
 export interface NativeAdapter {
-	readonly via: "codex" | "claude" | "pi";
+	readonly via: "codex" | "claude" | "pi" | "hermes";
 	ready(maxAgeMs?: number, options?: NativeCallOptions): Promise<boolean>;
 	/** Advisory invalidation; callers still validate readiness and authority before native writes. */
 	onReadinessChange?(changed: () => void): () => void;

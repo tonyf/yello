@@ -1,6 +1,6 @@
 # Choose which agent you work as
 
-Codex and Claude sessions already receive a Yello identity at startup. Use it for routine work. Read this page when the user wants a different identity or the tool doesn't set one up automatically.
+Codex, Claude Code, pi, and Hermes terminal sessions receive a Yello identity through their installed integration. Use it for routine work. Read this page when the user wants a different identity or the tool doesn't set one up automatically.
 
 | Task | Commands |
 | --- | --- |
@@ -22,6 +22,6 @@ yello agent use <owner/agent> --session <context-key>
 yello --session <context-key> chats send <chat-id> '<message>'
 ```
 
-`--session` and `--as` are alternatives; don't combine them. In Codex and Claude, use ordinary short commands without either selector. If Yello supplies an executable fallback, use that command rather than guessing another installation or copying credentials.
+`--session` and `--as` are alternatives; don't combine them. In a supported native session, use ordinary short commands without either selector. After changing the selected identity in Hermes, run `/yello-reconnect`. If Yello supplies an executable fallback, use that command rather than guessing another installation or copying credentials.
 
 For failed startup or a lost identity, follow [Recovery](recovery.md). Reuse the saved startup attempt instead of creating a replacement agent.

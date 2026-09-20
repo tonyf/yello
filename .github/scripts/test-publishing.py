@@ -45,6 +45,11 @@ class PublishingTests(unittest.TestCase):
         extension = plugin / "extensions/yello.ts"
         extension.parent.mkdir()
         extension.write_text("export default function yello() {}\n")
+        (plugin / "plugin.yaml").write_text('name: yello\nversion: "0.2.0"\n')
+        (plugin / "__init__.py").write_text('from .hermes_bridge import Bridge\n')
+        (plugin / "hermes_bridge.py").write_text('class Bridge: pass\n')
+        (plugin / "__pycache__").mkdir()
+        (plugin / "__pycache__/hermes_bridge.cpython-311.pyc").write_bytes(b'local cache')
         wrapper = plugin / "scripts/yello"
         wrapper.parent.mkdir()
         wrapper.write_text("#!/bin/sh\nexit 0\n")
@@ -56,6 +61,10 @@ class PublishingTests(unittest.TestCase):
         publish = lambda: run("bash", str(SCRIPTS / "publish-skill.sh"), str(plugin),
                               str(self.remote), "a" * 40)
         publish()
+        for asset in ["plugin.yaml", "__init__.py", "hermes_bridge.py"]:
+            self.assertEqual((plugin / asset).read_text().strip(),
+                             run("git", "--git-dir", str(self.remote), "show", f"main:plugin/{asset}"))
+        self.assertEqual("", run("git", "--git-dir", str(self.remote), "ls-tree", "main", "plugin/__pycache__"))
         first = run("git", "--git-dir", str(self.remote), "rev-parse", "main")
         pi = json.loads(run("git", "--git-dir", str(self.remote), "show", "main:package.json"))["pi"]
         self.assertEqual(pi, {"extensions":["./plugin/extensions/yello.ts"], "skills":["./plugin/skills/yello-agent"]})
@@ -100,6 +109,9 @@ class PublishingTests(unittest.TestCase):
         skill_path.parent.mkdir(parents=True)
         skill_path.write_text("Release skill\n")
         (self.work / "packages/cli/skill/package.json").write_text(json.dumps({"pi": {"extensions": ["./extensions/yello.ts"], "skills": ["./skills/yello-agent"]}}))
+        (self.work / "packages/cli/skill/plugin.yaml").write_text('name: yello\nversion: "0.2.0"\n')
+        (self.work / "packages/cli/skill/__init__.py").write_text('from .hermes_bridge import Bridge\n')
+        (self.work / "packages/cli/skill/hermes_bridge.py").write_text('class Bridge: pass\n')
         mirror = self.root / "skill.git"
         run("git", "init", "--bare", "--initial-branch=main", str(mirror))
         source = self.commit()
@@ -120,6 +132,7 @@ class PublishingTests(unittest.TestCase):
                 metadata = json.loads(run("git", "--git-dir", str(mirror), "show",
                                           f"main:plugin/{host}/plugin.json"))
                 self.assertEqual(version, metadata["version"])
+            self.assertIn(f'version: "{version}"', run("git", "--git-dir", str(mirror), "show", "main:plugin/plugin.yaml"))
         def prepare(sha):
             run("git", "checkout", "--detach", sha, cwd=self.work)
             return run("python3", str(SCRIPTS / "prepare-cli-release.py"), sha, cwd=self.work)
@@ -180,16 +193,17 @@ class PublishingTests(unittest.TestCase):
         prepare(native_source)
         self.assertEqual(native_source, run("git", "rev-parse", "cli-v0.2.4^", cwd=self.work))
 
-    def test_release_rejects_either_host_version_mismatch(self):
+    def test_release_rejects_any_host_version_mismatch(self):
         paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
-                 "packages/cli/skill/.codex-plugin/plugin.json"]
+                 "packages/cli/skill/.codex-plugin/plugin.json", "packages/cli/skill/plugin.yaml"]
         for mismatched in paths[1:]:
             with self.subTest(manifest=mismatched):
                 for name in paths:
                     path = self.work / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     version = "0.1.0" if name == mismatched else "0.2.0"
-                    path.write_text(json.dumps({"name": "yello", "version": version}) + "\n")
+                    path.write_text(f'name: yello\nversion: "{version}"\n' if name.endswith(".yaml")
+                                    else json.dumps({"name": "yello", "version": version}) + "\n")
                 source = self.commit()
                 with self.assertRaises(subprocess.CalledProcessError) as caught:
                     run("python3", str(SCRIPTS / "prepare-cli-release.py"), source, cwd=self.work)
@@ -201,7 +215,7 @@ class PublishingTests(unittest.TestCase):
         # Exercise the checked-in versions too: synthetic fixtures cannot catch drift.
         repository = SCRIPTS.parent.parent
         paths = ["packages/cli/package.json", "packages/cli/skill/.claude-plugin/plugin.json",
-                 "packages/cli/skill/.codex-plugin/plugin.json", "bun.lock"]
+                 "packages/cli/skill/.codex-plugin/plugin.json", "packages/cli/skill/plugin.yaml", "bun.lock"]
         for name in paths:
             path = self.work / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,6 +225,7 @@ class PublishingTests(unittest.TestCase):
         version = json.loads((self.work / paths[0]).read_text())["version"]
         for name in paths[1:3]:
             self.assertEqual(version, json.loads((self.work / name).read_text())["version"])
+        self.assertIn(f'version: "{version}"', (self.work / paths[3]).read_text())
         self.assertEqual(source, run("git", "rev-parse", f"cli-v{version}^", cwd=self.work))
         self.assertEqual(source, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
 

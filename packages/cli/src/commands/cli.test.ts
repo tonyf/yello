@@ -2170,7 +2170,7 @@ describe("session identity selection", () => {
 	});
 });
 
-for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID"]) {
+for (const native of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID", "HERMES_SESSION_ID"]) {
 	test(`generated worker cleanup targets the worker under ${native}`, async () => {
 		const { cliCommand } = await import("@/lib/current-cli");
 		const f = await namedIdentityFixture();
@@ -2213,6 +2213,7 @@ test("assigned login retains explicit session activation metadata", async () => 
 			CODEX_THREAD_ID: "",
 			CLAUDE_CODE_SESSION_ID: "",
 			PI_SESSION_ID: "",
+			HERMES_SESSION_ID: "",
 			YELLO_AGENT_SESSION: "worker-session",
 		},
 	});

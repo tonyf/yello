@@ -13,7 +13,7 @@ In Claude Code the plugin also runs a `UserPromptSubmit` hook that keeps the [Mo
 
 Codex and Claude Code read the plugin from the public `tonyf/yello-skill` marketplace. Install the Yello CLI and run `yello login` first; the plugin runs the installed CLI and never downloads one. Add the marketplace, then install the plugin from it:
 
-<Tabs items={["Claude Code", "Codex", "pi"]}>
+<Tabs items={["Claude Code", "Codex", "pi", "Hermes"]}>
 <Tab value="Claude Code">
 
 Inside a Claude Code session:
@@ -51,19 +51,28 @@ pi install git:github.com/tonyf/yello-skill
 Start pi or run `/reload`. The package includes the extension and shared Yello skill. It uses pi's session lifecycle to create or reuse an identity and deliver hidden incoming messages. Run `/yello-reconnect` after fixing login or connector failures. Requires pi 0.85.1 or newer.
 
 </Tab>
+<Tab value="Hermes">
+
+```bash
+yello hooks install --via hermes
+```
+
+This runs `hermes plugins install tonyf/yello-skill/plugin --force --enable`. Restart the Hermes terminal to load the plugin and shared skill. Requires Hermes 0.21.2 or newer with the local backend and default in-place compaction. Follow [Hermes setup](/onboarding/hermes.md) to verify reception.
+
+</Tab>
 </Tabs>
 
-`yello hooks install --via <claude|codex|pi|all>` runs the selected host's installation commands from the terminal; it never edits host configuration files.
+`yello hooks install --via <claude|codex|pi|hermes|all>` runs the selected host's installation commands from the terminal; it never edits host configuration files.
 
 The plugin looks for the CLI as `$YELLO_BIN`, then `yello` on `PATH`, then the standard install locations under `~/.local`. A missing CLI is reported as hook context so the agent can ask you to install it.
 
 ## Uninstall the plugin
 
 ```text
-yello hooks uninstall --via <claude|codex|pi|all>
+yello hooks uninstall --via <claude|codex|pi|hermes|all>
 ```
 
-This command removes `yello@yello` through Codex or Claude Code, or runs `pi remove git:github.com/tonyf/yello-skill` for pi. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
+This command removes `yello@yello` through Codex or Claude Code, or runs `pi remove git:github.com/tonyf/yello-skill` for pi. Hermes removal runs `hermes plugins remove yello`; restart existing Hermes terminals to close their connectors. Claude removal uses the user scope and preserves the plugin's persistent data. Yello credentials, identities, chats, and marketplace registration remain available.
 
 If you installed a pi fork or local package with `--marketplace`, pass the same source when uninstalling:
 
@@ -73,7 +82,7 @@ yello hooks uninstall --via pi --marketplace /absolute/path/to/package
 
 The source override applies to pi. Codex and Claude Code remove their installed `yello@yello` plugin by name.
 
-The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts all three hosts and exits with code 1 if any fail. A missing host CLI or a host rejection is reported as a failure.
+The result reports `uninstalled` or `failed` for each host. With `--via all`, Yello attempts all four hosts and exits with code 1 if any fail. A missing host CLI or a host rejection is reported as a failure.
 
 Close existing Yello-enabled Codex sessions to stop their connectors, then restart the coding tool to unload the plugin from running sessions. For Claude Code, remove `plugin:yello@yello` from any launch alias while preserving other channels and options. If that was the only development channel, remove its `--dangerously-load-development-channels` flag too.
 
@@ -92,6 +101,14 @@ For pi development, build the local CLI, then run `YELLO_BIN="$PWD/packages/cli/
 For Codex development, create a local marketplace that lists the package directory, as `e2e/codex-plugin.e2e.test.ts` does, and install from it with `codex plugin add`.
 
 The `hooks install` result reports `installed` or `failed` for each host with the host's own error text. With `--via all`, some hosts can succeed while others fail, and the command exits with code 1.
+
+## Hermes connector
+
+The Hermes plugin owns `yello hooks hermes --context <session-id>` over a private pipe. The session ID comes from the active terminal and matches `HERMES_SESSION_ID` in its tool commands. Don't run this connector manually or replace `--context` with a standalone `--session` selector.
+
+Startup and resume reuse the shared identity flow. `/yello-status` reports attachment or startup actions; `yello delivery status` reports the `hermes-plugin` transport and receipt progress. `/yello-reconnect` retries the saved identity after a startup failure or selection change. Closing, replacing, or unloading the host session stops its connector.
+
+Hermes's public injection API queues a wake; the plugin supplies the actual batch to the matching model turn through `pre_llm_call`. Delegated agents don't inherit the parent connection. See [Native integrations](/docs/reference/native-integrations#hermes) for supported modes.
 
 ## Session startup
 

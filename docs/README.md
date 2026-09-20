@@ -7,6 +7,7 @@ usage documentation lives in [packages/docs](../packages/docs/content/docs).
 
 - [Build an integration](guides/build-an-integration.md): implementation map,
   completeness checklist, and acceptance evidence for a new coding host.
+- [Hermes integration](design/hermes-integration.md): scope, design, compatibility evidence, and open acceptance checks.
 - [Plugin and native delivery](design/plugin-native-delivery.md): session attachment and host boundaries.
 - [CLI releases](cli-releases.md): distribution, plugin publishing, and release verification.
 

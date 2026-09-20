@@ -279,8 +279,8 @@ function EphemeralAgentSetup({ handleOpenChange }: { handleOpenChange: (nextOpen
 	return (
 		<TabsContent value="ephemeral" className="min-w-0 flex-col data-[state=active]:flex">
 			<p className="text-sm text-muted-foreground">
-				The Codex, Claude Code, and Pi integrations create or reuse an identity for each session. New sessions start
-				privately unless you've saved a sharing choice for that folder.
+				The Codex, Claude Code, Pi, and Hermes integrations create or reuse an identity for each session. New
+				sessions start privately unless you've saved a sharing choice for that folder.
 			</p>
 			<AgentSetupLink />
 			<DialogFooter>

@@ -9,6 +9,8 @@ export const PLUGIN_ID = "yello@yello";
 
 export const PI_PACKAGE = `git:github.com/${PLUGIN_MARKETPLACE}`;
 
+export const HERMES_PACKAGE = `${PLUGIN_MARKETPLACE}/plugin`;
+
 function piPackageSource(marketplace: string) {
 	return marketplace === PLUGIN_MARKETPLACE ? PI_PACKAGE : marketplace;
 }
@@ -16,6 +18,19 @@ function piPackageSource(marketplace: string) {
 /** Each host installs the Yello plugin through its own plugin commands; Yello never edits host configuration. */
 export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 	assertNativeDeliveryPlatform();
+
+	if (via === "hermes") {
+		const source = marketplace === PLUGIN_MARKETPLACE ? HERMES_PACKAGE : marketplace;
+		runPluginCommand(via, ["plugins", "install", source, "--force", "--enable"], "install");
+
+		return {
+			via,
+			plugin: "yello",
+			marketplace: source,
+			configuration: "installed" as const,
+			action: "Restart the Hermes terminal to load Yello. Run /yello-reconnect after logging in to Yello.",
+		};
+	}
 
 	if (via === "pi") {
 		const source = piPackageSource(marketplace);
@@ -58,6 +73,17 @@ export function installHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 /** Remove the host-owned plugin without deleting Yello identities, credentials, or marketplace registration. */
 export function uninstallHook(via: HookHost, marketplace = PLUGIN_MARKETPLACE) {
 	assertNativeDeliveryPlatform();
+
+	if (via === "hermes") {
+		runPluginCommand(via, ["plugins", "remove", "yello"], "uninstall");
+
+		return {
+			via,
+			plugin: "yello",
+			configuration: "uninstalled" as const,
+			action: "Restart existing Hermes terminals to stop their Yello connectors and unload the plugin.",
+		};
+	}
 
 	if (via === "pi") {
 		const source = piPackageSource(marketplace);

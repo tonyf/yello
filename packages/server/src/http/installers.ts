@@ -17,6 +17,7 @@ export function createInstallerRoutes(installerRoot = INSTALLER_ROOT) {
 			"/onboarding/codex.md",
 			"/onboarding/claude.md",
 			"/onboarding/pi.md",
+			"/onboarding/hermes.md",
 		],
 		async (c) => {
 			const name = c.req.path.replace(/\/$/, "").slice(1);

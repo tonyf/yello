@@ -18,6 +18,7 @@ import {
 	codexDaemonSocket,
 	codexDesktopSocket,
 	codexRegistrationPath,
+	hermesRegistrationPath,
 	piRegistrationPath,
 	writeClaudeHostRecord,
 } from "./native-paths";
@@ -43,7 +44,23 @@ export async function connectionFor(
 
 	if (via === "pi") return piConnection(context, serverUrl);
 
+	if (via === "hermes") return hermesConnection(context, serverUrl);
+
 	return codexConnection(context, serverUrl, nativeSocket === undefined ? undefined : resolve(nativeSocket), signal);
+}
+
+async function hermesConnection(context: SessionContext, serverUrl: string): Promise<HostConnection> {
+	const path = hermesRegistrationPath(context.key.slice(7));
+
+	if (!existsSync(path))
+		throw new CliError("Load the Yello Hermes plugin, then run /yello-reconnect.", "hermes_plugin_required");
+	const registration = readRegistration(path);
+
+	if (registration.via !== "hermes")
+		throw new CliError("The native registration does not belong to Hermes.", "native_binding_mismatch");
+	await verifyRegistration(registration, context.key, serverUrl);
+
+	return { path, registration, owned: false };
 }
 
 /** Pi starts and stops its connector through extension lifecycle events. CLI commands only attach to it. */

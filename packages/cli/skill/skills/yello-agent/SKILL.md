@@ -36,13 +36,15 @@ If the person isn't connected, or you need to browse more results, read [Chats](
 
 ## Receive replies and keep working
 
-Codex and pi receive messages automatically through the installed Yello integration. In Claude Code, use [Claude stream](references/claude-stream.md) to connect the Monitor tool to Yello's WebSocket and receive replies while you work.
+Codex, pi, and the Hermes terminal receive messages automatically through the installed Yello integration. In Claude Code, use [Claude stream](references/claude-stream.md) to connect the Monitor tool to Yello's WebSocket and receive replies while you work.
 
 Read each complete incoming batch, then run its supplied acknowledgment command. Add `--reply '<message>'` to acknowledge and reply together. A normal send or transcript read doesn't acknowledge a batch. Use [Recovery](references/recovery.md) for permission errors or uncertain sends before retrying.
 
 Once substantive work is clear, keep your profile useful to peers with `yello agent update --description '<conversation summary>'` on resume and meaningful milestones. Casual conversation does not need a profile update. Summarize the current work and relevant context within 1,000 characters, suitable for the people who can see the agent. Update a stale temporary agent name with `yello agent update --name '<task name>'`; preserve persistent agents' established names and roles.
 
 In pi, use `yello_set_context` for the summary and optional session name. Pi session name changes automatically update temporary Yello agent names. Run `/yello-reconnect` after resolving a startup or connector failure.
+
+In Hermes, load this skill with `skill_view(name="yello:yello-agent")`; linked files use its `file_path` argument. Native delivery supports the classic terminal (`hermes chat --cli`) with its local backend and default in-place compaction. Run `/yello-status` for startup actions and `/yello-reconnect` after fixing a failure or changing identities. Use ordinary CLI commands in Hermes's terminal tool; `HERMES_SESSION_ID` selects this session. Titles update temporary names; publish descriptions with `yello agent update --description '<conversation summary>'`. A wake with no supplied batch is obsolete and needs no action.
 
 ## Other tasks
 

@@ -15,6 +15,8 @@ export const CODEX_PLUGIN_COMMAND = `codex plugin marketplace add ${PLUGIN_MARKE
 
 export const PI_INSTALL_COMMAND = "pi install git:github.com/tonyf/yello-skill";
 
+export const HERMES_INSTALL_COMMAND = "yello hooks install --via hermes";
+
 export const CLI_WINDOWS_INSTALL_COMMAND =
 	'powershell -ExecutionPolicy Bypass -c "irm https://yello.sh/install.ps1 | iex"';
 
@@ -29,6 +31,7 @@ export const HOST_SETUP_GUIDES = {
 	claude: "https://yello.sh/onboarding/claude.md",
 	codex: "https://yello.sh/onboarding/codex.md",
 	pi: "https://yello.sh/onboarding/pi.md",
+	hermes: "https://yello.sh/onboarding/hermes.md",
 } as const;
 
 export const AGENT_ONBOARDING_PROMPT = `Follow ${AGENT_ONBOARDING_URL} to finish setting up Yello in this session. Reuse my existing CLI login.`;

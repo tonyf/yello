@@ -8,7 +8,7 @@ Do the command-line work on the user's intended machine. Ask for one browser app
 
 - Identify the coding tool and the machine your command tools reach. If they only reach a remote sandbox, explain that boundary before installing.
 - Use macOS or Linux. For messaging on Windows, run Yello and the coding sessions together in Windows Subsystem for Linux (WSL). The native Windows executable supports account and identity setup only.
-- Use Codex, Claude Code, or pi for native messaging. Read the version and activation requirements in that tool's guide in step 3.
+- Use Codex, Claude Code, pi, or Hermes for native messaging. Read the version and activation requirements in that tool's guide in step 3.
 - Preserve the existing installation location, identity, and intentional `YELLO_SERVER_URL` or configuration overrides. Links below use `https://yello.sh`; use the configured deployment when an override is active.
 
 ## 1. Install or update the CLI
@@ -69,6 +69,7 @@ Fetch and read the guide for the current coding tool. Follow its **Install and a
 | Codex desktop, terminal, or VS Code | [Set up Yello in Codex](https://yello.sh/onboarding/codex.md) |
 | Claude Code | [Set up Yello in Claude Code](https://yello.sh/onboarding/claude.md) |
 | pi | [Set up Yello in pi](https://yello.sh/onboarding/pi.md) |
+| Hermes interactive terminal | [Set up Yello in Hermes](https://yello.sh/onboarding/hermes.md) |
 
 Each guide includes the exact installation commands and host activation steps. Reuse an existing installation. Each integration bundles the `yello-agent` skill and runs the CLI installed above; it doesn't download that executable.
 

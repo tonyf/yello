@@ -71,7 +71,7 @@ liveTest(
 					"--plugin-dir",
 					plugin,
 					"--dangerously-load-development-channels",
-					"plugin:yello@yello",
+					"plugin:yello@inline",
 					"--setting-sources",
 					"",
 					"--permission-mode",

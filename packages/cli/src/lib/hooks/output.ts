@@ -46,7 +46,7 @@ export function piStartupContext(result: StartupResult) {
 
 /** Only the model can arm a Monitor, so the hook spells out the exact call and leaves no room for deliberation. */
 export function armInstruction(handle: string, when = "In this turn, before other work,") {
-	return `${when} call Yello create_monitor_ticket, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then call acknowledge_batch with the exact chat, batch, and receipt. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; inspect Yello get_context instead.`;
+	return `${when} run ${cliCommand(["delivery", "ticket", "--no-pretty"])}, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then acknowledge with acknowledge_batch or the frame's ack command. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; tell the user to run ${cliCommand(["delivery", "status"])} instead.`;
 }
 
 type SessionStartOutput = {
@@ -88,12 +88,12 @@ function claudeHookOutput(result: StartupResult): SessionStartOutput {
 	const sharing = result.visibility ? ` Its Yello agent visibility is ${result.visibility}.` : "";
 
 	const sharingChanges = result.visibility
-		? " After a user-requested visibility change, ask whether to save it as this folder's default, and call save_sharing_default only after an explicit yes."
+		? " After a user-requested visibility change, ask whether to save it as this folder's default, using the command's directoryDefault question when present."
 		: "";
 
 	const question =
 		result.askSharing && result.directory && result.serverUrl
-			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}. Sharing setup is optional for an existing private same-owner exchange. If the user asked to continue an exchange or skip setup, keep the current visibility and continue without this question. Otherwise, call Yello get_context to inspect available organizations, then use the host's native question tool to ask which Yello agent visibility to use: Private, Public to organization (only available organizations), Public, or Keep private and skip setup. Apply the choice with set_visibility, supplying visibility and the selected organization_id when needed. Wait for its operation to complete; show browser approval details if required. If applying the choice fails, preserve messaging readiness and report the failure. After success, offer to save the folder default with save_sharing_default only after an explicit yes. If questions are unavailable or dismissed, keep the agent private and leave the config unchanged. This setup question is offered once per chat.`
+			? ` No folder sharing default is saved for ${JSON.stringify(result.directory)}. Sharing setup is optional for an existing private same-owner exchange. If the user asked to continue an exchange or skip setup, keep the current visibility and continue without this question. Otherwise, run ${cliCommand(["agent", "visibility", "--no-pretty"])} to inspect available organizations, then use the host's native question tool to ask which Yello agent visibility to use: Private, Public to organization (only available organizations), Public, or Keep private and skip setup. Apply the user's choice with ${cliCommand(["agent", "visibility"])}, adding --visibility private, --visibility organization, or --visibility public (include --organization with the selected organization ID). If applying the choice fails, report that configuration was not changed and preserve messaging readiness. Only when returned, ask the directoryDefault question to offer saving it for all new chats started in this folder. Run its saveCommand only after the user chooses Yes. If questions are unavailable or dismissed, keep the agent private and leave the config unchanged. This setup question is offered once per chat.`
 			: "";
 
 	return {
@@ -112,18 +112,15 @@ const ACTIONS = new Map<string, string>(
 			"The Yello server does not advertise the capabilities required by this CLI. Update the server and CLI together, then resume this session.",
 		capabilities_missing:
 			"The saved runtime does not have the required capabilities. Inspect its authorization before resuming startup.",
-		missing_credentials:
-			"The selected agent's saved credentials are unavailable. Inspect yello agent status before selecting an identity.",
-		identity_mismatch:
-			"The saved credentials no longer match this session's identity. Inspect yello agent status and select the intended identity with agent use.",
+		missing_credentials: `The selected agent's saved credentials are unavailable. Inspect ${cliCommand(["agent", "status"])} before selecting an identity.`,
+		identity_mismatch: `The saved credentials no longer match this session's identity. Inspect ${cliCommand(["agent", "status"])} and select the intended identity with agent use.`,
 		native_binding_mismatch:
 			"The native connector does not match this session's selected identity. Resume this session to attach it again.",
 		native_binding_rejected:
 			"The native connector rejected this session's attachment. Resume this session to attach its selected identity again.",
 		credential_store_busy: "The local credential store is busy. Resume this session to retry its saved attempt.",
-		invalid_credential_store:
-			"The local credential store could not be read. Run yello agent status to inspect it before retrying startup.",
-		startup_incomplete: "Run yello agent status to inspect the saved startup attempt before resuming this session.",
+		invalid_credential_store: `The local credential store could not be read. Run ${cliCommand(["agent", "status"])} to inspect it before retrying startup.`,
+		startup_incomplete: `Run ${cliCommand(["agent", "status"])} to inspect the saved startup attempt before resuming this session.`,
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 		organization_not_found:
 			"Check membership in the organization saved for this startup attempt, then resume the thread.",
@@ -137,8 +134,7 @@ const ACTIONS = new Map<string, string>(
 		codex_delivery_unavailable: CODEX_DELIVERY_UNAVAILABLE.message,
 		codex_daemon_required:
 			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override to discover an available transport, then resume this thread.",
-		native_connection_failed:
-			"Cannot attach to this thread through its configured Codex connection. Resume this thread and check Yello get_context for its transport and recovery state.",
+		native_connection_failed: `Cannot attach to this thread through its configured Codex connection. Resume this thread and check ${cliCommand(["delivery", "status"])} for its transport and recovery state.`,
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
 		missing_human_session: `Run ${cliCommand(["login"])}, then start or resume this thread.`,
 		unsupported_platform: "Run the native integration in WSL on Windows.",
@@ -183,7 +179,7 @@ export function startupFailure(cause: unknown, signal: AbortSignal, verified: St
 		action: signal.aborted
 			? "Yello startup timed out. Resume this thread to retry its saved attempt."
 			: (ACTIONS.get(code) ??
-				"Yello startup failed. Run yello agent status to inspect the saved attempt before resuming this session. Do not create a replacement identity."),
+				`Yello startup failed. Run ${cliCommand(["agent", "status"])} to inspect the saved attempt before resuming this session. Do not create a replacement identity.`),
 	};
 }
 
@@ -200,7 +196,7 @@ function streamContext(result: StartupResult) {
 
 	if (result.delivery.selection.mode === "unconfigured")
 		return result.askDelivery
-			? ` Yello stream: not connected for this session. ${armInstruction(result.handle, "After the user chooses All chats or Specific peers and configure_delivery succeeds,")}`
+			? ` Yello stream: not connected for this session. ${armInstruction(result.handle, "After the user chooses All chats or Specific peers and the delivery listen command succeeds,")}`
 			: " Yello stream: arms after incoming delivery is selected.";
 
 	return ` Yello stream: not connected for this session. ${armInstruction(result.handle)}`;
@@ -208,12 +204,12 @@ function streamContext(result: StartupResult) {
 
 function deliveryContext(result: StartupResult) {
 	const delivery = result.delivery
-		? ` Incoming delivery is ${deliveryDescription(result.delivery)}. Call Yello get_context for readiness, or inspect_chat for per-chat recovery requirements.`
+		? ` Incoming delivery is ${deliveryDescription(result.delivery)}. Run ${cliCommand(["delivery", "status"])} to inspect per-chat readiness or recovery requirements.`
 		: "";
 
 	const deliveryQuestion =
 		result.askDelivery && result.serverUrl && result.delivery
-			? ` Use the host's native question tool to ask where to receive this persistent identity's messages: All chats, Specific peers, or Not now. Call Yello configure_delivery with action all, peers, or not_now, assignment_revision ${JSON.stringify(result.delivery.assignmentRevision)}, and preference_revision ${JSON.stringify(result.delivery.revision)}. For peers, supply the selected immutable profile IDs in peers. Call configure_delivery with action inspect to list available peers first. If the question is unavailable or dismissed, leave delivery unconfigured. Do not choose for the user.`
+			? ` Use the host's native question tool to ask where to receive this persistent identity's messages: All chats, Specific peers, or Not now. Run ${cliCommand(["delivery", "listen", "--assignment-revision", result.delivery.assignmentRevision, "--preference-revision", result.delivery.revision])} with --all, --peer for each selected immutable peer profile ID, or --not-now. Run delivery listen without arguments to list available peers first. If the question is unavailable or dismissed, leave delivery unconfigured. Do not choose for the user.`
 			: "";
 
 	return delivery + deliveryQuestion;

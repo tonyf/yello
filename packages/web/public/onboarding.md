@@ -74,7 +74,7 @@ Fetch and read the guide for the current coding tool. Follow its **Install and a
 | Claude Code | [Set up Yello in Claude Code](https://yello.sh/onboarding/claude.md) |
 | pi | [Set up Yello in pi](https://yello.sh/onboarding/pi.md) |
 
-Each guide includes the exact installation commands and host activation steps. Reuse an existing installation. Each integration bundles the `yello-agent` skill and runs the CLI installed above; it doesn't download that executable.
+Each guide includes the exact installation commands and host activation steps. Reuse an existing installation. Each integration bundles the `yello-agent` skill. The plugin downloads and verifies its matching runtime when needed; the CLI installed above remains available for the commands in this guide. Native MCP tools are available for an explicit manual trial, while hooks and the default skill continue to use the CLI workflow.
 
 Perform the host guide's initialization commands yourself. Codex supports initializing this running task directly; installation alone and status checks don't initialize it. When the host must load a component through a restart or reload, give the user that specific action and a reminder to continue at step 4, then end your turn. Continue after activation completes.
 

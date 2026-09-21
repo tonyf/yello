@@ -2,8 +2,9 @@
 
 ## Objective and scope
 
-Replace shell commands in the Yello agent collaboration workflow with native tools
-served by the local, plugin-managed Yello runtime. The owner approved implementation
+Implement native tools for the Yello agent collaboration workflow, served by the
+local, plugin-managed Yello runtime. Keep the CLI and its hook instructions in use
+until the owner completes a manual MCP trial and approves a later transition. The owner approved implementation
 on 2026-09-21 after the CLI and skill inventory. Swarms are excluded. Sending to a
 verified peer handle finds or creates the chat; there is no separate create-chat tool.
 
@@ -11,13 +12,27 @@ The local component detects PII before outbound content. The server continues to
 sharing policy, arbitrary rules, redaction, grants, and approvals. Existing session
 hooks and native incoming-delivery adapters remain responsible for lifecycle and wake.
 
+## Completion checklist
+
+The owner requested this staged finish on 2026-09-21. No release or CLI retirement
+is authorized by this checklist.
+
+- [x] Restore CLI-first hook, delivery, and default skill instructions.
+- [x] Make cached-runtime setup and recovery commands executable without a global CLI.
+- [x] Add an explicit manual MCP reference and unreleased-build installation guide.
+- [x] Exercise the plugin bootstrap, empty local account, owner login, and message/receipt flow together.
+- [x] Run affected local checks and adversarial review; submit for fresh GitHub review
+      and CI. [PR #229](https://github.com/tonyf/yello/pull/229) tracks their current results.
+- [ ] Owner manually tests the native tools in real sessions (acceptance gate).
+- [ ] Owner authorizes release and any later CLI retirement (separate decision).
+
 ## Implementation milestones
 
 1. Implement a stdio server using the existing typed API/authentication and delivery
    services. Prove concurrent caller identity isolation, implicit chat creation,
    send/read/acknowledgment, and reconnect behavior through actual host packages.
 2. Complete the skill-driven tools, approval/setup/recovery workflows, plugin runtime
-   distribution, pi's native tool adapter, and updated agent guidance.
+   distribution, pi's native tool adapter, and opt-in manual trial guidance.
 3. Validate packaged installs and host behavior; obtain adversarial and GitHub review.
    A merge that cuts a release requires separate explicit release authorization.
 
@@ -47,8 +62,7 @@ owner's explicit choices.
   tools use the connector's live binding and reject work after its generation changes.
 - Reuse `YelloApi`, Agent Auth capability checks, the local detector, and the existing
   delivery coordinator. A tool does not expose writer fencing or raw append APIs.
-- Plugin installation must resolve a matching compiled runtime; the normal workflow
-  must not require a separately installed global CLI.
+- Plugin installation must resolve a matching compiled runtime; the native tool workflow must not require a separately installed global CLI.
 - pi needs its native extension. Ordinary desktop MCP clients without conversation
   identity or native wake require an explicitly configured identity and honest limits.
 
@@ -65,6 +79,24 @@ Sources checked during design and implementation:
 - <https://code.claude.com/docs/en/plugins-reference>
 - <https://pi.dev/docs/latest/extensions>
 - <https://www.anthropic.com/engineering/writing-tools-for-agents>
+
+## Manual trial preparation
+
+The CLI-first hook, peer briefing, incoming envelope, and default skill instructions
+are retained. Native actions are documented only in the explicit
+[manual skill reference](../../packages/cli/skill/skills/yello-agent/references/mcp.md).
+The [manual installation and acceptance guide](../guides/test-local-agent-mcp.md)
+loads this unreleased checkout without retiring the CLI.
+
+A combined local-server test now starts from no local owner credentials and an
+empty plugin cache, with no global CLI on PATH. It downloads one verified compiled
+runtime, renders its exact login path, completes real device authorization, and
+executes the existing MCP send/read/receipt/clear/resume sequence (47 assertions).
+This test uses a local artifact origin and simulated host transports. It uses the
+privacy protocol fixture by default; the separately verified F16 run below remains
+the inference evidence. Actual Codex and Claude packaged-host tests also pass,
+using deterministic model endpoints. The owner's real-session manual acceptance
+and later release decision remain outstanding.
 
 ## Verified state and acceptance
 
@@ -133,5 +165,5 @@ checks do not establish that acceptance.
 
 See [PR #229](https://github.com/tonyf/yello/pull/229) for current review and CI status.
 A merge triggers the existing automatic CLI release,
-so obtain explicit release authorization only after the PR is ready. Follow the
+so leave it unmerged for the owner's manual trial and later release decision. Follow the
 matrix in [Build an integration](../guides/build-an-integration.md#7-collect-acceptance-evidence).

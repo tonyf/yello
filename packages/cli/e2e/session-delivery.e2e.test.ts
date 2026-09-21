@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -7,7 +8,7 @@ import { FileAgentStorage } from "../src/lib/agent-storage";
 import { fakeCodexServer } from "../src/lib/delivery/fixtures/fake-codex-server";
 import { closeRegistration, readRegistration } from "../src/lib/hooks/registration";
 import { CliE2EHarness } from "./support/harness";
-import { basicProcessEnvironment } from "./support/managed-process";
+import { installPluginRuntime } from "./support/plugin-runtime";
 
 const liveTest = process.env.YELLO_RUN_CLI_E2E === "1" ? test : test.skip;
 
@@ -34,9 +35,15 @@ async function acknowledgeMessage(claude: Client, notifications: string[], marke
 
 /** Real Yello infrastructure and CLI; an MCP client exercises Claude's channel protocol. */
 liveTest(
-	"automatic delivery survives Claude SessionStart clear and resume",
+	"a clean plugin install logs in, sends and acknowledges through MCP, and survives Claude clear/resume",
 	async () => {
 		const harness = await CliE2EHarness.start();
+
+		const runtime = await installPluginRuntime(harness).catch(async (error) => {
+			await harness.stop();
+			throw error;
+		});
+
 		const peerId = `transition-peer-${harness.runId}`;
 		const peer = fakeCodexServer(peerId);
 		const secondPeerId = `second-${peerId}`;
@@ -61,7 +68,17 @@ liveTest(
 		});
 
 		try {
-			const login = harness.alice.spawn(["login", "--headless"]);
+			expect(existsSync(join(harness.alice.configDirectory, "state.json"))).toBe(false);
+
+			const missing = await runtime.run(["hooks", "session-start", "--via", "codex", "--native-socket", peer.path], {
+				input: JSON.stringify({ hook_event_name: "SessionStart", session_id: peerId, cwd: harness.temporaryRoot }),
+			});
+
+			expect(missing.stdout).toContain("missing_human_session");
+			expect(missing.stdout).toContain("/cache/");
+			expect(missing.stdout).not.toContain("Run yello login");
+			expect(runtime.downloads()).toBe(1);
+			const login = runtime.spawn(["login", "--headless"]);
 
 			const event = z
 				.object({ data: z.object({ userCode: z.string() }) })
@@ -89,7 +106,7 @@ liveTest(
 				[peerId, peer],
 				[secondPeerId, secondPeer],
 			] as const) {
-				const started = await harness.alice.run(
+				const started = await runtime.run(
 					["hooks", "session-start", "--via", "codex", "--native-socket", host.path],
 					{
 						input: JSON.stringify({
@@ -105,10 +122,10 @@ liveTest(
 
 			await codex.connect(
 				new StdioClientTransport({
-					command: harness.executable,
-					args: ["mcp", "--via", "codex"],
+					command: "/bin/sh",
+					args: [runtime.launcher, "mcp", "--via", "codex"],
 					env: {
-						...basicProcessEnvironment(),
+						...runtime.environment,
 						YELLO_CONFIG_DIR: harness.alice.configDirectory,
 						YELLO_SERVER_URL: harness.serverOrigin,
 						YELLO_SENTRY_DSN: "",
@@ -148,10 +165,10 @@ liveTest(
 
 			await claude.connect(
 				new StdioClientTransport({
-					command: harness.executable,
-					args: ["hooks", "channel"],
+					command: "/bin/sh",
+					args: [runtime.launcher, "hooks", "channel"],
 					env: {
-						...basicProcessEnvironment(),
+						...runtime.environment,
 						...env(contexts[0] ?? ""),
 						HOME: harness.alice.configDirectory,
 						YELLO_CONFIG_DIR: harness.alice.configDirectory,
@@ -164,7 +181,7 @@ liveTest(
 			let generation: string | undefined;
 
 			for (const [index, id] of contexts.entries()) {
-				const hook = await harness.alice.run(["hooks", "session-start", "--via", "claude"], {
+				const hook = await runtime.run(["hooks", "session-start", "--via", "claude"], {
 					env: env(id),
 					input: JSON.stringify({
 						hook_event_name: "SessionStart",
@@ -184,7 +201,7 @@ liveTest(
 				expect(registration.generation).not.toBe(generation);
 				generation = registration.generation;
 
-				const resumed = await harness.alice.run(["hooks", "session-start", "--via", "claude"], {
+				const resumed = await runtime.run(["hooks", "session-start", "--via", "claude"], {
 					env: env(id),
 					input: JSON.stringify({
 						hook_event_name: "SessionStart",
@@ -265,8 +282,9 @@ liveTest(
 				expect(JSON.stringify(history.structuredContent)).toContain(`Reply from ${id}`);
 			}
 
-			const old = await harness.alice.spawn(["delivery", "status"], { env: env(contexts[0] ?? "") }).waitForExit();
+			const old = await runtime.spawn(["delivery", "status"], { env: env(contexts[0] ?? "") }).waitForExit();
 			expect(old.exitCode).not.toBe(0);
+			expect(runtime.downloads()).toBe(1);
 		} finally {
 			await codex.close().catch(() => {});
 			await claude.close().catch(() => {});
@@ -280,6 +298,7 @@ liveTest(
 
 			peer.close();
 			secondPeer.close();
+			await runtime.close();
 			await harness.stop();
 		}
 	},

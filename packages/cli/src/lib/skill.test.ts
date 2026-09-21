@@ -22,9 +22,9 @@ describe("agent skill", () => {
 		expect(markdown.startsWith("---\n")).toBe(true);
 		expect(markdown).toContain(`name: ${SKILL_NAME}`);
 		expect(markdown).toContain("description:");
-		// Routine collaboration is served by native tools.
-		expect(markdown).toContain("get_context");
-		expect(markdown).not.toContain("allowed-tools: Bash(yello:*)");
+		// Native tools remain an explicit trial while routine guidance uses the CLI.
+		expect(markdown).toContain("references/mcp.md");
+		expect(markdown).toContain("allowed-tools: Bash(yello:*)");
 		expect(markdown).not.toContain("--json");
 	});
 
@@ -59,7 +59,7 @@ describe("agent skill", () => {
 
 	test("people-connection examples target people rather than agent handles", () => {
 		const markdown = allSkillMarkdown();
-		const targets = [...markdown.matchAll(/propose_connection\(\{username: "([^"]+)"/g)].map((match) => match[1]);
+		const targets = [...markdown.matchAll(/yello connections request ([^\s`]+)/g)].map((match) => match[1]);
 		expect(targets.length).toBeGreaterThan(0);
 
 		for (const target of targets) {

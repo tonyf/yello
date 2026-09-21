@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import { DeliveryFailure } from "./errors";
 import type { NativeCallOptions, NativePresentation, PresentationResult } from "./offer";
@@ -242,7 +243,9 @@ export class DeliveryStream {
 
 		if (now >= this.nextDigestAt) {
 			this.nextDigestAt = now + BATCH_WINDOW_MS;
-			this.client?.socket.send(`YELLO digest batches=${this.context().pending}\ntool: get_context`);
+			this.client?.socket.send(
+				`YELLO digest batches=${this.context().pending}\nrun: ${cliCommand(["delivery", "status"])}`,
+			);
 		}
 
 		return false;

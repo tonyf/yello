@@ -1,8 +1,34 @@
 import { expect, test } from "bun:test";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
+import { toolNames } from "@/lib/mcp/contract";
 import { hookOutput, piStartupContext, startupFailure, type StartupResult } from "./output";
 
 const claudeOutput = (result: StartupResult) => hookOutput(result, "claude");
+
+test("hooks retain CLI workflows while the expanded MCP actions await a manual trial", () => {
+	const result: StartupResult = {
+		state: "ready",
+		handle: "alice/helper",
+		serverUrl: "https://yello.sh",
+		visibility: "private",
+		directory: "/tmp/project",
+		askSharing: true,
+		askDelivery: true,
+		delivery: { selection: { mode: "unconfigured" }, paused: false, revision: "p", assignmentRevision: "a" },
+		stream: { active: false },
+		peers: { asOf: new Date().toISOString(), status: "complete", peers: [] },
+	};
+
+	const contexts = [hookOutput(result, "codex"), hookOutput(result, "claude"), piStartupContext(result)];
+
+	for (const context of contexts) {
+		// Claude's existing channel already has read/ACK tools. This change must not
+		// turn startup, sharing, discovery, or recovery into expanded MCP instructions.
+		for (const name of toolNames.filter((name) => name !== "read_batch" && name !== "acknowledge_batch"))
+			expect(JSON.stringify(context)).not.toContain(name);
+	}
+});
 
 test.each(["ready", "pending"] as const)("Codex %s startup is passive even when setup is unconfigured", (state) => {
 	const output = hookOutput(
@@ -102,7 +128,7 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	const base = { state: "ready" as const, handle: "alice/helper", serverUrl: "https://yello.sh", delivery };
 	const missing = claudeOutput({ ...base, stream: { active: false } }).hookSpecificOutput.additionalContext;
 	expect(missing).toContain("Yello stream: not connected for this session.");
-	expect(missing).toContain("create_monitor_ticket");
+	expect(missing).toContain("delivery ticket --no-pretty");
 	expect(missing).toContain("call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols");
 	expect(missing).toContain('description "Yello messages for alice/helper"');
 	expect(missing).toContain("Do not arm again after 4003, 4004, or 4005");
@@ -129,14 +155,16 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	const asked = claudeOutput({ ...base, delivery: unconfigured, askDelivery: true, stream: { active: false } })
 		.hookSpecificOutput.additionalContext;
 
-	expect(asked).toContain("After the user chooses All chats or Specific peers and configure_delivery succeeds, call");
+	expect(asked).toContain(
+		"After the user chooses All chats or Specific peers and the delivery listen command succeeds, run",
+	);
 	expect(asked).toContain("call the Monitor tool");
 
 	// Codex connectors report no stream and never mention one.
 	expect(hookOutput(base, "codex").hookSpecificOutput.additionalContext).not.toContain("Yello stream");
 });
 
-test("sharing uses native tools without assuming a human session or changing launcher environment", () => {
+test("sharing uses agent authorization and commands leave environment ownership to the launcher", () => {
 	const output = claudeOutput({
 		state: "ready",
 		askSharing: true,
@@ -145,7 +173,7 @@ test("sharing uses native tools without assuming a human session or changing lau
 	});
 
 	const text = output.hookSpecificOutput.additionalContext;
-	expect(text).toContain("Yello get_context");
+	expect(text).toContain(cliCommand(["agent", "visibility", "--no-pretty"]));
 	expect(text).not.toContain("whoami");
 	expect(text).not.toContain("login");
 	expect(text).not.toContain("YELLO_SERVER_URL=");

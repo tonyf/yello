@@ -119,7 +119,7 @@ test("a missing stream yields the arming instruction and a live one stays silent
 	const missing = await fixture({ active: false });
 	const instruction = await promptCheck(missing.context, serverUrl);
 	expect(instruction).toContain("Yello stream: disconnected.");
-	expect(instruction).toContain("create_monitor_ticket");
+	expect(instruction).toContain("delivery ticket --no-pretty");
 	expect(instruction).toContain('description "Yello messages for alice/helper"');
 	expect(missing.requests).toEqual([`Bearer ${missing.registration.token}`]);
 

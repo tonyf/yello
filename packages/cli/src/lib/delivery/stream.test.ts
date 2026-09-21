@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { cliCommand } from "@/lib/current-cli";
 import type { NativePresentation } from "./offer";
 import { DeliveryStream, STREAM_PROTOCOL } from "./stream";
 
@@ -230,7 +231,7 @@ test("beyond six batch frames a minute the stream holds batches and sends one di
 		kind: "rejected",
 		failure: { code: "stream_busy", disposition: "retry" },
 	});
-	expect(await client.next()).toBe("YELLO digest batches=7\ntool: get_context");
+	expect(await client.next()).toBe(`YELLO digest batches=7\nrun: ${cliCommand(["delivery", "status"])}`);
 	clock.now += 5000;
 	expect(await stream.submit(batch({ batchId: "held" }))).toMatchObject({ kind: "rejected" });
 	// Notices share the budget so a burst of chats needing review cannot flood the host either.

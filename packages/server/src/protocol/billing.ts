@@ -4,6 +4,7 @@ export const BILLING_FEATURE_IDS = {
 	organization: "organization",
 	seats: "seats",
 	outboundRules: "outbound_rules",
+	unlimitedChatHistory: "unlimited_chat_history",
 } as const;
 
 export const BILLING_PLAN_IDS = {

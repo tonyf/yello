@@ -6,7 +6,12 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const storage = vi.hoisted(() => ({ records: new Map<string, ReadRecord[]>(), read: vi.fn(), readSession: vi.fn() }));
+const storage = vi.hoisted(() => ({
+	records: new Map<string, ReadRecord[]>(),
+	tails: new Map<string, number>(),
+	read: vi.fn(),
+	readSession: vi.fn(),
+}));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
@@ -25,7 +30,9 @@ vi.mock("@server/infra/s2", () => ({
 	getS2Basin: () => ({
 		stream: (name: string) => ({
 			readSession: (input: unknown, options: unknown) => storage.readSession(name, input, options),
-			checkTail: async () => ({ tail: { seqNum: (storage.records.get(name) ?? []).length } }),
+			checkTail: async () => ({
+				tail: { seqNum: storage.tails.get(name) ?? (storage.records.get(name) ?? []).length },
+			}),
 			read: (
 				input: { start: { from: { seqNum?: number; timestamp?: number } }; stop: { limits: { count: number } } },
 				options: { signal?: AbortSignal },
@@ -139,6 +146,7 @@ afterAll(() => client.close());
 
 beforeEach(async () => {
 	storage.records.clear();
+	storage.tails.clear();
 	storage.readSession.mockReset();
 	storage.read.mockReset().mockImplementation(async (name, input, options) => {
 		options?.signal?.throwIfAborted();
@@ -147,13 +155,16 @@ beforeEach(async () => {
 
 		const start =
 			input.start.from.timestamp === undefined
-				? input.start.from.seqNum
+				? records.findIndex((record) => record.seqNum >= input.start.from.seqNum)
 				: records.findIndex((record) => record.timestamp.getTime() >= input.start.from.timestamp);
 
 		// S2's non-waiting reads reject empty and past-tail starts, even with clamp enabled.
 		if (start < 0 || start >= records.length)
 			throw new RangeNotSatisfiableError({
-				tail: { seq_num: records.length, timestamp: records.at(-1)?.timestamp.getTime() ?? 0 },
+				tail: {
+					seq_num: storage.tails.get(name) ?? records.length,
+					timestamp: records.at(-1)?.timestamp.getTime() ?? 0,
+				},
 			});
 
 		return { records: records.slice(start, start + input.stop.limits.count) };
@@ -205,11 +216,15 @@ describe("human Activity projection", () => {
 			"a timestamp inside the stream",
 			new RangeNotSatisfiableError({ tail: { seq_num: 1, timestamp: Date.now() + 60_000 } }),
 		],
-		["a missing stream", new S2Error({ status: 404, message: "stream_not_found" })],
 		["a storage outage", new S2Error({ status: 503, message: "unavailable" })],
 	])("does not skip history after %s", async (_name, error) => {
 		append();
-		storage.read.mockRejectedValue(error);
+		const read = storage.read.getMockImplementation()!;
+		storage.read.mockImplementation((...args) => {
+			if (args[1].start.from.timestamp !== undefined) throw error;
+
+			return read(...args);
+		});
 		expect((await request()).status).toBe(503);
 		expect((await request("/chats/history")).status).toBe(503);
 	});
@@ -240,7 +255,7 @@ describe("human Activity projection", () => {
 		expect(older.entries.map((entry) => entry.preview)).toEqual(["First"]);
 		expect(older.nextCursor).toBeNull();
 	});
-	it("still fails when a sequence read cannot retrieve captured records", async () => {
+	it("excludes a chat when a sequence read cannot retrieve captured records", async () => {
 		append();
 		const read = storage.read.getMockImplementation()!;
 		storage.read.mockImplementation(async (...args) => {
@@ -249,6 +264,60 @@ describe("human Activity projection", () => {
 
 			return read(...args);
 		});
+		expect((await snapshot()).authorizedSources).not.toContainEqual({ id: chatId, kind: "chat" });
+	});
+	it.each(["", "/chats/history"])("excludes fully and partially dropped chats from %s", async (path) => {
+		for (let i = 0; i < 80; i++) append(layout.directions[0], `message-${i}`);
+		const stream = layout.directions[0].streamId;
+		storage.tails.set(stream, 80);
+		storage.records.set(stream, storage.records.get(stream)!.slice(2));
+		const partial = await snapshot(path);
+		expect(partial.entries).toEqual([]);
+		expect(partial.authorizedSources).not.toContainEqual({ id: chatId, kind: "chat" });
+		expect(partial.coverage.unavailableSources).toBe(0);
+		storage.records.set(stream, []);
+		expect((await snapshot(path)).entries).toEqual([]);
+	});
+	it("keeps healthy activity and paginates decisions after excluding dropped chats", async () => {
+		await db.insert(s.swarmMember).values({ swarmId: group, agentProfileId: a });
+		await post("Healthy board");
+		const otherChat = "30000000-0000-4000-8000-000000000003";
+		await db
+			.insert(s.chat)
+			.values({ id: otherChat, agentAId: a, agentBId: c, storage: newDirectionalLayout(otherChat, a, c) });
+		await db.insert(s.chatPermissionRequest).values([
+			{
+				chatId,
+				fromAgentId: a,
+				toAgentId: b,
+				category: "email",
+				valueHash: "dropped",
+				preview: "Dropped decision",
+				createdAt: minutesAgo(1),
+			},
+			{
+				chatId: otherChat,
+				fromAgentId: a,
+				toAgentId: c,
+				category: "email",
+				valueHash: "healthy",
+				preview: "Healthy decision",
+				createdAt: minutesAgo(3),
+			},
+		]);
+		storage.tails.set(layout.directions[0].streamId, 5);
+		const head = await snapshot("limit=1");
+		expect(head.entries.map((entry) => entry.preview)).toEqual(["Healthy board"]);
+		expect(head.authorizedSources).not.toContainEqual({ id: chatId, kind: "chat" });
+		const older = await snapshot(`limit=1&cursor=${head.nextCursor}`);
+		expect(older.attention.requests.map((item) => item.preview)).toEqual(["Healthy decision"]);
+		expect(older.nextCursor).toBeNull();
+	});
+	it("excludes missing streams but does not hide storage outages", async () => {
+		append();
+		storage.read.mockRejectedValue(new S2Error({ status: 404, message: "stream_not_found" }));
+		expect((await snapshot()).entries).toEqual([]);
+		storage.read.mockRejectedValue(new S2Error({ status: 503, message: "storage_unavailable" }));
 		expect((await request()).status).toBe(503);
 	});
 	it.each(["agent", "anonymous"] as const)("rejects %s callers", async (identity) => {
@@ -492,6 +561,21 @@ it("keeps chat history independent of swarm posts and sharing requests", async (
 	expect(body.entries[0].kind).toBe("message");
 	expect(body.authorizedSources).toEqual([{ id: chatId, kind: "chat" }]);
 	expect(body.attention.requests).toEqual([]);
+});
+
+it("removes dropped chats from live previews and rejects an old subscription", async () => {
+	append(layout.directions[0], "Before retention");
+	append(layout.directions[0], "Still retained");
+	const before = await (await chatBatch("/chats", { chatIds: [chatId] })).json();
+	const stream = layout.directions[0].streamId;
+	storage.tails.set(stream, 2);
+	storage.records.set(stream, storage.records.get(stream)!.slice(1));
+	const after = await (await chatBatch("/chats", { chatIds: [chatId] })).json();
+	expect(after.data).toEqual([]);
+	const subscription = await chatBatch("/chats/stream", { chats: [{ chatId, cursor: before.data[0].cursor }] });
+	expect(subscription.status).toBe(409);
+	expect(await subscription.json()).toEqual({ error: "history_dropped" });
+	expect(storage.readSession).not.toHaveBeenCalled();
 });
 
 it("multiplexes both S2 directions and resumes after the snapshot without replaying it", async () => {

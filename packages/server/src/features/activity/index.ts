@@ -5,7 +5,7 @@ import { boardAccess } from "@server/features/swarms/board";
 import { withDeadline } from "@server/infra/abort";
 import { logger, serializeError } from "@server/infra/logger";
 import type { ActivityEntry, ActivityResponse } from "@server/schemas/activity";
-import { and, arrayContains, desc, eq, lte, inArray, sql, type SQL } from "drizzle-orm";
+import { and, arrayContains, desc, eq, lte, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import pMap from "p-map";
 import { readChatActivity, type ActivitySourceResult } from "./chat-history";
@@ -16,6 +16,7 @@ import {
 	entryPosition,
 	type ActivityPosition,
 } from "./cursor";
+import { DroppedChatHistoryError } from "./retained-history";
 
 function pageBoundary(at: SQL, key: SQL, to: string, before?: ActivityPosition) {
 	return before ? sql`(${at}, ${key}) < (${before.at}::timestamp, ${before.key})` : lte(at, new Date(to));
@@ -88,7 +89,13 @@ async function readBoardActivity(
 }
 
 /** Only the sender's owner can review a request; retain resolved outcomes in the feed. */
-async function sharingRequests(userId: string, to: string, before: ActivityPosition | undefined, limit: number) {
+async function sharingRequests(
+	userId: string,
+	to: string,
+	before: ActivityPosition | undefined,
+	limit: number,
+	dropped: Set<string>,
+) {
 	const observedAt = new Date(to);
 	const expiredAt = sql`case when ${s.chatPermissionRequest.expiresAt} <= ${to}::timestamp then ${s.chatPermissionRequest.expiresAt} end`;
 	const at = sql`date_trunc('milliseconds', coalesce(${s.chatPermissionRequest.approvedAt}, ${s.chatPermissionRequest.deniedAt}, ${expiredAt}, ${s.chatPermissionRequest.createdAt}))`;
@@ -111,7 +118,13 @@ async function sharingRequests(userId: string, to: string, before: ActivityPosit
 		})
 		.from(s.chatPermissionRequest)
 		.innerJoin(s.agentProfile, eq(s.agentProfile.id, s.chatPermissionRequest.fromAgentId))
-		.where(and(eq(s.agentProfile.userId, userId), pageBoundary(at, key, to, before)))
+		.where(
+			and(
+				eq(s.agentProfile.userId, userId),
+				pageBoundary(at, key, to, before),
+				dropped.size ? notInArray(s.chatPermissionRequest.chatId, [...dropped]) : undefined,
+			),
+		)
 		.orderBy(desc(at), desc(s.chatPermissionRequest.id))
 		.limit(limit);
 
@@ -265,7 +278,7 @@ export async function viewerActivity(
 		})),
 	];
 
-	const { results, revoked } = await readSources(sources, signal);
+	const { results, revoked, dropped } = await readSources(sources, signal);
 
 	// Chat ownership may change while stream I/O is running. Match the existing viewer cursor boundary.
 	const authorized = await authorizedViewerChats(
@@ -274,7 +287,7 @@ export async function viewerActivity(
 	);
 
 	await recheckBoards(userId, sources, results, revoked, signal);
-	const allowed = new Set(authorized.map((chat) => chat.id));
+	const allowed = new Set(authorized.filter((chat) => !dropped.has(chat.id)).map((chat) => chat.id));
 	const { entries, unavailableSources } = collectActivity(sources, results, revoked, allowed);
 
 	// Advancing past an unread source would permanently skip its older records.
@@ -283,7 +296,7 @@ export async function viewerActivity(
 
 	const attention = onlyChats
 		? { requests: [], hasMore: false }
-		: await sharingRequests(userId, to, before, readLimit);
+		: await sharingRequests(userId, to, before, readLimit, dropped);
 
 	const { visibleEntries, requests, nextCursor, oldestAt } = activityPage(
 		userId,
@@ -364,6 +377,7 @@ type ActivitySource = {
 async function readSources(sources: ActivitySource[], signal: AbortSignal, budget = 20_000) {
 	const results = new Map<string, ActivitySourceResult>();
 	const revoked = new Set<string>();
+	const dropped = new Set<string>();
 
 	try {
 		await withDeadline(budget, signal, (deadline) =>
@@ -375,7 +389,8 @@ async function readSources(sources: ActivitySource[], signal: AbortSignal, budge
 
 						if (!deadline.aborted) results.set(source.id, result);
 					} catch (error) {
-						if (error instanceof HTTPException && error.status === 404) revoked.add(source.id);
+						if (source.kind === "chat" && error instanceof DroppedChatHistoryError) dropped.add(source.id);
+						else if (error instanceof HTTPException && error.status === 404) revoked.add(source.id);
 						else if (!deadline.aborted)
 							logger.warn("activity source unavailable", { sourceId: source.id, ...serializeError(error) });
 					}
@@ -389,7 +404,7 @@ async function readSources(sources: ActivitySource[], signal: AbortSignal, budge
 		if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
 	}
 
-	return { results, revoked };
+	return { results, revoked, dropped };
 }
 
 function collectActivity(

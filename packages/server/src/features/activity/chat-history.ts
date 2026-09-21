@@ -1,14 +1,10 @@
 import { RangeNotSatisfiableError } from "@s2-dev/streamstore";
 import { getS2Basin } from "@server/infra/s2";
-import {
-	DirectionalLayout,
-	encodeConversationCursor,
-	positionNumber,
-	type PositionedRecord,
-} from "@server/protocol/directional";
+import { DirectionalLayout, positionNumber, type PositionedRecord } from "@server/protocol/directional";
 import type { ActivityEntry } from "@server/schemas/activity";
 import { DirectionalStore } from "../chat/directional-store";
 import type { ActivityPosition } from "./cursor";
+import { retainedChatCursor, retainedChatHistory } from "./retained-history";
 
 type Agent = { id: string; name: string; image: string | null };
 
@@ -26,7 +22,7 @@ export async function readChatActivity(
 	signal: AbortSignal,
 ): Promise<ActivitySourceResult> {
 	const store = new DirectionalStore(getS2Basin(), chat.id, DirectionalLayout.parse(chat.storage));
-	const cursor = await store.cursor(null, undefined, signal);
+	const cursor = await retainedChatCursor(store, signal);
 	await Promise.all(
 		cursor.directions.map(async (direction) => {
 			const prefix = `message:${direction.streamId}:${direction.generation}:`;
@@ -67,7 +63,7 @@ export async function readChatActivity(
 			);
 		}),
 	);
-	const history = await store.historyBefore(limit, null, encodeConversationCursor(cursor), signal);
+	const history = await retainedChatHistory(store, limit, cursor, signal);
 
 	return {
 		entries: history.data.flatMap((entry) => {

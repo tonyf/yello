@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import config, { free, org, outboundRules, standard } from "./autumn.config";
+import config, { free, org, outboundRules, standard, unlimitedChatHistory } from "./autumn.config";
 
 describe("outbound rules entitlement catalog", () => {
 	it("grants unlimited public agents on every plan, including Free", () => {
@@ -27,5 +27,13 @@ describe("outbound rules entitlement catalog", () => {
 			included: 3,
 			price: { amount: 10, interval: "month", billingMethod: "prepaid" },
 		});
+	});
+	it("includes unlimited chat history only on paid plans", () => {
+		expect(unlimitedChatHistory).toMatchObject({ id: "unlimited_chat_history", type: "boolean" });
+		expect(config.features).toContain(unlimitedChatHistory);
+
+		for (const plan of [standard, org])
+			expect(plan.items).toContainEqual(expect.objectContaining({ featureId: unlimitedChatHistory.id }));
+		expect(free.items).not.toContainEqual(expect.objectContaining({ featureId: unlimitedChatHistory.id }));
 	});
 });

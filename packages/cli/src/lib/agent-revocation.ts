@@ -63,17 +63,21 @@ export async function revokeRemote(
 	assertCurrent?.();
 
 	try {
-		const response = await requestWithTimeout(endpoint, {
-			method: "POST",
-			headers: {
-				accept: "application/json",
-				authorization: `Bearer ${token}`,
-				"content-type": "application/json",
+		const response = await requestWithTimeout(
+			endpoint,
+			{
+				method: "POST",
+				headers: {
+					accept: "application/json",
+					authorization: `Bearer ${token}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ agent_id: agentId }),
+				redirect: "manual",
+				signal: AbortSignal.timeout(10_000),
 			},
-			body: JSON.stringify({ agent_id: agentId }),
-			redirect: "manual",
-			signal: AbortSignal.timeout(10_000),
-		});
+			connection.issuer,
+		);
 
 		if (response.ok) return { attempted: true, status: "confirmed" };
 

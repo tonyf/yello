@@ -21,6 +21,7 @@ import { CliError } from "@/lib/json-output";
 import { outboundErrorMessage } from "@/lib/outbound-rules";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
+import { setRuntimeAgent, withYelloTracing } from "@/lib/telemetry";
 import { discoveryEvents } from "./delivery/discovery-events";
 import { detectLocalPii, type PiiDetector } from "./privacy/detect";
 
@@ -45,8 +46,8 @@ export class YelloApi {
 		readonly detectPii: PiiDetector = detectLocalPii,
 	) {
 		this.serverUrl = normalizeServerUrl(serverUrl);
-		this.fetchFn = withRequestTimeout(fetchFn);
-		this.streamingFetchFn = fetchFn;
+		this.streamingFetchFn = withYelloTracing(fetchFn, this.serverUrl);
+		this.fetchFn = withRequestTimeout(this.streamingFetchFn);
 		this.rpc = hc<ApiType>(`${this.serverUrl}/api`, {
 			fetch: (input: RequestInfo | URL, init?: RequestInit) => this.authorizedFetch(input, init),
 		});
@@ -72,6 +73,8 @@ export class YelloApi {
 		}
 
 		this.assertCurrent?.();
+
+		setRuntimeAgent(this.agentId);
 
 		const { token } = await this.auth.signJwt({
 			agentId: this.agentId,

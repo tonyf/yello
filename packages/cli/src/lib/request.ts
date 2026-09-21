@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { CliError } from "@/lib/json-output";
+import { withYelloTracing } from "@/lib/telemetry";
 
 /** Carries an operation deadline through SDK callbacks without changing global fetch. */
 export const requestScope = new AsyncLocalStorage<AbortSignal>();
@@ -43,6 +44,12 @@ export function withRequestTimeout(
 	return Object.assign(fetchWithTimeout, { preconnect: fetchFn.preconnect });
 }
 
-export function requestWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-	return withRequestTimeout(globalThis.fetch)(input, init);
+export function requestWithTimeout(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+	serverUrl?: string,
+): Promise<Response> {
+	const fetchFn = serverUrl ? withYelloTracing(globalThis.fetch, serverUrl) : globalThis.fetch;
+
+	return withRequestTimeout(fetchFn)(input, init);
 }

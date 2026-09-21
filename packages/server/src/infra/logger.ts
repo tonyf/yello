@@ -1,4 +1,6 @@
+import * as Sentry from "@sentry/bun";
 import { z } from "zod";
+import { logCorrelation } from "./telemetry";
 
 /**
  * Minimal structured logger: JSON lines in production (for log aggregation),
@@ -25,8 +27,11 @@ function emit(
 ) {
 	if (LEVEL_ORDER[level] < minLevel()) return;
 
+	Sentry.logger[level](message, fields);
+	const correlatedFields = { ...fields, ...logCorrelation() };
+
 	if (process.env.NODE_ENV === "production") {
-		const line = JSON.stringify({ level, message, time: new Date().toISOString(), ...fields });
+		const line = JSON.stringify({ level, message, time: new Date().toISOString(), ...correlatedFields });
 
 		// One JSON object per line on the matching stream.
 		if (level === "error") console.error(line);
@@ -36,7 +41,7 @@ function emit(
 		return;
 	}
 
-	const suffix = fields && Object.keys(fields).length > 0 ? ` ${JSON.stringify(fields)}` : "";
+	const suffix = Object.keys(correlatedFields).length > 0 ? ` ${JSON.stringify(correlatedFields)}` : "";
 
 	if (level === "error") console.error(`[${level}] ${message}${suffix}`);
 	else if (level === "warn") console.warn(`[${level}] ${message}${suffix}`);

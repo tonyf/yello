@@ -1,6 +1,6 @@
 # Yello Server
 
-## Account-linked product analytics
+## Analytics configuration
 
 Set these runtime variables on the server service (not the web build):
 
@@ -12,13 +12,15 @@ Set these runtime variables on the server service (not the web build):
 | `POSTHOG_API_HOST` | Management API origin, `https://us.posthog.com` for Yello |
 | `POSTHOG_PERSONAL_API_KEY` | Server-only personal API key restricted to the project with `person:write` |
 
-Account-linked collection stays disabled unless all five are configured. People can save
-either preference while collection is unavailable; consent alone does not enable
-collection. Refusal and withdrawal remain available. Do not expose the personal key through a Vite
+Both browser analytics and server product events stay disabled unless all five
+variables are configured. Browser consent alone does not enable collection.
+People can save either browser preference while collection is unavailable. Do not expose the personal key through a Vite
 variable, browser response, log, or checked-in configuration. The old
 `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` build variables are unused.
 
-Run the normal Drizzle migration before deploying. New and existing accounts
+## Optional browser analytics
+
+Run the normal Drizzle migrations before deploying. New and existing accounts
 start with no consent. The preference and minimal choice history record the
 wording, version, time and person making each choice. Only authenticated humans
 can change their own preference; organization administrators cannot consent for
@@ -32,8 +34,9 @@ Each new opt-in gets a fresh opaque analytics identity linked to the account in
 Yello; a delayed deletion cannot erase a subsequent grant's events.
 
 Database triggers queue retired identities on withdrawal and account deletion.
-Refusal and account deletion also queue the account ID used by the former browser
-integration. The server worker submits PostHog person, event, and recording
+Browser refusal queues only the retired browser grant ID. Account deletion also
+queues the stable human and current/retired agent IDs. The server worker submits
+PostHog person, event, and recording
 deletion, retaining failed jobs with bounded exponential retry. A validated 202
 means PostHog accepted asynchronous deletion; it is not proof of completed erasure.
 Monitor `Analytics deletion will retry` warnings and the `analytics_deletion`
@@ -43,7 +46,9 @@ proof that ingestion has settled or deletion completed. Investigate those record
 using PostHog's deletion status/support before clearing them; set status back to
 `pending` and next_attempt_at to now() to retry after resolving the cause.
 Preference and choice records cascade on account deletion; pending provider
-deletion jobs survive until accepted.
+deletion jobs survive. Accepted requests remain marked `accepted` until provider
+completion and late ingestion have been reconciled; do not treat them as
+verified erasure or remove them merely because submission succeeded.
 
 Before production activation, verify a synthetic account's opt-in, refusal,
 withdrawal, account deletion and cross-device behavior, and check PostHog's
@@ -54,20 +59,39 @@ Sources: [capture API](https://posthog.com/docs/api/capture),
 
 ## Server usage events
 
-`POSTHOG_API_KEY` and `POSTHOG_HOST` also enable unlinked server usage events.
-This separate stream records individual action and outcome events through
-`posthog-node`; PostHog performs all counting and aggregation. It does not use
-saved analytics preferences or the personal API key. Missing either capture
-variable disables the stream.
+All five variables above are required: `POSTHOG_API_KEY`, `POSTHOG_HOST`,
+`POSTHOG_PROJECT_ID`, `POSTHOG_API_HOST`, and `POSTHOG_PERSONAL_API_KEY`.
+Server events remain independent of the browser analytics preference. They go
+directly through `posthog-node`; PostHog performs counting and aggregation.
 
-Each event gets a fresh random identity. A strict schema accepts only event
-names and closed category values; it excludes user/resource IDs, request
-context, content, and free-text errors. GeoIP and person-profile processing are
-disabled. Capture uses the SDK's bounded background queue, retry transport, and
-a two-second shutdown budget. Delivery is best effort, not an audit ledger.
+Agent actions use the authenticated agent profile ID as `distinctId`; human
+actions use the user ID. Repeated actions retain that identity. Events include
+`user_id`, optional `agent_id`, `actor_type`, a timestamp, and strict action/outcome
+categories. Person processing is enabled for provider deletion; person properties
+are limited to `owner_user_id` and `actor_type`. GeoIP and exception autocapture
+are disabled. No names, emails, user IP addresses, request URLs, messages,
+prompts, rules, or free-text errors are captured.
+
+Apply the `20260921031935_analytics_agent_identity` migration before activation.
+Its registry preserves agent ownership through routine profile retirement.
+Account closure then queues all current and retired agent IDs, as well as the
+human ID, for deletion. The registry stores no events or counters.
+
+Before enabling collection in an existing PostHog project, inspect and resolve
+legacy raw-user browser data and deletion jobs while stable server capture is
+off. Preserve pending and accepted jobs. Verify required legacy deletions and
+reset deleted IDs only for accounts that still exist before reusing those IDs.
+Never reset a closed account or retired browser grant. If no legacy data or
+deletion history exists, record that evidence and skip cleanup. Finish applicable
+provider agreements and verify synthetic ingestion and account erasure before
+production activation. SDK batches from another replica may arrive after a
+delete request; retained deletion records support that reconciliation.
+
+Capture uses the SDK's bounded background queue, retry transport, and two-second
+shutdown budget. Delivery is best effort, not an audit ledger. There are no
+Yello counters, rollups, custom capture queues, or analytics event records.
 
 See the [event contract](../../docs/design/aggregate-usage-analytics.md) for
-commit boundaries, exclusions, and dashboard formulas. Filter PostHog events by
-`source = server_usage`; use total event counts, not unique-user metrics.
-Verify synthetic events in PostHog after provider setup is complete. No schema
-migration is needed for this stream.
+commit boundaries, exclusions, and dashboard formulas. Filter by
+`source = server_usage` and `actor_type` for human/agent metrics. Count distinct
+`user_id` for account-wide metrics across both actor types.

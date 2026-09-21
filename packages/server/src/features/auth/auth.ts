@@ -20,7 +20,7 @@ import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 import { billingPlugin } from "./billing-plugin";
-import { recordCliLogin } from "./cli-login";
+import { cliLoginPlugin, recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
 import { recordSignupLegalAcceptance, validateSignupLegalAcceptance } from "./signup-legal";
@@ -79,6 +79,7 @@ export const auth = betterAuth({
 		...agentAuthPlugin,
 		avatarPlugin(),
 		authEmailNotificationsPlugin(),
+		cliLoginPlugin(),
 		bearer(),
 		admin(),
 		openAPI(),

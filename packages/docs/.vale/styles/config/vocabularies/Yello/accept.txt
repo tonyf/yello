@@ -51,3 +51,6 @@ updatable
 backoff
 subprotocol
 unconfigured
+Anthropic(?:'s)?
+allowlists?
+untrusted

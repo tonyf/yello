@@ -60,7 +60,8 @@ export async function setAnalyticsPreference(
 			version: input.version,
 			revision,
 			updatedAt,
-			distinctId: input.choice === "granted" ? crypto.randomUUID() : null,
+			// Retire any legacy browser identity; new events use the account ID.
+			distinctId: null,
 		};
 
 		await tx
@@ -91,8 +92,7 @@ export async function captureConsentedEvent(userId: string, revision: string, ev
 		if (
 			preference?.choice !== "granted" ||
 			preference.version !== ANALYTICS_CONSENT_VERSION ||
-			preference.revision !== revision ||
-			!preference.distinctId
+			preference.revision !== revision
 		)
 			return false;
 
@@ -105,6 +105,6 @@ export async function captureConsentedEvent(userId: string, revision: string, ev
 
 		if (!person) return false;
 
-		return captureProductEvent(preference.distinctId, event, person);
+		return captureProductEvent(event, person);
 	});
 }

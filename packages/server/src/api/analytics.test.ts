@@ -139,18 +139,17 @@ it("records the exact wording, version and time independently of contract assent
 	expect((await app(peer).request(`/analytics/preference?userId=${peer}`)).status).toBe(200);
 });
 
-it("forwards only the approved event fields using a server-owned grant identity", async () => {
+it("forwards only approved fields using the authenticated user identity", async () => {
 	const granted = await (await choose("granted")).json();
 	expect(await (await capture(granted.revision)).json()).toEqual({ captured: true });
 	const [url, options] = transport.mock.calls[0];
 	expect(String(url)).toBe("https://us.i.posthog.com/batch/");
 	const body = JSON.parse(String(options?.body));
-	const [preference] = await db.select().from(s.analyticsPreference);
 	expect(body).toEqual({
 		api_key: "phc_test",
 		batch: [
 			{
-				distinct_id: preference.distinctId,
+				distinct_id: owner,
 				event: "$identify",
 				timestamp: expect.any(String),
 				properties: {
@@ -165,14 +164,14 @@ it("forwards only the approved event fields using a server-owned grant identity"
 				},
 			},
 			{
-				distinct_id: preference.distinctId,
+				distinct_id: owner,
 				event: "$pageview",
 				timestamp: expect.any(String),
-				properties: { page: "chats", $geoip_disable: true },
+				properties: { page: "chats", user_id: owner, actor_type: "human", $geoip_disable: true },
 			},
 		],
 	});
-	expect(body.batch[0].distinct_id).not.toBe(owner);
+	expect(body.batch[0].distinct_id).toBe(owner);
 });
 
 it.each([
@@ -185,16 +184,13 @@ it.each([
 	expect(transport).not.toHaveBeenCalled();
 });
 
-it("withdraws for all devices, keeps an audit record, and queues only the retired browser grant", async () => {
+it("withdraws for all devices without deleting the shared user history", async () => {
 	const granted = await (await choose("granted")).json();
-	const [before] = await db.select().from(s.analyticsPreference);
 	const denied = await (await choose("denied", granted.revision)).json();
 	expect(denied.choice).toBe("denied");
 	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
 	expect(transport).not.toHaveBeenCalled();
-	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId).sort()).toEqual(
-		[before.distinctId].sort(),
-	);
+	expect(await db.select().from(s.analyticsDeletion)).toEqual([]);
 	expect(await db.select().from(s.analyticsConsentRecord)).toHaveLength(2);
 });
 
@@ -205,16 +201,15 @@ it("rejects stale choices so an older open device cannot undo a withdrawal", asy
 	expect((await (await app().request(`/analytics/preference?userId=${owner}`)).json()).choice).toBe("denied");
 });
 
-it("rotates the grant identity on a later opt-in without cancelling pending deletion", async () => {
+it("rotates the consent revision on later opt-in while retaining the user identity", async () => {
 	const granted = await (await choose("granted")).json();
-	const [before] = await db.select().from(s.analyticsPreference);
 	const denied = await (await choose("denied", granted.revision)).json();
 	const regranted = await (await choose("granted", denied.revision)).json();
-	const [after] = await db.select().from(s.analyticsPreference);
-	expect(after.distinctId).not.toBe(before.distinctId);
+	expect(regranted.revision).not.toBe(granted.revision);
 	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
 	expect(await (await capture(regranted.revision)).json()).toEqual({ captured: true });
-	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId)).toContain(before.distinctId);
+	expect(await db.select().from(s.analyticsDeletion)).toEqual([]);
+	expect(JSON.parse(String(transport.mock.calls[0][1]?.body)).batch[1].distinct_id).toBe(owner);
 });
 
 it("saves either choice while collection remains off until provider deletion is configured", async () => {
@@ -231,6 +226,8 @@ it("saves either choice while collection remains off until provider deletion is 
 
 it("survives account deletion and retries provider failures without discarding the job", async () => {
 	await choose("granted");
+	// Existing deployments may still have a legacy grant identity to erase.
+	await db.update(s.analyticsPreference).set({ distinctId: crypto.randomUUID() });
 	const [preference] = await db.select().from(s.analyticsPreference);
 	await db.delete(s.user).where(eq(s.user.id, owner));
 	expect(await db.select().from(s.analyticsPreference)).toHaveLength(0);
@@ -464,4 +461,34 @@ it("refreshes browser person properties from the database, not a stale session",
 		owner_user_id: owner,
 		actor_type: "human",
 	});
+});
+
+it("captures existing grants under the user ID and retires only their legacy identity on withdrawal", async () => {
+	const granted = await (await choose("granted")).json();
+	const legacyId = crypto.randomUUID();
+	await db.update(s.analyticsPreference).set({ distinctId: legacyId });
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: true });
+	expect(JSON.parse(String(transport.mock.calls[0][1]?.body)).batch[1].distinct_id).toBe(owner);
+	await choose("denied", granted.revision);
+	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId)).toEqual([legacyId]);
+});
+
+it("queues the shared user identity on account deletion after browser withdrawal", async () => {
+	const granted = await (await choose("granted")).json();
+	await choose("denied", granted.revision);
+	expect(await db.select().from(s.analyticsDeletion)).toEqual([]);
+	await db.delete(s.user).where(eq(s.user.id, owner));
+	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId)).toEqual([owner]);
+});
+
+it("requires fresh browser consent for shared-identity retention", async () => {
+	const granted = await (await choose("granted")).json();
+	await db.update(s.analyticsPreference).set({ version: "2026-09-21.1", distinctId: crypto.randomUUID() });
+	expect(await (await app().request(`/analytics/preference?userId=${owner}`)).json()).toMatchObject({
+		choice: "unknown",
+	});
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
+	expect(transport).not.toHaveBeenCalled();
+	const renewed = await (await choose("granted", granted.revision)).json();
+	expect(await (await capture(renewed.revision)).json()).toEqual({ captured: true });
 });

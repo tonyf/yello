@@ -30,14 +30,17 @@ The capture API checks the current grant and strict event schema for every send.
 It holds a row lock until PostHog acknowledges ingestion, so withdrawal cannot
 commit and then be followed by forwarding under the retired grant. Requests have
 a five-second provider timeout. Failed events are dropped rather than queued.
-Each new opt-in gets a fresh opaque analytics identity linked to the account in
-Yello. Consented page views identify that profile with current account email, name,
-and username in the same request as the page view, while holding the consent lock.
-Browser grant IDs are never aliased to human or agent IDs; a delayed deletion cannot erase a subsequent grant's events.
+Browser page views and server events use the same account user ID. Consented
+page views identify that profile with current account email, name, and username
+in the same request as the page view, while holding the consent lock. Consent
+revisions still rotate to reject stale requests; they are not PostHog identities.
 
-Database triggers queue retired identities on withdrawal and account deletion.
-Browser refusal queues only the retired browser grant ID. Account deletion also
-queues the stable human and current/retired agent IDs. The server worker submits
+Browser refusal stops future page collection without deleting shared account
+history. Account deletion queues the user ID and legacy browser and agent IDs.
+Existing legacy browser IDs remain available for deletion and are queued when
+the preference changes or the account is deleted. No new browser grant identities
+are created, and legacy profiles are not aliased into the shared user profile.
+The server worker submits
 PostHog person, event, and recording
 deletion, retaining failed jobs with bounded exponential retry. A validated 202
 means PostHog accepted asynchronous deletion; it is not proof of completed erasure.
@@ -66,11 +69,12 @@ All five variables above are required: `POSTHOG_API_KEY`, `POSTHOG_HOST`,
 Server events remain independent of the browser analytics preference. They go
 directly through `posthog-node`; PostHog performs counting and aggregation.
 
-Agent actions use the authenticated agent profile ID as `distinctId`; human
-actions use the user ID. Repeated actions retain that identity. Events include
+Both human and agent actions use the authenticated user ID as `distinctId`.
+The authenticated agent profile ID is recorded only in the event’s `agent_id`. Events include
 `user_id`, optional `agent_id`, `actor_type`, a timestamp, and strict action/outcome
 categories. Person processing is enabled for provider deletion; person properties
-include `owner_user_id` and `actor_type`. Human profiles also receive `email`,
+include `owner_user_id`. Actor type is an event property; agent actions must not
+change the user profile’s type. User profiles also receive `email`,
 `name`, and `username` through identify on signup, login, and account updates. GeoIP and exception autocapture
 are disabled. No user IP addresses, request URLs, messages,
 prompts, rules, or free-text errors are captured.

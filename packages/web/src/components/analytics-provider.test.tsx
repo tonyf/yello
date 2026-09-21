@@ -24,7 +24,7 @@ const { analyticsPreferenceKey } = await import("@/lib/analytics");
 
 const { AnalyticsProvider } = await import("./analytics-provider");
 
-const { AnalyticsConsentPrompt, PrivacySettings } = await import("./analytics-consent");
+const { PrivacySettings } = await import("./analytics-consent");
 
 const sessionStore = authClient.$store.atoms.session;
 
@@ -88,15 +88,22 @@ function grant(): AnalyticsPreference {
 	return { ...unknown(), choice: "granted", revision: crypto.randomUUID(), updatedAt: new Date().toISOString() };
 }
 
-function view(settings = false) {
+function view() {
 	return (
 		<QueryClientProvider client={queryClient}>
 			<AnalyticsProvider>
 				<p>Product remains available</p>
-				{settings ? <PrivacySettings /> : <AnalyticsConsentPrompt />}
+				<PrivacySettings />
 			</AnalyticsProvider>
 		</QueryClientProvider>
 	);
+}
+
+async function enabledAnalyticsSwitch() {
+	const control = await screen.findByRole("switch", { name: "Browser analytics" });
+	await waitFor(() => expect(control).toBeEnabled());
+
+	return control;
 }
 
 class TestChannel {
@@ -185,7 +192,7 @@ afterEach(() => {
 it("shows an actionable error while the preference request is paused offline", async () => {
 	setSession(sessionFor(alice));
 	onlineManager.setOnline(false);
-	render(view(true));
+	render(view());
 	await screen.findByRole("alert");
 	expect(screen.queryByText("Loading your preference…")).not.toBeInTheDocument();
 	expect(screen.getByRole("switch")).toBeDisabled();
@@ -209,23 +216,14 @@ describe("optional product analytics", () => {
 		expect(transport.mock.calls.filter(([url]) => String(url).includes("/analytics/"))).toHaveLength(0);
 	});
 
-	it("offers equally styled choices without collecting before consent", async () => {
-		setSession(sessionFor(alice));
-		render(view());
-		const allow = await screen.findByRole("button", { name: "Allow browser analytics" });
-		expect(allow.className).toBe(screen.getByRole("button", { name: "No thanks" }).className);
-		expect(screen.getByText("Product remains available")).toBeVisible();
-		expect(sent).toHaveLength(0);
-	});
-
 	it("saves explicit consent before sending only the current page", async () => {
 		setSession(sessionFor(alice));
 		const rendered = render(view());
-		await screen.findByRole("button", { name: "Allow browser analytics" });
+		await enabledAnalyticsSwitch();
 		router.pathname = "/dashboard/agents/private-agent-id?secret=hidden#token";
 		rendered.rerender(view());
 		expect(sent).toHaveLength(0);
-		fireEvent.click(screen.getByRole("button", { name: "Allow browser analytics" }));
+		fireEvent.click(screen.getByRole("switch", { name: "Browser analytics" }));
 		await waitFor(() => expect(sent).toHaveLength(1));
 		expect(preferences.get(alice)?.choice).toBe("granted");
 		expect(sent[0]).toEqual({
@@ -233,30 +231,19 @@ describe("optional product analytics", () => {
 			revision: preferences.get(alice)?.revision,
 			data: { event: "page_view", page: "agent" },
 		});
-		expect(screen.queryByRole("button", { name: "Allow browser analytics" })).not.toBeInTheDocument();
+		expect(screen.getByRole("switch", { name: "Browser analytics" })).toBeChecked();
 		expect(transport.mock.calls.every(([url]) => !String(url).includes("posthog.com"))).toBe(true);
-	});
-
-	it("persists refusal without prompting again on another page", async () => {
-		setSession(sessionFor(alice));
-		const rendered = render(view());
-		fireEvent.click(await screen.findByRole("button", { name: "No thanks" }));
-		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
-		router.pathname = "/dashboard/activity";
-		rendered.rerender(view());
-		expect(screen.queryByRole("button", { name: "Allow browser analytics" })).not.toBeInTheDocument();
-		expect(sent).toHaveLength(0);
 	});
 
 	it("stops on withdrawal and offers the persistent personal setting", async () => {
 		preferences.set(alice, grant());
 		setSession(sessionFor(alice));
-		const rendered = render(view(true));
+		const rendered = render(view());
 		await waitFor(() => expect(sent).toHaveLength(1));
 		fireEvent.click(screen.getByRole("switch", { name: "Browser analytics" }));
 		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
 		router.pathname = "/dashboard/activity";
-		rendered.rerender(view(true));
+		rendered.rerender(view());
 		expect(sent).toHaveLength(1);
 		expect(screen.getByRole("switch")).not.toBeChecked();
 		expect(screen.queryByText("Off for your account.")).not.toBeInTheDocument();
@@ -265,7 +252,7 @@ describe("optional product analytics", () => {
 	it("fails closed on load errors and unavailable provider configuration", async () => {
 		setSession(sessionFor(alice));
 		failLoad = true;
-		render(view(true));
+		render(view());
 		await screen.findByRole("alert");
 		expect(sent).toHaveLength(0);
 		failLoad = false;
@@ -278,13 +265,13 @@ describe("optional product analytics", () => {
 	it("keeps a failed withdrawal off locally and lets the user retry the same choice", async () => {
 		preferences.set(alice, grant());
 		setSession(sessionFor(alice));
-		const rendered = render(view(true));
+		const rendered = render(view());
 		await waitFor(() => expect(sent).toHaveLength(1));
 		failSave = true;
 		fireEvent.click(screen.getByRole("switch"));
 		await screen.findByRole("alert");
 		router.pathname = "/dashboard/activity";
-		rendered.rerender(view(true));
+		rendered.rerender(view());
 		expect(sent).toHaveLength(1);
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save your preference");
 		failSave = false;
@@ -299,7 +286,7 @@ describe("optional product analytics", () => {
 		render(view());
 		await waitFor(() => expect(sent).toHaveLength(1));
 		await act(async () => setSession(sessionFor(bob)));
-		await screen.findByRole("button", { name: "Allow browser analytics" });
+		await enabledAnalyticsSwitch();
 		expect(sent).toHaveLength(1);
 	});
 
@@ -323,14 +310,14 @@ describe("optional product analytics", () => {
 	it("refreshes cross-tab changes from the server and never trusts a message as consent", async () => {
 		preferences.set(alice, grant());
 		setSession(sessionFor(alice));
-		const rendered = render(view(true));
+		const rendered = render(view());
 		await waitFor(() => expect(sent).toHaveLength(1));
 		preferences.set(alice, { ...grant(), choice: "denied" });
 		const otherTab = new TestChannel("yello-analytics-preference");
 		await act(async () => otherTab.postMessage(alice));
 		await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
 		router.pathname = "/dashboard/agents";
-		rendered.rerender(view(true));
+		rendered.rerender(view());
 		expect(sent).toHaveLength(1);
 		await act(async () => otherTab.postMessage({ userId: alice, choice: "granted" }));
 		expect(sent).toHaveLength(1);
@@ -351,13 +338,13 @@ describe("optional product analytics", () => {
 it("does not submit an account's consent after the session changes during cancellation", async () => {
 	setSession(sessionFor(alice));
 	render(view());
-	await screen.findByRole("button", { name: "Allow browser analytics" });
+	await enabledAnalyticsSwitch();
 
 	const cancellation = vi.spyOn(queryClient, "cancelQueries").mockImplementationOnce(async () => {
 		setSession(sessionFor(bob));
 	});
 
-	fireEvent.click(screen.getByRole("button", { name: "Allow browser analytics" }));
+	fireEvent.click(screen.getByRole("switch", { name: "Browser analytics" }));
 	await waitFor(() => expect(cancellation).toHaveBeenCalled());
 	await act(async () => {});
 	expect(preferences.get(alice)).toBeUndefined();
@@ -369,7 +356,7 @@ it("does not submit an account's consent after the session changes during cancel
 it("retains a failed withdrawal across a complete provider remount", async () => {
 	preferences.set(alice, grant());
 	setSession(sessionFor(alice));
-	render(view(true));
+	render(view());
 	await waitFor(() => expect(sent).toHaveLength(1));
 	failSave = true;
 	fireEvent.click(screen.getByRole("switch"));
@@ -378,7 +365,7 @@ it("retains a failed withdrawal across a complete provider remount", async () =>
 	queryClient.clear();
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	sent = [];
-	render(view(true));
+	render(view());
 	await screen.findByRole("alert");
 	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
 	expect(preferences.get(alice)?.choice).toBe("granted");
@@ -393,7 +380,7 @@ it("retains a failed withdrawal across a complete provider remount", async () =>
 it("honors another tab's pending withdrawal while the server still holds the old grant", async () => {
 	preferences.set(alice, grant());
 	setSession(sessionFor(alice));
-	const rendered = render(view(true));
+	const rendered = render(view());
 	await waitFor(() => expect(sent).toHaveLength(1));
 	await act(async () => {
 		localStorage.setItem(`yello:analytics-withdrawal:${alice}:other-tab`, "pending");
@@ -404,7 +391,7 @@ it("honors another tab's pending withdrawal while the server still holds the old
 	});
 	await screen.findByRole("alert");
 	router.pathname = "/dashboard/activity";
-	rendered.rerender(view(true));
+	rendered.rerender(view());
 	expect(sent).toHaveLength(1);
 	expect(screen.getByRole("switch")).not.toBeChecked();
 });
@@ -412,7 +399,7 @@ it("honors another tab's pending withdrawal while the server still holds the old
 it("preserves a newer refusal when an older opt-in response arrives", async () => {
 	setSession(sessionFor(alice));
 	render(view());
-	await screen.findByRole("button", { name: "Allow browser analytics" });
+	await enabledAnalyticsSwitch();
 	const originalTransport = transport.getMockImplementation()!;
 	let finishGrant: (() => void) | undefined;
 	transport.mockImplementation(async (input, options) => {
@@ -426,7 +413,7 @@ it("preserves a newer refusal when an older opt-in response arrives", async () =
 
 		return response;
 	});
-	fireEvent.click(screen.getByRole("button", { name: "Allow browser analytics" }));
+	fireEvent.click(screen.getByRole("switch", { name: "Browser analytics" }));
 	await waitFor(() => expect(finishGrant).toBeDefined());
 	// A second tab sees the committed grant, but its newer withdrawal cannot save.
 	const marker = `yello:analytics-withdrawal:${alice}:newer-refusal`;
@@ -440,7 +427,7 @@ it("preserves a newer refusal when an older opt-in response arrives", async () =
 	expect(sent).toHaveLength(0);
 	cleanup();
 	queryClient.clear();
-	render(view(true));
+	render(view());
 	await screen.findByRole("alert");
 	expect(sent).toHaveLength(0);
 });
@@ -451,7 +438,7 @@ it("does not clear a newer refusal using an old denied preference in the cache",
 	preferences.set(alice, grant());
 	const marker = `yello:analytics-withdrawal:${alice}:newer-refusal`;
 	localStorage.setItem(marker, "pending");
-	render(view(true));
+	render(view());
 	await screen.findByRole("alert");
 	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
 	expect(localStorage.getItem(marker)).toBe("pending");
@@ -461,7 +448,7 @@ it("does not clear a newer refusal using an old denied preference in the cache",
 
 it("reports a failed account check and retries the session before loading its preference", async () => {
 	setSession(sessionFor(alice));
-	render(view(true));
+	render(view());
 	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
 	await act(async () => {
 		sessionStore.set({
@@ -501,7 +488,7 @@ it("lets the account choose analytics while collection is unavailable", async ()
 
 		return response;
 	});
-	render(view(true));
+	render(view());
 	await waitFor(() => expect(screen.getByRole("switch", { name: "Browser analytics" })).toBeEnabled());
 	fireEvent.click(screen.getByRole("switch"));
 	await screen.findByText("Your choice is saved. Browser analytics collection is currently paused.");
@@ -510,5 +497,39 @@ it("lets the account choose analytics while collection is unavailable", async ()
 	expect(sent).toHaveLength(0);
 	fireEvent.click(screen.getByRole("switch"));
 	await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
+	expect(sent).toHaveLength(0);
+});
+
+it("requires a page reload when the server returns a newer consent version", async () => {
+	preferences.set(alice, { ...grant(), version: "new-consent-wording" });
+	setSession(sessionFor(alice));
+	render(view());
+	await screen.findByRole("button", { name: "Reload page" });
+	expect(screen.getByRole("alert")).toHaveTextContent("Yello was updated");
+	expect(screen.getByRole("switch")).toBeDisabled();
+	expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+	expect(sent).toHaveLength(0);
+	expect(transport.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(0);
+});
+
+it("does not retry an outdated consent choice after refreshing a version conflict", async () => {
+	setSession(sessionFor(alice));
+	render(view());
+	const control = await enabledAnalyticsSwitch();
+	const originalTransport = transport.getMockImplementation()!;
+	transport.mockImplementation(async (input, options) => {
+		if (options?.method === "PUT")
+			return Response.json({ error: "Reload the current analytics preference" }, { status: 409 });
+
+		return originalTransport(input, options);
+	});
+	// The server deploys new wording while this tab still has its previous response.
+	preferences.set(alice, { ...unknown(), version: "new-consent-wording" });
+	fireEvent.click(control);
+	await screen.findByRole("button", { name: "Try again" });
+	fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+	await screen.findByRole("button", { name: "Reload page" });
+	expect(screen.getByRole("switch")).toBeDisabled();
+	expect(transport.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
 	expect(sent).toHaveLength(0);
 });

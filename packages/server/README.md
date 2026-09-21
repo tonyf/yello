@@ -20,8 +20,8 @@ variable, browser response, log, or checked-in configuration. The old
 
 ## Optional browser analytics
 
-Run the normal Drizzle migrations before deploying. New and existing accounts
-start with no consent. The preference and minimal choice history record the
+Run the normal Drizzle migrations before deploying. Accounts without a saved
+choice start with no consent; existing refusals remain in force. The preference and minimal choice history record the
 wording, version, time and person making each choice. Only authenticated humans
 can change their own preference; organization administrators cannot consent for
 members. Optimistic concurrency rejects choices based on an outdated revision.

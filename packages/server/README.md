@@ -31,7 +31,9 @@ It holds a row lock until PostHog acknowledges ingestion, so withdrawal cannot
 commit and then be followed by forwarding under the retired grant. Requests have
 a five-second provider timeout. Failed events are dropped rather than queued.
 Each new opt-in gets a fresh opaque analytics identity linked to the account in
-Yello; a delayed deletion cannot erase a subsequent grant's events.
+Yello. Consented page views identify that profile with current account email, name,
+and username in the same request as the page view, while holding the consent lock.
+Browser grant IDs are never aliased to human or agent IDs; a delayed deletion cannot erase a subsequent grant's events.
 
 Database triggers queue retired identities on withdrawal and account deletion.
 Browser refusal queues only the retired browser grant ID. Account deletion also
@@ -68,8 +70,9 @@ Agent actions use the authenticated agent profile ID as `distinctId`; human
 actions use the user ID. Repeated actions retain that identity. Events include
 `user_id`, optional `agent_id`, `actor_type`, a timestamp, and strict action/outcome
 categories. Person processing is enabled for provider deletion; person properties
-are limited to `owner_user_id` and `actor_type`. GeoIP and exception autocapture
-are disabled. No names, emails, user IP addresses, request URLs, messages,
+include `owner_user_id` and `actor_type`. Human profiles also receive `email`,
+`name`, and `username` through identify on signup, login, and account updates. GeoIP and exception autocapture
+are disabled. No user IP addresses, request URLs, messages,
 prompts, rules, or free-text errors are captured.
 
 Apply the `20260921031935_analytics_agent_identity` migration before activation.

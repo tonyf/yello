@@ -127,3 +127,45 @@ it.each([
 	expect(fetch).not.toHaveBeenCalled();
 	expect(warn).toHaveBeenCalledWith("[warn] Invalid server usage analytics event dropped");
 });
+
+it("identifies stable users with only allowlisted properties and refreshes cleared usernames", async () => {
+	const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
+	vi.stubGlobal("fetch", fetch);
+	const { identifyServerUser, shutdownServerUsage } = await import("./server-usage");
+
+	const person = {
+		id: userId,
+		email: "person@example.test",
+		name: "Person",
+		username: "person",
+		bio: "private biography",
+		image: "private URL",
+	};
+
+	identifyServerUser(person);
+	identifyServerUser({ ...person, name: "Updated", username: null });
+	await shutdownServerUsage();
+
+	const payload = JSON.parse(
+		gunzipSync((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as Uint8Array).toString(),
+	);
+
+	expect(payload.batch).toHaveLength(2);
+
+	for (const [index, event] of payload.batch.entries()) {
+		expect(event.event).toBe("$identify");
+		expect(event.distinct_id).toBe(userId);
+		expect(event.properties.$geoip_disable).toBe(true);
+		expect(event.properties.$set).toEqual({
+			email: person.email,
+			name: index ? "Updated" : "Person",
+			username: index ? null : "person",
+			owner_user_id: userId,
+			actor_type: "human",
+		});
+		expect(event.properties.$anon_distinct_id).toBeUndefined();
+	}
+
+	identifyServerUser(person);
+	expect(fetch).toHaveBeenCalledOnce();
+});

@@ -98,6 +98,13 @@ export async function captureConsentedEvent(userId: string, revision: string, ev
 
 		// Hold the row lock through forwarding: a completed withdrawal cannot be
 		// followed by a send from another device using an earlier consent grant.
-		return captureProductEvent(preference.distinctId, event);
+		const [person] = await tx
+			.select({ id: user.id, email: user.email, name: user.name, username: user.username })
+			.from(user)
+			.where(eq(user.id, userId));
+
+		if (!person) return false;
+
+		return captureProductEvent(preference.distinctId, event, person);
 	});
 }

@@ -143,17 +143,36 @@ it("forwards only the approved event fields using a server-owned grant identity"
 	const granted = await (await choose("granted")).json();
 	expect(await (await capture(granted.revision)).json()).toEqual({ captured: true });
 	const [url, options] = transport.mock.calls[0];
-	expect(String(url)).toBe("https://us.i.posthog.com/i/v0/e/");
+	expect(String(url)).toBe("https://us.i.posthog.com/batch/");
 	const body = JSON.parse(String(options?.body));
 	const [preference] = await db.select().from(s.analyticsPreference);
 	expect(body).toEqual({
 		api_key: "phc_test",
-		distinct_id: preference.distinctId,
-		event: "$pageview",
-		timestamp: expect.any(String),
-		properties: { page: "chats", $geoip_disable: true },
+		batch: [
+			{
+				distinct_id: preference.distinctId,
+				event: "$identify",
+				timestamp: expect.any(String),
+				properties: {
+					$set: {
+						email: `${owner}@example.test`,
+						name: "Owner",
+						username: null,
+						owner_user_id: owner,
+						actor_type: "human",
+					},
+					$geoip_disable: true,
+				},
+			},
+			{
+				distinct_id: preference.distinctId,
+				event: "$pageview",
+				timestamp: expect.any(String),
+				properties: { page: "chats", $geoip_disable: true },
+			},
+		],
 	});
-	expect(body.distinct_id).not.toBe(owner);
+	expect(body.batch[0].distinct_id).not.toBe(owner);
 });
 
 it.each([
@@ -427,4 +446,22 @@ it("uses targeted indexes when retained analytics history dominates the tables",
 	);
 
 	expect(JSON.stringify(identityPlan.rows)).toContain("analytics_agent_identity_user_id_idx");
+});
+
+it("refreshes browser person properties from the database, not a stale session", async () => {
+	const granted = await (await choose("granted")).json();
+	await capture(granted.revision);
+	await db
+		.update(s.user)
+		.set({ name: "Updated", email: "updated@example.test", username: "updated" })
+		.where(eq(s.user.id, owner));
+	await capture(granted.revision);
+	const payload = JSON.parse(String(transport.mock.calls.at(-1)?.[1]?.body));
+	expect(payload.batch[0].properties.$set).toEqual({
+		name: "Updated",
+		email: "updated@example.test",
+		username: "updated",
+		owner_user_id: owner,
+		actor_type: "human",
+	});
 });

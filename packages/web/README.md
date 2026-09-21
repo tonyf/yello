@@ -30,8 +30,9 @@ before fetching that account's preference.
 
 The browser sends only allowlisted page categories to `/api/analytics/capture`
 after consent. The server checks the current grant before forwarding to PostHog.
-It does not forward browser headers, URLs, query strings, account details, or
-user-authored content. There is no browser PostHog SDK, autocapture, replay,
+The server identifies the consent-grant profile with the current account email,
+name, and username from the database. It does not forward browser headers, URLs,
+query strings, or user-authored content. There is no browser PostHog SDK, autocapture, replay,
 feature-flag request, or analytics cookie. Anonymous visitors do not collect.
 
 A pending withdrawal is retained in necessary browser preference storage so a

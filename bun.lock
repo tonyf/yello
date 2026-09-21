@@ -20,7 +20,7 @@
     },
     "packages/cli": {
       "name": "@yellobook/cli",
-      "version": "0.3.0",
+      "version": "0.3.16",
       "bin": {
         "yello": "./dist/index.js",
       },

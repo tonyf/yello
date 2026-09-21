@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileAgentStorage } from "./agent-storage";
 import { FileHumanCredentialStorage } from "./human-auth-storage";
+import { CliError } from "./json-output";
+import { acquireProcessLease } from "./process-lease";
 import { emptyState } from "./state-schema";
 import { FileStateStorage } from "./state-storage";
 
@@ -121,6 +123,29 @@ test("failed serialization keeps the prior state and releases the transaction", 
 	expect(statSync(f.directory).mode & 0o777).toBe(0o700);
 });
 
+test("busy admission leaves state unchanged and the write can retry after release", () => {
+	const f = fixture();
+	const human = new FileHumanCredentialStorage(f.file);
+	const credential = { accessToken: "fixture", tokenType: "Bearer", expiresAt: "later" } as const;
+	const existing = human.set("https://existing.example.test", credential);
+	const original = readFileSync(f.file, "utf8");
+	const release = acquireProcessLease(`${f.file}.lock`, new CliError("Fixture lock is held", "fixture_busy"));
+
+	try {
+		expect(() => human.set("https://next.example.test", credential)).toThrow(
+			expect.objectContaining({ code: "credential_store_busy" }),
+		);
+		expect(readFileSync(f.file, "utf8")).toBe(original);
+	} finally {
+		release();
+	}
+
+	const next = human.set("https://next.example.test", credential);
+	expect(human.get("https://existing.example.test")).toEqual(existing);
+	expect(human.get("https://next.example.test")).toEqual(next);
+	expect(readdirSync(f.directory)).toEqual(["state.json"]);
+});
+
 test("concurrent human and agent writers preserve every other process's records", async () => {
 	const f = fixture();
 
@@ -131,10 +156,21 @@ await Bun.stdin.text();
 const [file, writer] = process.argv.slice(1);
 const human = new FileHumanCredentialStorage(file);
 const agent = new FileAgentStorage(file);
+const deadline = Date.now() + 15000;
+async function write(operation) {
+ for (;;) {
+  try { return operation(); }
+  catch (error) {
+   // Lock admission can reject before a write; retry only that documented result.
+   if (error?.code !== "credential_store_busy" || Date.now() >= deadline) throw error;
+   await Bun.sleep(10);
+  }
+ }
+}
 for (let n = 0; n < 20; n++) {
  const key = writer + ":" + n;
- human.set("https://" + key + ".example.test", { accessToken: key, tokenType: "Bearer", expiresAt: "later" });
- agent.setSession("codex:" + key, key, "https://example.test");
+ await write(() => human.set("https://" + key + ".example.test", { accessToken: key, tokenType: "Bearer", expiresAt: "later" }));
+ await write(() => agent.setSession("codex:" + key, key, "https://example.test"));
 }`;
 
 	const children = Array.from({ length: 6 }, (_, index) =>
@@ -146,12 +182,16 @@ for (let n = 0; n < 20; n++) {
 	);
 
 	for (const child of children) child.stdin.end();
-	await Promise.all(
+
+	const results = await Promise.all(
 		children.map(async (child) => {
 			const errors = await new Response(child.stderr).text();
-			expect(await child.exited, errors).toBe(0);
+
+			return { code: await child.exited, errors };
 		}),
 	);
+
+	for (const { code, errors } of results) expect(code, errors).toBe(0);
 	const state = f.store.read();
 	expect(Object.keys(state.humanCredentials)).toHaveLength(120);
 	expect(Object.keys(state.agent.sessions)).toHaveLength(120);

@@ -480,3 +480,15 @@ it("queues the shared user identity on account deletion after browser withdrawal
 	await db.delete(s.user).where(eq(s.user.id, owner));
 	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId)).toEqual([owner]);
 });
+
+it("requires fresh browser consent for shared-identity retention", async () => {
+	const granted = await (await choose("granted")).json();
+	await db.update(s.analyticsPreference).set({ version: "2026-09-21.1", distinctId: crypto.randomUUID() });
+	expect(await (await app().request(`/analytics/preference?userId=${owner}`)).json()).toMatchObject({
+		choice: "unknown",
+	});
+	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
+	expect(transport).not.toHaveBeenCalled();
+	const renewed = await (await choose("granted", granted.revision)).json();
+	expect(await (await capture(renewed.revision)).json()).toEqual({ captured: true });
+});

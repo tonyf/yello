@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import { configDirectory } from "@/lib/paths";
 import { acquireProcessLease } from "@/lib/process-lease";
@@ -37,17 +38,26 @@ export async function readPrivacySettings() {
 	try {
 		value = JSON.parse(await readFile(settingsPath(), "utf8"));
 	} catch {
-		throw new CliError("Privacy configuration is invalid. Run privacy setup again.", "privacy_not_ready");
+		throw new CliError(
+			`Privacy configuration is invalid. Run ${cliCommand(["privacy", "setup"])} again.`,
+			"privacy_not_ready",
+		);
 	}
 
 	const settings = Settings.safeParse(value);
 
 	if (!settings.success)
-		throw new CliError("Privacy configuration is invalid. Run privacy setup again.", "privacy_not_ready");
+		throw new CliError(
+			`Privacy configuration is invalid. Run ${cliCommand(["privacy", "setup"])} again.`,
+			"privacy_not_ready",
+		);
 	const model = PRIVACY_MODELS[settings.data.precision];
 
 	if (settings.data.modelSha256 !== model.sha256 || settings.data.modelBytes !== model.bytes)
-		throw new CliError("Privacy model version changed. Run privacy setup again.", "privacy_not_ready");
+		throw new CliError(
+			`Privacy model version changed. Run ${cliCommand(["privacy", "setup"])} again.`,
+			"privacy_not_ready",
+		);
 
 	return settings.data;
 }

@@ -69,6 +69,11 @@ does not change incoming selection.
 - `save_sharing_default` saves the chosen `visibility` and optional
   `organization_id` for future sessions in this exact folder. Use it only after
   the owner explicitly chooses to save that default.
+- Visibility operations retain their original agent handle, requested sharing, and
+  session revision. After a selection change or Claude `/clear`, `get_context` on
+  the same running connector can still show that operation. `outcome_unknown`
+  means inspect the original agent's profile before retrying; it does not authorize
+  changing the newly selected agent. These records are local to the running process.
 - An uncertain send retains `chat_id`, `request_id`, and content. Inspect the chat
   before retrying. If replay is appropriate, reuse all three exactly. A rejected
   message that you revise needs a new request ID. Do not keep resending to seek a

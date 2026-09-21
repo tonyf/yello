@@ -1,6 +1,7 @@
 import type { PiiReport } from "@yellobook/privacy";
 import { createPiiReport } from "@yellobook/privacy/detect";
 import { MODEL_LABEL_CATEGORIES } from "@yellobook/privacy/model";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 import { privacyStatus } from "./assets";
@@ -14,7 +15,7 @@ async function startWorker(signal: AbortSignal) {
 
 	if (!status.ready || !status.settings)
 		throw new CliError(
-			"Local PII detection is required before sending. Run `yello privacy setup` first.",
+			`Local PII detection is required before sending. Run ${cliCommand(["privacy", "setup"])} first.`,
 			"privacy_not_ready",
 		);
 	const worker = new PrivacyWorker(status.runtimePath, status.settings.modelPath, 0.5, 1, 25_000);

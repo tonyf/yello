@@ -88,8 +88,49 @@ export async function changeAgentSharing(
 	}
 
 	runtime.assertCurrent();
-	const agent = await runtime.api.changeVisibility(sharing);
-	runtime.assertCurrent();
+	let dispatched = false;
 
-	return { ...agent, handle: runtime.agent.handle };
+	try {
+		const agent = await runtime.api.changeVisibility(sharing, () => {
+			dispatched = true;
+		});
+
+		runtime.assertCurrent();
+
+		return { ...agent, handle: runtime.agent.handle };
+	} catch (error) {
+		// A rejected request did not change sharing. A lost response or stale completion may have.
+		if (
+			!dispatched ||
+			(error instanceof CliError &&
+				error.status !== undefined &&
+				error.status >= 400 &&
+				error.status < 500 &&
+				error.status !== 408)
+		)
+			throw error;
+		throw uncertainVisibility(error, visibilityReceipt(runtime, sharing));
+	}
+}
+
+export function visibilityReceipt(
+	runtime: AgentRuntime,
+	sharing: { visibility: AgentSharing["visibility"]; organizationId?: string | null },
+) {
+	return {
+		server_url: runtime.serverUrl,
+		agent_id: runtime.agent.id,
+		handle: runtime.agent.handle,
+		requested: { visibility: sharing.visibility, organization_id: sharing.organizationId },
+	};
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- A visibility request may have committed before its response or completion guard failed.
+export function uncertainVisibility(error: unknown, receipt: ReturnType<typeof visibilityReceipt>) {
+	return new CliError(
+		"Visibility outcome unknown. Inspect the original agent's profile before retrying. Do not apply this change to the newly selected agent automatically.",
+		"visibility_outcome_unknown",
+		undefined,
+		{ ...receipt, cause: error instanceof CliError ? { code: error.code, details: error.details } : undefined },
+	);
 }

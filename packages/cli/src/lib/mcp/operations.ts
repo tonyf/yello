@@ -4,13 +4,21 @@ import { jsonData, type ToolData } from "./result";
 
 export type Operation = {
 	id: string;
-	state: "running" | "approval_required" | "complete" | "failed";
+	kind: string;
+	origin: string;
+	state: "running" | "approval_required" | "complete" | "failed" | "outcome_unknown";
 	approval?: ApprovalInfo;
 	result?: ToolData;
 	error?: ReturnType<typeof toolError>;
 };
 
-type Entry = { signature: string; operation: Operation; controller: AbortController; completedAt?: number };
+type Entry = {
+	reader: string;
+	signature: string;
+	operation: Operation;
+	controller: AbortController;
+	completedAt?: number;
+};
 
 /** Slow owner approvals and model downloads outlive a single host tool timeout. */
 export class ToolOperations {
@@ -20,22 +28,29 @@ export class ToolOperations {
 		for (const [key, entry] of this.entries)
 			if (entry.completedAt !== undefined && this.now() - entry.completedAt >= 15 * 60_000) this.entries.delete(key);
 	}
-	list(scope: string) {
+	list(reader: string) {
 		this.prune();
 
-		return [...this.entries].flatMap(([key, entry]) => (key.startsWith(`${scope}/`) ? [{ ...entry.operation }] : []));
+		return [...this.entries.values()].flatMap((entry) => (entry.reader === reader ? [{ ...entry.operation }] : []));
 	}
 	async start(
 		scope: string,
 		kind: string,
 		signature: string,
 		run: (approval: (info: ApprovalInfo) => void, signal: AbortSignal) => Promise<ToolData>,
+		reader = scope,
 	) {
 		this.prune();
-		const key = `${scope}/${kind}`;
-		const previous = this.entries.get(key);
 
-		if (previous && ["running", "approval_required"].includes(previous.operation.state)) {
+		const previous = [...this.entries.values()].find(
+			(entry) =>
+				entry.reader === reader &&
+				entry.operation.origin === scope &&
+				entry.operation.kind === kind &&
+				["running", "approval_required"].includes(entry.operation.state),
+		);
+
+		if (previous) {
 			if (previous.signature !== signature)
 				throw new CliError(
 					"An operation of this kind is already pending. Inspect get_context before changing it.",
@@ -45,22 +60,23 @@ export class ToolOperations {
 			return { ...previous.operation };
 		}
 
-		if (!previous && this.entries.size >= 128)
+		if (this.entries.size >= 128)
 			throw new CliError(
 				"Too many recent operations. Finish pending operations before retrying.",
 				"operation_limit",
 			);
 
-		const operation: Operation = { id: crypto.randomUUID(), state: "running" };
+		const operation: Operation = { id: crypto.randomUUID(), kind, origin: scope, state: "running" };
 		const controller = new AbortController();
 
 		const entry: Entry = {
+			reader,
 			signature,
 			operation,
 			controller,
 		};
 
-		this.entries.set(key, entry);
+		this.entries.set(operation.id, entry);
 		let notify = () => {};
 
 		const progress = new Promise<void>((resolve) => {
@@ -78,9 +94,12 @@ export class ToolOperations {
 				entry.completedAt = this.now();
 			},
 			(error) => {
-				operation.state = "failed";
+				operation.state =
+					error instanceof CliError && error.code === "visibility_outcome_unknown" ? "outcome_unknown" : "failed";
 				operation.error = toolError(error);
-				entry.completedAt = this.now();
+
+				// Uncertain mutations remain inspectable for this process's lifetime, within the registry cap.
+				if (operation.state !== "outcome_unknown") entry.completedAt = this.now();
 			},
 		);
 

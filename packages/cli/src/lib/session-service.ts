@@ -1,4 +1,5 @@
 import { FileAgentStorage } from "./agent-storage";
+import { cliCommand } from "./current-cli";
 import { inspectStartupStatus } from "./hooks/startup-status";
 import { CliError } from "./json-output";
 import { getServerUrl, requireNamedAgentRuntime } from "./runtime";
@@ -82,8 +83,7 @@ async function checkLocalSelection(
 	if (binding && !(await storage.getAgentConnection(binding.agentId)))
 		warnings.push({
 			code: "missing_credentials",
-			message:
-				"The selected identity's local connection credentials are unavailable. Authorize its handle, then run agent use.",
+			message: `The selected identity's local connection credentials are unavailable. Authorize its handle, then run ${cliCommand(["agent", "use", "<handle>"])}.`,
 		});
 }
 

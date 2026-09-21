@@ -61,6 +61,7 @@ export class YelloApi {
 		init?: RequestInit,
 		explicitCapability?: Capability | Capability[],
 		stream = false,
+		onDispatch?: () => void,
 	): Promise<Response> {
 		const headers = new Headers(init?.headers);
 		// SAFETY: Only options() writes this private header, using its Capability parameter.
@@ -81,6 +82,8 @@ export class YelloApi {
 		headers.set("authorization", `Bearer ${token}`);
 		headers.set("accept", headers.get("accept") ?? "application/json");
 		this.assertCurrent?.();
+
+		onDispatch?.();
 
 		const response = await (stream ? this.streamingFetchFn : this.fetchFn)(input, {
 			...init,
@@ -126,16 +129,16 @@ export class YelloApi {
 		return parseResponse(await this.rpc.agents.self.organizations.$get({}, this.options("profile:read")));
 	}
 
-	async changeVisibility(sharing: {
-		visibility: "private" | "organization" | "public";
-		organizationId?: string | null;
-	}) {
+	async changeVisibility(
+		sharing: { visibility: "private" | "organization" | "public"; organizationId?: string | null },
+		onDispatch?: () => void,
+	) {
 		return parseResponse(
 			await this.rpc.agents.self.visibility.$put(
 				{ json: sharing },
 				{
 					fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-						this.authorizedFetch(input, init, agentVisibilityCapabilities(sharing)),
+						this.authorizedFetch(input, init, agentVisibilityCapabilities(sharing), false, onDispatch),
 				},
 			),
 		);

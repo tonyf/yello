@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { changeAgentSharing, sharingDirectory } from "@/lib/agent-sharing";
+import { changeAgentSharing, sharingDirectory, uncertainVisibility, visibilityReceipt } from "@/lib/agent-sharing";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { localDeliveryRequest } from "@/lib/delivery/client";
 import { configureDelivery } from "@/lib/delivery/preferences";
@@ -13,7 +13,7 @@ import { requireAgentRuntime, type AgentRuntime, type AgentAuthCallbacks } from 
 import { inspectSessionStatus } from "@/lib/session-service";
 import type { BindingResolver, ToolBinding, ToolCaller } from "./binding";
 import { toolDescriptions, toolInputs, toolNames, type Inputs, type ToolName } from "./contract";
-import { ToolOperations, toolError } from "./operations";
+import { ToolOperations, toolError, type Operation } from "./operations";
 import { jsonData, type ToolArguments } from "./result";
 
 type Dependencies = {
@@ -23,7 +23,7 @@ type Dependencies = {
 
 type WriteReceipt = { chat_id: string; request_id: string } | Inputs<"read_batch">;
 
-type CallState = { delivery?: WriteReceipt };
+type CallState = { delivery?: WriteReceipt; operation?: Operation };
 
 /** Each registry entry parses its own arguments before invoking a typed service handler. */
 function action<S extends z.ZodType, R>(
@@ -79,7 +79,9 @@ export class AgentTools {
 		get_profile: action(toolInputs.get_profile, (input, binding) =>
 			this.withRuntime(binding, (runtime) => runtime.api.profile(input.handle.replace(/^@/, ""))),
 		),
-		set_visibility: action(toolInputs.set_visibility, (input, binding) => this.visibility(input, binding)),
+		set_visibility: action(toolInputs.set_visibility, (input, binding, _signal, state) =>
+			this.visibility(input, binding, state),
+		),
 		list_chats: action(toolInputs.list_chats, (input, binding) =>
 			this.withRuntime(binding, (runtime) => runtime.api.chats({ page: input.page, pageSize: input.page_size })),
 		),
@@ -159,8 +161,12 @@ export class AgentTools {
 			),
 		),
 		setup_privacy: action(toolInputs.setup_privacy, (input, binding) =>
-			this.operations.start(this.scope(binding), "setup_privacy", input.precision, (_approval, signal) =>
-				requestScope.run(signal, async () => jsonData(await setupPrivacy(input.precision))),
+			this.operations.start(
+				this.scope(binding),
+				"setup_privacy",
+				input.precision,
+				(_approval, signal) => requestScope.run(signal, async () => jsonData(await setupPrivacy(input.precision))),
+				this.reader(binding),
 			),
 		),
 		create_monitor_ticket: action(toolInputs.create_monitor_ticket, (_input, binding) =>
@@ -205,9 +211,18 @@ export class AgentTools {
 				ok: false as const,
 				error: state.delivery
 					? toolError(uncertainWrite(error, state.delivery))
-					: error instanceof z.ZodError
-						? { code: "invalid_arguments", message: z.prettifyError(error) }
-						: toolError(error),
+					: state.operation
+						? toolError(
+								new CliError(
+									"The session changed after starting this operation. Inspect its original result in get_context before retrying.",
+									"operation_context_changed",
+									undefined,
+									{ operation: state.operation },
+								),
+							)
+						: error instanceof z.ZodError
+							? { code: "invalid_arguments", message: z.prettifyError(error) }
+							: toolError(error),
 			};
 		}
 	}
@@ -244,33 +259,64 @@ export class AgentTools {
 
 		return `${binding.context.key}:${assignment?.revision ?? "unassigned"}`;
 	}
-	private visibility(input: Inputs<"set_visibility">, binding: ToolBinding) {
-		return this.operations.start(this.scope(binding), "set_visibility", JSON.stringify(input), (approval, signal) =>
-			requestScope.run(signal, () =>
-				this.withRuntime(
-					binding,
-					async (runtime) => {
-						const agent = await changeAgentSharing(runtime, {
-							visibility: input.visibility,
-							organizationId: input.organization_id,
-						});
+	private reader(binding: ToolBinding) {
+		return binding.operationReader ?? binding.context.key;
+	}
+	private async visibility(input: Inputs<"set_visibility">, binding: ToolBinding, state: CallState) {
+		const scope = this.scope(binding);
 
-						return jsonData({
-							agent,
-							directory: await section(async () => sharingDirectory(runtime, binding.context)),
-							next_action:
-								"Ask whether to save this sharing choice for future sessions in this folder. Only call save_sharing_default after an explicit yes.",
-						});
-					},
-					{ onApprovalRequired: approval },
-				),
-			),
+		const operation = await this.operations.start(
+			scope,
+			"set_visibility",
+			JSON.stringify(input),
+			(approval, signal) =>
+				requestScope.run(signal, async () => {
+					let completed: ReturnType<typeof visibilityReceipt> | undefined;
+
+					try {
+						return await this.withRuntime(
+							binding,
+							async (runtime) => {
+								if (this.scope(binding) !== scope)
+									throw new CliError(
+										"The selected identity changed before the visibility operation started.",
+										"session_changed",
+									);
+
+								const sharing = {
+									visibility: input.visibility,
+									organizationId: input.organization_id,
+								};
+
+								const agent = await changeAgentSharing(runtime, sharing);
+								completed = visibilityReceipt(runtime, sharing);
+
+								return jsonData({
+									agent,
+									receipt: completed,
+									directory: await section(async () => sharingDirectory(runtime, binding.context)),
+									next_action:
+										"Ask whether to save this sharing choice for future sessions in this folder. Only call save_sharing_default after an explicit yes.",
+								});
+							},
+							{ onApprovalRequired: approval },
+						);
+					} catch (error) {
+						if (completed) throw uncertainVisibility(error, completed);
+						throw error;
+					}
+				}),
+			this.reader(binding),
 		);
+
+		state.operation = operation;
+
+		return operation;
 	}
 	private async context(input: Inputs<"get_context">, binding: ToolBinding, signal: AbortSignal) {
 		const local = await inspectSessionStatus(binding.context);
 		const privacy = await section(() => privacyStatus());
-		const operations = this.operations.list(this.scope(binding));
+		const operations = this.operations.list(this.reader(binding));
 
 		const remote = await section(() =>
 			this.withRuntime(binding, async (runtime) => ({

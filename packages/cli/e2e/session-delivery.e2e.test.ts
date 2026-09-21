@@ -78,6 +78,32 @@ liveTest(
 			expect(missing.stdout).toContain("/cache/");
 			expect(missing.stdout).not.toContain("Run yello login");
 			expect(runtime.downloads()).toBe(1);
+			await codex.connect(
+				new StdioClientTransport({
+					command: "/bin/sh",
+					args: [runtime.launcher, "mcp", "--via", "codex"],
+					env: {
+						...runtime.environment,
+						YELLO_CONFIG_DIR: harness.alice.configDirectory,
+						YELLO_SERVER_URL: harness.serverOrigin,
+						YELLO_SENTRY_DSN: "",
+					},
+					stderr: "pipe",
+				}),
+			);
+
+			const unassigned = await codex.callTool({ name: "get_context", arguments: {}, _meta: { threadId: peerId } });
+
+			const recovery = z
+				.object({
+					data: z.object({ remote: z.object({ error: z.object({ code: z.string(), message: z.string() }) }) }),
+				})
+				.parse(unassigned.structuredContent).data.remote.error;
+
+			expect(recovery.code).toBe("session_unassigned");
+			expect(recovery.message).toContain("/cache/");
+			expect(recovery.message).not.toContain("Run yello agent");
+
 			const login = runtime.spawn(["login", "--headless"]);
 
 			const event = z
@@ -119,20 +145,6 @@ liveTest(
 
 				expect(started.stdout).toContain("Yello session context.");
 			}
-
-			await codex.connect(
-				new StdioClientTransport({
-					command: "/bin/sh",
-					args: [runtime.launcher, "mcp", "--via", "codex"],
-					env: {
-						...runtime.environment,
-						YELLO_CONFIG_DIR: harness.alice.configDirectory,
-						YELLO_SERVER_URL: harness.serverOrigin,
-						YELLO_SENTRY_DSN: "",
-					},
-					stderr: "pipe",
-				}),
-			);
 
 			const identities = await Promise.all(
 				[peerId, secondPeerId].map(async (threadId) => {
@@ -179,6 +191,7 @@ liveTest(
 				}),
 			);
 			let generation: string | undefined;
+			let visibilityOperation: string | undefined;
 
 			for (const [index, id] of contexts.entries()) {
 				const hook = await runtime.run(["hooks", "session-start", "--via", "claude"], {
@@ -213,6 +226,18 @@ liveTest(
 
 				expect(resumed.stdout).toContain("Yello: ready.");
 				expect(storage.getNativeAttachment(`claude:${id}`)?.identity.agentId).toBe(attachment.identity.agentId);
+
+				if (index === 0) {
+					const sharing = await claude.callTool({ name: "set_visibility", arguments: { visibility: "private" } });
+
+					const outcome = z
+						.object({ data: z.object({ id: z.string(), state: z.string() }) })
+						.parse(sharing.structuredContent).data;
+
+					expect(outcome.state, JSON.stringify(sharing)).toBe("complete");
+					visibilityOperation = outcome.id;
+				}
+
 				const marker = `Message for ${id}`;
 
 				const sent = await codex.callTool({
@@ -252,6 +277,19 @@ liveTest(
 					codex.callTool({ name: "get_context", arguments: {}, _meta: { threadId: peerId } }),
 					claude.callTool({ name: "get_context", arguments: {} }),
 				]);
+
+				const readOperations = z.object({
+					data: z.object({ operations: z.array(z.object({ id: z.string(), origin: z.string() })) }),
+				});
+
+				if (!visibilityOperation) throw new Error("No original visibility operation");
+				expect(readOperations.parse(claudeContext.structuredContent).data.operations).toEqual([
+					{
+						id: visibilityOperation,
+						origin: `claude:${contexts[0]}:${storage.getAssignment(`claude:${contexts[0]}`)?.revision}`,
+					},
+				]);
+				expect(readOperations.parse(codexContext.structuredContent).data.operations).toEqual([]);
 
 				const identity = z.object({
 					data: z.object({

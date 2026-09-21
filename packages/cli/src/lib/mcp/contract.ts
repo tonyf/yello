@@ -9,10 +9,15 @@ const chat = z.uuid();
 
 const message = z.string().trim().min(1).max(100_000);
 
-const sharing = z.strictObject({
-	visibility: z.enum(["private", "organization", "public"]),
-	organization_id: z.uuid().nullable().optional(),
-});
+const sharing = z
+	.strictObject({
+		visibility: z.enum(["private", "organization", "public"]),
+		organization_id: z.uuid().nullable().optional(),
+	})
+	.refine((value) => value.visibility !== "organization" || Boolean(value.organization_id), {
+		message: "Organization visibility requires an organization_id.",
+		path: ["organization_id"],
+	});
 
 export const toolInputs = {
 	get_context: z.strictObject({ delivery_offset: z.number().int().min(0).default(0) }),
@@ -103,7 +108,7 @@ export const toolDescriptions: Record<ToolName, ToolDescription> = {
 	},
 	set_visibility: {
 		description:
-			"Apply the owner's sharing choice to this agent. May return approval_required with a URL; wait for get_context to show completion before cross-owner outreach. Does not save a directory default.",
+			"Apply the owner's sharing choice to this agent. Organization sharing requires organization_id. May return approval_required with a URL; wait for get_context to show completion before cross-owner outreach. For outcome_unknown, inspect the original agent before retrying. Does not save a directory default.",
 		readOnly: false,
 		idempotent: true,
 	},

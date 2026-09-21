@@ -286,7 +286,7 @@ test("owner approval cannot publish through a stale host binding", async () => {
 		await Bun.sleep(0);
 		expect(published).toBe(false);
 		expect(destroyed).toBe(true);
-		expect(operations.operations.list("codex:approval:unassigned")).toMatchObject([
+		expect(operations.operations.list("codex:approval")).toMatchObject([
 			{ state: "failed", error: { code: "session_changed" } },
 		]);
 	} finally {

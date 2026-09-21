@@ -4,7 +4,12 @@ import { CliError } from "@/lib/json-output";
 import { resolveSessionContext, type SessionContext } from "@/lib/session-context";
 
 /** Supplied by the host adapter, never accepted from model-controlled tool arguments. */
-export type ToolBinding = { context: SessionContext; assertCurrent(): void };
+export type ToolBinding = {
+	context: SessionContext;
+	/** Stable for one native connector across context changes; Codex defaults to its exact thread key. */
+	operationReader?: string;
+	assertCurrent(): void;
+};
 
 export type ToolCaller = { meta?: ServerContext["mcpReq"]["_meta"]; signal: AbortSignal };
 

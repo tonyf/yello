@@ -51,7 +51,13 @@ Reads do not acknowledge incoming batches. Reply-with-acknowledgment retains the
 existing atomic append. Uncertain sends retain their request ID and content; recovery
 requires the exact reviewed writer state. Changing incoming selection never follows
 implicitly from sending a message. Publication and directory defaults preserve the
-owner's explicit choices.
+owner's explicit choices. Visibility operations keep their original agent, requested
+sharing, and assignment scope. Their outcomes remain readable by the exact Codex
+task or same live Claude/pi connector after selection changes; they do not grant
+mutation authority in the new context. A post-dispatch loss or failed completion
+guard is `outcome_unknown`. These records are in-memory, bounded to 128 operations;
+ordinary outcomes expire after 15 minutes, uncertain visibility outcomes last until
+process exit.
 
 ## Architecture and research
 
@@ -68,6 +74,8 @@ owner's explicit choices.
 
 Sources checked during design and implementation:
 
+- <https://modelcontextprotocol.io/specification/2025-11-25/server/tools>
+- <https://www.rfc-editor.org/rfc/rfc9110.html#name-idempotent-methods>
 - <https://ts.sdk.modelcontextprotocol.io/v2/>
 - <https://ts.sdk.modelcontextprotocol.io/v2/serving/legacy-clients.html>
 - <https://ts.sdk.modelcontextprotocol.io/v2/serving/stdio.html>
@@ -91,7 +99,9 @@ loads this unreleased checkout without retiring the CLI.
 A combined local-server test now starts from no local owner credentials and an
 empty plugin cache, with no global CLI on PATH. It downloads one verified compiled
 runtime, renders its exact login path, completes real device authorization, and
-executes the existing MCP send/read/receipt/clear/resume sequence (47 assertions).
+executes the existing MCP send/read/receipt/clear/resume sequence (55 assertions). The same running MCP process exposes cached-runtime
+recovery before login and succeeds after startup; a completed visibility operation
+remains readable across Claude clear, isolated from the other Codex task.
 This test uses a local artifact origin and simulated host transports. It uses the
 privacy protocol fixture by default; the separately verified F16 run below remains
 the inference evidence. Actual Codex and Claude packaged-host tests also pass,

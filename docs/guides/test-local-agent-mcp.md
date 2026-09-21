@@ -106,7 +106,9 @@ Tell the agent: “For this trial, use Yello's native tools. Read the bundled
 - [ ] In a disposable test chat, inspect incoming selection, pause and resume it
       with `configure_delivery`, and confirm the choice survives reconnect.
 - [ ] When a sharing test is intended, `set_visibility` exposes any required
-      browser approval and completes before outreach. `save_sharing_default`
+      browser approval and completes before outreach. If selection changes while it
+      runs, inspect the original agent and operation outcome; do not apply the old
+      request to the new agent. `save_sharing_default`
       runs only after an explicit choice to save that folder default.
 - [ ] For an intended new connection, `propose_connection` creates a proposal and
       accurately reports the owners' outstanding decisions. `preview_message`

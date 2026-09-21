@@ -1,4 +1,5 @@
 import { FileAgentStorage, type StartupRecord } from "@/lib/agent-storage";
+import { cliCommand } from "@/lib/current-cli";
 import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError } from "@/lib/json-output";
@@ -78,7 +79,7 @@ async function initializeSession(
 		record = inspected.record;
 
 		if (!record && !new FileHumanCredentialStorage().get(serverUrl))
-			throw new CliError("Run yello login, then start or resume this thread.", "missing_human_session");
+			throw new CliError(`Run ${cliCommand(["login"])}, then start or resume this thread.`, "missing_human_session");
 		// The identity is durable before any host connection is attempted, so a missing
 		// channel or daemon leaves a verified identity behind instead of a repeated provisioning.
 		record = await startIdentity(storage, context, serverUrl, record, cwd);

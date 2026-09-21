@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { parseRetryAfter } from "@/lib/api";
+import { cliCommand } from "@/lib/current-cli";
 import { readSupervisor, supervisorIsLive } from "@/lib/hooks/codex-supervisor-state";
 import { codexTransportEndpoint } from "@/lib/hooks/host-connection";
 import { readRegistration } from "@/lib/hooks/registration";
@@ -190,7 +191,7 @@ function nativeBinding(runtime?: LocalRuntime, explicitContext?: SessionContext)
 
 	if (assignment.cleared)
 		throw new CliError(
-			"This session has no selected agent. Run yello agent use <owner/agent>.",
+			`This session has no selected agent. Run ${cliCommand(["agent", "use", "<owner/agent>"])}.`,
 			"session_unselected",
 		);
 

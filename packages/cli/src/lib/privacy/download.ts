@@ -1,5 +1,6 @@
 import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
 
@@ -51,7 +52,10 @@ export async function downloadVerified(
 		await rename(partial, destination);
 	} catch (error) {
 		if (error instanceof CliError) throw error;
-		throw new CliError("Privacy asset download failed. Run privacy setup again to retry.", "privacy_download_failed");
+		throw new CliError(
+			`Privacy asset download failed. Run ${cliCommand(["privacy", "setup"])} again to retry.`,
+			"privacy_download_failed",
+		);
 	} finally {
 		clearTimeout(timeout);
 		abort.abort();

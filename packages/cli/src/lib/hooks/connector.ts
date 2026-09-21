@@ -94,6 +94,7 @@ class NativeConnector {
 	private supervisorMonitor?: ReturnType<typeof setInterval>;
 	private readonly lifetime = new AbortController();
 	private readonly stateFile: string;
+	private readonly operationReader = crypto.randomUUID();
 	private readonly tools = new AgentTools(() => this.toolBinding());
 	private readonly unboundDeadline = Date.now() + 60000;
 
@@ -176,7 +177,7 @@ class NativeConnector {
 
 		assertCurrent();
 
-		return { context, assertCurrent };
+		return { context, assertCurrent, operationReader: this.operationReader };
 	}
 	private disconnected = (failure: DeliveryFailure) => {
 		this.outcome = failure.disposition === "retry" ? { kind: "retry" } : { kind: "failed", code: failure.code };

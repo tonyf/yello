@@ -242,7 +242,7 @@ export class DeliveryStream {
 
 		if (now >= this.nextDigestAt) {
 			this.nextDigestAt = now + BATCH_WINDOW_MS;
-			this.client?.socket.send(`YELLO digest batches=${this.context().pending}\nrun: yello delivery status`);
+			this.client?.socket.send(`YELLO digest batches=${this.context().pending}\ntool: get_context`);
 		}
 
 		return false;

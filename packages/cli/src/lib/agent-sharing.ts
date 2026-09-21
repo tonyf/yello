@@ -3,12 +3,13 @@ import { z } from "zod";
 import { FileAgentStorage } from "./agent-storage";
 import { cliCommand } from "./current-cli";
 import { AgentSharing, readDirectorySharing } from "./directory-sharing";
+import { CliError } from "./json-output";
 import type { AgentRuntime } from "./runtime";
-import { resolveSessionContext, standaloneSession } from "./session-context";
+import { resolveSessionContext, standaloneSession, type SessionContext } from "./session-context";
 
-export function sharingDirectory(runtime: AgentRuntime): string {
+export function sharingDirectory(runtime: AgentRuntime, explicitContext?: SessionContext): string {
 	try {
-		const context = resolveSessionContext(standaloneSession());
+		const context = explicitContext ?? resolveSessionContext(standaloneSession());
 		const startup = new FileAgentStorage().getStartup(context.key);
 
 		if (
@@ -17,9 +18,16 @@ export function sharingDirectory(runtime: AgentRuntime): string {
 			startup.directory
 		)
 			return startup.directory.path;
-	} catch {
+	} catch (error) {
+		if (explicitContext) throw error;
 		/* Commands outside native startup use their current directory. */
 	}
+
+	if (explicitContext)
+		throw new CliError(
+			"This task has no verified working folder. Resume its host session before saving a folder default.",
+			"sharing_directory_unavailable",
+		);
 
 	return process.cwd();
 }

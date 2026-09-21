@@ -36,7 +36,7 @@ test("Codex failures and unavailable delivery appear in the UI rather than model
 	);
 
 	const failure = hookOutput(failed, "codex");
-	expect(failure.systemMessage).toContain("yello login");
+	expect(failure.systemMessage).toContain(cliCommand(["login"]));
 	expect(failure.systemMessage).not.toContain("remote secret");
 	expect(failure.hookSpecificOutput.additionalContext).toBe("");
 
@@ -103,7 +103,7 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	const base = { state: "ready" as const, handle: "alice/helper", serverUrl: "https://yello.sh", delivery };
 	const missing = claudeOutput({ ...base, stream: { active: false } }).hookSpecificOutput.additionalContext;
 	expect(missing).toContain("Yello stream: not connected for this session.");
-	expect(missing).toContain("delivery ticket --no-pretty");
+	expect(missing).toContain("create_monitor_ticket");
 	expect(missing).toContain("call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols");
 	expect(missing).toContain('description "Yello messages for alice/helper"');
 	expect(missing).toContain("Do not arm again after 4003, 4004, or 4005");
@@ -130,16 +130,14 @@ test("a Claude connector without a live stream gets the exact Monitor arming ins
 	const asked = claudeOutput({ ...base, delivery: unconfigured, askDelivery: true, stream: { active: false } })
 		.hookSpecificOutput.additionalContext;
 
-	expect(asked).toContain(
-		"After the user chooses All chats or Specific peers and the delivery listen command succeeds, run",
-	);
+	expect(asked).toContain("After the user chooses All chats or Specific peers and configure_delivery succeeds, call");
 	expect(asked).toContain("call the Monitor tool");
 
 	// Codex connectors report no stream and never mention one.
 	expect(hookOutput(base, "codex").hookSpecificOutput.additionalContext).not.toContain("Yello stream");
 });
 
-test("sharing uses agent authorization and commands leave environment ownership to the launcher", () => {
+test("sharing uses native tools without assuming a human session or changing launcher environment", () => {
 	const output = claudeOutput({
 		state: "ready",
 		askSharing: true,
@@ -148,7 +146,7 @@ test("sharing uses agent authorization and commands leave environment ownership 
 	});
 
 	const text = output.hookSpecificOutput.additionalContext;
-	expect(text).toContain(cliCommand(["agent", "visibility", "--no-pretty"]));
+	expect(text).toContain("Yello get_context");
 	expect(text).not.toContain("whoami");
 	expect(text).not.toContain("login");
 	expect(text).not.toContain("YELLO_SERVER_URL=");

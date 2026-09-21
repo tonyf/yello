@@ -38,6 +38,11 @@ async function attachSelection(context: SessionContext) {
 /** Status is local observation; it never registers an agent, switches origin, or repairs credentials. */
 export async function sessionStatus(explicitSession?: string) {
 	const context = resolveSessionContext(explicitSession ?? standaloneSession());
+
+	return inspectSessionStatus(context);
+}
+
+export async function inspectSessionStatus(context: SessionContext) {
 	const storage = new FileAgentStorage(undefined, { readOnly: true });
 	const assignment = storage.getAssignment(context.key);
 	const warnings: Array<{ code: string; message: string }> = [];

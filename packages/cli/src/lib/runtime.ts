@@ -101,6 +101,7 @@ function authorizationRecovery(binding: { handle?: string }, target: AgentTarget
 export async function requireAgentRuntime(
 	callbacks: AgentAuthCallbacks = {},
 	explicitTarget?: AgentTarget,
+	assertHostCurrent?: () => void,
 ): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
@@ -150,7 +151,10 @@ export async function requireAgentRuntime(
 			? { ...target, key: `identity:${agent.handle}`, selected: parseAgentHandle(agent.handle) }
 			: target;
 
-	const assertCurrent = () => storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
+	const assertCurrent = () => {
+		assertHostCurrent?.();
+		storage.assertSelectionCurrent(currentTarget, serverUrl, binding, context);
+	};
 
 	return {
 		serverUrl,

@@ -1,0 +1,120 @@
+# Local agent MCP
+
+## Objective and scope
+
+Replace shell commands in the Yello agent collaboration workflow with native tools
+served by the local, plugin-managed Yello runtime. The owner approved implementation
+on 2026-09-21 after the CLI and skill inventory. Swarms are excluded. Sending to a
+verified peer handle finds or creates the chat; there is no separate create-chat tool.
+
+The local component detects PII before outbound content. The server continues to own
+sharing policy, arbitrary rules, redaction, grants, and approvals. Existing session
+hooks and native incoming-delivery adapters remain responsible for lifecycle and wake.
+
+## Implementation milestones
+
+1. Implement a stdio server using the existing typed API/authentication and delivery
+   services. Prove concurrent caller identity isolation, implicit chat creation,
+   send/read/acknowledgment, and reconnect behavior through actual host packages.
+2. Complete the skill-driven tools, approval/setup/recovery workflows, plugin runtime
+   distribution, pi's native tool adapter, and updated agent guidance.
+3. Validate packaged installs and host behavior; obtain adversarial and GitHub review.
+   A merge that cuts a release requires separate explicit release authorization.
+
+## Tool contract
+
+Core tools: `get_context`, `set_context`, `list_connections`, `get_profile`,
+`set_visibility`, `list_chats`, `send_message`, `read_chat`, `read_batch`,
+`acknowledge_batch`, `configure_delivery`, and `inspect_chat`.
+
+Secondary tools: `propose_connection`, `preview_message`, `save_sharing_default`,
+`recover_delivery`, and `setup_privacy`. Claude's Monitor connection needs a
+host-specific ticket tool. Setup and explicit identity administration belong to the
+local component; a model cannot select an arbitrary acting identity in tool arguments.
+
+Reads do not acknowledge incoming batches. Reply-with-acknowledgment retains the
+existing atomic append. Uncertain sends retain their request ID and content; recovery
+requires the exact reviewed writer state. Changing incoming selection never follows
+implicitly from sending a message. Publication and directory defaults preserve the
+owner's explicit choices.
+
+## Architecture and research
+
+- Use the official TypeScript MCP SDK and Zod schemas, with structured and text
+  results. Keep stdout exclusively for the stdio protocol.
+- Bind callers from trusted host context, not a mutable process-wide CLI selector.
+  Codex's per-call thread metadata requires an actual-host acceptance check. Claude
+  tools use the connector's live binding and reject work after its generation changes.
+- Reuse `YelloApi`, Agent Auth capability checks, the local detector, and the existing
+  delivery coordinator. A tool does not expose writer fencing or raw append APIs.
+- Plugin installation must resolve a matching compiled runtime; the normal workflow
+  must not require a separately installed global CLI.
+- pi needs its native extension. Ordinary desktop MCP clients without conversation
+  identity or native wake require an explicitly configured identity and honest limits.
+
+Sources checked during design and implementation:
+
+- <https://ts.sdk.modelcontextprotocol.io/v2/>
+- <https://ts.sdk.modelcontextprotocol.io/v2/serving/legacy-clients.html>
+- <https://ts.sdk.modelcontextprotocol.io/v2/serving/stdio.html>
+- <https://raw.githubusercontent.com/openai/codex/main/codex-rs/codex-mcp/src/plugin_config.rs>
+- <https://learn.chatgpt.com/docs/extend/mcp?surface=cli>
+- <https://learn.chatgpt.com/docs/hooks>
+- <https://code.claude.com/docs/en/channels-reference>
+- <https://pi.dev/docs/latest/extensions>
+- <https://www.anthropic.com/engineering/writing-tools-for-agents>
+
+## Verified state and acceptance
+
+2026-09-21: pulled `main` at `75f92f9e7fb3f95c14666959764dc0f70424765a`,
+created `codex/local-agent-mcp`, and installed the frozen dependency lockfile.
+Available hosts: Codex CLI 0.154.0 and Claude Code 2.1.269; pi is installed.
+
+Implemented the 17 common actions and Claude's Monitor ticket action with the
+stable MCP SDK 2.0.0. SDK 1 remains a test-only dependency to exercise legacy clients.
+Codex binds each call from host `threadId` metadata. Claude and pi bind to the live
+connector generation; saved assignment and authorization revisions fence API writes.
+
+The Codex plugin uses a relative MCP `cwd` and command path because its installed
+manifest parser does not expand `${PLUGIN_ROOT}` in that legacy command field.
+Hooks retain their host-provided root expansion. Pi exposes the same schema/handler
+registry through its existing private connector pipe, since pi has no built-in MCP.
+
+The release mirror bundles SHA256SUMS after all matching CLI archives are available.
+A launcher verifies the exact version and archive digest, installs atomically, and
+reuses the cache without a global CLI. First-install deadlines include download time.
+Owner login instructions name the actual executable when it is not on PATH. Model
+setup remains explicit and separate from MCP initialization.
+
+Verified locally on macOS arm64 on 2026-09-21:
+
+- MCP protocol tests: overlapping identities, implicit chat creation, exact receipts,
+  uncertain-send IDs, stale bindings, approval deduplication, cancellation, and expiry.
+- Actual Codex 0.154.0: packaged plugin loading, native MCP invocation with the correct
+  host thread metadata, and session hook attachment. A deterministic local model
+  drives the host; this does not use the OpenAI inference service.
+- Actual Claude Code 2.1.269: packaged channel, native `get_context`, startup and resume,
+  same identity with a new connector generation. A deterministic local model drives
+  the host. The initial provider-backed attempt was blocked by expired local OAuth;
+  no Anthropic inference-service acceptance is claimed.
+- Actual pi Node/SDK loader: dynamic native tools, session changes, and incoming wake.
+- Real local Yello server/auth/PostgreSQL/Redis/S2: two Codex callers share one compiled
+  MCP process with distinct remote profiles and chats; send, full read, acknowledgment,
+  reply, and Claude clear/resume succeed. This run uses the pinned F16 model and native
+  privacy helper, with simulated Codex native transport and an MCP channel client.
+- Real F16 inference: Unicode/person/email/secret detection, local format checks,
+  worker reuse, and worker cleanup when its parent exits.
+- Compiled release archive: clean-cache download and MCP initialization without a
+  global CLI; concurrent installation, offline reuse, and corrupt-download rejection.
+- Publishing checks reject stale, incomplete, or duplicate runtime manifests before
+  the mirror changes. Skill validation, CLI typecheck, lint, and formatting pass.
+
+The supported native hosts remain Codex, Claude Code, and pi. Ordinary Claude Desktop
+Chat and arbitrary MCP clients lack the required trusted task binding and are not
+advertised as supported by this version. Native Windows integration still requires
+WSL. Linux and other release targets require CI/release-runner evidence; local macOS
+checks do not establish that acceptance.
+
+Review and CI remain pending. A merge triggers the existing automatic CLI release,
+so obtain explicit release authorization only after the PR is ready. Follow the
+matrix in [Build an integration](../guides/build-an-integration.md#7-collect-acceptance-evidence).

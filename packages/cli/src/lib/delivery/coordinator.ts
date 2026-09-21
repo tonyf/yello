@@ -257,7 +257,7 @@ export class DeliveryCoordinator {
 			const previouslyPresented = batch.presented;
 			batch.presented = true;
 			const ack = `${this.commandPrefix} ack --chat ${this.chatId} --batch ${batch.id} --receipt ${batch.handle}`;
-			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${ack}`;
+			const content = `${DELIVERY_INSTRUCTIONS}\n${JSON.stringify({ chatId: this.chatId, batchId: batch.id, receipt: { chat: this.chatId, batch: batch.id, receipt: batch.handle }, source: this.inspection.peer, start: batch.start, end: batch.end, messages: batch.messages.map((m) => ({ position: m.position, message: m.record?.type === "chat.message" ? m.record.message : null })) })}\nACK: ${ack}`;
 
 			const result = await this.adapter.submit(
 				{

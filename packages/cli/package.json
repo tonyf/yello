@@ -51,17 +51,18 @@
 		"@earendil-works/pi-coding-agent": "0.85.1",
 		"@earendil-works/pi-tui": "0.85.1",
 		"@types/bun": "^1.4.0",
+		"@yellobook/privacy": "workspace:*",
 		"@yellobook/server": "*",
 		"better-auth": "^1.7.1",
 		"gunshi": "^0.37.1",
 		"hono": "^4.13.3",
 		"typebox": "^1.3.0",
 		"typescript": "^5.9.3",
-		"@yellobook/privacy": "workspace:*"
+		"@modelcontextprotocol/sdk": "^1.28.0"
 	},
 	"dependencies": {
+		"@modelcontextprotocol/server": "2.0.0",
 		"@sentry/bun": "^10.73.0",
-		"@modelcontextprotocol/sdk": "^1.28.0",
 		"zod": "^4.5.2"
 	},
 	"pi": {

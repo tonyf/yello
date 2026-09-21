@@ -1,6 +1,7 @@
 import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { CliError } from "@/lib/json-output";
+import { requestScope } from "@/lib/request";
 
 export async function fileDigest(path: string) {
 	const hash = new Bun.CryptoHasher("sha256");
@@ -34,9 +35,11 @@ export async function downloadVerified(
 	const abort = new AbortController();
 	let timeout = setTimeout(() => abort.abort(), idleTimeoutMs);
 	let previousBytes = 0;
+	const caller = requestScope.getStore();
+	const signal = caller ? AbortSignal.any([abort.signal, caller]) : abort.signal;
 
 	try {
-		await downloadToFile(url, partial, sha256, maxBytes, abort.signal, (bytes) => {
+		await downloadToFile(url, partial, sha256, maxBytes, signal, (bytes) => {
 			if (bytes > previousBytes) {
 				clearTimeout(timeout);
 				timeout = setTimeout(() => abort.abort(), idleTimeoutMs);

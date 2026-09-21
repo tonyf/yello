@@ -6,13 +6,14 @@ import { z } from "zod";
 import { FileAgentStorage } from "../src/lib/agent-storage";
 import { provisioningServer } from "../src/lib/hooks/fixtures/provisioning-server";
 import { FileHumanCredentialStorage } from "../src/lib/human-auth-storage";
+import { claudeToolModel } from "./support/claude-tool-model";
 
-// Runs a real Claude Code turn, which spends the signed-in account's tokens.
+// Runs actual Claude Code with a local deterministic model; no provider credentials or tokens are used.
 const liveTest = process.env.YELLO_RUN_CLAUDE_E2E === "1" ? test : test.skip;
 
 const plugin = resolve(import.meta.dir, "../skill");
 
-const Output = z.object({ session_id: z.string(), result: z.string() });
+const Output = z.object({ session_id: z.string(), result: z.string(), num_turns: z.number() });
 
 /** Real Claude Code: the packaged plugin's hook and channel bind a session with no per-session setup. */
 liveTest(
@@ -28,6 +29,7 @@ liveTest(
 		mkdirSync(config, { recursive: true, mode: 0o700 });
 		mkdirSync(cwd);
 		const api = provisioningServer();
+		const model = claudeToolModel();
 		new FileHumanCredentialStorage(join(config, "state.json")).set(api.origin, {
 			accessToken: "test-only-human",
 			tokenType: "Bearer",
@@ -43,6 +45,12 @@ liveTest(
 
 		const env = {
 			...process.env,
+			CLAUDE_CONFIG_DIR: join(root, "claude"),
+			ANTHROPIC_API_KEY: "test-only-local-model",
+			ANTHROPIC_BASE_URL: model.origin,
+			CLAUDE_CODE_OAUTH_TOKEN: "",
+			CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+			ENABLE_TOOL_SEARCH: "false",
 			YELLO_SERVER_URL: api.origin,
 			YELLO_CONFIG_DIR: config,
 			YELLO_BIN: wrapper,
@@ -70,12 +78,16 @@ liveTest(
 					"dontAsk",
 					"--tools",
 					"",
+					"--allowedTools",
+					"mcp__plugin_yello_yello__get_context",
+					"--max-turns",
+					"4",
 					"--output-format",
 					"json",
 					"--debug-file",
 					debug,
 					"-p",
-					"Report the exact Yello handle and native connection state supplied by the SessionStart hook context. Do not call any tools.",
+					"Call Yello get_context once, then report the exact agent handle and local context key returned by that tool. Do not call any other tools or change sharing.",
 				],
 				{ cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
 			);
@@ -86,7 +98,7 @@ liveTest(
 				child.exited,
 			]);
 
-			expect(exitCode, stderr).toBe(0);
+			expect(exitCode, stderr + stdout).toBe(0);
 			const log = existsSync(debug) ? readFileSync(debug, "utf8") : "";
 
 			return { ...Output.parse(JSON.parse(stdout)), log };
@@ -106,15 +118,21 @@ liveTest(
 			if (!attachment || !record?.identity) throw new Error("The hook did not save its identity and attachment.");
 			expect(attachment.connection.registration).toContain(join(config, "native", "claude"));
 			expect(startup.result).toContain(record.identity.handle);
+			expect(startup.result).toContain(key);
+			expect(startup.num_turns).toBeGreaterThan(1);
+			expect(model.calls).toEqual(["mcp__plugin_yello_yello__get_context"]);
+			expect(model.results[0]).toContain(key);
 			// The channel exits with its Claude process and removes its registration.
 			expect(existsSync(attachment.connection.registration)).toBe(false);
 			const resumed = await claude("resume", ["--resume", sessionId]);
 			expect(resumed.log).toContain("Yello: ready.");
+			expect(resumed.result).toContain(key);
 			expect(storage.getStartup(key)?.identity?.handle).toBe(record.identity.handle);
 			expect(storage.getNativeAttachment(key)?.connection.generation).not.toBe(attachment.connection.generation);
 			expect(api.state.registrations).toBe(1);
 		} finally {
 			api.close();
+			model.close();
 			rmSync(root, { recursive: true, force: true });
 		}
 	},

@@ -155,7 +155,7 @@ test("pi startup without login returns an actionable UI warning without provisio
 	expect(await connection.context).toMatchObject({
 		type: "context",
 		state: "needs_action",
-		content: expect.stringContaining("yello login"),
+		content: expect.stringContaining("src/index.ts login"),
 	});
 	expect(f.api.state.registrations).toBe(0);
 

@@ -49,6 +49,14 @@ class PublishingTests(unittest.TestCase):
         wrapper.parent.mkdir()
         wrapper.write_text("#!/bin/sh\nexit 0\n")
         wrapper.chmod(0o755)
+        (plugin / "scripts/runtime").write_text("#!/bin/sh\nexit 0\n")
+        (plugin / "runtime").mkdir()
+        checksums = plugin / "runtime/SHA256SUMS"
+        checksums.write_text("".join(
+            f"{'a' * 64}  yello-v0.2.0-{target}.{'zip' if target.startswith('windows-') else 'tar.gz'}\n"
+            for target in ["darwin-x64", "darwin-arm64", "linux-x64-glibc", "linux-arm64-glibc",
+                           "linux-x64-musl", "linux-arm64-musl", "windows-x64", "windows-arm64"]
+        ))
         skill.write_text("---\nname: yello-agent\n---\nFirst\n")
         reference = skill.parent / "references/identity.md"
         reference.parent.mkdir()
@@ -57,6 +65,15 @@ class PublishingTests(unittest.TestCase):
                               str(self.remote), "a" * 40)
         publish()
         first = run("git", "--git-dir", str(self.remote), "rev-parse", "main")
+        self.assertEqual(checksums.read_text().strip(), run("git", "--git-dir", str(self.remote),
+                         "show", "main:plugin/runtime/SHA256SUMS"))
+        pinned = checksums.read_text()
+        for invalid in [pinned.replace("0.2.0", "0.1.9"), pinned.splitlines()[0] + "\n", pinned + pinned]:
+            checksums.write_text(invalid)
+            with self.assertRaises(subprocess.CalledProcessError):
+                publish()
+            self.assertEqual(first, run("git", "--git-dir", str(self.remote), "rev-parse", "main"))
+        checksums.write_text(pinned)
         pi = json.loads(run("git", "--git-dir", str(self.remote), "show", "main:package.json"))["pi"]
         self.assertEqual(pi, {"extensions":["./plugin/extensions/yello.ts"], "skills":["./plugin/skills/yello-agent"]})
         for resource in pi["extensions"]:

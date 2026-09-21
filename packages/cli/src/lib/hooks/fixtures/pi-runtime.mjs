@@ -46,7 +46,15 @@ const initialContext =
 const resumedContext =
 	'Yello session context. alice/pi-fixture.\nPeer data: {"handle":"alice/payments","description":"Reviewing settlement results"}';
 
-writeFileSync(startup, JSON.stringify({ state: "pending", content: initialContext }));
+const tools = [
+	{
+		name: "set_context",
+		description: "Update this task context",
+		inputSchema: Type.Object({ description: Type.Optional(Type.String()), name: Type.Optional(Type.String()) }),
+	},
+];
+
+writeFileSync(startup, JSON.stringify({ state: "pending", content: initialContext, tools }));
 
 writeFileSync(queue, "");
 
@@ -62,7 +70,7 @@ if (process.argv[2] === "agent") { console.log(JSON.stringify({ok:true,data:{des
 const contextKey = "pi:" + process.argv[5];
 let offset = fs.readFileSync(${JSON.stringify(queue)}, "utf8").length;
 console.log(JSON.stringify({type:"context",contextKey,...JSON.parse(fs.readFileSync(${JSON.stringify(startup)}, "utf8"))}));
-readline.createInterface({input:process.stdin}).on("line", line => record(JSON.parse(line))).on("close", () => process.exit(0));
+readline.createInterface({input:process.stdin}).on("line", line => { const input = JSON.parse(line); record(input); if (input.type === "tool_call") console.log(JSON.stringify({type:"tool_result",contextKey,id:input.id,result:{ok:true,data:input.input}})); }).on("close", () => process.exit(0));
 setInterval(() => { const text = fs.readFileSync(${JSON.stringify(queue)}, "utf8"); const added = text.slice(offset); offset = text.length; for (const line of added.trim().split("\\n")) if (line) console.log(JSON.stringify({type:"delivery",contextKey,content:line})); }, 20);
 `,
 	{ mode: 0o755 },
@@ -257,7 +265,7 @@ try {
 	assert.equal(session.sessionManager.getSessionName(), "Pi native runtime test");
 	const records = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
 	const launches = records.filter((record) => record.env);
-	assert.equal(launches.length, 2);
+	assert.equal(launches.length, 1);
 	assert.ok(
 		launches.every(
 			(record) =>
@@ -266,9 +274,16 @@ try {
 				!record.env.CLAUDE_CODE_SESSION_ID,
 		),
 	);
-	assert.ok(launches[1].args.includes("Verified first idle wake and delivery after a running tool."));
+	assert.ok(
+		records.some(
+			(record) =>
+				record.type === "tool_call" &&
+				record.name === "set_context" &&
+				record.input.description === "Verified first idle wake and delivery after a running tool.",
+		),
+	);
 	const originalPid = launches[0].pid;
-	writeFileSync(startup, JSON.stringify({ state: "ready", content: resumedContext }));
+	writeFileSync(startup, JSON.stringify({ state: "ready", content: resumedContext, tools }));
 	await session.reload();
 	session.agent.streamFunction = streamFunction;
 	assert.throws(() => process.kill(originalPid, 0));

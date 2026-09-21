@@ -1,7 +1,7 @@
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { Server, Transport } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { CliError } from "@/lib/json-output";
+import type { AgentTools } from "@/lib/mcp/tools";
 import { CLI_VERSION } from "@/lib/version";
 import type { DeliveryCoordinator } from "./coordinator";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
@@ -37,20 +37,28 @@ export class ClaudeAdapter implements NativeAdapter {
 	constructor(
 		actions: ChannelActions,
 		private readonly stream?: DeliveryStream,
+		private readonly tools?: AgentTools,
 	) {
 		// Ordinary CLI imports never load the MCP SDK. Only constructing a channel loads its server.
 		this.server = this.createServer(actions);
 	}
 	private async createServer(actions: ChannelActions) {
-		const [{ Server }, { CallToolRequestSchema, ListToolsRequestSchema }] = await Promise.all([
-			import("@modelcontextprotocol/sdk/server/index.js"),
-			import("@modelcontextprotocol/sdk/types.js"),
+		const [{ McpServer }, { createAgentMcpServer }] = await Promise.all([
+			import("@modelcontextprotocol/server"),
+			import("@/lib/mcp/server"),
 		]);
 
-		const server = new Server(
-			{ name: "yello", version: CLI_VERSION },
-			{ capabilities: { experimental: { "claude/channel": {} }, tools: {} }, instructions: DELIVERY_INSTRUCTIONS },
-		);
+		const mcp = this.tools
+			? createAgentMcpServer(this.tools, { claude: true })
+			: new McpServer(
+					{ name: "yello", version: CLI_VERSION },
+					{
+						capabilities: { experimental: { "claude/channel": {} }, tools: {} },
+						instructions: DELIVERY_INSTRUCTIONS,
+					},
+				);
+
+		const server = mcp.server;
 
 		server.oninitialized = () => {
 			this.initialized = true;
@@ -65,48 +73,44 @@ export class ClaudeAdapter implements NativeAdapter {
 			actions.closed();
 		};
 
-		server.setRequestHandler(ListToolsRequestSchema, async () => ({
-			tools: [
+		if (!this.tools) {
+			const invoke = async (run: () => ReturnType<ChannelActions["read"]>) => {
+				try {
+					return { content: [{ type: "text" as const, text: JSON.stringify(await run()) }] };
+				} catch (error) {
+					const failure =
+						error instanceof CliError
+							? error
+							: new DeliveryFailure("Yello tool failed.", "internal_error", "stop");
+
+					return {
+						isError: true,
+						content: [
+							{ type: "text" as const, text: JSON.stringify({ code: failure.code, message: failure.message }) },
+						],
+					};
+				}
+			};
+
+			mcp.registerTool(
+				"read_batch",
 				{
-					name: "read_batch",
 					description: "Read this receiver's pending Yello batch.",
-					inputSchema: { ...z.toJSONSchema(ReadBatchInput), type: "object" as const },
+					inputSchema: ReadBatchInput,
 					annotations: { readOnlyHint: true },
 				},
+				async (input) => invoke(() => actions.read(input)),
+			);
+			mcp.registerTool(
+				"acknowledge_batch",
 				{
-					name: "acknowledge_batch",
 					description: "Acknowledge receipt even when ignoring a batch.",
-					inputSchema: { ...z.toJSONSchema(AcknowledgeBatchInput), type: "object" as const },
+					inputSchema: AcknowledgeBatchInput,
 					annotations: { destructiveHint: false, idempotentHint: true },
 				},
-			],
-		}));
-		server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: input } }, { signal }) => {
-			try {
-				let data: unknown;
-
-				if (name === "read_batch") data = await actions.read(ReadBatchInput.parse(input));
-				else if (name === "acknowledge_batch")
-					data = await actions.acknowledge(AcknowledgeBatchInput.parse(input), signal);
-				else throw new DeliveryFailure("Unknown Yello tool.", "invalid_selector", "stop");
-
-				return { content: [{ type: "text", text: JSON.stringify(data) }] };
-			} catch (error) {
-				const failure =
-					error instanceof CliError
-						? error
-						: new DeliveryFailure(
-								error instanceof z.ZodError ? "Invalid batch selector." : "Yello tool failed.",
-								error instanceof z.ZodError ? "invalid_selector" : "internal_error",
-								"stop",
-							);
-
-				return {
-					isError: true,
-					content: [{ type: "text", text: JSON.stringify({ code: failure.code, message: failure.message }) }],
-				};
-			}
-		});
+				async (input, ctx) => invoke(() => actions.acknowledge(input, ctx.mcpReq.signal)),
+			);
+		}
 
 		return server;
 	}
@@ -188,6 +192,7 @@ export class ClaudeAdapter implements NativeAdapter {
 	}
 	async close() {
 		this.initialized = false;
+		this.tools?.close();
 		await (await this.server).close();
 	}
 }

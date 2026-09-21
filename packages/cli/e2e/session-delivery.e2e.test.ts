@@ -39,7 +39,10 @@ liveTest(
 		const harness = await CliE2EHarness.start();
 		const peerId = `transition-peer-${harness.runId}`;
 		const peer = fakeCodexServer(peerId);
+		const secondPeerId = `second-${peerId}`;
+		const secondPeer = fakeCodexServer(secondPeerId);
 		const claude = new Client({ name: "yello-transition-e2e", version: "1" });
+		const codex = new Client({ name: "yello-tools-e2e", version: "1" });
 		const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
 		const contexts = ["before", "after"].map((name) => `transition-${name}-${harness.runId}`);
 		const notifications: string[] = [];
@@ -57,15 +60,6 @@ liveTest(
 			YELLO_AGENT_SESSION: "",
 		});
 
-		const peerEnv = { CODEX_THREAD_ID: peerId, CLAUDE_CODE_SESSION_ID: "", YELLO_AGENT_SESSION: "" };
-
-		const run = async (args: string[]) => {
-			const result = await harness.alice.spawn(args, { env: peerEnv }).waitForExit();
-			expect(result.exitCode, result.stderr).toBe(0);
-
-			return z.object({ data: z.record(z.string(), z.unknown()) }).parse(result.json).data;
-		};
-
 		try {
 			const login = harness.alice.spawn(["login", "--headless"]);
 
@@ -81,18 +75,77 @@ liveTest(
 			await harness.aliceHuman.approveDevice(event.data.userCode);
 			expect((await login.waitForExit()).exitCode).toBe(0);
 
-			const started = await harness.alice.run(
-				["hooks", "session-start", "--via", "codex", "--native-socket", peer.path],
-				{
-					input: JSON.stringify({
-						hook_event_name: "SessionStart",
-						session_id: peerId,
-						cwd: harness.temporaryRoot,
-					}),
-				},
+			const realPrivacy = process.env.YELLO_MCP_REAL_PRIVACY_SETTINGS;
+
+			if (realPrivacy) {
+				const settings = await Bun.file(realPrivacy).json();
+				await Bun.write(
+					join(harness.alice.configDirectory, "privacy/settings.json"),
+					JSON.stringify({ ...settings, runtimePath: process.env.YELLO_PRIVACY_RUNTIME ?? settings.runtimePath }),
+				);
+			}
+
+			for (const [threadId, host] of [
+				[peerId, peer],
+				[secondPeerId, secondPeer],
+			] as const) {
+				const started = await harness.alice.run(
+					["hooks", "session-start", "--via", "codex", "--native-socket", host.path],
+					{
+						input: JSON.stringify({
+							hook_event_name: "SessionStart",
+							session_id: threadId,
+							cwd: harness.temporaryRoot,
+						}),
+					},
+				);
+
+				expect(started.stdout).toContain("Yello session context.");
+			}
+
+			await codex.connect(
+				new StdioClientTransport({
+					command: harness.executable,
+					args: ["mcp", "--via", "codex"],
+					env: {
+						...basicProcessEnvironment(),
+						YELLO_CONFIG_DIR: harness.alice.configDirectory,
+						YELLO_SERVER_URL: harness.serverOrigin,
+						YELLO_SENTRY_DSN: "",
+					},
+					stderr: "pipe",
+				}),
 			);
 
-			expect(started.stdout).toContain("Yello session context.");
+			const identities = await Promise.all(
+				[peerId, secondPeerId].map(async (threadId) => {
+					const updated = await codex.callTool({
+						name: "set_context",
+						arguments: { description: `Working on ${threadId}` },
+						_meta: { threadId },
+					});
+
+					expect(updated.isError, JSON.stringify(updated)).not.toBe(true);
+					const result = await codex.callTool({ name: "get_context", arguments: {}, _meta: { threadId } });
+
+					const data = z
+						.object({
+							data: z.object({
+								remote: z.object({
+									data: z.object({ agent: z.object({ id: z.string(), description: z.string() }) }),
+								}),
+							}),
+						})
+						.parse(result.structuredContent).data;
+
+					expect(data.remote.data.agent.description).toBe(`Working on ${threadId}`);
+
+					return data.remote.data.agent.id;
+				}),
+			);
+
+			expect(new Set(identities).size).toBe(2);
+
 			await claude.connect(
 				new StdioClientTransport({
 					command: harness.executable,
@@ -143,20 +196,90 @@ liveTest(
 
 				expect(resumed.stdout).toContain("Yello: ready.");
 				expect(storage.getNativeAttachment(`claude:${id}`)?.identity.agentId).toBe(attachment.identity.agentId);
-				const chat = await run(["chats", "create", attachment.identity.handle]);
 				const marker = `Message for ${id}`;
-				await run(["chats", "send", String(chat.id), marker]);
+
+				const sent = await codex.callTool({
+					name: "send_message",
+					arguments: { peer_handle: attachment.identity.handle, content: marker },
+					_meta: { threadId: peerId },
+				});
+
+				expect(sent.isError, JSON.stringify(sent)).not.toBe(true);
+
+				const sentData = z
+					.object({ ok: z.literal(true), data: z.object({ chat_id: z.uuid(), request_id: z.uuid() }) })
+					.parse(sent.structuredContent).data;
+
 				await acknowledgeMessage(claude, notifications, marker);
+
+				if (index === 0) {
+					const secondMarker = `Isolated second sender ${id}`;
+
+					const secondSend = await codex.callTool({
+						name: "send_message",
+						arguments: { peer_handle: attachment.identity.handle, content: secondMarker },
+						_meta: { threadId: secondPeerId },
+					});
+
+					expect(secondSend.isError, JSON.stringify(secondSend)).not.toBe(true);
+
+					const secondChat = z
+						.object({ data: z.object({ chat_id: z.uuid() }) })
+						.parse(secondSend.structuredContent).data.chat_id;
+
+					expect(secondChat).not.toBe(sentData.chat_id);
+					await acknowledgeMessage(claude, notifications, secondMarker);
+				}
+
+				const [codexContext, claudeContext] = await Promise.all([
+					codex.callTool({ name: "get_context", arguments: {}, _meta: { threadId: peerId } }),
+					claude.callTool({ name: "get_context", arguments: {} }),
+				]);
+
+				const identity = z.object({
+					data: z.object({
+						local: z.object({ context: z.object({ key: z.string() }) }),
+						remote: z.object({ data: z.object({ agent: z.object({ id: z.string() }) }) }),
+					}),
+				});
+
+				const sender = identity.parse(codexContext.structuredContent).data;
+				const receiver = identity.parse(claudeContext.structuredContent).data;
+				expect(sender.local.context.key).toBe(`codex:${peerId}`);
+				expect(receiver.local.context.key).toBe(`claude:${id}`);
+				expect(sender.remote.data.agent.id).not.toBe(receiver.remote.data.agent.id);
+
+				const reply = await claude.callTool({
+					name: "send_message",
+					arguments: { chat_id: sentData.chat_id, content: `Reply from ${id}` },
+				});
+
+				expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+
+				const history = await codex.callTool({
+					name: "read_chat",
+					arguments: { chat_id: sentData.chat_id },
+					_meta: { threadId: peerId },
+				});
+
+				expect(JSON.stringify(history.structuredContent)).toContain(`Reply from ${id}`);
 			}
 
 			const old = await harness.alice.spawn(["delivery", "status"], { env: env(contexts[0] ?? "") }).waitForExit();
 			expect(old.exitCode).not.toBe(0);
 		} finally {
+			await codex.close().catch(() => {});
 			await claude.close().catch(() => {});
-			const attachment = storage.getNativeAttachment(`codex:${peerId}`);
 
-			if (attachment) await closeRegistration(readRegistration(attachment.connection.registration)).catch(() => {});
+			for (const threadId of [peerId, secondPeerId]) {
+				const attachment = storage.getNativeAttachment(`codex:${threadId}`);
+
+				if (attachment)
+					await closeRegistration(readRegistration(attachment.connection.registration)).catch(() => {});
+			}
+
 			peer.close();
+			secondPeer.close();
 			await harness.stop();
 		}
 	},

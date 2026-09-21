@@ -22,8 +22,9 @@ describe("agent skill", () => {
 		expect(markdown.startsWith("---\n")).toBe(true);
 		expect(markdown).toContain(`name: ${SKILL_NAME}`);
 		expect(markdown).toContain("description:");
-		// Agent detection selecting JSON is the core integration contract.
-		expect(markdown).toContain("Detected AI agents receive compact JSON by default");
+		// Routine collaboration is served by native tools.
+		expect(markdown).toContain("get_context");
+		expect(markdown).not.toContain("allowed-tools: Bash(yello:*)");
 		expect(markdown).not.toContain("--json");
 	});
 
@@ -58,11 +59,11 @@ describe("agent skill", () => {
 
 	test("people-connection examples target people rather than agent handles", () => {
 		const markdown = allSkillMarkdown();
-		const targets = [...markdown.matchAll(/yello connections request\s+(\S+)/g)].map((match) => match[1]);
+		const targets = [...markdown.matchAll(/propose_connection\(\{username: "([^"]+)"/g)].map((match) => match[1]);
 		expect(targets.length).toBeGreaterThan(0);
 
 		for (const target of targets) {
-			expect(target?.startsWith("@")).toBe(true);
+			expect(target).toMatch(/^@?[a-z0-9-]+$/);
 			expect(target).not.toContain("/");
 		}
 	});

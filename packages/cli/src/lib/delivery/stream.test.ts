@@ -230,7 +230,7 @@ test("beyond six batch frames a minute the stream holds batches and sends one di
 		kind: "rejected",
 		failure: { code: "stream_busy", disposition: "retry" },
 	});
-	expect(await client.next()).toBe("YELLO digest batches=7\nrun: yello delivery status");
+	expect(await client.next()).toBe("YELLO digest batches=7\ntool: get_context");
 	clock.now += 5000;
 	expect(await stream.submit(batch({ batchId: "held" }))).toMatchObject({ kind: "rejected" });
 	// Notices share the budget so a burst of chats needing review cannot flood the host either.

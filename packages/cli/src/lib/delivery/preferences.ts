@@ -2,7 +2,7 @@ import { z } from "zod";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { CliError } from "@/lib/json-output";
 import { requireAgentHandle, type AgentRuntime } from "@/lib/runtime";
-import { resolveSessionContext, standaloneSession } from "@/lib/session-context";
+import { resolveSessionContext, standaloneSession, type SessionContext } from "@/lib/session-context";
 import { localDeliveryRequest } from "./client";
 import type { DeliveryPreference } from "./subscription";
 
@@ -19,8 +19,9 @@ export async function configureDelivery(
 	runtime: AgentRuntime,
 	action: "listen" | "pause" | "resume",
 	input: PreferenceCommand,
+	context?: SessionContext,
 ) {
-	const { storage, assignment, target, preference } = preferenceFor(runtime);
+	const { storage, assignment, target, preference } = preferenceFor(runtime, context);
 	const modes = Number(!!input.all) + Number(!!input.peer?.length) + Number(!!input["not-now"]);
 
 	if (modes > 1) throw new CliError("Choose --all, --peer, or --not-now.", "invalid_arguments");
@@ -43,7 +44,7 @@ export async function configureDelivery(
 		{ selection, paused, questionOffered: true },
 	);
 
-	const connection = await localDeliveryRequest("refresh", {}, runtime).catch((error) => ({
+	const connection = await localDeliveryRequest("refresh", {}, runtime, context).catch((error) => ({
 		state: "needs_action",
 		code: error instanceof CliError ? error.code : "native_connection_failed",
 	}));
@@ -51,8 +52,8 @@ export async function configureDelivery(
 	return { preference: saved, connection };
 }
 
-function preferenceFor(runtime: AgentRuntime) {
-	const context = resolveSessionContext(standaloneSession());
+function preferenceFor(runtime: AgentRuntime, explicitContext?: SessionContext) {
+	const context = explicitContext ?? resolveSessionContext(standaloneSession());
 
 	if (context.harness === "standalone")
 		throw new CliError("Configure delivery from the native session.", "native_context_required");

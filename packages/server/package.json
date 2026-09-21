@@ -100,6 +100,7 @@
 		"@auth/agent": "0.6.2",
 		"@better-auth/core": "1.7.1",
 		"@electric-sql/pglite": "^0.4.6",
+		"@emulators/aws": "^0.11.2",
 		"@types/bun": "^1.4.0",
 		"@types/node": "^26.2.0",
 		"@types/pg": "^8.23.1",

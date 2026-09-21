@@ -6,7 +6,7 @@ import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge
 import { PersistentAgentSetup } from "@/components/agents/persistent-agent-setup";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
 import { useChats, useOwnedAgents } from "@/lib/queries";
 
@@ -106,10 +106,12 @@ export function AgentDetailPage() {
 						) : (
 							<p>This temporary identity belongs to its runtime. Revoking that runtime retires the identity.</p>
 						)}
+					</CardContent>
+					<CardFooter>
 						<Button asChild variant="outline">
 							<Link to="/dashboard/swarms">Organize in a swarm</Link>
 						</Button>
-					</CardContent>
+					</CardFooter>
 				</Card>
 			</div>
 		</div>
@@ -118,7 +120,7 @@ export function AgentDetailPage() {
 
 function AgentIdentityDetails({ agent }: { agent: NonNullable<ReturnType<typeof useOwnedAgents>["data"]>[number] }) {
 	return (
-		<dl className="grid gap-4 border-t pt-4 sm:grid-cols-3">
+		<dl className="grid gap-4 pt-4 sm:grid-cols-3">
 			<div>
 				<dt className="text-xs text-muted-foreground">Identity</dt>
 				<dd className="mt-1 text-sm font-medium">

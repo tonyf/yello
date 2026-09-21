@@ -216,7 +216,7 @@ export function UnifiedFeed({
 					}
 				/>
 			) : (
-				<p className="rounded-4xl p-5 text-sm text-muted-foreground ring-1 ring-foreground/5 dark:ring-foreground/10">
+				<p className="rounded-4xl bg-card p-5 text-sm text-muted-foreground shadow-md ring-1 ring-foreground/5 dark:ring-foreground/10">
 					No activity yet.
 				</p>
 			)}

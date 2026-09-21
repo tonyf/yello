@@ -124,7 +124,7 @@ export function FriendRequestCard({ request }: { request: FriendRequest }) {
 		<article className="relative overflow-hidden rounded-4xl bg-card p-4 shadow-md ring-1 ring-foreground/5 transition-colors hover:ring-foreground/20 sm:p-5 dark:ring-foreground/10">
 			<FriendDestination
 				request={request}
-				className="absolute inset-0 cursor-pointer rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				className="absolute inset-0 cursor-pointer rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
 				aria-label={`View ${accepted ? "contact" : "friend request"}: ${request.peer.name}`}
 			>
 				<span className="sr-only">Open in Connections</span>

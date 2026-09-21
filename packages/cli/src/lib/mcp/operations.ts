@@ -1,5 +1,5 @@
-import type { ApprovalInfo } from "@auth/agent";
-import { CliError } from "@/lib/json-output";
+import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
+import { CliError, errorDocument } from "@/lib/json-output";
 import { jsonData, type ToolData } from "./result";
 
 export type Operation = {
@@ -105,15 +105,11 @@ export class ToolOperations {
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Exception boundary for API, filesystem, SDK, and transport failures.
 export function toolError(error: unknown) {
-	if (error instanceof CliError)
-		return {
-			code: error.code,
-			message: error.message,
-			status: error.status,
-			details: errorDetails(error.details),
-			requestId: error.requestId,
-			retryAfterSeconds: error.retryAfterSeconds,
-		};
+	if (error instanceof CliError || error instanceof AgentAuthSDKError) {
+		const projected = errorDocument(error).error;
+
+		return { ...projected, details: errorDetails(projected.details) };
+	}
 
 	if (error instanceof Error && error.name === "AbortError")
 		return { code: "cancelled", message: "The operation was cancelled. Inspect state before retrying a write." };

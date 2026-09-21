@@ -61,6 +61,8 @@ Sources checked during design and implementation:
 - <https://learn.chatgpt.com/docs/extend/mcp?surface=cli>
 - <https://learn.chatgpt.com/docs/hooks>
 - <https://code.claude.com/docs/en/channels-reference>
+- <https://code.claude.com/docs/en/mcp>
+- <https://code.claude.com/docs/en/plugins-reference>
 - <https://pi.dev/docs/latest/extensions>
 - <https://www.anthropic.com/engineering/writing-tools-for-agents>
 
@@ -81,8 +83,10 @@ Hooks retain their host-provided root expansion. Pi exposes the same schema/hand
 registry through its existing private connector pipe, since pi has no built-in MCP.
 
 The release mirror bundles SHA256SUMS after all matching CLI archives are available.
+Npm prepack also verifies and includes the complete matching release manifest.
 A launcher verifies the exact version and archive digest, installs atomically, and
-reuses the cache without a global CLI. First-install deadlines include download time.
+reuses the cache without a global CLI. Unique owner filenames fence concurrent stale
+installer reclamation. First-install deadlines include download time.
 Owner login instructions name the actual executable when it is not on PATH. Model
 setup remains explicit and separate from MCP initialization.
 
@@ -97,6 +101,11 @@ Verified locally on macOS arm64 on 2026-09-21:
   same identity with a new connector generation. A deterministic local model drives
   the host. The initial provider-backed attempt was blocked by expired local OAuth;
   no Anthropic inference-service acceptance is claimed.
+- Claude cold-start recovery with the real compiled archive: a 35-second download
+  exceeded the 30-second MCP timeout; the hook finished the single download and saved
+  the identity. Immediate resume retained Claude's cached failure. Native reconnect
+  then restored `get_context` and the channel with the same session/agent and no second
+  download, exercising the same implementation as `/mcp` → Reconnect.
 - Actual pi Node/SDK loader: dynamic native tools, session changes, and incoming wake.
 - Real local Yello server/auth/PostgreSQL/Redis/S2: two Codex callers share one compiled
   MCP process with distinct remote profiles and chats; send, full read, acknowledgment,
@@ -105,14 +114,18 @@ Verified locally on macOS arm64 on 2026-09-21:
 - Real F16 inference: Unicode/person/email/secret detection, local format checks,
   worker reuse, and worker cleanup when its parent exits.
 - Compiled release archive: clean-cache download and MCP initialization without a
-  global CLI; concurrent installation, offline reuse, and corrupt-download rejection.
+  global CLI; concurrent installation, dead/empty-lock recovery, offline reuse, and
+  corrupt-download rejection. Wget tests cover a stalled download's total deadline
+  and immediate completion of a successful download without an orphan timer.
 - Publishing checks reject stale, incomplete, or duplicate runtime manifests before
   the mirror changes. Skill validation, CLI typecheck, lint, and formatting pass.
 
 The supported native hosts remain Codex, Claude Code, and pi. Ordinary Claude Desktop
 Chat and arbitrary MCP clients lack the required trusted task binding and are not
 advertised as supported by this version. Native Windows integration still requires
-WSL. Linux and other release targets require CI/release-runner evidence; local macOS
+WSL. Claude's parent MCP connection timeout defaults to 30 seconds and has no plugin-local
+override; a slower first runtime download requires explicit `/mcp` reconnect once cached, or
+an owner launch with `MCP_TIMEOUT=150000`. The startup diagnostic explains this path. Linux and other release targets require CI/release-runner evidence; local macOS
 checks do not establish that acceptance.
 
 Review and CI remain pending. A merge triggers the existing automatic CLI release,

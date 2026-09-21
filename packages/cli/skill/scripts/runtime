@@ -50,28 +50,53 @@ if [ -x "$destination/yello" ] && [ -f "$destination/.verified" ]; then
 fi
 
 lock="$destination.lock"
-locked=false
+owner_file=""
 stage=""
+download_pid=""
+watchdog_pid=""
 cleanup() {
+  if [ -n "$watchdog_pid" ]; then kill "$watchdog_pid" 2>/dev/null || true; fi
+  if [ -n "$download_pid" ]; then kill "$download_pid" 2>/dev/null || true; fi
   if [ -n "$stage" ]; then rm -rf "$stage"; fi
-  if [ "$locked" = true ]; then rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; fi
+  if [ -n "$owner_file" ] && rm "$owner_file" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 attempt=0
-until mkdir "$lock" 2>/dev/null; do
+empty_observations=0
+while :; do
+  if mkdir "$lock" 2>/dev/null; then
+    owner_file="$(mktemp "$lock/owner.$$.XXXXXX" 2>/dev/null || true)"
+    # An empty lock can be reclaimed while its creator is suspended. Only the
+    # sole claimant may proceed after writing into a possibly replaced directory.
+    if [ -n "$owner_file" ] && [ "$(ls -A "$lock" 2>/dev/null)" = "${owner_file##*/}" ]; then break; fi
+    if [ -n "$owner_file" ] && rm "$owner_file" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi
+    owner_file=""
+  fi
   if [ -x "$destination/yello" ] && [ -f "$destination/.verified" ]; then printf '%s\n' "$destination/yello"; exit 0; fi
-  lock_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-  case "$lock_pid" in
-    ''|*[!0-9]*) ;;
-    *) if ! kill -0 "$lock_pid" 2>/dev/null; then rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; continue; fi ;;
-  esac
+  # Unlink only the observed owner's unique filename. A racing reclaimer cannot
+  # remove a successor's ownership after the old directory has been replaced.
+  for candidate in "$lock"/owner.*; do
+    [ -f "$candidate" ] || continue
+    owner_part="${candidate##*/owner.}"
+    lock_pid="${owner_part%%.*}"
+    case "$lock_pid" in
+      ''|*[!0-9]*) ;;
+      *) if ! kill -0 "$lock_pid" 2>/dev/null; then
+           if rm "$candidate" 2>/dev/null; then rmdir "$lock" 2>/dev/null || true; fi
+         fi ;;
+    esac
+  done
+  if [ -d "$lock" ] && [ -z "$(ls -A "$lock" 2>/dev/null)" ]; then
+    empty_observations=$((empty_observations + 1))
+    if [ "$empty_observations" -ge 5 ]; then rmdir "$lock" 2>/dev/null || true; fi
+  else
+    empty_observations=0
+  fi
   attempt=$((attempt + 1))
   [ "$attempt" -lt 120 ] || { echo 'Yello: another runtime installation has not finished. Resume this session to retry.' >&2; exit 1; }
   sleep 1
 done
-locked=true
-printf '%s\n' "$$" > "$lock/pid"
 if [ -x "$destination/yello" ] && [ -f "$destination/.verified" ]; then printf '%s\n' "$destination/yello"; exit 0; fi
 stage="$(mktemp -d "$cache/.download.XXXXXX")"
 archive="$stage/$artifact"
@@ -80,7 +105,24 @@ printf 'Yello: installing plugin runtime %s for %s.\n' "$version" "$target" >&2
 if command -v curl >/dev/null 2>&1; then
   curl -fsSL --connect-timeout 10 --max-time 110 "$url" -o "$archive"
 elif command -v wget >/dev/null 2>&1; then
-  wget -q -T 110 -O "$archive" "$url"
+  wget -q -t 1 -T 110 -O "$archive" "$url" &
+  download_pid=$!
+  (
+    watchdog_sleep=""
+    trap 'if [ -n "$watchdog_sleep" ]; then kill "$watchdog_sleep" 2>/dev/null || true; fi; exit 0' HUP INT TERM
+    sleep 110 &
+    watchdog_sleep=$!
+    wait "$watchdog_sleep" || exit 0
+    kill "$download_pid" 2>/dev/null || true
+  ) </dev/null >/dev/null 2>&1 &
+  watchdog_pid=$!
+  download_result=0
+  wait "$download_pid" || download_result=$?
+  download_pid=""
+  kill "$watchdog_pid" 2>/dev/null || true
+  wait "$watchdog_pid" 2>/dev/null || true
+  watchdog_pid=""
+  [ "$download_result" -eq 0 ] || { echo 'Yello: runtime download failed or exceeded its 110-second deadline.' >&2; exit 1; }
 else
   echo 'Yello: curl or wget is required for the first runtime download.' >&2; exit 1
 fi

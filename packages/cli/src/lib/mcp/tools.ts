@@ -309,7 +309,7 @@ export class AgentTools {
 					error.retryAfterSeconds,
 				);
 			throw new CliError(
-				"Send outcome unknown. Retry the SAME chat_id, content, and request_id through this coordinator. Inspect delivery before replacing it.",
+				"Send outcome unknown. Inspect this chat first. If the coordinator permits replay, use the SAME chat_id, content, and request_id. A frozen writer requires reviewed recovery; do not replace the send automatically.",
 				"delivery_outcome_unknown",
 				undefined,
 				details,

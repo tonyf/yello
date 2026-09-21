@@ -110,7 +110,7 @@ export const toolDescriptions: Record<ToolName, ToolDescription> = {
 	list_chats: { description: "List the current agent's chats with pagination.", readOnly: true, idempotent: true },
 	send_message: {
 		description:
-			"Send to chat_id, or verify peer_handle and find/create its chat. Returns chat_id and request_id. Retry an uncertain send with the SAME chat_id, content, and request_id. Applies local PII detection and server sharing rules. Does not change visibility or incoming selection.",
+			"Send to chat_id, or verify peer_handle and find/create its chat. Returns chat_id and request_id. Inspect an uncertain send; retries must use the SAME chat_id, content, and request_id. A frozen writer requires reviewed recovery. Applies local PII detection and server sharing rules. Does not change visibility or incoming selection.",
 		readOnly: false,
 		idempotent: false,
 	},

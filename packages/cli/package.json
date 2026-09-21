@@ -37,7 +37,7 @@
 		"build:privacy": "bun run scripts/build-privacy.ts",
 		"build:npm": "bun run scripts/build-npm.ts",
 		"lint": "oxlint .",
-		"prepack": "bun run build:npm",
+		"prepack": "bun run build:npm && bun run scripts/prepare-plugin-runtime.ts",
 		"test": "bun test --timeout 30000",
 		"test:e2e": "YELLO_RUN_CLI_E2E=1 bun test --timeout 300000 e2e/cli-live-server.e2e.test.ts",
 		"typecheck": "tsc --noEmit",

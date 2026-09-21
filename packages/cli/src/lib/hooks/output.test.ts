@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { cliCommand } from "@/lib/current-cli";
 import { CliError } from "@/lib/json-output";
 import { hookOutput, piStartupContext, startupFailure, type StartupResult } from "./output";
 
@@ -36,7 +35,7 @@ test("Codex failures and unavailable delivery appear in the UI rather than model
 	);
 
 	const failure = hookOutput(failed, "codex");
-	expect(failure.systemMessage).toContain(cliCommand(["login"]));
+	expect(failure.systemMessage).toContain(" login, then start or resume this thread.");
 	expect(failure.systemMessage).not.toContain("remote secret");
 	expect(failure.hookSpecificOutput.additionalContext).toBe("");
 

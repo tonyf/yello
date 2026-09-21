@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ApprovalInfo } from "@auth/agent";
+import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { ToolOperations } from "./operations";
 
 const approval: ApprovalInfo = {
@@ -75,3 +75,20 @@ test("completed results expire while pending approvals remain available", async 
 		operations.close();
 	}
 });
+
+test.each(["agent_rejected", "approval_timeout", "agent_revoked", "client_destroyed"])(
+	"approval operations preserve the SDK recovery reason %s",
+	async (code) => {
+		const operations = new ToolOperations();
+
+		try {
+			const result = await operations.start("task", "visibility", "public", async () => {
+				throw new AgentAuthSDKError(code, "Authorization did not complete.");
+			});
+
+			expect(result).toMatchObject({ state: "failed", error: { code, message: "Authorization did not complete." } });
+		} finally {
+			operations.close();
+		}
+	},
+);

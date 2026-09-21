@@ -133,7 +133,7 @@ const ACTIONS = new Map<string, string>(
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
 		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
 		claude_channel_required:
-			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
+			"The Yello channel is not connected. A first runtime download can exceed Claude's MCP startup deadline; after it finishes, open /mcp, select Yello, and choose Reconnect. An immediate restart does not clear Claude's cached connection failure. If the plugin or channel is not enabled, enable Yello and start Claude Code with --dangerously-load-development-channels plugin:yello@yello.",
 		codex_delivery_unavailable: CODEX_DELIVERY_UNAVAILABLE.message,
 		codex_daemon_required:
 			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override to discover an available transport, then resume this thread.",

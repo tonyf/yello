@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
@@ -25,11 +25,11 @@ export function ResetPasswordForm({ token, invalid, ...props }: ResetPasswordFor
 						This reset link is invalid or has expired. You can request a new one from the sign-in page.
 					</CardDescription>
 				</CardHeader>
-				<CardContent>
+				<CardFooter>
 					<Button asChild variant="outline">
 						<a href="/sign-in">Back to sign in</a>
 					</Button>
-				</CardContent>
+				</CardFooter>
 			</Card>
 		);
 	}
@@ -43,11 +43,11 @@ export function ResetPasswordForm({ token, invalid, ...props }: ResetPasswordFor
 						Your password has been reset. You can now sign in with your new password.
 					</CardDescription>
 				</CardHeader>
-				<CardContent>
+				<CardFooter>
 					<Button asChild>
 						<a href="/sign-in">Sign in</a>
 					</Button>
-				</CardContent>
+				</CardFooter>
 			</Card>
 		);
 	}

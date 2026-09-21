@@ -3,7 +3,7 @@ import { LoaderIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import type { Scope } from "@/components/agents/types";
 import { CreateOrganizationDialog } from "@/components/organizations/create-organization-dialog";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,12 +36,12 @@ export function OrganizationSettings() {
 				) : error ? (
 					<Alert variant="destructive">
 						<AlertTitle>Organizations could not be loaded</AlertTitle>
-						<AlertDescription className="flex flex-col items-start">
-							<span>{error.message}</span>
+						<AlertDescription>{error.message}</AlertDescription>
+						<AlertAction>
 							<Button variant="outline" onClick={() => void scopesQuery.refetch()}>
 								Try again
 							</Button>
-						</AlertDescription>
+						</AlertAction>
 					</Alert>
 				) : organizations.length === 0 ? (
 					<p className="text-sm text-muted-foreground">You do not belong to any organizations yet.</p>

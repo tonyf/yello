@@ -5,7 +5,7 @@ import { useAuth } from "@better-auth-ui/react";
 import { CircleCheckIcon, CircleXIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 type AuthResultProps = {
@@ -76,11 +76,11 @@ function AuthResultView({ className, fallbackIntent }: AuthResultProps) {
 				<CardTitle className="text-xl">{message.title}</CardTitle>
 				<CardDescription>{message.description}</CardDescription>
 			</CardHeader>
-			<CardContent>
+			<CardFooter>
 				<Button className="w-full" onClick={() => navigate({ to: action.to })}>
 					{action.label}
 				</Button>
-			</CardContent>
+			</CardFooter>
 		</Card>
 	);
 }

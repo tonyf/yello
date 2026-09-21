@@ -96,33 +96,34 @@ function SetPassword({ className }: { className?: string }) {
 						<h2>{localization.settings.changePassword}</h2>
 					</CardTitle>
 				</CardHeader>
-				<CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<CardContent className="flex flex-col gap-4">
 					<div>
 						<p className="text-sm font-medium leading-tight">{localization.settings.setPassword}</p>
 
 						<p className="text-muted-foreground text-xs mt-0.5">{localization.settings.setPasswordDescription}</p>
 					</div>
 
+					{sentEmail && (
+						<p className="text-sm" role="status">
+							{localization.auth.resetLinkSentTo.replace("{{email}}", sentEmail)}
+						</p>
+					)}
+				</CardContent>
+				<CardFooter className="sm:justify-end">
 					{sentEmail ? (
-						<div className="flex flex-col gap-3 items-start sm:items-end">
-							<p className="text-sm" role="status">
-								{localization.auth.resetLinkSentTo.replace("{{email}}", sentEmail)}
-							</p>
-
-							<OpenEmailButton email={sentEmail} className="w-auto" />
-						</div>
+						<OpenEmailButton email={sentEmail} className="w-auto" />
 					) : (
 						<div className="flex flex-col gap-3 items-start sm:items-end">
 							{Captcha && <div>{Captcha}</div>}
 
 							<Button size="sm" disabled={isPending || !session?.user.email} onClick={handleSetPassword}>
-								{isPending && <Spinner />}
+								{isPending && <Spinner data-icon="inline-start" />}
 
 								{localization.auth.sendResetLink}
 							</Button>
 						</div>
 					)}
-				</CardContent>
+				</CardFooter>
 			</Card>
 		</div>
 	);

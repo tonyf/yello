@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { api, parseApiResponse } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
@@ -88,13 +88,6 @@ export function LegalAcceptance({
 								This is not consent to optional tracking, marketing, or model training, and does not authorize a
 								purchase.
 							</p>
-							<Button
-								onClick={accept}
-								disabled={!accepted || (Boolean(status.organizationName) && !authority) || pending}
-								className="w-full"
-							>
-								{pending ? "Saving…" : "Agree and continue"}
-							</Button>
 						</>
 					) : (
 						<output className="block text-sm">
@@ -112,25 +105,38 @@ export function LegalAcceptance({
 						<a href="/dashboard/settings/security">Account settings</a>
 						<a href="mailto:support@yello.sh">Privacy or closure request</a>
 					</div>
-					<Button
-						variant="ghost"
-						disabled={pending}
-						onClick={async () => {
-							const result = await authClient.signOut();
-
-							if (result.error) {
-								setError(result.error.message ?? "Unable to sign out");
-
-								return;
-							}
-
-							queryClient.clear();
-							window.location.replace("/");
-						}}
-					>
-						Sign out
-					</Button>
 				</CardContent>
+				<CardFooter>
+					<div className="grid w-full gap-2">
+						{status.canAccept && (
+							<Button
+								onClick={accept}
+								disabled={!accepted || (Boolean(status.organizationName) && !authority) || pending}
+								className="w-full"
+							>
+								{pending ? "Saving…" : "Agree and continue"}
+							</Button>
+						)}
+						<Button
+							variant="ghost"
+							disabled={pending}
+							onClick={async () => {
+								const result = await authClient.signOut();
+
+								if (result.error) {
+									setError(result.error.message ?? "Unable to sign out");
+
+									return;
+								}
+
+								queryClient.clear();
+								window.location.replace("/");
+							}}
+						>
+							Sign out
+						</Button>
+					</div>
+				</CardFooter>
 			</Card>
 		</main>
 	);

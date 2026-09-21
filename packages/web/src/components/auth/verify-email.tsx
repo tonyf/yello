@@ -3,7 +3,7 @@ import { useAuth, useSendVerificationEmail } from "@better-auth-ui/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldDescription } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -70,30 +70,6 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 					<FieldDescription>
 						Check your inbox for a verification link or instructions to sign in to your existing account.
 					</FieldDescription>
-
-					{email && (
-						<div className="flex flex-col gap-3">
-							<OpenEmailButton email={email} />
-
-							<Button
-								type="button"
-								variant="outline"
-								disabled={!email || isCoolingDown || isPending}
-								onClick={() =>
-									sendVerificationEmail({
-										email,
-										callbackURL: `${baseURL}${redirectTo}`,
-									})
-								}
-							>
-								{isPending && <Spinner />}
-
-								{isCoolingDown
-									? localization.auth.resendIn.replace("{{seconds}}", String(cooldown))
-									: localization.auth.resend}
-							</Button>
-						</div>
-					)}
 				</div>
 
 				<div className="flex flex-col gap-3 items-center w-full mt-4">
@@ -108,6 +84,31 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 					</FieldDescription>
 				</div>
 			</CardContent>
+			{email && (
+				<CardFooter>
+					<div className="grid w-full gap-3">
+						<OpenEmailButton email={email} />
+
+						<Button
+							type="button"
+							variant="outline"
+							disabled={!email || isCoolingDown || isPending}
+							onClick={() =>
+								sendVerificationEmail({
+									email,
+									callbackURL: `${baseURL}${redirectTo}`,
+								})
+							}
+						>
+							{isPending && <Spinner data-icon="inline-start" />}
+
+							{isCoolingDown
+								? localization.auth.resendIn.replace("{{seconds}}", String(cooldown))
+								: localization.auth.resend}
+						</Button>
+					</div>
+				</CardFooter>
+			)}
 		</Card>
 	);
 }

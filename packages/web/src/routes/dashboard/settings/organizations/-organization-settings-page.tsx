@@ -245,13 +245,15 @@ function OrgOverviewCard({ organization }: { organization: OrgDetails }) {
 						<span className="text-muted-foreground">Slug</span>
 						<code className="w-fit rounded bg-muted px-2 py-1 font-mono text-xs">@{organization.slug}</code>
 					</div>
-					<Button asChild variant="outline" className="w-fit">
-						<Link to="/u/$slug" params={{ slug: organization.slug }}>
-							View public profile
-						</Link>
-					</Button>
 				</div>
 			</CardContent>
+			<CardFooter>
+				<Button asChild variant="outline" className="w-fit">
+					<Link to="/u/$slug" params={{ slug: organization.slug }}>
+						View public profile
+					</Link>
+				</Button>
+			</CardFooter>
 		</Card>
 	);
 }

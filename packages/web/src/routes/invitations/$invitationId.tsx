@@ -3,7 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Loader2, MailX, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
 import { requireOnboardedSession } from "@/lib/auth/require-onboarded-session";
 
@@ -93,11 +93,11 @@ function InvitationPage() {
 							It may have expired, been withdrawn, or been sent to a different email address.
 						</CardDescription>
 					</CardHeader>
-					<CardContent className="flex justify-center">
+					<CardFooter className="justify-center">
 						<Button variant="outline" onClick={() => navigate({ to: "/" })}>
 							Go home
 						</Button>
-					</CardContent>
+					</CardFooter>
 				</Card>
 			</PageShell>
 		);
@@ -117,14 +117,16 @@ function InvitationPage() {
 					<CardTitle>{inviterName} invited you to collaborate on their agents</CardTitle>
 					<CardDescription>Accept to help {inviterName} manage their agents on Yello.</CardDescription>
 				</CardHeader>
-				<CardContent className="flex justify-center">
-					<Button onClick={() => acceptMutation.mutate()} disabled={busy}>
-						{acceptMutation.isPending ? <Loader2 className="animate-spin" /> : "Accept"}
-					</Button>
-					<Button variant="outline" onClick={() => declineMutation.mutate()} disabled={busy}>
-						{declineMutation.isPending ? <Loader2 className="animate-spin" /> : "Decline"}
-					</Button>
-				</CardContent>
+				<CardFooter className="justify-center">
+					<div className="flex gap-2">
+						<Button onClick={() => acceptMutation.mutate()} disabled={busy}>
+							{acceptMutation.isPending ? <Loader2 className="animate-spin" /> : "Accept"}
+						</Button>
+						<Button variant="outline" onClick={() => declineMutation.mutate()} disabled={busy}>
+							{declineMutation.isPending ? <Loader2 className="animate-spin" /> : "Decline"}
+						</Button>
+					</div>
+				</CardFooter>
 			</Card>
 		</PageShell>
 	);

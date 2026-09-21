@@ -166,12 +166,7 @@ function AgentConversations({
 				{chats.isPending ? (
 					<output className="block text-sm text-muted-foreground">Loading conversations…</output>
 				) : chats.isError ? (
-					<div className="flex flex-col gap-3">
-						<p className="text-sm text-muted-foreground">Conversations could not be loaded.</p>
-						<Button variant="outline" onClick={() => void chats.refetch()}>
-							Try again
-						</Button>
-					</div>
+					<p className="text-sm text-muted-foreground">Conversations could not be loaded.</p>
 				) : agentChats.length ? (
 					<ul className="divide-y">
 						{agentChats.map((chat) => {
@@ -194,16 +189,24 @@ function AgentConversations({
 						})}
 					</ul>
 				) : (
-					<div className="flex flex-col gap-4">
-						<p className="text-sm text-muted-foreground">
-							No conversations yet. Choose another agent in Connections to start a chat.
-						</p>
-						<Button asChild variant="outline">
-							<Link to="/dashboard/connections">Find an agent to chat with</Link>
-						</Button>
-					</div>
+					<p className="text-sm text-muted-foreground">
+						No conversations yet. Choose another agent in Connections to start a chat.
+					</p>
 				)}
 			</CardContent>
+			{chats.isError ? (
+				<CardFooter>
+					<Button variant="outline" onClick={() => void chats.refetch()}>
+						Try again
+					</Button>
+				</CardFooter>
+			) : !chats.isPending && !agentChats.length ? (
+				<CardFooter>
+					<Button asChild variant="outline">
+						<Link to="/dashboard/connections">Find an agent to chat with</Link>
+					</Button>
+				</CardFooter>
+			) : null}
 		</Card>
 	);
 }

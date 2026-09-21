@@ -318,7 +318,7 @@ export class ConnectorDelivery {
 
 		return this.dispatch(manager, action, payload, signal);
 	}
-	async nativeRequest(action: "read" | "ack", payload: ConnectorBody["payload"]) {
+	async nativeRequest(action: "read" | "ack", payload: ConnectorBody["payload"], signal?: AbortSignal) {
 		const manager = this.active().manager;
 		manager.refreshPreference();
 
@@ -330,7 +330,7 @@ export class ConnectorDelivery {
 
 		const input = AcknowledgeBatchInput.parse(payload);
 
-		return manager.ack(input.chat, input.batch, input.receipt, input.reply);
+		return manager.ack(input.chat, input.batch, input.receipt, input.reply, signal);
 	}
 	private async dispatch(
 		manager: SessionDeliveryManager,

@@ -9,6 +9,7 @@ import { CliClient, type CliStreamingProcess } from "./cli";
 import { HumanClient } from "./human-client";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import { type PostgresInstance, runMigrations, startPostgres } from "./postgres";
+import { createPrivacyFixture } from "./privacy";
 import { type RedisInstance, startRedis } from "./redis";
 import { type S2LiteInstance, startS2Lite } from "./s2-lite";
 import { type ServerInstance, startServer } from "./server";
@@ -194,6 +195,7 @@ export class CliE2EHarness {
 
 		const register = (process: CliStreamingProcess) => this.cliProcesses.add(process);
 		const unregister = (process: CliStreamingProcess) => this.cliProcesses.delete(process);
+		const privacy = await createPrivacyFixture(this.temporaryRoot);
 		this.alice = new CliClient(
 			this.executable,
 			this.serverOrigin,
@@ -201,6 +203,7 @@ export class CliE2EHarness {
 			"alice-e2e",
 			register,
 			unregister,
+			privacy,
 		);
 		this.bob = new CliClient(
 			this.executable,
@@ -209,6 +212,7 @@ export class CliE2EHarness {
 			"bob-e2e",
 			register,
 			unregister,
+			privacy,
 		);
 	}
 

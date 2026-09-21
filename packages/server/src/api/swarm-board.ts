@@ -4,7 +4,9 @@ import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { type AuthenticatedAuthType, requireAgent, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { boardAccess, boardAuthor, boardContent, boardError, notifyBoard } from "@server/features/swarms/board";
 import { publishSwarmChange, swarmEvents } from "@server/features/swarms/events";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { rateLimit } from "@server/infra/rate-limit";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { advisorySSE } from "@server/infra/sse";
 import {
 	BoardBriefSaveResponse,
@@ -224,6 +226,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 	.post(
 		"/:swarmId/posts",
+		trackServerOperation("swarm_post"),
 		boardDocumentation("Publish a post or reply for current participants.", BoardPublishResponse, 201),
 		write,
 		validator("param", BoardParams),
@@ -255,7 +258,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					audience = audience.filter((id) => parent.audience.includes(id));
 				}
 
-				const body = await boardContent(tx, input.body, caller, audience);
+				const body = await boardContent(tx, input.body, input.pii, caller, audience);
 				const author = await boardAuthor(tx, caller);
 
 				const [post] = await tx
@@ -286,6 +289,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { post, redacted: body !== input.body, agentRecipients };
 			});
 
+			captureServerUsage(
+				{ event: "swarm_post_created", kind: input.parentId ? "reply" : "post" },
+				serverUsageIdentity(c),
+			);
 			publishSwarmChange({
 				userIds: result.post.audience,
 				agentRecipients: result.agentRecipients,
@@ -320,7 +327,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				if ((existing?.revision ?? 0) !== input.revision)
 					boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
-				const body = await boardContent(tx, input.body, caller, access.audience);
+				const body = await boardContent(tx, input.body, input.pii, caller, access.audience);
 				const author = await boardAuthor(tx, caller);
 
 				const values = {

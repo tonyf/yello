@@ -1,3 +1,4 @@
+import { PiiReport } from "@yellobook/privacy";
 import { z } from "zod";
 import { OUTBOUND_RULE_UPGRADE_PLAN_IDS } from "./billing";
 
@@ -72,6 +73,7 @@ export const SetOutboundRules = z.strictObject({
 export const EvaluateOutboundRules = z
 	.strictObject({
 		content: z.string().trim().min(1).max(262144),
+		pii: PiiReport.optional(),
 		draftRules: OutboundRules.optional(),
 		expectedRevision: z.number().int().nonnegative().optional(),
 	})

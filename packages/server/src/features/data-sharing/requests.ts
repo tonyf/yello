@@ -1,6 +1,6 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { PiiCategory } from "@server/protocol/pii";
+import type { PiiCategory } from "@yellobook/privacy/policy";
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { publishDataSharingInvalidation } from "./events";
 import { hashPiiValue, maskPiiValue } from "./pii";

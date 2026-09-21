@@ -147,3 +147,57 @@ test("an attached Monitor stream is the presentation path and the channel remain
 		await stream.close();
 	}
 });
+
+test("canceling a Claude reply tool passes its abort signal to delivery", async () => {
+	const started = Promise.withResolvers<AbortSignal>();
+	const aborted = Promise.withResolvers<void>();
+
+	const adapter = new ClaudeAdapter({
+		read: async () => ({ acknowledged: true }),
+		acknowledge: async (_input, signal) => {
+			if (!signal) throw new Error("Missing request signal");
+			started.resolve(signal);
+			await new Promise<void>((resolve) =>
+				signal.addEventListener(
+					"abort",
+					() => {
+						aborted.resolve();
+						resolve();
+					},
+					{ once: true },
+				),
+			);
+			signal.throwIfAborted();
+
+			return { acknowledged: true };
+		},
+		closed() {},
+	});
+
+	const client = new Client({ name: "test-harness", version: "1" });
+	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+	await Promise.all([adapter.attach(serverTransport), client.connect(clientTransport)]);
+
+	try {
+		const cancel = new AbortController();
+
+		const request = client.callTool(
+			{
+				name: "acknowledge_batch",
+				arguments: { chat: crypto.randomUUID(), batch: "batch", receipt: "receipt", reply: "candidate" },
+			},
+			undefined,
+			{ signal: cancel.signal },
+		);
+
+		const rejected = request.catch((error: Error) => error);
+		const signal = await started.promise;
+		cancel.abort();
+		expect(await rejected).toBeInstanceOf(Error);
+		await aborted.promise;
+		expect(signal.aborted).toBe(true);
+	} finally {
+		await client.close();
+		await adapter.close();
+	}
+});

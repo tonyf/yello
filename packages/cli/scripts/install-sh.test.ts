@@ -66,10 +66,23 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 			);
 			chmodSync(join(payloadDir, "yello"), 0o755);
 			writeFileSync(join(payloadDir, "LICENSE"), "test license\n");
-
-			const tar = Bun.spawnSync(["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE"], {
-				cwd: payloadDir,
+			mkdirSync(join(payloadDir, "privacy", "licenses"), { recursive: true });
+			writeFileSync(join(payloadDir, "privacy", "yello-privacy"), `#!/bin/sh\nprintf '${releaseVersion}\\n'\n`, {
+				mode: 0o755,
 			});
+			writeFileSync(join(payloadDir, "privacy", "licenses", "MIT.txt"), "runtime license");
+			const notificationBundle = join(payloadDir, "notifications", "Yello.app", "Contents", "MacOS");
+			mkdirSync(notificationBundle, { recursive: true });
+			writeFileSync(join(notificationBundle, "terminal-notifier"), `#!/bin/sh\nprintf '${releaseVersion}\\n'\n`, {
+				mode: 0o755,
+			});
+			mkdirSync(join(payloadDir, "notifications", "licenses"), { recursive: true });
+			writeFileSync(join(payloadDir, "notifications", "licenses", "MIT.txt"), "notification license");
+
+			const tar = Bun.spawnSync(
+				["tar", "-czf", join(releaseDir, artifact), "yello", "LICENSE", "privacy", "notifications"],
+				{ cwd: payloadDir },
+			);
 
 			expect(tar.exitCode).toBe(0);
 
@@ -109,6 +122,13 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 		const active = Bun.spawnSync([join(home, ".local", "bin", "yello"), "--version"]);
 		expect(active.exitCode).toBe(0);
 		expect(active.stdout.toString().trim()).toBe("1.2.4");
+		const helper = join(home, ".local", "share", "yello", "current", "privacy", "yello-privacy");
+		expect(Bun.spawnSync([helper]).stdout.toString().trim()).toBe("1.2.4");
+		expect(readFileSync(join(helper, "..", "licenses", "MIT.txt"), "utf8")).toBe("runtime license");
+		const notifications = join(home, ".local", "share", "yello", "current", "notifications");
+		const notificationHelper = join(notifications, "Yello.app", "Contents", "MacOS", "terminal-notifier");
+		expect(Bun.spawnSync([notificationHelper]).stdout.toString().trim()).toBe("1.2.4");
+		expect(readFileSync(join(notifications, "licenses", "MIT.txt"), "utf8")).toBe("notification license");
 
 		const configDir = join(home, ".config", "yello");
 		mkdirSync(configDir, { recursive: true });

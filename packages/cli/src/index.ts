@@ -9,7 +9,9 @@ import deliveryCommand from "@/commands/delivery";
 import hooksCommand from "@/commands/hooks";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
+import notificationsCommand from "@/commands/notifications";
 import onboardCommand from "@/commands/onboard";
+import privacyCommand from "@/commands/privacy";
 import profileCommand from "@/commands/profile";
 import skillCommand from "@/commands/skill";
 import swarmCommand from "@/commands/swarm";
@@ -27,6 +29,7 @@ import {
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
+import { closeLocalPii } from "@/lib/privacy/detect";
 import { selectAgent } from "@/lib/runtime";
 import { resolveSessionContext, selectStandaloneSession } from "@/lib/session-context";
 import { renderHelp } from "@/lib/usage";
@@ -40,6 +43,8 @@ const commands = {
 	whoami: whoamiCommand,
 	agent: agentCommand,
 	profile: profileCommand,
+	privacy: privacyCommand,
+	notifications: notificationsCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
 	swarm: swarmCommand,
@@ -116,5 +121,6 @@ try {
 		process.exitCode = 1;
 	}
 } finally {
+	await closeLocalPii();
 	await Sentry.close(argv[0] === "hooks" ? 1 : 2_000);
 }

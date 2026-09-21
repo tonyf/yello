@@ -18,6 +18,10 @@ export {
 
 export * from "./chat";
 
+export * from "./chat-retention";
+
+export * from "./deletion";
+
 export * from "./outbound-rules";
 
 export * from "./connection";
@@ -27,3 +31,9 @@ export * from "./swarm";
 export * from "./swarm-board";
 
 export * from "./username";
+
+export * from "./legal";
+
+export * from "./billing-closure";
+
+export * from "./analytics";

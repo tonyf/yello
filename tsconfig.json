@@ -1,6 +1,7 @@
 {
 	"files": [],
 	"references": [
+		{ "path": "./packages/privacy" },
 		{ "path": "./packages/server" },
 		{ "path": "./packages/web" },
 		{ "path": "./packages/docs" },

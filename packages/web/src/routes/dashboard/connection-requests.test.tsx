@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
+import { DEFAULT_PII_MODES } from "@yellobook/privacy/policy";
 import { useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";

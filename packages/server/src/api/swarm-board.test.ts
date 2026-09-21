@@ -1,17 +1,23 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
 	const { drizzle } = await import("drizzle-orm/pglite");
 	const { relations } = await import("@server/db/relations");
+	const { authRelations } = await import("@server/db/schema/auth");
+	const { mergeRelationDefinitions } = await import("@server/db/merge-relations");
 	const client = new PGlite();
 
-	return { db: drizzle({ client, relations }), dbPool: client };
+	return { db: drizzle({ client, relations: mergeRelationDefinitions(authRelations, relations) }), dbPool: client };
 });
 
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
@@ -49,10 +55,22 @@ const group = "30000000-0000-4000-8000-000000000001";
 
 const runtimeId = (agentId: string) => agentId.replace(/^2/, "4");
 
-function request(
+async function request(
 	path: string,
 	input: { userId?: string | null; agentId?: string; capability?: string; method?: string; body?: unknown } = {},
 ) {
+	let body = input.body;
+
+	if (
+		input.agentId &&
+		body &&
+		typeof body === "object" &&
+		"body" in body &&
+		typeof body.body === "string" &&
+		!("pii" in body)
+	)
+		body = { ...body, pii: await createPiiReport(body.body.trim(), []) };
+
 	const userId = input.userId === undefined ? alice : input.userId;
 
 	return new Hono<{ Variables: AuthType }>()
@@ -86,7 +104,7 @@ function request(
 			method: input.method ?? "GET",
 			...(input.body === undefined
 				? {}
-				: { headers: { "content-type": "application/json" }, body: JSON.stringify(input.body) }),
+				: { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
 		});
 }
 
@@ -112,6 +130,7 @@ beforeAll(async () => {
 afterAll(() => client.close());
 
 beforeEach(async () => {
+	vi.mocked(captureServerUsage).mockClear();
 	vi.mocked(publishSwarmChange).mockReset();
 	await db.delete(s.user);
 	const now = new Date();
@@ -232,6 +251,16 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect((await (await request(`/swarms/${group}/notifications`)).json()).notifications).toHaveLength(1);
 		await request(`/swarms/${group}/notifications/read`, { method: "POST", body: { ids } });
 		expect((await (await request(`/swarms/${group}/notifications`)).json()).notifications).toHaveLength(0);
+		expect(
+			vi
+				.mocked(captureServerUsage)
+				.mock.calls.map(([event]) => event)
+				.filter((event) => event.event === "swarm_post_created"),
+		).toEqual([
+			{ event: "swarm_post_created", kind: "post" },
+			{ event: "swarm_post_created", kind: "reply" },
+			{ event: "swarm_post_created", kind: "reply" },
+		]);
 	});
 	it("never adds a new owner to earlier posts or replies", async () => {
 		const { post: original } = await post("Earlier private discussion");
@@ -266,9 +295,9 @@ describe("swarm board with real PostgreSQL migrations", () => {
 			briefShared: true,
 		});
 	});
-	it("applies recipient policies and rolls back restricted posts and notifications", async () => {
+	it("applies recipient policies to agents and rolls back restricted posts and notifications", async () => {
 		await enrollBob();
-		const result = await post("Contact alice@example.com");
+		const result = await post("Contact alice@example.com", { agentId: coordinator });
 		expect(result.redacted).toBe(true);
 		expect(result.post.body).not.toContain("alice@example.com");
 		await db.insert(s.connectionPreference).values({
@@ -277,13 +306,60 @@ describe("swarm board with real PostgreSQL migrations", () => {
 			policy: { version: 1, rules: { communication: { pii: { modes: { email: "deny" } } } } },
 		});
 		expect(
-			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "alice@example.com" } })).status,
+			(
+				await request(`/swarms/${group}/posts`, {
+					agentId: coordinator,
+					method: "POST",
+					body: { body: "alice@example.com" },
+				})
+			).status,
 		).toBe(409);
 		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
 		await db.delete(s.connection);
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "An ordinary update" } })).status,
 		).toBe(409);
+	});
+	it("publishes human posts and briefs as explicit sharing without a PII report", async () => {
+		await enrollBob();
+		await db.insert(s.connectionPreference).values({
+			userId: alice,
+			peerUserId: bob,
+			policy: { version: 1, rules: { communication: { pii: { modes: { email: "deny" } } } } },
+		});
+		const content = "Contact alice@example.com";
+		expect(await post(content)).toMatchObject({ redacted: false, post: { body: content, authorAgentId: null } });
+
+		const response = await request(`/swarms/${group}/brief`, {
+			method: "PUT",
+			body: { body: content, revision: 0 },
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ redacted: false, brief: { body: content } });
+	});
+	it("rejects agent posts, replies and briefs without valid reports before any write", async () => {
+		await enrollBob();
+		const { post: root } = await post("Human root");
+		const notifications = await db.select().from(s.swarmNotification);
+		const content = "Agent update";
+		const report = await createPiiReport(content, []);
+
+		for (const pii of [undefined, { ...report, sha256: "0".repeat(64) }]) {
+			for (const input of [
+				{ path: "posts", method: "POST", body: { body: content, pii } },
+				{ path: "posts", method: "POST", body: { body: content, pii, parentId: root.id } },
+				{ path: "brief", method: "PUT", body: { body: content, pii, revision: 0 } },
+			]) {
+				const response = await request(`/swarms/${group}/${input.path}`, { ...input, agentId: coordinator });
+				expect(response.status).toBe(400);
+				expect(await response.json()).toMatchObject({ error: "invalid_pii_report" });
+			}
+		}
+
+		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
+		expect(await db.select().from(s.swarmBrief)).toHaveLength(0);
+		expect(await db.select().from(s.swarmNotification)).toEqual(notifications);
 	});
 	it("revokes board access immediately after removal and stops writes after ending", async () => {
 		await enrollBob();
@@ -386,6 +462,9 @@ describe("cross-owner swarm invitations", () => {
 		expect((await request(`/swarms/${group}/board`, { userId: bob, agentId: reviewer })).status).toBe(200);
 		const list = await (await request("/swarms", { userId: bob })).json();
 		expect(list.data).toMatchObject([{ swarm: { id: group } }]);
+		expect(
+			vi.mocked(captureServerUsage).mock.calls.filter(([event]) => event.event === "swarm_member_joined"),
+		).toEqual([[{ event: "swarm_member_joined" }, { userId: bob, agentId: undefined }]]);
 	});
 	it("lets a participant's human owner withdraw their agent without managing the group", async () => {
 		await enrollBob();
@@ -544,6 +623,11 @@ describe("committed swarm invalidations", () => {
 		} finally {
 			spy.mockRestore();
 		}
+
+		expect(captureServerUsage).not.toHaveBeenCalledWith(
+			expect.objectContaining({ event: "swarm_post_created" }),
+			expect.anything(),
+		);
 	});
 
 	it("removal refreshes both viewers, then later board writes exclude the former member", async () => {
@@ -771,3 +855,38 @@ it.each(["runtime", "runtime expiry", "grant", "grant expiry", "host", "host exp
 		);
 	},
 );
+
+it("counts new creator enrollment and joins but excludes an already active join", async () => {
+	const created = await request("/swarms", { method: "POST", agentId: coordinator, body: { name: "counted-group" } });
+	expect(created.status).toBe(201);
+	const { swarm } = await created.json();
+
+	for (let i = 0; i < 2; i++) {
+		const response = await request(`/swarms/${swarm.id}/members`, { method: "POST", body: { username: "sibling" } });
+		expect(response.status).toBe(i === 0 ? 201 : 200);
+	}
+
+	expect(
+		vi
+			.mocked(captureServerUsage)
+			.mock.calls.map(([event]) => event)
+			.filter((event) => event.event !== "server_operation_completed"),
+	).toEqual([{ event: "swarm_created" }, { event: "swarm_member_joined" }, { event: "swarm_member_joined" }]);
+});
+
+it("does not count accepting an invitation when its agent is already active", async () => {
+	const response = await request("/invitations", { method: "POST", body: { swarmId: group, handle: "bob/reviewer" } });
+	expect(response.status).toBe(201);
+	const { invitation } = await response.json();
+	await enrollBob();
+	expect(
+		(
+			await request(`/invitations/${invitation.id}/decision`, {
+				method: "POST",
+				userId: bob,
+				body: { decision: "accept" },
+			})
+		).status,
+	).toBe(200);
+	expect(captureServerUsage).not.toHaveBeenCalledWith({ event: "swarm_member_joined" }, expect.anything());
+});

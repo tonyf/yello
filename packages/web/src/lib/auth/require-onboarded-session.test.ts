@@ -1,6 +1,11 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ fetchQuery: vi.fn() }));
+const mocks = vi.hoisted(() => ({ fetchQuery: vi.fn(), legal: vi.fn() }));
+
+vi.mock("./legal", async (original) => ({
+	...(await original<typeof import("./legal")>()),
+	ensureLegalAcceptance: mocks.legal,
+}));
 
 vi.mock("@/lib/query-client", () => ({ queryClient: { fetchQuery: mocks.fetchQuery } }));
 

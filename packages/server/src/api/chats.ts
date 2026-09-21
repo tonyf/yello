@@ -15,6 +15,7 @@ import {
 	DirectionalStore,
 	decodeRecord,
 } from "@server/features/chat/directional-store";
+import { chatRetentionPolicy } from "@server/features/chat/retention-policy";
 import { recoverConfirmedReveals, requireCurrentWriter } from "@server/features/chat/writer";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
 import {
@@ -23,8 +24,10 @@ import {
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { parsePostgresError } from "@server/infra/postgres-errors";
 import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
+import { captureServerUsage } from "@server/infra/server-usage";
 import {
 	AppendOperation,
 	DirectionalLayout,
@@ -165,6 +168,8 @@ const app = new Hono<{
 	.use("*", requireAuth)
 	.route("/discovery", chatDiscovery)
 	.route("/activity", chatActivity)
+	.on("POST", "/:chatId/messages", trackServerOperation("message_append"))
+	.on("PATCH", "/:chatId/permission-requests/:id", trackServerOperation("sharing_decide"))
 	.use("/:chatId/*", useChatStore)
 
 	/*
@@ -238,6 +243,7 @@ const app = new Hono<{
 	 */
 	.post(
 		"/",
+		trackServerOperation("chat_create"),
 		requireAgentCapability("chats:create"),
 		describeRoute({
 			description: "Create or find an agent-to-agent chat.",
@@ -331,13 +337,19 @@ const app = new Hono<{
 			const newChatId = crypto.randomUUID();
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
 			const basin = getS2Basin();
-			await createDirectionalStreams(basin, storage);
+			await createDirectionalStreams(basin, storage, await chatRetentionPolicy([fromAgent, toAgent]));
 
 			const created = await insertDirectionalChat(basin, storage, {
 				id: newChatId,
 				agentAId,
 				agentBId,
 			});
+
+			if (created)
+				captureServerUsage(
+					{ event: "chat_created", relationship: chatRelationship(sameOwner) },
+					serverUsageIdentity(c),
+				);
 
 			const chat = await findChat();
 
@@ -566,6 +578,7 @@ const app = new Hono<{
 				const prepared = await prepareRuleCheckedMessage({
 					...context,
 					content: input.message.content,
+					pii: input.message.pii,
 					ownerId: c.get("user").id,
 					organizationId: chat.agentAId === fromAgentId ? chat.agentA.organizationId : chat.agentB.organizationId,
 					operationId: input.operationId,
@@ -605,6 +618,14 @@ const app = new Hono<{
 			}
 
 			if (input.message) {
+				captureServerUsage(
+					{
+						event: "chat_message_committed",
+						relationship: chatRelationship(chat.agentA.userId === chat.agentB.userId),
+					},
+					serverUsageIdentity(c),
+				);
+
 				for (const direction of store.layout.directions)
 					publishDiscoveryInvalidation({ profileId: direction.agentId, chatId: store.chatId });
 			}
@@ -931,4 +952,8 @@ async function applyDeliveryCursor(
 	selected.position = input.position;
 
 	if (BigInt(input.position) > BigInt(await store.tail(direction))) throw new DirectionalError("cursor_beyond_tail");
+}
+
+function chatRelationship(sameOwner: boolean) {
+	return sameOwner ? "same_owner" : "cross_owner";
 }

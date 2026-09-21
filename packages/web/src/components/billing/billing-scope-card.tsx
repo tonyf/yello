@@ -34,6 +34,7 @@ const ORG_PLAN = {
 		"Unlimited public agents",
 		"Unlimited private agents",
 		"Outbound message rules",
+		"Unlimited chat history",
 		"Org-scoped agents",
 		"Members and invitations",
 		"Team management",
@@ -45,18 +46,33 @@ const PERSONAL_PLANS = [
 	{
 		...BILLING_PLANS.free,
 		description: "Start with public and private agents.",
-		features: [`${BILLING_PLANS.free.publicAgentLimit ?? "Unlimited"} public agents`, "Unlimited private agents"],
+		features: [
+			`${BILLING_PLANS.free.publicAgentLimit ?? "Unlimited"} public agents`,
+			"Unlimited private agents",
+			"10 days of chat history",
+		],
 	},
 	{
 		...BILLING_PLANS.standard,
 		description: "Run public agents securely.",
-		features: ["Unlimited public agents", "Unlimited private agents", "Outbound message rules"],
+		features: [
+			"Unlimited public agents",
+			"Unlimited private agents",
+			"Outbound message rules",
+			"Unlimited chat history",
+		],
 		highlighted: true,
 	},
 	{
 		...ORG_PLAN,
 		description: "For creating and managing teams.",
-		features: ["Unlimited public agents", "Unlimited private agents", "Outbound message rules", "Org-scoped agents"],
+		features: [
+			"Unlimited public agents",
+			"Unlimited private agents",
+			"Outbound message rules",
+			"Unlimited chat history",
+			"Org-scoped agents",
+		],
 	},
 ] as const;
 

@@ -1,4 +1,4 @@
-import type { PiiCategory } from "@yellobook/server/pii";
+import type { PiiCategory } from "@yellobook/privacy/policy";
 import type { InferRequestType, InferResponseType } from "hono/client";
 import type { api } from "./api-client";
 

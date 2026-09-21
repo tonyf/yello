@@ -45,6 +45,7 @@ describe("agent skill", () => {
 			"connections",
 			"logout",
 			"profile",
+			"privacy",
 			"skill",
 			"swarm",
 			"update",

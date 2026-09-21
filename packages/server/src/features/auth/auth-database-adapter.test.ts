@@ -139,11 +139,11 @@ describe("Better Auth database adapter", () => {
 		await import("./auth");
 
 		const options = mocks.betterAuth.mock.calls[0]?.[0] as {
-			databaseHooks?: { user?: { create?: { before?: unknown } } };
+			databaseHooks?: { user?: { create?: { before?: (user: { id: string }, context: null) => Promise<unknown> } } };
 			emailAndPassword?: { requireEmailVerification?: boolean };
 		};
 
-		expect(options.databaseHooks?.user?.create?.before).toBeUndefined();
+		await expect(options.databaseHooks?.user?.create?.before?.({ id: "user" }, null)).resolves.toBeUndefined();
 		expect(options.emailAndPassword?.requireEmailVerification).toBe(true);
 	});
 	it("replaces the default verification callback with sign-in", async () => {

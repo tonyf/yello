@@ -1,0 +1,13 @@
+Yello privacy helper
+
+privacy-filter.cpp: 735a6c28607ee82afc3a670383f41b55266a3b9a (MIT)
+https://github.com/localai-org/privacy-filter.cpp
+Yello adds the missing <cstdint> include to src/ner.h for portable builds.
+
+GGML: 3af5f5760e19a96427f5f7a93b79cbdf3d4b265b (MIT)
+https://github.com/ggml-org/ggml
+
+Model (downloaded separately): openai/privacy-filter, converted by LocalAI.
+Model license: Apache-2.0. The license text is included in this directory.
+https://huggingface.co/LocalAI-io/privacy-filter-GGUF
+https://huggingface.co/openai/privacy-filter

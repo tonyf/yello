@@ -22,6 +22,7 @@ import { outboundErrorMessage } from "@/lib/outbound-rules";
 import { withRequestTimeout } from "@/lib/request";
 import { normalizeServerUrl } from "@/lib/server-url";
 import { discoveryEvents } from "./delivery/discovery-events";
+import { detectLocalPii, type PiiDetector } from "./privacy/detect";
 
 const CAPABILITY_HEADER = "x-yello-cli-capability";
 
@@ -41,6 +42,7 @@ export class YelloApi {
 		private readonly agentId: string,
 		fetchFn: typeof globalThis.fetch = globalThis.fetch,
 		private readonly assertCurrent?: () => void,
+		readonly detectPii: PiiDetector = detectLocalPii,
 	) {
 		this.serverUrl = normalizeServerUrl(serverUrl);
 		this.fetchFn = withRequestTimeout(fetchFn);
@@ -105,8 +107,11 @@ export class YelloApi {
 	}
 
 	async checkOutboundRules(chatId: string, senderAgentId: string, content: string) {
+		content = content.trim();
+		const pii = await this.detectPii(content);
+
 		const response = await this.rpc.chats[":chatId"]["outbound-rules"][":senderAgentId"].evaluate.$post(
-			{ param: { chatId, senderAgentId }, json: { content } },
+			{ param: { chatId, senderAgentId }, json: { content, pii } },
 			this.options("chats:send"),
 		);
 
@@ -385,17 +390,23 @@ export class YelloApi {
 		);
 	}
 	async publishSwarmPost(swarmId: string, body: string, parentId?: string) {
+		body = body.trim();
+		const pii = await this.detectPii(body);
+
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].posts.$post(
-				{ param: { swarmId }, json: { body, parentId } },
+				{ param: { swarmId }, json: { body, parentId, pii } },
 				this.options("swarms:manage"),
 			),
 		);
 	}
 	async saveSwarmBrief(swarmId: string, body: string, revision: number) {
+		body = body.trim();
+		const pii = await this.detectPii(body);
+
 		return parseResponse(
 			await this.rpc.swarms[":swarmId"].brief.$put(
-				{ param: { swarmId }, json: { body, revision } },
+				{ param: { swarmId }, json: { body, revision, pii } },
 				this.options("swarms:manage"),
 			),
 		);

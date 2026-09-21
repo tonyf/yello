@@ -21,6 +21,8 @@ import { Route as AboutRouteImport } from './routes/about'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as ReserveSignupRouteImport } from './routes/reserve_.signup'
+import { Route as LegalAcceptRouteImport } from './routes/legal/accept'
+import { Route as LegalDocumentRouteImport } from './routes/legal/$document'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
@@ -106,6 +108,16 @@ const DashboardIndexRoute = DashboardIndexRouteImport.update({
 const ReserveSignupRoute = ReserveSignupRouteImport.update({
   id: '/reserve_/signup',
   path: '/reserve/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LegalAcceptRoute = LegalAcceptRouteImport.update({
+  id: '/legal/accept',
+  path: '/legal/accept',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LegalDocumentRoute = LegalDocumentRouteImport.update({
+  id: '/legal/$document',
+  path: '/legal/$document',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InvitationsInvitationIdRoute = InvitationsInvitationIdRouteImport.update({
@@ -268,6 +280,8 @@ export interface FileRoutesByFullPath {
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
+  '/legal/$document': typeof LegalDocumentRoute
+  '/legal/accept': typeof LegalAcceptRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
@@ -305,6 +319,8 @@ export interface FileRoutesByTo {
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
+  '/legal/$document': typeof LegalDocumentRoute
+  '/legal/accept': typeof LegalAcceptRoute
   '/reserve/signup': typeof ReserveSignupRoute
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
@@ -346,6 +362,8 @@ export interface FileRoutesById {
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
+  '/legal/$document': typeof LegalDocumentRoute
+  '/legal/accept': typeof LegalAcceptRoute
   '/reserve_/signup': typeof ReserveSignupRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
@@ -388,6 +406,8 @@ export interface FileRouteTypes {
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
+    | '/legal/$document'
+    | '/legal/accept'
     | '/reserve/signup'
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
@@ -425,6 +445,8 @@ export interface FileRouteTypes {
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
+    | '/legal/$document'
+    | '/legal/accept'
     | '/reserve/signup'
     | '/dashboard'
     | '/dashboard/agents/$agentId'
@@ -465,6 +487,8 @@ export interface FileRouteTypes {
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
+    | '/legal/$document'
+    | '/legal/accept'
     | '/reserve_/signup'
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
@@ -497,6 +521,8 @@ export interface RootRouteChildren {
   DeviceApproveRoute: typeof DeviceApproveRoute
   DeviceAuthorizeRoute: typeof DeviceAuthorizeRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
+  LegalDocumentRoute: typeof LegalDocumentRoute
+  LegalAcceptRoute: typeof LegalAcceptRoute
   ReserveSignupRoute: typeof ReserveSignupRoute
   OrganizationsSlugUsernameRoute: typeof OrganizationsSlugUsernameRoute
   USlugUsernameRoute: typeof USlugUsernameRoute
@@ -588,6 +614,20 @@ declare module '@tanstack/react-router' {
       path: '/reserve/signup'
       fullPath: '/reserve/signup'
       preLoaderRoute: typeof ReserveSignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/legal/accept': {
+      id: '/legal/accept'
+      path: '/legal/accept'
+      fullPath: '/legal/accept'
+      preLoaderRoute: typeof LegalAcceptRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/legal/$document': {
+      id: '/legal/$document'
+      path: '/legal/$document'
+      fullPath: '/legal/$document'
+      preLoaderRoute: typeof LegalDocumentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invitations/$invitationId': {
@@ -859,6 +899,8 @@ const rootRouteChildren: RootRouteChildren = {
   DeviceApproveRoute: DeviceApproveRoute,
   DeviceAuthorizeRoute: DeviceAuthorizeRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,
+  LegalDocumentRoute: LegalDocumentRoute,
+  LegalAcceptRoute: LegalAcceptRoute,
   ReserveSignupRoute: ReserveSignupRoute,
   OrganizationsSlugUsernameRoute: OrganizationsSlugUsernameRoute,
   USlugUsernameRoute: USlugUsernameRoute,

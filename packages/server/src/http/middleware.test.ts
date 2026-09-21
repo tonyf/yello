@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { expect, it } from "vitest";
 import { securityHeaders } from "./middleware";
 
-it("allows the browser to send Sentry events without allowing arbitrary connections", async () => {
+it("allows Sentry and PostHog without allowing arbitrary connections or scripts", async () => {
 	const app = new Hono();
 	app.use("*", securityHeaders);
 	app.get("/", (c) => c.html("<html><body>Yello</body></html>"));
@@ -16,4 +16,6 @@ it("allows the browser to send Sentry events without allowing arbitrary connecti
 		.find((directive) => directive.startsWith("connect-src "));
 
 	expect(connectSources).toBe("connect-src 'self' https://o4512043556339712.ingest.us.sentry.io");
+	expect(response.headers.get("content-security-policy")).toContain("script-src 'self';");
+	expect(response.headers.get("content-security-policy")).toContain("worker-src 'self' blob: data:;");
 });

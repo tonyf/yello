@@ -27,7 +27,9 @@ import {
 	requirePublicAgentCapacity,
 	syncPublicAgentUsage,
 } from "@server/features/billing";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { agentVisibilityCapabilities } from "@server/protocol/capabilities";
 import {
 	AgentLifecycleResponse,
@@ -111,6 +113,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.post(
 		"/",
+		trackServerOperation("agent_create"),
 		requireHuman,
 		describeRoute({
 			description: "Pre-register a persistent agent before a runtime connects.",
@@ -164,6 +167,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 
 				if (!created) throw new Error("Unable to create persistent agent");
+				captureServerUsage({ event: "agent_profile_created", kind: "persistent" }, serverUsageIdentity(c));
 
 				if (created.visibility === "public") void syncPublicAgentUsage(created);
 
@@ -178,6 +182,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.post(
 		"/ephemeral",
+		trackServerOperation("agent_create"),
 		requireHuman,
 		describeRoute({
 			description: "Approve a device registration and create its ephemeral agent profile.",
@@ -216,6 +221,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.post(
 		"/ephemeral/bootstrap",
+		trackServerOperation("agent_create"),
 		requireHuman,
 		describeRoute({
 			description: "Create an ephemeral profile with the owner's sharing defaults for an active runtime.",
@@ -307,6 +313,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 
 				if (!created) throw new Error("Unable to create ephemeral agent");
+				captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" }, serverUsageIdentity(c));
+				captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" }, serverUsageIdentity(c));
 
 				if (created.visibility === "public") void syncPublicAgentUsage(created);
 
@@ -575,6 +583,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 	.post(
 		"/:agentId/bind",
+		trackServerOperation("agent_bind"),
 		requireHuman,
 		describeRoute({
 			description: "Bind or replace a persistent agent runtime through a device approval.",

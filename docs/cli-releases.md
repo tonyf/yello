@@ -39,8 +39,8 @@ A missing, stale, or HTML response stops promotion.
 
 After a successful push build on `main`, `publish-main.yml` compares the tested commit with the
 source commit of the most recent CLI release tag. It increments the version only when CLI source,
-the bundled skill, the CLI package manifest, build script, TypeScript configuration, license, or
-pinned Bun runtime changed. CLI tests, web/server changes, general docs, and publishing-workflow
+the bundled skill, shared privacy source or package metadata, the CLI package manifest, build
+script, TypeScript configuration, license, or pinned Bun runtime changed. CLI tests, web/server changes, general docs, and publishing-workflow
 changes alone don't create a release. This comparison includes changes accumulated across pushes
 whose CI failed or was cancelled. The first release is always eligible.
 
@@ -132,9 +132,33 @@ Run the publishing script tests locally with `python3 .github/scripts/test-publi
 macOS release binaries are ad-hoc signed after compilation, before archives and checksums are
 created. This requires macOS and its `codesign` tool, but no Developer ID or signing certificate.
 The builder verifies the signature, and release CI verifies it again on the extracted archive.
-Both macOS targets must therefore be packaged on macOS, including local `--all` builds.
+Native privacy helpers require a matching OS, architecture, and libc. Local
+`build:executables` builds the current target; the CI matrix produces the complete release set.
 
 Ad-hoc signing provides executable integrity, not a verified publisher identity or notarization.
 The installers still warn that releases are unsigned by a trusted publisher. Before calling the
 channel stable or adding Homebrew and WinGet manifests, add Developer ID signing and notarization
 for both macOS targets and Authenticode signing for both Windows targets.
+
+## Local privacy runtime
+
+Each CLI archive includes a `privacy/` directory containing `yello-privacy` (or
+`yello-privacy.exe`) and dependency license notices. Both installers preserve this directory
+through installation and update. The privacy-filter.cpp and GGML code is linked into the helper;
+the helper requires no Python, GPU driver, or separately installed GGML runtime.
+
+The same build produces `yello-privacy-vX.Y.Z-<target>.<archive>` for npm installations.
+These archives contain the helper and `licenses/` at the root. Both archive sets are listed in
+the release's SHA256SUMS, uploaded, and verified before `latest` moves. `privacy setup` downloads
+the helper for its exact CLI version when a bundled one is unavailable.
+
+The helper's CPU build disables host-native ISA selection, GPU backends, and OpenMP. macOS
+builds target macOS 13+. Linux glibc builds use Ubuntu 22.04 (glibc 2.35); musl builds use Alpine
+3.22. Windows builds use the static MSVC runtime, with the ClangCL compiler on ARM64.
+A separate pull-request workflow builds all eight targets and exercises their packaged CLI
+with the pinned F16 model, without publishing.
+
+Model weights are downloaded separately from an immutable Hugging Face revision, verified by
+SHA-256, and cached outside the CLI release directory. F16 is the default. Q8 is an explicit
+precision/size option; neither version guarantees complete PII detection. See
+[local privacy commands](local-privacy-filter.md) for usage and verification.

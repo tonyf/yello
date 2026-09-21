@@ -1,0 +1,2 @@
+# Match the LF source files in the verified upstream tarball on every platform.
+*.patch text eol=lf

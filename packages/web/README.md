@@ -18,6 +18,32 @@ bun run dev
 bun run build     # production bundle (served statically by the API server)
 ```
 
+## Analytics
+
+Product analytics is optional and off by default. `AnalyticsProvider` loads each
+signed-in person's account preference from Yello. A nonblocking dashboard card
+offers equally prominent Allow analytics and No thanks choices. The persistent
+control is Settings → Privacy. Consent is separate from Terms acceptance. The
+setting remains editable when collection is unavailable. Account-check failures
+and paused requests show a retryable error; Retry refreshes an unconfirmed session
+before fetching that account's preference.
+
+The browser sends only allowlisted page categories to `/api/analytics/capture`
+after consent. The server checks the current grant before forwarding to PostHog.
+The server identifies the consent-grant profile with the current account email,
+name, and username from the database. It does not forward browser headers, URLs,
+query strings, or user-authored content. There is no browser PostHog SDK, autocapture, replay,
+feature-flag request, or analytics cookie. Anonymous visitors do not collect.
+
+A pending withdrawal is retained in necessary browser preference storage so a
+failed save does not restart collection after reload or in another tab.
+Preferences refresh on focus and across tabs. Server enforcement also covers
+other devices immediately after a withdrawal commits. Never buffer or replay
+pre-consent events. Add future event types to the shared strict schema in
+`packages/server/src/protocol/analytics.ts`; arbitrary event properties are not
+supported. See [server analytics setup](../server/README.md#product-analytics)
+for provider credentials and deletion processing.
+
 ## `cn` build tables
 
 The `predev`, `prebuild`, `pretest`, and `pretypecheck` lifecycle scripts generate

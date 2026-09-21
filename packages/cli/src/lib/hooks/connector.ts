@@ -124,7 +124,7 @@ class NativeConnector {
 					: new ClaudeAdapter(
 							{
 								read: (input) => this.delivery.nativeRequest("read", input),
-								acknowledge: (input) => this.delivery.nativeRequest("ack", input),
+								acknowledge: (input, signal) => this.delivery.nativeRequest("ack", input, signal),
 								closed: this.stop,
 							},
 							this.stream,

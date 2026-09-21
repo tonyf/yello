@@ -2,12 +2,19 @@ import "dotenv/config";
 import { close as closeSentry } from "@sentry/bun";
 import { app } from "@server/app";
 import { dbPool } from "@server/db";
+import { startAnalyticsDeletionWorker } from "@server/features/analytics-deletion";
+import { startChatDeletionWorker } from "@server/features/chat/deletion";
+import { startChatRetentionWorker } from "@server/features/chat/retention";
+import { legalPublished } from "@server/features/legal";
 import { validateEnv } from "@server/infra/env";
 import { configureStreamingRequestTimeout } from "@server/infra/http-server";
 import { logger } from "@server/infra/logger";
 import { closeRedisClient } from "@server/infra/redis";
+import { shutdownServerUsage } from "@server/infra/server-usage";
 
 validateEnv();
+
+legalPublished();
 
 // Leave headroom inside Railway's 10s drain window (railway.toml drainingSeconds).
 const SHUTDOWN_GRACE_MS = 8_000;
@@ -23,6 +30,10 @@ if (import.meta.main) {
 	});
 
 	logger.info(`server listening on :${server.port}`);
+	const stopAnalyticsDeletionWorker = startAnalyticsDeletionWorker();
+	const stopChatDeletionWorker = process.env.S2_ACCESS_TOKEN ? startChatDeletionWorker() : async () => {};
+
+	const stopChatRetentionWorker = process.env.S2_ACCESS_TOKEN ? startChatRetentionWorker() : async () => {};
 
 	let shuttingDown = false;
 
@@ -37,7 +48,9 @@ if (import.meta.main) {
 		}, SHUTDOWN_GRACE_MS);
 
 		// stop(false) stops accepting new connections and waits for in-flight requests.
-		await server.stop(false);
+		// SSE requests may outlive the drain window. Start the bounded SDK flush now.
+		await Promise.all([server.stop(false), shutdownServerUsage()]);
+		await Promise.all([stopChatDeletionWorker(), stopChatRetentionWorker(), stopAnalyticsDeletionWorker()]);
 		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000)]);
 		closeRedisClient();
 		clearTimeout(hardStop);

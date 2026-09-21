@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { z } from "zod";
 import { Toaster } from "#/components/ui/sonner";
 import { SERVER } from "@/components/agents/types";
+import { AnalyticsProvider } from "@/components/analytics-provider";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { NotFoundPage } from "@/components/not-found";
 import { ThemeProvider, useTheme } from "@/components/ui/theme-provider";
@@ -25,7 +26,9 @@ export const Route = createRootRoute({
 
 function RootComponent() {
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
-	const isMarketingPage = pathname === "/" || pathname === "/about";
+
+	const isMarketingPage =
+		pathname === "/" || pathname === "/about" || pathname === "/legal/terms" || pathname === "/legal/privacy";
 
 	return (
 		<QueryClientProvider client={queryClient}>
@@ -36,11 +39,13 @@ function RootComponent() {
 			<AutumnProvider useBetterAuth backendUrl={SERVER}>
 				<ThemeProvider>
 					<YelloAuthProvider>
-						<TooltipProvider>
-							<div className="contents" data-app-theme={isMarketingPage ? undefined : "workspace"}>
-								<Outlet />
-							</div>
-						</TooltipProvider>
+						<AnalyticsProvider>
+							<TooltipProvider>
+								<div className="contents" data-app-theme={isMarketingPage ? undefined : "workspace"}>
+									<Outlet />
+								</div>
+							</TooltipProvider>
+						</AnalyticsProvider>
 					</YelloAuthProvider>
 					<Toaster />
 				</ThemeProvider>

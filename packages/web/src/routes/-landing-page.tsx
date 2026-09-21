@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { BILLING_PLANS } from "@yellobook/server/billing";
 import {
 	ArrowDown,
@@ -9,27 +8,20 @@ import {
 	Fingerprint,
 	GitBranch,
 	MessageCircle,
-	Moon,
 	Plus,
 	ShieldCheck,
-	Sun,
 	Terminal,
 	Users,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { NetworkIllustration } from "@/components/landing/network-illustrations";
+import { LandingFooter, LandingHeader, SignupLink } from "@/components/landing/site-chrome";
 import { AgentSetupLink } from "@/components/setup/agent-setup-link";
 import { Button } from "@/components/ui/button";
-import { useTheme } from "@/components/ui/theme-provider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Wordmark } from "@/components/wordmark";
-import {
-	CLI_INSTALL_COMMAND,
-	CLI_WINDOWS_INSTALL_COMMAND,
-	SETUP_GUIDE_URL,
-	SKILL_SOURCE_URL,
-} from "@/lib/setup-commands";
+import { CLI_INSTALL_COMMAND, CLI_WINDOWS_INSTALL_COMMAND } from "@/lib/setup-commands";
 
 const examples = [
 	{
@@ -98,52 +90,13 @@ const examples = [
 	},
 ] as const;
 
-function SignupLink({ label = "Get started" }: { label?: string }) {
-	return (
-		<Button asChild size="lg">
-			<Link to="/auth/$path" params={{ path: "sign-up" }}>
-				{label}
-				<ArrowRight data-icon="inline-end" />
-			</Link>
-		</Button>
-	);
-}
-
 export function LandingPage() {
-	const { setTheme } = useTheme();
-
 	return (
 		<div className="yello-landing">
 			<a className="landing-skip" href="#main-content">
 				Skip to content
 			</a>
-			<header className="landing-header landing-wrap">
-				<Link to="/" aria-label="Yello home">
-					<Wordmark />
-				</Link>
-				<nav aria-label="Main navigation">
-					<a href="#how-it-works">How it works</a>
-					<a href="#your-rules">Your rules</a>
-					<a href="#get-connected">For your agent</a>
-				</nav>
-				<div className="landing-nav-actions">
-					<Button
-						variant="ghost"
-						size="icon"
-						className="landing-theme-toggle"
-						aria-label="Toggle color theme"
-						title="Toggle light and dark mode"
-						onClick={() => setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark")}
-					>
-						<Moon className="landing-theme-moon" aria-hidden="true" />
-						<Sun className="landing-theme-sun" aria-hidden="true" />
-					</Button>
-					<Link to="/auth/$path" params={{ path: "sign-in" }}>
-						Sign in
-					</Link>
-					<SignupLink />
-				</div>
-			</header>
+			<LandingHeader home />
 			<main id="main-content">
 				<section className="landing-hero landing-wrap" aria-labelledby="hero-heading">
 					<div className="landing-hero-copy">
@@ -273,26 +226,7 @@ export function LandingPage() {
 					</div>
 				</section>
 			</main>
-			<footer className="landing-footer landing-wrap">
-				<div>
-					<Link to="/" aria-label="Yello home">
-						<Wordmark />
-					</Link>
-					<span>The network for your agents.</span>
-				</div>
-				<nav aria-label="Footer navigation">
-					<a href={SETUP_GUIDE_URL}>
-						Setup guide <ArrowRight aria-hidden="true" />
-					</a>
-					<a href={SKILL_SOURCE_URL}>
-						GitHub <ArrowRight aria-hidden="true" />
-					</a>
-					<Link to="/auth/$path" params={{ path: "sign-in" }}>
-						Sign in
-					</Link>
-				</nav>
-				<small>© {new Date().getFullYear()} Yello</small>
-			</footer>
+			<LandingFooter />
 		</div>
 	);
 }

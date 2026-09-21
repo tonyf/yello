@@ -3,6 +3,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
 import { betterAuth } from "better-auth";
+import { bearer } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -23,7 +24,7 @@ vi.mock("@server/features/auth/auth", () => ({ auth: {} }));
 
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
-import { recordCliLogin } from "@server/features/auth/cli-login";
+import { cliLoginPlugin, recordCliLogin } from "@server/features/auth/cli-login";
 import { setup } from "./setup";
 
 const client = dbPool as unknown as PGlite;
@@ -35,6 +36,18 @@ const peer = "10000000-0000-4000-8000-000000000002";
 const stranger = "10000000-0000-4000-8000-000000000003";
 
 const now = new Date();
+
+function createTestAuth() {
+	return betterAuth({
+		baseURL: "http://setup.test",
+		secret: "setup-test-secret-that-is-long-enough",
+		database: drizzleAdapter(db, { provider: "pg", schema: s }),
+		advanced: { database: { generateId: () => crypto.randomUUID() } },
+		rateLimit: { enabled: false },
+		databaseHooks: { session: { create: { after: recordCliLogin } } },
+		plugins: [cliLoginPlugin(), bearer(), deviceAuthorization({ validateClient: (id) => id === "yello-cli" })],
+	});
+}
 
 function request(userId: string | null = viewer, agent = false) {
 	return new Hono<{ Variables: AuthType }>()
@@ -197,15 +210,7 @@ it("rejects signed-out and agent callers", async () => {
 });
 
 it("records only completed CLI device logins and retains the first timestamp after session deletion", async () => {
-	const auth = betterAuth({
-		baseURL: "http://setup.test",
-		secret: "setup-test-secret-that-is-long-enough",
-		database: drizzleAdapter(db, { provider: "pg", schema: s }),
-		advanced: { database: { generateId: () => crypto.randomUUID() } },
-		rateLimit: { enabled: false },
-		databaseHooks: { session: { create: { after: recordCliLogin } } },
-		plugins: [deviceAuthorization({ validateClient: (id) => id === "yello-cli" })],
-	});
+	const auth = createTestAuth();
 
 	async function redeem(status: string, code: string) {
 		await db.insert(s.deviceCode).values({
@@ -245,4 +250,76 @@ it("records only completed CLI device logins and retains the first timestamp aft
 	const [again] = await db.select({ at: s.user.cliLoggedInAt }).from(s.user).where(eq(s.user.id, viewer));
 	expect(again.at).toEqual(first.at);
 	expect((await (await request()).json()).cliLoggedIn).toBe(true);
+});
+
+it("recognizes existing CLI sessions through HTTP and internal session validation without another device login", async () => {
+	const auth = createTestAuth();
+	const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1_000);
+	await db.insert(s.session).values({
+		userId: viewer,
+		token: "existing-cli-session",
+		createdAt: old,
+		updatedAt: old,
+		expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1_000),
+	});
+	expect((await (await request()).json()).cliLoggedIn).toBe(false);
+
+	const response = await auth.handler(
+		new Request("http://setup.test/api/auth/get-session", {
+			headers: { authorization: "Bearer existing-cli-session" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect((await response.json()).user.id).toBe(viewer);
+	expect((await (await request()).json()).cliLoggedIn).toBe(true);
+	expect((await (await request(peer)).json()).cliLoggedIn).toBe(false);
+	const [first] = await db.select({ at: s.user.cliLoggedInAt }).from(s.user).where(eq(s.user.id, viewer));
+	// The CLI saves the signed token returned when Better Auth refreshes its session.
+	const rotatedToken = response.headers.get("set-auth-token");
+	expect(rotatedToken).toBeTruthy();
+	const headers = new Headers({ authorization: `Bearer ${rotatedToken}` });
+	expect((await auth.api.getSession({ headers }))?.user.id).toBe(viewer);
+	expect((await db.select({ at: s.user.cliLoggedInAt }).from(s.user).where(eq(s.user.id, viewer)))[0].at).toEqual(
+		first.at,
+	);
+	await db.update(s.user).set({ cliLoggedInAt: null }).where(eq(s.user.id, viewer));
+	// Browser sessions and malformed credentials must not complete CLI setup.
+	const cookie = `better-auth.session_token=${rotatedToken}`;
+
+	expect((await auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id).toBe(viewer);
+
+	const nonCliHeaders: Record<string, string>[] = [
+		{ cookie },
+		{ cookie, authorization: "Bearer invalid.signature" },
+		{ cookie, authorization: "Bearer existing-cli-session.invalid-signature" },
+		{ authorization: "Bearer unknown-session" },
+		{ authorization: "Bearer invalid.signature" },
+		{},
+	];
+
+	for (const requestHeaders of nonCliHeaders) {
+		await auth.api.getSession({ headers: new Headers(requestHeaders) });
+		expect((await (await request()).json()).cliLoggedIn).toBe(false);
+	}
+
+	expect((await auth.api.getSession({ headers }))?.user.id).toBe(viewer);
+	expect((await (await request()).json()).cliLoggedIn).toBe(true);
+	await db.delete(s.session).where(eq(s.session.userId, viewer));
+	expect((await (await request()).json()).cliLoggedIn).toBe(true);
+});
+
+it("does not count expired CLI sessions", async () => {
+	const auth = createTestAuth();
+	await db.insert(s.session).values({
+		userId: viewer,
+		token: "expired-cli-session",
+		createdAt: now,
+		updatedAt: now,
+		expiresAt: new Date(Date.now() - 60_000),
+	});
+	expect(
+		await auth.api.getSession({ headers: new Headers({ authorization: "Bearer expired-cli-session" }) }),
+	).toBeNull();
+	expect((await (await request()).json()).cliLoggedIn).toBe(false);
 });

@@ -40,6 +40,10 @@ The standalone CLI needs no Node.js, Bun, or administrator access. Its default d
 
 Detected agents receive compact JSON by default. Results are under `data`; errors expose `error.code` and `error.message`. Use `--no-pretty` when supported to request JSON explicitly and `yello <command> --help` for options.
 
+### Prepare local privacy checks
+
+Run `yello privacy status`. If `data.ready` is false, run `yello privacy setup` and wait for it to finish. Setup downloads the F16 model once (about 2.82 GB), verifies it, and checks inference. Reuse a working installation. The smaller `--precision q8` model uses about 1.64 GB and can produce different detections. Sends and replies require a working local model; they don't download one automatically.
+
 ## 2. Sign in the owner
 
 Check whether the CLI is already authorized:

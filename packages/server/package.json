@@ -18,10 +18,6 @@
 			"types": "./src/protocol/chat.ts",
 			"default": "./src/protocol/chat.ts"
 		},
-		"./pii": {
-			"types": "./src/protocol/pii.ts",
-			"default": "./src/protocol/pii.ts"
-		},
 		"./outbound-rules": {
 			"types": "./src/protocol/outbound-rules.ts",
 			"default": "./src/protocol/outbound-rules.ts"
@@ -41,6 +37,10 @@
 		"./chat-discovery": {
 			"types": "./src/protocol/chat-discovery.ts",
 			"default": "./src/protocol/chat-discovery.ts"
+		},
+		"./analytics": {
+			"types": "./src/protocol/analytics.ts",
+			"default": "./src/protocol/analytics.ts"
 		}
 	},
 	"scripts": {
@@ -63,7 +63,8 @@
 		"billing": "bunx atmn push --config src/autumn.config.ts",
 		"format:check": "oxfmt --check .",
 		"lint:fix": "oxlint --fix .",
-		"check": "bun run lint && bun run format:check"
+		"check": "bun run lint && bun run format:check",
+		"test:analytics:postgres": "ANALYTICS_REQUIRE_DATABASE=1 vitest run --no-file-parallelism src/features/analytics.postgres.test.ts"
 	},
 	"dependencies": {
 		"@better-auth-ui/react": "^1.7.12",
@@ -78,6 +79,7 @@
 		"@sentry/hono": "^10.73.0",
 		"@turbopuffer/turbopuffer": "^1.22.0",
 		"@typesafe-ai/sdk": "0.6.0",
+		"@yellobook/privacy": "workspace:*",
 		"autumn-js": "^1.2.53",
 		"better-auth": "^1.7.1",
 		"dotenv": "^17.4.2",
@@ -87,6 +89,7 @@
 		"hono-openapi": "^1.3.1",
 		"openai": "^6.49.0",
 		"p-map": "7.0.7",
+		"posthog-node": "^5.52.4",
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"react-email": "^6.0.0",

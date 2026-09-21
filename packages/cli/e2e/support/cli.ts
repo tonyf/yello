@@ -1,5 +1,7 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fakeCodexServer } from "../../src/lib/delivery/fixtures/fake-codex-server";
+import type { PrivacySettings } from "../../src/lib/privacy/assets";
 import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
 import type { CliResult, RunOptions, SpawnOptions } from "./types";
 
@@ -93,9 +95,12 @@ export class CliClient {
 		private readonly sessionName: string,
 		private readonly registerProcess: (process: CliStreamingProcess) => void,
 		private readonly unregisterProcess: (process: CliStreamingProcess) => void,
+		privacy: PrivacySettings,
 	) {
 		this.configDirectory = configDirectory;
 		mkdirSync(this.configDirectory, { recursive: true });
+		mkdirSync(join(this.configDirectory, "privacy"), { recursive: true });
+		writeFileSync(join(this.configDirectory, "privacy", "settings.json"), JSON.stringify(privacy));
 	}
 
 	async run(args: string[], options: RunOptions = {}): Promise<CliResult> {

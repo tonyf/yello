@@ -1,3 +1,4 @@
+import { closeBillingScope, prepareUserBillingClosure } from "@server/features/billing-closure";
 // import { inArray } from "drizzle-orm";
 import { organizationCreationAccess } from "@server/features/organization-billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -17,18 +18,43 @@ import { admin, bearer, openAPI, organization, username } from "better-auth/plug
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
+import { identifyAnalyticsUser } from "./analytics";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 import { billingPlugin } from "./billing-plugin";
-import { recordCliLogin } from "./cli-login";
+import { cliLoginPlugin, recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
+import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
 
 export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	database: seatAwareAdapter(),
-	databaseHooks: { session: { create: { after: recordCliLogin } } },
+	databaseHooks: {
+		session: {
+			create: {
+				after: async (session, context) => {
+					await recordCliLogin(session, context);
+					await identifyAnalyticsUser(session.userId);
+				},
+			},
+		},
+		user: {
+			create: {
+				before: validateSignupLegalAcceptance,
+				after: async (user, context) => {
+					await identifyAnalyticsUser(user.id);
+					await recordAccountCreation(user, context);
+				},
+			},
+			update: {
+				after: async (user) => {
+					await identifyAnalyticsUser(user.id);
+				},
+			},
+		},
+	},
 	advanced: {
 		database: {
 			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.
@@ -74,6 +100,7 @@ export const auth = betterAuth({
 		...agentAuthPlugin,
 		avatarPlugin(),
 		authEmailNotificationsPlugin(),
+		cliLoginPlugin(),
 		bearer(),
 		admin(),
 		openAPI(),
@@ -83,6 +110,9 @@ export const auth = betterAuth({
 			validateClient: (clientId) => clientId === "yello-cli",
 		}),
 		organization({
+			organizationHooks: {
+				beforeDeleteOrganization: async ({ organization }) => closeBillingScope(organization.id, "organization"),
+			},
 			teams: { enabled: true, defaultTeam: { enabled: false } },
 			sendInvitationEmail: async (data) => {
 				const inviterName = data.inviter.user.name || data.organization.name;
@@ -113,7 +143,10 @@ export const auth = betterAuth({
 			sendDeleteAccountVerification: async ({ user, url }) => {
 				await sendDeleteAccountVerificationEmail(user.email, url);
 			},
-			beforeDelete: captureDeletedUserAvatars,
+			beforeDelete: async (user) => {
+				await prepareUserBillingClosure(user.id);
+				await captureDeletedUserAvatars(user);
+			},
 			afterDelete: cleanupDeletedUserAvatars,
 		},
 	},

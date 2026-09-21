@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Settings } from "@/components/auth/settings/settings";
 import { PageHeader } from "@/components/page-header";
 
-const SettingsView = z.enum(["account", "security", "organizations", "billing"]);
+const SettingsView = z.enum(["account", "security", "organizations", "billing", "privacy"]);
 
 export const Route = createFileRoute("/dashboard/settings/$view")({
 	beforeLoad: ({ params }) => {
@@ -13,6 +13,7 @@ export const Route = createFileRoute("/dashboard/settings/$view")({
 });
 
 const settingsHeaders = {
+	privacy: { title: "Privacy", description: "Choose whether to share optional browser analytics." },
 	account: {
 		title: "Your account",
 		description: "Update how you appear to connections and customize your workspace.",

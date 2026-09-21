@@ -1,0 +1,122 @@
+name: Local privacy runtime
+
+on:
+  pull_request:
+    paths:
+      - "packages/privacy/**"
+      - "packages/cli/native/privacy/**"
+      - "packages/cli/src/lib/privacy/**"
+      - "packages/cli/src/commands/privacy*"
+      - "packages/cli/src/instrument.ts"
+      - "packages/cli/src/index.ts"
+      - "packages/cli/scripts/build-*.ts"
+      - "packages/cli/e2e/privacy*.e2e.test.ts"
+      - "packages/web/public/install.*"
+      - ".github/actions/build-privacy/**"
+      - ".github/workflows/privacy-native.yml"
+      - ".github/workflows/release-cli.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: privacy-native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Privacy ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64-glibc, runner: ubuntu-24.04 }
+          - { target: linux-arm64-glibc, runner: ubuntu-24.04-arm }
+          - { target: linux-x64-musl, runner: ubuntu-24.04 }
+          - { target: linux-arm64-musl, runner: ubuntu-24.04-arm }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-15 }
+          - { target: windows-x64, runner: windows-2025 }
+          - { target: windows-arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/build-privacy
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Build both release archives
+        run: bun run packages/cli/scripts/build-executables.ts ${{ matrix.target }}
+
+      - name: Download the pinned F16 model
+        shell: bash
+        run: |
+          bun -e '
+            import { PRIVACY_MODELS } from "./packages/cli/src/lib/privacy/manifest";
+            import { downloadVerified } from "./packages/cli/src/lib/privacy/download";
+            const model = PRIVACY_MODELS.f16;
+            let reported = 0;
+            await downloadVerified(model.url, "packages/cli/dist/privacy-model.gguf", model.sha256, model.bytes, (received) => {
+              const percent = Math.floor(received / model.bytes * 10) * 10;
+              if (percent > reported) { reported = percent; console.log(`Model download: ${percent}%`); }
+            });
+          '
+
+      - name: Build the npm distribution
+        if: ${{ !endsWith(matrix.target, '-musl') }}
+        run: bun run --cwd packages/cli build:npm
+
+      - name: Verify npm setup downloads and offline reuse
+        if: ${{ !endsWith(matrix.target, '-musl') }}
+        shell: bash
+        run: |
+          model_path="$(bun -e 'console.log(require("path").resolve("packages/cli/dist/privacy-model.gguf"))')"
+          YELLO_PRIVACY_NPM_E2E=1 YELLO_PRIVACY_MODEL="$model_path" \
+            bun test packages/cli/e2e/privacy-npm.e2e.test.ts
+
+      - name: Exercise packaged CLI and real model on macOS and glibc Linux
+        if: ${{ !startsWith(matrix.target, 'windows-') && !endsWith(matrix.target, '-musl') }}
+        shell: bash
+        run: |
+          archive="$(find packages/cli/dist/release -name 'yello-v*.tar.gz' -print -quit)"
+          mkdir -p packages/cli/dist/privacy-smoke
+          tar -xzf "$archive" -C packages/cli/dist/privacy-smoke
+          YELLO_PRIVACY_CLI="$PWD/packages/cli/dist/privacy-smoke/yello" \
+          YELLO_PRIVACY_MODEL="$PWD/packages/cli/dist/privacy-model.gguf" \
+            bun test packages/cli/e2e/privacy.e2e.test.ts
+
+      - name: Exercise packaged CLI and real model on musl Linux
+        if: endsWith(matrix.target, '-musl')
+        shell: bash
+        run: |
+          archive="$(find packages/cli/dist/release -name 'yello-v*.tar.gz' -print -quit)"
+          mkdir -p packages/cli/dist/privacy-smoke
+          tar -xzf "$archive" -C packages/cli/dist/privacy-smoke
+          docker run --rm -v "$PWD/packages/cli/dist:/work:ro" -e YELLO_CONFIG_DIR=/tmp/yello alpine:3.22 sh -ec '
+            apk add --no-cache libstdc++
+            /work/privacy-smoke/yello privacy setup --model /work/privacy-model.gguf --no-pretty
+            printf "Contact John Doe at jdoe@example.com.\n" | /work/privacy-smoke/yello privacy redact > /tmp/redacted
+            printf "Contact [redacted person] at [redacted email].\n" > /tmp/expected
+            cmp /tmp/redacted /tmp/expected
+          '
+
+      - name: Exercise packaged CLI and real model on Windows
+        if: startsWith(matrix.target, 'windows-')
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem packages/cli/dist/release/yello-v*.zip | Select-Object -First 1
+          $smoke = Join-Path $PWD "packages/cli/dist/privacy-smoke"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smoke
+          $env:YELLO_PRIVACY_CLI = Join-Path $smoke "yello.exe"
+          $env:YELLO_PRIVACY_MODEL = Join-Path $PWD "packages/cli/dist/privacy-model.gguf"
+          bun test packages/cli/e2e/privacy.e2e.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: privacy-${{ matrix.target }}
+          path: packages/cli/dist/release/*
+          retention-days: 7

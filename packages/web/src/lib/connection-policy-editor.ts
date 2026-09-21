@@ -1,4 +1,4 @@
-import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiCategory, type PiiMode } from "@yellobook/server/pii";
+import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiCategory, type PiiMode } from "@yellobook/privacy/policy";
 import type { ConnectionPolicy } from "@/lib/api-types";
 
 export function connectionPolicyModes(policy: ConnectionPolicy): Record<PiiCategory, PiiMode> {

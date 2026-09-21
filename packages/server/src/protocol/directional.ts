@@ -1,3 +1,4 @@
+import { PiiReport } from "@yellobook/privacy";
 import { z } from "zod";
 import { ChatMessageSchema } from "./chat";
 
@@ -76,7 +77,9 @@ export type WriterProof = z.infer<typeof WriterProof>;
 export const AppendOperation = WriterProof.extend({
 	expectedPosition: Position,
 	operationId: z.uuid(),
-	message: z.strictObject({ content: z.string().trim().min(1).max(262144), clientMessageId: z.uuid() }).optional(),
+	message: z
+		.strictObject({ content: z.string().trim().min(1).max(262144), clientMessageId: z.uuid(), pii: PiiReport })
+		.optional(),
 	receipt: Receipt.omit({
 		v: true,
 		type: true,

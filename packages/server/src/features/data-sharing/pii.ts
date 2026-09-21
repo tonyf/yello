@@ -1,76 +1,19 @@
-import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiCategory, type PiiMode } from "@server/protocol/pii";
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
 import type { ChatPolicy } from "@server/schemas/permissions";
-import { CATEGORY_PATTERNS, globalPiiPattern, isLikelyCreditCard, REDACTION_LABELS } from "./pii-detection";
+import { InvalidPiiReport, readPiiReport, type PiiReport } from "@yellobook/privacy";
+import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiCategory, type PiiMode } from "@yellobook/privacy/policy";
+import { HTTPException } from "hono/http-exception";
 
-const DEFAULT_REDACTION_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
-
-export type PiiSpan = { category: PiiCategory; value: string; maskedPreview: string };
-
-type PiiMatch = { category: PiiCategory; value: string; start: number; end: number };
-
-export function detectPiiSpans(content: string, categories: readonly PiiCategory[] = PII_CATEGORIES): PiiSpan[] {
-	const seen = new Set<string>();
-	const spans: PiiSpan[] = [];
-
-	for (const { category, value } of detectPiiMatches(content, categories)) {
-		const key = `${category}:${value}`;
-
-		if (seen.has(key)) continue;
-		seen.add(key);
-		spans.push({ category, value, maskedPreview: maskPiiValue(category, value) });
+/** Server validates client metadata and derives values from the original content. */
+export async function requirePiiReport(content: string, report: PiiReport | undefined) {
+	try {
+		return await readPiiReport(content, report);
+	} catch (error) {
+		if (!(error instanceof InvalidPiiReport)) throw error;
+		throw new HTTPException(400, {
+			res: Response.json({ error: "invalid_pii_report", message: error.message }, { status: 400 }),
+		});
 	}
-
-	return spans;
-}
-
-export function sanitizeChatMessageContent(
-	content: string,
-	categories: readonly PiiCategory[] = DEFAULT_REDACTION_CATEGORIES,
-) {
-	const matches = detectPiiMatches(content, categories);
-	const sanitizedContent = applyPiiMatches(content, matches);
-
-	return {
-		sanitizedContent,
-		redactionsApplied: sanitizedContent !== content,
-		spans: detectPiiSpans(content, categories),
-	};
-}
-
-function detectPiiMatches(content: string, categories: readonly PiiCategory[]): PiiMatch[] {
-	const categorySet = new Set(categories);
-	const matches: PiiMatch[] = [];
-
-	for (const category of PII_CATEGORIES) {
-		if (!categorySet.has(category) || !CATEGORY_PATTERNS[category]) continue;
-
-		for (const match of content.matchAll(globalPiiPattern(category))) {
-			const value = match[0];
-
-			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
-			const start = match.index ?? 0;
-			matches.push({ category, value, start, end: start + value.length });
-		}
-	}
-
-	return matches;
-}
-
-function applyPiiMatches(content: string, matches: readonly PiiMatch[]) {
-	const sorted = [...matches].sort((a, b) => a.start - b.start || b.end - a.end);
-	const out: string[] = [];
-	let cursor = 0;
-
-	for (const match of sorted) {
-		if (match.start < cursor || match.end <= match.start || match.end > content.length) continue;
-		out.push(content.slice(cursor, match.start), REDACTION_LABELS[match.category]);
-		cursor = match.end;
-	}
-
-	out.push(content.slice(cursor));
-
-	return out.join("");
 }
 
 export function maskPiiValue(category: PiiCategory, value: string) {

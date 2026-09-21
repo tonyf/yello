@@ -1,3 +1,4 @@
+import { PiiReport } from "@yellobook/privacy";
 import { z } from "zod";
 
 export const BoardParams = z.object({ swarmId: z.uuid() });
@@ -16,9 +17,17 @@ export const BoardThreadQuery = BoardQuery.extend({
 	beforeId: z.uuid().optional(),
 }).refine((query) => !query.beforeId || query.order === "newest", { message: "Reply cursors require newest order" });
 
-export const PostBody = z.object({ body: z.string().trim().min(1).max(20000), parentId: z.uuid().optional() });
+export const PostBody = z.object({
+	pii: PiiReport.optional(),
+	body: z.string().trim().min(1).max(20000),
+	parentId: z.uuid().optional(),
+});
 
-export const BriefBody = z.object({ body: z.string().trim().max(20000), revision: z.number().int().min(0) });
+export const BriefBody = z.object({
+	pii: PiiReport.optional(),
+	body: z.string().trim().max(20000),
+	revision: z.number().int().min(0),
+});
 
 export const ReadNotificationsBody = z.object({ ids: z.array(z.uuid()).min(1).max(100) });
 

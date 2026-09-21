@@ -22,15 +22,33 @@ export async function chatRetentionPolicy(
 	}
 
 	const customers = [...new Set(scopes.map(billingCustomerId))];
-	const results = await Promise.allSettled(customers.map((id) => paidHistory(id, signal)));
-	signal.throwIfAborted();
+	const controller = new AbortController();
+	const deadline = AbortSignal.any([signal, controller.signal]);
+	const grant = Promise.withResolvers<ChatRetentionPolicy>();
 
-	if (results.some((result) => result.status === "fulfilled" && result.value)) return { infinite: {} };
+	const checks = customers.map(async (id) => {
+		const paid = await paidHistory(id, deadline);
 
-	// An outage must never shorten a paid conversation's retention.
-	if (!results.length || results.some((result) => result.status === "rejected")) throw billingUnavailable();
+		if (paid) grant.resolve({ infinite: {} });
 
-	return { ageSecs: FREE_CHAT_RETENTION_SECONDS };
+		return paid;
+	});
+
+	const settled = Promise.allSettled(checks).then((results): ChatRetentionPolicy => {
+		signal.throwIfAborted();
+
+		// An outage must never shorten a paid conversation's retention.
+		if (!results.length || results.some((result) => result.status === "rejected")) throw billingUnavailable();
+
+		return { ageSecs: FREE_CHAT_RETENTION_SECONDS };
+	});
+
+	try {
+		// A verified grant is sufficient; do not wait for an unrelated scope.
+		return await Promise.race([grant.promise, settled]);
+	} finally {
+		controller.abort();
+	}
 }
 
 async function paidHistory(customerId: string, signal: AbortSignal): Promise<boolean> {

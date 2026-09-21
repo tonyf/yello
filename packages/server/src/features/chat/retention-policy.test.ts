@@ -83,6 +83,14 @@ describe("conversation retention entitlement", () => {
 			.mockResolvedValueOnce({ customerId: "peer", allowed: true, flag: { featureId: "unlimited_chat_history" } });
 		expect(await chatRetentionPolicy(scopes)).toEqual({ infinite: {} });
 	});
+	it("uses a verified paid grant without waiting for a hung peer", async () => {
+		billing.check.mockImplementation(({ customerId, featureId }) =>
+			customerId === "owner"
+				? Promise.resolve({ customerId, allowed: true, flag: { featureId } })
+				: new Promise(() => {}),
+		);
+		expect(await chatRetentionPolicy(scopes)).toEqual({ infinite: {} });
+	});
 	it("bounds calls even when a provider ignores cancellation", async () => {
 		const controller = new AbortController();
 		billing.customer.mockImplementation(() => new Promise(() => {}));

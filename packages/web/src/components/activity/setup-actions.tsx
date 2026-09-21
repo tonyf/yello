@@ -32,8 +32,8 @@ export function InstallCliStep() {
 			<details className="text-xs text-muted-foreground">
 				<summary className="cursor-pointer">Already signed in?</summary>
 				<p className="mt-2">
-					If this step is still unchecked, run <code>yello logout</code> and then <code>yello login</code> to
-					verify your CLI connection.
+					Run <code>yello login</code> to check your saved CLI session. Make sure your CLI and browser use the same
+					account.
 				</p>
 			</details>
 		</div>

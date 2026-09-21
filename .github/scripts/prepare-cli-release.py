@@ -14,6 +14,8 @@ RELEASE_PATHS = [
     "packages/cli/src", "packages/cli/skill", "packages/cli/package.json",
     "packages/cli/tsconfig.json", "packages/cli/scripts/build-executables.ts",
     "packages/cli/scripts/build-privacy.ts", "packages/cli/native/privacy",
+    "packages/cli/scripts/build-notifications.ts", "packages/cli/native/notifications",
+    "packages/web/public/logo192.png", "packages/web/public/logo512.png",
     ".github/actions/build-privacy",
     "packages/cli/LICENSE", "packages/privacy/src", "packages/privacy/package.json", ".bun-version",
     ":(exclude)packages/cli/**/*.test.ts",

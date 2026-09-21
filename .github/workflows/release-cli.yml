@@ -88,6 +88,11 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             codesign --verify --strict --verbose=2 "$smoke_dir/yello"
             codesign --verify --strict --verbose=2 "$smoke_dir/privacy/yello-privacy"
+            codesign --verify --strict --verbose=2 "$smoke_dir/notifications/Yello.app"
+            "$smoke_dir/notifications/Yello.app/Contents/MacOS/terminal-notifier" -version
+            test -s "$smoke_dir/notifications/licenses/terminal-notifier-MIT.txt"
+            test -s "$smoke_dir/notifications/Yello.app/Contents/Resources/terminal-notifier-MIT.txt"
+            test -s "$smoke_dir/notifications/Yello.app/Contents/Resources/NOTICE.md"
           fi
           "$smoke_dir/yello" --version
           "$smoke_dir/privacy/yello-privacy" --version
@@ -116,6 +121,13 @@ jobs:
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeDir
           & "$smokeDir\privacy\yello-privacy.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$smokeDir\notifications\snoretoast.exe" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @("logo.png", "licenses\COPYING.LGPL-3", "licenses\COPYING.GPL-3", "source\snoretoast-v0.9.1.tar.bz2", "source\snoretoast-yello.patch")) {
+            if (-not (Test-Path -LiteralPath (Join-Path "$smokeDir\notifications" $file) -PathType Leaf)) {
+              throw "Missing notification helper payload: $file"
+            }
+          }
           & "$smokeDir\yello.exe" privacy status --no-pretty
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$smokeDir\yello.exe" --version
@@ -151,6 +163,11 @@ jobs:
             packages/web/public/install.sh --version "$version" --quiet --print-version
           "$installer_home/.local/bin/yello" --version
           "$installer_home/.local/share/yello/current/privacy/yello-privacy" --version
+          if [ "$RUNNER_OS" = macOS ]; then
+            notification_app="$installer_home/.local/share/yello/current/notifications/Yello.app"
+            codesign --verify --strict "$notification_app"
+            "$notification_app/Contents/MacOS/terminal-notifier" -version
+          fi
           HOME="$installer_home" SHELL=/bin/sh packages/web/public/install.sh --uninstall --quiet
 
       - name: Smoke-test musl installer on Alpine
@@ -219,6 +236,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:LOCALAPPDATA\Programs\Yello\bin\privacy\yello-privacy.exe" --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\snoretoast.exe" -v
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\Yello\bin\notifications\source\snoretoast-v0.9.1.tar.bz2")) {
+              throw "Installer omitted notification helper source"
+            }
             & packages/web/public/install.ps1 -Uninstall -Quiet
           } finally {
             $env:LOCALAPPDATA = $oldLocalAppData

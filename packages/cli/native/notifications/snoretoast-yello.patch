@@ -1,0 +1,70 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -15,6 +15,8 @@
+     You should have received a copy of the GNU Lesser General Public License
+     along with SnoreToast.  If not, see <http://www.gnu.org/licenses/>.
+     */
++// Yello modifications, 2026-09-21: exact COM activation dispatch and opt-in
++// submission-only mode. See the accompanying snoretoast-yello.patch and NOTICE.md.
+ #include "snoretoasts.h"
+ #include "config.h"
+ 
+@@ -32,6 +34,7 @@
+ #include <roapi.h>
+ 
+ #include <algorithm>
++#include <cwchar>
+ #include <functional>
+ #include <fstream>
+ #include <iostream>
+@@ -135,6 +138,7 @@
+     std::wstring buttons;
+     Duration duration = Duration::Short;
+     bool silent = false;
++    bool noWait = false;
+     bool closeNotify = false;
+     bool isTextBoxEnabled = false;
+ 
+@@ -185,6 +189,8 @@
+                          L"Supply argument as -id \"id\"");
+         } else if (arg == L"-silent") {
+             silent = true;
++        } else if (arg == L"-nowait") {
++            noWait = true;
+         } else if (arg == L"-appid") {
+             appID = nextArg(it,
+                             L"Missing argument to -appID.\n"
+@@ -293,7 +299,12 @@
+             app.setButtons(buttons);
+             app.setTextBoxEnabled(isTextBoxEnabled);
+             app.setDuration(duration);
+-            app.displayToast(title, body, image);
++            // Yello: notification submission does not depend on banner dismissal.
++            const HRESULT result = app.displayToast(title, body, image);
++            if (noWait) {
++                return SUCCEEDED(result) ? SnoreToastActions::Actions::Clicked
++                                         : SnoreToastActions::Actions::Error;
++            }
+             return app.userAction();
+         } else {
+             help(L"");
+@@ -335,7 +346,8 @@
+     SnoreToastActions::Actions action = SnoreToastActions::Actions::Clicked;
+     HRESULT hr = Windows::Foundation::Initialize(RO_INIT_MULTITHREADED);
+     if (SUCCEEDED(hr)) {
+-        if (std::wstring(commandLine).find(L"-Embedding") != std::wstring::npos) {
++        // Yello: only the single COM activation argument enters server mode.
++        if (argc == 2 && _wcsicmp(argv[1], L"-Embedding") == 0) {
+             action = handleEmbedded();
+         } else {
+             action = parse(std::vector<wchar_t *>(argv, argv + argc));
+--- a/data/help.txt
++++ b/data/help.txt
+@@ -10,6 +10,7 @@
+ [-id] <id>                              | sets the id for a notification to be able to close it later.
+ [-s] <sound URI>                        | Sets the sound of the notifications, for possible values see http://msdn.microsoft.com/en-us/library/windows/apps/hh761492.aspx.
+ [-silent]                               | Don't play a sound file when showing the notifications.
++[-nowait]                               | Exit after submitting the toast instead of waiting for user interaction (Yello addition, 2026-09-21).
+ [-d] (short | long)                     | Set the duration default is "short" 7s, "long" is 25s.
+ [-appID] <App.ID>                       | Don't create a shortcut but use the provided app id.
+ [-pid] <pid>                            | Query the appid for the process <pid>, use -appID as fallback. (Only relevant for applications that might be packaged for the store)

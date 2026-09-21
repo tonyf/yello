@@ -279,6 +279,7 @@ mkdir -p "$release_stage"
 cp "$stage/yello" "$release_stage/yello"
 cp "$stage/LICENSE" "$release_stage/LICENSE"
 if [ -d "$stage/privacy" ]; then cp -R "$stage/privacy" "$release_stage/privacy"; fi
+if [ -d "$stage/notifications" ]; then cp -R "$stage/notifications" "$release_stage/notifications"; fi
 chmod 755 "$release_stage/yello"
 if [ -e "$release_dir" ]; then rm -rf "$release_dir"; fi
 mv "$release_stage" "$release_dir"

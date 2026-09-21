@@ -33,6 +33,7 @@
 		"dev": "bun run scripts/dev.ts",
 		"build": "bun build --compile --bytecode --sourcemap --production --format esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define YELLO_DISTRIBUTION='\"standalone\"' ./src/index.ts --outfile ./dist/yello && bun run scripts/sign-executable.ts ./dist/yello",
 		"build:executables": "bun run scripts/build-executables.ts",
+		"build:notifications": "bun run scripts/build-notifications.ts",
 		"build:privacy": "bun run scripts/build-privacy.ts",
 		"build:npm": "bun run scripts/build-npm.ts",
 		"lint": "oxlint .",

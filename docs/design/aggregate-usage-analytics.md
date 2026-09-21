@@ -82,10 +82,11 @@ totals, and weekly trends without Yello maintaining time buckets or totals.
   the fraction of messages needing approval.
 - If the denominator is zero, show no data. Do not show 0% or 100%.
 
-Stable actor identities support unique actors, retention, and per-actor funnels.
+Stable user identities support account retention and funnels. Count distinct
+`agent_id` when measuring individual agents.
 Filter `actor_type` to distinguish humans from agents. For account-wide adoption,
 count distinct `user_id` across both types; `distinctId` is also the user ID.
-Browser grant identities are separate and are never aliased into server identities.
+Historical browser grant identities remain separate and are not aliased into user profiles.
 If latency is added later, record an event's numeric duration and let PostHog
 calculate the distribution. Do not add a local histogram or aggregation layer.
 

@@ -15,7 +15,9 @@ host, not query strings, bodies, headers, or raw command arguments. Existing
 error capture behavior is unchanged.
 
 The CLI wraps native Bun fetch explicitly because the installed Sentry Bun SDK's
-outbound integration uses Node's Undici instrumentation. The wrapper is used by
+outbound integration uses Node's Undici instrumentation. Automatic performance and
+local Bun HTTP-server tracing are excluded from the CLI; they would otherwise
+instrument connector IPC and unrelated integrations. The wrapper is used by
 agent and human authentication, host provisioning, revocation, and agent API
 calls. Propagation is restricted to the configured origin. Traced requests return
 redirect responses without following them, so headers cannot escape to another

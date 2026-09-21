@@ -85,6 +85,39 @@ test("completed requests export without retaining children on a running command"
 	expect(JSON.parse(output)).toEqual({ exported: 1500, descendants: 1, sameTrace: true, sameParent: true });
 });
 
+test("CLI instrumentation does not trace local connector HTTP traffic", async () => {
+	const envelopes: string[] = [];
+
+	const collector = Bun.serve({
+		port: 0,
+		async fetch(request) {
+			envelopes.push(await request.text());
+
+			return Response.json({});
+		},
+	});
+
+	cleanup.push(() => collector.stop(true));
+
+	const proc = Bun.spawn([process.execPath, "e2e/fixtures/tracing-boundaries.ts"], {
+		cwd: join(import.meta.dir, "../.."),
+		env: { ...process.env, YELLO_SENTRY_DSN: `http://public@127.0.0.1:${collector.port}/1` },
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+
+	const [exitCode, stderr] = await Promise.all([
+		proc.exited,
+		new Response(proc.stderr).text(),
+		new Response(proc.stdout).text(),
+	]);
+
+	expect(exitCode, stderr).toBe(0);
+	expect(envelopes.join("\n")).toContain("boundary command");
+	expect(envelopes.join("\n")).not.toContain("private-connector-path");
+	expect(envelopes.join("\n")).not.toContain("local-only");
+});
+
 const Event = z.object({
 	type: z.string().optional(),
 	transaction: z.string().optional(),

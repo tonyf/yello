@@ -18,6 +18,7 @@ import { admin, bearer, openAPI, organization, username } from "better-auth/plug
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { z } from "zod";
 import { agentAuthPlugin } from "./agents";
+import { identifyAnalyticsUser } from "./analytics";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 import { billingPlugin } from "./billing-plugin";
 import { cliLoginPlugin, recordCliLogin } from "./cli-login";
@@ -31,8 +32,28 @@ export const auth = betterAuth({
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	database: seatAwareAdapter(),
 	databaseHooks: {
-		session: { create: { after: recordCliLogin } },
-		user: { create: { before: validateSignupLegalAcceptance, after: recordAccountCreation } },
+		session: {
+			create: {
+				after: async (session, context) => {
+					await recordCliLogin(session, context);
+					await identifyAnalyticsUser(session.userId);
+				},
+			},
+		},
+		user: {
+			create: {
+				before: validateSignupLegalAcceptance,
+				after: async (user, context) => {
+					await identifyAnalyticsUser(user.id);
+					await recordAccountCreation(user, context);
+				},
+			},
+			update: {
+				after: async (user) => {
+					await identifyAnalyticsUser(user.id);
+				},
+			},
+		},
 	},
 	advanced: {
 		database: {

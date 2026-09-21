@@ -1,3 +1,4 @@
+import { analyticsPerson, analyticsPersonProperties, type AnalyticsPerson } from "@server/infra/analytics-person";
 import { logger } from "@server/infra/logger";
 import { postHogConfiguration } from "@server/infra/posthog";
 import {
@@ -70,6 +71,22 @@ export function captureServerUsage(input: ServerUsageEvent, identity: ServerUsag
 		});
 	} catch {
 		logger.warn("Server usage analytics capture failed");
+	}
+}
+
+/** Profile changes use identify without changing the stable event identity. */
+export function identifyServerUser(input: AnalyticsPerson): void {
+	try {
+		const person = analyticsPerson.safeParse(input);
+
+		if (!person.success) return;
+		getClient()?.identify({
+			distinctId: person.data.id,
+			properties: analyticsPersonProperties(person.data),
+			disableGeoip: true,
+		});
+	} catch {
+		logger.warn("Server analytics identification failed");
 	}
 }
 

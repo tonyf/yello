@@ -1,5 +1,6 @@
 import type { ProductAnalyticsEvent } from "@server/protocol/analytics";
 import { z } from "zod";
+import { analyticsPersonProperties, type AnalyticsPerson } from "./analytics-person";
 
 export function postHogConfiguration() {
 	const token = process.env.POSTHOG_API_KEY;
@@ -14,20 +15,32 @@ export function postHogConfiguration() {
 	return { token, host, personalKey, projectId, apiHost };
 }
 
-export async function captureProductEvent(distinctId: string, event: ProductAnalyticsEvent) {
+export async function captureProductEvent(distinctId: string, event: ProductAnalyticsEvent, person: AnalyticsPerson) {
 	const config = postHogConfiguration();
 
 	if (!config) return false;
 
-	const response = await fetch(new URL("/i/v0/e/", config.host), {
+	const timestamp = new Date().toISOString();
+
+	const response = await fetch(new URL("/batch/", config.host), {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
 			api_key: config.token,
-			distinct_id: distinctId,
-			event: "$pageview",
-			timestamp: new Date().toISOString(),
-			properties: { page: event.page, $geoip_disable: true },
+			batch: [
+				{
+					distinct_id: distinctId,
+					event: "$identify",
+					timestamp,
+					properties: { $set: analyticsPersonProperties(person), $geoip_disable: true },
+				},
+				{
+					distinct_id: distinctId,
+					event: "$pageview",
+					timestamp,
+					properties: { page: event.page, $geoip_disable: true },
+				},
+			],
 		}),
 		signal: AbortSignal.timeout(5_000),
 	});

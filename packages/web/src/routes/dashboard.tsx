@@ -1,5 +1,4 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { AnalyticsConsentPrompt } from "@/components/analytics-consent";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Wordmark } from "@/components/wordmark";
@@ -21,7 +20,6 @@ function DashboardLayout() {
 					<SidebarTrigger className="-ml-2 size-11" />
 					<Wordmark />
 				</header>
-				<AnalyticsConsentPrompt />
 				<Outlet />
 			</SidebarInset>
 		</SidebarProvider>

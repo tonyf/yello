@@ -1,4 +1,5 @@
 Autumn
+Anthropic(?:'s)?
 Better Auth
 Bun
 Codex
@@ -23,6 +24,7 @@ Yello
 Yellobook
 [Aa]gents?
 auditable
+[Aa]llowlists?
 browsable
 [Cc]heckpointing
 config
@@ -51,6 +53,4 @@ updatable
 backoff
 subprotocol
 unconfigured
-Anthropic(?:'s)?
-allowlists?
-untrusted
+[Uu]ntrusted

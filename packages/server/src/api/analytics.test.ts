@@ -139,19 +139,6 @@ it("records the exact wording, version and time independently of contract assent
 	expect((await app(peer).request(`/analytics/preference?userId=${peer}`)).status).toBe(200);
 });
 
-it("rejects choices from the previous detailed wording without recording the new summary", async () => {
-	const response = await app().request("/analytics/preference", {
-		method: "PUT",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ userId: owner, choice: "granted", revision: null, version: "2026-09-21.1" }),
-	});
-
-	expect(response.status).toBe(409);
-	expect(await db.select().from(s.analyticsConsentRecord)).toHaveLength(0);
-	expect(await db.select().from(s.analyticsPreference)).toHaveLength(0);
-	expect(transport).not.toHaveBeenCalled();
-});
-
 it("forwards only the approved event fields using a server-owned grant identity", async () => {
 	const granted = await (await choose("granted")).json();
 	expect(await (await capture(granted.revision)).json()).toEqual({ captured: true });

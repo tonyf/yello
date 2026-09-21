@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { ANALYTICS_CONSENT_VERSION, type AnalyticsPreference } from "@yellobook/server/analytics";
+import { type AnalyticsPreference } from "@yellobook/server/analytics";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { z } from "zod";
 import {
 	analyticsPageForPath,
@@ -22,12 +23,8 @@ import { authClient } from "@/lib/auth-client";
 type AnalyticsConsent = {
 	preference: AnalyticsPreference | undefined;
 	loading: boolean;
-	withdrawalPending: boolean;
 	saving: boolean;
-	error: string | undefined;
-	requiresReload: boolean;
 	choose: (choice: "granted" | "denied") => Promise<void>;
-	reload: () => void;
 };
 
 const AnalyticsContext = createContext<AnalyticsConsent | undefined>(undefined);
@@ -38,33 +35,6 @@ export function useAnalyticsConsent() {
 	if (!consent) throw new Error("Analytics consent requires AnalyticsProvider");
 
 	return consent;
-}
-
-function preferenceErrorMessage({
-	saveFailed,
-	withdrawalPending,
-	saving,
-	loading,
-	loadFailed,
-	requiresReload,
-}: {
-	saveFailed: boolean;
-	withdrawalPending: boolean;
-	saving: boolean;
-	loading: boolean;
-	loadFailed: boolean;
-	requiresReload: boolean;
-}) {
-	if (requiresReload) return "Yello was updated. Reload this page to use the current analytics settings.";
-
-	if (saveFailed) return "Couldn't save your preference. Analytics stays off in this browser. Try saving again.";
-
-	if (withdrawalPending && !saving && !loading)
-		return "Your request to turn analytics off still needs to be saved for your account. Analytics is off in this browser.";
-
-	if (loadFailed) return "Couldn't load your analytics preference. Analytics is off until it can be checked.";
-
-	return undefined;
 }
 
 export function AnalyticsProvider({ children }: { children: ReactNode }) {
@@ -115,8 +85,7 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 		const owner = analyticsUserId();
 		const previous = queryClient.getQueryData<AnalyticsPreference>(analyticsPreferenceKey(owner));
 
-		if (!owner || !previous || previous.userId !== owner || previous.version !== ANALYTICS_CONSENT_VERSION || saving)
-			return;
+		if (!owner || !previous || previous.userId !== owner || saving) return;
 
 		const markers = analyticsWithdrawalMarkers(owner);
 
@@ -135,7 +104,7 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 		try {
 			const saved = await parseApiResponse(
 				api.analytics.preference.$put({
-					json: { userId: owner, choice, version: ANALYTICS_CONSENT_VERSION, revision: previous.revision },
+					json: { userId: owner, choice, version: previous.version, revision: previous.revision },
 				}),
 			);
 
@@ -144,6 +113,8 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 			channel.current?.postMessage(owner);
 		} catch {
 			setFailedChoice({ userId: owner, choice });
+			toast.error("Couldn’t save your analytics preference.");
+			void queryClient.invalidateQueries({ queryKey: analyticsPreferenceKey(owner) });
 		} finally {
 			setSaving(false);
 		}
@@ -152,47 +123,14 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 	const choice = preference.data?.choice;
 	const revision = preference.data?.revision;
 	const available = preference.data?.available;
-	const requiresReload = Boolean(preference.data && preference.data.version !== ANALYTICS_CONSENT_VERSION);
 	const preferenceError = preference.isError || preference.isPaused;
 	const saveFailed = Boolean(failedChoice && failedChoice.userId === userId);
 	const checkingSession = session.isPending || session.isRefetching;
 	const loading = checkingSession || preference.isLoading;
 
-	const error =
-		!checkingSession && !userId
-			? "Couldn't confirm your account. Analytics is off. Try again."
-			: preferenceErrorMessage({
-					saveFailed,
-					withdrawalPending,
-					saving,
-					loading,
-					loadFailed: preferenceError,
-					requiresReload,
-				});
-
-	async function reloadPreference() {
-		if (!analyticsUserId()) await session.refetch();
-		const owner = analyticsUserId();
-
-		if (!owner) return;
-
-		try {
-			await queryClient.fetchQuery({
-				queryKey: analyticsPreferenceKey(owner),
-				queryFn: ({ signal }) => fetchAnalyticsPreference(owner, signal),
-				staleTime: 0,
-			});
-		} catch {
-			// The preference query exposes the failure and keeps Retry available.
-			return;
-		}
-
-		if (owner !== analyticsUserId()) return;
-
-		if (analyticsWithdrawalPending(owner)) return choose("denied");
-
-		if (failedChoice && failedChoice.userId === owner) return choose(failedChoice.choice);
-	}
+	useEffect(() => {
+		if (userId && preference.error) toast.error("Couldn’t load your analytics preference.");
+	}, [userId, preference.error]);
 
 	useEffect(() => {
 		const page = analyticsPageForPath(pathname);
@@ -204,7 +142,6 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 			choice !== "granted" ||
 			!revision ||
 			preferenceError ||
-			requiresReload ||
 			saving ||
 			saveFailed ||
 			withdrawalPending ||
@@ -235,38 +172,15 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 			controller.abort();
 			unsubscribe();
 		};
-	}, [
-		pathname,
-		userId,
-		choice,
-		revision,
-		available,
-		preferenceError,
-		requiresReload,
-		saving,
-		saveFailed,
-		withdrawalPending,
-	]);
+	}, [pathname, userId, choice, revision, available, preferenceError, saving, saveFailed, withdrawalPending]);
 
 	return (
 		<AnalyticsContext
 			value={{
 				preference: userId ? preference.data : undefined,
 				loading,
-				withdrawalPending,
 				saving,
-				error,
-				requiresReload,
 				choose,
-				reload: () => {
-					if (requiresReload) {
-						window.location.reload();
-
-						return;
-					}
-
-					void reloadPreference();
-				},
 			}}
 		>
 			{children}

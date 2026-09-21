@@ -4,6 +4,7 @@ import { app } from "@server/app";
 import { dbPool } from "@server/db";
 import { startAnalyticsDeletionWorker } from "@server/features/analytics-deletion";
 import { startChatDeletionWorker } from "@server/features/chat/deletion";
+import { startChatRetentionWorker } from "@server/features/chat/retention";
 import { legalPublished } from "@server/features/legal";
 import { validateEnv } from "@server/infra/env";
 import { configureStreamingRequestTimeout } from "@server/infra/http-server";
@@ -31,6 +32,8 @@ if (import.meta.main) {
 	const stopAnalyticsDeletionWorker = startAnalyticsDeletionWorker();
 	const stopChatDeletionWorker = process.env.S2_ACCESS_TOKEN ? startChatDeletionWorker() : async () => {};
 
+	const stopChatRetentionWorker = process.env.S2_ACCESS_TOKEN ? startChatRetentionWorker() : async () => {};
+
 	let shuttingDown = false;
 
 	const shutdown = async (signal: string) => {
@@ -45,7 +48,7 @@ if (import.meta.main) {
 
 		// stop(false) stops accepting new connections and waits for in-flight requests.
 		await server.stop(false);
-		await Promise.all([stopChatDeletionWorker(), stopAnalyticsDeletionWorker()]);
+		await Promise.all([stopChatDeletionWorker(), stopChatRetentionWorker(), stopAnalyticsDeletionWorker()]);
 		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000)]);
 		closeRedisClient();
 		clearTimeout(hardStop);

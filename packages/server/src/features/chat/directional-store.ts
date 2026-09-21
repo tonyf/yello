@@ -11,6 +11,7 @@ import {
 	type Receipt,
 } from "@server/protocol/directional";
 import { type DirectionalActivityIndex, directionalActivityIndex } from "./directional-activity";
+import type { ChatRetentionPolicy } from "./retention-policy";
 
 export class DirectionalError extends Error {
 	constructor(
@@ -365,8 +366,15 @@ export class DirectionalStore {
 }
 
 /** Wait for both outcomes before removing a successfully created sibling. */
-export async function createDirectionalStreams(basin: S2Basin, layout: DirectionalLayout): Promise<void> {
-	const results = await Promise.allSettled(layout.directions.map((d) => basin.streams.create({ stream: d.streamId })));
+export async function createDirectionalStreams(
+	basin: S2Basin,
+	layout: DirectionalLayout,
+	retentionPolicy: ChatRetentionPolicy,
+): Promise<void> {
+	const results = await Promise.allSettled(
+		layout.directions.map((d) => basin.streams.create({ stream: d.streamId, config: { retentionPolicy } })),
+	);
+
 	const failed = results.find((result) => result.status === "rejected");
 
 	if (!failed) return;

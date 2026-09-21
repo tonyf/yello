@@ -10,6 +10,7 @@ import pMap from "p-map";
 import type { z } from "zod";
 import { chatActivityEntry } from "./chat-history";
 import { enrichParticipants } from "./index";
+import { DroppedChatHistoryError, retainedChatCursor, retainedChatHistory } from "./retained-history";
 
 /** Only visible cards ask for previews; a failed chat must not block the other cards. */
 export async function chatPreviews(userId: string, ids: string[], signal: AbortSignal) {
@@ -26,20 +27,22 @@ export async function chatPreviews(userId: string, ids: string[], signal: AbortS
 		cursor: null,
 	}));
 
+	const dropped = new Set<string>();
+
 	try {
 		await withDeadline(20_000, signal, (deadline) =>
 			pMap(
 				chats,
 				async (chat, index) => {
 					try {
-						const page = await withDeadline(8_000, deadline, (readSignal) =>
-							new DirectionalStore(getS2Basin(), chat.id, DirectionalLayout.parse(chat.storage)).historyBefore(
-								1,
-								null,
-								undefined,
-								readSignal,
-							),
-						);
+						const page = await withDeadline(8_000, deadline, async (readSignal) => {
+							const store = new DirectionalStore(getS2Basin(), chat.id, DirectionalLayout.parse(chat.storage));
+							const cursor = await retainedChatCursor(store, readSignal);
+
+							for (const direction of cursor.directions) direction.position = direction.tail;
+
+							return retainedChatHistory(store, 1, cursor, readSignal);
+						});
 
 						if (!deadline.aborted)
 							data[index] = {
@@ -48,7 +51,8 @@ export async function chatPreviews(userId: string, ids: string[], signal: AbortS
 								cursor: page.liveCursor,
 								entry: page.data[0] ? chatActivityEntry(chat, page.data[0]) : null,
 							};
-					} catch {
+					} catch (error) {
+						if (error instanceof DroppedChatHistoryError) dropped.add(chat.id);
 						// The per-card unavailable result retains the last preview and allows retry.
 					}
 				},
@@ -62,7 +66,7 @@ export async function chatPreviews(userId: string, ids: string[], signal: AbortS
 	}
 
 	const allowed = new Set((await authorizedViewerChats(userId, ids)).map((chat) => chat.id));
-	const visible = data.filter((chat) => allowed.has(chat.chatId));
+	const visible = data.filter((chat) => allowed.has(chat.chatId) && !dropped.has(chat.chatId));
 	await enrichParticipants(visible.flatMap((chat) => (chat.entry ? [chat.entry] : [])));
 
 	return { data: visible };
@@ -87,6 +91,7 @@ export async function prepareChatSubscription(userId: string, requested: Subscri
 	return Promise.all(
 		chats.map(async (chat) => {
 			const store = new DirectionalStore(getS2Basin(), chat.id, DirectionalLayout.parse(chat.storage));
+			await retainedChatCursor(store, signal);
 			const cursor = await store.cursor(null, cursors.get(chat.id), signal);
 
 			return { store, cursor };

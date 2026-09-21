@@ -227,7 +227,7 @@ it("cleans up a committed stream whose creation response was lost and its delaye
 		},
 	} as unknown as S2Basin;
 
-	await expect(createDirectionalStreams(basin, layout)).rejects.toBe(failure);
+	await expect(createDirectionalStreams(basin, layout, { ageSecs: 864000 })).rejects.toBe(failure);
 	expect(new Set(deleted)).toEqual(new Set(layout.directions.map((d) => d.streamId)));
 	expect(created.size).toBe(0);
 });

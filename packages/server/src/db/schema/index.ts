@@ -18,6 +18,8 @@ export {
 
 export * from "./chat";
 
+export * from "./chat-retention";
+
 export * from "./deletion";
 
 export * from "./outbound-rules";

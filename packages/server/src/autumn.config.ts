@@ -20,6 +20,12 @@ export const outboundRules = feature({
 	type: "boolean",
 });
 
+export const unlimitedChatHistory = feature({
+	id: BILLING_FEATURE_IDS.unlimitedChatHistory,
+	name: "Unlimited chat history",
+	type: "boolean",
+});
+
 export const seats = feature({
 	id: BILLING_FEATURE_IDS.seats,
 	name: "Seats",
@@ -38,7 +44,11 @@ export const standard = plan({
 	id: BILLING_PLANS.standard.id,
 	name: BILLING_PLANS.standard.name,
 	price: { amount: BILLING_PLANS.standard.monthlyPrice, interval: "month" },
-	items: [item({ featureId: agents.id, unlimited: true }), item({ featureId: outboundRules.id })],
+	items: [
+		item({ featureId: agents.id, unlimited: true }),
+		item({ featureId: outboundRules.id }),
+		item({ featureId: unlimitedChatHistory.id }),
+	],
 });
 
 export const org = plan({
@@ -50,6 +60,7 @@ export const org = plan({
 		item({ featureId: agents.id, unlimited: true }),
 		item({ featureId: organization.id }),
 		item({ featureId: outboundRules.id }),
+		item({ featureId: unlimitedChatHistory.id }),
 		item({
 			featureId: seats.id,
 			included: BILLING_PLANS.org.minimumSeats,
@@ -59,6 +70,6 @@ export const org = plan({
 });
 
 export default {
-	features: [agents, organization, outboundRules, seats],
+	features: [agents, organization, outboundRules, unlimitedChatHistory, seats],
 	plans: [free, standard, org],
 };

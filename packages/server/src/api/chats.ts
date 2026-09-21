@@ -15,6 +15,7 @@ import {
 	DirectionalStore,
 	decodeRecord,
 } from "@server/features/chat/directional-store";
+import { chatRetentionPolicy } from "@server/features/chat/retention-policy";
 import { recoverConfirmedReveals, requireCurrentWriter } from "@server/features/chat/writer";
 import { OutboundSendRejected, prepareRuleCheckedMessage } from "@server/features/communication-rules/enforcement";
 import {
@@ -331,7 +332,7 @@ const app = new Hono<{
 			const newChatId = crypto.randomUUID();
 			const storage = newDirectionalLayout(newChatId, agentAId, agentBId);
 			const basin = getS2Basin();
-			await createDirectionalStreams(basin, storage);
+			await createDirectionalStreams(basin, storage, await chatRetentionPolicy([fromAgent, toAgent]));
 
 			const created = await insertDirectionalChat(basin, storage, {
 				id: newChatId,

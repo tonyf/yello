@@ -54,7 +54,10 @@ For `server_operation_completed`, start with the operations `agent_create`,
 acceptance contributes membership events, but has no operation attempt metric. Outcomes are `success`, `rejected`, `rate_limited`,
 `service_error`, and `unconfirmed`. An explicit `append_requires_inspection` response belongs in `unconfirmed`.
 Other outcomes describe HTTP responses, not whether every possible upstream
-commit succeeded; unknown database failures may return `service_error`. Expected authorization and
+commit succeeded; unknown database failures may return `service_error`. The
+global response deadline records a timeout once, even if the handler later
+succeeds or never completes. Chat append tracking includes early chat lookup
+and validation rejections. Expected authorization and
 policy rejections are separate from service errors. Successful idempotent
 responses count as successful attempts, but do not emit another creation event.
 
@@ -149,7 +152,9 @@ account-linked identity. The existing account-linked stream still requires its
 separate deletion configuration and user consent.
 
 Use the SDK's background delivery, retry, error, and shutdown facilities. Flush
-pending events within the server's existing graceful-shutdown budget. Capture
+pending events within the server's existing graceful-shutdown budget, starting
+SDK shutdown concurrently with HTTP draining so open streams cannot delay it.
+Events from actions still running after SDK shutdown starts may be dropped. Capture
 must not add a third-party network wait to a user action or make a successful
 action fail. Observe transport failures without logging event contents.
 

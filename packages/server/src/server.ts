@@ -48,9 +48,10 @@ if (import.meta.main) {
 		}, SHUTDOWN_GRACE_MS);
 
 		// stop(false) stops accepting new connections and waits for in-flight requests.
-		await server.stop(false);
+		// SSE requests may outlive the drain window. Start the bounded SDK flush now.
+		await Promise.all([server.stop(false), shutdownServerUsage()]);
 		await Promise.all([stopChatDeletionWorker(), stopChatRetentionWorker(), stopAnalyticsDeletionWorker()]);
-		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000), shutdownServerUsage()]);
+		await Promise.allSettled([dbPool.close({ timeout: 1 }), closeSentry(2_000)]);
 		closeRedisClient();
 		clearTimeout(hardStop);
 		logger.info("shutdown complete");

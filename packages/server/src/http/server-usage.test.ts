@@ -53,3 +53,47 @@ it("counts handled authorization exceptions and ignores unregistered routes", as
 		outcome: "rejected",
 	});
 });
+
+it.each([false, true])(
+	"records a timeout once even when operation registration is late: %s",
+	async (lateRegistration) => {
+		const { createApiTimeout } = await import("./middleware");
+		const release = Promise.withResolvers<void>();
+		const finished = Promise.withResolvers<void>();
+		const app = new Hono().use("*", createApiTimeout(5));
+
+		if (lateRegistration)
+			app.use("*", async (_c, next) => {
+				await release.promise;
+				await next();
+			});
+		app.post("/", trackServerOperation("agent_create"), async (c) => {
+			await release.promise;
+			finished.resolve();
+
+			return c.json({ ok: true }, 201);
+		});
+
+		try {
+			expect((await app.request("/", { method: "POST" })).status).toBe(504);
+
+			if (!lateRegistration)
+				expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+					event: "server_operation_completed",
+					operation: "agent_create",
+					outcome: "service_error",
+				});
+		} finally {
+			release.resolve();
+		}
+
+		await finished.promise;
+		// Drain the handler and its middleware continuation after its late success.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+			event: "server_operation_completed",
+			operation: "agent_create",
+			outcome: "service_error",
+		});
+	},
+);

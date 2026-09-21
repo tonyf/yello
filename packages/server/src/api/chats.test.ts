@@ -822,3 +822,23 @@ it("counts a durable message even if post-append reveal bookkeeping fails", asyn
 	expect((await send(body())).status).toBe(500);
 	expect(captureServerUsage).toHaveBeenCalledWith({ event: "chat_message_committed", relationship: "same_owner" });
 });
+
+it.each(["invalid", "missing", "reset"])("counts append rejections at the early %s chat boundary", async (failure) => {
+	if (failure === "missing") mocks.find.mockResolvedValueOnce(undefined);
+
+	if (failure === "reset") mocks.find.mockResolvedValueOnce({ id: chatId, storage: null });
+	const path = failure === "invalid" ? "/invalid/messages" : `/${chatId}/messages`;
+
+	const response = await app.request(path, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body()),
+	});
+
+	expect(response.status).toBe(failure === "invalid" ? 400 : failure === "missing" ? 404 : 409);
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+		event: "server_operation_completed",
+		operation: "message_append",
+		outcome: "rejected",
+	});
+});

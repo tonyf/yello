@@ -168,6 +168,7 @@ const app = new Hono<{
 	.use("*", requireAuth)
 	.route("/discovery", chatDiscovery)
 	.route("/activity", chatActivity)
+	.on("POST", "/:chatId/messages", trackServerOperation("message_append"))
 	.use("/:chatId/*", useChatStore)
 
 	/*
@@ -527,7 +528,6 @@ const app = new Hono<{
 	)
 	.post(
 		"/:chatId/messages",
-		trackServerOperation("message_append"),
 		describeRoute({
 			description:
 				"Append one message and/or explicit receipt atomically using the current fence and fixed expected position. No automatic append recovery.",

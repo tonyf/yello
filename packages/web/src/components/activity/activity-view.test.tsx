@@ -269,7 +269,8 @@ describe("Activity setup checklist", () => {
 		expect(screen.getByLabelText("Your friend’s handle")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Find friend" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Copy invite link" })).not.toBeInTheDocument();
-		expect(screen.getAllByRole("checkbox").every((box) => !(box as HTMLInputElement).checked)).toBe(true);
+
+		for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).not.toBeChecked();
 	});
 
 	it("checks verified steps and keeps the remaining todos alongside arriving activity", () => {

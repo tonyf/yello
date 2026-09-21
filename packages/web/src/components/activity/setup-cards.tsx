@@ -1,8 +1,9 @@
-import { CheckIcon, RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { SetupStatus } from "@/lib/setup";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,7 @@ export function ActivitySetupCards(setup: SetupChecklistProps) {
 				</div>
 			)}
 			{status && (
-				<ol aria-label="Setup checklist" className="flex flex-col gap-3">
+				<ol aria-label="Setup checklist" className="flex flex-col gap-4 p-1">
 					<SetupCard
 						title="Install the CLI and sign in"
 						complete={status.cliLoggedIn}
@@ -115,22 +116,17 @@ function SetupCard({
 }) {
 	return (
 		<li>
-			<Card size="sm">
-				<CardContent className="flex items-start gap-3">
-					<span
-						className={cn(
-							"mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border border-muted-foreground/40",
-							complete && "border-chart-2 bg-chart-2 text-background",
-						)}
-					>
-						<input type="checkbox" checked={complete} disabled aria-label={title} className="sr-only" />
-						{complete && <CheckIcon aria-hidden="true" className="size-3.5" />}
-					</span>
-					<div className="flex min-w-0 flex-1 flex-col gap-3">
-						<h3 className={cn("font-medium", complete && "text-muted-foreground line-through")}>{title}</h3>
-						{complete ? <p className="text-xs text-muted-foreground">{completedText}</p> : children}
-					</div>
-				</CardContent>
+			<Card>
+				<CardHeader>
+					<CardTitle>
+						<h3 className={cn(complete && "text-muted-foreground line-through")}>{title}</h3>
+					</CardTitle>
+					<CardAction>
+						<Checkbox checked={complete} disabled aria-label={title} />
+					</CardAction>
+					{complete && <CardDescription>{completedText}</CardDescription>}
+				</CardHeader>
+				{!complete && <CardContent>{children}</CardContent>}
 			</Card>
 		</li>
 	);

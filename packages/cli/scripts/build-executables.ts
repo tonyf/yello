@@ -2,6 +2,7 @@ import { chmod, copyFile, cp, mkdir, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { PrivacyTarget, privacyTarget } from "../src/lib/privacy/platform";
+import { buildNotifications } from "./build-notifications";
 import { buildPrivacy } from "./build-privacy";
 import { signMacOSExecutable } from "./sign-executable";
 
@@ -114,6 +115,8 @@ for (const target of selected) {
 		? resolve(process.env.YELLO_PRIVACY_BUILD_DIR)
 		: await buildPrivacy(nativeTarget);
 
+	const notifications = await buildNotifications(target.name);
+
 	const stage = join(releaseRoot, `.stage-${target.name}`);
 	await rm(stage, { recursive: true, force: true });
 	await mkdir(stage, { recursive: true });
@@ -166,10 +169,17 @@ for (const target of selected) {
 	await copyFile(join(repositoryRoot, "packages", "cli", "LICENSE"), join(stage, "LICENSE"));
 	await cp(privacy, join(stage, "privacy"), { recursive: true });
 
+	if (notifications) await cp(notifications, join(stage, "notifications"), { recursive: true });
+
 	const extension = target.windows ? "zip" : "tar.gz";
 	const artifactPath = join(releaseRoot, `yello-v${version}-${target.name}.${extension}`);
 	await rm(artifactPath, { force: true });
-	await archive(stage, artifactPath, target.windows, [executableName, "LICENSE", "privacy"]);
+	await archive(stage, artifactPath, target.windows, [
+		executableName,
+		"LICENSE",
+		"privacy",
+		...(notifications ? ["notifications"] : []),
+	]);
 	const digest = await sha256(artifactPath);
 	await Bun.write(`${artifactPath}.sha256`, `${digest}  ${basename(artifactPath)}\n`);
 	const privacyArchive = join(releaseRoot, `yello-privacy-v${version}-${target.name}.${extension}`);

@@ -9,6 +9,7 @@ import deliveryCommand from "@/commands/delivery";
 import hooksCommand from "@/commands/hooks";
 import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
+import notificationsCommand from "@/commands/notifications";
 import onboardCommand from "@/commands/onboard";
 import privacyCommand from "@/commands/privacy";
 import profileCommand from "@/commands/profile";
@@ -43,6 +44,7 @@ const commands = {
 	agent: agentCommand,
 	profile: profileCommand,
 	privacy: privacyCommand,
+	notifications: notificationsCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
 	swarm: swarmCommand,

@@ -17,45 +17,72 @@ afterEach(async () => {
 	for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture(options: { uncertain?: boolean; revoked?: () => boolean } = {}) {
+async function fixture(options: { uncertain?: boolean; revoked?: () => boolean; staleAt?: "runtime" | "call" } = {}) {
 	const calls: Array<{ context: string; action: string; payload: unknown }> = [];
 	const created: string[] = [];
+	const completed = new Set<string>();
+	const destroyed = new Set<string>();
 
-	const tools = new AgentTools(codexBinding, {
-		runtime: async (binding) => {
-			const id = binding.context.key;
-
-			const assertCurrent = () => {
-				if (options.revoked?.()) throw new CliError("Selection changed", "session_changed");
-			};
+	const tools = new AgentTools(
+		(caller) => {
+			const binding = codexBinding(caller);
 
 			return {
-				agent: { id, handle: `alice/${id.slice(6)}`, kind: "ephemeral" },
-				auth: { destroy() {} },
-				assertCurrent,
-				api: {
-					profile: async () => ({ agent: { agentId: peerId } }),
-					createChat: async (from: string, to: string) => {
-						assertCurrent();
-						created.push(`${from}:${to}`);
-						await Bun.sleep(from.endsWith("first") ? 20 : 1);
-
-						return { id: chatId };
-					},
-					messages: async () => ({ data: ["history"], hasMore: false }),
-					updateSelf: async (input: unknown) => ({ id, ...(input as object) }),
+				...binding,
+				assertCurrent() {
+					if (
+						options.staleAt === "call" &&
+						destroyed.has(binding.context.key) &&
+						completed.has(binding.context.key)
+					)
+						throw new CliError("Host binding changed", "native_binding_mismatch");
 				},
-			} as unknown as AgentRuntime;
+			};
 		},
-		delivery: async (action, payload, runtime, context) => {
-			runtime?.assertCurrent();
-			calls.push({ context: context!.key, action, payload });
+		{
+			runtime: async (binding) => {
+				const id = binding.context.key;
 
-			if (options.uncertain) throw new TypeError("Connection ended after write");
+				const assertCurrent = () => {
+					if (options.revoked?.()) throw new CliError("Selection changed", "session_changed");
 
-			return { agent: runtime!.agent.id, action, payload: payload as object } as never;
+					if (options.staleAt === "runtime" && completed.has(id))
+						throw new CliError("Selection changed after write", "session_changed");
+				};
+
+				return {
+					agent: { id, handle: `alice/${id.slice(6)}`, kind: "ephemeral" },
+					auth: {
+						destroy() {
+							destroyed.add(id);
+						},
+					},
+					assertCurrent,
+					api: {
+						profile: async () => ({ agent: { agentId: peerId } }),
+						createChat: async (from: string, to: string) => {
+							assertCurrent();
+							created.push(`${from}:${to}`);
+							await Bun.sleep(from.endsWith("first") ? 20 : 1);
+
+							return { id: chatId };
+						},
+						messages: async () => ({ data: ["history"], hasMore: false }),
+						updateSelf: async (input: unknown) => ({ id, ...(input as object) }),
+					},
+				} as unknown as AgentRuntime;
+			},
+			delivery: async (action, payload, runtime, context) => {
+				runtime?.assertCurrent();
+				calls.push({ context: context!.key, action, payload });
+
+				if (options.uncertain) throw new TypeError("Connection ended after write");
+				completed.add(context!.key);
+
+				return { agent: runtime!.agent.id, action, payload: payload as object } as never;
+			},
 		},
-	});
+	);
 
 	const server = createAgentMcpServer(tools);
 	const client = new Client({ name: "legacy-host-test", version: "1" });
@@ -150,8 +177,50 @@ test("an identity change rejects subsequent writes", async () => {
 	revoked = true;
 	const result = await call("send_message", { chat_id: chatId, content: "after" }, "first");
 	expect(result.isError).toBe(true);
+	expect(result.structuredContent).toMatchObject({ error: { code: "session_changed" } });
 	expect(calls).toHaveLength(1);
 });
+
+test.each(["runtime", "call"] as const)(
+	"post-send %s binding failures preserve each concurrent operation",
+	async (staleAt) => {
+		const { call, calls } = await fixture({ staleAt });
+		const requestIds = [crypto.randomUUID(), crypto.randomUUID()];
+
+		const results = await Promise.all(
+			requestIds.map((requestId, index) =>
+				call(
+					"send_message",
+					{ chat_id: chatId, content: `message ${index}`, request_id: requestId },
+					`thread-${index}`,
+				),
+			),
+		);
+
+		expect(calls).toHaveLength(2);
+
+		for (const [index, result] of results.entries())
+			expect(result.structuredContent).toMatchObject({
+				error: { code: "delivery_outcome_unknown", details: { chat_id: chatId, request_id: requestIds[index] } },
+			});
+	},
+);
+
+test.each(["runtime", "call", "transport"] as const)(
+	"acknowledgment %s uncertainty preserves the exact receipt",
+	async (stage) => {
+		for (const reply of [undefined, "Confirmed"]) {
+			const { call, calls } = await fixture(stage === "transport" ? { uncertain: true } : { staleAt: stage });
+			const receipt = { chat: chatId, batch: "batch-1", receipt: "receipt-1" };
+			const result = await call("acknowledge_batch", reply === undefined ? receipt : { ...receipt, reply }, "first");
+
+			expect(calls).toHaveLength(1);
+			expect(result.structuredContent).toMatchObject({
+				error: { code: "delivery_outcome_unknown", details: receipt },
+			});
+		}
+	},
+);
 
 test("owner approval cannot publish through a stale host binding", async () => {
 	let current = true;

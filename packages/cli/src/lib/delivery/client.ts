@@ -133,9 +133,23 @@ export async function localDeliveryRequest<T>(
 	});
 
 	const result = await coordinatorResponse(response);
-	runtime?.assertCurrent();
+	assertResponseBinding(action, runtime);
 
 	return result;
+}
+
+function assertResponseBinding(action: string, runtime?: LocalRuntime) {
+	try {
+		runtime?.assertCurrent();
+	} catch (error) {
+		if (action !== "send" && action !== "ack") throw error;
+		throw new CliError(
+			"The coordinator completed this write before the session binding changed. Inspect delivery before retrying.",
+			"delivery_outcome_unknown",
+			undefined,
+			{ cause: error instanceof CliError ? error.code : "binding_check_failed" },
+		);
+	}
 }
 
 async function coordinatorResponse(response: Response) {

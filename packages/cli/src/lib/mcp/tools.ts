@@ -21,13 +21,17 @@ type Dependencies = {
 	delivery: typeof localDeliveryRequest;
 };
 
+type WriteReceipt = { chat_id: string; request_id: string } | Inputs<"read_batch">;
+
+type CallState = { delivery?: WriteReceipt };
+
 /** Each registry entry parses its own arguments before invoking a typed service handler. */
 function action<S extends z.ZodType, R>(
 	schema: S,
-	run: (input: z.output<S>, binding: ToolBinding, signal: AbortSignal) => Promise<R>,
+	run: (input: z.output<S>, binding: ToolBinding, signal: AbortSignal, state: CallState) => Promise<R>,
 ) {
-	return async (raw: ToolArguments, binding: ToolBinding, signal: AbortSignal) =>
-		jsonData(await run(schema.parse(raw), binding, signal));
+	return async (raw: ToolArguments, binding: ToolBinding, signal: AbortSignal, state: CallState) =>
+		jsonData(await run(schema.parse(raw), binding, signal, state));
 }
 
 /** Shared semantic actions for MCP and native hosts such as pi. */
@@ -79,8 +83,8 @@ export class AgentTools {
 		list_chats: action(toolInputs.list_chats, (input, binding) =>
 			this.withRuntime(binding, (runtime) => runtime.api.chats({ page: input.page, pageSize: input.page_size })),
 		),
-		send_message: action(toolInputs.send_message, (input, binding) =>
-			this.withRuntime(binding, (runtime) => this.send(runtime, binding, input)),
+		send_message: action(toolInputs.send_message, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) => this.send(runtime, binding, input, state)),
 		),
 		read_chat: action(toolInputs.read_chat, (input, binding) =>
 			this.withRuntime(binding, (runtime) =>
@@ -90,8 +94,17 @@ export class AgentTools {
 		read_batch: action(toolInputs.read_batch, (input, binding) =>
 			this.withRuntime(binding, (runtime) => this.delivery(runtime, binding, "read", input)),
 		),
-		acknowledge_batch: action(toolInputs.acknowledge_batch, (input, binding) =>
-			this.withRuntime(binding, (runtime) => this.delivery(runtime, binding, "ack", input)),
+		acknowledge_batch: action(toolInputs.acknowledge_batch, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) =>
+				this.write(
+					runtime,
+					binding,
+					"ack",
+					input,
+					{ chat: input.chat, batch: input.batch, receipt: input.receipt },
+					state,
+				),
+			),
 		),
 		configure_delivery: action(toolInputs.configure_delivery, (input, binding) =>
 			this.withRuntime(binding, (runtime) =>
@@ -174,18 +187,25 @@ export class AgentTools {
 		this.operations.close();
 	}
 	async call(name: ToolName, raw: ToolArguments, caller: ToolCaller) {
+		const state: CallState = {};
+
 		try {
 			const binding = this.resolveBinding(caller);
 			binding.assertCurrent();
-			const data = await requestScope.run(caller.signal, () => this.actions[name](raw, binding, caller.signal));
+
+			const data = await requestScope.run(caller.signal, () =>
+				this.actions[name](raw, binding, caller.signal, state),
+			);
+
 			binding.assertCurrent();
 
 			return { ok: true as const, data };
 		} catch (error) {
 			return {
 				ok: false as const,
-				error:
-					error instanceof z.ZodError
+				error: state.delivery
+					? toolError(uncertainWrite(error, state.delivery))
+					: error instanceof z.ZodError
 						? { code: "invalid_arguments", message: z.prettifyError(error) }
 						: toolError(error),
 			};
@@ -280,22 +300,38 @@ export class AgentTools {
 
 		return this.dependencies.delivery(name, input, runtime, binding.context);
 	}
-	private async send(runtime: AgentRuntime, binding: ToolBinding, input: Inputs<"send_message">) {
+	private async send(runtime: AgentRuntime, binding: ToolBinding, input: Inputs<"send_message">, state: CallState) {
 		const chatId = input.chat_id ?? (await this.peerChat(runtime, input.peer_handle ?? ""));
 		const requestId = input.request_id ?? crypto.randomUUID();
+		const receipt = { chat_id: chatId, request_id: requestId };
 
+		const result = await this.write(
+			runtime,
+			binding,
+			"send",
+			{ chat: chatId, content: input.content, requestId },
+			receipt,
+			state,
+		);
+
+		return { ...receipt, result };
+	}
+	private async write<T>(
+		runtime: AgentRuntime,
+		binding: ToolBinding,
+		name: "send" | "ack",
+		input: T,
+		receipt: WriteReceipt,
+		state: CallState,
+	) {
 		try {
-			const result = await this.delivery(runtime, binding, "send", {
-				chat: chatId,
-				content: input.content,
-				requestId,
-			});
+			const result = await this.delivery(runtime, binding, name, input);
+			state.delivery = receipt;
 
-			return { chat_id: chatId, request_id: requestId, result };
+			return result;
 		} catch (error) {
 			const details = {
-				chat_id: chatId,
-				request_id: requestId,
+				...receipt,
 				cause: error instanceof CliError ? error.details : undefined,
 			};
 
@@ -308,12 +344,7 @@ export class AgentTools {
 					error.requestId,
 					error.retryAfterSeconds,
 				);
-			throw new CliError(
-				"Send outcome unknown. Inspect this chat first. If the coordinator permits replay, use the SAME chat_id, content, and request_id. A frozen writer requires reviewed recovery; do not replace the send automatically.",
-				"delivery_outcome_unknown",
-				undefined,
-				details,
-			);
+			throw uncertainWrite(error, receipt);
 		}
 	}
 	private async peerChat(runtime: AgentRuntime, handle: string) {
@@ -325,6 +356,16 @@ export class AgentTools {
 
 		return (await runtime.api.createChat(runtime.agent.id, profile.agent.agentId)).id;
 	}
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Exception boundary after a coordinator write may have committed.
+function uncertainWrite(error: unknown, receipt: WriteReceipt) {
+	return new CliError(
+		"Delivery outcome unknown. Inspect this chat before retrying. Preserve the exact original request or batch receipt and content. A frozen writer requires reviewed recovery; do not replace this operation automatically.",
+		"delivery_outcome_unknown",
+		undefined,
+		{ ...receipt, cause: error instanceof CliError ? { code: error.code, details: error.details } : undefined },
+	);
 }
 
 async function section<T>(run: () => Promise<T>) {

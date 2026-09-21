@@ -94,6 +94,9 @@ Verified locally on macOS arm64 on 2026-09-21:
 
 - MCP protocol tests: overlapping identities, implicit chat creation, exact receipts,
   uncertain-send IDs, stale bindings, approval deduplication, cancellation, and expiry.
+  Post-write binding failures retain the send request or acknowledgment receipt at
+  every completion guard; definite pre-dispatch and coordinator rejections retain
+  their original error. Acknowledgment response loss also preserves its receipt.
 - Actual Codex 0.154.0: packaged plugin loading, native MCP invocation with the correct
   host thread metadata, and session hook attachment. A deterministic local model
   drives the host; this does not use the OpenAI inference service.
@@ -128,6 +131,7 @@ override; a slower first runtime download requires explicit `/mcp` reconnect onc
 an owner launch with `MCP_TIMEOUT=150000`. The startup diagnostic explains this path. Linux and other release targets require CI/release-runner evidence; local macOS
 checks do not establish that acceptance.
 
-Review and CI remain pending. A merge triggers the existing automatic CLI release,
+See [PR #229](https://github.com/tonyf/yello/pull/229) for current review and CI status.
+A merge triggers the existing automatic CLI release,
 so obtain explicit release authorization only after the PR is ready. Follow the
 matrix in [Build an integration](../guides/build-an-integration.md#7-collect-acceptance-evidence).

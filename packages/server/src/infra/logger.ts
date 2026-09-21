@@ -41,7 +41,8 @@ function emit(
 		return;
 	}
 
-	const suffix = Object.keys(correlatedFields).length > 0 ? ` ${JSON.stringify(correlatedFields)}` : "";
+	const serialized = JSON.stringify(correlatedFields);
+	const suffix = serialized === "{}" ? "" : ` ${serialized}`;
 
 	if (level === "error") console.error(`[${level}] ${message}${suffix}`);
 	else if (level === "warn") console.warn(`[${level}] ${message}${suffix}`);

@@ -68,23 +68,37 @@ test("fetch propagation is origin-limited, preserves Request data, and stops on 
 	for (const request of requests.slice(1)) expect(request.trace).toBeNull();
 });
 
+test("completed requests export without retaining children on a running command", async () => {
+	const proc = Bun.spawn([process.execPath, "e2e/fixtures/tracing-lifetime.ts"], {
+		cwd: join(import.meta.dir, "../.."),
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+
+	const [output, stderr, exitCode] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+
+	expect(exitCode, stderr).toBe(0);
+	expect(JSON.parse(output)).toEqual({ exported: 1500, descendants: 1, sameTrace: true, sameParent: true });
+});
+
 const Event = z.object({
 	type: z.string().optional(),
 	transaction: z.string().optional(),
 	contexts: z
-		.object({ trace: z.object({ trace_id: z.string(), span_id: z.string(), parent_span_id: z.string().optional() }) })
-		.optional(),
-	tags: z.record(z.string(), z.string()).optional(),
-	spans: z
-		.array(
-			z.object({
+		.object({
+			trace: z.object({
+				trace_id: z.string(),
 				span_id: z.string(),
 				parent_span_id: z.string().optional(),
-				op: z.string().optional(),
-				data: z.record(z.string(), z.json()),
+				data: z.record(z.string(), z.json()).optional(),
 			}),
-		)
+		})
 		.optional(),
+	tags: z.record(z.string(), z.string()).optional(),
 	items: z
 		.array(
 			z.object({
@@ -182,7 +196,11 @@ test("CLI command, server error, Sentry logs and stdout share a trace and reques
 
 	expect(result.exitCode, result.stderr).toBe(1);
 	await fetch(`${url}/flush`);
-	const cli = payloads.find(({ project, event }) => project.includes("/1/") && event.type === "transaction")?.event;
+
+	const cli = payloads.find(
+		({ project, event }) =>
+			project.includes("/1/") && event.type === "transaction" && event.transaction === "yello profile",
+	)?.event;
 
 	const serverError = payloads.find(
 		({ project, event }) =>
@@ -196,7 +214,15 @@ test("CLI command, server error, Sentry logs and stdout share a trace and reques
 	expect(serverError?.contexts?.trace.trace_id).toBe(cli?.contexts?.trace.trace_id);
 	expect(serverError?.tags?.request_id).toBeString();
 	const requestId = serverError?.tags?.request_id;
-	expect(cli?.spans?.some((span) => span.data.request_id === requestId)).toBe(true);
+
+	const request = payloads.find(
+		({ project, event }) => project.includes("/1/") && event.transaction === "GET Yello API",
+	)?.event;
+
+	expect(request?.contexts?.trace.data?.request_id).toBe(requestId);
+	expect(request?.contexts?.trace.parent_span_id).toBe(cli?.contexts?.trace.span_id);
+	expect(request?.contexts?.trace.trace_id).toBe(cli?.contexts?.trace.trace_id);
+	expect(serverError?.contexts?.trace.parent_span_id).toBe(request?.contexts?.trace.span_id);
 	const logs = payloads.flatMap(({ event }) => event.items ?? []);
 	const serverLog = logs.find((log) => log.body === "correlation fixture failure");
 	const cliLog = logs.find((log) => log.body === "CLI command failed");

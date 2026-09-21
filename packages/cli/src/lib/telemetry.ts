@@ -52,6 +52,8 @@ export function withYelloTracing(fetchFn: typeof globalThis.fetch, serverUrl: st
 			{
 				name: `${method} Yello API`,
 				op: "http.client",
+				// Export requests while connectors stay alive, without retaining children on their command span.
+				forceTransaction: true,
 				attributes: { "http.request.method": method, "server.address": url.hostname },
 			},
 			async (span) => {

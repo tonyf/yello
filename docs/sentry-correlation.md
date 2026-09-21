@@ -1,6 +1,8 @@
 # CLI and server Sentry correlation
 
-A CLI invocation owns a `cli.command` trace. Yello API and authentication requests
+A CLI invocation owns a `cli.command` trace. Each fetch is a separate transaction
+segment in that trace, exported when the request completes. This keeps long-lived
+connectors from retaining every completed request until shutdown. Yello API and authentication requests
 carry `sentry-trace` and `baggage` to the configured server. The Bun/Hono Sentry
 integration continues that trace. Errors remain in their existing CLI and server
 projects; select both projects when exploring a trace.
@@ -26,6 +28,9 @@ Hook shutdown retains its existing 1 ms flush deadline; abrupt exits and long-li
 commands may not deliver a completed command transaction. Errors and logs can
 still carry its trace ID. Sentry configuration does not recover historical links:
 the CLI and server must both run this instrumentation for new requests.
+
+Completed fetch segments export while the command stays alive. Regression coverage
+checks 1,500 requests retain only the open command span and preserve trace ancestry.
 
 ## Validation and rollout record
 

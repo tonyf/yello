@@ -101,8 +101,11 @@ user ID for human actions. Agent Auth runtime IDs, request-body targets, resourc
 owners, and newly created profiles are not the acting identity. A human who
 creates or binds an agent is still the human actor. Include `user_id`, optional
 `agent_id`, `actor_type`, `source: server_usage`, and `schema_version: 2`.
-Person processing remains enabled for provider deletion. Set only
-`owner_user_id` and `actor_type` as person properties. Do not alias human and
+Person processing remains enabled for provider deletion. Set `owner_user_id` and `actor_type` as person properties. Human account
+profiles also receive email, name, and username through SDK identify calls on
+signup, login, and account updates. Only these account fields are selected.
+Browser profiles receive the same fields after validating the current consent
+grant, using that grant ID without aliasing it to the stable account ID. Do not alias human and
 agent identities. Disable GeoIP and exception autocapture.
 
 The action schema rejects other organization, host, session, chat, swarm,

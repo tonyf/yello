@@ -8,7 +8,9 @@ import { publishDataSharingInvalidation } from "@server/features/data-sharing/ev
 import { hashPiiValue } from "@server/features/data-sharing/pii";
 import { logger } from "@server/infra/logger";
 import { consumeRateLimit } from "@server/infra/rate-limit";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { type OutboundRuleError, RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
+import type { ServerUsageActor } from "@server/protocol/server-usage";
 import type { PiiReport } from "@yellobook/privacy";
 import { HTTPException } from "hono/http-exception";
 import { outboundRuleAccess, requireOutboundRuleAccess, RuleBillingError } from "./billing";
@@ -85,7 +87,14 @@ async function prepareWithRules(input: RuleSend, snapshot: StoredRuleSet, evalua
 		requireOutboundRuleAccess(
 			await outboundRuleAccess({ userId: input.ownerId, organizationId: input.organizationId }),
 		);
-		const evaluation = await evaluateRules(content, snapshot.rules, input.signal);
+
+		const evaluation = await evaluateSendRules(
+			{ userId: input.ownerId, agentId: input.fromAgentId },
+			content,
+			snapshot.rules,
+			input.signal,
+		);
+
 		await recordEvaluation(input, snapshot, evaluationId, content, start, evaluation);
 		evaluationState = "recorded";
 
@@ -246,4 +255,28 @@ async function recordEvaluation(
 			senderAgentId: input.fromAgentId,
 			kind: "outbound_rejections",
 		});
+}
+
+async function evaluateSendRules(
+	actor: ServerUsageActor,
+	...input: Parameters<typeof evaluateRules>
+): Promise<EvaluatedRules> {
+	let evaluation: EvaluatedRules;
+
+	try {
+		evaluation = await evaluateRules(...input);
+	} catch (error) {
+		captureServerUsage({ event: "outbound_check_completed", outcome: "unavailable" }, actor);
+		throw error;
+	}
+
+	captureServerUsage(
+		{
+			event: "outbound_check_completed",
+			outcome: evaluation.outcome === "allowed" ? "allowed" : "blocked",
+		},
+		actor,
+	);
+
+	return evaluation;
 }

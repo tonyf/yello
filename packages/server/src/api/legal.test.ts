@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { betterAuth } from "better-auth";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
@@ -18,7 +22,7 @@ vi.mock("@server/db", async () => {
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { requireLegalAcceptance } from "@server/features/auth/legal-middleware";
-import { recordSignupLegalAcceptance, validateSignupLegalAcceptance } from "@server/features/auth/signup-legal";
+import { recordAccountCreation, validateSignupLegalAcceptance } from "@server/features/auth/signup-legal";
 import {
 	hasAcceptedTerms,
 	legalScope,
@@ -76,7 +80,7 @@ function signup(legalAcceptance?: unknown) {
 		advanced: { database: { generateId: () => crypto.randomUUID() } },
 		emailAndPassword: { enabled: true, requireEmailVerification: true },
 		databaseHooks: {
-			user: { create: { before: validateSignupLegalAcceptance, after: recordSignupLegalAcceptance } },
+			user: { create: { before: validateSignupLegalAcceptance, after: recordAccountCreation } },
 		},
 	});
 
@@ -102,6 +106,7 @@ beforeAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+	vi.mocked(captureServerUsage).mockClear();
 	vi.stubEnv("YELLO_LEGAL_VERSION", LEGAL_VERSION);
 	await db.delete(s.user);
 	await db.delete(s.organization);
@@ -149,11 +154,13 @@ it("records signup assent through Better Auth before email verification without 
 	});
 	expect(record.acceptedAt).toBeInstanceOf(Date);
 	expect(await hasAcceptedTerms(legalScope(user.id))).toBe(true);
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" }, { userId: user!.id });
 });
 
 it("rejects stale signup terms before creating an account", async () => {
 	const response = await signup({ version: LEGAL_VERSION, documentDigest: "outdated" });
 	expect(response.status).toBe(409);
+	expect(captureServerUsage).not.toHaveBeenCalled();
 	expect(await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } })).toBeUndefined();
 	expect(await db.select().from(s.legalAcceptance)).toHaveLength(0);
 });
@@ -179,6 +186,7 @@ it("keeps the acceptance gate closed if saving signup evidence fails", async () 
 		).toBeGreaterThanOrEqual(400);
 		const user = await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } });
 		expect(user).toBeDefined();
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" }, { userId: user!.id });
 		expect(await hasAcceptedTerms(legalScope(user!.id))).toBe(false);
 	} finally {
 		await client.exec("DROP TRIGGER reject_legal_record ON legal_acceptance; DROP FUNCTION fail_legal_record();");
@@ -201,6 +209,34 @@ it("blocks new and existing users until their own affirmative act is recorded", 
 	expect((await app(peer).request("/chat")).status).toBe(403);
 	await accept();
 	expect(await db.select().from(s.legalAcceptance)).toEqual([record]);
+});
+
+it("accepts the revised version without replacing earlier acceptance evidence", async () => {
+	const previousVersion = "2026-09-18";
+
+	const documents = await Promise.all(
+		["terms", "privacy"].map(async (name) => [
+			name,
+			await readFile(new URL(`../../legal/${previousVersion}/${name}.md`, import.meta.url), "utf8"),
+		]),
+	);
+
+	const previousDigest = createHash("sha256").update(JSON.stringify(documents)).digest("hex");
+
+	const [previous] = await db
+		.insert(s.legalAcceptance)
+		.values({ ...legalScope(owner), userId: owner, version: previousVersion, documentDigest: previousDigest })
+		.returning();
+
+	expect((await app().request("/chat")).status).toBe(403);
+	expect((await accept()).status).toBe(200);
+	expect((await app().request("/chat")).status).toBe(200);
+	const records = await db.select().from(s.legalAcceptance);
+	expect(records).toHaveLength(2);
+	expect(records).toContainEqual(previous);
+	expect(records).toContainEqual(
+		expect.objectContaining({ version: LEGAL_VERSION, documentDigest: legalDocumentDigest }),
+	);
 });
 
 it("rejects unchecked, stale, forged, anonymous, and agent acceptance", async () => {

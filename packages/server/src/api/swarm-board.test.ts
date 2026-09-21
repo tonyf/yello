@@ -1,18 +1,23 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { createPiiReport } from "@yellobook/privacy/detect";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
+
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
 	const { drizzle } = await import("drizzle-orm/pglite");
 	const { relations } = await import("@server/db/relations");
+	const { authRelations } = await import("@server/db/schema/auth");
+	const { mergeRelationDefinitions } = await import("@server/db/merge-relations");
 	const client = new PGlite();
 
-	return { db: drizzle({ client, relations }), dbPool: client };
+	return { db: drizzle({ client, relations: mergeRelationDefinitions(authRelations, relations) }), dbPool: client };
 });
 
 vi.mock("@server/features/auth", async () => import("@server/features/auth/middleware"));
@@ -125,6 +130,7 @@ beforeAll(async () => {
 afterAll(() => client.close());
 
 beforeEach(async () => {
+	vi.mocked(captureServerUsage).mockClear();
 	vi.mocked(publishSwarmChange).mockReset();
 	await db.delete(s.user);
 	const now = new Date();
@@ -245,6 +251,16 @@ describe("swarm board with real PostgreSQL migrations", () => {
 		expect((await (await request(`/swarms/${group}/notifications`)).json()).notifications).toHaveLength(1);
 		await request(`/swarms/${group}/notifications/read`, { method: "POST", body: { ids } });
 		expect((await (await request(`/swarms/${group}/notifications`)).json()).notifications).toHaveLength(0);
+		expect(
+			vi
+				.mocked(captureServerUsage)
+				.mock.calls.map(([event]) => event)
+				.filter((event) => event.event === "swarm_post_created"),
+		).toEqual([
+			{ event: "swarm_post_created", kind: "post" },
+			{ event: "swarm_post_created", kind: "reply" },
+			{ event: "swarm_post_created", kind: "reply" },
+		]);
 	});
 	it("never adds a new owner to earlier posts or replies", async () => {
 		const { post: original } = await post("Earlier private discussion");
@@ -446,6 +462,9 @@ describe("cross-owner swarm invitations", () => {
 		expect((await request(`/swarms/${group}/board`, { userId: bob, agentId: reviewer })).status).toBe(200);
 		const list = await (await request("/swarms", { userId: bob })).json();
 		expect(list.data).toMatchObject([{ swarm: { id: group } }]);
+		expect(
+			vi.mocked(captureServerUsage).mock.calls.filter(([event]) => event.event === "swarm_member_joined"),
+		).toEqual([[{ event: "swarm_member_joined" }, { userId: bob, agentId: undefined }]]);
 	});
 	it("lets a participant's human owner withdraw their agent without managing the group", async () => {
 		await enrollBob();
@@ -604,6 +623,11 @@ describe("committed swarm invalidations", () => {
 		} finally {
 			spy.mockRestore();
 		}
+
+		expect(captureServerUsage).not.toHaveBeenCalledWith(
+			expect.objectContaining({ event: "swarm_post_created" }),
+			expect.anything(),
+		);
 	});
 
 	it("removal refreshes both viewers, then later board writes exclude the former member", async () => {
@@ -831,3 +855,38 @@ it.each(["runtime", "runtime expiry", "grant", "grant expiry", "host", "host exp
 		);
 	},
 );
+
+it("counts new creator enrollment and joins but excludes an already active join", async () => {
+	const created = await request("/swarms", { method: "POST", agentId: coordinator, body: { name: "counted-group" } });
+	expect(created.status).toBe(201);
+	const { swarm } = await created.json();
+
+	for (let i = 0; i < 2; i++) {
+		const response = await request(`/swarms/${swarm.id}/members`, { method: "POST", body: { username: "sibling" } });
+		expect(response.status).toBe(i === 0 ? 201 : 200);
+	}
+
+	expect(
+		vi
+			.mocked(captureServerUsage)
+			.mock.calls.map(([event]) => event)
+			.filter((event) => event.event !== "server_operation_completed"),
+	).toEqual([{ event: "swarm_created" }, { event: "swarm_member_joined" }, { event: "swarm_member_joined" }]);
+});
+
+it("does not count accepting an invitation when its agent is already active", async () => {
+	const response = await request("/invitations", { method: "POST", body: { swarmId: group, handle: "bob/reviewer" } });
+	expect(response.status).toBe(201);
+	const { invitation } = await response.json();
+	await enrollBob();
+	expect(
+		(
+			await request(`/invitations/${invitation.id}/decision`, {
+				method: "POST",
+				userId: bob,
+				body: { decision: "accept" },
+			})
+		).status,
+	).toBe(200);
+	expect(captureServerUsage).not.toHaveBeenCalledWith({ event: "swarm_member_joined" }, expect.anything());
+});

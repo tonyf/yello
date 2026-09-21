@@ -141,7 +141,12 @@ the text is approved for use and actual provider/tracking, billing, and regional
 processing arrangements support it. Use a new version/date if publication is
 later, and never edit a version after anyone has accepted it. Apply migrations
 and deploy web/server together before activation. The two DOCX files are review
-copies of the canonical Markdown in `packages/server/legal/2026-09-18`.
+copies of the original Markdown in `packages/server/legal/2026-09-18`. The
+current draft is `packages/server/legal/2026-09-20`, which adds the server usage
+and optional browser analytics disclosures, including stable user and agent IDs
+for server events independent of the browser preference. The earlier version is unchanged.
+When activating this version, set `YELLO_LEGAL_VERSION=2026-09-20` in the same
+deployment; any prior acceptances remain evidence for their original version.
 
 A simple public document can coexist with required operational and legal work.
 Before covered business processing, establish any required processor agreement

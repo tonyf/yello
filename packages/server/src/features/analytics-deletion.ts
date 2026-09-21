@@ -36,7 +36,12 @@ export async function processAnalyticsDeletions(signal?: AbortSignal): Promise<n
 				const result = await deleteProductAnalytics(job.distinctId, signal);
 
 				if (result === "accepted") {
-					await tx.delete(analyticsDeletion).where(eq(analyticsDeletion.distinctId, job.distinctId));
+					// Provider acceptance is not verified erasure. Retain the identity
+					// for reconciliation, including late SDK batches from other replicas.
+					await tx
+						.update(analyticsDeletion)
+						.set({ status: "accepted", attempts })
+						.where(eq(analyticsDeletion.distinctId, job.distinctId));
 
 					return true;
 				}

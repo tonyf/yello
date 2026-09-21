@@ -1,7 +1,10 @@
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
@@ -132,6 +135,8 @@ describe("sharing permission reads for retained agent profiles", () => {
 const cleanup: Array<() => void> = [];
 
 afterEach(() => {
+	vi.mocked(captureServerUsage).mockClear();
+
 	for (const close of cleanup.splice(0)) close();
 });
 
@@ -252,6 +257,12 @@ describe("permission advisory delivery", () => {
 		events.length = 0;
 		expect((await mutate(`permission-requests/${result.row.id}`, "PATCH", { status: "denied" })).status).toBe(409);
 		expect(events).toEqual([]);
+		expect(
+			vi
+				.mocked(captureServerUsage)
+				.mock.calls.map(([event]) => event)
+				.filter((event) => event.event === "sharing_request_resolved"),
+		).toEqual([{ event: "sharing_request_resolved", decision: "denied" }]);
 	});
 
 	it("emits sender-only hints for enforcement creation/reset and none from rolled-back helper transactions", async () => {

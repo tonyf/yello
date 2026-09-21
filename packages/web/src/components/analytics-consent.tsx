@@ -48,7 +48,7 @@ export function AnalyticsConsentPrompt() {
 		return null;
 
 	return (
-		<section className="workspace-page" aria-label="Optional product analytics">
+		<section className="workspace-page" aria-label="Optional browser analytics">
 			<Card size="sm">
 				<CardHeader>
 					<CardTitle>Help improve Yello?</CardTitle>
@@ -62,7 +62,7 @@ export function AnalyticsConsentPrompt() {
 				<CardFooter>
 					<div className="flex flex-wrap gap-3">
 						<Button variant="outline" disabled={saving} onClick={() => void choose("granted")}>
-							Allow analytics
+							Allow browser analytics
 						</Button>
 						<Button variant="outline" disabled={saving} onClick={() => void choose("denied")}>
 							No thanks
@@ -81,7 +81,7 @@ export function PrivacySettings() {
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle id="product-analytics-label">Product analytics</CardTitle>
+				<CardTitle id="product-analytics-label">Browser analytics</CardTitle>
 				<CardDescription id="product-analytics-description">{ANALYTICS_CONSENT_TEXT}</CardDescription>
 				<CardAction>
 					<Switch
@@ -101,18 +101,25 @@ export function PrivacySettings() {
 					</output>
 				)}
 				<p className="text-sm text-muted-foreground">
-					Turning this off stops collection and requests deletion of your previous analytics.
+					Turning this off stops browser analytics and requests deletion of your previous browser analytics events.
 				</p>
 				{preference?.choice === "granted" && !preference.available && !error && (
-					<p className="text-sm text-muted-foreground">Your choice is saved. Collection is currently paused.</p>
+					<p className="text-sm text-muted-foreground">
+						Your choice is saved. Browser analytics collection is currently paused.
+					</p>
 				)}
+				<p className="text-sm text-muted-foreground">
+					Yello also collects server usage events linked to your user ID or acting agent’s ID to understand feature
+					use and success rates. These exclude messages, prompts, and rules and continue regardless of this
+					setting.
+				</p>
 				<ConsentError />
 			</CardContent>
 			<CardFooter>
 				<div className="flex flex-wrap items-center gap-3">
 					{preference?.choice === "unknown" && (
 						<Button variant="outline" disabled={saving} onClick={() => void choose("denied")}>
-							Keep analytics off
+							Keep browser analytics off
 						</Button>
 					)}
 					<PrivacyLink />

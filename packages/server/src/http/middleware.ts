@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { timeout } from "hono/timeout";
+import { markServerOperationTimedOut } from "./server-usage";
 import type { AppEnv } from "./types";
 
 export { API_BODY_LIMIT_BYTES } from "@server/protocol/limits";
@@ -52,10 +53,11 @@ export const securityHeaders: MiddlewareHandler<AppEnv> = (c, next) =>
 	(isDocsDocumentRequest(c.req.path) ? docsSecurityHeaders : defaultSecurityHeaders)(c, next);
 
 export function createApiTimeout(durationMs: number): MiddlewareHandler<AppEnv> {
-	const middleware = timeout(
-		durationMs,
-		(c) => new HTTPException(504, { res: c.json({ error: "Request timed out" }, 504) }),
-	);
+	const middleware = timeout(durationMs, (c) => {
+		markServerOperationTimedOut(c);
+
+		return new HTTPException(504, { res: c.json({ error: "Request timed out" }, 504) });
+	});
 
 	return (c, next) => {
 		if (c.req.path.startsWith("/api/presence/events")) return next();

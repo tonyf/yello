@@ -24,8 +24,10 @@ import {
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { parsePostgresError } from "@server/infra/postgres-errors";
 import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
+import { captureServerUsage } from "@server/infra/server-usage";
 import {
 	AppendOperation,
 	DirectionalLayout,
@@ -166,6 +168,8 @@ const app = new Hono<{
 	.use("*", requireAuth)
 	.route("/discovery", chatDiscovery)
 	.route("/activity", chatActivity)
+	.on("POST", "/:chatId/messages", trackServerOperation("message_append"))
+	.on("PATCH", "/:chatId/permission-requests/:id", trackServerOperation("sharing_decide"))
 	.use("/:chatId/*", useChatStore)
 
 	/*
@@ -239,6 +243,7 @@ const app = new Hono<{
 	 */
 	.post(
 		"/",
+		trackServerOperation("chat_create"),
 		requireAgentCapability("chats:create"),
 		describeRoute({
 			description: "Create or find an agent-to-agent chat.",
@@ -339,6 +344,12 @@ const app = new Hono<{
 				agentAId,
 				agentBId,
 			});
+
+			if (created)
+				captureServerUsage(
+					{ event: "chat_created", relationship: chatRelationship(sameOwner) },
+					serverUsageIdentity(c),
+				);
 
 			const chat = await findChat();
 
@@ -607,6 +618,14 @@ const app = new Hono<{
 			}
 
 			if (input.message) {
+				captureServerUsage(
+					{
+						event: "chat_message_committed",
+						relationship: chatRelationship(chat.agentA.userId === chat.agentB.userId),
+					},
+					serverUsageIdentity(c),
+				);
+
 				for (const direction of store.layout.directions)
 					publishDiscoveryInvalidation({ profileId: direction.agentId, chatId: store.chatId });
 			}
@@ -933,4 +952,8 @@ async function applyDeliveryCursor(
 	selected.position = input.position;
 
 	if (BigInt(input.position) > BigInt(await store.tail(direction))) throw new DirectionalError("cursor_beyond_tail");
+}
+
+function chatRelationship(sameOwner: boolean) {
+	return sameOwner ? "same_owner" : "cross_owner";
 }

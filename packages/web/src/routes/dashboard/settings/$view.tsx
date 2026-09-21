@@ -13,7 +13,7 @@ export const Route = createFileRoute("/dashboard/settings/$view")({
 });
 
 const settingsHeaders = {
-	privacy: { title: "Privacy", description: "Choose whether to share optional product analytics." },
+	privacy: { title: "Privacy", description: "Choose whether to share optional browser analytics." },
 	account: {
 		title: "Your account",
 		description: "Update how you appear to connections and customize your workspace.",

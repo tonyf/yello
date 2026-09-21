@@ -2,13 +2,10 @@ import { normalizeUsername } from "@server/protocol/username";
 import { HTTPException } from "hono/http-exception";
 import { parse as parseCookies } from "hono/utils/cookie";
 import { z } from "zod";
-import { identifyAnalyticsUser } from "./analytics";
 import { auth } from "./auth";
 import { currentReservation, RESERVATION_COOKIE, usernameAvailable, withUsernameClaim } from "./username-reservations";
 
 type ReservationOwner = { token: string; userId: string };
-
-const authenticatedSessionResult = z.object({ user: z.object({ id: z.uuid() }) });
 
 const claimBodySchema = z.object({
 	username: z.unknown().optional(),
@@ -126,22 +123,7 @@ export async function handleAuthRequest(request: Request) {
 	try {
 		const owner = await reservationOwner(request);
 
-		const response = await guardUsernameClaim(request, (request) => auth.handler(request), owner);
-
-		// External session checks refresh existing accounts too. Internal getSession
-		// calls in setupAuth do not pass through here, avoiding an identify per API request.
-		if (authPath(request) === "/api/auth/get-session" && response.ok) {
-			const session = authenticatedSessionResult.safeParse(
-				await response
-					.clone()
-					.json()
-					.catch(() => null),
-			);
-
-			if (session.success) await identifyAnalyticsUser(session.data.user.id);
-		}
-
-		return response;
+		return await guardUsernameClaim(request, (request) => auth.handler(request), owner);
 	} catch (error) {
 		if (error instanceof HTTPException) return Response.json({ message: error.message }, { status: error.status });
 		throw error;

@@ -103,7 +103,7 @@ creates or binds an agent is still the human actor. Include `user_id`, optional
 `agent_id`, `actor_type`, `source: server_usage`, and `schema_version: 2`.
 Person processing remains enabled for provider deletion. Set `owner_user_id` and `actor_type` as person properties. Human account
 profiles also receive email, name, and username through SDK identify calls on
-signup, login, session checks, and account updates. Only these account fields are selected.
+signup, login, and account updates. Only these account fields are selected.
 Browser profiles receive the same fields after validating the current consent
 grant, using that grant ID without aliasing it to the stable account ID. Do not alias human and
 agent identities. Disable GeoIP and exception autocapture.

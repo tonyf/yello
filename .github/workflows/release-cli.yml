@@ -123,7 +123,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$smokeDir\notifications\snoretoast.exe" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($file in @("logo.png", "licenses\COPYING.LGPL-3", "licenses\COPYING.GPL-3", "source\snoretoast-v0.9.1.tar.bz2")) {
+          foreach ($file in @("logo.png", "licenses\COPYING.LGPL-3", "licenses\COPYING.GPL-3", "source\snoretoast-v0.9.1.tar.bz2", "source\snoretoast-yello.patch")) {
             if (-not (Test-Path -LiteralPath (Join-Path "$smokeDir\notifications" $file) -PathType Leaf)) {
               throw "Missing notification helper payload: $file"
             }

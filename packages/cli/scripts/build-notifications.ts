@@ -1,5 +1,5 @@
 import { chmod, copyFile, cp, mkdir, rename, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { signMacOSExecutable } from "./sign-executable";
 
 const packageRoot = resolve(import.meta.dir, "..");
@@ -101,7 +101,7 @@ async function buildMacOS(work: string, output: string) {
 	await chmod(executable, 0o755);
 	signMacOSExecutable(app);
 
-	for (const architecture of ["x86_64", "arm64"]) await run(["lipo", "-verify_arch", architecture, executable]);
+	for (const architecture of ["x86_64", "arm64"]) await run(["lipo", executable, "-verify_arch", architecture]);
 	await run([executable, "-version"]);
 }
 
@@ -109,6 +109,10 @@ async function buildWindows(work: string, output: string, architecture: string) 
 	const archive = await download(snoreToast);
 	await run(["tar", "-xjf", archive, "-C", work]);
 	const source = join(work, "snoretoast-v0.9.1");
+	const patch = join(packageRoot, "native", "notifications", "snoretoast-yello.patch");
+	const patchCommand = ["git", "-C", repositoryRoot, "apply", "--directory", relative(repositoryRoot, source)];
+	await run([...patchCommand, "--check", patch]);
+	await run([...patchCommand, patch]);
 	const build = join(work, "build");
 	await run([
 		"cmake",
@@ -124,19 +128,50 @@ async function buildWindows(work: string, output: string, architecture: string) 
 	await run(["cmake", "--build", build, "--config", "Release", "--parallel", "4"]);
 	const executable = join(output, "snoretoast.exe");
 	await copyFile(join(build, "bin", "Release", "snoretoast.exe"), executable);
-	await run([executable, "-v"]);
+	await verifyWindowsArguments(executable);
+	const activationNamedDirectory = join(work, "path--Embedding");
+	await mkdir(activationNamedDirectory);
+	const activationNamedExecutable = join(activationNamedDirectory, "snoretoast.exe");
+	await copyFile(executable, activationNamedExecutable);
+	await verifyWindowsArguments(activationNamedExecutable);
 	await copyFile(join(repositoryRoot, "packages", "web", "public", "logo192.png"), join(output, "logo.png"));
 
-	// Ship the unmodified corresponding source alongside the executable. The
-	// helper is a separate program; no LGPL code is linked into the Bun CLI.
+	// Ship the pinned upstream source and the applied patch alongside the
+	// executable. No LGPL code is linked into the Bun CLI.
 	await mkdir(join(output, "source"));
 	await copyFile(archive, join(output, "source", snoreToast.filename));
+	await copyFile(patch, join(output, "source", "snoretoast-yello.patch"));
 	await copyFile(join(source, "COPYING.LGPL-3"), join(output, "licenses", "COPYING.LGPL-3"));
 	await copyFile(join(source, "cmake", "cmakerc", "LICENSE.txt"), join(output, "licenses", "cmakerc-MIT.txt"));
 	await copyFile(
 		join(packageRoot, "native", "notifications", "COPYING.GPL-3"),
 		join(output, "licenses", "COPYING.GPL-3"),
 	);
+}
+
+async function verifyWindowsArguments(executable: string) {
+	// Version exits before any toast or app registration. These cases prove that
+	// -nowait is recognized and notification text/path cannot trigger COM mode.
+	for (const args of [
+		["-nowait", "-v"],
+		["-nowait", "-t", "-Embedding", "-m", "before -Embedding after", "-v"],
+		["-nowait", "-t", "before -Embedding after", "-m", "-Embedding", "-v"],
+	]) {
+		const child = Bun.spawn([executable, ...args], {
+			stdout: "pipe",
+			stderr: "pipe",
+			signal: AbortSignal.timeout(10_000),
+		});
+
+		const [stdout, stderr, exitCode] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+
+		if (exitCode !== 0 || !`${stdout}${stderr}`.includes("SnoreToast version 0.9.1"))
+			throw new Error(`SnoreToast argument regression: ${JSON.stringify(args)}\n${stdout}${stderr}`);
+	}
 }
 
 /** Build only on a matching native runner. Linux uses the desktop's notify-send. */

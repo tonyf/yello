@@ -177,8 +177,9 @@ function submission(result: NotificationCommandResult, kind: NotificationBackend
 		return { status: "failed", reason: "permission-denied", detail: commandDetail(result) };
 	}
 
-	// SnoreToast reports the eventual click/hide/dismiss/expiry, rather than only submission.
-	if (result.exitCode === 0 || (kind === "windows" && [1, 2, 3].includes(result.exitCode ?? -1))) {
+	// Yello's SnoreToast build uses -nowait: only successful OS submission is exit 0.
+	// Dismissal codes must not mask an incompatible helper or invalid arguments.
+	if (result.exitCode === 0) {
 		return { status: "submitted" };
 	}
 
@@ -361,6 +362,7 @@ export function createNotificationBackend(options: NotificationBackendOptions = 
 					[
 						"-appID",
 						NOTIFICATION_APP_ID,
+						"-nowait",
 						"-t",
 						notification.title,
 						"-m",

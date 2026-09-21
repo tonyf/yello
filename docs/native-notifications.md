@@ -36,7 +36,9 @@ whether an accepted notification is visible or audible.
   Start Menu shortcut with the same Yello AppUserModelID used when posting. The helper and its license
   and corresponding source are distributed alongside the CLI. A successful probe cannot establish
   whether Windows will show a banner; submission inspects both exit status and disabled-notification
-  diagnostics.
+  diagnostics. A small bundled source patch gives Yello a submission-only mode, independent of banner
+  duration or dismissal, and limits COM activation dispatch to its exact invocation so notification
+  text cannot select it.
 - **Linux:** optional `notify-send` from the desktop's libnotify package and a desktop D-Bus session.
   Yello does not install system packages. Availability does not prove notification permission or display.
 

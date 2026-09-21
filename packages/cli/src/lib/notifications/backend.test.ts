@@ -152,13 +152,19 @@ describe("Windows notification backend", () => {
 		expect(commands).toHaveLength(0);
 	});
 
-	it.each([0, 1, 2, 3])("treats SnoreToast completion code %s as submitted", async (exitCode) => {
-		const { backend, commands } = fixture(options, [{ ...ok, exitCode }]);
+	it("returns after native submission without waiting for banner dismissal", async () => {
+		const { backend, commands } = fixture(options, [ok]);
 		expect(await backend.send(notification)).toEqual({ status: "submitted" });
+		expect(commands[0]?.args).toContain("-nowait");
 		expect(commands[0]?.args).toContain("-silent");
 		expect(commands[0]?.args).toContain("-p");
 		expect(commands[0]?.args).toContain("short");
 		expect(commands[0]?.timeoutMs).toBe(15_000);
+	});
+
+	it.each([1, 2, 3])("does not confuse incompatible-helper code %s with submission", async (exitCode) => {
+		const { backend } = fixture(options, [{ ...ok, exitCode }]);
+		expect(await backend.send(notification)).toMatchObject({ status: "failed", reason: "submission-failed" });
 	});
 
 	it.each(["DisabledForApplication", "DisabledForUser", "DisabledByGroupPolicy", "DisabledByManifest"])(
@@ -171,7 +177,7 @@ describe("Windows notification backend", () => {
 
 	it("passes hostile content only as title/body values and bounds the toast tag", async () => {
 		const { backend, commands } = fixture(options);
-		const text = '-application "C:\\evil.exe" & powershell $(foo)';
+		const text = '-application "C:\\evil.exe" & powershell $(foo) -Embedding';
 		expect(await backend.send({ id: "a".repeat(500), title: text, message: text, sound: true })).toEqual({
 			status: "submitted",
 		});

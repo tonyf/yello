@@ -43,6 +43,7 @@ jobs:
               - "patches/**"
               - "tsconfig.json"
               - "packages/cli/**"
+              - "packages/privacy/**"
               - "packages/postgres/**"
               - "packages/redis/**"
               - "packages/s3/**"

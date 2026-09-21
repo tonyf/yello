@@ -285,7 +285,7 @@ function RuleTester({
 					onChange={(event) => onSample(event.target.value)}
 				/>
 				<FieldDescription>
-					Tests this draft without saving rules, sending a message, or requesting sharing approval.
+					Tests only these rules against your sample. Agent PII checks run in the CLI. Nothing is sent to the chat.
 				</FieldDescription>
 			</Field>
 			<Button
@@ -323,23 +323,10 @@ function resultLabel(rule: RuleResult) {
 }
 
 function TestResult({ result }: { result: RuleEvaluation }) {
-	if (result.outcome === "sharing_required" || result.outcome === "sharing_denied")
-		return (
-			<Alert>
-				<AlertTitle>
-					{result.outcome === "sharing_required" ? "Sharing approval required" : "Sharing is blocked"}
-				</AlertTitle>
-				<AlertDescription>
-					Sharing checks must pass before outbound rules can be tested. No approval request was created.
-					Categories: {result.sharingCategories?.join(", ")}
-				</AlertDescription>
-			</Alert>
-		);
-
 	return (
 		<div aria-live="polite" className="flex flex-col gap-2">
 			<p className="text-sm font-medium">
-				{result.outcome === "allowed" ? "All checks passed. Nothing was sent." : "No message would be sent."}
+				{result.outcome === "allowed" ? "Rules passed. Nothing was sent to the chat." : "Rules did not pass."}
 			</p>
 			{result.results.map((rule) => (
 				<div key={rule.id} className="flex flex-col gap-1 rounded-lg border p-3">

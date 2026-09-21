@@ -1,4 +1,4 @@
-import { PII_REVEAL_ID_SOURCE } from "@yellobook/server/pii";
+import { PII_REVEAL_ID_SOURCE } from "@yellobook/privacy/policy";
 import { EyeOffIcon, ShieldCheckIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo } from "react";
 import { useChatReveals } from "@/components/chats/chat-reveals-context";

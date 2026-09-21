@@ -43,16 +43,23 @@ function errorResponse(cause: unknown) {
 	return Response.json({ error: cause instanceof Error ? cause.message : String(cause) }, { status: 409 });
 }
 
-export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runtime: AgentRuntime) {
+export function ipcHandler(
+	coordinator: DeliveryCoordinator,
+	token: string,
+	runtime: AgentRuntime,
+	lifetime?: AbortSignal,
+) {
 	const bodySchema = z.object({ identity: z.json().optional(), payload: z.json().optional() });
 
-	const execute = (action: string, body: z.infer<typeof bodySchema>["payload"]) => {
+	const execute = (action: string, body: z.infer<typeof bodySchema>["payload"], signal: AbortSignal) => {
+		signal.throwIfAborted();
+
 		if (action === "/status") return { ...coordinator.status(), meta: runtimeMeta(runtime) };
 
 		if (action === "/ack") {
 			const input = AcknowledgeBatchInput.parse(body);
 
-			return coordinator.ack(input.batch, input.receipt, input.reply);
+			return coordinator.ack(input.batch, input.receipt, input.reply, signal);
 		}
 
 		if (action === "/read") {
@@ -63,7 +70,7 @@ export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runt
 
 		const input = Send.parse(body);
 
-		return coordinator.send(input.content, input.requestId);
+		return coordinator.send(input.content, input.requestId, signal);
 	};
 
 	return async (request: Request) => {
@@ -84,7 +91,9 @@ export function ipcHandler(coordinator: DeliveryCoordinator, token: string, runt
 			if (action !== "/status" && z.object({ chat: z.string() }).parse(body).chat !== coordinator.chatId)
 				throw new Error("wrong_chat");
 
-			return Response.json(await execute(action, body));
+			const signal = lifetime ? AbortSignal.any([lifetime, request.signal]) : request.signal;
+
+			return Response.json(await execute(action, body, signal));
 		} catch (error) {
 			return errorResponse(error);
 		}
@@ -179,7 +188,12 @@ export async function present(coordinator: DeliveryCoordinator, signal: AbortSig
 	}
 }
 
-function createAdapter(options: DeliveryRunOptions, getCoordinator: () => DeliveryCoordinator, stop: () => void) {
+function createAdapter(
+	options: DeliveryRunOptions,
+	getCoordinator: () => DeliveryCoordinator,
+	stop: () => void,
+	signal: AbortSignal,
+) {
 	if (options.via === "codex") {
 		if (!options["native-socket"]) throw new CliError("Provide --native-socket for Codex.", "invalid_arguments");
 
@@ -196,7 +210,13 @@ function createAdapter(options: DeliveryRunOptions, getCoordinator: () => Delive
 
 	return new ClaudeAdapter({
 		read: async (input) => validate(input.chat).read(input.batch, input.receipt),
-		acknowledge: async (input) => validate(input.chat).ack(input.batch, input.receipt, input.reply),
+		acknowledge: async (input, request) =>
+			validate(input.chat).ack(
+				input.batch,
+				input.receipt,
+				input.reply,
+				request ? AbortSignal.any([signal, request]) : signal,
+			),
 		closed: stop,
 	});
 }
@@ -249,6 +269,7 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 			return coordinator;
 		},
 		stop,
+		lifetime.signal,
 	);
 
 	const directory = await mkdtemp(join(tmpdir(), "yello-ipc-"));
@@ -284,7 +305,11 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 				stop();
 			},
 		});
-		server = Bun.serve({ unix: socket, maxRequestBodySize: 1048576, fetch: ipcHandler(coordinator, token, runtime) });
+		server = Bun.serve({
+			unix: socket,
+			maxRequestBodySize: 1048576,
+			fetch: ipcHandler(coordinator, token, runtime, lifetime.signal),
+		});
 		await chmod(socket, 0o600);
 		process.stderr.write(
 			`${prefix}\nWriter ${coordinator.status().writer.ownerId} active. Recovery: stop, inspect, and restart with --review-owner and --review-tail.\n`,

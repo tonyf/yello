@@ -34,6 +34,7 @@
         "@earendil-works/pi-coding-agent": "0.85.1",
         "@earendil-works/pi-tui": "0.85.1",
         "@types/bun": "^1.4.0",
+        "@yellobook/privacy": "workspace:*",
         "@yellobook/server": "*",
         "better-auth": "^1.7.1",
         "gunshi": "^0.37.1",
@@ -92,6 +93,16 @@
         "@electric-sql/pglite-socket": "^0.2.7",
       },
     },
+    "packages/privacy": {
+      "name": "@yellobook/privacy",
+      "dependencies": {
+        "zod": "^4.5.2",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.0",
+        "typescript": "^5.9.3",
+      },
+    },
     "packages/redis": {
       "name": "dev-redis",
       "dependencies": {
@@ -121,6 +132,7 @@
         "@sentry/hono": "^10.73.0",
         "@turbopuffer/turbopuffer": "^1.22.0",
         "@typesafe-ai/sdk": "0.6.0",
+        "@yellobook/privacy": "workspace:*",
         "autumn-js": "^1.2.53",
         "better-auth": "^1.7.1",
         "dotenv": "^17.4.2",
@@ -180,6 +192,7 @@
         "@tanstack/react-table": "^8.21.3",
         "@tanstack/react-virtual": "^3.14.10",
         "@tanstack/router-plugin": "1.168.18",
+        "@yellobook/privacy": "workspace:*",
         "autumn-js": "^1.2.53",
         "better-auth": "1.7.1",
         "bowser": "^2.14.1",
@@ -1547,6 +1560,8 @@
     "@yellobook/cli": ["@yellobook/cli@workspace:packages/cli"],
 
     "@yellobook/docs": ["@yellobook/docs@workspace:packages/docs"],
+
+    "@yellobook/privacy": ["@yellobook/privacy@workspace:packages/privacy"],
 
     "@yellobook/server": ["@yellobook/server@workspace:packages/server"],
 

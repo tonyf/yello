@@ -2,10 +2,12 @@
 
 ## Scope and decisions
 
-Requested on 2026-09-20: package privacy-filter.cpp with Yello for local inference.
-The owner selected local `privacy setup`, `privacy status`, and `privacy redact`
-commands for this version. Automatic outbound filtering and changes to chat
-sharing policies are outside this change.
+The native privacy-filter.cpp helper powers `privacy setup`, `privacy status`, and
+`privacy redact`, plus automatic PII detection for outgoing content. The CLI runs
+local detection before sends, replies with acknowledgments, swarm posts, brief
+updates, and outbound-rule previews. The server consumes the report and retains
+policy enforcement, approvals, reveal grants, and arbitrary natural-language rules.
+See [Client PII detection](client-pii-detection.md) for the report protocol and agent-only boundary.
 
 - Build a pinned native CPU helper in CI; users do not need build tools.
 - Keep model assets separate from CLI releases. F16 is the default; Q8 is an
@@ -14,8 +16,6 @@ sharing policies are outside this change.
 - Use a framed UTF-8 request protocol and JSON span responses. Stream processing
   reuses one model instance; no background service or listening port is needed.
 - Keep server-owned sharing and permission behavior unchanged.
-- Deliver a branch and PR. Merging CLI changes automatically cuts a release;
-  release authorization is still required under AGENTS.md.
 
 ## Commands
 
@@ -30,6 +30,11 @@ checks SHA-256, and runs a local inference check before saving settings. `--prec
 selects the smaller 1.64 GB model. Quantization changes some predictions; use F16 unless the
 size reduction is needed. There is no claim that Q8 preserves detection accuracy.
 Downloads continue while bytes arrive and time out after a minute without progress.
+
+Automatic detection keeps a model warm in each delivery process, with a bounded queue,
+a 25-second total deadline, and a two-minute idle unload. Standalone commands close their
+worker before exiting. A local failure occurs before append and leaves reply acknowledgments
+uncommitted. Receipt-only acknowledgments work without a model.
 
 Setup is the only command that downloads assets. Redact fails if setup is incomplete,
 inference fails, or the model/helper is missing. It does not send input to a server or fall

@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
+import { DEFAULT_PII_MODES } from "@yellobook/privacy/policy";
 import { expect, test, vi } from "vitest";
 import { ConnectionPolicyEditor } from "./connection-policy-editor";
 

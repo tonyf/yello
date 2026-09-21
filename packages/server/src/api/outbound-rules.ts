@@ -42,6 +42,7 @@ import {
 } from "@server/protocol/outbound-rules";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 const Params = z.object({ chatId: z.uuid(), senderAgentId: z.uuid() });
@@ -108,6 +109,7 @@ async function preview(
 	row: StoredRuleSet | null,
 	input: z.infer<typeof EvaluateOutboundRules>,
 	signal: AbortSignal,
+	agent: boolean,
 ): Promise<RuleEvaluation> {
 	const revision = row?.revision ?? 0;
 
@@ -116,21 +118,36 @@ async function preview(
 	const base = { policyRevision: revision, saved: input.draftRules === undefined };
 
 	try {
-		const prepared = await prepareOutboundMessage({
-			chatId: direction.chatId,
-			fromAgentId: direction.senderAgentId,
-			toAgentId: direction.recipientAgentId,
-			content: input.content,
-			preview: true,
-			includeEvaluationContent: rules.some((rule) => rule.enabled),
-		});
+		let content = input.content;
+
+		if (agent) {
+			if (!input.pii)
+				throw new HTTPException(400, {
+					res: Response.json(
+						{ error: "invalid_pii_report", message: "A client PII report is required. Update your Yello CLI." },
+						{ status: 400 },
+					),
+				});
+
+			const prepared = await prepareOutboundMessage({
+				chatId: direction.chatId,
+				fromAgentId: direction.senderAgentId,
+				toAgentId: direction.recipientAgentId,
+				content,
+				pii: input.pii,
+				preview: true,
+				includeEvaluationContent: rules.some((rule) => rule.enabled),
+			});
+
+			content = prepared.evaluationContent ?? prepared.storedContent;
+		}
 
 		if (rules.some((rule) => rule.enabled)) {
 			await admitRuleEvaluation(direction.ownerId, direction.senderAgentId);
 			requireOutboundRuleAccess(await accessFor(direction));
 		}
 
-		const result = await evaluateRules(prepared.evaluationContent ?? prepared.storedContent, rules, signal);
+		const result = await evaluateRules(content, rules, signal);
 
 		return { ...base, outcome: result.outcome, results: result.results };
 	} catch (error) {
@@ -236,7 +253,7 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 		rateLimit({ name: "outbound-rule-test", limit: 30, windowSeconds: 60 }),
 		describeRoute({
 			description:
-				"Test a message without publishing or creating sharing requests. Only owners can supply draft rules.",
+				"Test rules without publishing. Agent tests require a PII report and apply sharing policy first. Owner tests evaluate the supplied sample directly; only owners can supply draft rules.",
 		}),
 		validator("param", Params),
 		validator("json", EvaluateOutboundRules),
@@ -251,7 +268,9 @@ const outboundRules = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (agent && input.draftRules !== undefined)
 				return c.json({ error: "human_required", message: "Only the owner can test draft rules." }, 403);
 
-			return c.json(await preview(direction, await loadRuleSet(chatId, senderAgentId), input, c.req.raw.signal));
+			return c.json(
+				await preview(direction, await loadRuleSet(chatId, senderAgentId), input, c.req.raw.signal, !!agent),
+			);
 		},
 	)
 	.get(

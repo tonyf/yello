@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { createPiiReport } from "@yellobook/privacy/detect";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,10 +50,22 @@ const group = "30000000-0000-4000-8000-000000000001";
 
 const runtimeId = (agentId: string) => agentId.replace(/^2/, "4");
 
-function request(
+async function request(
 	path: string,
 	input: { userId?: string | null; agentId?: string; capability?: string; method?: string; body?: unknown } = {},
 ) {
+	let body = input.body;
+
+	if (
+		input.agentId &&
+		body &&
+		typeof body === "object" &&
+		"body" in body &&
+		typeof body.body === "string" &&
+		!("pii" in body)
+	)
+		body = { ...body, pii: await createPiiReport(body.body.trim(), []) };
+
 	const userId = input.userId === undefined ? alice : input.userId;
 
 	return new Hono<{ Variables: AuthType }>()
@@ -86,7 +99,7 @@ function request(
 			method: input.method ?? "GET",
 			...(input.body === undefined
 				? {}
-				: { headers: { "content-type": "application/json" }, body: JSON.stringify(input.body) }),
+				: { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
 		});
 }
 
@@ -266,9 +279,9 @@ describe("swarm board with real PostgreSQL migrations", () => {
 			briefShared: true,
 		});
 	});
-	it("applies recipient policies and rolls back restricted posts and notifications", async () => {
+	it("applies recipient policies to agents and rolls back restricted posts and notifications", async () => {
 		await enrollBob();
-		const result = await post("Contact alice@example.com");
+		const result = await post("Contact alice@example.com", { agentId: coordinator });
 		expect(result.redacted).toBe(true);
 		expect(result.post.body).not.toContain("alice@example.com");
 		await db.insert(s.connectionPreference).values({
@@ -277,13 +290,60 @@ describe("swarm board with real PostgreSQL migrations", () => {
 			policy: { version: 1, rules: { communication: { pii: { modes: { email: "deny" } } } } },
 		});
 		expect(
-			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "alice@example.com" } })).status,
+			(
+				await request(`/swarms/${group}/posts`, {
+					agentId: coordinator,
+					method: "POST",
+					body: { body: "alice@example.com" },
+				})
+			).status,
 		).toBe(409);
 		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
 		await db.delete(s.connection);
 		expect(
 			(await request(`/swarms/${group}/posts`, { method: "POST", body: { body: "An ordinary update" } })).status,
 		).toBe(409);
+	});
+	it("publishes human posts and briefs as explicit sharing without a PII report", async () => {
+		await enrollBob();
+		await db.insert(s.connectionPreference).values({
+			userId: alice,
+			peerUserId: bob,
+			policy: { version: 1, rules: { communication: { pii: { modes: { email: "deny" } } } } },
+		});
+		const content = "Contact alice@example.com";
+		expect(await post(content)).toMatchObject({ redacted: false, post: { body: content, authorAgentId: null } });
+
+		const response = await request(`/swarms/${group}/brief`, {
+			method: "PUT",
+			body: { body: content, revision: 0 },
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ redacted: false, brief: { body: content } });
+	});
+	it("rejects agent posts, replies and briefs without valid reports before any write", async () => {
+		await enrollBob();
+		const { post: root } = await post("Human root");
+		const notifications = await db.select().from(s.swarmNotification);
+		const content = "Agent update";
+		const report = await createPiiReport(content, []);
+
+		for (const pii of [undefined, { ...report, sha256: "0".repeat(64) }]) {
+			for (const input of [
+				{ path: "posts", method: "POST", body: { body: content, pii } },
+				{ path: "posts", method: "POST", body: { body: content, pii, parentId: root.id } },
+				{ path: "brief", method: "PUT", body: { body: content, pii, revision: 0 } },
+			]) {
+				const response = await request(`/swarms/${group}/${input.path}`, { ...input, agentId: coordinator });
+				expect(response.status).toBe(400);
+				expect(await response.json()).toMatchObject({ error: "invalid_pii_report" });
+			}
+		}
+
+		expect(await db.select().from(s.swarmPost)).toHaveLength(1);
+		expect(await db.select().from(s.swarmBrief)).toHaveLength(0);
+		expect(await db.select().from(s.swarmNotification)).toEqual(notifications);
 	});
 	it("revokes board access immediately after removal and stops writes after ending", async () => {
 		await enrollBob();

@@ -6,10 +6,10 @@
 	],
 	"scripts": {
 		"build": "bun run --cwd packages/cli build && bun run --cwd packages/web build && bun run --cwd packages/docs build",
-		"lint": "bun run --cwd packages/cli lint && bun run --cwd packages/server lint && bun run --cwd packages/web lint && bun run --cwd packages/docs lint && bun run --cwd packages/s3 lint && bun run --cwd packages/postgres lint",
-		"test": "bun run test:lint-rules && bun run --cwd packages/cli test && bun run --cwd packages/server test && bun run --cwd packages/web test && bun run test:s3 && bun run --cwd packages/postgres test",
+		"lint": "bun run --cwd packages/privacy lint && bun run --cwd packages/cli lint && bun run --cwd packages/server lint && bun run --cwd packages/web lint && bun run --cwd packages/docs lint && bun run --cwd packages/s3 lint && bun run --cwd packages/postgres lint",
+		"test": "bun run --cwd packages/privacy test && bun run test:lint-rules && bun run --cwd packages/cli test && bun run --cwd packages/server test && bun run --cwd packages/web test && bun run test:s3 && bun run --cwd packages/postgres test",
 		"test:s3": "bun run --cwd packages/s3 test && bun run --cwd packages/server test:s3",
-		"typecheck": "bun run --cwd packages/cli typecheck && bun run --cwd packages/server typecheck && bun run --cwd packages/web typecheck && bun run --cwd packages/docs types:check && bun run --cwd packages/s3 typecheck && bun run --cwd packages/postgres typecheck",
+		"typecheck": "bun run --cwd packages/privacy typecheck && bun run --cwd packages/cli typecheck && bun run --cwd packages/server typecheck && bun run --cwd packages/web typecheck && bun run --cwd packages/docs types:check && bun run --cwd packages/s3 typecheck && bun run --cwd packages/postgres typecheck",
 		"validate": "bun run check && bun run typecheck && bun run test && bun run build",
 		"test:cli:e2e": "bun run --cwd packages/cli test:e2e",
 		"format": "oxfmt .",

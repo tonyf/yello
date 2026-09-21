@@ -9,6 +9,7 @@ import {
 } from "@yellobook/server/directional-protocol";
 import { CliError } from "@/lib/json-output";
 import { definiteRuleRejection } from "@/lib/outbound-rules";
+import type { PiiDetector } from "@/lib/privacy/detect";
 import { requestScope } from "@/lib/request";
 import { assertCommandActive } from "./command-budget";
 import { DELIVERY_INSTRUCTIONS } from "./envelope";
@@ -54,6 +55,7 @@ export class DeliveryCoordinator {
 		private readonly validateWriter: (proof: WriterProof, signal?: AbortSignal) => Promise<void>,
 		private readonly adapter: NativeAdapter,
 		private readonly commandPrefix: string,
+		private readonly detectPii: PiiDetector,
 		private readonly now = Date.now,
 		private readonly assertCurrent: () => void = () => {},
 		private readonly receivingAllowed: () => boolean = () => true,
@@ -417,7 +419,7 @@ export class DeliveryCoordinator {
 			operationId,
 		};
 
-		if (content) operation.message = { content, clientMessageId: operationId };
+		if (content) operation.message = await this.prepareMessage(content, operationId, signal);
 
 		if (receipt) operation.receipt = receipt;
 
@@ -450,6 +452,18 @@ export class DeliveryCoordinator {
 				{ operationId, causeCode: error instanceof CliError ? error.code : undefined },
 			);
 		}
+	}
+	private async prepareMessage(content: string, clientMessageId: string, signal?: AbortSignal) {
+		content = content.trim();
+
+		if (!content) throw new CliError("Message content is empty.", "empty_message", 400);
+		// Local failures are definite no-send outcomes; only append can become uncertain.
+		const pii = await this.detectPii(content, signal);
+		this.assertCurrent();
+
+		if (signal) assertCommandActive(signal);
+
+		return { content, clientMessageId, pii };
 	}
 	private definiteRejection(error: CliError, operationId: string) {
 		if (definiteRuleRejection(error, this.chatId, this.inspection.own.agentId, operationId)) return true;

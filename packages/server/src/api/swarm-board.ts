@@ -255,7 +255,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					audience = audience.filter((id) => parent.audience.includes(id));
 				}
 
-				const body = await boardContent(tx, input.body, caller, audience);
+				const body = await boardContent(tx, input.body, input.pii, caller, audience);
 				const author = await boardAuthor(tx, caller);
 
 				const [post] = await tx
@@ -320,7 +320,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				if ((existing?.revision ?? 0) !== input.revision)
 					boardError(409, "brief_conflict", "The brief changed. Read the latest version before saving.");
-				const body = await boardContent(tx, input.body, caller, access.audience);
+				const body = await boardContent(tx, input.body, input.pii, caller, access.audience);
 				const author = await boardAuthor(tx, caller);
 
 				const values = {

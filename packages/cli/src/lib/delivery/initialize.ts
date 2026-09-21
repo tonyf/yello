@@ -5,7 +5,7 @@ import type { NativeAdapter } from "./offer";
 
 export type DeliveryApi = Pick<
 	YelloApi,
-	"inspectDelivery" | "claimWriter" | "appendOperation" | "checkWriter" | "stream"
+	"inspectDelivery" | "claimWriter" | "appendOperation" | "checkWriter" | "stream" | "detectPii"
 >;
 
 export type WriterReview = { owner: string; tail: string };
@@ -75,6 +75,7 @@ export async function initializeCoordinator(options: CoordinatorOptions) {
 		},
 		options.adapter,
 		options.commandPrefix,
+		(content, signal) => api.detectPii(content, signal),
 		options.now ?? Date.now,
 		assertCurrent,
 		options.receivingAllowed,

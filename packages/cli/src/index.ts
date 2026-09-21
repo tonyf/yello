@@ -28,6 +28,7 @@ import {
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
 import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
+import { closeLocalPii } from "@/lib/privacy/detect";
 import { selectAgent } from "@/lib/runtime";
 import { resolveSessionContext, selectStandaloneSession } from "@/lib/session-context";
 import { renderHelp } from "@/lib/usage";
@@ -118,5 +119,6 @@ try {
 		process.exitCode = 1;
 	}
 } finally {
+	await closeLocalPii();
 	await Sentry.close(argv[0] === "hooks" ? 1 : 2_000);
 }

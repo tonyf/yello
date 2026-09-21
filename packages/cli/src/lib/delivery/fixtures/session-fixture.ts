@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DiscoveryChat } from "@yellobook/server/chat-discovery";
 import {
 	newDirectionalLayout,
@@ -62,6 +63,12 @@ export function sessionFixture(overrides: Partial<SessionDeliveryOptions> = {}) 
 	};
 
 	const api = {
+		// Keep the fake-clock fixture independent of real asynchronous crypto work.
+		detectPii: async (content: string) => ({
+			v: 1,
+			sha256: createHash("sha256").update(content).digest("hex"),
+			spans: [],
+		}),
 		inspectDelivery: async (chat: string) => {
 			inspectionsRead.push(chat);
 

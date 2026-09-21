@@ -1,17 +1,7 @@
+import { MODEL_LABEL_CATEGORIES, MODEL_LABELS } from "@yellobook/privacy/model";
 import { z } from "zod";
 import { CliError } from "@/lib/json-output";
 import { PRIVACY_PROTOCOL } from "./manifest";
-
-const categories = {
-	private_email: "email",
-	private_phone: "phone",
-	private_person: "person",
-	private_address: "address",
-	private_date: "date",
-	private_url: "url",
-	account_number: "account_number",
-	secret: "secret",
-} as const;
 
 export const PrivacyCategory = z.enum([
 	"email",
@@ -30,16 +20,7 @@ const Detection = z.object({
 	start: z.number().int().nonnegative(),
 	end: z.number().int().positive(),
 	score: z.number().min(0).max(1),
-	label: z.enum([
-		"private_email",
-		"private_phone",
-		"private_person",
-		"private_address",
-		"private_date",
-		"private_url",
-		"account_number",
-		"secret",
-	]),
+	label: z.enum(MODEL_LABELS),
 });
 
 export const PrivacyResponse = z.object({ protocol: z.literal(PRIVACY_PROTOCOL), spans: z.array(Detection) });
@@ -68,7 +49,7 @@ export function redactSpans(text: string, response: PrivacyResponse, selected: r
 		)
 			throw new CliError("Privacy runtime returned invalid spans; no text was emitted.", "privacy_invalid_response");
 		previousEnd = span.end;
-		const category = categories[span.label];
+		const category = MODEL_LABEL_CATEGORIES[span.label];
 
 		if (!selected.includes(category)) continue;
 		parts.push(bytes.subarray(cursor, span.start), Buffer.from(`[redacted ${category.replaceAll("_", " ")}]`));

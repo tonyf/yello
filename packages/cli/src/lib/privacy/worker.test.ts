@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runtimeReady } from "./assets";
+import { LocalPiiDetector } from "./detect";
 import { PrivacyWorker } from "./worker";
 
 let root: string;
@@ -73,6 +74,41 @@ test.each(["slow-response", "blocked-input"])("%s is bounded including writes bl
 test("model load timeout and native crashes fail closed", async () => {
 	await expect(start("slow-ready", 100).ready()).rejects.toThrow("timed out");
 	await expect(start("crash").ready()).rejects.toThrow("stopped");
+});
+
+test("cancellation kills inference and the closed worker cannot be reused", async () => {
+	const worker = start("slow-response", 5000);
+	await worker.ready();
+	const cancel = new AbortController();
+	const inference = worker.classify("<secret>", cancel.signal);
+	cancel.abort();
+	await expect(inference).rejects.toMatchObject({ code: "privacy_canceled" });
+	await worker.close();
+	await expect(worker.classify("safe")).rejects.toMatchObject({ code: "privacy_worker_unavailable" });
+});
+
+test("the shared detector serializes requests, reuses the model, and unloads it when idle", async () => {
+	let starts = 0;
+
+	const detector = new LocalPiiDetector(async (signal) => {
+		starts++;
+		const worker = start();
+		await worker.ready(signal);
+
+		return worker;
+	}, 10);
+
+	try {
+		const results = await Promise.all([detector.detect("😊 <secret>"), detector.detect("a@example.com")]);
+		expect(results[0].spans).toContainEqual({ category: "secret", start: 5, end: 13 });
+		expect(results[1].spans).toContainEqual({ category: "email", start: 0, end: 13 });
+		expect(starts).toBe(1);
+		await Bun.sleep(30);
+		await detector.detect("safe");
+		expect(starts).toBe(2);
+	} finally {
+		await detector.close();
+	}
 });
 
 test("the child does not inherit credentials or GGML debug controls", async () => {

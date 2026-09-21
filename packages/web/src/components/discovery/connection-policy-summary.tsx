@@ -1,4 +1,4 @@
-import { DEFAULT_PII_MODES, PII_CATEGORIES } from "@yellobook/server/pii";
+import { DEFAULT_PII_MODES, PII_CATEGORIES } from "@yellobook/privacy/policy";
 import { Badge } from "@/components/ui/badge";
 import type { ConnectionPolicy } from "@/lib/api-types";
 

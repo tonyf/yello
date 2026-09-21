@@ -14,6 +14,7 @@ export type ChannelActions = {
 	read(input: z.infer<typeof ReadBatchInput>): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
 	acknowledge(
 		input: z.infer<typeof AcknowledgeBatchInput>,
+		signal?: AbortSignal,
 	): Promise<Awaited<ReturnType<DeliveryCoordinator["read" | "ack"]>>>;
 	closed(): void;
 };
@@ -80,12 +81,13 @@ export class ClaudeAdapter implements NativeAdapter {
 				},
 			],
 		}));
-		server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: input } }) => {
+		server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: input } }, { signal }) => {
 			try {
 				let data: unknown;
 
 				if (name === "read_batch") data = await actions.read(ReadBatchInput.parse(input));
-				else if (name === "acknowledge_batch") data = await actions.acknowledge(AcknowledgeBatchInput.parse(input));
+				else if (name === "acknowledge_batch")
+					data = await actions.acknowledge(AcknowledgeBatchInput.parse(input), signal);
 				else throw new DeliveryFailure("Unknown Yello tool.", "invalid_selector", "stop");
 
 				return { content: [{ type: "text", text: JSON.stringify(data) }] };

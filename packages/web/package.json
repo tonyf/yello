@@ -49,6 +49,7 @@
 		"@tanstack/react-table": "^8.21.3",
 		"@tanstack/react-virtual": "^3.14.10",
 		"@tanstack/router-plugin": "1.168.18",
+		"@yellobook/privacy": "workspace:*",
 		"autumn-js": "^1.2.53",
 		"better-auth": "1.7.1",
 		"bowser": "^2.14.1",

@@ -147,13 +147,15 @@ test("tests the draft only on click and marks results stale without publishing",
 	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "I can offer a discount." } });
 	expect(requests.every((request) => request.method === "GET")).toBe(true);
 	await userEvent.click(screen.getByRole("button", { name: "Test message" }));
-	expect(await screen.findByText("No message would be sent.")).toBeVisible();
+	expect(await screen.findByText("Rules did not pass.")).toBeVisible();
 	expect(screen.getByText("Blocked")).toBeVisible();
 	expect(requests.find((request) => request.url.endsWith("/evaluate"))?.body).toMatchObject({
 		content: "I can offer a discount.",
 		draftRules: [{ title: "My pricing rule" }],
 		expectedRevision: 1,
 	});
+	expect(requests.find((request) => request.url.endsWith("/evaluate"))?.body).not.toHaveProperty("pii");
+	expect(screen.getByText(/Agent PII checks run in the CLI/)).toBeVisible();
 	fireEvent.change(screen.getByLabelText("Test a message"), { target: { value: "Revised message" } });
 	expect(await screen.findByText(/Result is out of date/)).toBeVisible();
 	expect(requests.filter((request) => request.method === "POST")).toHaveLength(1);

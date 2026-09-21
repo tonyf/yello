@@ -71,7 +71,7 @@ actions use the user ID. Repeated actions retain that identity. Events include
 `user_id`, optional `agent_id`, `actor_type`, a timestamp, and strict action/outcome
 categories. Person processing is enabled for provider deletion; person properties
 include `owner_user_id` and `actor_type`. Human profiles also receive `email`,
-`name`, and `username` through identify on signup, login, and account updates. GeoIP and exception autocapture
+`name`, and `username` through identify on signup, login, session checks, and account updates. GeoIP and exception autocapture
 are disabled. No user IP addresses, request URLs, messages,
 prompts, rules, or free-text errors are captured.
 

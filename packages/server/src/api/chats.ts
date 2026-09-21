@@ -169,6 +169,7 @@ const app = new Hono<{
 	.route("/discovery", chatDiscovery)
 	.route("/activity", chatActivity)
 	.on("POST", "/:chatId/messages", trackServerOperation("message_append"))
+	.on("PATCH", "/:chatId/permission-requests/:id", trackServerOperation("sharing_decide"))
 	.use("/:chatId/*", useChatStore)
 
 	/*

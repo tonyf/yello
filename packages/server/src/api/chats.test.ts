@@ -111,6 +111,7 @@ vi.mock("@server/features/chat/chat-message", () => ({
 import { recoverConfirmedReveals } from "@server/features/chat/writer";
 import { OutboundSendRejected } from "@server/features/communication-rules/enforcement";
 import chatRoutes from "./chats";
+import permissionRoutes from "./permissions";
 
 const app = new Hono().route("/", chatRoutes);
 
@@ -842,3 +843,28 @@ it.each(["invalid", "missing", "reset"])("counts append rejections at the early 
 		outcome: "rejected",
 	});
 });
+
+it.each(["invalid", "missing", "reset"])(
+	"counts sharing decisions rejected by the earlier chat router: %s",
+	async (failure) => {
+		const combined = new Hono().route("/", chatRoutes).route("/", permissionRoutes);
+
+		if (failure === "missing") mocks.find.mockResolvedValueOnce(undefined);
+
+		if (failure === "reset") mocks.find.mockResolvedValueOnce({ id: chatId, storage: null });
+		const target = failure === "invalid" ? "invalid" : chatId;
+
+		const response = await combined.request(`/${target}/permission-requests/${peerId}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ status: "approved" }),
+		});
+
+		expect(response.status).toBe(failure === "invalid" ? 400 : failure === "missing" ? 404 : 409);
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+			event: "server_operation_completed",
+			operation: "sharing_decide",
+			outcome: "rejected",
+		});
+	},
+);

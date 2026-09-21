@@ -131,10 +131,19 @@ await Bun.stdin.text();
 const [file, writer] = process.argv.slice(1);
 const human = new FileHumanCredentialStorage(file);
 const agent = new FileAgentStorage(file);
+async function retryBusy(write: () => void) {
+ for (let attempt = 0; attempt < 4; attempt++) {
+  try { return write(); }
+  catch (error) {
+   if ((error as { code?: string }).code !== "credential_store_busy" || attempt === 3) throw error;
+   await Bun.sleep(20);
+  }
+ }
+}
 for (let n = 0; n < 20; n++) {
  const key = writer + ":" + n;
- human.set("https://" + key + ".example.test", { accessToken: key, tokenType: "Bearer", expiresAt: "later" });
- agent.setSession("codex:" + key, key, "https://example.test");
+ await retryBusy(() => human.set("https://" + key + ".example.test", { accessToken: key, tokenType: "Bearer", expiresAt: "later" }));
+ await retryBusy(() => agent.setSession("codex:" + key, key, "https://example.test"));
 }`;
 
 	const children = Array.from({ length: 6 }, (_, index) =>

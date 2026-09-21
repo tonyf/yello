@@ -2,8 +2,15 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { ANALYTICS_CONSENT_TEXT } from "@yellobook/server/analytics";
 import { useAnalyticsConsent } from "@/components/analytics-provider";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
+import {
+	Card,
+	CardAction,
+	CardContent,
+	CardDescription,
+	CardFooter,
+	CardHeader,
+	CardTitle,
+} from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 
 function PrivacyLink() {
@@ -74,38 +81,30 @@ export function PrivacySettings() {
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle>Product analytics</CardTitle>
-				<CardDescription>{ANALYTICS_CONSENT_TEXT}</CardDescription>
-			</CardHeader>
-			<CardContent className="space-y-4">
-				<div className="flex items-center justify-between gap-4">
-					<Label htmlFor="product-analytics">Allow product analytics</Label>
+				<CardTitle id="product-analytics-label">Product analytics</CardTitle>
+				<CardDescription id="product-analytics-description">{ANALYTICS_CONSENT_TEXT}</CardDescription>
+				<CardAction>
 					<Switch
 						id="product-analytics"
+						aria-labelledby="product-analytics-label"
+						aria-describedby="product-analytics-description"
 						checked={preference?.choice === "granted" && !error && !withdrawalPending}
-						disabled={
-							loading || saving || !preference || (!preference.available && preference.choice !== "granted")
-						}
+						disabled={loading || saving || !preference}
 						onCheckedChange={(checked) => void choose(checked ? "granted" : "denied")}
 					/>
-				</div>
-				<output className="block text-sm text-muted-foreground">
-					{loading
-						? "Loading your preference…"
-						: saving
-							? "Saving…"
-							: error
-								? "Analytics is off in this browser. Your account preference could not be confirmed."
-								: preference?.choice === "granted"
-									? "On for your account."
-									: "Off for your account."}
-				</output>
+				</CardAction>
+			</CardHeader>
+			<CardContent className="space-y-4">
+				{(loading || saving) && (
+					<output className="block text-sm text-muted-foreground">
+						{saving ? "Saving…" : "Loading your preference…"}
+					</output>
+				)}
 				<p className="text-sm text-muted-foreground">
-					Messages, prompts and rules are excluded. Turning this off stops collection and requests deletion of your
-					previous product analytics.
+					Turning this off stops collection and requests deletion of your previous analytics.
 				</p>
-				{preference && !preference.available && (
-					<p className="text-sm text-muted-foreground">Product analytics is currently unavailable.</p>
+				{preference?.choice === "granted" && !preference.available && !error && (
+					<p className="text-sm text-muted-foreground">Your choice is saved. Collection is currently paused.</p>
 				)}
 				<ConsentError />
 			</CardContent>

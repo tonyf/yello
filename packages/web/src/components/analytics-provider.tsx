@@ -57,7 +57,7 @@ function preferenceErrorMessage(
 }
 
 export function AnalyticsProvider({ children }: { children: ReactNode }) {
-	authClient.useSession();
+	const session = authClient.useSession();
 	const userId = analyticsUserId();
 	const queryClient = useQueryClient();
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -140,8 +140,39 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 	const choice = preference.data?.choice;
 	const revision = preference.data?.revision;
 	const available = preference.data?.available;
-	const preferenceError = preference.isError;
+	const preferenceError = preference.isError || preference.isPaused;
 	const saveFailed = Boolean(failedChoice && failedChoice.userId === userId);
+	const checkingSession = session.isPending || session.isRefetching;
+	const loading = checkingSession || preference.isLoading;
+
+	const error =
+		!checkingSession && !userId
+			? "Couldn't confirm your account. Analytics is off. Try again."
+			: preferenceErrorMessage(saveFailed, withdrawalPending, saving, loading, preferenceError);
+
+	async function reloadPreference() {
+		if (!analyticsUserId()) await session.refetch();
+		const owner = analyticsUserId();
+
+		if (!owner) return;
+
+		try {
+			await queryClient.fetchQuery({
+				queryKey: analyticsPreferenceKey(owner),
+				queryFn: ({ signal }) => fetchAnalyticsPreference(owner, signal),
+				staleTime: 0,
+			});
+		} catch {
+			// The preference query exposes the failure and keeps Retry available.
+			return;
+		}
+
+		if (owner !== analyticsUserId()) return;
+
+		if (analyticsWithdrawalPending(owner)) return choose("denied");
+
+		if (failedChoice && failedChoice.userId === owner) return choose(failedChoice.choice);
+	}
 
 	useEffect(() => {
 		const page = analyticsPageForPath(pathname);
@@ -189,26 +220,13 @@ export function AnalyticsProvider({ children }: { children: ReactNode }) {
 		<AnalyticsContext
 			value={{
 				preference: userId ? preference.data : undefined,
-				loading: preference.isPending,
+				loading,
 				withdrawalPending,
 				saving,
-				error: preferenceErrorMessage(
-					saveFailed,
-					withdrawalPending,
-					saving,
-					preference.isPending,
-					preference.isError,
-				),
+				error,
 				choose,
 				reload: () => {
-					const owner = analyticsUserId();
-					void preference.refetch().then((result) => {
-						if (result.isError || !owner || owner !== analyticsUserId()) return;
-
-						if (analyticsWithdrawalPending(owner)) return choose("denied");
-
-						if (failedChoice && failedChoice.userId === owner) return choose(failedChoice.choice);
-					});
+					void reloadPreference();
 				},
 			}}
 		>

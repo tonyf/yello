@@ -198,11 +198,15 @@ it("rotates the grant identity on a later opt-in without cancelling pending dele
 	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId)).toContain(before.distinctId);
 });
 
-it("keeps collection off if provider deletion is not configured, but still permits refusal", async () => {
+it("saves either choice while collection remains off until provider deletion is configured", async () => {
 	vi.stubEnv("POSTHOG_PERSONAL_API_KEY", "");
 	expect((await (await app().request(`/analytics/preference?userId=${owner}`)).json()).available).toBe(false);
-	expect((await choose("granted")).status).toBe(503);
-	expect((await choose("denied")).status).toBe(200);
+	const response = await choose("granted");
+	expect(response.status).toBe(200);
+	const saved = await response.json();
+	expect(saved).toMatchObject({ choice: "granted", available: false });
+	expect(await (await capture(saved.revision)).json()).toEqual({ captured: false });
+	expect((await choose("denied", saved.revision)).status).toBe(200);
 	expect(transport).not.toHaveBeenCalled();
 });
 
@@ -337,4 +341,12 @@ it("does not queue analytics erasure for a rolled-back account deletion", async 
 	).rejects.toThrow("rollback");
 	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(0);
 	expect(await db.select().from(s.analyticsPreference)).toHaveLength(1);
+});
+
+it("preserves an earlier refusal when the consent copy changes", async () => {
+	await choose("denied");
+	await db.update(s.analyticsPreference).set({ version: "2026-09-20" });
+	const response = await app().request(`/analytics/preference?userId=${owner}`);
+	expect(await response.json()).toMatchObject({ choice: "denied", version: ANALYTICS_CONSENT_VERSION });
+	expect(transport).not.toHaveBeenCalled();
 });

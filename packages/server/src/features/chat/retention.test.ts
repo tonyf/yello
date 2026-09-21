@@ -29,7 +29,7 @@ vi.mock("@server/infra/s2", async () => {
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { newDirectionalLayout } from "@server/protocol/directional";
-import { processChatRetentions } from "./retention";
+import { processChatRetentions, startChatRetentionWorker } from "./retention";
 
 const client = dbPool as unknown as PGlite;
 
@@ -154,6 +154,34 @@ describe("durable retention reconciliation", () => {
 		await processChatRetentions();
 		expect(provider.reconfigure).not.toHaveBeenCalled();
 		expect((await db.select().from(s.chatRetention))[0].attempts).toBe(0);
+	});
+	it("drains more than one due batch without waiting for the poll interval", async () => {
+		for (let i = 0; i < 25; i++) {
+			const id = `50000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+			const newChatId = `60000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+			await db.insert(s.agentProfile).values({
+				id,
+				userId: peer,
+				name: "Peer",
+				username: `peer-${i}`,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			});
+			await db.insert(s.chat).values({
+				id: newChatId,
+				agentAId: agent,
+				agentBId: id,
+				storage: newDirectionalLayout(newChatId, agent, id),
+			});
+		}
+
+		const stop = startChatRetentionWorker();
+
+		try {
+			await vi.waitFor(() => expect(provider.reconfigure).toHaveBeenCalledTimes(52), { timeout: 5_000 });
+		} finally {
+			await stop();
+		}
 	});
 	it("removes queued work with its chat", async () => {
 		await db.delete(s.chat).where(eq(s.chat.id, chatId));

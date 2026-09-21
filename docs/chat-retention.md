@@ -11,7 +11,7 @@ grant from either participant is sufficient even if the other's check fails.
 
 Directional streams receive an explicit policy at creation. A durable queue
 rechecks each chat's current billing scopes every five minutes, with a 30-second
-worker interval and batches of 25. Failed checks or storage updates retry;
+idle worker interval and batches of 25. Due batches drain without an idle delay. Failed checks or storage updates retry;
 replicas serialize each chat through database row locks. The migration queues
 existing chats, and a trigger queues newly created or replaced storage layouts.
 Missing streams are never recreated. Explicit chat/agent/account deletion still

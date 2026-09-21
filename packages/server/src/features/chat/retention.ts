@@ -111,7 +111,9 @@ export function startChatRetentionWorker() {
 
 	async function run() {
 		try {
-			await processChatRetentions(controller.signal);
+			while (!controller.signal.aborted && (await processChatRetentions(controller.signal)) === BATCH_SIZE) {
+				// Drain due batches before sleeping so backlog does not add a delay per 25 chats.
+			}
 		} catch {
 			if (!controller.signal.aborted) logger.warn("Chat retention worker unavailable; retrying");
 		} finally {

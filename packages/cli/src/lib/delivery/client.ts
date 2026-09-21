@@ -88,6 +88,7 @@ export async function localDeliveryRequest<T>(
 	payload: T,
 	runtime?: LocalRuntime,
 	context?: SessionContext,
+	effect?: { dispatched(): void; committed(result: z.infer<ReturnType<typeof z.json>>): void },
 ) {
 	runtime?.assertCurrent();
 
@@ -125,6 +126,9 @@ export async function localDeliveryRequest<T>(
 		({ socket, token, path, scope } = nativeEndpoint(action, runtime, context));
 	}
 
+	runtime?.assertCurrent();
+	effect?.dispatched();
+
 	const response = await fetch(`http://localhost/${path}`, {
 		unix: socket,
 		method: "POST",
@@ -134,6 +138,7 @@ export async function localDeliveryRequest<T>(
 	});
 
 	const result = await coordinatorResponse(response);
+	effect?.committed(result);
 	assertResponseBinding(action, runtime);
 
 	return result;
@@ -143,7 +148,7 @@ function assertResponseBinding(action: string, runtime?: LocalRuntime) {
 	try {
 		runtime?.assertCurrent();
 	} catch (error) {
-		if (action !== "send" && action !== "ack") throw error;
+		if (action !== "send" && action !== "ack" && action !== "recover") throw error;
 		throw new CliError(
 			"The coordinator completed this write before the session binding changed. Inspect delivery before retrying.",
 			"delivery_outcome_unknown",

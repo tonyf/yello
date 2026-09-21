@@ -20,6 +20,7 @@ export async function configureDelivery(
 	action: "listen" | "pause" | "resume",
 	input: PreferenceCommand,
 	context?: SessionContext,
+	onSaved?: (preference: DeliveryPreference) => void,
 ) {
 	const { storage, assignment, target, preference } = preferenceFor(runtime, context);
 	const modes = Number(!!input.all) + Number(!!input.peer?.length) + Number(!!input["not-now"]);
@@ -43,6 +44,8 @@ export async function configureDelivery(
 		input["preference-revision"] ?? preference.revision,
 		{ selection, paused, questionOffered: true },
 	);
+
+	onSaved?.(saved);
 
 	const connection = await localDeliveryRequest("refresh", {}, runtime, context).catch((error) => ({
 		state: "needs_action",

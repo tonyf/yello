@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -48,6 +48,8 @@ liveTest(
 		const peer = fakeCodexServer(peerId);
 		const secondPeerId = `second-${peerId}`;
 		const secondPeer = fakeCodexServer(secondPeerId);
+		const manualId = `manual-${peerId}`;
+		const manual = fakeCodexServer(manualId);
 		const claude = new Client({ name: "yello-transition-e2e", version: "1" });
 		const codex = new Client({ name: "yello-tools-e2e", version: "1" });
 		const storage = new FileAgentStorage(join(harness.alice.configDirectory, "state.json"));
@@ -320,6 +322,48 @@ liveTest(
 				expect(JSON.stringify(history.structuredContent)).toContain(`Reply from ${id}`);
 			}
 
+			// A manual selection has no provisioning record, but its host resume still establishes the folder.
+			const manualDirectory = join(harness.temporaryRoot, "manual-folder");
+			mkdirSync(manualDirectory);
+			const selected = storage.getAssignment(`codex:${peerId}`);
+
+			if (!selected) throw new Error("Missing fixture identity");
+			const selection = await runtime.run(["agent", "use", selected.handle], { env: { CODEX_THREAD_ID: manualId } });
+			expect(selection.exitCode, selection.stderr + selection.stdout).toBe(0);
+			expect(storage.getStartup(`codex:${manualId}`)).toBeNull();
+
+			const resumed = await runtime.run(
+				["hooks", "session-start", "--via", "codex", "--native-socket", manual.path],
+				{
+					input: JSON.stringify({
+						hook_event_name: "SessionStart",
+						session_id: manualId,
+						source: "resume",
+						cwd: manualDirectory,
+					}),
+				},
+			);
+
+			expect(resumed.stdout).toContain("Yello session context.");
+			expect(storage.getStartup(`codex:${manualId}`)).toBeNull();
+			expect(storage.getSessionDirectory(`codex:${manualId}`, harness.serverOrigin)).toBe(
+				realpathSync(manualDirectory),
+			);
+
+			const saved = await codex.callTool({
+				name: "save_sharing_default",
+				arguments: { visibility: "private" },
+				_meta: { threadId: manualId },
+			});
+
+			expect(saved.structuredContent).toMatchObject({
+				ok: true,
+				data: { path: realpathSync(manualDirectory), sharing: { visibility: "private" } },
+			});
+			expect(await Bun.file(join(manualDirectory, ".yello/config.json")).json()).toMatchObject({
+				agent: { visibility: "private" },
+			});
+
 			const old = await runtime.spawn(["delivery", "status"], { env: env(contexts[0] ?? "") }).waitForExit();
 			expect(old.exitCode).not.toBe(0);
 			expect(runtime.downloads()).toBe(1);
@@ -327,7 +371,7 @@ liveTest(
 			await codex.close().catch(() => {});
 			await claude.close().catch(() => {});
 
-			for (const threadId of [peerId, secondPeerId]) {
+			for (const threadId of [peerId, secondPeerId, manualId]) {
 				const attachment = storage.getNativeAttachment(`codex:${threadId}`);
 
 				if (attachment)
@@ -336,6 +380,7 @@ liveTest(
 
 			peer.close();
 			secondPeer.close();
+			manual.close();
 			await runtime.close();
 			await harness.stop();
 		}

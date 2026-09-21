@@ -73,6 +73,8 @@ async function initializeSession(
 		assertNativeDeliveryPlatform();
 		const serverUrl = getServerUrl();
 		release = await startupLease(context.key, signal);
+		// Record the trusted host folder independently of identity provisioning.
+		storage.setSessionDirectory(context.key, serverUrl, cwd);
 		const inspected = inspectStartup(storage, context.key, serverUrl);
 
 		if (inspected.skipped) return await attachExistingSelection(storage, context, nativeSocket, signal);

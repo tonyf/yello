@@ -10,7 +10,12 @@ import { resolveSessionContext, standaloneSession, type SessionContext } from ".
 export function sharingDirectory(runtime: AgentRuntime, explicitContext?: SessionContext): string {
 	try {
 		const context = explicitContext ?? resolveSessionContext(standaloneSession());
-		const startup = new FileAgentStorage().getStartup(context.key);
+		runtime.assertCurrent();
+		const storage = new FileAgentStorage();
+		const directory = storage.getSessionDirectory(context.key, runtime.serverUrl);
+
+		if (directory) return directory;
+		const startup = storage.getStartup(context.key);
 
 		if (
 			startup?.identity?.profileId === runtime.agent.id &&

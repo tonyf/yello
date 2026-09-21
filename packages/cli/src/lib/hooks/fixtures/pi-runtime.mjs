@@ -50,6 +50,7 @@ const tools = [
 	{
 		name: "set_context",
 		description: "Update this task context",
+		readOnly: false,
 		inputSchema: Type.Object({ description: Type.Optional(Type.String()), name: Type.Optional(Type.String()) }),
 	},
 ];
@@ -70,7 +71,7 @@ if (process.argv[2] === "agent") { console.log(JSON.stringify({ok:true,data:{des
 const contextKey = "pi:" + process.argv[5];
 let offset = fs.readFileSync(${JSON.stringify(queue)}, "utf8").length;
 console.log(JSON.stringify({type:"context",contextKey,...JSON.parse(fs.readFileSync(${JSON.stringify(startup)}, "utf8"))}));
-readline.createInterface({input:process.stdin}).on("line", line => { const input = JSON.parse(line); record(input); if (input.type === "tool_call") console.log(JSON.stringify({type:"tool_result",contextKey,id:input.id,result:{ok:true,data:input.input}})); }).on("close", () => process.exit(0));
+readline.createInterface({input:process.stdin}).on("line", line => { const input = JSON.parse(line); record(input); if (input.type === "tool_call" && input.input.description !== "hold-across-reload") console.log(JSON.stringify({type:"tool_result",contextKey,id:input.id,result:{ok:true,data:input.input}})); }).on("close", () => process.exit(0));
 setInterval(() => { const text = fs.readFileSync(${JSON.stringify(queue)}, "utf8"); const added = text.slice(offset); offset = text.length; for (const line of added.trim().split("\\n")) if (line) console.log(JSON.stringify({type:"delivery",contextKey,content:line})); }, 20);
 `,
 	{ mode: 0o755 },
@@ -284,7 +285,23 @@ try {
 	);
 	const originalPid = launches[0].pid;
 	writeFileSync(startup, JSON.stringify({ state: "ready", content: resumedContext, tools }));
+
+	const pendingMetadata = metadata
+		.execute("stale-metadata", { name: "Must not rename replacement", description: "hold-across-reload" })
+		.then(
+			() => null,
+			(error) => error,
+		);
+
+	await waitFor(() => readFileSync(log, "utf8").includes("hold-across-reload"));
 	await session.reload();
+	const interruptedMetadata = await pendingMetadata;
+	assert.ok(interruptedMetadata instanceof Error);
+	const outcome = JSON.parse(interruptedMetadata.message);
+	assert.equal(outcome.code, "mutation_outcome_unknown");
+	assert.equal(outcome.details.context_key, `pi:${session.sessionId}`);
+	assert.equal(outcome.details.requested.description, "hold-across-reload");
+	assert.notEqual(session.sessionManager.getSessionName(), "Must not rename replacement");
 	session.agent.streamFunction = streamFunction;
 	assert.throws(() => process.kill(originalPid, 0));
 	await delay(50);

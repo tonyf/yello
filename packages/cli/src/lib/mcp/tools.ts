@@ -13,6 +13,7 @@ import { requireAgentRuntime, type AgentRuntime, type AgentAuthCallbacks } from 
 import { inspectSessionStatus } from "@/lib/session-service";
 import type { BindingResolver, ToolBinding, ToolCaller } from "./binding";
 import { toolDescriptions, toolInputs, toolNames, type Inputs, type ToolName } from "./contract";
+import { ToolEffects } from "./effects";
 import { ToolOperations, toolError, type Operation } from "./operations";
 import { jsonData, type ToolArguments } from "./result";
 
@@ -23,7 +24,7 @@ type Dependencies = {
 
 type WriteReceipt = { chat_id: string; request_id: string } | Inputs<"read_batch">;
 
-type CallState = { delivery?: WriteReceipt; operation?: Operation };
+type CallState = { effects: ToolEffects; delivery?: WriteReceipt; operation?: Operation };
 
 /** Each registry entry parses its own arguments before invoking a typed service handler. */
 function action<S extends z.ZodType, R>(
@@ -55,7 +56,7 @@ export class AgentTools {
 
 	private readonly actions = {
 		get_context: action(toolInputs.get_context, (input, binding, signal) => this.context(input, binding, signal)),
-		set_context: action(toolInputs.set_context, (input, binding) =>
+		set_context: action(toolInputs.set_context, (input, binding, _signal, state) =>
 			this.withRuntime(binding, async (runtime) => {
 				if (runtime.agent.kind === "persistent" && input.name !== undefined)
 					throw new CliError(
@@ -63,7 +64,9 @@ export class AgentTools {
 						"persistent_name_preserved",
 					);
 
-				return runtime.api.updateSelf(input);
+				return state.effects
+					.track("set_context", runtime, binding, input)
+					.remote((dispatch) => runtime.api.updateSelf(input, dispatch));
 			}),
 		),
 		list_connections: action(toolInputs.list_connections, (input, binding) =>
@@ -108,7 +111,7 @@ export class AgentTools {
 				),
 			),
 		),
-		configure_delivery: action(toolInputs.configure_delivery, (input, binding) =>
+		configure_delivery: action(toolInputs.configure_delivery, (input, binding, _signal, state) =>
 			this.withRuntime(binding, (runtime) =>
 				configureDelivery(
 					runtime,
@@ -122,15 +125,20 @@ export class AgentTools {
 						"preference-revision": input.preference_revision,
 					},
 					binding.context,
+					state.effects.track("configure_delivery", runtime, binding, input).committed,
 				),
 			),
 		),
 		inspect_chat: action(toolInputs.inspect_chat, (input, binding) =>
 			this.withRuntime(binding, (runtime) => this.inspect(runtime, binding, input.chat_id)),
 		),
-		propose_connection: action(toolInputs.propose_connection, (input, binding) =>
+		propose_connection: action(toolInputs.propose_connection, (input, binding, _signal, state) =>
 			this.withRuntime(binding, (runtime) =>
-				runtime.api.requestConnection(input.username.replace(/^@/, ""), input.reason),
+				state.effects
+					.track("propose_connection", runtime, binding, input)
+					.remote((dispatch) =>
+						runtime.api.requestConnection(input.username.replace(/^@/, ""), input.reason, dispatch),
+					),
 			),
 		),
 		preview_message: action(toolInputs.preview_message, (input, binding) =>
@@ -138,7 +146,7 @@ export class AgentTools {
 				runtime.api.checkOutboundRules(input.chat_id, runtime.agent.id, input.content),
 			),
 		),
-		save_sharing_default: action(toolInputs.save_sharing_default, (input, binding) =>
+		save_sharing_default: action(toolInputs.save_sharing_default, (input, binding, _signal, state) =>
 			this.withRuntime(binding, async (runtime) => {
 				const sharing = AgentSharing.parse({
 					visibility: input.visibility,
@@ -148,27 +156,31 @@ export class AgentTools {
 
 				runtime.assertCurrent();
 
-				return saveDirectorySharing(sharingDirectory(runtime, binding.context), sharing);
+				const directory = sharingDirectory(runtime, binding.context);
+
+				return saveDirectorySharing(
+					directory,
+					sharing,
+					state.effects.track("save_sharing_default", runtime, binding, { directory, sharing }).committed,
+				);
 			}),
 		),
-		recover_delivery: action(toolInputs.recover_delivery, (input, binding) =>
-			this.withRuntime(binding, (runtime) =>
-				this.delivery(runtime, binding, "recover", {
-					chat: input.chat_id,
-					owner: input.reviewed_owner,
-					tail: input.reviewed_tail,
-				}),
-			),
+		recover_delivery: action(toolInputs.recover_delivery, (input, binding, _signal, state) =>
+			this.withRuntime(binding, (runtime) => this.recover(runtime, binding, input, state)),
 		),
-		setup_privacy: action(toolInputs.setup_privacy, (input, binding) =>
-			this.operations.start(
+		setup_privacy: action(toolInputs.setup_privacy, async (input, binding, _signal, state) => {
+			const operation = await this.operations.start(
 				this.scope(binding),
 				"setup_privacy",
 				input.precision,
 				(_approval, signal) => requestScope.run(signal, async () => jsonData(await setupPrivacy(input.precision))),
 				this.reader(binding),
-			),
-		),
+			);
+
+			state.operation = operation;
+
+			return operation;
+		}),
 		create_monitor_ticket: action(toolInputs.create_monitor_ticket, (_input, binding) =>
 			this.withRuntime(binding, (runtime) => this.delivery(runtime, binding, "ticket", {})),
 		),
@@ -182,6 +194,7 @@ export class AgentTools {
 						{
 							name,
 							description: toolDescriptions[name].description,
+							readOnly: toolDescriptions[name].readOnly,
 							inputSchema: z
 								.record(z.string(), z.json())
 								.parse(JSON.parse(JSON.stringify(z.toJSONSchema(toolInputs[name])))),
@@ -193,7 +206,7 @@ export class AgentTools {
 		this.operations.close();
 	}
 	async call(name: ToolName, raw: ToolArguments, caller: ToolCaller) {
-		const state: CallState = {};
+		const state: CallState = { effects: new ToolEffects() };
 
 		try {
 			const binding = this.resolveBinding(caller);
@@ -207,6 +220,8 @@ export class AgentTools {
 
 			return { ok: true as const, data };
 		} catch (error) {
+			const failure = state.effects.error(error);
+
 			return {
 				ok: false as const,
 				error: state.delivery
@@ -220,9 +235,9 @@ export class AgentTools {
 									{ operation: state.operation },
 								),
 							)
-						: error instanceof z.ZodError
-							? { code: "invalid_arguments", message: z.prettifyError(error) }
-							: toolError(error),
+						: failure instanceof z.ZodError
+							? { code: "invalid_arguments", message: z.prettifyError(failure) }
+							: toolError(failure),
 			};
 		}
 	}
@@ -346,9 +361,35 @@ export class AgentTools {
 
 		return this.dependencies.delivery(name, input, runtime, binding.context);
 	}
+	private async recover(
+		runtime: AgentRuntime,
+		binding: ToolBinding,
+		input: Inputs<"recover_delivery">,
+		state: CallState,
+	) {
+		const effect = state.effects.track("recover_delivery", runtime, binding, input);
+		runtime.assertCurrent();
+
+		const result = await this.dependencies.delivery(
+			"recover",
+			{
+				chat: input.chat_id,
+				owner: input.reviewed_owner,
+				tail: input.reviewed_tail,
+			},
+			runtime,
+			binding.context,
+			effect,
+		);
+
+		return result;
+	}
 	private async send(runtime: AgentRuntime, binding: ToolBinding, input: Inputs<"send_message">, state: CallState) {
-		const chatId = input.chat_id ?? (await this.peerChat(runtime, input.peer_handle ?? ""));
 		const requestId = input.request_id ?? crypto.randomUUID();
+
+		const chatId =
+			input.chat_id ?? (await this.peerChat(runtime, binding, input.peer_handle ?? "", requestId, state));
+
 		const receipt = { chat_id: chatId, request_id: requestId };
 
 		const result = await this.write(
@@ -393,14 +434,24 @@ export class AgentTools {
 			throw uncertainWrite(error, receipt);
 		}
 	}
-	private async peerChat(runtime: AgentRuntime, handle: string) {
+	private async peerChat(
+		runtime: AgentRuntime,
+		binding: ToolBinding,
+		handle: string,
+		requestId: string,
+		state: CallState,
+	) {
 		const peer = parseAgentHandle(handle);
 		const profile = await runtime.api.profile(peer.handle);
 
 		if (!("agent" in profile)) throw new CliError("The peer agent is unavailable.", "agent_not_found");
 		runtime.assertCurrent();
 
-		return (await runtime.api.createChat(runtime.agent.id, profile.agent.agentId)).id;
+		return (
+			await state.effects
+				.track("create_chat", runtime, binding, { peer_handle: handle, request_id: requestId })
+				.remote((dispatch) => runtime.api.createChat(runtime.agent.id, profile.agent.agentId, dispatch))
+		).id;
 	}
 }
 

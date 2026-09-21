@@ -66,7 +66,11 @@ export function readDirectorySharing(directory: string): DirectorySharing {
 }
 
 /** Called only by the explicit defaults command, after the user chooses to save. */
-export function saveDirectorySharing(directory: string, sharing: AgentSharing): DirectorySharing {
+export function saveDirectorySharing(
+	directory: string,
+	sharing: AgentSharing,
+	onSaved?: (result: DirectorySharing) => void,
+): DirectorySharing {
 	const value = AgentSharing.parse(sharing);
 	const path = realpathSync(directory);
 	const target = configPath(path);
@@ -91,6 +95,7 @@ export function saveDirectorySharing(directory: string, sharing: AgentSharing): 
 		if (contents(target) !== original)
 			throw new CliError("The directory config changed. Retry the command.", "directory_config_changed");
 		renameSync(temporary, target);
+		onSaved?.({ path, sharing: value });
 
 		return { path, sharing: value };
 	} finally {

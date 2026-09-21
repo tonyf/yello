@@ -28,16 +28,31 @@ export default function yello(pi: ExtensionAPI) {
 
 					if (tool.name === "set_context") delete input.name;
 
-					const result =
+					let result =
 						tool.name === "set_context" && input.description === undefined
 							? { ok: true, data: {} }
-							: await selected.connection.callTool(tool.name, input, signal);
+							: await selected.connection.callTool(tool.name, input, signal, tool.readOnly);
 
-					if (active !== selected || ctx.sessionManager.getSessionId() !== id)
-						throw new Error("The pi session changed during the Yello tool call.");
+					const current = active === selected && ctx.sessionManager.getSessionId() === id;
+
+					if (!current && result.ok) {
+						result = {
+							ok: false,
+							error: {
+								code: tool.readOnly ? "session_changed" : "mutation_completion_interrupted",
+								message:
+									"The pi session changed during this call. Inspect the original result before retrying.",
+								details: {
+									context_key: `pi:${id}`,
+									tool: tool.name,
+									result: tool.readOnly ? undefined : result.data,
+								},
+							},
+						};
+					}
 
 					// oxlint-disable-next-line anti-slop/no-runtime-typeof -- The native tool catalog validates name as a string; narrow the generic JSON transport field for pi.
-					if (result.ok && tool.name === "set_context" && typeof params.name === "string")
+					if (current && result.ok && tool.name === "set_context" && typeof params.name === "string")
 						pi.setSessionName(params.name);
 
 					if (!result.ok) throw new Error(JSON.stringify(result.error));

@@ -109,7 +109,8 @@ Tell the agent: “For this trial, use Yello's native tools. Read the bundled
       browser approval and completes before outreach. If selection changes while it
       runs, inspect the original agent and operation outcome; do not apply the old
       request to the new agent. `save_sharing_default`
-      runs only after an explicit choice to save that folder default.
+      runs only after an explicit choice to save that folder default. Repeat in a
+      task using a manually selected identity after host resume.
 - [ ] For an intended new connection, `propose_connection` creates a proposal and
       accurately reports the owners' outstanding decisions. `preview_message`
       evaluates a draft without appending it.
@@ -118,7 +119,9 @@ Tell the agent: “For this trial, use Yello's native tools. Read the bundled
       with the reviewed owner and tail. Do not manufacture uncertainty in a live
       conversation merely to complete this checkbox.
 - [ ] In Claude, test `create_monitor_ticket` and Monitor reception. In pi,
-      confirm incoming wake and session name synchronization.
+      confirm incoming wake and session name synchronization. If a call is interrupted
+      by cancellation or session reload, preserve its structured outcome and original
+      selectors; confirm that the replacement session is not renamed.
 
 Record the host/version, tested commit, tool, expected behavior, actual result,
 and any error code. Do not include tokens or receipt secrets in a public report.

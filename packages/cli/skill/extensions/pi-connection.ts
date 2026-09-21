@@ -17,7 +17,7 @@ export class PiConnection {
 		string,
 		{
 			resolve(result: Extract<PiConnectorEvent, { type: "tool_result" }>["result"]): void;
-			reject(error: Error): void;
+			interrupted(): void;
 		}
 	>();
 	private readonly child: ChildProcessWithoutNullStreams;
@@ -94,26 +94,44 @@ export class PiConnection {
 		const message: PiSessionInfo = { type: "session_info", name: name ?? null };
 		this.child.stdin.write(`${JSON.stringify(message)}\n`);
 	}
-	async callTool(name: string, input: PiToolArguments, signal?: AbortSignal) {
+	async callTool(name: string, input: PiToolArguments, signal?: AbortSignal, readOnly = false) {
 		signal?.throwIfAborted();
 
 		if (this.closed) throw new Error("Yello is disconnected. Run /yello-reconnect.");
 		const id = crypto.randomUUID();
+
+		// Allocate before entering the pipe so an abrupt connector exit cannot lose the send selector.
+		const original =
+			name === "send_message" ? { ...input, request_id: input.request_id ?? crypto.randomUUID() } : { ...input };
+
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let cancel = () => {};
 
 		try {
-			return await new Promise<Extract<PiConnectorEvent, { type: "tool_result" }>["result"]>((resolve, reject) => {
-				this.pending.set(id, { resolve, reject });
+			return await new Promise<Extract<PiConnectorEvent, { type: "tool_result" }>["result"]>((resolve) => {
+				const interrupted = () =>
+					resolve({
+						ok: false,
+						error: {
+							code: readOnly ? "connection_closed" : "mutation_outcome_unknown",
+							message: readOnly
+								? "The original pi connection closed."
+								: "The original pi connector did not return a result. Inspect the original session and selectors before retrying this change.",
+							details: { context_key: `pi:${this.sessionId}`, tool: name, requested: original },
+						},
+					});
+
+				this.pending.set(id, { resolve, interrupted });
 				cancel = () => {
 					if (!this.closed) this.child.stdin.write(`${JSON.stringify({ type: "tool_cancel", id })}\n`);
-					reject(new Error("Yello tool was interrupted. Inspect delivery before retrying a write."));
+					// Cancellation is a request, not evidence that a dispatched write did not commit.
+					// Allow the connector's bounded network request to return its structured receipt.
+					timer = setTimeout(interrupted, 35000);
 				};
 
 				signal?.addEventListener("abort", cancel, { once: true });
-				timer = setTimeout(cancel, 45000);
-				this.child.stdin.write(`${JSON.stringify({ type: "tool_call", id, name, input })}\n`, (error) => {
-					if (error) reject(error);
+				this.child.stdin.write(`${JSON.stringify({ type: "tool_call", id, name, input: original })}\n`, (error) => {
+					if (error) interrupted();
 				});
 			});
 		} finally {
@@ -122,12 +140,12 @@ export class PiConnection {
 			this.pending.delete(id);
 		}
 	}
+
 	async close() {
 		if (this.closed) return this.exited;
 		this.closed = true;
 
-		for (const request of this.pending.values())
-			request.reject(new Error("The pi session's Yello connection closed."));
+		for (const request of this.pending.values()) request.interrupted();
 		this.pending.clear();
 		clearTimeout(this.timeout);
 		this.finishStartup();
@@ -159,6 +177,7 @@ const eventSchema = Type.Union([
 				Type.Object({
 					name: Type.String(),
 					description: Type.String(),
+					readOnly: Type.Boolean(),
 					inputSchema: Type.Record(Type.String(), Type.Unknown()),
 				}),
 			),

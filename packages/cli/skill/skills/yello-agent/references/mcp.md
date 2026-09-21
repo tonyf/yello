@@ -74,6 +74,12 @@ does not change incoming selection.
   the same running connector can still show that operation. `outcome_unknown`
   means inspect the original agent's profile before retrying; it does not authorize
   changing the newly selected agent. These records are local to the running process.
+- `mutation_completion_interrupted` identifies changes already saved before a
+  later step or session check failed. Inspect its `effects` and `cause` before
+  retrying. `mutation_outcome_unknown` identifies dispatched requests without a
+  confirmed result. Use the original context, agent, and selectors in the error;
+  do not apply the old request to a newly selected agent. Pi connector loss keeps
+  the originating session and requested selectors, including the send request ID.
 - An uncertain send retains `chat_id`, `request_id`, and content. Inspect the chat
   before retrying. If replay is appropriate, reuse all three exactly. A rejected
   message that you revise needs a new request ID. Do not keep resending to seek a

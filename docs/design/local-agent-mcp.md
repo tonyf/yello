@@ -59,6 +59,20 @@ guard is `outcome_unknown`. These records are in-memory, bounded to 128 operatio
 ordinary outcomes expire after 15 minutes, uncertain visibility outcomes last until
 process exit.
 
+Other mutations record their original context, agent, input selectors, and effect at
+the write boundary. A completed local save or acknowledged API change survives a
+later guard as `mutation_completion_interrupted`; a dispatched request without a
+confirmed result is `mutation_outcome_unknown`. A chat created before a rejected
+message remains identified separately from that message failure. Recovery retains
+its original reviewed owner and tail. Pi cancellation waits for the connector's
+structured result, and a lost connector preserves original selectors and a
+preallocated send request ID. A session change cannot rename the replacement pi
+session or replace a returned mutation error with a generic stale-session error.
+
+The host's canonical working folder is recorded separately from automatic agent
+provisioning, keyed by exact session and server. Resuming a manually selected agent
+therefore enables saving its folder default without inventing a startup identity.
+
 ## Architecture and research
 
 - Use the official TypeScript MCP SDK and Zod schemas, with structured and text
@@ -99,7 +113,7 @@ loads this unreleased checkout without retiring the CLI.
 A combined local-server test now starts from no local owner credentials and an
 empty plugin cache, with no global CLI on PATH. It downloads one verified compiled
 runtime, renders its exact login path, completes real device authorization, and
-executes the existing MCP send/read/receipt/clear/resume sequence (55 assertions). The same running MCP process exposes cached-runtime
+executes the existing MCP send/read/receipt/clear/resume sequence (62 assertions). The same running MCP process exposes cached-runtime
 recovery before login and succeeds after startup; a completed visibility operation
 remains readable across Claude clear, isolated from the other Codex task.
 This test uses a local artifact origin and simulated host transports. It uses the
@@ -152,10 +166,15 @@ Verified locally on macOS arm64 on 2026-09-21:
   then restored `get_context` and the channel with the same session/agent and no second
   download, exercising the same implementation as `/mcp` → Reconnect.
 - Actual pi Node/SDK loader: dynamic native tools, session changes, and incoming wake.
+  A 46-second native call completes; cancellation keeps its eventual receipt, abrupt
+  child exit keeps the original send ID, and reload preserves the interrupted result
+  without renaming the replacement session.
 - Real local Yello server/auth/PostgreSQL/Redis/S2: two Codex callers share one compiled
   MCP process with distinct remote profiles and chats; send, full read, acknowledgment,
   reply, and Claude clear/resume succeed. This run uses the pinned F16 model and native
   privacy helper, with simulated Codex native transport and an MCP channel client.
+  A manually selected identity resumes without an automatic startup record and saves
+  its default in the host-supplied folder through the same compiled MCP process.
 - Real F16 inference: Unicode/person/email/secret detection, local format checks,
   worker reuse, and worker cleanup when its parent exits.
 - Compiled release archive: clean-cache download and MCP initialization without a

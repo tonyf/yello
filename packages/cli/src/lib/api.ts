@@ -52,8 +52,16 @@ export class YelloApi {
 		});
 	}
 
-	private options(capability: Capability) {
-		return { headers: { [CAPABILITY_HEADER]: capability } };
+	private options(capability: Capability, onDispatch?: () => void) {
+		const headers = { [CAPABILITY_HEADER]: capability };
+
+		if (!onDispatch) return { headers };
+
+		return {
+			headers,
+			fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+				this.authorizedFetch(input, init, capability, false, onDispatch),
+		};
 	}
 
 	private async authorizedFetch(
@@ -121,8 +129,10 @@ export class YelloApi {
 		return RuleEvaluation.parse(await response.json());
 	}
 
-	async updateSelf(update: { name?: string; description?: string | null }) {
-		return parseResponse(await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update")));
+	async updateSelf(update: { name?: string; description?: string | null }, onDispatch?: () => void) {
+		return parseResponse(
+			await this.rpc.agents.self.$patch({ json: update }, this.options("profile:update", onDispatch)),
+		);
 	}
 
 	async sharingOrganizations() {
@@ -193,12 +203,14 @@ export class YelloApi {
 		);
 	}
 
-	async requestConnection(username: string, reason?: string) {
+	async requestConnection(username: string, reason?: string, onDispatch?: () => void) {
 		const json: InferRequestType<RpcClient["connections"]["requests"]["$post"]>["json"] = { username };
 
 		if (reason) json.reason = reason;
 
-		return parseResponse(await this.rpc.connections.requests.$post({ json }, this.options("connections:request")));
+		return parseResponse(
+			await this.rpc.connections.requests.$post({ json }, this.options("connections:request", onDispatch)),
+		);
 	}
 
 	async chats(query: { page: number; pageSize: number }) {
@@ -255,9 +267,9 @@ export class YelloApi {
 		yield* discoveryEvents(response, signal);
 	}
 
-	async createChat(fromAgentId: string, toAgentId: string) {
+	async createChat(fromAgentId: string, toAgentId: string, onDispatch?: () => void) {
 		return parseResponse(
-			await this.rpc.chats.$post({ json: { fromAgentId, toAgentId } }, this.options("chats:create")),
+			await this.rpc.chats.$post({ json: { fromAgentId, toAgentId } }, this.options("chats:create", onDispatch)),
 		);
 	}
 

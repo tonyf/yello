@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CliError, errorDocument, event, FORMAT_VERSION, success } from "@/lib/json-output";
+import { CliError, errorDocument, event, success } from "@/lib/json-output";
 
 describe("v2 output contract", () => {
 	test("success documents and events are versioned", () => {
@@ -10,7 +10,7 @@ describe("v2 output contract", () => {
 			data: { id: "a" },
 			meta: { serverUrl: "https://example.test" },
 		});
-		expect(event("chat.message", { seqNum: 3 }).formatVersion).toBe(FORMAT_VERSION);
+		expect(event("chat.message", { seqNum: 3 }).formatVersion).toBe(2);
 	});
 
 	test("structured errors preserve transport metadata", () => {

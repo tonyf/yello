@@ -127,7 +127,7 @@ describe("Windows notification backend", () => {
 	it("registers the per-user shortcut against the stable helper and same AppID", async () => {
 		const { backend, commands } = fixture(options);
 		expect(await backend.setup()).toMatchObject({ available: true, authorization: "unknown" });
-		expect(commands[0]?.args).toEqual(["-install", shortcut, windowsHelper, NOTIFICATION_APP_ID]);
+		expect(commands[0]?.args).toEqual(["-install", shortcut, windowsHelper, "sh.yello.notifications"]);
 		expect(commands[1]?.args).toContain("Yello notification test.");
 		expect(commands[1]?.timeoutMs).toBe(15_000);
 	});

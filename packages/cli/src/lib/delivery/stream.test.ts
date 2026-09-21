@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { NativePresentation } from "./offer";
-import { DeliveryStream, STREAM_PROTOCOL } from "./stream";
+import { DeliveryStream } from "./stream";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 
@@ -88,12 +88,12 @@ test("a ticket opens the stream once, the handshake selects the delivery protoco
 	const { stream } = fixture(1);
 	const ticket = stream.ticket();
 	expect(ticket.url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/stream$/);
-	expect(ticket.protocols[0]).toBe(STREAM_PROTOCOL);
+	expect(ticket.protocols[0]).toBe("yello.delivery.v1");
 
 	for (const protocol of ticket.protocols) expect(protocol).toMatch(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/);
 	expect(stream.status()).toEqual({ active: false });
 	const client = await connect(ticket.url, ticket.protocols);
-	expect(client.socket.protocol).toBe(STREAM_PROTOCOL);
+	expect(client.socket.protocol).toBe("yello.delivery.v1");
 	expect(await client.next()).toBe("YELLO ready agent=alice/helper selection=all pending=1");
 	expect(stream.attached).toBe(true);
 	expect(stream.status()).toMatchObject({ active: true });

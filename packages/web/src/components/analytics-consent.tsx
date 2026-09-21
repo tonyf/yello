@@ -21,7 +21,7 @@ export function PrivacySettings() {
 	const mutation = useUpdateAnalyticsPreference(query.userId);
 	const preference = query.data;
 	const saving = useIsMutating({ mutationKey: analyticsMutationKey(query.userId) }) > 0;
-	const loading = !query.userId || query.isPending || query.isFetching;
+	const loading = !query.userId || query.isPending || query.isFetching || query.isPaused;
 
 	useEffect(() => {
 		if (query.userId && query.error) toast.error("Couldn’t load your analytics preference.");

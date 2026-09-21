@@ -588,6 +588,23 @@ it("keeps the switch disabled until the entry refresh supplies the current revis
 	expect(JSON.parse(String(request?.[1]?.body)).version).toBe("new-version");
 });
 
+it("keeps a cached preference disabled while its entry refresh is paused offline", async () => {
+	setSession(sessionFor(alice));
+	queryClient.setQueryData(analyticsPreferenceKey(alice), { ...unknown(), version: "cached-version" });
+	preferences.set(alice, { ...unknown(), version: "new-version" });
+	onlineManager.setOnline(false);
+	render(view());
+	await waitFor(() => expect(queryClient.getQueryState(analyticsPreferenceKey(alice))?.fetchStatus).toBe("paused"));
+	expect(screen.getByRole("switch")).toBeDisabled();
+	fireEvent.click(screen.getByRole("switch"));
+	expect(transport.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(0);
+	await act(async () => onlineManager.setOnline(true));
+	fireEvent.click(await enabledAnalyticsSwitch());
+	await waitFor(() => expect(preferences.get(alice)?.choice).toBe("granted"));
+	const request = transport.mock.calls.find(([, options]) => options?.method === "PUT");
+	expect(JSON.parse(String(request?.[1]?.body)).version).toBe("new-version");
+});
+
 it("updates the shared cache from a save without refetching in the same tab", async () => {
 	setSession(sessionFor(alice));
 	render(view());

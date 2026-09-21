@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+/** Identities come from authenticated server state, never request-body properties. */
+export const serverUsageActor = z.strictObject({
+	userId: z.uuid(),
+	agentId: z.uuid().optional(),
+});
+
+export type ServerUsageActor = z.infer<typeof serverUsageActor>;
+
 export const serverOperation = z.enum([
 	"agent_create",
 	"agent_bind",

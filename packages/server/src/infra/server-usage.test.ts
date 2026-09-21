@@ -1,11 +1,20 @@
 import { gunzipSync } from "node:zlib";
-import type { ServerUsageEvent } from "@server/protocol/server-usage";
+import type { ServerUsageActor, ServerUsageEvent } from "@server/protocol/server-usage";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const userId = "10000000-0000-4000-8000-000000000001";
+
+const agentId = "20000000-0000-4000-8000-000000000001";
+
+const actor = { userId };
 
 beforeEach(() => {
 	vi.resetModules();
 	vi.stubEnv("POSTHOG_API_KEY", "phc_test");
 	vi.stubEnv("POSTHOG_HOST", "https://analytics.example.test");
+	vi.stubEnv("POSTHOG_API_HOST", "https://analytics.example.test");
+	vi.stubEnv("POSTHOG_PERSONAL_API_KEY", "test_private");
+	vi.stubEnv("POSTHOG_PROJECT_ID", "123");
 });
 
 afterEach(() => {
@@ -14,13 +23,16 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it("sends individual unlinked events through the real SDK and drains them on shutdown", async () => {
+it("preserves distinct human and agent identities through the real SDK and drains on shutdown", async () => {
 	const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
 	vi.stubGlobal("fetch", fetch);
 	const { captureServerUsage, shutdownServerUsage } = await import("./server-usage");
 	const start = Date.now();
 
-	for (let i = 0; i < 3; i++) captureServerUsage({ event: "chat_message_committed", relationship: "same_owner" });
+	const actors = [actor, actor, { userId, agentId }, { userId, agentId }];
+
+	for (const identity of actors)
+		captureServerUsage({ event: "chat_message_committed", relationship: "same_owner" }, identity);
 	// Capture queues synchronously without waiting on a provider.
 	expect(fetch).not.toHaveBeenCalled();
 	await shutdownServerUsage();
@@ -28,18 +40,28 @@ it("sends individual unlinked events through the real SDK and drains them on shu
 	const [url, options] = fetch.mock.calls[0] as unknown as [string, RequestInit];
 	expect(url).toBe("https://analytics.example.test/batch/");
 	const payload = JSON.parse(gunzipSync(options.body as Uint8Array).toString());
-	expect(payload.batch).toHaveLength(3);
-	expect(new Set(payload.batch.map((event: { distinct_id: string }) => event.distinct_id)).size).toBe(3);
+	expect(payload.batch).toHaveLength(4);
+	expect(payload.batch.map((event: { distinct_id: string }) => event.distinct_id)).toEqual([
+		userId,
+		userId,
+		agentId,
+		agentId,
+	]);
 
 	for (const event of payload.batch) {
-		expect(event.distinct_id).toMatch(/^[0-9a-f-]{36}$/);
+		const agent = event.distinct_id === agentId;
+		const actorType = agent ? "agent" : "human";
 		expect(Date.parse(event.timestamp)).toBeGreaterThanOrEqual(start);
 		expect(event.event).toBe("chat_message_committed");
 		expect(event.properties).toEqual({
 			relationship: "same_owner",
 			source: "server_usage",
-			schema_version: 1,
-			$process_person_profile: false,
+			schema_version: 2,
+			actor_type: actorType,
+			user_id: userId,
+			...(agent ? { agent_id: agentId } : {}),
+			$set: { owner_user_id: userId, actor_type: actorType },
+			$process_person_profile: true,
 			$geoip_disable: true,
 			$lib: "posthog-node",
 			$lib_version: expect.any(String),
@@ -48,7 +70,7 @@ it("sends individual unlinked events through the real SDK and drains them on shu
 	}
 
 	// A late callback must not restart a stopped SDK.
-	captureServerUsage({ event: "account_created" });
+	captureServerUsage({ event: "account_created" }, actor);
 	expect(fetch).toHaveBeenCalledOnce();
 });
 
@@ -62,18 +84,18 @@ it.each([
 	vi.stubGlobal("fetch", fetch);
 	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 	const { captureServerUsage, shutdownServerUsage } = await import("./server-usage");
-	expect(() => captureServerUsage(input as ServerUsageEvent)).not.toThrow();
+	expect(() => captureServerUsage(input as ServerUsageEvent, actor)).not.toThrow();
 	await shutdownServerUsage();
 	expect(fetch).not.toHaveBeenCalled();
 	expect(warn).toHaveBeenCalledWith("[warn] Invalid server usage analytics event dropped");
 });
 
-it("remains disabled without capture configuration", async () => {
-	vi.stubEnv("POSTHOG_HOST", "");
+it.each(["POSTHOG_HOST", "POSTHOG_PERSONAL_API_KEY"])("remains disabled without %s", async (variable) => {
+	vi.stubEnv(variable, "");
 	const fetch = vi.fn();
 	vi.stubGlobal("fetch", fetch);
 	const { captureServerUsage, shutdownServerUsage } = await import("./server-usage");
-	captureServerUsage({ event: "account_created" });
+	captureServerUsage({ event: "account_created" }, actor);
 	await shutdownServerUsage();
 	expect(fetch).not.toHaveBeenCalled();
 });
@@ -86,7 +108,22 @@ it("contains synchronous SDK failures and bounds shutdown", async () => {
 	});
 	const shutdown = vi.spyOn(PostHog.prototype, "shutdown").mockRejectedValue(new Error("transport failed"));
 	const { captureServerUsage, shutdownServerUsage } = await import("./server-usage");
-	expect(() => captureServerUsage({ event: "account_created" })).not.toThrow();
+	expect(() => captureServerUsage({ event: "account_created" }, actor)).not.toThrow();
 	await expect(shutdownServerUsage()).resolves.toBeUndefined();
 	expect(shutdown).toHaveBeenCalledWith(2_000);
+});
+
+it.each([
+	{ userId: "person@example.test" },
+	{ userId, agentId: "private-agent-name" },
+	{ userId, email: "person@example.test" },
+])("drops untrusted actor fields without logging their values", async (identity) => {
+	const fetch = vi.fn();
+	vi.stubGlobal("fetch", fetch);
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const { captureServerUsage, shutdownServerUsage } = await import("./server-usage");
+	captureServerUsage({ event: "account_created" }, identity as ServerUsageActor);
+	await shutdownServerUsage();
+	expect(fetch).not.toHaveBeenCalled();
+	expect(warn).toHaveBeenCalledWith("[warn] Invalid server usage analytics event dropped");
 });

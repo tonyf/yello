@@ -226,3 +226,20 @@ capture authentication, version, revision and withdrawal safeguards remain.
 Validation and delivery evidence are recorded in the follow-up PR. PostHog
 credential creation still awaits the owner's approval; no provider settings or
 legal acceptance are authorized by this UI correction.
+
+
+## Stable server product analytics revision — September 20, 2026
+
+The owner selected user IDs for human events and agent profile IDs for agent
+events, independent of browser consent. The Privacy switch now controls browser
+page analytics only. The September 20 policy draft discloses those identities
+and does not describe this collection as anonymous. September 18 documents stay
+immutable. Browser refusals survive the revised consent wording.
+
+The implementation requires full PostHog capture and deletion configuration.
+Account closure queues the human ID and current/retired agent IDs. Accepted
+provider deletion requests are retained for reconciliation, not treated as
+verified erasure. Before activation, resolve legacy raw-user browser deletions
+and any required live-ID resets, check late SDK ingestion, verify ingested
+synthetic events and deletion, and finish the pending provider agreement.
+See `docs/design/aggregate-usage-analytics.md` for the current event contract.

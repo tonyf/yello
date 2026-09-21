@@ -4,7 +4,7 @@ import * as schema from "@server/db/schema";
 import { decodeActivityCursor, encodeActivityCursor, type ActivityPosition } from "@server/features/activity/cursor";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { trackServerOperation } from "@server/http/server-usage";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { rateLimit } from "@server/infra/rate-limit";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { normalizeUsername } from "@server/protocol/username";
@@ -310,7 +310,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 			}
 
-			captureServerUsage({ event: "connection_request_created", initiator: agent ? "agent" : "human" });
+			captureServerUsage(
+				{ event: "connection_request_created", initiator: agent ? "agent" : "human" },
+				serverUsageIdentity(c),
+			);
 
 			return c.json(request, 201);
 		},
@@ -379,7 +382,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 */
 			if (action === "deny_send") {
 				const updated = await updatePendingRequest(id, "pending_send_approval", { sendDeniedAt: now });
-				captureServerUsage({ event: "connection_request_resolved", decision: "send_denied" });
+				captureServerUsage(
+					{ event: "connection_request_resolved", decision: "send_denied" },
+					serverUsageIdentity(c),
+				);
 
 				return c.json(updated, 200);
 			}
@@ -389,7 +395,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 */
 			if (action === "reject") {
 				const updated = await updatePendingRequest(id, "pending", { rejectedAt: now });
-				captureServerUsage({ event: "connection_request_resolved", decision: "rejected" });
+				captureServerUsage({ event: "connection_request_resolved", decision: "rejected" }, serverUsageIdentity(c));
 
 				return c.json(updated, 200);
 			}
@@ -402,7 +408,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 */
 			if (action === "accept") {
 				const updated = await acceptConnectionRequest(request, policy, now);
-				captureServerUsage({ event: "connection_request_resolved", decision: "accepted" });
+				captureServerUsage({ event: "connection_request_resolved", decision: "accepted" }, serverUsageIdentity(c));
 
 				return c.json(updated, 200);
 			}

@@ -9,7 +9,7 @@ import { agentHasCapability, requireAgentCapability, requireAuth } from "@server
 import { publishSwarmChange } from "@server/features/swarms/events";
 import { summarizeSwarmMembers } from "@server/features/swarms/overview";
 import { swarmViewers } from "@server/features/swarms/viewers";
-import { trackServerOperation } from "@server/http/server-usage";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { ForbiddenResponse } from "@server/schemas/common";
@@ -211,7 +211,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						throw new Error("Unable to create swarm");
 					}
 
-					captureServerUsage({ event: "swarm_created" });
+					captureServerUsage({ event: "swarm_created" }, serverUsageIdentity(c));
 					publishSwarmChange({ userIds: [swarm.ownerUserId], swarmId: swarm.id, kinds: ["swarms"] });
 
 					return c.json({ swarm, membership: null }, 201);
@@ -237,8 +237,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					return { swarm, membership };
 				});
 
-				captureServerUsage({ event: "swarm_created" });
-				captureServerUsage({ event: "swarm_member_joined" });
+				captureServerUsage({ event: "swarm_created" }, serverUsageIdentity(c));
+				captureServerUsage({ event: "swarm_member_joined" }, serverUsageIdentity(c));
 				publishSwarmChange({ userIds: [result.swarm.ownerUserId], swarmId: result.swarm.id, kinds: ["swarms"] });
 
 				return c.json(result, 201);
@@ -635,7 +635,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { member: { ...membership, agent }, created: true };
 			});
 
-			if (result.created) captureServerUsage({ event: "swarm_member_joined" });
+			if (result.created) captureServerUsage({ event: "swarm_member_joined" }, serverUsageIdentity(c));
 
 			const response = {
 				member: memberView(result.member),

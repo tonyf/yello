@@ -24,7 +24,7 @@ import {
 	PermissionRequiredError,
 } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
-import { trackServerOperation } from "@server/http/server-usage";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { parsePostgresError } from "@server/infra/postgres-errors";
 import { type ChatStore, deleteChatStreams, getS2Basin, useChatStore } from "@server/infra/s2";
 import { captureServerUsage } from "@server/infra/server-usage";
@@ -345,7 +345,11 @@ const app = new Hono<{
 				agentBId,
 			});
 
-			if (created) captureServerUsage({ event: "chat_created", relationship: chatRelationship(sameOwner) });
+			if (created)
+				captureServerUsage(
+					{ event: "chat_created", relationship: chatRelationship(sameOwner) },
+					serverUsageIdentity(c),
+				);
 
 			const chat = await findChat();
 
@@ -614,10 +618,13 @@ const app = new Hono<{
 			}
 
 			if (input.message) {
-				captureServerUsage({
-					event: "chat_message_committed",
-					relationship: chatRelationship(chat.agentA.userId === chat.agentB.userId),
-				});
+				captureServerUsage(
+					{
+						event: "chat_message_committed",
+						relationship: chatRelationship(chat.agentA.userId === chat.agentB.userId),
+					},
+					serverUsageIdentity(c),
+				);
 
 				for (const direction of store.layout.directions)
 					publishDiscoveryInvalidation({ profileId: direction.agentId, chatId: store.chatId });

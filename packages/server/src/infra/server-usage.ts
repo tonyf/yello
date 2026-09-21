@@ -1,6 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { logger } from "@server/infra/logger";
-import { serverUsageEvent, type ServerUsageEvent } from "@server/protocol/server-usage";
+import { postHogConfiguration } from "@server/infra/posthog";
+import {
+	serverUsageActor,
+	serverUsageEvent,
+	type ServerUsageActor,
+	type ServerUsageEvent,
+} from "@server/protocol/server-usage";
 import { PostHog } from "posthog-node";
 
 let client: PostHog | undefined;
@@ -11,10 +16,10 @@ function getClient() {
 	if (stopped) return;
 
 	if (client) return client;
-	const token = process.env.POSTHOG_API_KEY;
-	const host = process.env.POSTHOG_HOST;
+	const config = postHogConfiguration();
 
-	if (!token || !host) return;
+	if (!config) return;
+	const { token, host } = config;
 	client = new PostHog(token, {
 		host,
 		disableGeoip: true,
@@ -26,12 +31,13 @@ function getClient() {
 	return client;
 }
 
-/** Best-effort, unlinked events. Never pass request context or a resource identity. */
-export function captureServerUsage(input: ServerUsageEvent): void {
+/** Best-effort product events with stable authenticated user or agent identities. */
+export function captureServerUsage(input: ServerUsageEvent, identity: ServerUsageActor): void {
 	try {
 		const parsed = serverUsageEvent.safeParse(input);
+		const actor = serverUsageActor.safeParse(identity);
 
-		if (!parsed.success) {
+		if (!parsed.success || !actor.success) {
 			logger.warn("Invalid server usage analytics event dropped");
 
 			return;
@@ -40,13 +46,27 @@ export function captureServerUsage(input: ServerUsageEvent): void {
 		const sdk = getClient();
 
 		if (!sdk) return;
-		const { event, ...properties } = parsed.data;
+		const { event, ...actionProperties } = parsed.data;
+		const { userId, agentId } = actor.data;
+		const actorType = agentId ? "agent" : "human";
+
+		const properties = {
+			...actionProperties,
+			source: "server_usage",
+			schema_version: 2,
+			$process_person_profile: true,
+			actor_type: actorType,
+			user_id: userId,
+			agent_id: agentId,
+			$set: { owner_user_id: userId, actor_type: actorType },
+		};
+
 		sdk.capture({
-			distinctId: randomUUID(),
+			distinctId: agentId ?? userId,
 			event,
 			timestamp: new Date(),
 			disableGeoip: true,
-			properties: { ...properties, source: "server_usage", schema_version: 1, $process_person_profile: false },
+			properties,
 		});
 	} catch {
 		logger.warn("Server usage analytics capture failed");

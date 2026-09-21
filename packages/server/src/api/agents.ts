@@ -27,7 +27,7 @@ import {
 	requirePublicAgentCapacity,
 	syncPublicAgentUsage,
 } from "@server/features/billing";
-import { trackServerOperation } from "@server/http/server-usage";
+import { serverUsageIdentity, trackServerOperation } from "@server/http/server-usage";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { agentVisibilityCapabilities } from "@server/protocol/capabilities";
@@ -167,7 +167,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 
 				if (!created) throw new Error("Unable to create persistent agent");
-				captureServerUsage({ event: "agent_profile_created", kind: "persistent" });
+				captureServerUsage({ event: "agent_profile_created", kind: "persistent" }, serverUsageIdentity(c));
 
 				if (created.visibility === "public") void syncPublicAgentUsage(created);
 
@@ -313,8 +313,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 
 				if (!created) throw new Error("Unable to create ephemeral agent");
-				captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" });
-				captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" });
+				captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" }, serverUsageIdentity(c));
+				captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" }, serverUsageIdentity(c));
 
 				if (created.visibility === "public") void syncPublicAgentUsage(created);
 

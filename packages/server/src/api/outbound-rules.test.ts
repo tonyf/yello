@@ -439,10 +439,13 @@ describe("directional outbound rules", () => {
 		expect(JSON.stringify(audit)).not.toContain("A discount for");
 		const history = await request("/rejections");
 		expect((await history.json()).data[0]).toMatchObject({ policyRevision: 1, outcome: "rejected" });
-		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
-			event: "outbound_check_completed",
-			outcome: "blocked",
-		});
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+			{
+				event: "outbound_check_completed",
+				outcome: "blocked",
+			},
+			{ userId: owner, agentId: sender },
+		);
 	});
 
 	it("expands approved tokens without releasing or persisting a reveal on rejection", async () => {
@@ -642,10 +645,13 @@ describe("directional outbound rules", () => {
 		expect(providerCalls).toHaveLength(1);
 		expect(history.append).toHaveBeenCalledOnce();
 		expect(historyEvents()).toHaveLength(1);
-		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
-			event: "outbound_check_completed",
-			outcome: "allowed",
-		});
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+			{
+				event: "outbound_check_completed",
+				outcome: "allowed",
+			},
+			{ userId: owner, agentId: sender },
+		);
 	});
 
 	it("retains old events and their rule snapshots after rules are edited", async () => {

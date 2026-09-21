@@ -212,7 +212,7 @@ describe("optional product analytics", () => {
 	it("offers equally styled choices without collecting before consent", async () => {
 		setSession(sessionFor(alice));
 		render(view());
-		const allow = await screen.findByRole("button", { name: "Allow analytics" });
+		const allow = await screen.findByRole("button", { name: "Allow browser analytics" });
 		expect(allow.className).toBe(screen.getByRole("button", { name: "No thanks" }).className);
 		expect(screen.getByText("Product remains available")).toBeVisible();
 		expect(sent).toHaveLength(0);
@@ -221,11 +221,11 @@ describe("optional product analytics", () => {
 	it("saves explicit consent before sending only the current page", async () => {
 		setSession(sessionFor(alice));
 		const rendered = render(view());
-		await screen.findByRole("button", { name: "Allow analytics" });
+		await screen.findByRole("button", { name: "Allow browser analytics" });
 		router.pathname = "/dashboard/agents/private-agent-id?secret=hidden#token";
 		rendered.rerender(view());
 		expect(sent).toHaveLength(0);
-		fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+		fireEvent.click(screen.getByRole("button", { name: "Allow browser analytics" }));
 		await waitFor(() => expect(sent).toHaveLength(1));
 		expect(preferences.get(alice)?.choice).toBe("granted");
 		expect(sent[0]).toEqual({
@@ -233,7 +233,7 @@ describe("optional product analytics", () => {
 			revision: preferences.get(alice)?.revision,
 			data: { event: "page_view", page: "agent" },
 		});
-		expect(screen.queryByRole("button", { name: "Allow analytics" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Allow browser analytics" })).not.toBeInTheDocument();
 		expect(transport.mock.calls.every(([url]) => !String(url).includes("posthog.com"))).toBe(true);
 	});
 
@@ -244,7 +244,7 @@ describe("optional product analytics", () => {
 		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
 		router.pathname = "/dashboard/activity";
 		rendered.rerender(view());
-		expect(screen.queryByRole("button", { name: "Allow analytics" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Allow browser analytics" })).not.toBeInTheDocument();
 		expect(sent).toHaveLength(0);
 	});
 
@@ -253,7 +253,7 @@ describe("optional product analytics", () => {
 		setSession(sessionFor(alice));
 		const rendered = render(view(true));
 		await waitFor(() => expect(sent).toHaveLength(1));
-		fireEvent.click(screen.getByRole("switch", { name: "Product analytics" }));
+		fireEvent.click(screen.getByRole("switch", { name: "Browser analytics" }));
 		await waitFor(() => expect(preferences.get(alice)?.choice).toBe("denied"));
 		router.pathname = "/dashboard/activity";
 		rendered.rerender(view(true));
@@ -271,7 +271,7 @@ describe("optional product analytics", () => {
 		failLoad = false;
 		preferences.set(alice, { ...grant(), available: false });
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-		await screen.findByText("Your choice is saved. Account-linked collection is currently paused.");
+		await screen.findByText("Your choice is saved. Browser analytics collection is currently paused.");
 		expect(sent).toHaveLength(0);
 	});
 
@@ -299,7 +299,7 @@ describe("optional product analytics", () => {
 		render(view());
 		await waitFor(() => expect(sent).toHaveLength(1));
 		await act(async () => setSession(sessionFor(bob)));
-		await screen.findByRole("button", { name: "Allow analytics" });
+		await screen.findByRole("button", { name: "Allow browser analytics" });
 		expect(sent).toHaveLength(1);
 	});
 
@@ -351,13 +351,13 @@ describe("optional product analytics", () => {
 it("does not submit an account's consent after the session changes during cancellation", async () => {
 	setSession(sessionFor(alice));
 	render(view());
-	await screen.findByRole("button", { name: "Allow analytics" });
+	await screen.findByRole("button", { name: "Allow browser analytics" });
 
 	const cancellation = vi.spyOn(queryClient, "cancelQueries").mockImplementationOnce(async () => {
 		setSession(sessionFor(bob));
 	});
 
-	fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+	fireEvent.click(screen.getByRole("button", { name: "Allow browser analytics" }));
 	await waitFor(() => expect(cancellation).toHaveBeenCalled());
 	await act(async () => {});
 	expect(preferences.get(alice)).toBeUndefined();
@@ -412,7 +412,7 @@ it("honors another tab's pending withdrawal while the server still holds the old
 it("preserves a newer refusal when an older opt-in response arrives", async () => {
 	setSession(sessionFor(alice));
 	render(view());
-	await screen.findByRole("button", { name: "Allow analytics" });
+	await screen.findByRole("button", { name: "Allow browser analytics" });
 	const originalTransport = transport.getMockImplementation()!;
 	let finishGrant: (() => void) | undefined;
 	transport.mockImplementation(async (input, options) => {
@@ -426,7 +426,7 @@ it("preserves a newer refusal when an older opt-in response arrives", async () =
 
 		return response;
 	});
-	fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+	fireEvent.click(screen.getByRole("button", { name: "Allow browser analytics" }));
 	await waitFor(() => expect(finishGrant).toBeDefined());
 	// A second tab sees the committed grant, but its newer withdrawal cannot save.
 	const marker = `yello:analytics-withdrawal:${alice}:newer-refusal`;
@@ -502,9 +502,9 @@ it("lets the account choose analytics while collection is unavailable", async ()
 		return response;
 	});
 	render(view(true));
-	await waitFor(() => expect(screen.getByRole("switch", { name: "Product analytics" })).toBeEnabled());
+	await waitFor(() => expect(screen.getByRole("switch", { name: "Browser analytics" })).toBeEnabled());
 	fireEvent.click(screen.getByRole("switch"));
-	await screen.findByText("Your choice is saved. Account-linked collection is currently paused.");
+	await screen.findByText("Your choice is saved. Browser analytics collection is currently paused.");
 	expect(screen.getByRole("switch")).toBeChecked();
 	expect(preferences.get(alice)?.choice).toBe("granted");
 	expect(sent).toHaveLength(0);

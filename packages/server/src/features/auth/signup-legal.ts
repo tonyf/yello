@@ -38,7 +38,7 @@ export async function validateSignupLegalAcceptance(_user: { id: string }, conte
 }
 
 export async function recordAccountCreation(user: { id: string }, context: SignupContext) {
-	captureServerUsage({ event: "account_created" });
+	captureServerUsage({ event: "account_created" }, { userId: user.id });
 
 	if (!acceptedSignup(context)) return;
 

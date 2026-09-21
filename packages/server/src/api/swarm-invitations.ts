@@ -8,6 +8,7 @@ import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from 
 import { boardAccess, boardError } from "@server/features/swarms/board";
 import { publishSwarmChange } from "@server/features/swarms/events";
 import { swarmViewers } from "@server/features/swarms/viewers";
+import { serverUsageIdentity } from "@server/http/server-usage";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
@@ -234,7 +235,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { invitation };
 			});
 
-			if (joined) captureServerUsage({ event: "swarm_member_joined" });
+			if (joined) captureServerUsage({ event: "swarm_member_joined" }, serverUsageIdentity(c));
 			publishSwarmChange({ userIds: invitationViewers, kinds: ["invitations"] });
 
 			if (viewers.length && result.invitation)

@@ -464,7 +464,7 @@ describe("cross-owner swarm invitations", () => {
 		expect(list.data).toMatchObject([{ swarm: { id: group } }]);
 		expect(
 			vi.mocked(captureServerUsage).mock.calls.filter(([event]) => event.event === "swarm_member_joined"),
-		).toEqual([[{ event: "swarm_member_joined" }]]);
+		).toEqual([[{ event: "swarm_member_joined" }, { userId: bob, agentId: undefined }]]);
 	});
 	it("lets a participant's human owner withdraw their agent without managing the group", async () => {
 		await enrollBob();
@@ -624,7 +624,10 @@ describe("committed swarm invalidations", () => {
 			spy.mockRestore();
 		}
 
-		expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "swarm_post_created" }));
+		expect(captureServerUsage).not.toHaveBeenCalledWith(
+			expect.objectContaining({ event: "swarm_post_created" }),
+			expect.anything(),
+		);
 	});
 
 	it("removal refreshes both viewers, then later board writes exclude the former member", async () => {
@@ -885,5 +888,5 @@ it("does not count accepting an invitation when its agent is already active", as
 			})
 		).status,
 	).toBe(200);
-	expect(captureServerUsage).not.toHaveBeenCalledWith({ event: "swarm_member_joined" });
+	expect(captureServerUsage).not.toHaveBeenCalledWith({ event: "swarm_member_joined" }, expect.anything());
 });

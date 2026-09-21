@@ -143,7 +143,8 @@ later, and never edit a version after anyone has accepted it. Apply migrations
 and deploy web/server together before activation. The two DOCX files are review
 copies of the original Markdown in `packages/server/legal/2026-09-18`. The
 current draft is `packages/server/legal/2026-09-20`, which adds the server usage
-and account-linked analytics disclosures. The earlier version is unchanged.
+and optional browser analytics disclosures, including stable user and agent IDs
+for server events independent of the browser preference. The earlier version is unchanged.
 When activating this version, set `YELLO_LEGAL_VERSION=2026-09-20` in the same
 deployment; any prior acceptances remain evidence for their original version.
 

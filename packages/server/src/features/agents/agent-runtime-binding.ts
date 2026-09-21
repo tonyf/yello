@@ -279,8 +279,8 @@ export async function activateEphemeralAgentRuntime(
 		return lifecycleFailure("runtime_not_active", "Approved runtime is not active for this user", 409);
 
 	if (result.created && result.profile) {
-		captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" });
-		captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" });
+		captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" }, { userId: input.userId });
+		captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" }, { userId: input.userId });
 
 		if (result.profile.visibility === "public") void syncPublicAgentUsage(result.profile);
 
@@ -371,7 +371,7 @@ export async function bindPersistentAgentRuntime(
 			.returning();
 
 		if (!updated) return lifecycleFailure("binding_conflict", "Agent binding changed; try again", 409);
-		captureServerUsage({ event: "agent_runtime_bound", kind: "persistent" });
+		captureServerUsage({ event: "agent_runtime_bound", kind: "persistent" }, { userId: input.userId });
 
 		if (target.agentAuthId) await revokePreviousRuntime(input, target.agentAuthId);
 

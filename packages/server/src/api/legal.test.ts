@@ -154,7 +154,7 @@ it("records signup assent through Better Auth before email verification without 
 	});
 	expect(record.acceptedAt).toBeInstanceOf(Date);
 	expect(await hasAcceptedTerms(legalScope(user.id))).toBe(true);
-	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" });
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" }, { userId: user!.id });
 });
 
 it("rejects stale signup terms before creating an account", async () => {
@@ -186,7 +186,7 @@ it("keeps the acceptance gate closed if saving signup evidence fails", async () 
 		).toBeGreaterThanOrEqual(400);
 		const user = await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } });
 		expect(user).toBeDefined();
-		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" });
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" }, { userId: user!.id });
 		expect(await hasAcceptedTerms(legalScope(user!.id))).toBe(false);
 	} finally {
 		await client.exec("DROP TRIGGER reject_legal_record ON legal_acceptance; DROP FUNCTION fail_legal_record();");

@@ -1,5 +1,5 @@
 import { db } from "@server/db";
-import { analyticsConsentRecord, analyticsDeletion, analyticsPreference, user } from "@server/db/schema";
+import { analyticsConsentRecord, analyticsPreference, user } from "@server/db/schema";
 import { captureProductEvent, postHogConfiguration } from "@server/infra/posthog";
 import {
 	ANALYTICS_CONSENT_TEXT,
@@ -75,10 +75,6 @@ export async function setAnalyticsPreference(
 			wording: ANALYTICS_CONSENT_TEXT,
 			createdAt: updatedAt,
 		});
-
-		// The previous integration used the account ID. A refusal also erases it.
-		if (input.choice === "denied")
-			await tx.insert(analyticsDeletion).values({ distinctId: userId }).onConflictDoNothing();
 	});
 
 	return getAnalyticsPreference(userId);

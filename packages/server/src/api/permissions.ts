@@ -12,6 +12,7 @@ import {
 	decidePermissionRequest,
 	permissionRequestSelection,
 } from "@server/features/data-sharing/requests";
+import { serverUsageIdentity } from "@server/http/server-usage";
 import { decryptSecret } from "@server/infra/secret-encryption";
 import { captureServerUsage } from "@server/infra/server-usage";
 import { ChatIdParam } from "@server/schemas/chats";
@@ -789,7 +790,7 @@ const app = new Hono<{
 				);
 			}
 
-			captureServerUsage({ event: "sharing_request_resolved", decision: status });
+			captureServerUsage({ event: "sharing_request_resolved", decision: status }, serverUsageIdentity(c));
 
 			const [updated] = await db
 				.select(permissionRequestSelection)

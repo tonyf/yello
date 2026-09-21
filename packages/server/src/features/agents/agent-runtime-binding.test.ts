@@ -447,7 +447,10 @@ describe("agent runtime lifecycle", () => {
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });
 		expect(mocks.revokeAgent).toHaveBeenCalledWith(expect.objectContaining({ body: { agent_id: oldAgentAuthId } }));
 		expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(mocks.revokeAgent.mock.invocationCallOrder[0] ?? 0);
-		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "agent_runtime_bound", kind: "persistent" });
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+			{ event: "agent_runtime_bound", kind: "persistent" },
+			{ userId },
+		);
 	});
 
 	it("keeps a committed binding when cleanup revocation fails", async () => {
@@ -457,7 +460,10 @@ describe("agent runtime lifecycle", () => {
 		mockUpdate([updated]);
 
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });
-		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "agent_runtime_bound", kind: "persistent" });
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+			{ event: "agent_runtime_bound", kind: "persistent" },
+			{ userId },
+		);
 	});
 
 	it("uses compare-and-swap to reject a concurrent binding change", async () => {

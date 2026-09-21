@@ -269,7 +269,10 @@ it("receipt-only operations do not invoke rule validation", async () => {
 	expect(response.status).toBe(201);
 	expect(mocks.prepare).not.toHaveBeenCalled();
 	expect(mocks.append).toHaveBeenCalledTimes(1);
-	expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "chat_message_committed" }));
+	expect(captureServerUsage).not.toHaveBeenCalledWith(
+		expect.objectContaining({ event: "chat_message_committed" }),
+		expect.anything(),
+	);
 });
 
 it("appends message and explicit receipt in one S2 batch without a PostgreSQL journal", async () => {
@@ -307,11 +310,14 @@ it("never retries an uncertain S2 append", async () => {
 	expect(response.status).toBe(503);
 	expect(await response.json()).toEqual({ error: "append_requires_inspection" });
 	expect(mocks.append).toHaveBeenCalledTimes(1);
-	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
-		event: "server_operation_completed",
-		operation: "message_append",
-		outcome: "unconfirmed",
-	});
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+		{
+			event: "server_operation_completed",
+			operation: "message_append",
+			outcome: "unconfirmed",
+		},
+		{ userId, agentId },
+	);
 });
 
 it.each([
@@ -323,17 +329,23 @@ it.each([
 	expect(response.status).toBe(503);
 	expect(await response.json()).toEqual({ error: "append_uncertain" });
 	expect(mocks.append).toHaveBeenCalledTimes(1);
-	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
-		event: "server_operation_completed",
-		operation: "message_append",
-		outcome: "unconfirmed",
-	});
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+		{
+			event: "server_operation_completed",
+			operation: "message_append",
+			outcome: "unconfirmed",
+		},
+		{ userId, agentId },
+	);
 });
 
 it("rejects stale positions without appending", async () => {
 	expect((await send({ ...body(), expectedPosition: "1" })).status).toBe(409);
 	expect(mocks.append).not.toHaveBeenCalled();
-	expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "chat_message_committed" }));
+	expect(captureServerUsage).not.toHaveBeenCalledWith(
+		expect.objectContaining({ event: "chat_message_committed" }),
+		expect.anything(),
+	);
 });
 
 it("rejects numeric cursors and foreign sender filters", async () => {
@@ -525,7 +537,10 @@ it("returns an existing chat while stream provisioning is unavailable", async ()
 	expect(await response.json()).toMatchObject({ id: chatId });
 	expect(mocks.create).not.toHaveBeenCalled();
 	expect(mocks.remove).not.toHaveBeenCalled();
-	expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "chat_created" }));
+	expect(captureServerUsage).not.toHaveBeenCalledWith(
+		expect.objectContaining({ event: "chat_created" }),
+		expect.anything(),
+	);
 });
 
 it("includes a receipt that arrives while the transcript snapshot is being captured", async () => {
@@ -837,7 +852,10 @@ it("requires a client report before appending a message", async () => {
 it("counts a durable message even if post-append reveal bookkeeping fails", async () => {
 	mocks.markDelivered.mockRejectedValueOnce(new Error("bookkeeping unavailable"));
 	expect((await send(body())).status).toBe(500);
-	expect(captureServerUsage).toHaveBeenCalledWith({ event: "chat_message_committed", relationship: "same_owner" });
+	expect(captureServerUsage).toHaveBeenCalledWith(
+		{ event: "chat_message_committed", relationship: "same_owner" },
+		{ userId, agentId },
+	);
 });
 
 it.each(["invalid", "missing", "reset"])("counts append rejections at the early %s chat boundary", async (failure) => {
@@ -853,11 +871,14 @@ it.each(["invalid", "missing", "reset"])("counts append rejections at the early 
 	});
 
 	expect(response.status).toBe(failure === "invalid" ? 400 : failure === "missing" ? 404 : 409);
-	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
-		event: "server_operation_completed",
-		operation: "message_append",
-		outcome: "rejected",
-	});
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+		{
+			event: "server_operation_completed",
+			operation: "message_append",
+			outcome: "rejected",
+		},
+		{ userId, agentId },
+	);
 });
 
 it.each(["invalid", "missing", "reset"])(
@@ -877,10 +898,13 @@ it.each(["invalid", "missing", "reset"])(
 		});
 
 		expect(response.status).toBe(failure === "invalid" ? 400 : failure === "missing" ? 404 : 409);
-		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
-			event: "server_operation_completed",
-			operation: "sharing_decide",
-			outcome: "rejected",
-		});
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith(
+			{
+				event: "server_operation_completed",
+				operation: "sharing_decide",
+				outcome: "rejected",
+			},
+			{ userId, agentId },
+		);
 	},
 );

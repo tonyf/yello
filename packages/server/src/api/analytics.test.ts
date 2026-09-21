@@ -166,7 +166,7 @@ it.each([
 	expect(transport).not.toHaveBeenCalled();
 });
 
-it("withdraws for all devices, keeps an audit record, and durably queues old and legacy IDs", async () => {
+it("withdraws for all devices, keeps an audit record, and queues only the retired browser grant", async () => {
 	const granted = await (await choose("granted")).json();
 	const [before] = await db.select().from(s.analyticsPreference);
 	const denied = await (await choose("denied", granted.revision)).json();
@@ -174,7 +174,7 @@ it("withdraws for all devices, keeps an audit record, and durably queues old and
 	expect(await (await capture(granted.revision)).json()).toEqual({ captured: false });
 	expect(transport).not.toHaveBeenCalled();
 	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId).sort()).toEqual(
-		[owner, before.distinctId].sort(),
+		[before.distinctId].sort(),
 	);
 	expect(await db.select().from(s.analyticsConsentRecord)).toHaveLength(2);
 });
@@ -235,7 +235,8 @@ it("survives account deletion and retries provider failures without discarding t
 		),
 	);
 	expect(await processAnalyticsDeletions()).toBe(2);
-	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(0);
+	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.status)).toEqual(["accepted", "accepted"]);
+	expect(await processAnalyticsDeletions()).toBe(0);
 	const bodies = transport.mock.calls.slice(-2).map(([, options]) => JSON.parse(String(options?.body)));
 	expect(bodies).toContainEqual({
 		distinct_ids: [preference.distinctId],
@@ -245,7 +246,7 @@ it("survives account deletion and retries provider failures without discarding t
 });
 
 it("does not treat an incomplete provider response as successful deletion", async () => {
-	await choose("denied");
+	await db.insert(s.analyticsDeletion).values({ distinctId: owner });
 	transport.mockImplementation(async () =>
 		Response.json(
 			{
@@ -304,7 +305,7 @@ it("rejects an expected account mismatch even when both revisions are null", asy
 });
 
 it("retains unmatched deletions for explicit review after bounded retries", async () => {
-	await choose("denied");
+	await db.insert(s.analyticsDeletion).values({ distinctId: owner });
 	transport.mockImplementation(async () =>
 		Response.json(
 			{
@@ -349,4 +350,52 @@ it("preserves an earlier refusal when the consent copy changes", async () => {
 	const response = await app().request(`/analytics/preference?userId=${owner}`);
 	expect(await response.json()).toMatchObject({ choice: "denied", version: ANALYTICS_CONSENT_VERSION });
 	expect(transport).not.toHaveBeenCalled();
+});
+
+it("preserves a preexisting legacy deletion when browser preferences change", async () => {
+	await db.insert(s.analyticsDeletion).values({ distinctId: owner, attempts: 2 });
+	const granted = await (await choose("granted")).json();
+	await choose("denied", granted.revision);
+	expect(await db.select().from(s.analyticsDeletion).where(eq(s.analyticsDeletion.distinctId, owner))).toEqual([
+		expect.objectContaining({ distinctId: owner, attempts: 2, status: "pending" }),
+	]);
+});
+
+it("retains retired agent identities until account closure and queues all actors transactionally", async () => {
+	const retired = crypto.randomUUID();
+	const current = crypto.randomUUID();
+	await db.insert(s.agentProfile).values(
+		[retired, current].map((id) => ({
+			id,
+			userId: owner,
+			name: "Agent",
+			username: id,
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		})),
+	);
+	await db.delete(s.agentProfile).where(eq(s.agentProfile.id, retired));
+	expect(await db.select().from(s.analyticsAgentIdentity)).toHaveLength(2);
+	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(0);
+	await expect(
+		db.transaction(async (tx) => {
+			await tx.delete(s.user).where(eq(s.user.id, owner));
+			throw new Error("rollback");
+		}),
+	).rejects.toThrow("rollback");
+	expect(await db.select().from(s.analyticsAgentIdentity)).toHaveLength(2);
+	expect(await db.select().from(s.analyticsDeletion)).toHaveLength(0);
+	await db.delete(s.user).where(eq(s.user.id, owner));
+	expect(await db.select().from(s.analyticsAgentIdentity)).toHaveLength(0);
+	expect((await db.select().from(s.analyticsDeletion)).map((job) => job.distinctId).sort()).toEqual(
+		[owner, retired, current].sort(),
+	);
+});
+
+it("requeues account erasure even if a legacy browser deletion was previously accepted", async () => {
+	await db.insert(s.analyticsDeletion).values({ distinctId: owner, status: "accepted", attempts: 2 });
+	await db.delete(s.user).where(eq(s.user.id, owner));
+	expect(await db.select().from(s.analyticsDeletion)).toEqual([
+		expect.objectContaining({ distinctId: owner, status: "pending", attempts: 0 }),
+	]);
 });

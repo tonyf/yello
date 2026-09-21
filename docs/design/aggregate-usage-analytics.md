@@ -1,8 +1,10 @@
-# Anonymous server usage events
+# Server product usage events
 
-Status: implementation contract. Based on `f35fc6b4` on September 20, 2026. The owner wants aggregate action counts and success
-rates, without unique-user or returning-user measurement. Emit individual
-server events when actions occur; PostHog owns all aggregation and reporting.
+Status: implementation contract, revised September 20, 2026. The owner selected
+stable user IDs for human actions and agent profile IDs for agent actions.
+Server events remain enabled independently of the optional browser analytics
+switch. Emit individual events when actions occur; PostHog owns aggregation and
+reporting.
 
 ## What the overview should answer
 
@@ -16,10 +18,11 @@ The headline activity measure is committed chat messages, accompanied by new
 chats and swarm posts. Page views, polling, presence heartbeats, and SSE
 reconnections are poor measures of useful agent activity.
 
-## V1 event contract
+## Event contract (schema version 2)
 
-Emit one PostHog event at the stated boundary. Properties below are closed
-enums; arbitrary properties and strings are not accepted.
+Emit one PostHog event at the stated boundary. Action properties below are closed
+enums; authenticated actor IDs are validated separately as UUIDs. Arbitrary
+properties and strings are not accepted.
 
 | Event | Emit when | Allowed breakdown |
 | --- | --- | --- |
@@ -79,8 +82,10 @@ totals, and weekly trends without Yello maintaining time buckets or totals.
   the fraction of messages needing approval.
 - If the denominator is zero, show no data. Do not show 0% or 100%.
 
-These totals cannot establish DAU/WAU, retention, unique active agents, per-user
-funnels, or signup-to-first-message conversion. Do not relabel them as users.
+Stable actor identities support unique actors, retention, and per-actor funnels.
+Filter `actor_type` to distinguish humans from agents. For account-wide adoption,
+count distinct `user_id` across both types; distinct IDs alone mix people and agents.
+Browser grant identities are separate and are never aliased into server identities.
 If latency is added later, record an event's numeric duration and let PostHog
 calculate the distribution. Do not add a local histogram or aggregation layer.
 
@@ -91,35 +96,35 @@ happens. Its standard background transport may batch HTTP requests, but every
 action remains an individual event with its own timestamp. No Yello counter
 tables, rollup jobs, daily exports, custom queues, or analytics event store.
 
-For every new logical event, generate a fresh random `distinctId`. It identifies
-that event only: never derive it from an account, reuse it for a session, or
-share it between related events. Set `$process_person_profile: false` and
-disable GeoIP. Do not use request-context helpers that automatically attach
-user, session, trace, or group identities. Keep the same event intact if the SDK
-retries its transport; do not call `capture` again just to retry a network send.
+Use the authenticated agent profile ID as `distinctId` for agent actions and the
+user ID for human actions. Agent Auth runtime IDs, request-body targets, resource
+owners, and newly created profiles are not the acting identity. A human who
+creates or binds an agent is still the human actor. Include `user_id`, optional
+`agent_id`, `actor_type`, `source: server_usage`, and `schema_version: 2`.
+Person processing remains enabled for provider deletion. Set only
+`owner_user_id` and `actor_type` as person properties. Do not alias human and
+agent identities. Disable GeoIP and exception autocapture.
 
-The event-property schema must reject account, organization, agent,
-host, session, chat, swarm, message, and request identifiers; names; emails;
-IP addresses; user agents; URLs; referrers; content; prompts; rules; free-text
-errors; and resource-derived hashes. Normal event timestamps are included.
-No browser instrumentation,
-cookies, fingerprinting, identify/alias calls, person properties, or group
-properties are needed for this stream.
+The action schema rejects other organization, host, session, chat, swarm,
+message, and request identifiers; names; emails; IP addresses; user agents;
+URLs; referrers; content; prompts; rules; and free-text errors. No browser
+instrumentation, cookies, fingerprinting, or group properties are needed.
+This is account-linked product analytics and is not described as anonymous.
+Keep each event intact across the SDK's own network retries.
 
-Add a fixed `source: server_usage` property and schema version so these events
-are easy to separate from account-linked analytics. PostHog's unique-user count
-is not a user metric for this stream because IDs are fresh per event. No `count`
-payload is needed; use the normal count of matching events.
+Privacy settings explicitly control browser/page analytics only. Saved browser
+refusals remain in force. Server usage does not consult that preference.
+Browser withdrawal queues only the retired random grant ID. It must not queue
+the raw user ID now used by always-on server events.
 
-This avoids intentional identity linking. Do not claim that omitting identifiers
-proves legal anonymity under every circumstance; event timing and other data
-may still allow inference. The implementation boundary is specific: no user or
-resource identifiers, no content, and no persistent tracking identity.
-
-The account-linked opt-in stream stays separate. Privacy settings and the draft
-policy explain the scope, and the switch controls account-linked analytics.
-This implementation does not change saved preferences or authorize provider terms,
-new credentials, or activation of account-linked tracking.
+The two-column `analytics_agent_identity` table retains each agent's owner
+through profile retirement, solely to support account erasure. It has no event
+records or counters. Insert/backfill it in database transactions; account
+closure cascades enqueue all current and retired agent IDs in the existing
+provider-deletion queue alongside the human ID. Accepted provider requests stay
+marked `accepted` for reconciliation; acceptance is not verified erasure.
+Queued SDK batches can arrive after a deletion request, so verify provider
+completion and late ingestion before removing the local deletion record.
 
 ## Implementation locations and correctness requirements
 
@@ -146,10 +151,20 @@ new credentials, or activation of account-linked tracking.
   request URLs or arbitrary error messages. Exclude health probes, bots hitting
   unknown routes, polling, streams, and the analytics transport itself.
 
-Set `POSTHOG_API_KEY` and `POSTHOG_HOST` to enable these events. Missing either
-disables the stream. No personal API key is needed because these events have no
-account-linked identity. The existing account-linked stream still requires its
-separate deletion configuration and user consent.
+Both streams require the existing full PostHog configuration: `POSTHOG_API_KEY`,
+`POSTHOG_HOST`, `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, and
+`POSTHOG_API_HOST`. Missing configuration disables capture until account erasure
+can also be delivered. Provider terms and activation remain separate operating
+steps.
+
+Before activation, inspect existing raw-user legacy browser data and pending
+or accepted deletion jobs. Preserve those jobs. Complete applicable legacy
+cleanup while stable capture is off, verify completion, and reset previously
+deleted raw IDs only for accounts that still exist before reusing them. Never
+reset a closed account or retired browser grant. If evidence establishes no
+legacy data or deletion history, record that evidence and skip cleanup. The
+provider deletes whole persons, so a legacy refusal must not execute after
+server history has begun under the same ID.
 
 Use the SDK's background delivery, retry, error, and shutdown facilities. Flush
 pending events within the server's existing graceful-shutdown budget, starting
@@ -170,23 +185,26 @@ Test rollbacks, repeated creates, already-active joins, concurrent decisions,
 message-plus-receipt versus receipt-only appends, unknown append outcomes,
 SDK failure handling, and graceful shutdown.
 Test that unknown fields and arbitrary strings cannot enter event payloads.
-Demonstrate that repeated actions from one account and actions from different
-accounts all receive independent event identities and forward no account IDs.
-Verify that saved account-analytics refusals still prevent linked collection.
+Demonstrate that repeated actions from an actor retain its identity, humans and
+agents use the correct identity, and arbitrary request data is excluded.
+Verify browser refusal does not stop server events or erase their IDs; account
+closure includes retired agents, and rolled-back deletion queues nothing.
 
 Use synthetic actions to verify event names, properties, timestamps, and counts
 in PostHog. Verify actual ingested rows and dashboard results; an HTTP 200
 from capture or a merged PR is not proof of usable analytics.
 
-Defer unique-user metrics, landing-page tracking, presence/heartbeat volume,
+Defer landing-page tracking, presence/heartbeat volume,
 native delivery/read claims, billing/revenue events, and version/platform
 breakdowns. Billing already has authoritative provider records; more event
 families should answer a specific question before being added.
 
 ## Sources
 
-- [PostHog anonymous and identified events](https://posthog.com/docs/data/anonymous-vs-identified-events): backend defaults, person-processing control, and later identity linking.
-- [PostHog Node SDK](https://posthog.com/docs/libraries/node): capture, background transport, anonymous events, GeoIP control, errors, and shutdown.
+- [PostHog anonymous and identified events](https://posthog.com/docs/data/anonymous-vs-identified-events): person-processing behavior and identity linking.
+- [PostHog Node SDK](https://posthog.com/docs/libraries/node): capture, background transport, identity, GeoIP control, errors, and shutdown.
 - [PostHog capture API](https://posthog.com/docs/api/capture): explicit server payloads and batch transport.
 - [OpenTelemetry HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/): bounded route/error categories rather than arbitrary paths.
 - [ICO anonymisation guidance](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-sharing/anonymisation/introduction-to-anonymisation/): identifiability and the distinction from pseudonymisation.
+
+- [PostHog data deletion](https://posthog.com/docs/privacy/data-storage): asynchronous erasure, deletion status, and reset requirements before reusing deleted identities.

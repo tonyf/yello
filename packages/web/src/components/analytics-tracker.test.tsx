@@ -561,6 +561,33 @@ it("refreshes changes made elsewhere when Privacy settings opens", async () => {
 	expect(queryClient.getQueryData<AnalyticsPreference>(analyticsPreferenceKey(alice))?.choice).toBe("denied");
 });
 
+it("keeps the switch disabled until the entry refresh supplies the current revision", async () => {
+	setSession(sessionFor(alice));
+	const rendered = render(view(false));
+	await waitFor(() => expect(preferenceReads()).toHaveLength(1));
+	const originalTransport = transport.getMockImplementation()!;
+	let finishRefresh: (() => void) | undefined;
+	transport.mockImplementation(async (input, options) => {
+		if (String(input).includes("/analytics/preference") && options?.method !== "PUT")
+			await new Promise<void>((resolve) => {
+				finishRefresh = resolve;
+			});
+
+		return originalTransport(input, options);
+	});
+	preferences.set(alice, { ...unknown(), version: "new-version" });
+	rendered.rerender(view());
+	await waitFor(() => expect(finishRefresh).toBeDefined());
+	expect(screen.getByRole("switch")).toBeDisabled();
+	fireEvent.click(screen.getByRole("switch"));
+	expect(transport.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(0);
+	await act(async () => finishRefresh!());
+	fireEvent.click(await enabledAnalyticsSwitch());
+	await waitFor(() => expect(preferences.get(alice)?.choice).toBe("granted"));
+	const request = transport.mock.calls.find(([, options]) => options?.method === "PUT");
+	expect(JSON.parse(String(request?.[1]?.body)).version).toBe("new-version");
+});
+
 it("updates the shared cache from a save without refetching in the same tab", async () => {
 	setSession(sessionFor(alice));
 	render(view());
@@ -595,6 +622,34 @@ it("finishes a save after settings unmounts and blocks capture while the save is
 	await waitFor(() => expect(sent).toHaveLength(1));
 	expect(sent[0]).toMatchObject({ data: { page: "activity" } });
 	expect(preferenceReads()).toHaveLength(1);
+});
+
+it("keeps the switch busy when settings remounts during an account save", async () => {
+	setSession(sessionFor(alice));
+	const rendered = render(view());
+	await enabledAnalyticsSwitch();
+	const originalTransport = transport.getMockImplementation()!;
+	let finishSave: (() => void) | undefined;
+	transport.mockImplementation(async (input, options) => {
+		if (options?.method === "PUT")
+			await new Promise<void>((resolve) => {
+				finishSave = resolve;
+			});
+
+		return originalTransport(input, options);
+	});
+	fireEvent.click(screen.getByRole("switch"));
+	await waitFor(() => expect(finishSave).toBeDefined());
+	rendered.rerender(view(false));
+	rendered.rerender(view());
+	expect(screen.getByLabelText("Saving analytics preference")).toBeInTheDocument();
+	expect(screen.getByRole("switch")).toBeDisabled();
+	fireEvent.click(screen.getByRole("switch"));
+	expect(transport.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
+	await act(async () => finishSave!());
+	await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+	await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+	expect(notifications.error).not.toHaveBeenCalled();
 });
 
 it("keeps a pending or failed withdrawal off after leaving settings without a global toast", async () => {

@@ -1,3 +1,4 @@
+import { useIsMutating } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -5,7 +6,7 @@ import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } 
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { analyticsUserId } from "@/lib/analytics";
-import { useAnalyticsPreference, useUpdateAnalyticsPreference } from "@/lib/analytics-queries";
+import { analyticsMutationKey, useAnalyticsPreference, useUpdateAnalyticsPreference } from "@/lib/analytics-queries";
 
 function PrivacyLink() {
 	return (
@@ -19,8 +20,8 @@ export function PrivacySettings() {
 	const query = useAnalyticsPreference("always");
 	const mutation = useUpdateAnalyticsPreference(query.userId);
 	const preference = query.data;
-	const saving = mutation.isPending;
-	const loading = !query.userId || query.isPending;
+	const saving = useIsMutating({ mutationKey: analyticsMutationKey(query.userId) }) > 0;
+	const loading = !query.userId || query.isPending || query.isFetching;
 
 	useEffect(() => {
 		if (query.userId && query.error) toast.error("Couldn’t load your analytics preference.");

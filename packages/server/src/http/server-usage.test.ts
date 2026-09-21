@@ -25,11 +25,11 @@ it.each([
 	});
 });
 
-it("uses Hono's handled error to distinguish unknown append outcomes", async () => {
+it.each(["append_requires_inspection", "append_uncertain"])("counts %s as an unconfirmed append", async (code) => {
 	const app = new Hono()
 		.onError((error, c) => c.json({ error: error.message }, 503))
 		.post("/", trackServerOperation("message_append"), () => {
-			throw new DirectionalError("append_requires_inspection", 503);
+			throw new DirectionalError(code, 503);
 		});
 
 	await app.request("/", { method: "POST" });

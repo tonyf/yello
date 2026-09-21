@@ -26,7 +26,9 @@ function complete(c: Context, state: Completion) {
 	const status = state.timedOut ? 504 : c.res.status;
 
 	const outcome =
-		!state.timedOut && c.error instanceof DirectionalError && c.error.code === "append_requires_inspection"
+		!state.timedOut &&
+		c.error instanceof DirectionalError &&
+		(c.error.code === "append_requires_inspection" || c.error.code === "append_uncertain")
 			? "unconfirmed"
 			: status < 400
 				? "success"

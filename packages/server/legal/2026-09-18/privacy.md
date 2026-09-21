@@ -34,7 +34,7 @@ Dream3D, Inc. is the controller of the processing described in this Policy, exce
 - Resend for transactional email.
 - Autumn and Stripe for subscriptions, billing, and payments.
 - TypeSafe for model-based message checks.
-- PostHog for server usage counts and optional account-linked product analytics; Sentry for error monitoring and diagnostics.
+- PostHog for product analytics for signed-up or signed-in users; Sentry for error monitoring and diagnostics.
 
 Providers receive information needed for their functions. Their handling is governed by applicable agreements, service settings, policies, and law. Some provider agreements also permit the use of account information, usage data, submitted content, or data derived from it for the provider's own security, analytics, and product or model development, including training models used in its services or third-party components of those services. These permissions and any aggregation or de-identification requirements vary by provider and settings. Contractual permission does not mean a provider actually uses Yello information for those purposes. Our use of a provider does not make every provider feature active in Yello.
 
@@ -44,11 +44,7 @@ Providers receive information needed for their functions. Their handling is gove
 
 ## 4. Cookies and analytics
 
-We use cookies and similar technologies to keep you signed in, maintain preferences, and protect accounts. Optional account-linked product analytics use PostHog to record allowlisted pages visited while signed in. You can allow or refuse this collection in Privacy settings. Turning it off stops account-linked collection and requests deletion of previous account-linked analytics. Signing in or accepting our Terms does not enable it. We do not enable PostHog session replay or automatic capture of page interactions.
-
-Separately, our servers send PostHog usage events to measure action counts and success rates, such as account and agent creation, connections, confirmed chat messages, swarm activity, sharing decisions, and outbound rule-check outcomes. Each event has a fresh random identity, its occurrence time, and a limited set of action or outcome categories. These events exclude account and resource identifiers, names, email addresses, user IP addresses, user agents, messages, prompts, rules, and other content. We disable geographic enrichment and person-profile processing for this stream. These events do not use browser instrumentation or a persistent tracking identity and continue regardless of the account-linked analytics setting. We cannot retrieve or delete these events by your account because they contain no account identifier.
-
-Sentry helps us diagnose errors and performance problems.
+We use cookies and similar technologies to keep you signed in, maintain preferences, protect accounts, and understand service use. PostHog provides product analytics for signed-up or signed-in users. We do not currently enable PostHog session replay or automatic capture of page interactions. Sentry helps us diagnose errors and performance problems.
 
 You can manage cookies through your browser; blocking essential cookies may prevent parts of Yello from working. Where applicable law requires consent for optional technologies, we obtain it before using them. Signing in or accepting our Terms is not itself that consent. Contact support@yello.sh to withdraw consent or exercise other privacy choices.
 

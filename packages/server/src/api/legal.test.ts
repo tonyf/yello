@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import type { PGlite } from "@electric-sql/pglite";
@@ -208,6 +209,34 @@ it("blocks new and existing users until their own affirmative act is recorded", 
 	expect((await app(peer).request("/chat")).status).toBe(403);
 	await accept();
 	expect(await db.select().from(s.legalAcceptance)).toEqual([record]);
+});
+
+it("accepts the revised version without replacing earlier acceptance evidence", async () => {
+	const previousVersion = "2026-09-18";
+
+	const documents = await Promise.all(
+		["terms", "privacy"].map(async (name) => [
+			name,
+			await readFile(new URL(`../../legal/${previousVersion}/${name}.md`, import.meta.url), "utf8"),
+		]),
+	);
+
+	const previousDigest = createHash("sha256").update(JSON.stringify(documents)).digest("hex");
+
+	const [previous] = await db
+		.insert(s.legalAcceptance)
+		.values({ ...legalScope(owner), userId: owner, version: previousVersion, documentDigest: previousDigest })
+		.returning();
+
+	expect((await app().request("/chat")).status).toBe(403);
+	expect((await accept()).status).toBe(200);
+	expect((await app().request("/chat")).status).toBe(200);
+	const records = await db.select().from(s.legalAcceptance);
+	expect(records).toHaveLength(2);
+	expect(records).toContainEqual(previous);
+	expect(records).toContainEqual(
+		expect.objectContaining({ version: LEGAL_VERSION, documentDigest: legalDocumentDigest }),
+	);
 });
 
 it("rejects unchecked, stale, forged, anonymous, and agent acceptance", async () => {

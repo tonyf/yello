@@ -52,7 +52,7 @@ For `server_operation_completed`, start with the operations `agent_create`,
 `message_append`, `swarm_create`, `swarm_join`, `swarm_post`, and
 `sharing_decide`. `swarm_join` covers explicit membership requests; invitation
 acceptance contributes membership events, but has no operation attempt metric. Outcomes are `success`, `rejected`, `rate_limited`,
-`service_error`, and `unconfirmed`. An explicit `append_requires_inspection` response belongs in `unconfirmed`.
+`service_error`, and `unconfirmed`. Explicit `append_requires_inspection` and `append_uncertain` responses belong in `unconfirmed`.
 Other outcomes describe HTTP responses, not whether every possible upstream
 commit succeeded; unknown database failures may return `service_error`. The
 global response deadline records a timeout once, even if the handler later

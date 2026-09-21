@@ -314,6 +314,22 @@ it("never retries an uncertain S2 append", async () => {
 	});
 });
 
+it.each([
+	{ start: { seqNum: 1 }, end: { seqNum: 1 } },
+	{ start: { seqNum: 0 }, end: { seqNum: 2 } },
+])("counts a mismatched append acknowledgement as unconfirmed: %j", async (ack) => {
+	mocks.append.mockResolvedValue(ack);
+	const response = await send(body());
+	expect(response.status).toBe(503);
+	expect(await response.json()).toEqual({ error: "append_uncertain" });
+	expect(mocks.append).toHaveBeenCalledTimes(1);
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+		event: "server_operation_completed",
+		operation: "message_append",
+		outcome: "unconfirmed",
+	});
+});
+
 it("rejects stale positions without appending", async () => {
 	expect((await send({ ...body(), expectedPosition: "1" })).status).toBe(409);
 	expect(mocks.append).not.toHaveBeenCalled();

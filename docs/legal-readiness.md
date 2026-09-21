@@ -76,8 +76,10 @@ remains closed. Existing users, older clients and organization representatives
 retain an explicit acceptance path. Account maintenance stays accessible.
 
 The current Word review copies are in
-`/Users/tonyf/Downloads/Yello_Legal_v1_2026-09-18`. Canonical text is in
-`packages/server/legal/2026-09-18`. The simple deletion target is
+`/Users/tonyf/Downloads/Yello_Legal_v1_2026-09-18` and reflect the original
+`packages/server/legal/2026-09-18` documents. The current draft is in
+`packages/server/legal/2026-09-20`, with revised analytics disclosures. It remains
+unpublished, and the previous version is preserved. The simple deletion target is
 `docs/legal/deletion-spec.md`; vendor evidence is in `docs/legal/vendor-inventory.md`.
 
 On September 20, the owner requested branded web pages for these policies. The

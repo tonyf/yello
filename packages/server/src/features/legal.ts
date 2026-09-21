@@ -4,7 +4,7 @@ import { db } from "@server/db";
 import { legalAcceptance } from "@server/db/schema";
 import { and, eq } from "drizzle-orm";
 
-export const LEGAL_VERSION = "2026-09-18";
+export const LEGAL_VERSION = "2026-09-20";
 
 export const LEGAL_DOCUMENT_NAMES = ["terms", "privacy"] as const;
 

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useAnalyticsConsent } from "@/components/analytics-provider";
 import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 
 function PrivacyLink() {
@@ -22,14 +23,18 @@ export function PrivacySettings() {
 					Share page visits and profile details with PostHog to improve Yello.
 				</CardDescription>
 				<CardAction>
-					<Switch
-						id="product-analytics"
-						aria-labelledby="product-analytics-label"
-						aria-describedby="product-analytics-description"
-						checked={preference?.choice === "granted"}
-						disabled={loading || saving || !preference}
-						onCheckedChange={(checked) => void choose(checked ? "granted" : "denied")}
-					/>
+					<div className="flex items-center gap-2">
+						{saving && <Spinner aria-label="Saving analytics preference" />}
+						<Switch
+							id="product-analytics"
+							aria-labelledby="product-analytics-label"
+							aria-describedby="product-analytics-description"
+							aria-busy={saving}
+							checked={preference?.choice === "granted"}
+							disabled={loading || saving || !preference}
+							onCheckedChange={(checked) => void choose(checked ? "granted" : "denied")}
+						/>
+					</div>
 				</CardAction>
 			</CardHeader>
 			<CardFooter>

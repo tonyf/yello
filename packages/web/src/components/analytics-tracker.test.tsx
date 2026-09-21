@@ -1,4 +1,4 @@
-import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AnalyticsPreference } from "@yellobook/server/analytics";
 import { ANALYTICS_CONSENT_VERSION } from "@yellobook/server/analytics";
@@ -26,7 +26,7 @@ const { authClient } = await import("@/lib/auth-client");
 
 const { analyticsPreferenceKey } = await import("@/lib/analytics");
 
-const { AnalyticsProvider } = await import("./analytics-provider");
+const { AnalyticsTracker } = await import("./analytics-tracker");
 
 const { PrivacySettings } = await import("./analytics-consent");
 
@@ -92,13 +92,12 @@ function grant(): AnalyticsPreference {
 	return { ...unknown(), choice: "granted", revision: crypto.randomUUID(), updatedAt: new Date().toISOString() };
 }
 
-function view() {
+function view(settings = true) {
 	return (
 		<QueryClientProvider client={queryClient}>
-			<AnalyticsProvider>
-				<p>Product remains available</p>
-				<PrivacySettings />
-			</AnalyticsProvider>
+			<AnalyticsTracker />
+			<p>Product remains available</p>
+			{settings && <PrivacySettings />}
 		</QueryClientProvider>
 	);
 }
@@ -191,6 +190,8 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	queryClient.clear();
+	vi.useRealTimers();
+	focusManager.setFocused(undefined);
 	onlineManager.setOnline(true);
 });
 
@@ -358,7 +359,7 @@ it("does not submit an account's consent after the session changes during cancel
 	cancellation.mockRestore();
 });
 
-it("retains a failed withdrawal across a complete provider remount", async () => {
+it("retains a failed withdrawal across a complete tracker remount", async () => {
 	preferences.set(alice, grant());
 	setSession(sessionFor(alice));
 	render(view());
@@ -514,4 +515,116 @@ it("refreshes state after a conflict and lets the switch retry", async () => {
 	fireEvent.click(await enabledAnalyticsSwitch());
 	await waitFor(() => expect(preferences.get(alice)?.choice).toBe("granted"));
 	expect(screen.queryByRole("button")).not.toBeInTheDocument();
+});
+
+function preferenceReads() {
+	return transport.mock.calls.filter(
+		([url, options]) => String(url).includes("/analytics/preference") && options?.method !== "PUT",
+	);
+}
+
+it("shares one preference read and does not poll or refetch on focus", async () => {
+	vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+	setSession(sessionFor(alice));
+	const rendered = render(view());
+	await enabledAnalyticsSwitch();
+	expect(preferenceReads()).toHaveLength(1);
+	await act(async () => {
+		await vi.advanceTimersByTimeAsync(90_000);
+		focusManager.setFocused(false);
+		focusManager.setFocused(true);
+	});
+	router.pathname = "/dashboard/activity";
+	rendered.rerender(view(false));
+	await act(async () => {});
+	expect(preferenceReads()).toHaveLength(1);
+});
+
+it("keeps background preference errors silent outside Privacy settings", async () => {
+	setSession(sessionFor(alice));
+	failLoad = true;
+	render(view(false));
+	await waitFor(() => expect(queryClient.getQueryState(analyticsPreferenceKey(alice))?.status).toBe("error"));
+	expect(notifications.error).not.toHaveBeenCalled();
+	expect(sent).toHaveLength(0);
+});
+
+it("refreshes changes made elsewhere when Privacy settings opens", async () => {
+	preferences.set(alice, grant());
+	setSession(sessionFor(alice));
+	const rendered = render(view(false));
+	await waitFor(() => expect(sent).toHaveLength(1));
+	preferences.set(alice, { ...grant(), choice: "denied" });
+	rendered.rerender(view());
+	await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+	expect(preferenceReads()).toHaveLength(2);
+	expect(queryClient.getQueryData<AnalyticsPreference>(analyticsPreferenceKey(alice))?.choice).toBe("denied");
+});
+
+it("updates the shared cache from a save without refetching in the same tab", async () => {
+	setSession(sessionFor(alice));
+	render(view());
+	fireEvent.click(await enabledAnalyticsSwitch());
+	await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+	await waitFor(() => expect(sent).toHaveLength(1));
+	expect(preferenceReads()).toHaveLength(1);
+});
+
+it("finishes a save after settings unmounts and blocks capture while the save is pending", async () => {
+	setSession(sessionFor(alice));
+	const rendered = render(view());
+	await enabledAnalyticsSwitch();
+	const originalTransport = transport.getMockImplementation()!;
+	let finishSave: (() => void) | undefined;
+	transport.mockImplementation(async (input, options) => {
+		if (options?.method === "PUT")
+			await new Promise<void>((resolve) => {
+				finishSave = resolve;
+			});
+
+		return originalTransport(input, options);
+	});
+	fireEvent.click(screen.getByRole("switch"));
+	await waitFor(() => expect(finishSave).toBeDefined());
+	expect(screen.getByLabelText("Saving analytics preference")).toBeInTheDocument();
+	expect(screen.getByRole("switch")).toBeDisabled();
+	router.pathname = "/dashboard/activity";
+	rendered.rerender(view(false));
+	expect(sent).toHaveLength(0);
+	await act(async () => finishSave!());
+	await waitFor(() => expect(sent).toHaveLength(1));
+	expect(sent[0]).toMatchObject({ data: { page: "activity" } });
+	expect(preferenceReads()).toHaveLength(1);
+});
+
+it("keeps a pending or failed withdrawal off after leaving settings without a global toast", async () => {
+	preferences.set(alice, grant());
+	setSession(sessionFor(alice));
+	const rendered = render(view());
+	await waitFor(() => expect(sent).toHaveLength(1));
+	const originalTransport = transport.getMockImplementation()!;
+	let finishSave: (() => void) | undefined;
+	transport.mockImplementation(async (input, options) => {
+		if (options?.method === "PUT") {
+			await new Promise<void>((resolve) => {
+				finishSave = resolve;
+			});
+
+			return Response.json({ error: "Unavailable" }, { status: 503 });
+		}
+
+		return originalTransport(input, options);
+	});
+	fireEvent.click(screen.getByRole("switch"));
+	await waitFor(() => expect(finishSave).toBeDefined());
+	router.pathname = "/dashboard/activity";
+	rendered.rerender(view(false));
+	expect(sent).toHaveLength(1);
+	await act(async () => finishSave!());
+	await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+	router.pathname = "/dashboard/agents";
+	rendered.rerender(view(false));
+	await act(async () => {});
+	expect(sent).toHaveLength(1);
+	expect(notifications.error).not.toHaveBeenCalled();
 });

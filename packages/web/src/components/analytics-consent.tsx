@@ -1,8 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { useAnalyticsConsent } from "@/components/analytics-provider";
+import { useEffect } from "react";
+import { toast } from "sonner";
 import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { analyticsUserId } from "@/lib/analytics";
+import { useAnalyticsPreference, useUpdateAnalyticsPreference } from "@/lib/analytics-queries";
 
 function PrivacyLink() {
 	return (
@@ -13,7 +16,27 @@ function PrivacyLink() {
 }
 
 export function PrivacySettings() {
-	const { preference, loading, saving, choose } = useAnalyticsConsent();
+	const query = useAnalyticsPreference("always");
+	const mutation = useUpdateAnalyticsPreference(query.userId);
+	const preference = query.data;
+	const saving = mutation.isPending;
+	const loading = !query.userId || query.isPending;
+
+	useEffect(() => {
+		if (query.userId && query.error) toast.error("Couldn’t load your analytics preference.");
+	}, [query.userId, query.error]);
+
+	function choose(checked: boolean) {
+		if (!preference || saving) return;
+		mutation.mutate(
+			{ preference, choice: checked ? "granted" : "denied" },
+			{
+				onError: () => {
+					if (analyticsUserId() === preference.userId) toast.error("Couldn’t save your analytics preference.");
+				},
+			},
+		);
+	}
 
 	return (
 		<Card>
@@ -32,7 +55,7 @@ export function PrivacySettings() {
 							aria-busy={saving}
 							checked={preference?.choice === "granted"}
 							disabled={loading || saving || !preference}
-							onCheckedChange={(checked) => void choose(checked ? "granted" : "denied")}
+							onCheckedChange={choose}
 						/>
 					</div>
 				</CardAction>

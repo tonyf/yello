@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { FileAgentStorage } from "@/lib/agent-storage";
+import { currentCliCommand } from "@/lib/current-cli";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { provisioningServer } from "./fixtures/provisioning-server";
 import { readRegistration, registrationRequest } from "./registration";
@@ -167,9 +168,11 @@ test("pi startup without login returns an actionable UI warning without provisio
 	const failure = JSON.parse(await new Response(whoami.stderr).text()).error;
 	expect(await whoami.exited).toBe(1);
 	expect(failure).toMatchObject({ code: "session_unassigned", details: { contextKey: "pi:pi-test" } });
-	expect(failure.message).toContain("yello agent status");
+	expect(failure.message).toContain(
+		`${currentCliCommand(process.execPath, resolve(import.meta.dir, "../../index.ts"))} agent status`,
+	);
 	expect(failure.message).toContain("/yello-reconnect");
 	expect(failure.message).toContain("Keep the saved startup attempt");
-	expect(failure.message).not.toContain("yello agent use");
+	expect(failure.message).not.toContain(" agent use");
 	expect(f.api.state.registrations).toBe(0);
 });

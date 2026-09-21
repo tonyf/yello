@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ANALYTICS_CONSENT_VERSION = "2026-09-21.1";
+export const ANALYTICS_CONSENT_VERSION = "2026-09-21.2";
 
 export const ANALYTICS_CONSENT_TEXT = "Share page visits and profile details with PostHog to improve Yello.";
 

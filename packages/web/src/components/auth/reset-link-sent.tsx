@@ -3,7 +3,7 @@
 import { getAuthLinkURL } from "@better-auth-ui/core";
 import { useAuth } from "@better-auth-ui/react";
 import { useEffect, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { FieldDescription } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
 import { OpenEmailButton } from "./open-email-button";
@@ -50,8 +50,6 @@ export function ResetLinkSent({ className }: ResetLinkSentProps) {
 							? localization.auth.resetLinkSentTo.replace("{{email}}", email)
 							: localization.auth.passwordResetEmailSent}
 					</FieldDescription>
-
-					{email && <OpenEmailButton email={email} />}
 				</div>
 
 				<div className="flex flex-col gap-3 items-center w-full mt-4">
@@ -66,6 +64,13 @@ export function ResetLinkSent({ className }: ResetLinkSentProps) {
 					</FieldDescription>
 				</div>
 			</CardContent>
+			{email && (
+				<CardFooter>
+					<div className="grid w-full">
+						<OpenEmailButton email={email} />
+					</div>
+				</CardFooter>
+			)}
 		</Card>
 	);
 }

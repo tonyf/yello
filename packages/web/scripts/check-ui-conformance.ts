@@ -9,6 +9,12 @@
  * Advisory (printed, exit 0): R-DLG-1 / R-ADLG-1 / R-SHEET-1 / R-DRAW-1 /
  * R-ALERT-1 / G1.
  *
+ * Heuristic limits (documented, not bugs to rediscover): the lexer is
+ * quote/brace-aware but treats template literals as opaque strings, ignores
+ * `<` in code text (e.g. `{a < b && ...}`), and only recognizes literal action
+ * components (see isActionComponent) — custom submit/render-prop patterns are
+ * out of scope. G1 may match inside comments or string literals.
+ *
  * Usage: bun run scripts/check-ui-conformance.ts
  */
 
@@ -27,21 +33,22 @@ const OVERLAY_FOOTER = {
 	DrawerContent: "DrawerFooter",
 } as const satisfies Record<string, string>;
 
-/** Yield JSX tag tokens from source text. */
-function* scanTags(text: string): Generator<Tag> {
-	const re = /<(\/?)([A-Za-z][A-Za-z0-9.]*)([^>]*?)(\/?)>/g;
+/** Action components that must live in action slots (R-CARD-1/R-ALERT-1). */
+function isActionComponent(name: string): boolean {
+	const leaf = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : name;
 
-	let m: RegExpExecArray | null;
-
-	while ((m = re.exec(text))) {
-		yield {
-			closing: m[1] === "/",
-			name: m[2],
-			selfClosing: m[4] === "/" || /\/\s*$/.test(m[3]),
-			index: m.index,
-			raw: m[0],
-		};
+	// Social provider groups are form-flow content: each button submits an auth
+	// request and upstream Better Auth UI renders them inline in CardContent.
+	if (leaf === "ProviderButtons") {
+		return false;
 	}
+
+	return leaf === "Button" || leaf.endsWith("Button") || leaf.endsWith("Buttons");
+}
+
+/** Lowercase form elements own their submits, including dotted namespaces. */
+function isFormElement(name: string): boolean {
+	return name === "form" || name.startsWith("form.");
 }
 
 function lineOf(text: string, index: number): number {
@@ -58,9 +65,165 @@ function isFooterName(name: string): boolean {
 	return Object.values<string>(OVERLAY_FOOTER).includes(name);
 }
 
-type OverlayFrame = { kind: string; entry: number };
+type Cursor = { text: string; pos: number };
 
-type OverlayHit = { kind: string; entry: number; index: number };
+function skipQuoted(cursor: Cursor, quote: string): void {
+	cursor.pos++;
+
+	while (cursor.pos < cursor.text.length) {
+		const ch = cursor.text[cursor.pos];
+
+		if (ch === "\\") {
+			cursor.pos += 2;
+
+			continue;
+		}
+
+		cursor.pos++;
+
+		if (ch === quote) {
+			return;
+		}
+	}
+}
+
+function skipBalanced(cursor: Cursor): void {
+	let depth = 0;
+
+	while (cursor.pos < cursor.text.length) {
+		const ch = cursor.text[cursor.pos];
+
+		if (ch === "'" || ch === '"' || ch === "`") {
+			skipQuoted(cursor, ch);
+
+			continue;
+		}
+
+		if (ch === "{") {
+			depth++;
+		}
+
+		if (ch === "}") {
+			depth--;
+
+			cursor.pos++;
+
+			if (depth <= 0) {
+				return;
+			}
+
+			continue;
+		}
+
+		cursor.pos++;
+	}
+}
+
+function skipComment(cursor: Cursor): void {
+	const end = cursor.text.indexOf("-->", cursor.pos + 4);
+
+	cursor.pos = end === -1 ? cursor.text.length : end + 3;
+}
+
+function readTagName(cursor: Cursor): string {
+	const rest = cursor.text.slice(cursor.pos);
+	const match = /^[A-Za-z][A-Za-z0-9.]*/.exec(rest);
+
+	if (!match) {
+		return "";
+	}
+
+	cursor.pos += match[0].length;
+
+	return match[0];
+}
+
+function readOneTag(cursor: Cursor, start: number): Tag | null {
+	const { text } = cursor;
+
+	const closing = text[cursor.pos + 1] === "/";
+
+	cursor.pos += closing ? 2 : 1;
+
+	const name = readTagName(cursor);
+
+	if (!name) {
+		return null;
+	}
+
+	while (cursor.pos < text.length) {
+		const ch = text[cursor.pos];
+
+		if (ch === "'" || ch === '"' || ch === "`") {
+			skipQuoted(cursor, ch);
+
+			continue;
+		}
+
+		if (ch === "{") {
+			skipBalanced(cursor);
+
+			continue;
+		}
+
+		if (ch === ">") {
+			const raw = text.slice(start, cursor.pos + 1);
+			const selfClosing = raw.endsWith("/>");
+
+			cursor.pos++;
+
+			return { name, closing, selfClosing, index: start, raw };
+		}
+
+		cursor.pos++;
+	}
+
+	return null;
+}
+
+/** Quote/brace-aware JSX tag scan — immune to `=>` and quoted `>` in props. */
+function scanTags(text: string): Tag[] {
+	const tags: Tag[] = [];
+	const cursor: Cursor = { text, pos: 0 };
+
+	while (cursor.pos < text.length) {
+		const open = text.indexOf("<", cursor.pos);
+
+		if (open === -1) {
+			break;
+		}
+
+		cursor.pos = open;
+
+		if (text.startsWith("<!--", open)) {
+			skipComment(cursor);
+
+			continue;
+		}
+
+		const next = text[open + 1] ?? "";
+
+		if (!/[A-Za-z/]/.test(next)) {
+			cursor.pos = open + 1;
+
+			continue;
+		}
+
+		const tag = readOneTag(cursor, open);
+
+		if (tag) {
+			tags.push(tag);
+		} else {
+			cursor.pos = open + 1;
+		}
+	}
+
+	return tags;
+}
+
+type OverlayFrame = { id: number; kind: string };
+
+type OverlayHit = { id: number; kind: string; index: number };
 
 /** Tracks one concern (cards, alerts, or overlays) during the tag walk. */
 class CardTracker {
@@ -76,15 +239,19 @@ class CardTracker {
 		const owned =
 			ancestors.includes("CardAction") || ancestors.includes("CardFooter") || ancestors.includes("AlertAction");
 
-		const top = this.stack.at(-1);
+		if (owned) {
+			return;
+		}
 
-		if (top && !owned) {
-			top.buttonsOutside.push({
-				index,
-				inForm,
-				inTableCell: ancestors.includes("TableCell"),
-				iconOnly: /size="icon/.test(raw),
-			});
+		const button: CardButton = {
+			index,
+			inForm,
+			inTableCell: ancestors.includes("TableCell"),
+			iconOnly: /\bsize="icon(?:"|\s|-)/.test(raw),
+		};
+
+		for (const frame of this.stack) {
+			frame.buttonsOutside.push(button);
 		}
 	}
 
@@ -115,28 +282,30 @@ class CardTracker {
 	}
 }
 
+type AlertFrame = { pending: number[]; hasAction: boolean };
+
 class AlertTracker {
-	private depth = 0;
-
-	private pending: number[] = [];
-
-	private hasAction = false;
+	private stack: AlertFrame[] = [];
 
 	enter(name: string): void {
 		if (name === "Alert") {
-			this.depth++;
-			this.pending.length = 0;
-			this.hasAction = false;
+			this.stack.push({ pending: [], hasAction: false });
 		}
 
 		if (name === "AlertAction") {
-			this.hasAction = true;
+			const top = this.stack.at(-1);
+
+			if (top) {
+				top.hasAction = true;
+			}
 		}
 	}
 
 	record(index: number, ancestors: string[]): void {
-		if (this.depth > 0 && !ancestors.includes("AlertAction")) {
-			this.pending.push(index);
+		const top = this.stack.at(-1);
+
+		if (top && !ancestors.includes("AlertAction")) {
+			top.pending.push(index);
 		}
 	}
 
@@ -145,20 +314,20 @@ class AlertTracker {
 			return;
 		}
 
-		this.depth = Math.max(0, this.depth - 1);
+		const done = this.stack.pop();
 
-		if (!this.hasAction) {
-			for (const index of this.pending) {
-				warnings.push({
-					rule: "R-ALERT-1",
-					file,
-					line: lineOf(text, index),
-					detail: "<Button> inside <Alert> but outside <AlertAction>",
-				});
-			}
+		if (!done || done.hasAction) {
+			return;
 		}
 
-		this.pending.length = 0;
+		for (const index of done.pending) {
+			warnings.push({
+				rule: "R-ALERT-1",
+				file,
+				line: lineOf(text, index),
+				detail: "<Button> inside <Alert> but outside <AlertAction>",
+			});
+		}
 	}
 }
 
@@ -169,15 +338,18 @@ class OverlayTracker {
 
 	private footers = new Set<number>();
 
-	enter(name: string, depth: number): void {
+	private nextId = 1;
+
+	enter(name: string): void {
 		if (overlayFooterFor(name)) {
-			this.frames.push({ kind: name, entry: depth });
+			this.frames.push({ id: this.nextId, kind: name });
+			this.nextId++;
 		}
 
 		if (isFooterName(name)) {
 			for (const frame of this.frames) {
 				if (overlayFooterFor(frame.kind) === name) {
-					this.footers.add(frame.entry);
+					this.footers.add(frame.id);
 				}
 			}
 		}
@@ -197,7 +369,7 @@ class OverlayTracker {
 			ancestors.includes("DrawerFooter");
 
 		if (!inFooter) {
-			this.hits.push({ kind: frame.kind, entry: frame.entry, index });
+			this.hits.push({ id: frame.id, kind: frame.kind, index });
 		}
 	}
 
@@ -213,17 +385,10 @@ class OverlayTracker {
 		}
 
 		const footer = overlayFooterFor(frame.kind) ?? "Footer";
-
-		const rule = frame.kind.startsWith("AlertDialog")
-			? "R-ADLG-1"
-			: frame.kind.startsWith("Sheet")
-				? "R-SHEET-1"
-				: frame.kind.startsWith("Drawer")
-					? "R-DRAW-1"
-					: "R-DLG-1";
+		const rule = ruleForOverlay(frame.kind);
 
 		for (const hit of this.hits) {
-			if (hit.entry === frame.entry && !this.footers.has(frame.entry)) {
+			if (hit.id === frame.id && !this.footers.has(frame.id)) {
 				warnings.push({
 					rule,
 					file,
@@ -233,9 +398,25 @@ class OverlayTracker {
 			}
 		}
 
-		this.hits = this.hits.filter((hit) => hit.entry !== frame.entry);
-		this.footers.delete(frame.entry);
+		this.hits = this.hits.filter((hit) => hit.id !== frame.id);
+		this.footers.delete(frame.id);
 	}
+}
+
+function ruleForOverlay(kind: string): string {
+	if (kind.startsWith("AlertDialog")) {
+		return "R-ADLG-1";
+	}
+
+	if (kind.startsWith("Sheet")) {
+		return "R-SHEET-1";
+	}
+
+	if (kind.startsWith("Drawer")) {
+		return "R-DRAW-1";
+	}
+
+	return "R-DLG-1";
 }
 
 function popTo(stack: string[], name: string): void {
@@ -247,11 +428,11 @@ function popTo(stack: string[], name: string): void {
 }
 
 function checkRawElements(rel: string, text: string, warnings: Finding[]): void {
-	if (rel.startsWith("src/components/ui/") || rel.includes(".test.")) {
+	if (rel.startsWith("src/components/ui/") || rel.includes(".test.") || rel.includes(".stories.")) {
 		return;
 	}
 
-	for (const match of text.matchAll(/<(button|input)([\s>])/g)) {
+	for (const match of text.matchAll(/<(button|input)([\s>/])/g)) {
 		warnings.push({
 			rule: "G1",
 			file: rel,
@@ -271,19 +452,14 @@ function checkFile(rel: string, text: string, errors: Finding[], warnings: Findi
 
 	for (const tag of scanTags(text)) {
 		if (!tag.closing && !tag.selfClosing) {
-			ancestors.push(tag.name);
-			cards.enter(tag.name);
-			alerts.enter(tag.name);
-			overlays.enter(tag.name, ancestors.length);
+			openTag(tag, ancestors, cards, alerts, overlays);
 
-			if (tag.name === "form") {
+			if (isFormElement(tag.name)) {
 				formDepth++;
 			}
 
-			if (tag.name === "Button") {
-				cards.record(tag.index, tag.raw, ancestors, formDepth > 0);
-				alerts.record(tag.index, ancestors);
-				overlays.record(tag.index, ancestors);
+			if (isActionComponent(tag.name)) {
+				recordAction(tag, ancestors, cards, alerts, overlays, formDepth);
 			}
 		} else if (tag.closing) {
 			popTo(ancestors, tag.name);
@@ -291,17 +467,41 @@ function checkFile(rel: string, text: string, errors: Finding[], warnings: Findi
 			alerts.leave(tag.name, text, rel, warnings);
 			overlays.leave(tag.name, text, rel, warnings);
 
-			if (tag.name === "form") {
+			if (isFormElement(tag.name)) {
 				formDepth = Math.max(0, formDepth - 1);
 			}
-		} else if (tag.name === "Button") {
-			cards.record(tag.index, tag.raw, ancestors, formDepth > 0);
-			alerts.record(tag.index, ancestors);
-			overlays.record(tag.index, ancestors);
+		} else if (isActionComponent(tag.name)) {
+			recordAction(tag, ancestors, cards, alerts, overlays, formDepth);
 		}
 	}
 
 	checkRawElements(rel, text, warnings);
+}
+
+function openTag(
+	tag: Tag,
+	ancestors: string[],
+	cards: CardTracker,
+	alerts: AlertTracker,
+	overlays: OverlayTracker,
+): void {
+	ancestors.push(tag.name);
+	cards.enter(tag.name);
+	alerts.enter(tag.name);
+	overlays.enter(tag.name);
+}
+
+function recordAction(
+	tag: Tag,
+	ancestors: string[],
+	cards: CardTracker,
+	alerts: AlertTracker,
+	overlays: OverlayTracker,
+	formDepth: number,
+): void {
+	cards.record(tag.index, tag.raw, ancestors, formDepth > 0);
+	alerts.record(tag.index, ancestors);
+	overlays.record(tag.index, ancestors);
 }
 
 function report(findings: Finding[], label: string): void {

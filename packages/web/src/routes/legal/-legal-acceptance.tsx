@@ -107,7 +107,7 @@ export function LegalAcceptance({
 					</div>
 				</CardContent>
 				<CardFooter>
-					<div className="grid w-full gap-2">
+					<div className="flex flex-col items-start gap-2">
 						{status.canAccept && (
 							<Button
 								onClick={accept}

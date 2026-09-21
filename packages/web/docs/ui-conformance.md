@@ -45,12 +45,17 @@ Card
 
 - **R-CARD-1 — Standalone buttons live in `CardAction` or `CardFooter`.**
   Navigation buttons, accept/decline, back/continue, recovery actions: never
-  loose in `CardContent`, `CardHeader`, or bare under `Card`. Exemptions (also
-  encoded in the gate script): a submit/reset button belonging to a `<form>`
-  rendered inside `CardContent` stays with its form (canonical login/signup
-  pattern); row-action buttons inside `TableCell` (R-TBL-1); icon-only
-  (`size="icon-*") row/header affordances; buttons owned by `AlertAction`
-  (R-ALERT-1).
+  loose in `CardContent`, `CardHeader`, or bare under `Card`. "Owns its submit"
+  is defined by form ownership, not by containment in `CardContent`: a button
+  is exempt when a `<form>` (or dotted form component such as
+  `form.AppForm`) is an ancestor — this covers forms that wrap a whole Card
+  as well as forms inside `CardContent`. Exemptions (also encoded in the gate
+  script): form-owned submits (including custom submit components such as
+  `form.AuthFormSubmitButton`, which the gate cannot see and a human must
+  confirm); social provider groups (`ProviderButtons` — each button submits
+  an auth request and upstream renders them inline); row-action buttons inside
+  `TableCell` (R-TBL-1); icon-only (`size="icon-*") row/header affordances;
+  buttons owned by `AlertAction` (R-ALERT-1).
 - **R-CARD-1b — `CardFooter` owns its spacing.** The repo's `shadcn/no-restyle`
   lint (`allow: ["layout"]`, no `gap-*`/`space-*` contract for footer) forbids
   `gap-*` on `CardFooter` itself. Stack or separate footer buttons with a plain
@@ -140,8 +145,10 @@ Groups: FieldGroup (+ FieldSeparator), FieldSet > FieldLegend + FieldDescription
 ## Feedback & status
 
 - **R-ALERT-1:** `Alert > icon + AlertTitle + AlertDescription (+ AlertAction)`.
-  Action buttons go in `AlertAction`, not loose after the description.
-  `variant="destructive"` for errors.
+  A *single compact* action button goes in `AlertAction` (which is absolutely
+  positioned, single-action by design). *Stacked or multiple* action buttons
+  stay in `AlertDescription` with `flex flex-col items-start` — do not force
+  them into `AlertAction` (it clips). `variant="destructive"` for errors.
 - **R-BADGE-1:** Status/counts only, never as button or heading.
   Icons/spinners inside need `data-icon`.
 - **R-EMPTY-1:** Empty states = `Empty > EmptyHeader > (EmptyMedia +
@@ -163,7 +170,8 @@ Groups: FieldGroup (+ FieldSeparator), FieldSet > FieldLegend + FieldDescription
   in last cell. Sorting/filtering/pagination/selection = Data Table pattern on
   `Table` (+ `@tanstack/react-table`); extract to a reusable component if used
   twice.
-- **R-ITEM-1 — Item vs Field vs Card.** `Field` = form input row; `Item` =
+- **R-ITEM-1 — Item vs Field vs Card (new code; existing Card-per-row lists are
+  grandfathered pending migration).** `Field` = form input row; `Item` =
   display row (`ItemGroup > Item > ItemMedia + ItemContent > ItemTitle +
   ItemDescription + ItemActions + ItemFooter`); `Card` = container. Link rows
   use the `render={<a>}` pattern.
@@ -173,6 +181,8 @@ Groups: FieldGroup (+ FieldSeparator), FieldSet > FieldLegend + FieldDescription
 ## Enforcement
 
 1. `bun run scripts/check-ui-conformance.ts` gates the automatable subset
-   (R-CARD-1 candidates, R-DLG-1/R-ADLG-1 footer presence, R-ALERT-1 action
-   placement, R-EMPTY-1 hand-rolled empty states, G1 raw button/input).
+   (R-CARD-1 on literal `<Button>`/`*Button(s)` components; R-DLG-1/R-ADLG-1/
+   R-SHEET-1/R-DRAW-1/R-ALERT-1/G1 advisory). Custom submit components,
+   render-prop actions, and template-literal edge cases are out of the gate's
+   scope — see its header comment.
 2. Everything else is PR-review checklist against this doc.

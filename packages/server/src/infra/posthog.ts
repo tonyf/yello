@@ -15,7 +15,7 @@ export function postHogConfiguration() {
 	return { token, host, personalKey, projectId, apiHost };
 }
 
-export async function captureProductEvent(distinctId: string, event: ProductAnalyticsEvent, person: AnalyticsPerson) {
+export async function captureProductEvent(event: ProductAnalyticsEvent, person: AnalyticsPerson) {
 	const config = postHogConfiguration();
 
 	if (!config) return false;
@@ -29,16 +29,16 @@ export async function captureProductEvent(distinctId: string, event: ProductAnal
 			api_key: config.token,
 			batch: [
 				{
-					distinct_id: distinctId,
+					distinct_id: person.id,
 					event: "$identify",
 					timestamp,
 					properties: { $set: analyticsPersonProperties(person), $geoip_disable: true },
 				},
 				{
-					distinct_id: distinctId,
+					distinct_id: person.id,
 					event: "$pageview",
 					timestamp,
-					properties: { page: event.page, $geoip_disable: true },
+					properties: { page: event.page, user_id: person.id, actor_type: "human", $geoip_disable: true },
 				},
 			],
 		}),

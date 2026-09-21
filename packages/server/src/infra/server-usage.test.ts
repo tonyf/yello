@@ -23,13 +23,18 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it("preserves distinct human and agent identities through the real SDK and drains on shutdown", async () => {
+it("uses the owner identity for human and agent actions through the real SDK and drains on shutdown", async () => {
 	const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
 	vi.stubGlobal("fetch", fetch);
 	const { captureServerUsage, shutdownServerUsage } = await import("./server-usage");
 	const start = Date.now();
 
-	const actors = [actor, actor, { userId, agentId }, { userId, agentId }];
+	const actors: ServerUsageActor[] = [
+		actor,
+		{ userId, agentId },
+		{ userId, agentId: "20000000-0000-4000-8000-000000000002" },
+		actor,
+	];
 
 	for (const identity of actors)
 		captureServerUsage({ event: "chat_message_committed", relationship: "same_owner" }, identity);
@@ -44,23 +49,23 @@ it("preserves distinct human and agent identities through the real SDK and drain
 	expect(payload.batch.map((event: { distinct_id: string }) => event.distinct_id)).toEqual([
 		userId,
 		userId,
-		agentId,
-		agentId,
+		userId,
+		userId,
 	]);
 
-	for (const event of payload.batch) {
-		const agent = event.distinct_id === agentId;
+	for (const [index, event] of payload.batch.entries()) {
+		const agent = Boolean(actors[index]?.agentId);
 		const actorType = agent ? "agent" : "human";
 		expect(Date.parse(event.timestamp)).toBeGreaterThanOrEqual(start);
 		expect(event.event).toBe("chat_message_committed");
 		expect(event.properties).toEqual({
 			relationship: "same_owner",
 			source: "server_usage",
-			schema_version: 2,
+			schema_version: 3,
 			actor_type: actorType,
 			user_id: userId,
-			...(agent ? { agent_id: agentId } : {}),
-			$set: { owner_user_id: userId, actor_type: actorType },
+			...(agent ? { agent_id: actors[index]?.agentId } : {}),
+			$set: { owner_user_id: userId },
 			$process_person_profile: true,
 			$geoip_disable: true,
 			$lib: "posthog-node",

@@ -399,3 +399,32 @@ it("requeues account erasure even if a legacy browser deletion was previously ac
 		expect.objectContaining({ distinctId: owner, status: "pending", attempts: 0 }),
 	]);
 });
+
+it("uses targeted indexes when retained analytics history dominates the tables", async () => {
+	await client.exec(`
+		INSERT INTO analytics_deletion (distinct_id, status, next_attempt_at)
+		SELECT gen_random_uuid(), 'accepted', now() - interval '1 day' FROM generate_series(1, 10000);
+		INSERT INTO analytics_deletion (distinct_id) VALUES (gen_random_uuid());
+		ANALYZE analytics_deletion;
+	`);
+
+	const deletionPlan = await client.query(
+		"EXPLAIN (FORMAT JSON) SELECT * FROM analytics_deletion WHERE status = $1 AND next_attempt_at <= $2 ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+		["pending", new Date()],
+	);
+
+	expect(JSON.stringify(deletionPlan.rows)).toContain("analytics_deletion_status_next_attempt_idx");
+	await client.query(
+		"INSERT INTO analytics_agent_identity (agent_profile_id, user_id) SELECT gen_random_uuid(), $1::uuid FROM generate_series(1, 10000)",
+		[owner],
+	);
+	await db.insert(s.analyticsAgentIdentity).values({ agentProfileId: crypto.randomUUID(), userId: peer });
+	await client.exec("ANALYZE analytics_agent_identity");
+
+	const identityPlan = await client.query(
+		"EXPLAIN (FORMAT JSON) SELECT * FROM analytics_agent_identity WHERE user_id = $1",
+		[peer],
+	);
+
+	expect(JSON.stringify(identityPlan.rows)).toContain("analytics_agent_identity_user_id_idx");
+});

@@ -1,6 +1,6 @@
 # Yello Server
 
-## Product analytics
+## Account-linked product analytics
 
 Set these runtime variables on the server service (not the web build):
 
@@ -12,7 +12,7 @@ Set these runtime variables on the server service (not the web build):
 | `POSTHOG_API_HOST` | Management API origin, `https://us.posthog.com` for Yello |
 | `POSTHOG_PERSONAL_API_KEY` | Server-only personal API key restricted to the project with `person:write` |
 
-Collection stays disabled unless all five are configured. People can save
+Account-linked collection stays disabled unless all five are configured. People can save
 either preference while collection is unavailable; consent alone does not enable
 collection. Refusal and withdrawal remain available. Do not expose the personal key through a Vite
 variable, browser response, log, or checked-in configuration. The old
@@ -50,3 +50,24 @@ withdrawal, account deletion and cross-device behavior, and check PostHog's
 [deletion status](https://posthog.com/docs/api/persons#list-all-persons-deletion-status).
 Sources: [capture API](https://posthog.com/docs/api/capture),
 [bulk deletion API](https://posthog.com/docs/api/persons#create-persons-bulk-delete).
+
+
+## Server usage events
+
+`POSTHOG_API_KEY` and `POSTHOG_HOST` also enable unlinked server usage events.
+This separate stream records individual action and outcome events through
+`posthog-node`; PostHog performs all counting and aggregation. It does not use
+saved analytics preferences or the personal API key. Missing either capture
+variable disables the stream.
+
+Each event gets a fresh random identity. A strict schema accepts only event
+names and closed category values; it excludes user/resource IDs, request
+context, content, and free-text errors. GeoIP and person-profile processing are
+disabled. Capture uses the SDK's bounded background queue, retry transport, and
+a two-second shutdown budget. Delivery is best effort, not an audit ledger.
+
+See the [event contract](../../docs/design/aggregate-usage-analytics.md) for
+commit boundaries, exclusions, and dashboard formulas. Filter PostHog events by
+`source = server_usage`; use total event counts, not unique-user metrics.
+Verify synthetic events in PostHog after provider setup is complete. No schema
+migration is needed for this stream.

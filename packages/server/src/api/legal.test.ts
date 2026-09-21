@@ -2,9 +2,12 @@ import { readdir, readFile } from "node:fs/promises";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import type { PGlite } from "@electric-sql/pglite";
 import type { AuthType } from "@server/features/auth/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { betterAuth } from "better-auth";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/db", async () => {
 	const { PGlite } = await import("@electric-sql/pglite");
@@ -18,7 +21,7 @@ vi.mock("@server/db", async () => {
 import { db, dbPool } from "@server/db";
 import * as s from "@server/db/schema";
 import { requireLegalAcceptance } from "@server/features/auth/legal-middleware";
-import { recordSignupLegalAcceptance, validateSignupLegalAcceptance } from "@server/features/auth/signup-legal";
+import { recordAccountCreation, validateSignupLegalAcceptance } from "@server/features/auth/signup-legal";
 import {
 	hasAcceptedTerms,
 	legalScope,
@@ -76,7 +79,7 @@ function signup(legalAcceptance?: unknown) {
 		advanced: { database: { generateId: () => crypto.randomUUID() } },
 		emailAndPassword: { enabled: true, requireEmailVerification: true },
 		databaseHooks: {
-			user: { create: { before: validateSignupLegalAcceptance, after: recordSignupLegalAcceptance } },
+			user: { create: { before: validateSignupLegalAcceptance, after: recordAccountCreation } },
 		},
 	});
 
@@ -102,6 +105,7 @@ beforeAll(async () => {
 }, 30_000);
 
 beforeEach(async () => {
+	vi.mocked(captureServerUsage).mockClear();
 	vi.stubEnv("YELLO_LEGAL_VERSION", LEGAL_VERSION);
 	await db.delete(s.user);
 	await db.delete(s.organization);
@@ -149,11 +153,13 @@ it("records signup assent through Better Auth before email verification without 
 	});
 	expect(record.acceptedAt).toBeInstanceOf(Date);
 	expect(await hasAcceptedTerms(legalScope(user.id))).toBe(true);
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" });
 });
 
 it("rejects stale signup terms before creating an account", async () => {
 	const response = await signup({ version: LEGAL_VERSION, documentDigest: "outdated" });
 	expect(response.status).toBe(409);
+	expect(captureServerUsage).not.toHaveBeenCalled();
 	expect(await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } })).toBeUndefined();
 	expect(await db.select().from(s.legalAcceptance)).toHaveLength(0);
 });
@@ -179,6 +185,7 @@ it("keeps the acceptance gate closed if saving signup evidence fails", async () 
 		).toBeGreaterThanOrEqual(400);
 		const user = await db.query.user.findFirst({ where: { email: { eq: "signup@example.test" } } });
 		expect(user).toBeDefined();
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "account_created" });
 		expect(await hasAcceptedTerms(legalScope(user!.id))).toBe(false);
 	} finally {
 		await client.exec("DROP TRIGGER reject_legal_record ON legal_acceptance; DROP FUNCTION fail_legal_record();");

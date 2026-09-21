@@ -8,6 +8,7 @@ import { type AuthenticatedAuthType, requireAgentCapability, requireAuth } from 
 import { boardAccess, boardError } from "@server/features/swarms/board";
 import { publishSwarmChange } from "@server/features/swarms/events";
 import { swarmViewers } from "@server/features/swarms/viewers";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator } from "hono-openapi";
@@ -161,6 +162,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			let invitationViewers: string[] = [];
 			let viewers: string[] = [];
+			let joined = false;
 
 			const result = await db.transaction(async (tx) => {
 				// Take the swarm lock first, matching every membership mutation's lock order.
@@ -205,6 +207,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}
 
 				if (decision === "accept") {
+					const [existingMember] = await tx
+						.select({ status: s.swarmMember.status })
+						.from(s.swarmMember)
+						.where(
+							and(eq(s.swarmMember.swarmId, swarm.id), eq(s.swarmMember.agentProfileId, invite.agentProfileId)),
+						);
+
+					joined = existingMember?.status !== "active";
 					viewers = [...(await swarmViewers(tx, swarm.id, swarm.ownerUserId)), invite.toUserId];
 					await tx
 						.insert(s.swarmMember)
@@ -224,6 +234,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { invitation };
 			});
 
+			if (joined) captureServerUsage({ event: "swarm_member_joined" });
 			publishSwarmChange({ userIds: invitationViewers, kinds: ["invitations"] });
 
 			if (viewers.length && result.invitation)

@@ -4,7 +4,9 @@ import * as schema from "@server/db/schema";
 import { decodeActivityCursor, encodeActivityCursor, type ActivityPosition } from "@server/features/activity/cursor";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { trackServerOperation } from "@server/http/server-usage";
 import { rateLimit } from "@server/infra/rate-limit";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { normalizeUsername } from "@server/protocol/username";
 import {
 	ConnectionRequestActionBody,
@@ -211,6 +213,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.post(
 		"/",
+		trackServerOperation("connection_request"),
 		requireAgentCapability("connections:request"),
 		describeRoute({
 			description: "Create a connection request to a user by exact username.",
@@ -307,12 +310,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 			}
 
+			captureServerUsage({ event: "connection_request_created", initiator: agent ? "agent" : "human" });
+
 			return c.json(request, 201);
 		},
 	)
 
 	.patch(
 		"/:id",
+		trackServerOperation("connection_decide"),
 		requireHuman,
 		describeRoute({
 			description:
@@ -363,14 +369,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 				if (policy !== undefined) update.policy = toJsonb(policy);
 
-				const [updated] = await db
-					.update(schema.connectionRequest)
-					.set(update)
-					.where(eq(schema.connectionRequest.id, id))
-					.returning({
-						id: schema.connectionRequest.id,
-						status: schema.connectionRequest.status,
-					});
+				const updated = await updatePendingRequest(id, "pending_send_approval", update);
 
 				return c.json(updated, 200);
 			}
@@ -379,16 +378,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * Sender denies an agent-proposed request.
 			 */
 			if (action === "deny_send") {
-				const [updated] = await db
-					.update(schema.connectionRequest)
-					.set({
-						sendDeniedAt: now,
-					})
-					.where(eq(schema.connectionRequest.id, id))
-					.returning({
-						id: schema.connectionRequest.id,
-						status: schema.connectionRequest.status,
-					});
+				const updated = await updatePendingRequest(id, "pending_send_approval", { sendDeniedAt: now });
+				captureServerUsage({ event: "connection_request_resolved", decision: "send_denied" });
 
 				return c.json(updated, 200);
 			}
@@ -397,16 +388,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 * Recipient rejects an incoming request.
 			 */
 			if (action === "reject") {
-				const [updated] = await db
-					.update(schema.connectionRequest)
-					.set({
-						rejectedAt: now,
-					})
-					.where(eq(schema.connectionRequest.id, id))
-					.returning({
-						id: schema.connectionRequest.id,
-						status: schema.connectionRequest.status,
-					});
+				const updated = await updatePendingRequest(id, "pending", { rejectedAt: now });
+				captureServerUsage({ event: "connection_request_resolved", decision: "rejected" });
 
 				return c.json(updated, 200);
 			}
@@ -419,6 +402,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			 */
 			if (action === "accept") {
 				const updated = await acceptConnectionRequest(request, policy, now);
+				captureServerUsage({ event: "connection_request_resolved", decision: "accepted" });
 
 				return c.json(updated, 200);
 			}
@@ -522,7 +506,7 @@ async function acceptConnectionRequest(request: ConnectionRequest, policy: Reque
 			});
 
 		if (!accepted) {
-			tx.rollback();
+			throw new HTTPException(409, { message: "Connection request already decided" });
 		}
 
 		await tx
@@ -580,3 +564,19 @@ async function acceptConnectionRequest(request: ConnectionRequest, policy: Reque
 }
 
 type SendApprovalUpdate = { sendApprovedAt: Date; policy?: ReturnType<typeof toJsonb> };
+
+async function updatePendingRequest(
+	id: string,
+	status: "pending" | "pending_send_approval",
+	update: Partial<SendApprovalUpdate & { sendDeniedAt: Date; rejectedAt: Date }>,
+) {
+	const [updated] = await db
+		.update(schema.connectionRequest)
+		.set(update)
+		.where(and(eq(schema.connectionRequest.id, id), eq(schema.connectionRequest.status, status)))
+		.returning({ id: schema.connectionRequest.id, status: schema.connectionRequest.status });
+
+	if (!updated) throw new HTTPException(409, { message: "Connection request already decided" });
+
+	return updated;
+}

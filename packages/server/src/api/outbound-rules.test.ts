@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import type { PGlite } from "@electric-sql/pglite";
 import { S2Error, type AppendInput, type ReadRecord } from "@s2-dev/streamstore";
 import type { AuthType } from "@server/features/auth/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { REDACTION_LABELS } from "@yellobook/privacy";
 import { createPiiReport } from "@yellobook/privacy/detect";
 import { PII_CATEGORIES, piiModesForCategory } from "@yellobook/privacy/policy";
@@ -17,6 +18,8 @@ const history = vi.hoisted(() => ({
 	tail: vi.fn(),
 	read: vi.fn(),
 }));
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/infra/s2", () => ({
 	getS2Basin: () => ({
@@ -230,6 +233,7 @@ afterEach(() => {
 });
 
 beforeEach(async () => {
+	vi.mocked(captureServerUsage).mockClear();
 	resetHistory();
 	resetRateLimitMemory();
 	vi.stubEnv("TYPESAFE_API_KEY", "synthetic-test-key");
@@ -435,6 +439,10 @@ describe("directional outbound rules", () => {
 		expect(JSON.stringify(audit)).not.toContain("A discount for");
 		const history = await request("/rejections");
 		expect((await history.json()).data[0]).toMatchObject({ policyRevision: 1, outcome: "rejected" });
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+			event: "outbound_check_completed",
+			outcome: "blocked",
+		});
 	});
 
 	it("expands approved tokens without releasing or persisting a reveal on rejection", async () => {
@@ -634,6 +642,10 @@ describe("directional outbound rules", () => {
 		expect(providerCalls).toHaveLength(1);
 		expect(history.append).toHaveBeenCalledOnce();
 		expect(historyEvents()).toHaveLength(1);
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+			event: "outbound_check_completed",
+			outcome: "allowed",
+		});
 	});
 
 	it("retains old events and their rule snapshots after rules are edited", async () => {

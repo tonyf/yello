@@ -101,11 +101,19 @@ export function PrivacySettings() {
 					</output>
 				)}
 				<p className="text-sm text-muted-foreground">
-					Turning this off stops collection and requests deletion of your previous analytics.
+					Turning this off stops account-linked analytics and requests deletion of your previous account-linked
+					events.
 				</p>
 				{preference?.choice === "granted" && !preference.available && !error && (
-					<p className="text-sm text-muted-foreground">Your choice is saved. Collection is currently paused.</p>
+					<p className="text-sm text-muted-foreground">
+						Your choice is saved. Account-linked collection is currently paused.
+					</p>
 				)}
+				<p className="text-sm text-muted-foreground">
+					Yello also sends PostHog server usage events to measure action counts and success rates. These exclude
+					account and resource identifiers and content, use a fresh random identity for each event, and continue
+					regardless of this setting.
+				</p>
 				<ConsentError />
 			</CardContent>
 			<CardFooter>

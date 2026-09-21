@@ -23,7 +23,7 @@ import { billingPlugin } from "./billing-plugin";
 import { recordCliLogin } from "./cli-login";
 import { authEmailNotificationsPlugin } from "./email-notifications";
 import { seatAwareAdapter } from "./seat-adapter";
-import { recordSignupLegalAcceptance, validateSignupLegalAcceptance } from "./signup-legal";
+import { recordAccountCreation, validateSignupLegalAcceptance } from "./signup-legal";
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -32,7 +32,7 @@ export const auth = betterAuth({
 	database: seatAwareAdapter(),
 	databaseHooks: {
 		session: { create: { after: recordCliLogin } },
-		user: { create: { before: validateSignupLegalAcceptance, after: recordSignupLegalAcceptance } },
+		user: { create: { before: validateSignupLegalAcceptance, after: recordAccountCreation } },
 	},
 	advanced: {
 		database: {

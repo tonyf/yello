@@ -5,6 +5,7 @@ import {
 	legalScope,
 	recordTermsAcceptance,
 } from "@server/features/legal";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
 
@@ -36,7 +37,9 @@ export async function validateSignupLegalAcceptance(_user: { id: string }, conte
 	acceptedSignup(context);
 }
 
-export async function recordSignupLegalAcceptance(user: { id: string }, context: SignupContext) {
+export async function recordAccountCreation(user: { id: string }, context: SignupContext) {
+	captureServerUsage({ event: "account_created" });
+
 	if (!acceptedSignup(context)) return;
 
 	// Better Auth runs this after account creation commits. If evidence cannot be

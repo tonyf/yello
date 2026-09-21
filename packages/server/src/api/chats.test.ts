@@ -4,6 +4,7 @@ import { addDiscoveryListener, type DiscoveryInvalidation } from "@server/featur
 import { discoveryEvents } from "@server/features/chat-discovery/stream";
 import { DirectionalStore } from "@server/features/chat/directional-store";
 import { apiBodyLimit } from "@server/http/middleware";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { decodeConversationCursor, newDirectionalLayout } from "@server/protocol/directional";
 import { RULE_ERROR_STATUS } from "@server/protocol/outbound-rules";
 import type { SQL } from "drizzle-orm";
@@ -30,6 +31,8 @@ const mocks = vi.hoisted(() => ({
 	prepare: vi.fn(),
 	persistReveals: vi.fn(),
 }));
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/infra/redis", () => ({
 	getRedisClient: () => (mocks.redisEnabled ? { send: mocks.redisPublish } : null),
@@ -265,6 +268,7 @@ it("receipt-only operations do not invoke rule validation", async () => {
 	expect(response.status).toBe(201);
 	expect(mocks.prepare).not.toHaveBeenCalled();
 	expect(mocks.append).toHaveBeenCalledTimes(1);
+	expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "chat_message_committed" }));
 });
 
 it("appends message and explicit receipt in one S2 batch without a PostgreSQL journal", async () => {
@@ -290,6 +294,10 @@ it("appends message and explicit receipt in one S2 batch without a PostgreSQL jo
 		"chat.message",
 		"chat.receipt",
 	]);
+	expect(vi.mocked(captureServerUsage).mock.calls.map(([event]) => event)).toEqual([
+		{ event: "chat_message_committed", relationship: "same_owner" },
+		{ event: "server_operation_completed", operation: "message_append", outcome: "success" },
+	]);
 });
 
 it("never retries an uncertain S2 append", async () => {
@@ -298,11 +306,17 @@ it("never retries an uncertain S2 append", async () => {
 	expect(response.status).toBe(503);
 	expect(await response.json()).toEqual({ error: "append_requires_inspection" });
 	expect(mocks.append).toHaveBeenCalledTimes(1);
+	expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({
+		event: "server_operation_completed",
+		operation: "message_append",
+		outcome: "unconfirmed",
+	});
 });
 
 it("rejects stale positions without appending", async () => {
 	expect((await send({ ...body(), expectedPosition: "1" })).status).toBe(409);
 	expect(mocks.append).not.toHaveBeenCalled();
+	expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "chat_message_committed" }));
 });
 
 it("rejects numeric cursors and foreign sender filters", async () => {
@@ -494,6 +508,7 @@ it("returns an existing chat while stream provisioning is unavailable", async ()
 	expect(await response.json()).toMatchObject({ id: chatId });
 	expect(mocks.create).not.toHaveBeenCalled();
 	expect(mocks.remove).not.toHaveBeenCalled();
+	expect(captureServerUsage).not.toHaveBeenCalledWith(expect.objectContaining({ event: "chat_created" }));
 });
 
 it("includes a receipt that arrives while the transcript snapshot is being captured", async () => {
@@ -800,4 +815,10 @@ it("requires a client report before appending a message", async () => {
 	expect(response.status).toBe(400);
 	expect(mocks.prepare).not.toHaveBeenCalled();
 	expect(mocks.append).not.toHaveBeenCalled();
+});
+
+it("counts a durable message even if post-append reveal bookkeeping fails", async () => {
+	mocks.markDelivered.mockRejectedValueOnce(new Error("bookkeeping unavailable"));
+	expect((await send(body())).status).toBe(500);
+	expect(captureServerUsage).toHaveBeenCalledWith({ event: "chat_message_committed", relationship: "same_owner" });
 });

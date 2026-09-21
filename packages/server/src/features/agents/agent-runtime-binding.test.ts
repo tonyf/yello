@@ -1,3 +1,4 @@
+import { captureServerUsage } from "@server/infra/server-usage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 	select: vi.fn(),
 	transaction: vi.fn(),
 }));
+
+vi.mock("@server/infra/server-usage", () => ({ captureServerUsage: vi.fn() }));
 
 vi.mock("@server/db", () => ({
 	db: {
@@ -328,6 +331,10 @@ describe("agent runtime lifecycle", () => {
 				},
 			}),
 		);
+		expect(vi.mocked(captureServerUsage).mock.calls.map(([event]) => event)).toEqual([
+			{ event: "agent_profile_created", kind: "ephemeral" },
+			{ event: "agent_runtime_bound", kind: "ephemeral" },
+		]);
 	});
 
 	it("returns an existing ephemeral profile after an insert conflict", async () => {
@@ -340,6 +347,7 @@ describe("agent runtime lifecycle", () => {
 			created: false,
 			profile: ephemeral,
 		});
+		expect(captureServerUsage).not.toHaveBeenCalled();
 	});
 
 	it("distinguishes a username conflict from a runtime binding conflict", async () => {
@@ -374,6 +382,7 @@ describe("agent runtime lifecycle", () => {
 		mockInsert(error);
 
 		await expect(activateEphemeralAgentRuntime(ephemeralInput())).rejects.toBe(error);
+		expect(captureServerUsage).not.toHaveBeenCalled();
 	});
 
 	it("does not approve a runtime for a profile the caller cannot own", async () => {
@@ -438,6 +447,7 @@ describe("agent runtime lifecycle", () => {
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });
 		expect(mocks.revokeAgent).toHaveBeenCalledWith(expect.objectContaining({ body: { agent_id: oldAgentAuthId } }));
 		expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(mocks.revokeAgent.mock.invocationCallOrder[0] ?? 0);
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "agent_runtime_bound", kind: "persistent" });
 	});
 
 	it("keeps a committed binding when cleanup revocation fails", async () => {
@@ -447,6 +457,7 @@ describe("agent runtime lifecycle", () => {
 		mockUpdate([updated]);
 
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });
+		expect(captureServerUsage).toHaveBeenCalledExactlyOnceWith({ event: "agent_runtime_bound", kind: "persistent" });
 	});
 
 	it("uses compare-and-swap to reject a concurrent binding change", async () => {
@@ -459,6 +470,7 @@ describe("agent runtime lifecycle", () => {
 
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "binding_conflict" });
 		expect(mocks.revokeAgent).not.toHaveBeenCalled();
+		expect(captureServerUsage).not.toHaveBeenCalled();
 	});
 
 	it("treats a unique-conflict winner with the requested binding as success", async () => {
@@ -467,5 +479,6 @@ describe("agent runtime lifecycle", () => {
 		mockUpdate(Object.assign(new Error("unique"), { code: "23505" }));
 
 		await expect(bindPersistentAgentRuntime(bindInput())).resolves.toEqual({ ok: true, profile: updated });
+		expect(captureServerUsage).not.toHaveBeenCalled();
 	});
 });

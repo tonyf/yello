@@ -271,7 +271,7 @@ describe("optional product analytics", () => {
 		failLoad = false;
 		preferences.set(alice, { ...grant(), available: false });
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-		await screen.findByText("Your choice is saved. Collection is currently paused.");
+		await screen.findByText("Your choice is saved. Account-linked collection is currently paused.");
 		expect(sent).toHaveLength(0);
 	});
 
@@ -504,7 +504,7 @@ it("lets the account choose analytics while collection is unavailable", async ()
 	render(view(true));
 	await waitFor(() => expect(screen.getByRole("switch", { name: "Product analytics" })).toBeEnabled());
 	fireEvent.click(screen.getByRole("switch"));
-	await screen.findByText("Your choice is saved. Collection is currently paused.");
+	await screen.findByText("Your choice is saved. Account-linked collection is currently paused.");
 	expect(screen.getByRole("switch")).toBeChecked();
 	expect(preferences.get(alice)?.choice).toBe("granted");
 	expect(sent).toHaveLength(0);

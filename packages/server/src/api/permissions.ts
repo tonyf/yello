@@ -12,7 +12,9 @@ import {
 	decidePermissionRequest,
 	permissionRequestSelection,
 } from "@server/features/data-sharing/requests";
+import { trackServerOperation } from "@server/http/server-usage";
 import { decryptSecret } from "@server/infra/secret-encryption";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { ChatIdParam } from "@server/schemas/chats";
 import {
 	ChatGrantListResponse,
@@ -667,6 +669,7 @@ const app = new Hono<{
 	 */
 	.patch(
 		"/:chatId/permission-requests/:id",
+		trackServerOperation("sharing_decide"),
 		requireHuman,
 		describeRoute({
 			description: "Approve or deny a pending data-sharing permission request.",
@@ -787,6 +790,8 @@ const app = new Hono<{
 					409,
 				);
 			}
+
+			captureServerUsage({ event: "sharing_request_resolved", decision: status });
 
 			const [updated] = await db
 				.select(permissionRequestSelection)

@@ -8,6 +8,7 @@ import {
 	syncPublicAgentUsage,
 } from "@server/features/billing";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
 import { and, eq, isNull } from "drizzle-orm";
@@ -278,6 +279,9 @@ export async function activateEphemeralAgentRuntime(
 		return lifecycleFailure("runtime_not_active", "Approved runtime is not active for this user", 409);
 
 	if (result.created && result.profile) {
+		captureServerUsage({ event: "agent_profile_created", kind: "ephemeral" });
+		captureServerUsage({ event: "agent_runtime_bound", kind: "ephemeral" });
+
 		if (result.profile.visibility === "public") void syncPublicAgentUsage(result.profile);
 
 		return { ok: true, created: true, profile: result.profile };
@@ -367,6 +371,7 @@ export async function bindPersistentAgentRuntime(
 			.returning();
 
 		if (!updated) return lifecycleFailure("binding_conflict", "Agent binding changed; try again", 409);
+		captureServerUsage({ event: "agent_runtime_bound", kind: "persistent" });
 
 		if (target.agentAuthId) await revokePreviousRuntime(input, target.agentAuthId);
 

@@ -4,7 +4,9 @@ import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { type AuthenticatedAuthType, requireAgent, requireAgentCapability, requireAuth } from "@server/features/auth";
 import { boardAccess, boardAuthor, boardContent, boardError, notifyBoard } from "@server/features/swarms/board";
 import { publishSwarmChange, swarmEvents } from "@server/features/swarms/events";
+import { trackServerOperation } from "@server/http/server-usage";
 import { rateLimit } from "@server/infra/rate-limit";
+import { captureServerUsage } from "@server/infra/server-usage";
 import { advisorySSE } from "@server/infra/sse";
 import {
 	BoardBriefSaveResponse,
@@ -224,6 +226,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 	.post(
 		"/:swarmId/posts",
+		trackServerOperation("swarm_post"),
 		boardDocumentation("Publish a post or reply for current participants.", BoardPublishResponse, 201),
 		write,
 		validator("param", BoardParams),
@@ -286,6 +289,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return { post, redacted: body !== input.body, agentRecipients };
 			});
 
+			captureServerUsage({ event: "swarm_post_created", kind: input.parentId ? "reply" : "post" });
 			publishSwarmChange({
 				userIds: result.post.audience,
 				agentRecipients: result.agentRecipients,

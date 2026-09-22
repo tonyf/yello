@@ -20,6 +20,7 @@ export const analyticsPreference = pgTable("analytics_preference", {
 	choice: text("choice", { enum: ["granted", "denied"] }).notNull(),
 	version: text("version").notNull(),
 	revision: uuid("revision").notNull(),
+	// Legacy browser identity retained for erasure; new captures use userId.
 	distinctId: uuid("distinct_id"),
 	updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

@@ -82,10 +82,11 @@ totals, and weekly trends without Yello maintaining time buckets or totals.
   the fraction of messages needing approval.
 - If the denominator is zero, show no data. Do not show 0% or 100%.
 
-Stable actor identities support unique actors, retention, and per-actor funnels.
+Stable user identities support account retention and funnels. Count distinct
+`agent_id` when measuring individual agents.
 Filter `actor_type` to distinguish humans from agents. For account-wide adoption,
-count distinct `user_id` across both types; distinct IDs alone mix people and agents.
-Browser grant identities are separate and are never aliased into server identities.
+count distinct `user_id` across both types; `distinctId` is also the user ID.
+Historical browser grant identities remain separate and are not aliased into user profiles.
 If latency is added later, record an event's numeric duration and let PostHog
 calculate the distribution. Do not add a local histogram or aggregation layer.
 
@@ -96,17 +97,18 @@ happens. Its standard background transport may batch HTTP requests, but every
 action remains an individual event with its own timestamp. No Yello counter
 tables, rollup jobs, daily exports, custom queues, or analytics event store.
 
-Use the authenticated agent profile ID as `distinctId` for agent actions and the
-user ID for human actions. Agent Auth runtime IDs, request-body targets, resource
+Use the authenticated user ID as `distinctId` for both agent and human actions.
+Record the authenticated agent profile ID only in the event’s `agent_id`. Agent Auth runtime IDs, request-body targets, resource
 owners, and newly created profiles are not the acting identity. A human who
 creates or binds an agent is still the human actor. Include `user_id`, optional
-`agent_id`, `actor_type`, `source: server_usage`, and `schema_version: 2`.
-Person processing remains enabled for provider deletion. Set `owner_user_id` and `actor_type` as person properties. Human account
+`agent_id`, `actor_type`, `source: server_usage`, and `schema_version: 3`.
+Person processing remains enabled for provider deletion. Set `owner_user_id` as a person property. Keep the acting `actor_type` on the event,
+so an agent action cannot change the owner’s profile type. User account
 profiles also receive email, name, and username through SDK identify calls on
 signup, login, and account updates. Only these account fields are selected.
-Browser profiles receive the same fields after validating the current consent
-grant, using that grant ID without aliasing it to the stable account ID. Do not alias human and
-agent identities. Disable GeoIP and exception autocapture.
+Browser page views identify the same user profile after validating the current
+consent revision. Revisions are concurrency tokens, not PostHog identities.
+Historical browser and agent profiles are not aliased into the user profile. Disable GeoIP and exception autocapture.
 
 The action schema rejects other organization, host, session, chat, swarm,
 message, and request identifiers; names; emails; IP addresses; user agents;
@@ -117,8 +119,9 @@ Keep each event intact across the SDK's own network retries.
 
 Privacy settings explicitly control browser/page analytics only. Saved browser
 refusals remain in force. Server usage does not consult that preference.
-Browser withdrawal queues only the retired random grant ID. It must not queue
-the raw user ID now used by always-on server events.
+Browser withdrawal stops future collection without deleting shared user history.
+Only a preexisting legacy grant ID is queued on a preference change. Account
+deletion queues the user ID as well as retained legacy browser and agent IDs.
 
 The two-column `analytics_agent_identity` table retains each agent's owner
 through profile retirement, solely to support account erasure. It has no event

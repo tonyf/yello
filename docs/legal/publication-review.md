@@ -142,11 +142,11 @@ processing arrangements support it. Use a new version/date if publication is
 later, and never edit a version after anyone has accepted it. Apply migrations
 and deploy web/server together before activation. The two DOCX files are review
 copies of the original Markdown in `packages/server/legal/2026-09-18`. The
-current draft is `packages/server/legal/2026-09-21`, which includes server usage
-and optional browser analytics disclosures, stable user and agent IDs, and
+current draft is `packages/server/legal/2026-09-21.1`, which includes server usage
+and optional browser analytics disclosures, a shared user identity with per-event agent attribution, and
 email, name, and username on human analytics profiles. Server collection remains
 independent of the browser preference. Earlier versions are unchanged.
-When activating this version, set `YELLO_LEGAL_VERSION=2026-09-21` in the same
+When activating this version, set `YELLO_LEGAL_VERSION=2026-09-21.1` in the same
 deployment; any prior acceptances remain evidence for their original version.
 
 A simple public document can coexist with required operational and legal work.

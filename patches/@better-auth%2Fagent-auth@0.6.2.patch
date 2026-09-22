@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..3f76cdd980fa22af843bb8262a4dbd11cdf8f5b7 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..beb1b9fb8c4ee5e0b5cea1c1a3ad94704fe786bf 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -60,7 +60,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..3f76cdd980fa22af843bb8262a4dbd11
          const list = activeGrantsByCapability.get(g.capability) ?? [];
          list.push(g);
          activeGrantsByCapability.set(g.capability, list);
-@@ -3499,21 +3493,9 @@ function reactivateAgent(opts) {
+@@ -3499,21 +3493,22 @@ function reactivateAgent(opts) {
        const now = /* @__PURE__ */ new Date();
        const isHostLinked = !!host.userId;
        const needsApproval = !isHostLinked && baseCapabilityIds.length > 0;
@@ -79,13 +79,26 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..3f76cdd980fa22af843bb8262a4dbd11
 -          userId: agent.userId
 -        }
 -      );
-+      // An unlinked host still sends the runtime back through approval, but the
-+      // runtime's existing grants are preserved rather than decayed to the
-+      // host budget. See the note in transparentReactivation.
++      // A reactivating runtime keeps the grants its owner approved; see the note
++      // in transparentReactivation. The approval branch still rewrites them to
++      // the host budget, so what the approval screen lists stays exactly what
++      // approving activates.
++      if (needsApproval) {
++        await createGrantRows(
++          ctx.context.adapter,
++          agent.id,
++          baseCapabilityIds,
++          agent.userId,
++          {
++            clearExisting: true,
++            status: "pending"
++          }
++        );
++      }
        const newStatus = needsApproval ? "pending" : "active";
        const expiresAt = !needsApproval && opts.agentSessionTTL > 0 ? new Date(now.getTime() + opts.agentSessionTTL * 1e3) : null;
        await ctx.context.adapter.update({
-@@ -4105,11 +4087,14 @@ function register(opts, jtiCache, jwksCache) {
+@@ -4105,11 +4100,14 @@ function register(opts, jtiCache, jwksCache) {
          validateKeyAlgorithm(publicKey, opts.allowedKeyAlgorithms);
        }
        if (opts.maxAgentsPerUser > 0 && userId) {

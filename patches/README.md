@@ -9,17 +9,22 @@ the fixes and passes the regressions.
   request. Both SSE and polling use the same completion check.
 - `@better-auth/agent-auth`: Expired active grants must not hide pending or renewed
   grants in status responses or prevent approval from issuing a new grant.
+- `@better-auth/agent-auth`: The runtime quota counts only unexpired agents, so an
+  expired runtime no longer consumes one of `maxAgentsPerUser`.
 - `@better-auth/agent-auth`: Reactivating an expired runtime leaves its capability
   grants alone. Upstream rebuilds them from the host's `default_capabilities` with
   `clearExisting`, which deletes every grant the owner approved and replaces it
-  with whatever that budget currently holds. A revoked host still blocks
-  reactivation, and an unlinked host still sends the runtime back through
-  approval.
+  with whatever that budget currently holds. Both reactivation paths are patched,
+  the automatic one and `POST /agent/reactivate`. A revoked host still blocks
+  reactivation. An unlinked host still sends the runtime back through approval,
+  and that branch still rewrites the grants to the budget, so what the approval
+  screen lists stays exactly what approving activates.
 
 The CLI process tests cover pending grants, denial while the agent remains active,
 selection changes, and grant reuse. The live CLI workflow verifies renewal of an
 expired ten-minute publication grant through the existing owner approval endpoint.
-`packages/server/integration/agent-reactivation.test.ts` covers the third patch.
+`packages/server/integration/agent-reactivation.test.ts` covers both call sites of
+the last patch.
 
 ## Why reactivation must not read the host budget
 
@@ -32,3 +37,8 @@ this patch, silently stripped every capability from every runtime on that host a
 hour later. Leaving the budget populated instead would reopen approval-free
 registration and would widen any runtime narrowed through
 `yello agent login --capability` back up to the full default set.
+
+One consequence worth knowing: `clearExisting` was also the de facto garbage
+collector for grant rows. Nothing prunes them now, so they accumulate one per
+capability request and renewal. The volume is user-driven and the table is
+indexed on `agent_id`, so this is a note rather than a problem.

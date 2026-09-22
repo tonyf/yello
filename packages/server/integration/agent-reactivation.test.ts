@@ -69,7 +69,7 @@ describe("reactivation preserves approved grants", () => {
 	beforeEach(async () => {
 		await db
 			.update(schema.agentHost)
-			.set({ status: "active", defaultCapabilities: JSON.stringify([...capabilities]) })
+			.set({ status: "active", userId, defaultCapabilities: JSON.stringify([...capabilities]) })
 			.where(eq(schema.agentHost.id, hostId));
 	});
 
@@ -157,6 +157,24 @@ describe("reactivation preserves approved grants", () => {
 		return response;
 	}
 
+	/** Expire the runtime, then call the explicit host-JWT reactivation route. */
+	async function expireThenReactivate(agentId: string) {
+		await db
+			.update(schema.agentAuth)
+			.set({ status: "expired", expiresAt: new Date(Date.now() - 60_000) })
+			.where(eq(schema.agentAuth.id, agentId));
+
+		const hostJwt = await signHostJWT({ hostKeypair, audience: issuer, hostName: "Reactivation host" });
+
+		return auth.handler(
+			new Request(`${issuer}/agent/reactivate`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${hostJwt}`, "content-type": "application/json" },
+				body: JSON.stringify({ agent_id: agentId }),
+			}),
+		);
+	}
+
 	test("an emptied host budget no longer deletes a live runtime's grants", async () => {
 		const { agentId, agentKeypair } = await register(capabilities);
 
@@ -196,6 +214,45 @@ describe("reactivation preserves approved grants", () => {
 
 		expect(response.status).toBe(200);
 		expect(await activeGrants(agentId)).toEqual([]);
+	}, 30_000);
+
+	test("the explicit reactivate route keeps the grants of a linked host's runtime", async () => {
+		const narrowed = ["profile:read", "chats:read"];
+		const { agentId } = await register(narrowed);
+
+		await db.update(schema.agentHost).set({ defaultCapabilities: "[]" }).where(eq(schema.agentHost.id, hostId));
+
+		const response = await expireThenReactivate(agentId);
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.status).toBe("active");
+		expect(await activeGrants(agentId)).toEqual([...narrowed].sort());
+	}, 30_000);
+
+	// Unreachable while the plugin runs delegated-only, but it pins the branch:
+	// an approval screen lists the host budget, so approving must activate that
+	// budget rather than silently restoring whatever the runtime held before.
+	test("an unlinked host rewrites grants to the budget it asks approval for", async () => {
+		const narrowed = ["profile:read", "chats:read"];
+		const { agentId } = await register(narrowed);
+
+		await db.update(schema.agentHost).set({ userId: null }).where(eq(schema.agentHost.id, hostId));
+
+		const response = await expireThenReactivate(agentId);
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.status).toBe("pending");
+
+		const pending = await db
+			.select({ capability: schema.agentCapabilityGrant.capability, status: schema.agentCapabilityGrant.status })
+			.from(schema.agentCapabilityGrant)
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+
+		expect(await activeGrants(agentId)).toEqual([]);
+		expect(pending.map((grant) => grant.capability).sort()).toEqual([...capabilities].sort());
+		expect(pending.every((grant) => grant.status === "pending")).toBe(true);
 	}, 30_000);
 
 	test("a revoked host still blocks reactivation", async () => {

@@ -32,7 +32,7 @@ function getClient() {
 	return client;
 }
 
-/** Best-effort product events with stable authenticated user or agent identities. */
+/** Best-effort product events with stable authenticated user identities and per-event agent attribution. */
 export function captureServerUsage(input: ServerUsageEvent, identity: ServerUsageActor): void {
 	try {
 		const parsed = serverUsageEvent.safeParse(input);
@@ -54,16 +54,16 @@ export function captureServerUsage(input: ServerUsageEvent, identity: ServerUsag
 		const properties = {
 			...actionProperties,
 			source: "server_usage",
-			schema_version: 2,
+			schema_version: 3,
 			$process_person_profile: true,
 			actor_type: actorType,
 			user_id: userId,
 			agent_id: agentId,
-			$set: { owner_user_id: userId, actor_type: actorType },
+			$set: { owner_user_id: userId },
 		};
 
 		sdk.capture({
-			distinctId: agentId ?? userId,
+			distinctId: userId,
 			event,
 			timestamp: new Date(),
 			disableGeoip: true,

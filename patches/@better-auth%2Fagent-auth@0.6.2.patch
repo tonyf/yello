@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..97ea086ac451c2be39df2eba4ded0f00c34ce5b1 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..3f76cdd980fa22af843bb8262a4dbd11cdf8f5b7 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -12,7 +12,25 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..97ea086ac451c2be39df2eba4ded0f00
    const STATUS_PRIORITY = { active: 0, pending: 1, denied: 2, revoked: 3 };
    const best = /* @__PURE__ */ new Map();
    for (const g of withoutConsumed) {
-@@ -1924,14 +1925,12 @@ function approveCapability(opts, challengeCache = null) {
+@@ -948,14 +949,9 @@ function getAgentAuthAdapter(adapter, opts) {
+     if (agent.hostId) {
+       const host = await findHostById(agent.hostId);
+       if (!host || host.status === "revoked") return null;
+-      const baseCaps = parseCapabilityIds(host.defaultCapabilities);
+-      await createGrantRows2(
+-        agent.id,
+-        baseCaps,
+-        agent.userId,
+-        { clearExisting: true },
+-        { hostId: agent.hostId, userId: agent.userId }
+-      );
++      // Reactivation keeps the grants the owner approved. Rebuilding them from
++      // the host budget deleted every grant whenever that budget was empty and
++      // widened a deliberately narrowed runtime whenever it was not.
+     }
+     const expiresAt = opts.agentSessionTTL > 0 ? new Date(now.getTime() + opts.agentSessionTTL * 1e3) : null;
+     await updateAgent2(agent.id, {
+@@ -1924,14 +1920,12 @@ function approveCapability(opts, challengeCache = null) {
          const age = (Date.now() - sessionCreated) / 1e3;
          if (age > freshWindow) {
            const description = "A fresh authentication session is required for this operation. Please re-authenticate and try again.";
@@ -33,7 +51,7 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..97ea086ac451c2be39df2eba4ded0f00
            );
          }
        }
-@@ -2044,7 +2043,7 @@ function approveCapability(opts, challengeCache = null) {
+@@ -2044,7 +2038,7 @@ function approveCapability(opts, challengeCache = null) {
        }
        const activeGrantsByCapability = /* @__PURE__ */ new Map();
        for (const g of allGrants) {
@@ -42,7 +60,32 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..97ea086ac451c2be39df2eba4ded0f00
          const list = activeGrantsByCapability.get(g.capability) ?? [];
          list.push(g);
          activeGrantsByCapability.set(g.capability, list);
-@@ -4105,11 +4104,14 @@ function register(opts, jtiCache, jwksCache) {
+@@ -3499,21 +3493,9 @@ function reactivateAgent(opts) {
+       const now = /* @__PURE__ */ new Date();
+       const isHostLinked = !!host.userId;
+       const needsApproval = !isHostLinked && baseCapabilityIds.length > 0;
+-      await createGrantRows(
+-        ctx.context.adapter,
+-        agent.id,
+-        baseCapabilityIds,
+-        agent.userId,
+-        {
+-          clearExisting: true,
+-          status: needsApproval ? "pending" : "active"
+-        },
+-        needsApproval ? void 0 : {
+-          pluginOpts: opts,
+-          hostId: agent.hostId,
+-          userId: agent.userId
+-        }
+-      );
++      // An unlinked host still sends the runtime back through approval, but the
++      // runtime's existing grants are preserved rather than decayed to the
++      // host budget. See the note in transparentReactivation.
+       const newStatus = needsApproval ? "pending" : "active";
+       const expiresAt = !needsApproval && opts.agentSessionTTL > 0 ? new Date(now.getTime() + opts.agentSessionTTL * 1e3) : null;
+       await ctx.context.adapter.update({
+@@ -4105,11 +4087,14 @@ function register(opts, jtiCache, jwksCache) {
          validateKeyAlgorithm(publicKey, opts.allowedKeyAlgorithms);
        }
        if (opts.maxAgentsPerUser > 0 && userId) {

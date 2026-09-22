@@ -1,0 +1,212 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { generateKeypair, type Keypair, signAgentJWT, signHostJWT } from "@auth/agent";
+import { eq, inArray } from "drizzle-orm";
+
+const databaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
+
+if (!databaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/))
+	throw new Error("AGENT_BIND_TEST_DATABASE_URL must target the dedicated yello_agent_bind_test database");
+
+const baseUrl = "http://agent-reactivation.test";
+
+const issuer = `${baseUrl}/api/auth`;
+
+const userId = crypto.randomUUID();
+
+const hostId = crypto.randomUUID();
+
+const runtimeIds: string[] = [];
+
+/**
+ * Agent Auth expires a runtime after agentSessionTTL and reactivates it
+ * transparently on its next request. Reactivation must not rebuild the
+ * runtime's grants: rebuilding them from the host's default capabilities
+ * deleted every grant whenever that budget was empty, and widened a runtime
+ * narrowed through `yello agent login --capability` up to the full budget.
+ */
+describe("reactivation preserves approved grants", () => {
+	let auth: (typeof import("../src/features/auth/auth"))["auth"];
+	let db: (typeof import("../src/db"))["db"];
+	let dbPool: (typeof import("../src/db"))["dbPool"];
+	let schema: typeof import("../src/db/schema");
+	let capabilities: readonly string[];
+	let hostKeypair: Keypair;
+
+	beforeAll(async () => {
+		process.env.DATABASE_URL = databaseUrl;
+		process.env.BETTER_AUTH_URL = baseUrl;
+		process.env.BETTER_AUTH_SECRET = "agent-reactivation-integration-test-secret";
+		process.env.WEB_URL = baseUrl;
+		({ db, dbPool } = await import("../src/db"));
+		schema = await import("../src/db/schema");
+		({ auth } = await import("../src/features/auth/auth"));
+		({ DEFAULT_AGENT_CAPABILITIES: capabilities } = await import("../src/protocol/capabilities"));
+		hostKeypair = await generateKeypair();
+		const now = new Date();
+		await db.insert(schema.user).values({
+			id: userId,
+			name: "Reactivation owner",
+			username: `reactivation-${userId.slice(0, 8)}`,
+			email: `${userId}@example.test`,
+			emailVerified: true,
+			createdAt: now,
+			updatedAt: now,
+		});
+		await db.insert(schema.agentHost).values({
+			id: hostId,
+			name: "Reactivation host",
+			userId,
+			publicKey: JSON.stringify(hostKeypair.publicKey),
+			kid: hostKeypair.publicKey.kid,
+			// The budget a human authorized through POST /host/create.
+			defaultCapabilities: JSON.stringify([...capabilities]),
+			status: "active",
+			createdAt: now,
+			updatedAt: now,
+		});
+	});
+
+	beforeEach(async () => {
+		await db
+			.update(schema.agentHost)
+			.set({ status: "active", defaultCapabilities: JSON.stringify([...capabilities]) })
+			.where(eq(schema.agentHost.id, hostId));
+	});
+
+	afterAll(async () => {
+		if (!db) return;
+
+		if (runtimeIds.length) await db.delete(schema.agentAuth).where(inArray(schema.agentAuth.id, runtimeIds));
+		await db.delete(schema.agentHost).where(eq(schema.agentHost.id, hostId));
+		await db.delete(schema.user).where(eq(schema.user.id, userId));
+		await dbPool.close();
+	});
+
+	/** Register through the real endpoint so grants are created the way production creates them. */
+	async function register(requested: readonly string[]) {
+		const agentKeypair = await generateKeypair();
+
+		const hostJwt = await signHostJWT({
+			hostKeypair,
+			agentPublicKey: agentKeypair.publicKey,
+			audience: issuer,
+			hostName: "Reactivation host",
+		});
+
+		const response = await auth.handler(
+			new Request(`${issuer}/agent/register`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${hostJwt}`, "content-type": "application/json" },
+				body: JSON.stringify({
+					name: "Reactivation runtime",
+					mode: "delegated",
+					host_name: "Reactivation host",
+					capabilities: [...requested],
+				}),
+			}),
+		);
+
+		const body = await response.json();
+
+		expect(response.status, JSON.stringify(body)).toBe(200);
+		expect(body.status).toBe("active");
+		runtimeIds.push(body.agent_id);
+
+		return { agentId: body.agent_id as string, agentKeypair };
+	}
+
+	async function activeGrants(agentId: string) {
+		const now = new Date();
+
+		const grants = await db
+			.select({
+				capability: schema.agentCapabilityGrant.capability,
+				status: schema.agentCapabilityGrant.status,
+				expiresAt: schema.agentCapabilityGrant.expiresAt,
+			})
+			.from(schema.agentCapabilityGrant)
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+
+		return grants
+			.filter((grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now))
+			.map((grant) => grant.capability)
+			.sort();
+	}
+
+	/** Expire the runtime, then make one request so transparent reactivation runs. */
+	async function expireThenRequest(agentId: string, agentKeypair: Keypair, capability: string) {
+		await db
+			.update(schema.agentAuth)
+			.set({ expiresAt: new Date(Date.now() - 60_000) })
+			.where(eq(schema.agentAuth.id, agentId));
+
+		const agentJwt = await signAgentJWT({
+			agentKeypair,
+			agentId,
+			audience: issuer,
+			capabilities: [capability],
+		});
+
+		const response = await auth.handler(
+			new Request(`${issuer}/agent/session`, {
+				method: "GET",
+				headers: { authorization: `Bearer ${agentJwt}`, accept: "application/json" },
+			}),
+		);
+
+		return response;
+	}
+
+	test("an emptied host budget no longer deletes a live runtime's grants", async () => {
+		const { agentId, agentKeypair } = await register(capabilities);
+
+		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
+
+		// Ephemeral bootstrap closes the frictionless-registration window by
+		// clearing the budget. That must not reach an existing runtime's grants.
+		await db.update(schema.agentHost).set({ defaultCapabilities: "[]" }).where(eq(schema.agentHost.id, hostId));
+
+		const response = await expireThenRequest(agentId, agentKeypair, "profile:read");
+
+		expect(response.status).toBe(200);
+		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
+	}, 30_000);
+
+	test("reactivation does not widen a runtime narrowed through --capability", async () => {
+		const narrowed = ["profile:read", "chats:read"];
+		const { agentId, agentKeypair } = await register(narrowed);
+
+		expect(await activeGrants(agentId)).toEqual([...narrowed].sort());
+
+		const response = await expireThenRequest(agentId, agentKeypair, "chats:read");
+
+		expect(response.status).toBe(200);
+		expect(await activeGrants(agentId)).toEqual([...narrowed].sort());
+	}, 30_000);
+
+	test("a revoked grant stays revoked across reactivation", async () => {
+		const { agentId, agentKeypair } = await register(capabilities);
+
+		await db
+			.update(schema.agentCapabilityGrant)
+			.set({ status: "revoked", updatedAt: new Date() })
+			.where(eq(schema.agentCapabilityGrant.agentId, agentId));
+
+		const response = await expireThenRequest(agentId, agentKeypair, "profile:read");
+
+		expect(response.status).toBe(200);
+		expect(await activeGrants(agentId)).toEqual([]);
+	}, 30_000);
+
+	test("a revoked host still blocks reactivation", async () => {
+		const { agentId, agentKeypair } = await register(capabilities);
+
+		await db.update(schema.agentHost).set({ status: "revoked" }).where(eq(schema.agentHost.id, hostId));
+
+		const response = await expireThenRequest(agentId, agentKeypair, "profile:read");
+
+		// transparentReactivation refuses, so the runtime stays expired.
+		expect(response.status).toBe(401);
+		expect(await response.json()).toMatchObject({ error: "agent_expired" });
+	}, 30_000);
+});

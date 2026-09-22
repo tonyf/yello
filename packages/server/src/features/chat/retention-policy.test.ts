@@ -9,7 +9,7 @@ vi.mock("@server/features/billing", () => ({
 		scope.organizationId ?? scope.userId,
 }));
 
-import { chatRetentionPolicy, FREE_CHAT_RETENTION_SECONDS } from "./retention-policy";
+import { chatRetentionPolicy } from "./retention-policy";
 
 const free = { ageSecs: 864000 };
 
@@ -29,7 +29,6 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("conversation retention entitlement", () => {
 	it("retains ten days when both participants are free", async () => {
-		expect(FREE_CHAT_RETENTION_SECONDS).toBe(864000);
 		expect(await chatRetentionPolicy(scopes)).toEqual(free);
 	});
 	it.each(["owner", "peer"])("retains both directions when %s is paid", async (paid) => {

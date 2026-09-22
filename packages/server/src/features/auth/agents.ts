@@ -1,7 +1,7 @@
 import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { applyAgentProfileLifecycle } from "@server/features/agents/agent-profile-lifecycle";
-import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
+import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import { getWebUrl } from "@server/infra/portless";
 import type { BetterAuthPlugin } from "better-auth";
 
@@ -244,6 +244,12 @@ export const agentAuthPlugin = [
 		approvalMethods: ["device_authorization"], // "ciba"?
 		deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 		allowDynamicHostRegistration: true,
+		// A host's default capabilities are the budget reactivation rebuilds an
+		// expired runtime's grants from. Leaving it unset created dynamically
+		// registered and newly claimed hosts with an empty budget, which then
+		// deleted every grant of every runtime on that host. Approval is
+		// unaffected: a runtime on an unclaimed host still registers pending.
+		defaultHostCapabilities: [...DEFAULT_AGENT_CAPABILITIES],
 		capabilities: CAPABILITIES,
 		resolveGrantTTL: ({ capability }) =>
 			[AGENT_CAPABILITY.profilePublish, AGENT_CAPABILITY.profileShare].some((name) => name === capability)

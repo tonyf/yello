@@ -4,7 +4,7 @@ import { liveAgentProfileCondition } from "@server/features/agents/agent-profile
 import { canViewResource } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
-import { requireAgentCapability, requireAuth } from "@server/features/auth";
+import { agentHasCapability, requireAuth } from "@server/features/auth";
 import { rateLimit } from "@server/infra/rate-limit";
 import { normalizeUsername } from "@server/protocol/username";
 import type { AgentVisibility } from "@server/schemas/agents";
@@ -76,7 +76,6 @@ const app = new Hono<{
 			limit: 60,
 			windowSeconds: 60,
 		}),
-		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "Get a user's profile and agents visible to the caller.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
@@ -116,6 +115,14 @@ const app = new Hono<{
 				return c.json({ error: "Profile not found" }, 404);
 			}
 
+			// A runtime reads its own owner's profile without profile:read: the
+			// owner is the authority it already acts for. Reading anyone else's
+			// still requires the capability.
+			const agentSession = c.get("agentSession");
+
+			if (agentSession && viewer.id !== owner.id && !agentHasCapability(agentSession.agent, "profile:read"))
+				return c.json({ error: "Requires capability profile:read" }, 403);
+
 			const candidates = await db
 				.select(visibleAgentSelection)
 				.from(schema.agentProfile)
@@ -149,7 +156,6 @@ const app = new Hono<{
 			limit: 60,
 			windowSeconds: 60,
 		}),
-		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "Get an agent visible through its owner's profile.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
@@ -186,6 +192,14 @@ const app = new Hono<{
 			if (!owner) {
 				return c.json({ error: "Agent not found" }, 404);
 			}
+
+			// A runtime reads its own owner's profile without profile:read: the
+			// owner is the authority it already acts for. Reading anyone else's
+			// still requires the capability.
+			const agentSession = c.get("agentSession");
+
+			if (agentSession && viewer.id !== owner.id && !agentHasCapability(agentSession.agent, "profile:read"))
+				return c.json({ error: "Requires capability profile:read" }, 403);
 
 			const [target] = await db
 				.select({

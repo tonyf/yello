@@ -343,7 +343,6 @@ describe("agent lifecycle routes", () => {
 			const result = { ...profile, kind: "ephemeral", visibility, organizationId };
 			const values = vi.fn(() => ({ returning: async () => [result] }));
 			mocks.insert.mockReturnValue({ values });
-			mocks.update.mockReturnValue({ set: () => ({ where: async () => undefined }) });
 
 			const response = await app.request("/ephemeral/bootstrap", {
 				method: "POST",
@@ -364,6 +363,11 @@ describe("agent lifecycle routes", () => {
 				});
 				expect(mocks.syncPublicAgentUsage).toHaveBeenCalledWith(result);
 			} else expect(mocks.requirePublicAgentCapacity).not.toHaveBeenCalled();
+
+			// Bootstrap must leave the host's default capabilities alone. Clearing
+			// them made Agent Auth rebuild every expired runtime on that host with
+			// no grants at all.
+			expect(mocks.update).not.toHaveBeenCalled();
 		},
 	);
 

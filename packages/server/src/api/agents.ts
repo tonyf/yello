@@ -255,7 +255,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [runtime, grants, existing] = await Promise.all([
 				db.query.agentAuth.findFirst({
 					where: { id: { eq: agentId }, userId: { eq: user.id }, status: { eq: "active" } },
-					columns: { id: true, name: true, hostId: true },
+					columns: { id: true, name: true },
 				}),
 				db.query.agentCapabilityGrant.findMany({
 					where: { agentId: { eq: agentId } },
@@ -303,11 +303,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							updatedAt: now,
 						})
 						.returning();
-
-					await tx
-						.update(schema.agentHost)
-						.set({ defaultCapabilities: "[]", updatedAt: now })
-						.where(eq(schema.agentHost.id, runtime.hostId));
 
 					return profile;
 				});

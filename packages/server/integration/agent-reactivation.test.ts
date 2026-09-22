@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateKeypair, type Keypair, signAgentJWT, signHostJWT } from "@auth/agent";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 const databaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
 
@@ -14,8 +14,6 @@ const issuer = `${baseUrl}/api/auth`;
 const userId = crypto.randomUUID();
 
 const hostId = crypto.randomUUID();
-
-const runtimeIds: string[] = [];
 
 /**
  * Agent Auth expires a runtime after agentSessionTTL and reactivates it
@@ -67,6 +65,10 @@ describe("reactivation preserves approved grants", () => {
 	});
 
 	beforeEach(async () => {
+		// Each test registers its own runtime. Clearing them keeps the suite under
+		// maxAgentsPerUser however many tests it grows to, and the grant rows go
+		// with them through the cascade.
+		await db.delete(schema.agentAuth).where(eq(schema.agentAuth.hostId, hostId));
 		await db
 			.update(schema.agentHost)
 			.set({ status: "active", userId, defaultCapabilities: JSON.stringify([...capabilities]) })
@@ -76,7 +78,6 @@ describe("reactivation preserves approved grants", () => {
 	afterAll(async () => {
 		if (!db) return;
 
-		if (runtimeIds.length) await db.delete(schema.agentAuth).where(inArray(schema.agentAuth.id, runtimeIds));
 		await db.delete(schema.agentHost).where(eq(schema.agentHost.id, hostId));
 		await db.delete(schema.user).where(eq(schema.user.id, userId));
 		await dbPool.close();
@@ -110,7 +111,6 @@ describe("reactivation preserves approved grants", () => {
 
 		expect(response.status, JSON.stringify(body)).toBe(200);
 		expect(body.status).toBe("active");
-		runtimeIds.push(body.agent_id);
 
 		return { agentId: body.agent_id as string, agentKeypair };
 	}
@@ -157,7 +157,11 @@ describe("reactivation preserves approved grants", () => {
 		return response;
 	}
 
-	/** Expire the runtime, then call the explicit host-JWT reactivation route. */
+	/**
+	 * Expire the runtime, then call the explicit host-JWT reactivation route.
+	 * That route returns early on an active runtime, so the status moves too;
+	 * the transparent path only needs the timestamp.
+	 */
 	async function expireThenReactivate(agentId: string) {
 		await db
 			.update(schema.agentAuth)

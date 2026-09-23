@@ -71,7 +71,12 @@ describe("reactivation preserves approved grants", () => {
 		await db.delete(schema.agentAuth).where(eq(schema.agentAuth.hostId, hostId));
 		await db
 			.update(schema.agentHost)
-			.set({ status: "active", userId, defaultCapabilities: JSON.stringify([...capabilities]) })
+			.set({
+				status: "active",
+				userId,
+				defaultCapabilities: JSON.stringify([...capabilities]),
+				registrationRequiresApproval: false,
+			})
 			.where(eq(schema.agentHost.id, hostId));
 	});
 
@@ -184,14 +189,73 @@ describe("reactivation preserves approved grants", () => {
 
 		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
 
-		// Ephemeral bootstrap closes the frictionless-registration window by
-		// clearing the budget. That must not reach an existing runtime's grants.
+		// Legacy hosts may already have an empty budget. Reactivation must not
+		// rebuild grants from it.
 		await db.update(schema.agentHost).set({ defaultCapabilities: "[]" }).where(eq(schema.agentHost.id, hostId));
 
 		const response = await expireThenRequest(agentId, agentKeypair, "profile:read");
 
 		expect(response.status).toBe(200);
 		expect(await activeGrants(agentId)).toEqual([...capabilities].sort());
+	}, 30_000);
+
+	test("closing registration keeps the host budget for existing runtimes", async () => {
+		const narrowed = ["profile:read"];
+		const { agentId, agentKeypair } = await register(narrowed);
+		await db
+			.update(schema.agentHost)
+			.set({ registrationRequiresApproval: true })
+			.where(eq(schema.agentHost.id, hostId));
+
+		const secondKeypair = await generateKeypair();
+
+		const hostJwt = await signHostJWT({
+			hostKeypair,
+			agentPublicKey: secondKeypair.publicKey,
+			audience: issuer,
+			hostName: "Reactivation host",
+		});
+
+		const registration = await auth.handler(
+			new Request(`${issuer}/agent/register`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${hostJwt}`, "content-type": "application/json" },
+				body: JSON.stringify({
+					name: "Second runtime",
+					mode: "delegated",
+					capabilities: ["profile:read"],
+				}),
+			}),
+		);
+
+		const registrationBody = await registration.json();
+
+		expect(registration.status, JSON.stringify(registrationBody)).toBe(200);
+		expect(registrationBody.status).toBe("pending");
+		expect(registrationBody.agent_capability_grants).toMatchObject([
+			{ capability: "profile:read", status: "pending" },
+		]);
+
+		const agentJwt = await signAgentJWT({
+			agentKeypair,
+			agentId,
+			audience: issuer,
+			capabilities: ["profile:read"],
+		});
+
+		const escalation = await auth.handler(
+			new Request(`${issuer}/agent/request-capability`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${agentJwt}`, "content-type": "application/json" },
+				body: JSON.stringify({ capabilities: ["chats:list"] }),
+			}),
+		);
+
+		const escalationBody = await escalation.json();
+
+		expect(escalation.status, JSON.stringify(escalationBody)).toBe(200);
+		expect(escalationBody.status).toBe("active");
+		expect(await activeGrants(agentId)).toEqual(["chats:list", "profile:read"]);
 	}, 30_000);
 
 	test("reactivation does not widen a runtime narrowed through --capability", async () => {

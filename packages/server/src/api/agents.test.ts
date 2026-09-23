@@ -307,8 +307,9 @@ describe("agent lifecycle routes", () => {
 		mocks.insert.mockReturnValue({
 			values: () => ({ returning: async () => [ephemeral] }),
 		});
+		const setHost = vi.fn((_values: unknown) => ({ where: async () => undefined }));
 		mocks.update.mockReturnValue({
-			set: () => ({ where: async () => undefined }),
+			set: setHost,
 		});
 		mocks.transaction.mockImplementation(async (operation) =>
 			operation({ insert: mocks.insert, update: mocks.update }),
@@ -328,6 +329,8 @@ describe("agent lifecycle routes", () => {
 			kind: "ephemeral",
 		});
 		expect(mocks.transaction).toHaveBeenCalledOnce();
+		expect(setHost).toHaveBeenCalledWith(expect.objectContaining({ registrationRequiresApproval: true }));
+		expect(setHost.mock.calls[0]?.[0]).not.toHaveProperty("defaultCapabilities");
 	});
 
 	it.each(["private", "organization", "public"] as const)(

@@ -19,24 +19,33 @@ the fixes and passes the regressions.
   reactivation. An unlinked host still sends the runtime back through approval,
   and that branch still rewrites the grants to the budget, so what the approval
   screen lists stays exactly what approving activates.
+- `@better-auth/agent-auth`: A linked host keeps its capability budget for
+  existing runtimes while requiring device approval for new registrations after
+  ephemeral bootstrap. `registrationRequiresApproval` gates registration without
+  changing host status or clearing the budget. The new runtime's grants stay
+  pending until the owner approves them.
 
 The CLI process tests cover pending grants, denial while the agent remains active,
 selection changes, and grant reuse. The live CLI workflow verifies renewal of an
 expired ten-minute publication grant through the existing owner approval endpoint.
-`packages/server/integration/agent-reactivation.test.ts` covers both call sites of
-the last patch.
+`packages/server/integration/agent-reactivation.test.ts` covers both reactivation
+paths, the closed registration gate, and escalation from the preserved budget.
 
 ## Why reactivation must not read the host budget
 
-`agent_host.default_capabilities` does two unrelated jobs. It is the budget that
-decides whether `/agent/register` can skip device approval, and upstream also
-treats it as the source of truth for what a runtime may do. Those want opposite
-lifetimes. Ephemeral bootstrap clears the budget so a host key cannot keep
-minting pre-authorized runtimes, which is correct for the first job and, without
-this patch, silently stripped every capability from every runtime on that host an
-hour later. Leaving the budget populated instead would reopen approval-free
-registration and would widen any runtime narrowed through
-`yello agent login --capability` back up to the full default set.
+`agent_host.default_capabilities` used to serve both registration and runtime
+reactivation. Ephemeral bootstrap cleared it to close approval-free registration,
+which silently stripped every grant from a runtime at its next expiry. It also
+disabled automatic escalation from the host budget. Retaining the budget without
+a separate registration gate would reopen approval-free registration.
+
+Bootstrap now sets `registrationRequiresApproval` on the host. Registration
+creates pending grants when that flag is set; already-approved runtimes can still
+use the host budget for escalation. The migration sets the flag on hosts already
+bound to an ephemeral profile. It does not reconstruct budgets already emptied in
+production: their original contents cannot be proven from remaining grant rows.
+Yello intentionally diverges from the protocol's decay-to-host-defaults rule by
+treating runtime grants as owner consent until they expire or are revoked.
 
 One consequence worth knowing: `clearExisting` was also the de facto garbage
 collector for grant rows. Nothing prunes them now, so they accumulate one per

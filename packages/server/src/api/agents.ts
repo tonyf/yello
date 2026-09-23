@@ -306,7 +306,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 					await tx
 						.update(schema.agentHost)
-						.set({ defaultCapabilities: "[]", updatedAt: now })
+						.set({ registrationRequiresApproval: true, updatedAt: now })
 						.where(eq(schema.agentHost.id, runtime.hostId));
 
 					return profile;

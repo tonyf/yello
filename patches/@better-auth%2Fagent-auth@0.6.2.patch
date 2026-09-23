@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..beb1b9fb8c4ee5e0b5cea1c1a3ad94704fe786bf 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..38c8b2c8f4bbe44c82d31689305e8578f94ef227 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -114,3 +114,46 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..beb1b9fb8c4ee5e0b5cea1c1a3ad9470
            ]
          });
          if (activeCount >= opts.maxAgentsPerUser) {
+@@ -4117,6 +4115,7 @@ function register(opts, jtiCache, jwksCache) {
+         }
+       }
+       const isHostPending = hostRecord?.status === "pending";
++      const registrationRequiresApproval = isHostPending || hostRecord?.registrationRequiresApproval === true;
+       const delegatedWithoutUser = mode === "delegated" && !userId;
+       let resolvedCapNames;
+       let pendingCapNames = [];
+@@ -4199,7 +4198,7 @@ function register(opts, jtiCache, jwksCache) {
+       }
+       const now = /* @__PURE__ */ new Date();
+       const kid = publicKey ? publicKey.kid ?? null : null;
+-      const needsApproval = forceApproval || isHostPending || pendingCapNames.length > 0 || delegatedWithoutUser;
++      const needsApproval = forceApproval || registrationRequiresApproval || pendingCapNames.length > 0 || delegatedWithoutUser;
+       const agentStatus2 = needsApproval ? "pending" : "active";
+       const expiresAt = !needsApproval && opts.agentSessionTTL > 0 ? new Date(now.getTime() + opts.agentSessionTTL * 1e3) : null;
+       const agent = await ctx.context.adapter.create({
+@@ -4228,10 +4227,10 @@ function register(opts, jtiCache, jwksCache) {
+         agentUserId,
+         {
+           reason: reason ?? null,
+-          ...isHostPending ? { status: "pending" } : {},
++          ...registrationRequiresApproval ? { status: "pending" } : {},
+           constraintsMap
+         },
+-        isHostPending ? void 0 : { pluginOpts: opts, hostId, userId: agentUserId }
++        registrationRequiresApproval ? void 0 : { pluginOpts: opts, hostId, userId: agentUserId }
+       );
+       if (pendingCapNames.length > 0) {
+         await createGrantRows(ctx.context.adapter, agent.id, pendingCapNames, agentUserId, {
+@@ -6561,6 +6560,12 @@ var agentSchema = () => ({
+           }
+         }
+       },
++      registrationRequiresApproval: {
++        type: "boolean",
++        required: true,
++        defaultValue: false,
++        input: false
++      },
+       publicKey: {
+         type: "string",
+         required: false,

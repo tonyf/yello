@@ -29,6 +29,15 @@ describe("agent auth registration", () => {
 		expect(plugin.options?.onEvent).toBe(applyAgentProfileLifecycle);
 	});
 
+	it("keeps active agent runtimes until explicit revocation", () => {
+		const plugin = agentAuthPlugin[1] as {
+			options?: { agentSessionTTL?: number; agentMaxLifetime?: number; absoluteLifetime?: number };
+		};
+
+		expect(plugin.options).toMatchObject({ agentSessionTTL: 0, agentMaxLifetime: 0 });
+		expect(plugin.options?.absoluteLifetime).toBeUndefined();
+	});
+
 	it("requires session approval and a temporary grant to publish an agent", () => {
 		const capability = CAPABILITIES.find(({ name }) => name === "profile:publish");
 		expect(capability).toMatchObject({ approvalStrength: "session" });

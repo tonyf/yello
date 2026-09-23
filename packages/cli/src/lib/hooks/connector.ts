@@ -16,6 +16,7 @@ import { assertNativeDeliveryPlatform } from "@/lib/delivery/runner";
 import { DeliveryStream } from "@/lib/delivery/stream";
 import { CliError } from "@/lib/json-output";
 import { requestScope } from "@/lib/request";
+import { expireArchivedAgent } from "./archive-agent";
 import type { NativeAttachment } from "./attachment";
 import { attachSelectedSession } from "./attachment-service";
 import { refreshBinding } from "./binding-observation";
@@ -87,9 +88,11 @@ class NativeConnector {
 	private codex?: Awaited<ReturnType<typeof prepareCodexStartup>>;
 	private unwatch?: () => void;
 	private unboundTimer?: ReturnType<typeof setTimeout>;
+	private sessionEndTimer?: ReturnType<typeof setTimeout>;
 	private selfBindTimer?: ReturnType<typeof setTimeout>;
 	private supervisorMonitor?: ReturnType<typeof setInterval>;
 	private readonly lifetime = new AbortController();
+	private archiveRevocation?: Promise<void>;
 	private readonly stateFile: string;
 	private readonly unboundDeadline = Date.now() + 60000;
 
@@ -118,7 +121,7 @@ class NativeConnector {
 		if (options.via === "claude") this.stream = new DeliveryStream(() => this.delivery.streamContext());
 		this.adapter =
 			options.via === "codex"
-				? codexPushAdapter(options.contextKey.slice(6), options, this.stop, this.disconnected)
+				? codexPushAdapter(options.contextKey.slice(6), options, this.threadEnded, this.disconnected)
 				: options.via === "pi"
 					? new PiAdapter(options.contextKey, this.stop)
 					: new ClaudeAdapter(
@@ -145,12 +148,32 @@ class NativeConnector {
 		this.outcome = failure.disposition === "retry" ? { kind: "retry" } : { kind: "failed", code: failure.code };
 		this.stop();
 	};
+	private threadEnded = (reason: "thread/archived" | "thread/closed") => {
+		if (reason === "thread/archived" && this.options.via === "codex" && !this.archiveRevocation) {
+			this.archiveRevocation = expireArchivedAgent(this.options.contextKey)
+				.then((result) => {
+					if (result && result.status !== "confirmed")
+						this.outcome = { kind: "failed", code: "agent_revocation_unconfirmed" };
+				})
+				.catch(() => {
+					this.outcome = { kind: "failed", code: "agent_revocation_unconfirmed" };
+				});
+		}
+
+		this.stop();
+	};
 	private stop = () => {
 		this.closed = true;
 		this.lifetime.abort();
 		clearTimeout(this.selfBindTimer);
+		clearTimeout(this.sessionEndTimer);
 		void this.delivery?.close().catch(() => {});
 		this.finish();
+	};
+	private sessionEnd = () => {
+		// Codex also emits SessionEnd after inactivity. Give a simultaneous archive
+		// operation time to publish its explicit notification before disconnecting.
+		this.sessionEndTimer ??= setTimeout(this.stop, 5000);
 	};
 	private refresh = () => {
 		if (this.closed) return;
@@ -209,6 +232,7 @@ class NativeConnector {
 					: this.adapter.ready(),
 			refresh: this.refresh,
 			stop: this.stop,
+			sessionEnd: this.sessionEnd,
 			bind: this.bind,
 			request: (action, payload, identity, signal) => this.delivery.request(action, payload, identity, signal),
 			deliveryState: () => this.delivery.state(),
@@ -334,6 +358,7 @@ class NativeConnector {
 			}
 
 			await this.stopped;
+			await this.archiveRevocation;
 
 			return this.outcome;
 		} finally {

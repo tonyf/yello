@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 2b0aee610763da607022234b76cb9a21a5f3ae1d..38c8b2c8f4bbe44c82d31689305e8578f94ef227 100644
+index 2b0aee610763da607022234b76cb9a21a5f3ae1d..6a468c8b04e463d037d8dbadb9d154d28ac0e512 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -300,7 +300,8 @@ async function createGrantRows(adapter, agentId, capabilityIds, grantedBy, grant
@@ -144,7 +144,17 @@ index 2b0aee610763da607022234b76cb9a21a5f3ae1d..38c8b2c8f4bbe44c82d31689305e8578
        );
        if (pendingCapNames.length > 0) {
          await createGrantRows(ctx.context.adapter, agent.id, pendingCapNames, agentUserId, {
-@@ -6561,6 +6560,12 @@ var agentSchema = () => ({
+@@ -5084,6 +5083,9 @@ function createHost(opts) {
+           }
+           const reactivateUpdate = {
+             defaultCapabilities: defaultCapabilityIds,
++            // The owner's fresh host authorization opens one registration
++            // window; ephemeral bootstrap closes it after binding the runtime.
++            registrationRequiresApproval: false,
+             publicKey: JSON.stringify(publicKey),
+             jwksUrl: jwksUrl ?? null,
+             userId: session.user.id,
+@@ -6561,6 +6563,12 @@ var agentSchema = () => ({
            }
          }
        },

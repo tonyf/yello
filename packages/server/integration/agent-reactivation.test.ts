@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateKeypair, type Keypair, signAgentJWT, signHostJWT } from "@auth/agent";
+import { makeSignature } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 
 const databaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
@@ -10,6 +11,8 @@ if (!databaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/))
 const baseUrl = "http://agent-reactivation.test";
 
 const issuer = `${baseUrl}/api/auth`;
+
+const authSecret = "agent-reactivation-integration-test-secret";
 
 const userId = crypto.randomUUID();
 
@@ -33,7 +36,7 @@ describe("reactivation preserves approved grants", () => {
 	beforeAll(async () => {
 		process.env.DATABASE_URL = databaseUrl;
 		process.env.BETTER_AUTH_URL = baseUrl;
-		process.env.BETTER_AUTH_SECRET = "agent-reactivation-integration-test-secret";
+		process.env.BETTER_AUTH_SECRET = authSecret;
 		process.env.WEB_URL = baseUrl;
 		({ db, dbPool } = await import("../src/db"));
 		schema = await import("../src/db/schema");
@@ -256,6 +259,47 @@ describe("reactivation preserves approved grants", () => {
 		expect(escalation.status, JSON.stringify(escalationBody)).toBe(200);
 		expect(escalationBody.status).toBe("active");
 		expect(await activeGrants(agentId)).toEqual(["chats:list", "profile:read"]);
+
+		const token = crypto.randomUUID();
+		const now = new Date();
+
+		await db.insert(schema.session).values({
+			token,
+			userId,
+			createdAt: now,
+			updatedAt: now,
+			expiresAt: new Date(now.getTime() + 60_000),
+		});
+
+		const hostAuthorization = await auth.handler(
+			new Request(`${issuer}/host/create`, {
+				method: "POST",
+				headers: {
+					cookie: `better-auth.session_token=${token}.${await makeSignature(token, authSecret)}`,
+					origin: baseUrl,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({
+					name: "Reactivation host",
+					public_key: hostKeypair.publicKey,
+					default_capabilities: [...capabilities],
+				}),
+			}),
+		);
+
+		const hostBody = await hostAuthorization.json();
+
+		expect(hostAuthorization.status, JSON.stringify(hostBody)).toBe(200);
+		expect(
+			await db.query.agentHost.findFirst({
+				where: { id: { eq: hostId } },
+				columns: { registrationRequiresApproval: true },
+			}),
+		).toMatchObject({ registrationRequiresApproval: false });
+
+		const reauthorized = await register(["profile:read"]);
+
+		expect(await activeGrants(reauthorized.agentId)).toEqual(["profile:read"]);
 	}, 30_000);
 
 	test("reactivation does not widen a runtime narrowed through --capability", async () => {

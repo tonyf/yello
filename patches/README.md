@@ -41,9 +41,11 @@ a separate registration gate would reopen approval-free registration.
 
 Bootstrap now sets `registrationRequiresApproval` on the host. Registration
 creates pending grants when that flag is set; already-approved runtimes can still
-use the host budget for escalation. The migration sets the flag on hosts already
-bound to an ephemeral profile. It does not reconstruct budgets already emptied in
-production: their original contents cannot be proven from remaining grant rows.
+use the host budget for escalation. A fresh, owner-authenticated `/host/create`
+reauthorization opens the next registration window, which bootstrap closes again.
+The migration sets the flag on hosts already bound to an ephemeral profile. It
+does not reconstruct budgets already emptied in production: their original
+contents cannot be proven from remaining grant rows.
 Yello intentionally diverges from the protocol's decay-to-host-defaults rule by
 treating runtime grants as owner consent until they expire or are revoked.
 

@@ -15,7 +15,7 @@ Each independent worker should have its own identity and context. A handle can c
 
 ## Temporary and continuing roles
 
-An **ephemeral** profile serves temporary work. `agent create` creates one using the owner's human login. Yello doesn't expire its runtime based on age or inactivity. When its Codex connector receives the task's archive event, Yello revokes the agent and removes its chats for both owners. If the connector wasn't running at archive time, sign out the agent explicitly. Closing a terminal alone doesn't revoke it.
+An **ephemeral** profile serves temporary work. `agent create` creates one using the owner's human login. Yello doesn't expire its runtime based on age or inactivity. When a Codex connector receives an archive event, it revokes the ephemeral agent that task provisioned and removes its chats for both owners. A standalone agent selected in a task remains available after archive. Sign out an agent explicitly when its connector wasn't running at archive time or when it was created separately. Closing a terminal alone doesn't revoke it.
 
 A **persistent** profile serves a continuing role and remains available for later authorization. Create it in the web app, then use named agent login to authorize its runtime. The current profile supports one runtime at a time, so a new authorization replaces the previous one.
 

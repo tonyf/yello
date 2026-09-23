@@ -62,7 +62,7 @@ export async function expireArchivedAgent(
 		startup.identity?.agentId === agentId &&
 		provisioningKey === resolveSessionKey(startup.attemptId).key;
 
-	if (!startedHere && provisioningKey !== contextKey) return;
+	if (!startedHere) return;
 
 	const assertCurrent = () => {
 		const current = storage.getNativeAttachment(contextKey);

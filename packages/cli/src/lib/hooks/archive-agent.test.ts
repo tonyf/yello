@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeypair } from "@auth/agent";
-import { FileAgentStorage } from "@/lib/agent-storage";
+import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { expireArchivedAgent } from "./archive-agent";
 
 const directories: string[] = [];
@@ -22,7 +22,7 @@ afterEach(() => {
 
 async function fixture(
 	kind: "ephemeral" | "persistent" = "ephemeral",
-	owner: "startup" | "manual" | false = "startup",
+	owner: "startup" | "standalone" | false = "startup",
 	attach = true,
 ) {
 	const directory = mkdtempSync(join(tmpdir(), "yello-archive-agent-"));
@@ -78,8 +78,8 @@ async function fixture(
 				identities: [],
 			},
 		);
-	else if (owner === "manual")
-		storage.setProvisioning(contextKey, serverUrl, {
+	else if (owner === "standalone")
+		storage.setProvisioning(resolveSessionKey(`agent-${crypto.randomUUID()}`).key, serverUrl, {
 			name: "Helper",
 			username: "helper",
 			phase: "complete",
@@ -111,23 +111,6 @@ test("archiving retires its own ephemeral runtime and clears confirmed credentia
 	expect(await storage.getAgentConnection(agentId)).toBeNull();
 });
 
-test("archiving retires a runtime manually created for the thread", async () => {
-	const { storage, contextKey, agentId } = await fixture("ephemeral", "manual");
-
-	const result = await archiveWithResult(
-		contextKey,
-		storage,
-		async (_storage, _serverUrl, target, _profileId, assertCurrent) => {
-			expect(target).toBe(agentId);
-			assertCurrent?.();
-
-			return { retired: true };
-		},
-	);
-
-	expect(result?.status).toBe("confirmed");
-});
-
 test("archiving during startup retires the selected runtime before attachment", async () => {
 	const { storage, contextKey, agentId } = await fixture("ephemeral", "startup", false);
 	let called = false;
@@ -144,8 +127,8 @@ test("archiving during startup retires the selected runtime before attachment", 
 	expect(await storage.getAgentConnection(agentId)).toBeNull();
 });
 
-test("archiving before attachment retires a runtime manually created for the thread", async () => {
-	const { storage, contextKey, agentId } = await fixture("ephemeral", "manual", false);
+test("archiving leaves a standalone runtime selected before attachment active", async () => {
+	const { storage, contextKey, agentId } = await fixture("ephemeral", "standalone", false);
 	let called = false;
 
 	const result = await archiveWithResult(contextKey, storage, async () => {
@@ -154,9 +137,9 @@ test("archiving before attachment retires a runtime manually created for the thr
 		return { retired: true };
 	});
 
-	expect(result?.status).toBe("confirmed");
-	expect(called).toBe(true);
-	expect(await storage.getAgentConnection(agentId)).toBeNull();
+	expect(result).toBeUndefined();
+	expect(called).toBe(false);
+	expect(await storage.getAgentConnection(agentId)).not.toBeNull();
 });
 
 test("legacy attachments without kind use the owned identity's lifecycle", async () => {
@@ -230,7 +213,7 @@ test("reselecting the task's original ephemeral runtime keeps archive ownership"
 test("an archive leaves persistent and borrowed runtimes active", async () => {
 	for (const [kind, owner] of [
 		["persistent", "startup"],
-		["ephemeral", false],
+		["ephemeral", "standalone"],
 	] as const) {
 		const { storage, contextKey, agentId } = await fixture(kind, owner);
 		let called = false;
@@ -242,7 +225,7 @@ test("an archive leaves persistent and borrowed runtimes active", async () => {
 				return { retired: kind === "ephemeral" };
 			}),
 		).toBeUndefined();
-		expect(called).toBe(owner !== false);
+		expect(called).toBe(owner === "startup");
 		expect(await storage.getAgentConnection(agentId)).not.toBeNull();
 	}
 });

@@ -7,6 +7,7 @@ import { createPiiReport } from "@yellobook/privacy/detect";
 import { newDirectionalLayout } from "@yellobook/server/directional-protocol";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { currentCliCommand } from "@/lib/current-cli";
 import { DeliveryCoordinator } from "@/lib/delivery/coordinator";
 import { ipcHandler } from "@/lib/delivery/runner";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
@@ -14,6 +15,8 @@ import { CliError } from "@/lib/json-output";
 import type { AgentRuntime } from "@/lib/runtime";
 
 const packageRoot = join(import.meta.dir, "..", "..");
+
+const cliInvocation = currentCliCommand(process.execPath, join(packageRoot, "src/index.ts"));
 
 const cleanup: Array<() => void | Promise<void>> = [];
 
@@ -2571,7 +2574,7 @@ for (const kind of ["persistent", "ephemeral"] as const) {
 		});
 
 		expect(JSON.parse(result.stderr).error.message).toContain(
-			kind === "persistent" ? "yello agent login alice/worker" : "yello agent create",
+			kind === "persistent" ? `${cliInvocation} agent login alice/worker` : `${cliInvocation} agent create`,
 		);
 	});
 }
@@ -2630,8 +2633,8 @@ test("missing named credentials preserve the selected profile in recovery guidan
 	const result = await runCli(["--session", "recovery", "agent", "whoami"], f.env);
 	const error = JSON.parse(result.stderr).error;
 	expect(error.code).toBe("missing_credentials");
-	expect(error.message).toContain("yello agent login alice/worker");
-	expect(error.message).toContain("yello agent use alice/worker");
+	expect(error.message).toContain(`${cliInvocation} agent login alice/worker`);
+	expect(error.message).toContain(`${cliInvocation} agent use alice/worker`);
 	expect(f.storage.getAssignment("explicit:recovery")?.identityId).toBe("profile-worker");
 });
 
@@ -2663,8 +2666,8 @@ test("expired credentials with stale ephemeral metadata suggest named recovery f
 
 	const error = JSON.parse(result.stderr).error;
 	expect(error.code).toBe("auth_expired");
-	expect(error.message).toContain("yello agent login alice/test-agent");
-	expect(error.message).toContain("yello agent use alice/test-agent");
+	expect(error.message).toContain(`${cliInvocation} agent login alice/test-agent`);
+	expect(error.message).toContain(`${cliInvocation} agent use alice/test-agent`);
 	expect(error.message.indexOf("agent login")).toBeLessThan(error.message.indexOf("agent create"));
 });
 

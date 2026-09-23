@@ -69,6 +69,8 @@ jobs:
             "https://downloads.yello.sh/cli/releases/$version/SHA256SUMS" \
             --output "$RUNNER_TEMP/cli-checksums"
           test -s "$RUNNER_TEMP/cli-checksums"
+          mkdir -p packages/cli/skill/runtime
+          cp "$RUNNER_TEMP/cli-checksums" packages/cli/skill/runtime/SHA256SUMS
 
       - name: Sync skill mirror
         env:

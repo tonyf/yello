@@ -166,6 +166,7 @@ export type AgentState = {
 	registrations: Record<string, SessionBinding>;
 	provisioning: Record<string, ProvisioningAttempt>;
 	startups: Record<string, StartupRecord>;
+	sessionDirectories?: Record<string, string>;
 	deliveryPreferences: Record<string, DeliveryPreference>;
 	nativeAttachments: Record<string, NativeAttachment>;
 };
@@ -179,6 +180,7 @@ const Agent: z.ZodType<AgentState> = z.object({
 	registrations: z.record(z.string(), Binding),
 	provisioning: z.record(z.string(), Provisioning),
 	startups: z.record(z.string(), Startup),
+	sessionDirectories: z.record(z.string(), z.string()).optional(),
 	deliveryPreferences: z.record(z.string(), DeliveryPreference),
 	nativeAttachments: z.record(z.string(), NativeAttachment),
 });

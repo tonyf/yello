@@ -9,6 +9,8 @@ const model = process.env.YELLO_PRIVACY_MODEL;
 
 const enabled = process.env.YELLO_PRIVACY_NPM_E2E === "1";
 
+const commandTimeoutMs = 180_000;
+
 describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 	let root: string;
 	let standalone: string;
@@ -66,6 +68,9 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 
 	async function run(args: string[], input = "", cli?: string) {
 		const entry = cli ? [cli] : [process.execPath, resolve(import.meta.dir, "../dist/index.js")];
+		const label = `${cli ? "standalone" : "npm"} privacy ${args[0]}`;
+		const started = performance.now();
+		console.info(`${label}: starting`);
 
 		const proc = Bun.spawn([...entry, "privacy", ...args], {
 			env: {
@@ -76,6 +81,8 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 			stdin: new Response(input).body,
 			stdout: "pipe",
 			stderr: "pipe",
+			timeout: commandTimeoutMs,
+			killSignal: "SIGKILL",
 		});
 
 		const [stdout, stderr, code] = await Promise.all([
@@ -84,26 +91,33 @@ describe.skipIf(!enabled || !model)("npm privacy runtime installation", () => {
 			proc.exited,
 		]);
 
+		console.info(`${label}: exit ${code} after ${((performance.now() - started) / 1000).toFixed(1)}s`);
+
 		return { stdout, stderr, code };
 	}
 
-	test("downloads the exact release helper, verifies it, and reuses it offline", async () => {
-		const setup = await run(["setup", "--model", model!, "--no-pretty"]);
-		expect(setup.code, setup.stderr).toBe(0);
-		expect(requests).toHaveLength(2);
-		expect(requests[0]).toBe(`/cli/releases/${CLI_VERSION}/SHA256SUMS`);
-		server.stop(true);
-		const result = await run(["redact"], "Contact John Doe at jdoe@example.com.\n");
-		expect(result).toEqual({ code: 0, stderr: "", stdout: "Contact [redacted person] at [redacted email].\n" });
-		const repeat = await run(["setup", "--model", model!, "--no-pretty"]);
-		expect(repeat.code, repeat.stderr).toBe(0);
-		expect(requests).toHaveLength(2);
-		// A damaged bundled helper must not shadow a healthy, verified cache.
-		await writeFile(
-			join(root, "standalone/privacy", process.platform === "win32" ? "yello-privacy.exe" : "yello-privacy"),
-			"corrupt binary",
-		);
-		const repaired = await run(["redact"], "Contact John Doe at jdoe@example.com.\n", standalone);
-		expect(repaired).toEqual({ code: 0, stderr: "", stdout: "Contact [redacted person] at [redacted email].\n" });
-	}, 180_000);
+	test(
+		"downloads the exact release helper, verifies it, and reuses it offline",
+		async () => {
+			const setup = await run(["setup", "--model", model!, "--no-pretty"]);
+			expect(setup.code, setup.stderr).toBe(0);
+			expect(requests).toHaveLength(2);
+			expect(requests[0]).toBe(`/cli/releases/${CLI_VERSION}/SHA256SUMS`);
+			server.stop(true);
+			const result = await run(["redact"], "Contact John Doe at jdoe@example.com.\n");
+			expect(result).toEqual({ code: 0, stderr: "", stdout: "Contact [redacted person] at [redacted email].\n" });
+			const repeat = await run(["setup", "--model", model!, "--no-pretty"]);
+			expect(repeat.code, repeat.stderr).toBe(0);
+			expect(requests).toHaveLength(2);
+			// A damaged bundled helper must not shadow a healthy, verified cache.
+			await writeFile(
+				join(root, "standalone/privacy", process.platform === "win32" ? "yello-privacy.exe" : "yello-privacy"),
+				"corrupt binary",
+			);
+			const repaired = await run(["redact"], "Contact John Doe at jdoe@example.com.\n", standalone);
+			expect(repaired).toEqual({ code: 0, stderr: "", stdout: "Contact [redacted person] at [redacted email].\n" });
+		},
+		// Four fresh model loads and two full checksums must not share one command's deadline.
+		4 * commandTimeoutMs + 10_000,
+	);
 });

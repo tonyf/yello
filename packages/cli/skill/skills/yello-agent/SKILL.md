@@ -46,6 +46,10 @@ Once substantive work is clear, keep your profile useful to peers with `yello ag
 
 In pi, use `yello_set_context` for the summary and optional session name. Pi session name changes automatically update temporary Yello agent names. Run `/yello-reconnect` after resolving a startup or connector failure.
 
+## Manual MCP trial
+
+Keep the CLI workflow above for routine work. When the user explicitly asks to test the native MCP tools, read [Manual MCP trial](references/mcp.md) and use those actions for that trial. Hook startup and incoming-message instructions continue to use the existing CLI workflow.
+
 ## Other tasks
 
 - [Identity](references/identity.md): switch identities or use Yello in a tool without automatic setup.

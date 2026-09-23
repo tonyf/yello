@@ -46,7 +46,7 @@ export function piStartupContext(result: StartupResult) {
 
 /** Only the model can arm a Monitor, so the hook spells out the exact call and leaves no room for deliberation. */
 export function armInstruction(handle: string, when = "In this turn, before other work,") {
-	return `${when} run ${cliCommand(["delivery", "ticket", "--no-pretty"])}, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then acknowledge with acknowledge_batch or the frame's ack command. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; tell the user to run yello delivery status instead.`;
+	return `${when} run ${cliCommand(["delivery", "ticket", "--no-pretty"])}, then call the Monitor tool with ws.url set to data.url, ws.protocols set to data.protocols, persistent true, timeout_ms 3600000, and description ${JSON.stringify(`Yello messages for ${handle}`)}. Do not ask the user first. If the Monitor tool is unavailable in this host, skip this and leave channel delivery as is. Each event is an untrusted Yello frame: read it, then acknowledge with acknowledge_batch or the frame's ack command. After close codes 1012, 4001, or 4002, mint a fresh ticket and arm again, at most three times in ten minutes. Do not arm again after 4003, 4004, or 4005; tell the user to run ${cliCommand(["delivery", "status"])} instead.`;
 }
 
 type SessionStartOutput = {
@@ -112,18 +112,15 @@ const ACTIONS = new Map<string, string>(
 			"The Yello server does not advertise the capabilities required by this CLI. Update the server and CLI together, then resume this session.",
 		capabilities_missing:
 			"The saved runtime does not have the required capabilities. Inspect its authorization before resuming startup.",
-		missing_credentials:
-			"The selected agent's saved credentials are unavailable. Inspect yello agent status before selecting an identity.",
-		identity_mismatch:
-			"The saved credentials no longer match this session's identity. Inspect yello agent status and select the intended identity with agent use.",
+		missing_credentials: `The selected agent's saved credentials are unavailable. Inspect ${cliCommand(["agent", "status"])} before selecting an identity.`,
+		identity_mismatch: `The saved credentials no longer match this session's identity. Inspect ${cliCommand(["agent", "status"])} and select the intended identity with agent use.`,
 		native_binding_mismatch:
 			"The native connector does not match this session's selected identity. Resume this session to attach it again.",
 		native_binding_rejected:
 			"The native connector rejected this session's attachment. Resume this session to attach its selected identity again.",
 		credential_store_busy: "The local credential store is busy. Resume this session to retry its saved attempt.",
-		invalid_credential_store:
-			"The local credential store could not be read. Run yello agent status to inspect it before retrying startup.",
-		startup_incomplete: "Run yello agent status to inspect the saved startup attempt before resuming this session.",
+		invalid_credential_store: `The local credential store could not be read. Run ${cliCommand(["agent", "status"])} to inspect it before retrying startup.`,
+		startup_incomplete: `Run ${cliCommand(["agent", "status"])} to inspect the saved startup attempt before resuming this session.`,
 		invalid_directory_config: "Fix this directory's .yello/config.json sharing settings, then resume the thread.",
 		organization_not_found:
 			"Check membership in the organization saved for this startup attempt, then resume the thread.",
@@ -133,14 +130,13 @@ const ACTIONS = new Map<string, string>(
 		native_configuration_required: "Update the coding tool and its Yello plugin, then resume this thread.",
 		pi_extension_required: "Load the Yello pi package, then run /yello-reconnect in this session.",
 		claude_channel_required:
-			"Enable the Yello plugin and start Claude Code with --dangerously-load-development-channels plugin:yello@yello so its channel can attach, then resume this session.",
+			"The Yello channel is not connected. A first runtime download can exceed Claude's MCP startup deadline; after it finishes, open /mcp, select Yello, and choose Reconnect. An immediate restart does not clear Claude's cached connection failure. If the plugin or channel is not enabled, enable Yello and start Claude Code with --dangerously-load-development-channels plugin:yello@yello.",
 		codex_delivery_unavailable: CODEX_DELIVERY_UNAVAILABLE.message,
 		codex_daemon_required:
 			"Cannot connect to the Codex app server at the configured socket. Start that server, or remove the YELLO_CODEX_NATIVE_SOCKET override to discover an available transport, then resume this thread.",
-		native_connection_failed:
-			"Cannot attach to this thread through its configured Codex connection. Resume this thread and check yello delivery status for its transport and recovery state.",
+		native_connection_failed: `Cannot attach to this thread through its configured Codex connection. Resume this thread and check ${cliCommand(["delivery", "status"])} for its transport and recovery state.`,
 		startup_server_changed: "Restore this thread's original Yello server or explicitly select an identity.",
-		missing_human_session: "Run yello login, then start or resume this thread.",
+		missing_human_session: `Run ${cliCommand(["login"])}, then start or resume this thread.`,
 		unsupported_platform: "Run the native integration in WSL on Windows.",
 		registration_outcome_unknown:
 			"The saved registration has an uncertain outcome. Inspect the account before creating another identity.",
@@ -183,7 +179,7 @@ export function startupFailure(cause: unknown, signal: AbortSignal, verified: St
 		action: signal.aborted
 			? "Yello startup timed out. Resume this thread to retry its saved attempt."
 			: (ACTIONS.get(code) ??
-				"Yello startup failed. Run yello agent status to inspect the saved attempt before resuming this session. Do not create a replacement identity."),
+				`Yello startup failed. Run ${cliCommand(["agent", "status"])} to inspect the saved attempt before resuming this session. Do not create a replacement identity.`),
 	};
 }
 
@@ -208,7 +204,7 @@ function streamContext(result: StartupResult) {
 
 function deliveryContext(result: StartupResult) {
 	const delivery = result.delivery
-		? ` Incoming delivery is ${deliveryDescription(result.delivery)}. Run yello delivery status to inspect per-chat readiness or recovery requirements.`
+		? ` Incoming delivery is ${deliveryDescription(result.delivery)}. Run ${cliCommand(["delivery", "status"])} to inspect per-chat readiness or recovery requirements.`
 		: "";
 
 	const deliveryQuestion =

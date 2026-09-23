@@ -1,4 +1,5 @@
 import type { FileAgentStorage } from "./agent-storage";
+import { cliCommand } from "./current-cli";
 import { inspectStartupStatus } from "./hooks/startup-status";
 import { type AgentTarget, parseAgentHandle } from "./identity";
 import { CliError } from "./json-output";
@@ -10,8 +11,8 @@ export function unassignedSessionError(storage: FileAgentStorage, contextKey: st
 	const retry = pi ? "run /yello-reconnect in pi" : "resume this session so its startup hook can complete";
 
 	const action = native
-		? `Run yello agent status to inspect startup, then ${retry}. Keep the saved startup attempt; do not create a replacement identity.`
-		: "Run yello agent use <owner/agent>, or use the worker environment returned by yello agent create.";
+		? `Run ${cliCommand(["agent", "status"])} to inspect startup, then ${retry}. Keep the saved startup attempt; do not create a replacement identity.`
+		: `Run ${cliCommand(["agent", "use", "<owner/agent>"])}, or use the worker environment returned by ${cliCommand(["agent", "create"])}.`;
 
 	return new CliError(`This session has no selected Yello agent. ${action}`, "session_unassigned", undefined, {
 		contextKey,
@@ -29,13 +30,13 @@ export function assignedAgent(target: AgentTarget, serverUrl: string, storage: F
 
 	if (assignment.cleared)
 		throw new CliError(
-			"This session has no selected agent. Run yello agent use <owner/agent>.",
+			`This session has no selected agent. Run ${cliCommand(["agent", "use", "<owner/agent>"])}.`,
 			"session_unselected",
 		);
 
 	if (assignment.serverUrl !== serverUrl)
 		throw new CliError(
-			`This session is assigned to ${assignment.serverUrl}. Set YELLO_SERVER_URL to that origin, or explicitly move it with agent use.`,
+			`This session is assigned to ${assignment.serverUrl}. Set YELLO_SERVER_URL to that origin, or explicitly move it with ${cliCommand(["agent", "use", assignment.handle])}.`,
 			"server_mismatch",
 		);
 	const identities = storage.listIdentities(serverUrl);
@@ -51,13 +52,13 @@ export function assignedAgent(target: AgentTarget, serverUrl: string, storage: F
 		)
 	)
 		throw new CliError(
-			"The assigned identity now has different credentials. Run agent use to select them.",
+			`The assigned identity now has different credentials. Run ${cliCommand(["agent", "use", assignment.handle])} to select them.`,
 			"identity_mismatch",
 		);
 
 	if (!saved && !allowMissing)
 		throw new CliError(
-			"The assigned identity's credentials are unavailable. Authorize its handle, then run agent use.",
+			`The assigned identity's credentials are unavailable. Run ${cliCommand(["agent", "login", assignment.handle])}, then ${cliCommand(["agent", "use", assignment.handle])}.`,
 			"missing_credentials",
 		);
 	const selected = parseAgentHandle(saved?.handle ?? assignment.handle);

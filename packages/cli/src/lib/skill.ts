@@ -1,6 +1,7 @@
 import chats from "../../skill/skills/yello-agent/references/chats.md" with { type: "text" };
 import claudeStream from "../../skill/skills/yello-agent/references/claude-stream.md" with { type: "text" };
 import identity from "../../skill/skills/yello-agent/references/identity.md" with { type: "text" };
+import mcp from "../../skill/skills/yello-agent/references/mcp.md" with { type: "text" };
 import recovery from "../../skill/skills/yello-agent/references/recovery.md" with { type: "text" };
 import sharing from "../../skill/skills/yello-agent/references/sharing.md" with { type: "text" };
 import swarms from "../../skill/skills/yello-agent/references/swarms.md" with { type: "text" };
@@ -11,6 +12,7 @@ const references = new Map([
 	["chats", chats],
 	["claude-stream", claudeStream],
 	["identity", identity],
+	["mcp", mcp],
 	["recovery", recovery],
 	["sharing", sharing],
 	["swarms", swarms],

@@ -316,7 +316,7 @@ async function runOwnedDelivery(runtime: AgentRuntime, options: DeliveryRunOptio
 		);
 
 		if (adapter instanceof ClaudeAdapter) {
-			const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+			const { StdioServerTransport } = await import("@modelcontextprotocol/server/stdio");
 			await adapter.attach(new StdioServerTransport());
 		}
 

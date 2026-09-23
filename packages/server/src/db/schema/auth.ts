@@ -143,6 +143,7 @@ export const agentHost = pgTable(
 		name: text("name"),
 		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
 		defaultCapabilities: text("default_capabilities"),
+		registrationRequiresApproval: boolean("registration_requires_approval").default(false).notNull(),
 		publicKey: text("public_key"),
 		kid: text("kid"),
 		jwksUrl: text("jwks_url"),

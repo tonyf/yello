@@ -66,7 +66,9 @@ export async function exerciseSessionHooks(harness: CliE2EHarness) {
 		]);
 
 		for (const output of initial) {
-			expect(output.hookSpecificOutput.additionalContext).toContain("Yello session context.");
+			expect(output.hookSpecificOutput.additionalContext, JSON.stringify(output)).toContain(
+				"Yello session context.",
+			);
 			expect(output.systemMessage).toBeUndefined();
 		}
 
